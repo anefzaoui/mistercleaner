@@ -1,18 +1,28 @@
 //! For whoever reads a crash report: a `.dmp` attached to an issue, made readable with that
 //! release's symbols (the `MisterCleaner-<version>-symbols-<platform>.zip` beside its downloads,
 //! or a folder it was unzipped to), or with the program's own debug info when it was built from
-//! source. Adapted from Mister Download Manager's `mdm-symbolicate`.
+//! source (`--native-debug-info`). Adapted from Mister Download Manager's `mdm-symbolicate`.
 //!
-//!     cargo run -p mcl-crash --bin mcl-symbolicate -- <file.dmp> [<symbols.zip | folder> ...]
+//!     cargo run -p mcl-crash --bin mcl-symbolicate -- [--native-debug-info] <file.dmp> [<symbols.zip | folder> ...]
 //!
 //! Prints the report: every thread with function, file and line.
+//!
+//! A dump is read with the given symbols only. The files the dump names (each module's program
+//! and its PDB) are opened only with `--native-debug-info`, and only on a local drive: a dump is
+//! anyone's to write, and a path to a share in it would have Windows sign in there with your
+//! account. Use it for a dump of a build of your own, on the computer it was built on.
 
 use std::path::PathBuf;
 
+/// Read the modules' own files (on a local drive) as well as the symbols given.
+const NATIVE: &str = "--native-debug-info";
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let native = args.iter().any(|a| a == NATIVE);
+    args.retain(|a| a != NATIVE);
     let Some(dump) = args.first() else {
-        eprintln!("usage: mcl-symbolicate <file.dmp> [<symbols.zip | folder> ...]");
+        eprintln!("usage: mcl-symbolicate [{NATIVE}] <file.dmp> [<symbols.zip | folder> ...]");
         std::process::exit(2);
     };
     let tmp = std::env::temp_dir().join(format!("mcl-symbolicate-{}", std::process::id()));
@@ -33,7 +43,7 @@ fn main() {
             fail(&format!("{s}: not a symbols zip or a folder"));
         }
     }
-    let a = mcl_crash::analyze::analyze(std::path::Path::new(dump), &stores)
+    let a = mcl_crash::analyze::analyze_with(std::path::Path::new(dump), &stores, native)
         .unwrap_or_else(|e| fail(&format!("{dump}: {e}")));
     // A dump asked for is a panic's or a freeze's: the main (window) thread first.
     let (kind, notes) = if a.requested {
