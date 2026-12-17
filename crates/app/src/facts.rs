@@ -41,6 +41,10 @@ const TITLE_PX: f32 = 16.0;
 const ROW_BUTTON: f32 = 36.0;
 /// The room an item's own icon takes before its value: 16 px and a gap.
 const ICON_ROOM: f32 = 22.0;
+/// A share's bar: its size, and the room it takes after a value.
+const BAR_W: f32 = 120.0;
+const BAR_H: f32 = 8.0;
+const BAR_ROOM: f32 = BAR_W + 16.0;
 
 /// What the view keeps between frames.
 pub struct View {
@@ -179,6 +183,8 @@ enum Paint {
     /// A listed item's own icon, before its value (#87), by its key.
     ItemIcon(Rect, String),
     HintMark(Pos2),
+    /// A share of a whole (a disk's used space, memory in use, a load), after a value.
+    Bar(Rect, f32),
 }
 
 struct Layout {
