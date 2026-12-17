@@ -397,3 +397,56 @@ fn a_batch_keeps_its_exclusions_across_a_restart() {
     let engine = env.open();
     assert_eq!(engine.batch(1).expect("batch").exclusions, exclusions);
 }
+
+/// The checks run right before each change, not once for its chunk: a folder swapped for a
+/// junction after the batch's first move leaves the second change untouched.
+#[test]
+fn a_junction_made_in_the_middle_of_a_chunk_is_caught() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Documents"));
+    env.fake.put_file(&p(r"D:\Documents\2.tmp"), 10);
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_dir(&p(r"D:\Cache\a"));
+    env.fake.put_file(&p(r"D:\Cache\a\1.tmp"), 10);
+    env.fake.put_dir(&p(r"D:\Cache\b"));
+    env.fake.put_file(&p(r"D:\Cache\b\2.tmp"), 10);
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            in_root(r"D:\Cache\a\1.tmp", r"D:\Cache"),
+            in_root(r"D:\Cache\b\2.tmp", r"D:\Cache"),
+        ],
+    );
+    env.fake.after_op(Op::Move, 0, |fake| {
+        fake.take_away(&p(r"D:\Cache\b"));
+        fake.junction(&p(r"D:\Cache\b"), &p(r"D:\Documents"));
+    });
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.done, vec![1]);
+    assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
+    assert_eq!(report.skipped[0].0, 2);
+    assert!(exists(&env, &p(r"D:\Documents\2.tmp")));
+}
+
+/// The same for a hard link made after the batch's first truncation.
+#[test]
+fn a_hard_link_made_in_the_middle_of_a_chunk_is_caught() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Logs\a.log"), 100);
+    env.fake.put_file(&p(r"D:\Logs\b.log"), 100);
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![truncate(r"D:\Logs\a.log"), truncate(r"D:\Logs\b.log")],
+    );
+    env.fake.after_op(Op::Truncate, 0, |fake| {
+        fake.hard_link(&p(r"D:\Logs\b.log"), &p(r"D:\Other\b-too.log"));
+    });
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.done, vec![1]);
+    assert_eq!(
+        env.fake.file(&p(r"D:\Other\b-too.log")).map(|f| f.size),
+        Some(100)
+    );
+}
