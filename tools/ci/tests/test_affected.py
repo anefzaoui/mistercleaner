@@ -149,6 +149,11 @@ class Manifests(unittest.TestCase):
                      '[replace]\n"x:1.0.0" = { path = "crates/x" }\n')
         self.assertEqual(g.deps["t-app"], {"t-x"})
 
+    def test_replace_by_name_at_version(self):
+        g = graph_of({"x": "", "app": '[dependencies]\nx = "1"\n'},
+                     '[replace]\n"x@1.0.0" = { path = "crates/x" }\n')
+        self.assertEqual(g.deps["t-app"], {"t-x"})
+
     def test_replace_by_url_package_id(self):
         g = graph_of({"fork": "", "app": '[dependencies]\nwinit = "0.30"\n'},
                      '[replace]\n"https://github.com/rust-lang/crates.io-index#winit@0.30.0" = '
