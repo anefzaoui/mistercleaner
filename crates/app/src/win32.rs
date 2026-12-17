@@ -916,7 +916,11 @@ fn rename_in_place(
         FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
     };
     let wide: Vec<u16> = name.encode_wide().collect();
-    if wide.is_empty() || wide.iter().any(|&c| c == u16::from(b'\\') || c == u16::from(b'/')) {
+    if wide.is_empty()
+        || wide
+            .iter()
+            .any(|&c| c == u16::from(b'\\') || c == u16::from(b'/'))
+    {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "a name alone, without a folder",
@@ -945,7 +949,12 @@ fn rename_in_place(
             buf.as_mut_ptr().cast::<u8>().add(names_at),
             wide.len() * 2,
         );
-        SetFileInformationByHandle(h.as_raw_handle(), FileRenameInfo, buf.as_ptr().cast(), size as u32)
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileRenameInfo,
+            buf.as_ptr().cast(),
+            size as u32,
+        )
     };
     if ok == 0 {
         return Err(std::io::Error::last_os_error());
@@ -997,7 +1006,11 @@ fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf
     .map_err(|e| left(&format!("can't be opened to be renamed ({e})")))?;
     plain_folder(&h).map_err(|why| left(&why))?;
     match kept_from_user_programs(&h) {
-        Ok(()) => return Err(left("is kept from the account's programs (nothing to set aside)")),
+        Ok(()) => {
+            return Err(left(
+                "is kept from the account's programs (nothing to set aside)",
+            ));
+        }
         Err(n) if !n.judged() => return Err(left(n.why())),
         Err(_) => {}
     }
@@ -1121,12 +1134,11 @@ fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::pat
 /// The path of the entry open as `h`, links resolved, as Windows gives it with the volume named
 /// as `volume` says (`VOLUME_NAME_DOS`: `\\?\C:\...`; `VOLUME_NAME_NT`: `\Device\...`), without
 /// its closing NUL.
-fn final_path_as(
-    h: &std::os::windows::io::OwnedHandle,
-    volume: u32,
-) -> std::io::Result<Vec<u16>> {
+fn final_path_as(h: &std::os::windows::io::OwnedHandle, volume: u32) -> std::io::Result<Vec<u16>> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW,
+    };
     let mut buf = vec![0u16; 300];
     loop {
         // SAFETY: an open handle; `buf` holds `buf.len()` characters.
