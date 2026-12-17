@@ -1,0 +1,656 @@
+//! The change journal: `<dir>\journal.jsonl`, one JSON record per line, only ever appended.
+//!
+//! Each record is written with one write and flushed to the disk (`sync_data`) before the engine
+//! goes on, so after a crash or a power cut the file holds every record whose step was taken. A
+//! line cut short by the crash (the last one, without its line end or not valid JSON) is
+//! dropped when the journal is opened; a bad line with good ones after it is damage the engine
+//! didn't make, and the journal refuses to open ([`JournalError::Corrupt`]) rather than guess.
+//!
+//! Changes are journalled in chunks of up to [`crate::CHUNK`]: the chunk's intents in one write,
+//! flushed, before any of them is made; then their outcomes in another. So a batch of thousands
+//! of files costs two disk flushes per chunk, not two per file, and an intent is still on the
+//! disk before its change.
+//!
+//! A change is journalled twice: its [`Record::Intent`] (batch, number, time, the change, the
+//! old and new state, what its undo needs) before it is made, and its outcome ([`Record::Done`]
+//! or [`Record::Failed`]) after. An intent without an outcome is a change the crash cut: the
+//! engine looks at the system when it opens and appends what it found ([`Record::Recovered`]).
+//! Undo and purge are journalled the same way, intent first.
+//!
+//! The journal holds paths and registry values exactly, since undo needs them. It stays in the
+//! engine's folder, which only administrators can write: it is never logged, never put in a
+//! crash report, never sent anywhere.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Read, Write};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{Change, Exclusions, RegKey, State};
+use crate::system::RestorePoint;
+
+/// The journal's format; a journal of a newer format is opened by nothing older.
+pub const FORMAT: u32 = 1;
+/// The journal's file name in the engine's folder.
+pub const FILE: &str = "journal.jsonl";
+/// The file one engine at a time holds locked.
+pub const LOCK: &str = "journal.lock";
+
+/// What a change's undo needs, written before the change is made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub change: Change,
+    pub old: State,
+    pub new: State,
+    /// Keys a value's write created (top one first), removed again by its undo when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub created_keys: Vec<RegKey>,
+    /// Where in the holding area the moved item or the key's export is, `/`-separated, relative
+    /// to the holding folder: always `b<batch>/<seq>` or `b<batch>/<seq>.key.json`. The engine
+    /// works the place out from the batch and number and uses it only when this says the same;
+    /// it never follows this text anywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holding: Option<String>,
+    /// The key export's FNV-1a 64 hash, checked before it is imported. It catches damage, not
+    /// a forgery (it sits in the same folder): what keeps others from editing the journal and
+    /// the exports is the folder's administrators-only DACL ([`crate::System::secure_dir`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    /// The identity of the file or folder the preview saw at the change's path: the change is
+    /// made only on it, its holding item is it, and its undo puts back only it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<crate::system::FileId>,
+    /// The moved file or folder's own security descriptor (SDDL) before it was held: held, it
+    /// is for administrators only ([`crate::HELD_SECURITY`]), and its undo puts this back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<String>,
+}
+
+/// What became of a batch's restore point.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum RestorePointRecord {
+    Made {
+        point: RestorePoint,
+    },
+    /// None was made; `continued` is the caller's answer to going on without one.
+    Failed {
+        error: String,
+        continued: bool,
+    },
+}
+
+/// How a batch ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum End {
+    /// Every change of the preview was made or skipped.
+    Complete,
+    /// Stopped at change `at`; the ones before it stay made, and undoing the batch is offered.
+    Halted { at: u32, error: String },
+    /// Stopped before any change: the caller said no to going on without a restore point.
+    Cancelled,
+    /// Cut by a crash; found so when the engine opened next.
+    Interrupted,
+}
+
+/// What the engine found, opening after a crash, for a step the crash cut.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "found", content = "why", rename_all = "snake_case")]
+pub enum Found {
+    /// The change was made.
+    Applied,
+    /// The change wasn't made.
+    NotApplied,
+    /// The change was partly made (a key partly removed); undo puts back what is missing.
+    Partial,
+    /// The undo was made.
+    Undone,
+    /// The undo wasn't made: the change stands.
+    NotUndone,
+    /// The holding item was deleted (what was left of it).
+    Purged,
+    /// Neither the old nor the new state: something else changed it. Undo needs `force`.
+    Unknown(String),
+}
+
+impl Found {
+    /// Its name, for the log (never the "why", which may name a value).
+    pub fn label(&self) -> &'static str {
+        match self {
+            Found::Applied => "applied",
+            Found::NotApplied => "not applied",
+            Found::Partial => "partly applied",
+            Found::Undone => "undone",
+            Found::NotUndone => "not undone",
+            Found::Purged => "purged",
+            Found::Unknown(_) => "unknown",
+        }
+    }
+}
+
+/// One line of the journal. Times are milliseconds since 1970 (UTC).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Record {
+    /// The first line.
+    Header {
+        format: u32,
+    },
+    /// A batch starts: its title, how many changes its preview will make, and what it leaves
+    /// alone (checked again before each of its undos).
+    Batch {
+        batch: u64,
+        time: u64,
+        title: String,
+        changes: usize,
+        #[serde(default, skip_serializing_if = "Exclusions::is_empty")]
+        exclusions: Exclusions,
+    },
+    RestorePoint {
+        batch: u64,
+        time: u64,
+        #[serde(flatten)]
+        result: RestorePointRecord,
+    },
+    /// A change is about to be made.
+    Intent {
+        batch: u64,
+        seq: u32,
+        time: u64,
+        step: Box<Step>,
+    },
+    Done {
+        batch: u64,
+        seq: u32,
+        time: u64,
+    },
+    /// The change failed; `partial` when the system no longer is as before (undo puts it back).
+    Failed {
+        batch: u64,
+        seq: u32,
+        time: u64,
+        error: String,
+        partial: bool,
+    },
+    /// Not made: its target was no longer what the preview showed, or the batch stopped before
+    /// it (its intent, written with its chunk's, is void).
+    Skipped {
+        batch: u64,
+        seq: u32,
+        time: u64,
+        reason: String,
+    },
+    End {
+        batch: u64,
+        time: u64,
+        #[serde(flatten)]
+        end: End,
+    },
+    UndoIntent {
+        batch: u64,
+        seq: u32,
+        time: u64,
+    },
+    Undone {
+        batch: u64,
+        seq: u32,
+        time: u64,
+    },
+    /// The undo failed; `partial` when it put part back before failing (the target is then
+    /// neither as before nor as after).
+    UndoFailed {
+        batch: u64,
+        seq: u32,
+        time: u64,
+        error: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        partial: bool,
+    },
+    /// The holding item is about to be deleted for good: from here on the change can't be
+    /// undone.
+    PurgeIntent {
+        batch: u64,
+        seq: u32,
+        time: u64,
+    },
+    Purged {
+        batch: u64,
+        seq: u32,
+        time: u64,
+    },
+    Recovered {
+        batch: u64,
+        seq: u32,
+        time: u64,
+        #[serde(flatten)]
+        found: Found,
+    },
+}
+
+/// Why the journal can't be used.
+#[derive(Debug)]
+pub enum JournalError {
+    Io(io::Error),
+    /// Another Mister Cleaner holds it.
+    Busy,
+    /// Line `line` (from 1) is damaged and good lines follow it, or it starts a batch already
+    /// started.
+    Corrupt {
+        line: usize,
+    },
+    /// Written by a newer Mister Cleaner.
+    NewerFormat(u32),
+}
+
+impl std::fmt::Display for JournalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            JournalError::Io(e) => write!(f, "the change journal can't be read or written: {e}"),
+            JournalError::Busy => f.write_str("another Mister Cleaner is using the change journal"),
+            JournalError::Corrupt { line } => {
+                write!(f, "the change journal is damaged at line {line}")
+            }
+            JournalError::NewerFormat(n) => write!(
+                f,
+                "the change journal was written by a newer Mister Cleaner (format {n})"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for JournalError {}
+
+impl From<io::Error> for JournalError {
+    fn from(e: io::Error) -> JournalError {
+        JournalError::Io(e)
+    }
+}
+
+/// The open journal, locked for this engine.
+pub(crate) struct Journal {
+    file: File,
+    /// The journal's path.
+    path: std::path::PathBuf,
+    _lock: File,
+}
+
+/// Where a rewritten journal is written before it takes the journal's place.
+const NEW: &str = "journal.jsonl.new";
+
+impl Journal {
+    /// Opens (or starts) the journal in `dir`, drops a cut last line, and returns its records.
+    pub(crate) fn open(dir: &Path) -> Result<(Journal, Vec<Record>), JournalError> {
+        fs::create_dir_all(dir)?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(LOCK))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(JournalError::Busy),
+            Err(TryLockError::Error(e)) => return Err(e.into()),
+        }
+        // A rewrite cut by a crash before it took the journal's place: the journal is whole.
+        match fs::remove_file(dir.join(NEW)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        let path = dir.join(FILE);
+        let (records, good_len, total_len) = parse_file(&path)?;
+        if good_len < total_len {
+            // A line the crash cut: dropped, so the next record starts on a line of its own.
+            let f = OpenOptions::new().write(true).open(&path)?;
+            f.set_len(good_len)?;
+            f.sync_all()?;
+        }
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut journal = Journal {
+            file,
+            path,
+            _lock: lock,
+        };
+        let records = if records.is_empty() {
+            let header = Record::Header { format: FORMAT };
+            journal.append(&header)?;
+            vec![header]
+        } else {
+            records
+        };
+        Ok((journal, records))
+    }
+
+    /// Replaces the journal with these records: written whole and flushed beside it, then put in
+    /// its place with one rename. A crash before the rename leaves the old journal; after, the
+    /// new one.
+    pub(crate) fn rewrite(&mut self, records: &[Record]) -> io::Result<()> {
+        let new = self.path.with_file_name(NEW);
+        let mut lines = Vec::new();
+        for r in records {
+            serde_json::to_writer(&mut lines, r).map_err(io::Error::other)?;
+            lines.push(b'\n');
+        }
+        {
+            let mut f = File::create(&new)?;
+            f.write_all(&lines)?;
+            f.sync_all()?;
+        }
+        // The old journal's handle goes first; the new file is appended to from here on.
+        self.file = OpenOptions::new().append(true).open(&new)?;
+        fs::rename(&new, &self.path)
+    }
+
+    /// Appends one record and flushes it to the disk.
+    pub(crate) fn append(&mut self, record: &Record) -> io::Result<()> {
+        self.append_all(std::slice::from_ref(record))
+    }
+
+    /// Appends records in one write and flushes them to the disk.
+    pub(crate) fn append_all(&mut self, records: &[Record]) -> io::Result<()> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let mut lines = Vec::new();
+        for r in records {
+            serde_json::to_writer(&mut lines, r).map_err(io::Error::other)?;
+            lines.push(b'\n');
+        }
+        self.file.write_all(&lines)?;
+        self.file.sync_data()
+    }
+}
+
+/// Sets a journal that can't be opened (damaged, [`JournalError::Corrupt`]) aside, untouched, as
+/// `journal.damaged-<n>.jsonl` in the same folder, so a new one can start; returns where it went.
+/// The holding area stays as it is: its items keep their batch folders, and new batches are
+/// numbered after them. Refused while an engine holds the journal ([`JournalError::Busy`]).
+pub fn set_aside(dir: &Path) -> Result<std::path::PathBuf, JournalError> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(JournalError::Busy),
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    }
+    let mut n = 1;
+    let to = loop {
+        let to = dir.join(format!("journal.damaged-{n}.jsonl"));
+        if fs::symlink_metadata(&to).is_err() {
+            break to;
+        }
+        n += 1;
+    };
+    fs::rename(dir.join(FILE), &to)?;
+    Ok(to)
+}
+
+/// Reads a journal without opening it for writing (a support tool, a test): its records, a cut
+/// last line left out.
+pub fn read(path: &Path) -> Result<Vec<Record>, JournalError> {
+    parse_file(path).map(|(records, _, _)| records)
+}
+
+/// Records, the length of the good part, the file's length.
+fn parse_file(path: &Path) -> Result<(Vec<Record>, u64, u64), JournalError> {
+    let mut bytes = Vec::new();
+    match File::open(path) {
+        Ok(mut f) => {
+            f.read_to_end(&mut bytes)?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), 0, 0)),
+        Err(e) => return Err(e.into()),
+    }
+    let mut records = Vec::new();
+    let mut good_len = 0usize;
+    let mut bad_line = None;
+    let mut pos = 0usize;
+    let mut line_no = 0usize;
+    let mut started = std::collections::HashSet::new();
+    while pos < bytes.len() {
+        line_no += 1;
+        let end = bytes[pos..].iter().position(|&b| b == b'\n');
+        let (line, next, complete) = match end {
+            Some(n) => (&bytes[pos..pos + n], pos + n + 1, true),
+            None => (&bytes[pos..], bytes.len(), false),
+        };
+        let parsed = if complete {
+            serde_json::from_slice::<Record>(line).ok()
+        } else {
+            None
+        };
+        match parsed {
+            Some(record) => {
+                if bad_line.is_some() {
+                    return Err(JournalError::Corrupt {
+                        line: bad_line.unwrap_or(line_no),
+                    });
+                }
+                // A batch number started twice: the engine never writes one (it numbers each
+                // batch after the last), so the journal was edited or pieced together.
+                if let Record::Batch { batch, .. } = &record
+                    && !started.insert(*batch)
+                {
+                    return Err(JournalError::Corrupt { line: line_no });
+                }
+                records.push(record);
+                good_len = next;
+            }
+            None => {
+                bad_line.get_or_insert(line_no);
+            }
+        }
+        pos = next;
+    }
+    if let Some(Record::Header { format }) = records.first() {
+        if *format > FORMAT {
+            return Err(JournalError::NewerFormat(*format));
+        }
+    } else if !records.is_empty() {
+        return Err(JournalError::Corrupt { line: 1 });
+    }
+    Ok((records, good_len as u64, bytes.len() as u64))
+}
+
+impl Record {
+    /// The batch a record is about; none for the header.
+    pub fn batch(&self) -> Option<u64> {
+        match self {
+            Record::Header { .. } => None,
+            Record::Batch { batch, .. }
+            | Record::RestorePoint { batch, .. }
+            | Record::Intent { batch, .. }
+            | Record::Done { batch, .. }
+            | Record::Failed { batch, .. }
+            | Record::Skipped { batch, .. }
+            | Record::End { batch, .. }
+            | Record::UndoIntent { batch, .. }
+            | Record::Undone { batch, .. }
+            | Record::UndoFailed { batch, .. }
+            | Record::PurgeIntent { batch, .. }
+            | Record::Purged { batch, .. }
+            | Record::Recovered { batch, .. } => Some(*batch),
+        }
+    }
+}
+
+/// Where a change stands, from its records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Its intent is written, its outcome isn't (a crash cut it, until the engine recovers it).
+    Pending,
+    Done,
+    /// It failed; `partial` when it changed something before failing (undo can put it back).
+    Failed {
+        partial: bool,
+    },
+    /// Its undo's intent is written, the outcome isn't.
+    Undoing,
+    Undone,
+    /// Its holding item is being deleted: it can no longer be undone.
+    Purging,
+    Purged,
+    /// The system is neither as before nor as after; undo needs `force`.
+    Unknown(String),
+}
+
+/// One change of a batch, as the journal tells it.
+#[derive(Clone, Debug)]
+pub struct StepView {
+    pub seq: u32,
+    pub time: u64,
+    pub step: Step,
+    pub status: Status,
+    /// The last failed undo's error, if any.
+    pub last_error: Option<String>,
+}
+
+/// One batch, as the journal tells it.
+#[derive(Clone, Debug)]
+pub struct BatchView {
+    pub id: u64,
+    pub time: u64,
+    pub title: String,
+    pub changes: usize,
+    /// What the batch left alone; its undos leave it alone too.
+    pub exclusions: Exclusions,
+    pub restore_point: Option<RestorePointRecord>,
+    pub end: Option<End>,
+    pub steps: BTreeMap<u32, StepView>,
+    /// Changes not made, with why.
+    pub skipped: Vec<(u32, String)>,
+}
+
+/// Folds records into batches, in order.
+pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
+    fn set(
+        batches: &mut BTreeMap<u64, BatchView>,
+        batch: u64,
+        seq: u32,
+        f: impl FnOnce(&mut StepView),
+    ) {
+        if let Some(s) = batches.get_mut(&batch).and_then(|b| b.steps.get_mut(&seq)) {
+            f(s);
+        }
+    }
+    match record {
+        Record::Header { .. } => {}
+        Record::Batch {
+            batch,
+            time,
+            title,
+            changes,
+            exclusions,
+        } => {
+            batches.insert(
+                *batch,
+                BatchView {
+                    id: *batch,
+                    time: *time,
+                    title: title.clone(),
+                    changes: *changes,
+                    exclusions: exclusions.clone(),
+                    restore_point: None,
+                    end: None,
+                    steps: BTreeMap::new(),
+                    skipped: Vec::new(),
+                },
+            );
+        }
+        Record::RestorePoint { batch, result, .. } => {
+            if let Some(b) = batches.get_mut(batch) {
+                b.restore_point = Some(result.clone());
+            }
+        }
+        Record::Intent {
+            batch,
+            seq,
+            time,
+            step,
+        } => {
+            if let Some(b) = batches.get_mut(batch) {
+                b.steps.insert(
+                    *seq,
+                    StepView {
+                        seq: *seq,
+                        time: *time,
+                        step: (**step).clone(),
+                        status: Status::Pending,
+                        last_error: None,
+                    },
+                );
+            }
+        }
+        Record::Done { batch, seq, .. } => set(batches, *batch, *seq, |s| s.status = Status::Done),
+        Record::Failed {
+            batch,
+            seq,
+            error,
+            partial,
+            ..
+        } => set(batches, *batch, *seq, |s| {
+            s.status = Status::Failed { partial: *partial };
+            s.last_error = Some(error.clone());
+        }),
+        Record::Skipped {
+            batch, seq, reason, ..
+        } => {
+            if let Some(b) = batches.get_mut(batch) {
+                // A change whose intent was written with its chunk's, never made.
+                b.steps.remove(seq);
+                b.skipped.push((*seq, reason.clone()));
+            }
+        }
+        Record::End { batch, end, .. } => {
+            if let Some(b) = batches.get_mut(batch) {
+                b.end = Some(end.clone());
+            }
+        }
+        Record::UndoIntent { batch, seq, .. } => {
+            set(batches, *batch, *seq, |s| s.status = Status::Undoing)
+        }
+        Record::Undone { batch, seq, .. } => {
+            set(batches, *batch, *seq, |s| s.status = Status::Undone)
+        }
+        Record::UndoFailed {
+            batch,
+            seq,
+            error,
+            partial,
+            ..
+        } => set(batches, *batch, *seq, |s| {
+            // The change stands; or, partly undone, neither stands nor is undone: what the undo
+            // needs is kept, and the next undo needs `force`.
+            s.status = if *partial {
+                Status::Unknown(format!("partly undone: {error}"))
+            } else {
+                Status::Done
+            };
+            s.last_error = Some(error.clone());
+        }),
+        Record::PurgeIntent { batch, seq, .. } => {
+            set(batches, *batch, *seq, |s| s.status = Status::Purging)
+        }
+        Record::Purged { batch, seq, .. } => {
+            set(batches, *batch, *seq, |s| s.status = Status::Purged)
+        }
+        Record::Recovered {
+            batch, seq, found, ..
+        } => set(batches, *batch, *seq, |s| {
+            s.status = match found {
+                Found::Applied | Found::NotUndone => Status::Done,
+                Found::NotApplied => Status::Failed { partial: false },
+                Found::Partial => Status::Failed { partial: true },
+                Found::Undone => Status::Undone,
+                Found::Purged => Status::Purged,
+                Found::Unknown(why) => Status::Unknown(why.clone()),
+            }
+        }),
+    }
+}

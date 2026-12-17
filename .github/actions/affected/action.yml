@@ -39,6 +39,12 @@ runs:
         elif [ "$EVENT" = pull_request ]; then
           echo "::warning::The base branch has no tools/ci/affected.py yet: this run uses the pull request's own copy."
         fi
-        # python3 on GitHub's runners; a self-hosted Windows runner may have only `python`.
-        py=$(command -v python3 || command -v python)
+        # The first of python3 and python that runs a script and is 3.11 or later (tomllib). A name
+        # found on the PATH may be the Microsoft Store's stand-in on a self-hosted Windows runner,
+        # which runs nothing: each is tried by running it. None: the step fails (no silent skip).
+        py=
+        for c in python3 python; do
+          "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break
+        done
+        [ -n "$py" ] || { echo "::error::No Python 3.11 or later on this runner (tried python3, python)."; exit 1; }
         "$py" -I "$analyzer" --repo "$GITHUB_WORKSPACE" --base HEAD^1 --event "$EVENT" --github-output --summary

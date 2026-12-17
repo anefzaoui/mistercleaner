@@ -2286,9 +2286,23 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "mcl-crash",
+ "mcl-ipc",
+ "mcl-version",
  "raw-window-handle",
+ "tempfile",
+ "tracing",
  "windows-sys 0.61.2",
- "winresource",
+]
+
+[[package]]
+name = "mcl-changes"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]

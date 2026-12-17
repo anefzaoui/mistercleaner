@@ -9,7 +9,8 @@ Ported from Mister Download Manager's tools/ci/affected.py and cut to what Miste
 system (Windows) and Rust crates only. Like Chromium's `gn analyze`, the changed files are mapped
 to the crates that own them or read them, then to every crate that depends on those (the
 workspace's manifests, dev-dependencies included). A member patched in for an outside crate
-([patch.*] or [replace]) may be built through any outside crate, so it reaches every member.
+([patch.*] or [replace] in the root manifest, [patch.*] or `paths` in .cargo/config.toml) may be
+built through any outside crate, so it reaches every member.
 Anything it can't decide runs everything. A full run is chosen for every event but a pull request
 (main's pushes, the nightly, manual runs), for a root file (Cargo.lock, the toolchain, the CI
 workflow, this analyzer), for a file no rule knows, and for any error (a missing base, git failing,
@@ -55,8 +56,8 @@ ROOT_FULL = [
 # Inputs outside a crate's own folder, and the crates that read them. Every rule that matches a
 # file applies (a crate's own files get their crate as well). `crates` are package names. A new
 # file a crate reads from outside its folder (include_str!, include_bytes!, a build script, a
-# test reading a file, a manifest's `[lib] path` or `build`) must be matched here: tools/ci/tests
-# checks every such read.
+# test reading a file, a file it may write first, a manifest's `[lib] path` or `build` and the
+# modules that file declares) must be matched here: tools/ci/tests checks every such read.
 @dataclass(frozen=True)
 class Rule:
     pattern: str
@@ -158,9 +159,10 @@ def matches(path: str, pattern: str) -> bool:
 class Graph:
     dirs: dict[str, str]  # crate folder (relative, "crates/app") -> package name
     deps: dict[str, set[str]]  # package -> workspace packages it depends on (any kind)
-    # Members swapped in for an outside crate ([patch.*] or [replace]). Any crate may build with
-    # one through an outside crate (the app uses eframe, which uses a patched winit), which the
-    # members' manifests don't show: a change to one reaches every member.
+    # Members swapped in for an outside crate ([patch.*] or [replace], in the root manifest or the
+    # workspace's .cargo/config.toml). Any crate may build with one through an outside crate (the
+    # app uses eframe, which uses a patched winit), which the members' manifests don't show: a
+    # change to one reaches every member.
     patched: set[str] = field(default_factory=set)
 
     def owner(self, path: str) -> str | None:
@@ -197,6 +199,14 @@ def read_toml(path: Path) -> dict:
     import tomllib
 
     return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+def cargo_configs(root: Path) -> list[dict]:
+    """The workspace's own Cargo configuration: `.cargo/config.toml`, and `.cargo/config` (its
+    older name, which Cargo still reads). Paths in it are relative to `root`, the folder that holds
+    `.cargo`."""
+    folder = root / ".cargo"
+    return [read_toml(folder / n) for n in ("config", "config.toml") if (folder / n).is_file()]
 
 
 def dep_tables(manifest: dict) -> list[dict]:
@@ -236,12 +246,23 @@ def package_id_name(spec: str) -> str:
     return url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
 
 
-def patched_names(root: Path, top: dict, by_dir: dict[Path, str]) -> dict[str, str]:
-    """Outside crates a member replaces ([patch.<source>] or [replace] with a path): the crate's
-    name -> the member. A crate that depends on that name by version builds with the member."""
+def patch_entries(table: dict) -> list[tuple[str, object]]:
+    """(name, spec) for each crate a `[patch.<source>]` table swaps in."""
+    patch = table.get("patch", {})
+    sources = patch.values() if isinstance(patch, dict) else []
+    return [(k, v) for source in sources if isinstance(source, dict) for k, v in source.items()]
+
+
+def patched_names(root: Path, top: dict, by_dir: dict[Path, str],
+                  configs: list[dict] | None = None) -> dict[str, str]:
+    """Outside crates a member replaces ([patch.<source>] or [replace] with a path, in the root
+    manifest or in `configs`, the workspace's Cargo configuration): the crate's name -> the member.
+    A crate that depends on that name by version builds with the member."""
     out: dict[str, str] = {}
-    entries = [(k, v) for source in top.get("patch", {}).values() if isinstance(source, dict)
-               for k, v in source.items()]
+    entries = patch_entries(top)
+    # [patch] in .cargo/config.toml works as in the manifest, its paths from the same root.
+    for config in configs or []:
+        entries += patch_entries(config)
     # [replace]'s keys are package ids ("name:version", "name@version" or a URL with `#name`).
     entries += [(package_id_name(k), v) for k, v in top.get("replace", {}).items()]
     for key, spec in entries:
@@ -249,6 +270,14 @@ def patched_names(root: Path, top: dict, by_dir: dict[Path, str]) -> dict[str, s
             member = by_dir.get((root / spec["path"]).resolve())
             if member is not None:
                 out[spec.get("package", key)] = member
+    # Path overrides (`paths = ["crates/x"]` in the configuration): the folder's crate stands in
+    # for every outside crate of its own name.
+    for config in configs or []:
+        paths = config.get("paths", [])
+        for p in paths if isinstance(paths, list) else []:
+            member = by_dir.get((root / p).resolve()) if isinstance(p, str) else None
+            if member is not None:
+                out[member] = member
     return out
 
 
@@ -270,7 +299,7 @@ def load_graph(root: Path) -> Graph:
         dirs[d.relative_to(root).as_posix()] = name
         by_dir[d.resolve()] = name
         manifests[name] = (d, manifest)
-    patched = patched_names(root, top, by_dir)
+    patched = patched_names(root, top, by_dir, cargo_configs(root))
     deps: dict[str, set[str]] = {n: set() for n in manifests}
     for name, (d, manifest) in manifests.items():
         for table in dep_tables(manifest):

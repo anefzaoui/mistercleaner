@@ -58,6 +58,18 @@ impl Section {
     }
 }
 
+/// A section named on the command line or by a second launch (`registry`, `tools/startup`): the
+/// section, when it is one of [`Section::ALL`], and the sub-page, when it is one of its pages.
+pub fn target(id: &str) -> Option<(Section, Option<String>)> {
+    let (s, page) = match id.split_once('/') {
+        Some((s, p)) => (s, Some(p)),
+        None => (id, None),
+    };
+    let section = Section::from_id(s)?;
+    let page = page.filter(|p| section.pages().iter().any(|x| x.id == *p));
+    Some((section, page.map(str::to_owned)))
+}
+
 /// A sub-page of a section: its command-line id and label.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Page {
@@ -107,3 +119,23 @@ pub const SYSINFO: &[Page] = &[
     p("peripherals", "Peripherals"),
     p("network", "Network"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_target_is_a_known_section_and_page() {
+        assert_eq!(target("registry"), Some((Section::Registry, None)));
+        assert_eq!(
+            target("tools/startup"),
+            Some((Section::Tools, Some("startup".into())))
+        );
+        // An unknown page: the section alone.
+        assert_eq!(target("tools/nothing"), Some((Section::Tools, None)));
+        assert_eq!(target("registry/startup"), Some((Section::Registry, None)));
+        for unknown in ["", "nothing", "Registry", "../registry", "tools\\startup"] {
+            assert_eq!(target(unknown), None, "{unknown:?}");
+        }
+    }
+}

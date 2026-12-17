@@ -5,12 +5,81 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
-| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below). The app doesn't use it yet |
-| `crates/ipc` (`mcl-ipc`) | the data folder (`MCL_DATA_DIR`, else a writable `data` folder beside the program, else `%APPDATA%\MisterCleaner`), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`). The app doesn't use it yet |
+| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
+| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), which the app doesn't use yet |
+| `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app doesn't use it yet; the cleaners must leave `<data>\updates` alone |
-| `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info. The app doesn't use it yet |
+| `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app doesn't use it yet |
+
+## The data folder
+
+Mister Cleaner always runs as administrator, while the places its data goes can be changed by any
+program of the user, unelevated. So the data folder is the first of these places that is neither
+a link (a junction, symbolic link or mount point) nor under one, unless an administrator made that
+link and keeps it (`trust.rs`): owned by the Administrators, the system or TrustedInstaller (an
+owner an unelevated program can't give what it makes), giving the user's unelevated programs no
+right to change or remove it, in a folder that doesn't let them remove what it holds (a profile
+moved to another disk by a junction, Windows' own links; `win32.rs` asks Windows what those
+programs may do). A link an administrator made in the user's own folders is refused: they could
+move it where Mister Cleaner's folder goes.
+
+1. `MCL_DATA_DIR`, read in debug builds (tests, `cargo run`, `tools/dev/shot.ps1`) and with the
+   `dev` feature only; a release ignores it. Refused, there is no data folder: a test copy never
+   falls back on the installed copy's.
+2. A portable copy's `data` folder: a copy is portable when the file `mistercleaner.portable` is
+   beside the program (a `data` folder alone is not enough: an elevated app can write one
+   anywhere, Program Files included). The folder is made when missing, and must take a test write.
+3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+
+The place taken is made when missing, then held for the run (`win32.rs`): opened without sharing
+delete, so no one can rename, remove or replace it, nor move a folder above it, until the app
+ends, and checked through that handle, so what was checked is what stays: a folder, not a link
+nor a file; and, in an elevated copy, one the user's unelevated programs neither made nor can
+change (owned by the Administrators, the system or TrustedInstaller, giving them no right to
+change it). A folder they made beforehand, waiting where Mister Cleaner's goes or left by a copy
+that wasn't elevated, is refused rather than given the app's rule: whatever they put or linked in
+it would stay. From then on the data folder is the path the held folder has, links resolved (a
+moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
+elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
+
+Why a place was passed over goes to the log. The folder is checked again each time it is made or
+used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
+inherited, and owned by the Administrators when Mister Cleaner runs elevated: full control for
+the Administrators and the system; for the account, read only when Mister Cleaner runs elevated (the account's other programs run unelevated under it, so they can
+read the log but can't add, change or remove anything in the folder, nor rewrite its rule; the
+folder above it is theirs, so the hold is what keeps the folder itself where it is), full control
+in a development copy that isn't elevated. No one else.
+
+With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
+folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
+first lines say why; it runs without settings or single instance.
+
+## One running copy
+
+The first copy takes `instance.lock`, marks itself running (the named mutex
+`MisterCleaner.Running`, for the installer) and listens before its window opens. A second launch
+hands its command line over and ends: `/show <section>` (or `--section`) selects that section and
+brings the window forward, a plain launch brings it forward, `/exit` closes it. Debug test copies
+run with `MCL_NO_FOREGROUND=1` never take the foreground.
+
+A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
+again for 10 s: a starting copy takes its command once it listens, and an ending one, which
+answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
+the app again at once still leaves one copy. A launch still turned away after 10 s (a copy that
+holds the lock but doesn't take commands) ends, and says why in `logs\launch.log` in the data
+folder (`mcl.log` is the running copy's alone). A lock nobody can take (no data folder, a file in
+its place, an access rule) is not waited for: the copy runs on its own and its log says why. The
+launch passes its right to the foreground on only once the running copy has taken its command,
+to that copy; the window tries to come forward for a second, then flashes its taskbar button.
+
+When the window closes, the channel's gate closes first, under the lock it hands commands over
+under, and what came before it is taken: a command is either taken by the window, which then
+stays open for it, or answered `gone` and taken by the next copy, never answered `ok` and lost.
+The copy lets go of the lock only after the log's last line.
+
+## The log
 
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
@@ -36,12 +105,188 @@ dump names only with `--native-debug-info`, and only on a local drive. The app's
 hook, the freeze watchdog, starting the monitor, the session's end, the report window) comes
 with its wiring.
 
+## The change engine (`crates/changes`)
+
+Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed,
+journalled with its old value, and can be undone (#18).
+
+**Changes** (`Change`), each with its target, the state the engine reads before and after
+(`State`), and its undo (`Change::undo`):
+
+| Change | Old state kept | Undo |
+|---|---|---|
+| `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
+| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
+| `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
+| `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
+| `ServiceStart` | the start type (delayed included) | exact |
+| `Task` | on or off | exact |
+| `HideMenuEntry` | the `Blocked` or `LegacyDisable` value | exact (it is a registry value) |
+| `RemovePackage` | name, publisher, version, Store family | none by the engine: a Store app comes back from the Store; a provisioned app or a desktop program only with the restore point. The preview says so |
+
+**A batch** (`Engine::run`, from an `Engine::preview` the person saw): a restore point first (if
+none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). Then the
+changes in order, in chunks of up to 256: each target is read again (changed since the preview:
+skipped, never touched) and what its undo needs is saved; the chunk's intents are written to the
+journal and flushed to the disk; then each change is checked once more right before it is made
+(the checks below, nothing remembered from the changes before it) and made through a handle
+the system checks against the file id that check read; their outcomes are written and flushed.
+Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
+A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
+made without it.
+
+**Failure halfway:** the first change that fails stops the batch (`Outcome::Halted`). The
+changes before it stay made; the rest of its chunk is journalled as not made; the caller offers
+`undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
+automatic undo that failed in turn would leave a state nobody chose.
+
+**The engine's folder** is `%ProgramData%\Mister Cleaner\changes`, which only administrators can
+write: Mister Cleaner runs elevated and acts on what its journal says (an undo moves files, a
+purge deletes them), so a folder any program could write would let it steer those.
+`System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
+Administrators only) and refuses one that others can write, or that has a folder others can
+write, or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
+(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so
+none can be swapped while it works. The export hash catches damage, not forgery: the DACL does
+that.
+
+**The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
+(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
+`{"t":"header","format":1}`, then per batch: `batch` (id, time, title, count), `restore_point`
+(made or failed, and whether the caller went on), per change an `intent` (batch, number, time,
+the change, old and new state, created keys, holding item, export hash) and its outcome (`done`,
+`failed` with `partial`, or `skipped`), and `end` (complete, halted, cancelled, interrupted). Undo
+and purge are journalled the same way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` /
+`purged`). Times are milliseconds since 1970. A last line cut by a crash is dropped on opening; a
+damaged line with good ones after it stops the journal from opening rather than guessing, and
+`journal::set_aside` moves it aside, untouched, so a new one can start. `Engine::compact`
+rewrites the journal (beside it, flushed, then one rename) without the batches nothing is left
+to do for, so it grows with what can still be undone, not with history.
+
+**After a crash**, opening replays the journal and looks at the system for each change with an
+intent and no outcome: as after → applied; as before → not applied; a key partly removed →
+partial (its undo imports what is missing); anything else → unknown (undo needs `force`). An undo
+or purge cut short is settled the same way; batches without an end are ended as interrupted.
+
+**Undo** (`undo_change`, `undo_batch` last change first, `undo_since` a time, newest batch
+first) needs only the journal. It refuses, and says why, when a later change on the same target
+still stands (undo that first), when the target was changed since by something else (`force`
+writes the old state over it), when the holding item was purged, or when the target's place
+fails the checks below, made right before each undo with the batch's own exclusions (kept in its
+journal record): an undo never puts a file back through a junction made since. An undo that
+fails partway is recorded as partly undone: its holding item is kept, and the next undo needs
+`force`.
+
+**The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only
+by `Engine::purge(before)`, for batches older than a time whose changes are all settled; a
+change cut by a crash, of unknown outcome, partly undone, or of a batch that hasn't ended keeps
+its item. Once a purge's intent is written, the change can't be undone any more. An item's place
+is worked out from its batch and number, never read from the journal's text, so an edited
+journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>` folder when it
+starts and takes the next number while one is there, so a lost journal never starts again over
+items still held. Only what is on the holding area's volume is taken: a move there is a rename,
+which keeps rights, streams, attributes and hard links and can't fill another drive (a holding
+folder per volume is for later). A held item is for administrators only while it is held
+(`HELD_SECURITY`): its own security descriptor is kept in its step and put back before it moves
+back, and opening after a crash locks down an item a crash left open. An empty folder is
+listed on its own handle before it moves and again once it is held: a file made in it on the
+way sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
+`Engine::purge_orphaned` deletes one when a person says so. A purge deletes by handle, checked
+against the held item's file id, and never enters a junction swapped in during it.
+
+**Never its own files, never by pattern, never through a link.** Each change names one exact
+target. Every file or folder change is checked in the preview and again right before it is made
+(a plan can go stale: a folder swapped for a junction, a file replaced), and is skipped, left
+untouched, when:
+
+- a part of its path, or of its declared root, is `.` or `..` (never resolved by text);
+- a junction, symbolic link or mount point is anywhere on its path, the target included
+  (`System::link_on_path`, each part opened without following it);
+- it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:
+  logs, settings, update files; the program's folder), compared by file identity (volume serial
+  and file id, `System::file_id`) so short names, trailing dots and `\\?\` forms can't get
+  around it, and by its normal spelling;
+- the same for the person's exclusions (`Exclusions`, given to `preview_excluding`);
+- it is there but its file system gives no file id (FAT, exFAT, a share): nothing above could
+  be checked;
+- it is on another volume than the holding area;
+- it isn't inside the root its cleaner declared (`root`, by identity);
+- it empties a file with more than one hard link (the others would be emptied too).
+
+The file id the preview read is pinned in the change's step: a target swapped for another
+file or folder of the same name since the preview is left untouched. A path that names a
+stream (`:` after the drive letter) is refused. An undo also checks the place it moves back to:
+the nearest folder above that exists is opened without following a link and compared with the
+id read in the check, so a junction swapped onto the way back is never entered.
+
+Then the system acts on a handle: it opens the target without following a link and compares the
+file id, volume and final path on that handle with what the engine checked, and moves (a rename
+by handle), copies, empties or writes back through it. A swap between the check and the call is
+`ErrorKind::Changed`: nothing done, the change skipped. Within a batch, two changes overlap when
+their paths do or their file ids do (a short 8.3 name and the long one are one place).
+
+**Registry keys** are compared in one spelling (`hives.rs`): `HKCU` as `HKU\<SID>` (the SID from
+`System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as
+`WOW6432Node` where WOW64 redirects (Microsoft's table of shared and redirected keys, Windows 7
+and later) and WOW64's compatibility links folded, `CurrentControlSet` as the control set
+`SYSTEM\Select` names (an unreadable or invalid `Select\Current` keeps the engine closed),
+its `Hardware Profiles\Current` as `Hardware Profiles\0001` (what `HKCC` shows). Only `\`
+separates a key's parts: `/` is part of a name. The engine hands the system only these real
+keys, and the system opens each part with `REG_OPTION_OPEN_LINK` and refuses a link key anywhere
+on the way (`KeyLink`). Own keys and exclusions are matched in both views. Changes through `HKCR`
+or `HKCC` are refused (views of other keys, where a write can land in another hive than the one
+read; an exclusion through them holds for every key they show). Registry changes are refused for
+the program's own keys and for excluded keys, and a key is never removed when an exclusion lies
+under it. A hive (`HKLM\SOFTWARE`, `SYSTEM`, `SAM`, `SECURITY`, `HARDWARE`, `BCD…`,
+`COMPONENTS`, `DRIVERS`, `HKU\<SID>`, `HKU\<SID>_Classes`), a control set, and the trunks every
+program's keys hang from (`HKLM\SOFTWARE\Microsoft`, `\Classes`, `\Policies`, `\WOW6432Node`,
+`HKCU\Software`, a control set's `Services`, …, in both views) are never removed whole. An
+undo removes only created keys that are the value's own key or above it, never a trunk,
+whatever the journal says; a journal with one batch started twice is damage. A key whose
+security
+descriptor can't be read isn't removed, and its export keeps its class and whether it is
+volatile. The registry side of `System` never follows a symbolic key, and a key's removal opens
+each subkey with `REG_OPTION_OPEN_LINK` (not `RegDeleteTreeW`, which follows link subkeys).
+
+**Apps:** a desktop program whose uninstaller is registered for the account (`HKCU`) isn't
+removed: anything the account runs could have written that command, and Mister Cleaner would run
+it as administrator. Only `HKLM` uninstall commands run, never through a shell. A desktop
+program's id is read strictly (`PackageId::desktop_app`: `<name>` or `HKLM32\<name>`, one key
+name, nothing else); any other is refused.
+
+**The log** gets batch numbers, counts by kind (`Preview::summary`), and error kinds and codes.
+Never a path, key, value or error text. The journal has them (undo needs them); it stays in the
+engine's folder and never goes into a crash report.
+
+**The Windows side** is the `System` trait (`crates/changes/src/system.rs`), whose documentation
+is the contract its implementation in the app's `win32.rs` keeps: exact targets only, all or
+nothing where possible, "missing" as `Ok(None)`, Windows error codes, no elevation of its own,
+Unicode only, a moved folder's links moved as links, no restore point reported that Windows
+didn't make (it makes at most one a day), file operations on a handle checked against the
+engine's file id, moves only within one volume, no file id where the file system has no stable
+one, an admin-only engine folder. Its module documentation ends with the checklist the
+implementation is reviewed against, point by point, each with a VM test. Tests use `FakeSystem`
+(feature `fake`), an in-memory Windows
+with failures, crashes and other programs' steps (`before_op`, `after_op`) on demand.
+
+Still to do on the Windows side, by that contract: the `win32.rs` implementation itself; a
+holding folder per volume (admin-only) so files on other drives can be taken; running an
+account's uninstaller de-elevated instead of refusing it.
+
+**Custom Clean's hand-over (#19):** a `File { path, size, truncate }` target becomes `Remove`
+(or `Truncate` when `truncate`), with its declared root as `root`; a `Folder` target
+`RemoveEmptyFolder` (in the plan's order, deepest first); a `RegistryValue` `DeleteValue`; a
+`RegistryKey` `DeleteKey` (keys named in their hive, never through `HKCR`). The person's
+exclusions go to `preview_excluding`.
+
 The app's own files:
 
 | File | What it holds |
 |---|---|
 | `main.rs` | the program: calls `lib.rs`'s `main`, nothing else |
 | `lib.rs` | start: the command line picks the role (the app, `--measure`, the `--crash-monitor` stub); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
+| `startup.rs` | the folders' access rule, the link check and the hold, the log's start (its first lines: version, Windows, elevation, the data folder; the temporary folder when there is none) and its end |
+| `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
 | `app.rs` | the main window: header, sidebar, bottom bar, the selected section; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `metrics.rs` | every measured size and position of the window's frame |
@@ -49,7 +294,7 @@ The app's own files:
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
-| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme) |
+| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
 
 The window is laid out by measured pixel positions, not by egui's flowing layout, so it can match
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which

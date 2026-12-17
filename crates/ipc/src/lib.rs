@@ -1,12 +1,17 @@
 //! Mister Cleaner's data folder, single instance and command channel.
 //!
-//! The data folder ([`data_dir`]) is `MCL_DATA_DIR` when it is set, else a writable `data` folder
-//! beside the program (portable mode), else `%APPDATA%\MisterCleaner`. The running app holds
-//! `instance.lock` there ([`instance_lock`]) and listens on a loopback port ([`serve`]), written
-//! with a random token to `ipc.json`; a second launch sends its command line ([`parse_args`])
-//! there as one JSON line carrying the token ([`Handover`]), and ends. Only connections from
-//! 127.0.0.1 with the right token are taken.
+//! The data folder ([`data_dir`]) is `MCL_DATA_DIR` when it is set (development and test builds
+//! only), else the `data` folder beside a portable copy (one with [`PORTABLE_MARKER`] beside the
+//! program), else `%APPDATA%\MisterCleaner`, else `%LOCALAPPDATA%\MisterCleaner`. Mister Cleaner
+//! runs as administrator, so a place that is or passes through a link (junction, symbolic link,
+//! mount point) an administrator doesn't keep is refused ([`trust`]), and the app holds the
+//! folder it takes for the run ([`take_dir`]). The running app holds `instance.lock` there
+//! ([`instance_lock`]) and listens on a loopback port ([`serve`]), written with a random token to
+//! `ipc.json`; a second launch sends its command line ([`parse_args`]) there as one JSON line
+//! carrying the token ([`Handover`]), and ends. Only connections from 127.0.0.1 with the right
+//! token are taken.
 
+pub mod trust;
 pub mod writable;
 
 use std::io::{BufRead, BufReader, Write};
@@ -19,8 +24,22 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// Gives a copy of Mister Cleaner a data folder of its own (tests, screenshots, a second copy):
-/// its own settings, lock and channel.
+/// its own settings, lock and channel. Read in development and test builds only
+/// ([`DATA_DIR_VAR_READ`]).
 pub const DATA_DIR_VAR: &str = "MCL_DATA_DIR";
+
+/// Whether [`DATA_DIR_VAR`] is read: in debug builds (tests, `cargo run`, tools/dev/shot.ps1)
+/// and builds with the `dev` feature, never in a release. Mister Cleaner always runs as
+/// administrator, and a variable any program of the user can set must not choose where it
+/// writes (#13).
+pub const DATA_DIR_VAR_READ: bool = cfg!(any(debug_assertions, feature = "dev"));
+
+/// The file beside the program that makes a copy portable: its data goes to the `data` folder
+/// beside it (made when missing), and nothing to the profile. Only the marker counts, not a
+/// `data` folder alone: an elevated app can write a `data` folder anywhere, Program Files
+/// included, so a folder that happens to be there says nothing (#13). Whoever can put the
+/// marker beside the program can replace the program itself.
+pub const PORTABLE_MARKER: &str = "mistercleaner.portable";
 
 /// The name of Mister Cleaner's folder in the profile's application data (and in the other
 /// places [`writable::app_places`] lists).
@@ -51,15 +70,18 @@ struct Endpoint {
     port: u16,
     token: String,
     /// The app's process id, so a second launch, which may bring windows to the front, can let
-    /// the app do it (`AllowSetForegroundWindow`).
+    /// the app do it (`AllowSetForegroundWindow`) once the app took its command ([`Taken`]).
     #[serde(default)]
     pid: u32,
 }
 
-/// The running app's process id, as its ipc.json says (None: not running).
-pub fn app_pid() -> Option<u32> {
-    let ep: Endpoint = serde_json::from_slice(&std::fs::read(endpoint_path()?).ok()?).ok()?;
-    (ep.pid != 0).then_some(ep.pid)
+/// A command the running app took: who took it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taken {
+    /// The app's process id, as the `ipc.json` the command went by says (read with its port and
+    /// token, in one read). Known only once an app with that file's token answered `ok`: a stale
+    /// file names no app that answers.
+    pub pid: Option<u32>,
 }
 
 /// One request line: the token from ipc.json and the command's fields.
@@ -94,24 +116,25 @@ impl Handover {
     }
 
     /// One attempt (see [`send`]).
-    pub fn send(&self) -> Result<(), SendError> {
-        ack(exchange(&self.cmd, Some(&self.id), ANSWER_WAIT))
+    pub fn send(&self) -> Result<Taken, SendError> {
+        let (answer, pid) = exchange(&self.cmd, Some(&self.id), ANSWER_WAIT)?;
+        ack(Ok(answer)).map(|()| Taken { pid })
     }
 
     /// Attempts until the app has it or `wait` passes: an app that is starting opens its
     /// channel within it, and one whose answer didn't come is asked again (it takes the
     /// command once: the same id).
-    pub fn send_waiting(&self, wait: Duration) -> Result<(), String> {
+    pub fn send_waiting(&self, wait: Duration) -> Result<Taken, String> {
         self.send_while(wait, || true)
     }
 
     /// [`Handover::send_waiting`], given up as soon as `running` says no app is there any more
     /// (asked after each failed attempt): `/exit`'s, whose app may quit before its answer comes.
-    pub fn send_while(&self, wait: Duration, running: impl Fn() -> bool) -> Result<(), String> {
+    pub fn send_while(&self, wait: Duration, running: impl Fn() -> bool) -> Result<Taken, String> {
         let start = std::time::Instant::now();
         loop {
             match self.send() {
-                Ok(()) => return Ok(()),
+                Ok(taken) => return Ok(taken),
                 Err(e) if start.elapsed() >= wait || !running() => return Err(e.to_string()),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -125,41 +148,121 @@ fn full(dir: PathBuf) -> PathBuf {
     std::path::absolute(&dir).unwrap_or(dir)
 }
 
-/// The app's data folder (settings, lock, channel, crash log): `MCL_DATA_DIR` when it is set
-/// (a separate copy with its own settings and channel: tests, screenshots), else a writable
-/// `data` folder beside the program (portable mode), else `%APPDATA%\MisterCleaner`.
+/// The app's data folder (settings, lock, channel, crash log), the first of these places that
+/// can be taken ([`take_dir`]: neither it nor a folder above it is a link an administrator
+/// doesn't keep, and, in the app, it is held for the run as a folder of its own):
+///
+/// 1. `MCL_DATA_DIR` (development and test builds only, [`DATA_DIR_VAR_READ`]): a separate copy
+///    with its own settings and channel (tests, screenshots). Refused, there is no data folder:
+///    a test copy never falls back on the installed copy's;
+/// 2. the `data` folder beside a portable copy ([`PORTABLE_MARKER`]), when it can be written;
+/// 3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+///
+/// Why a place was passed over is kept for the app's log ([`data_dir_refused`]); `None` when no
+/// place can be used (the app runs on without settings, log or single instance).
 ///
 /// Worked out once per run and kept: the window may ask for it often, and the portable check
 /// writes to the disk, which a slow disk would make the window wait for.
 pub fn data_dir() -> Option<PathBuf> {
-    static RESOLVED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    resolved().dir
+}
+
+/// Why each place before the data folder was passed over (a link on the way, a portable `data`
+/// folder that can't be written), in order: [`data_dir`] is worked out before the log starts,
+/// so the app logs these once it does. Empty when the first place was taken.
+pub fn data_dir_refused() -> Vec<String> {
+    resolved().refused
+}
+
+/// What [`data_dir`] worked out: the folder, and why the places before it were passed over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Resolved {
+    dir: Option<PathBuf>,
+    refused: Vec<String>,
+    /// The folder is a portable copy's `data` folder (its path may be written otherwise than
+    /// the program's: the path the hold gives, links resolved).
+    portable: bool,
+}
+
+fn resolved() -> Resolved {
+    static RESOLVED: OnceLock<Resolved> = OnceLock::new();
     once(&RESOLVED, || {
-        choose_data_dir(chosen_dir(), portable_dir, dirs::data_dir)
+        choose_data_dir(
+            chosen_dir(),
+            || portable_folder(&program_dir()?),
+            profile_places,
+            take_dir,
+            writable::probe,
+        )
     })
 }
 
-/// `MCL_DATA_DIR`, when it is set and not empty.
+/// `MCL_DATA_DIR`, when it is read in this build ([`DATA_DIR_VAR_READ`]), set and not empty.
 fn chosen_dir() -> Option<PathBuf> {
-    std::env::var_os(DATA_DIR_VAR)
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
+    chosen_from(std::env::var_os(DATA_DIR_VAR), DATA_DIR_VAR_READ)
 }
 
-/// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else
-/// Mister Cleaner's folder in the profile's application data. Each later one is looked for only
-/// when the earlier ones aren't there.
+/// [`chosen_dir`] for the variable's value `var`, in a build that reads it (`read`) or not.
+fn chosen_from(var: Option<std::ffi::OsString>, read: bool) -> Option<PathBuf> {
+    var.filter(|d| read && !d.is_empty()).map(PathBuf::from)
+}
+
+/// Mister Cleaner's folder in the profile's application data, Roaming then Local.
+fn profile_places() -> Vec<PathBuf> {
+    let mut places: Vec<PathBuf> = [dirs::data_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join(FOLDER))
+        .collect();
+    places.dedup();
+    places
+}
+
+/// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else the
+/// first of the profile's places, each used only when `take` accepts it (and, the portable one,
+/// when `probe` can write in it), by the path `take` gives. Each later place is looked for only
+/// when the earlier ones aren't there or were refused.
 fn choose_data_dir(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
-    profile: impl FnOnce() -> Option<PathBuf>,
-) -> Option<PathBuf> {
+    profile: impl FnOnce() -> Vec<PathBuf>,
+    take: impl Fn(&Path) -> Result<PathBuf, String>,
+    probe: impl Fn(&Path) -> Result<(), String>,
+) -> Resolved {
+    let mut refused = Vec::new();
+    let found = |dir, refused, portable| Resolved {
+        dir: Some(dir),
+        refused,
+        portable,
+    };
     if let Some(dir) = chosen {
-        return Some(full(dir));
+        return match take(&full(dir)) {
+            Ok(dir) => found(dir, refused, false),
+            Err(why) => {
+                refused.push(format!("{DATA_DIR_VAR}: {why}"));
+                Resolved {
+                    refused,
+                    ..Resolved::default()
+                }
+            }
+        };
     }
     if let Some(dir) = portable() {
-        return Some(dir);
+        match take(&dir).and_then(|dir| probe(&dir).map(|()| dir)) {
+            Ok(dir) => return found(dir, refused, true),
+            Err(why) => refused.push(format!("portable copy: {why}")),
+        }
     }
-    Some(profile()?.join(FOLDER))
+    for dir in profile() {
+        match take(&dir) {
+            Ok(dir) => return found(dir, refused, false),
+            Err(why) => refused.push(why),
+        }
+    }
+    Resolved {
+        refused,
+        ..Resolved::default()
+    }
 }
 
 /// `cell`'s value, worked out by `make` the first time only.
@@ -167,26 +270,97 @@ fn once<T: Clone>(cell: &OnceLock<T>, make: impl FnOnce() -> T) -> T {
     cell.get_or_init(make).clone()
 }
 
-/// Create the data folder `dir` (Windows: the profile's own access rules keep it the user's).
+/// How a folder of Mister Cleaner's own is made when it isn't there ([`set_folder_maker`]).
+type FolderMaker = fn(&Path) -> std::io::Result<()>;
+
+static MAKER: OnceLock<FolderMaker> = OnceLock::new();
+
+/// How the folders Mister Cleaner makes are made from now on (the data folder, a portable
+/// `data` folder, the places of [`writable`]): set once, by the app at its start, to make each
+/// with its own access rule (Windows, #13). Unset (tests, tools): `create_dir_all`. False when
+/// one was set already.
+pub fn set_folder_maker(make: FolderMaker) -> bool {
+    MAKER.set(make).is_ok()
+}
+
+/// How a folder of Mister Cleaner's own is held for the run once made ([`set_folder_hold`]):
+/// checked and kept from being moved, its path to use from then on given back, or why it is
+/// refused.
+type FolderHold = fn(&Path) -> Result<PathBuf, String>;
+
+static HOLD: OnceLock<FolderHold> = OnceLock::new();
+
+/// How the data folder is held from now on ([`take_dir`]): set once, by the app at its start
+/// (Windows: opened so that it can't be renamed, removed or replaced while the app runs, and
+/// checked through that handle: a folder, not a link and, when elevated, one the user's
+/// unelevated programs neither made nor can change). Unset (tests, tools): a folder is taken as
+/// it is, and not made. False when one was set already.
+pub fn set_folder_hold(hold: FolderHold) -> bool {
+    HOLD.set(hold).is_ok()
+}
+
+/// The folder `dir` taken as a data folder: `Ok` with the path to use for it, or why not (in
+/// words for the log). It must be trusted ([`trust::trusted`]); in the app ([`set_folder_hold`])
+/// it is then made ([`private_dir`]) and held for the rest of the run, and the path the hold
+/// gives is the one to use (links resolved). Without a hold, `dir` is given back as it is.
+pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
+    trust::trusted(dir)?;
+    let Some(hold) = HOLD.get() else {
+        return Ok(dir.to_owned());
+    };
+    private_dir(dir).map_err(|e| format!("{} can't be made ({e}): not used", dir.display()))?;
+    hold(dir)
+}
+
+/// Make the folder `dir` when it isn't there (as [`set_folder_maker`] says), checking before and
+/// after that neither it nor a folder above it is a link an administrator doesn't keep
+/// ([`trust::trusted`]): checked again here, after [`data_dir`] chose it, because a link could
+/// have been put in its place since. Refused: nothing is made. A file in its place is an error.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)
+    let trusted = || {
+        trust::trusted(dir)
+            .map_err(|why| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why))
+    };
+    // Something else in its place (a file): said as such, not left for a write to stumble on.
+    let not_a_folder = || {
+        std::io::Error::new(
+            std::io::ErrorKind::NotADirectory,
+            format!("{} is not a folder", dir.display()),
+        )
+    };
+    trusted()?;
+    if !dir.is_dir() {
+        if dir.exists() {
+            return Err(not_a_folder());
+        }
+        match MAKER.get() {
+            Some(make) => make(dir)?,
+            None => std::fs::create_dir_all(dir)?,
+        }
+    }
+    trusted()?;
+    if dir.is_dir() {
+        Ok(())
+    } else {
+        Err(not_a_folder())
+    }
 }
 
 /// Write `bytes` to `path` atomically (a reader sees the old file or the new one, never half of
-/// one), readable by its owner only where the system has such modes (Windows: the profile's own
-/// access rules).
+/// one), readable by its owner only where the system has such modes (Windows: the folder's
+/// access rules, [`set_folder_maker`]).
 pub fn private_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     craft_atomic::WriteOptions::default()
         .with_new_file_permissions(craft_atomic::NewFilePermissions::Private)
         .atomic_write(path, bytes)
 }
 
-/// Portable mode: the `data` folder beside the program, when it exists and can be written
-/// (else the profile's folder is used). Nothing is written to the registry in this mode.
-/// Asked once per run and kept, like [`data_dir`].
+/// Portable mode: the `data` folder beside the program, when the program is a portable copy
+/// ([`PORTABLE_MARKER`]) and that folder is the data folder ([`data_dir`]: it can be trusted and
+/// written). Nothing is written to the registry in this mode.
 pub fn portable_dir() -> Option<PathBuf> {
-    static PORTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    once(&PORTABLE, || portable_in(&program_dir()?))
+    let resolved = resolved();
+    resolved.dir.filter(|_| resolved.portable)
 }
 
 /// The folder the program is in.
@@ -194,32 +368,18 @@ fn program_dir() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.to_owned())
 }
 
-/// The portable data folder of a program in `program_dir`: its `data` folder, when it is there
-/// and a test write in it works.
-fn portable_in(program_dir: &Path) -> Option<PathBuf> {
-    let dir = portable_folder(program_dir)?;
-    match writable::probe(&dir) {
-        Ok(()) => Some(dir),
-        Err(why) => {
-            tracing::warn!("portable copy: {why}: its data goes to the profile's folder");
-            None
-        }
-    }
-}
-
-/// The `data` folder beside the program, when it is there (written or not).
+/// The `data` folder of a portable copy in `program_dir` (one with [`PORTABLE_MARKER`] beside
+/// it), there or not yet. None for a copy without the marker.
 fn portable_folder(program_dir: &Path) -> Option<PathBuf> {
-    let dir = program_dir.join("data");
-    dir.is_dir().then_some(dir)
+    program_dir
+        .join(PORTABLE_MARKER)
+        .is_file()
+        .then(|| program_dir.join("data"))
 }
 
-/// A portable copy whose `data` folder can't be written (a write-protected USB stick, a folder
-/// such as Program Files): that folder, while the profile's is used instead ([`data_dir`]), so the
-/// app can say so. `None` for an installed copy, a working portable one, or `MCL_DATA_DIR`.
-///
-/// Program Files is write-protected only for a program that isn't elevated: Mister Cleaner runs as
-/// administrator, so there it can write a `data` folder an unelevated program could have placed
-/// (whether to trust such a folder is the app's wiring's decision, not this function's).
+/// A portable copy whose `data` folder can't be used (a write-protected USB stick, a link): that
+/// folder, while the profile's is used instead ([`data_dir`]), so the app can say so. `None` for
+/// an installed copy, a working portable one, or `MCL_DATA_DIR`.
 pub fn portable_read_only() -> Option<PathBuf> {
     if chosen_dir().is_some() || portable_dir().is_some() {
         return None;
@@ -228,18 +388,53 @@ pub fn portable_read_only() -> Option<PathBuf> {
 }
 
 /// Become the one running instance: an OS lock on `instance.lock` in the data folder, held for
-/// as long as the returned file lives. `None` when another instance holds it (or is starting).
-pub fn instance_lock() -> Option<std::fs::File> {
-    let dir = data_dir()?;
-    private_dir(&dir).ok()?;
+/// as long as the returned file lives. [`LockError::Held`] when another instance holds it (or is
+/// starting, or ending); [`LockError::Failed`] when there is no lock to take (no data folder, or
+/// the file can't be made or locked): no instance can hold it either.
+pub fn instance_lock() -> Result<std::fs::File, LockError> {
+    let dir = data_dir().ok_or_else(|| LockError::Failed("no data folder".into()))?;
+    lock_in(&dir)
+}
+
+/// Why [`instance_lock`] gave no lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LockError {
+    /// Another instance holds it.
+    Held,
+    /// It can't be taken by anyone (in words, for the log): no data folder, a file where it
+    /// should be, an access rule that refuses, a disk error.
+    Failed(String),
+}
+
+impl std::fmt::Display for LockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LockError::Held => write!(f, "another instance holds the lock"),
+            LockError::Failed(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+impl std::error::Error for LockError {}
+
+/// [`instance_lock`] in the data folder `dir`.
+fn lock_in(dir: &Path) -> Result<std::fs::File, LockError> {
+    let path = dir.join("instance.lock");
+    let failed = |what: &str, e: &dyn std::fmt::Display| {
+        LockError::Failed(format!("{} {what} ({e})", path.display()))
+    };
+    private_dir(dir).map_err(|e| failed("has no folder to go in", &e))?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join("instance.lock"))
-        .ok()?;
-    file.try_lock().ok()?;
-    Some(file)
+        .open(&path)
+        .map_err(|e| failed("can't be opened", &e))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held),
+        Err(std::fs::TryLockError::Error(e)) => Err(failed("can't be locked", &e)),
+    }
 }
 
 /// Where the running app says it listens: `ipc.json` in the data folder.
@@ -273,7 +468,7 @@ impl std::error::Error for SendError {}
 
 /// Send `cmd` to a running Mister Cleaner, once (its own id: a [`Handover`] sent once).
 pub fn send(cmd: &Command) -> Result<(), SendError> {
-    Handover::new(cmd.clone()).send()
+    Handover::new(cmd.clone()).send().map(|_| ())
 }
 
 /// A command's answer: `ok`, or why it wasn't taken.
@@ -290,14 +485,20 @@ fn ack(answer: Result<String, SendError>) -> Result<(), SendError> {
     }
 }
 
-/// One request line out, one answer line back (read for up to `wait`), to the app ipc.json names.
-fn exchange(cmd: &Command, id: Option<&str>, wait: Duration) -> Result<String, SendError> {
+/// One request line out, one answer line back (read for up to `wait`), to the app ipc.json names;
+/// with the process id the same file gives.
+fn exchange(
+    cmd: &Command,
+    id: Option<&str>,
+    wait: Duration,
+) -> Result<(String, Option<u32>), SendError> {
     let not_running = |e: String| SendError::NotRunning(e);
     let path = endpoint_path().ok_or_else(|| not_running("no data folder".into()))?;
     let ep: Endpoint =
         serde_json::from_slice(&std::fs::read(&path).map_err(|e| not_running(e.to_string()))?)
             .map_err(|e| not_running(e.to_string()))?;
-    exchange_at(ep.port, ep.token, cmd, id, wait)
+    let pid = (ep.pid != 0).then_some(ep.pid);
+    Ok((exchange_at(ep.port, ep.token, cmd, id, wait)?, pid))
 }
 
 /// [`exchange`] with the app listening on `port`.
@@ -329,8 +530,11 @@ fn exchange_at(
 
 /// Start listening on 127.0.0.1 (a port the system picks; `ipc.json` says which, with a new
 /// token); commands arrive on `tx` and `wake` is called for each (to repaint the window, which
-/// reads them).
-pub fn serve(tx: Sender<Incoming>, wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<()> {
+/// reads them). The [`Gate`] closes the channel for good or for a moment.
+pub fn serve(
+    tx: Sender<Incoming>,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> std::io::Result<Gate> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
     let token = random_token();
@@ -346,10 +550,38 @@ pub fn serve(tx: Sender<Incoming>, wake: impl Fn() + Send + Sync + 'static) -> s
         .map_err(std::io::Error::other)?;
         private_write(&path, &json)?;
     }
+    let delivered = std::sync::Arc::new(std::sync::Mutex::new(Delivered::default()));
+    let gate = Gate(delivered.clone());
     std::thread::Builder::new()
         .name("mcl-ipc".into())
-        .spawn(move || accept_loop(listener, token, tx, wake))?;
-    Ok(())
+        .spawn(move || accept_loop(listener, token, tx, delivered, wake))?;
+    Ok(gate)
+}
+
+/// The app's hold on its channel ([`serve`]): closed, a command is answered `gone`, as by an app
+/// that is quitting, and its sender waits for the lock to start a copy of its own. Closed and
+/// opened under the lock commands are given under: once [`Gate::close`] returns, nothing more
+/// reaches the app's receiver, so what it drains then is all it was told it has.
+#[derive(Clone)]
+pub struct Gate(std::sync::Arc<std::sync::Mutex<Delivered>>);
+
+impl Gate {
+    /// No command is taken from now on.
+    pub fn close(&self) {
+        self.set(true);
+    }
+
+    /// Commands are taken again (the window stayed open after all).
+    pub fn open(&self) {
+        self.set(false);
+    }
+
+    fn set(&self, closed: bool) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed = closed;
+    }
 }
 
 /// Connections handled at once; more are answered `busy` (nothing taken: sent again, it goes
@@ -362,6 +594,8 @@ const MAX_IN_FLIGHT: usize = 8;
 struct Delivered {
     order: std::collections::VecDeque<String>,
     ids: std::collections::HashSet<String>,
+    /// The app closed its channel ([`Gate`]).
+    closed: bool,
 }
 
 /// Hand-over ids remembered: far more than are sent again within a sender's wait (10 s).
@@ -395,12 +629,12 @@ fn accept_loop(
     listener: TcpListener,
     token: String,
     tx: Sender<Incoming>,
+    delivered: std::sync::Arc<std::sync::Mutex<Delivered>>,
     wake: impl Fn() + Send + Sync + 'static,
 ) {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
     let (token, wake) = (Arc::new(token), Arc::new(wake));
-    let delivered = Arc::new(Mutex::new(Delivered::default()));
     let in_flight = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming().flatten() {
         if !conn.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
@@ -465,8 +699,9 @@ fn handle(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if id.as_deref().is_some_and(|id| delivered.has(id)) {
             Given::Before
-        } else if tx.send(Incoming { cmd: env.cmd }).is_err() {
-            // The app is quitting (its receiver gone): the command would be lost.
+        } else if delivered.closed || tx.send(Incoming { cmd: env.cmd }).is_err() {
+            // The app is quitting (its channel closed, or its receiver gone): the command would be
+            // lost.
             Given::Gone
         } else {
             if let Some(id) = id {

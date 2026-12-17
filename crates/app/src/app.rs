@@ -39,14 +39,20 @@ impl App {
         };
         app.state.theme = choice;
         if let Some((s, page)) = start {
-            app.section = s;
-            if let Some(id) = page
-                && let Some(i) = s.pages().iter().position(|p| p.id == id)
-            {
-                app.page[s as usize] = i;
-            }
+            app.select(s, page.as_deref());
         }
         app
+    }
+
+    /// Show section `s`, on its sub-page `page` when it has one of that id (`--section`, a second
+    /// launch's `/show`).
+    pub fn select(&mut self, s: Section, page: Option<&str>) {
+        self.section = s;
+        if let Some(id) = page
+            && let Some(i) = s.pages().iter().position(|p| p.id == id)
+        {
+            self.page[s as usize] = i;
+        }
     }
 
     /// Picks the theme for this frame: the user's choice, or Windows' app theme (read again when
@@ -60,25 +66,32 @@ impl App {
             self.applied = None;
         }
         let dark = self.state.theme.dark(self.system_dark);
-        if self.applied == Some(dark) {
-            return;
+        let changed = self.applied != Some(dark);
+        if changed {
+            self.applied = Some(dark);
+            // egui's own visuals stay light (lib.rs): the app draws every pixel from theme.rs,
+            // and egui's dark visuals would change how it shades the edges of small circles.
+            theme::set(dark);
+            // The title bar: winit's window theme (it themes the window as Windows' app mode at
+            // start and at every change of it, and would win over the DWM attribute alone), then
+            // the DWM attribute below. Neither activates the window.
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if dark {
+                egui::SystemTheme::Dark
+            } else {
+                egui::SystemTheme::Light
+            }));
         }
-        self.applied = Some(dark);
-        // egui's own visuals stay light (lib.rs): the app draws every pixel from theme.rs, and
-        // egui's dark visuals would change how it shades the edges of small circles.
-        theme::set(dark);
-        // The title bar: winit's window theme (it themes the window as Windows' app mode at
-        // start and at every change of it, and would win over the DWM attribute alone), then
-        // the DWM attribute. Neither activates the window.
-        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if dark {
-            egui::SystemTheme::Dark
-        } else {
-            egui::SystemTheme::Light
-        }));
+        // The DWM attribute, on a change and again whenever Windows has drawn the title bar in
+        // its own theme since (theme::title_bar_stale). Windows 7 and 8 have no dark title bar:
+        // there the attribute can't be read back, and is only set on a change, which they ignore.
         #[cfg(windows)]
-        crate::win32::title_bar(frame, dark);
+        let drawn = crate::win32::title_bar_dark(frame);
         #[cfg(not(windows))]
-        let _ = frame;
+        let (drawn, _) = (None, frame);
+        if theme::title_bar_stale(dark, changed, drawn) {
+            #[cfg(windows)]
+            crate::win32::title_bar(frame, dark);
+        }
     }
 
     fn header(&mut self, ui: &Ui, o: Pos2, w: f32) {

@@ -141,9 +141,9 @@ licence is adapted, and it is credited.
 - 🔄 Foundations from [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager),
   the same maintainer's download manager
   ([#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
-  - ✅ the version, the data folder, a single instance, and `/show` and `/exit` handed to the running copy (crates only, not wired into the app yet) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
-  - ✅ the log: rotated, written on its own thread, every account's folder name hidden (not wired into the app yet) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
-  - 📋 wiring the version, the data folder, the single instance and the log into the app ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
+  - ✅ the version, the data folder, a single instance, and `/show` and `/exit` handed to the running copy ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
+  - ✅ the log: rotated, written on its own thread, every account's folder name hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
+  - ✅ wired into the app: a second launch brings the running window forward; the data folder refuses links, gets its own access rule and is held in place while the app runs ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
   - 📋 a crash watcher, minidumps and crash reports ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
   - 🔄 settings: the store is built (backups, damaged files set aside, migrations); binding it to Options comes next ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
   - 🔄 a signed update check and download: the check and the verified download are built; the window and applying the update come next ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
@@ -219,7 +219,8 @@ system yet: every page shows placeholder or read-only content.
 | `cargo run -p mcl-app -- --section <id>` | Opens straight on a section: `health`, `custom`, `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup` |
 | `cargo test --workspace --locked` | The tests |
 | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings` | The lint CI runs |
-| `MCL_DATA_DIR=<empty folder>` | Gives a test copy its own data folder, once the app reads it ([#41](https://github.com/anefzaoui/mistercleaner/issues/41)) |
+| `MCL_DATA_DIR=<empty folder>` | Gives a test copy its own data folder (debug builds only; a release ignores it) |
+| `mistercleaner /show <id>`, `mistercleaner /exit` | A second launch: the running copy shows that section and comes forward, or closes |
 | `tools\dev\shot.ps1 -Section <id> -Out <png>` | A screenshot of one section, from a copy opened off the screen and not activated, then closed: how these pictures were made |
 
 ### Layout
@@ -230,11 +231,11 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | --- | --- |
 | [`mcl-app`](crates/app) | The desktop app (`mistercleaner.exe`), on [egui](https://github.com/emilk/egui) |
 | [`mcl-cleaners`](crates/cleaners) | Custom Clean's items, read from BleachBit's CleanerML and Winapp2, and a read-only Analyze of what each would remove (not used by the app yet) |
-| [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports (not used by the app yet) |
-| [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy (not used by the app yet) |
+| [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports |
+| [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
 | [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread (not used by the app yet) |
 | [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (not used by the app yet) |
-| [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer (not used by the app yet) |
+| [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer; the program's version info |
 
 ## Contributing
 

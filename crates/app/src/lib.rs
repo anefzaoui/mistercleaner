@@ -4,9 +4,11 @@
 
 mod app;
 mod icons;
+mod instance;
 mod metrics;
 mod nav;
 mod pages;
+mod startup;
 mod text;
 mod theme;
 mod widgets;
@@ -22,12 +24,7 @@ fn start_section() -> Option<(nav::Section, Option<String>)> {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--section" {
-            let v = args.next()?;
-            let (s, page) = match v.split_once('/') {
-                Some((s, p)) => (s.to_string(), Some(p.to_string())),
-                None => (v, None),
-            };
-            return nav::Section::from_id(&s).map(|s| (s, page));
+            return nav::target(&args.next()?);
         }
     }
     None
@@ -124,14 +121,23 @@ pub fn main() -> std::process::ExitCode {
         }
         // A stub: the crash monitor (issue #5's crash watcher) takes this role over.
         Role::CrashMonitor => std::process::ExitCode::from(CRASH_MONITOR_NOT_BUILT),
-        Role::App => match app() {
-            Ok(()) => std::process::ExitCode::SUCCESS,
-            // As `main` returning the error would.
-            Err(e) => {
-                eprintln!("Error: {e:?}");
-                std::process::ExitCode::FAILURE
-            }
-        },
+        Role::App => {
+            // The running copy's lock is let go of last, after the log's last line: the next
+            // copy, which takes the lock, never writes to the log while this one still does.
+            let (result, instance) = app();
+            let code = match result {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                // As `main` returning the error would.
+                Err(e) => {
+                    tracing::error!("the window ended with an error: {e}");
+                    eprintln!("Error: {e:?}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+            startup::end();
+            drop(instance);
+            code
+        }
     }
 }
 
@@ -149,9 +155,16 @@ fn zoom() -> f32 {
         .unwrap_or(1.0)
 }
 
-/// The main window.
-fn app() -> eframe::Result {
-    let start = start_section();
+/// The main window, unless another copy runs: then this launch hands it its command line
+/// (instance.rs) and ends. With the running copy's lock, for the caller to let go of.
+fn app() -> (eframe::Result, Option<instance::Instance>) {
+    startup::harden();
+    let instance::Claim::Runs(instance) = instance::claim() else {
+        return (Ok(()), None);
+    };
+    startup::begin_log(instance.alone());
+    let inbox = instance.serve();
+    let start = start_section().or_else(|| instance.start());
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
     let args: Vec<String> = std::env::args().skip(1).collect();
     let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
@@ -176,7 +189,7 @@ fn app() -> eframe::Result {
         dithering: false,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Mister Cleaner",
         options,
         Box::new(move |cc| {
@@ -185,9 +198,14 @@ fn app() -> eframe::Result {
             cc.egui_ctx.set_fonts(fonts());
             cc.egui_ctx.set_zoom_factor(zoom);
             cc.egui_ctx.set_visuals(egui::Visuals::light());
-            Ok(Box::new(app::App::new(start, choice)))
+            inbox.window_is(&cc.egui_ctx);
+            Ok(Box::new(instance::Shell::new(
+                app::App::new(start, choice),
+                inbox,
+            )))
         }),
-    )
+    );
+    (result, Some(instance))
 }
 
 #[cfg(test)]

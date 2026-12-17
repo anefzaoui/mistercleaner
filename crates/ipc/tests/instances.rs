@@ -24,7 +24,14 @@ fn child() {
     match role.as_str() {
         "first" => first(),
         "second" => second(),
-        "lock" => println!("@@LOCK:{}", mcl_ipc::instance_lock().is_some()),
+        "lock" => {
+            let how = match mcl_ipc::instance_lock() {
+                Ok(_) => "true",
+                Err(mcl_ipc::LockError::Held) => "held",
+                Err(mcl_ipc::LockError::Failed(_)) => "failed",
+            };
+            println!("@@LOCK:{how}");
+        }
         "where" => {
             let shown = |p: Option<PathBuf>| p.map_or("-".into(), |p| p.display().to_string());
             println!("@@DATA:{}", shown(mcl_ipc::data_dir()));
@@ -76,21 +83,22 @@ fn first() {
 
 /// A second launch: finds the lock taken, hands its command line over, ends.
 fn second() {
-    assert!(
-        mcl_ipc::instance_lock().is_none(),
+    assert_eq!(
+        mcl_ipc::instance_lock().unwrap_err(),
+        mcl_ipc::LockError::Held,
         "the lock is the first's"
     );
     println!("@@LOCKED-OUT:");
-    println!("@@PID:{}", mcl_ipc::app_pid().unwrap_or(0));
     let args: Vec<String> = std::env::var(ARGS)
         .unwrap()
         .split('|')
         .map(String::from)
         .collect();
     let cmd = mcl_ipc::parse_args(&args).expect("a command for the running app");
-    mcl_ipc::Handover::new(cmd)
+    let taken = mcl_ipc::Handover::new(cmd)
         .send_waiting(Duration::from_secs(10))
         .expect("handed over");
+    println!("@@PID:{}", taken.pid.unwrap_or(0));
     println!("@@SENT:");
 }
 
@@ -189,7 +197,11 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
     // A second launch with `/show Registry`.
     let mut second = Copy::start(&me(), "second", &[(ARGS, "/show|Registry")], Some(&data));
     second.said("LOCKED-OUT", WAIT);
-    assert_eq!(second.said("PID", WAIT), pid, "it knows the app's process");
+    assert_eq!(
+        second.said("PID", WAIT),
+        pid,
+        "the app that took it is known by its process"
+    );
     second.said("SENT", WAIT);
     assert!(second.ended_well(WAIT), "the second launch ends");
     assert_eq!(first.said("GOT", WAIT), "show=registry exit=false");
@@ -226,11 +238,12 @@ fn another_data_folder_is_another_instance() {
     let other = Copy::start(&me(), "lock", &[], Some(&b));
     assert_eq!(other.said("LOCK", WAIT), "true");
     let same = Copy::start(&me(), "lock", &[], Some(&a));
-    assert_eq!(same.said("LOCK", WAIT), "false");
+    assert_eq!(same.said("LOCK", WAIT), "held");
 }
 
-/// The data folder of a copy started for real: `MCL_DATA_DIR`, else a writable `data` folder
-/// beside the program, else the profile's (only worked out here: nothing is made there).
+/// The data folder of a copy started for real: `MCL_DATA_DIR`, else the `data` folder of a
+/// portable copy (the marker file beside the program), else the profile's (only worked out here:
+/// nothing is made there).
 #[test]
 fn the_data_folder_of_a_real_copy() {
     let tmp = tempfile::tempdir().unwrap();
@@ -248,13 +261,20 @@ fn the_data_folder_of_a_real_copy() {
     assert!(!profile.starts_with(&shown(tmp.path())), "{profile}");
     assert_eq!(copy.said("READONLY", WAIT), "-");
 
-    // Portable: the `data` folder beside it.
+    // A `data` folder alone doesn't make a copy portable (an elevated app can write one in
+    // Program Files too): still the profile's folder.
     std::fs::create_dir(&portable).unwrap();
+    let copy = Copy::start(&program, "where", &[], None);
+    assert_eq!(copy.said("DATA", WAIT), profile);
+    assert_eq!(copy.said("READONLY", WAIT), "-");
+
+    // Portable: the marker beside the program, and its `data` folder is used.
+    std::fs::write(bin.join(mcl_ipc::PORTABLE_MARKER), b"").unwrap();
     let copy = Copy::start(&program, "where", &[], None);
     assert_eq!(copy.said("DATA", WAIT), shown(&portable));
     assert_eq!(copy.said("READONLY", WAIT), "-");
 
-    // `MCL_DATA_DIR` first, even with a portable folder there.
+    // `MCL_DATA_DIR` first (this test program is a debug build), even for a portable copy.
     let chosen = tmp.path().join("chosen");
     let copy = Copy::start(&program, "where", &[], Some(&chosen));
     assert_eq!(copy.said("DATA", WAIT), shown(&chosen));
@@ -268,6 +288,33 @@ fn the_data_folder_of_a_real_copy() {
         assert_eq!(copy.said("DATA", WAIT), profile);
         assert_eq!(copy.said("READONLY", WAIT), shown(&portable));
     }
+}
+
+/// A junction given as the data folder (planted, as any program of the user could): the copy has
+/// no data folder, takes no lock, and nothing is written where the junction points.
+#[cfg(windows)]
+#[test]
+fn a_junction_as_the_data_folder_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let link = tmp.path().join("link");
+    let ok = Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(&link)
+        .arg(&target)
+        .stdout(Stdio::null())
+        .status()
+        .expect("cmd runs")
+        .success();
+    assert!(ok, "the junction was made");
+    let copy = Copy::start(&me(), "where", &[], Some(&link));
+    assert_eq!(copy.said("DATA", WAIT), "-");
+    let copy = Copy::start(&me(), "lock", &[], Some(&link));
+    assert_eq!(copy.said("LOCK", WAIT), "failed", "no data folder");
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
 }
 
 /// Writing into a folder denied to everyone (an access rule), for as long as it lives.
@@ -316,7 +363,7 @@ fn a_crashed_first_instance_leaves_the_lock_free_and_its_channel_says_not_runnin
     let mut first = Copy::start(&me(), "first", &[], Some(&data));
     first.said("READY", WAIT);
     let held = Copy::start(&me(), "lock", &[], Some(&data));
-    assert_eq!(held.said("LOCK", WAIT), "false", "held while it runs");
+    assert_eq!(held.said("LOCK", WAIT), "held", "held while it runs");
     first.child.kill().unwrap();
     first.child.wait().unwrap();
     assert!(data.join("ipc.json").is_file(), "left behind by the crash");
