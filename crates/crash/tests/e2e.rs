@@ -100,8 +100,6 @@ struct How<'a> {
     env: &'a [(&'a str, String)],
     /// Text for its log and its panic's message.
     said: Option<String>,
-    /// Its data folder (a new temporary one when None).
-    data: Option<&'a Path>,
 }
 
 /// Run crashy in `mode` and wait (up to 90 s: reading the dump's symbols takes a while in a
@@ -110,7 +108,7 @@ struct How<'a> {
 /// report is made), so nothing is left running and the data folder can go.
 fn run(mode: &str, how: How) -> Run {
     let temp = tempfile::tempdir().unwrap();
-    let data = how.data.unwrap_or(temp.path());
+    let data = temp.path();
     /// The program, ended and reaped however the test leaves (a failed assert too).
     struct Running(std::process::Child);
     impl Drop for Running {
@@ -175,11 +173,17 @@ fn run(mode: &str, how: How) -> Run {
 fn wait_until_gone(pid: u32) {
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
+        // Its table, without the header: one line for the process while it runs (its name,
+        // then its pid), an "INFO: …" line once it is gone.
         let out = Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
             .output()
             .expect("tasklist runs");
-        let listed = String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""));
+        assert!(out.status.success(), "tasklist failed: {out:?}");
+        let pid_text = pid.to_string();
+        let listed = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .any(|l| l.split_whitespace().any(|w| w == pid_text));
         if !listed {
             return;
         }
@@ -301,35 +305,43 @@ fn an_exit_without_the_clean_mark_is_reported() {
 }
 
 /// Every account's folder is hidden in a report: this account's home as `~`, another account's
-/// name as `<user>`. crashy runs as an account whose home is a temporary folder (every variable
+/// name as `<user>`. crashy runs as an account whose home is a folder of its own (every variable
 /// the report reads homes from points there), and its panic quotes a path in that home and one
 /// in another account's.
 #[test]
 fn a_report_hides_every_accounts_folder() {
     // crashy knows no other account than the test's: every variable it reads homes from is set.
-    // In the target folder's own temporary folder: under the system's (in the real account's
-    // AppData), the test's paths would sit inside the real home, which would hide them first.
-    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let users = root.path().join("Users");
+    // Its accounts' folders are never written, so they don't exist: beside the system's temporary
+    // folder (in the real account's AppData), they would sit inside the real home, which would
+    // hide them first; on another disk, writing the dump and the report there could be slow.
+    // Only its temporary folder (its socket) and its data folder are real, in the system's.
+    let temp = tempfile::tempdir().unwrap();
+    let drive = temp
+        .path()
+        .components()
+        .next()
+        .unwrap()
+        .as_os_str()
+        .to_owned();
+    let users = Path::new(&drive)
+        .join(std::path::MAIN_SEPARATOR_STR)
+        .join(format!("mcl-test-no-such-folder-{}", std::process::id()))
+        .join("Users");
+    assert!(!users.exists(), "{} exists", users.display());
     let home = users.join("Ann Lee");
-    // A short temporary folder of its own: the socket's path must fit in 108 characters.
-    let temp = root.path().join("t");
-    let data = home.join("data");
-    std::fs::create_dir_all(&temp).unwrap();
-    std::fs::create_dir_all(&data).unwrap();
     let text = |p: &Path| p.display().to_string();
     let env = [
         ("USERPROFILE", text(&home)),
         ("HOME", text(&home)),
-        ("TEMP", text(&temp)),
-        ("TMP", text(&temp)),
+        ("TEMP", text(temp.path())),
+        ("TMP", text(temp.path())),
         ("LOCALAPPDATA", text(&home.join("AppData").join("Local"))),
         ("APPDATA", text(&home.join("AppData").join("Roaming"))),
         ("PUBLIC", text(&users.join("Public"))),
     ];
     let said = format!(
         "reading {} and {}",
-        text(&data.join("note.txt")),
+        text(&home.join("data").join("note.txt")),
         text(&users.join("Bob").join("cookies.db"))
     );
     let r = run(
@@ -337,7 +349,6 @@ fn a_report_hides_every_accounts_folder() {
         How {
             env: &env,
             said: Some(said),
-            data: Some(&data),
             ..Default::default()
         },
     );
