@@ -363,7 +363,7 @@ impl PackageId {
             return None;
         }
         let (view, name) = match self.id.split_once('\\') {
-            Some((hive, name)) if hive == "HKLM32" => (RegView::Bits32, name),
+            Some(("HKLM32", name)) => (RegView::Bits32, name),
             Some(_) => return None,
             None => (RegView::Native, self.id.as_str()),
         };
