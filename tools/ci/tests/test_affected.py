@@ -582,6 +582,7 @@ def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
     bases = [crate / m.lstrip("/") for m in MANIFEST_CONCAT.findall(text)]
     # `env!("CARGO_MANIFEST_DIR")` with its .join(), .parent() and .ancestors() steps.
     bases += manifest_chains(text, crate)
+    bases += manifest_formats(text, crate)
     found += bases
     if src.name == "build.rs":
         found += [crate / m for m in RERUN.findall(text)]
