@@ -62,6 +62,10 @@ pub struct Step {
     /// made only on it, its holding item is it, and its undo puts back only it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<crate::system::FileId>,
+    /// The moved file or folder's own security descriptor (SDDL) before it was held: held, it
+    /// is for administrators only ([`crate::HELD_SECURITY`]), and its undo puts this back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<String>,
 }
 
 /// What became of a batch's restore point.

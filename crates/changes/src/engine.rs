@@ -17,7 +17,7 @@ use crate::model::{
     path_text, size,
 };
 use crate::protect::{self, Protected};
-use crate::system::{ErrorKind, FileId, SysError, SysResult, System};
+use crate::system::{ErrorKind, FileId, HELD_SECURITY, SysError, SysResult, System};
 
 /// The holding area's folder in the engine's folder.
 pub const HOLDING: &str = "holding";
@@ -1201,6 +1201,7 @@ impl<S: System> Engine<S> {
             holding: None,
             digest: None,
             id: item.id,
+            security: None,
         };
         match &item.change {
             Change::SetValue { key, .. } => {
@@ -1241,7 +1242,20 @@ impl<S: System> Engine<S> {
                     .map_err(|e| Prep::Halt(format!("the key's export couldn't be saved: {e}")))?;
                 step.digest = Some(digest(&bytes));
             }
-            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
+            Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
+                // Its own security, put back with it: held, it is for administrators only.
+                let id = expect_id(item.id).map_err(Prep::halt)?;
+                match self.sys.file_security(path, id) {
+                    Ok(sddl) => step.security = Some(sddl),
+                    Err(e) => {
+                        return Err(Prep::Skip(format!(
+                            "its security couldn't be read ({e}): left as it is"
+                        )));
+                    }
+                }
+                step.holding = holding_rel(batch, item.seq, &step.change);
+            }
+            Change::Truncate { .. } => {
                 step.holding = holding_rel(batch, item.seq, &step.change);
             }
             _ => {}
@@ -1329,7 +1343,9 @@ impl<S: System> Engine<S> {
             Change::Remove { path, .. } => {
                 let to = self.held_or_err(at, step)?;
                 let into = self.nearest_folder(&to)?;
-                self.sys.move_path(path, &to, expect_id(target)?, into)
+                let id = expect_id(target)?;
+                self.sys.move_path(path, &to, id, into)?;
+                self.sys.set_file_security(&to, id, HELD_SECURITY)
             }
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
             Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
@@ -1744,9 +1760,14 @@ impl<S: System> Engine<S> {
             },
             Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
                 let from = self.held_or_err(at, step)?;
-                // The holding item is the file the change moved (a rename keeps its identity).
+                // The holding item is the file the change moved (a rename keeps its identity),
+                // with its own security back first.
+                let id = expect_id(step.id)?;
+                if let Some(sddl) = &step.security {
+                    self.sys.set_file_security(&from, id, sddl)?;
+                }
                 self.sys
-                    .move_path(&from, path, expect_id(step.id)?, expect_id(checked.parent)?)
+                    .move_path(&from, path, id, expect_id(checked.parent)?)
             }
             Change::Truncate { path, .. } => {
                 let copy = self.held_or_err(at, step)?;
