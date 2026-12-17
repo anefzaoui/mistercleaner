@@ -39,6 +39,8 @@ const TEXT_PX: f32 = 12.0;
 const TITLE_PX: f32 = 16.0;
 /// The room a row keeps on its right for its copy button.
 const ROW_BUTTON: f32 = 36.0;
+/// The room an item's own icon takes before its value: 16 px and a gap.
+const ICON_ROOM: f32 = 22.0;
 
 /// What the view keeps between frames.
 pub struct View {
@@ -174,6 +176,8 @@ enum Paint {
     Chip(Rect, ChipState),
     Arrow(Pos2, bool),
     Icon(Rect, String),
+    /// A listed item's own icon, before its value (#87), by its key.
+    ItemIcon(Rect, String),
     HintMark(Pos2),
 }
 
