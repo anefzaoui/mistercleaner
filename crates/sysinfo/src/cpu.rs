@@ -73,3 +73,33 @@ const CI_HVCI_KMCI_ENABLED: u32 = 0x400;
 const CI_HVCI_IUM_ENABLED: u32 = 0x2000;
 
 const PROCESSOR_KEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+
+/// Everything read about the processor, before it is laid out.
+#[derive(Clone, Debug, Default)]
+pub struct CpuFacts {
+    pub build: u32,
+    pub ident: Ident,
+    pub topo: Option<Topology>,
+    /// What each logical processor said about itself, read while pinned to it.
+    pub threads: Vec<(Lp, Thread)>,
+    /// Each logical processor's effective clock, MHz.
+    pub clocks: Vec<(Lp, f64)>,
+    /// The clocks include boost (else they stop at the nominal clock).
+    pub clocks_boost: bool,
+    pub nominal_mhz: Option<f64>,
+    pub reg_name: Option<String>,
+    pub reg_identifier: Option<String>,
+    pub reg_mhz: Option<u32>,
+    pub microcode: Option<u32>,
+    pub microcode_before: Option<u32>,
+    pub sockets: Vec<Socket>,
+    pub smbios_version: Option<String>,
+    pub virt_firmware: bool,
+    pub slat: bool,
+    pub nx_enabled: bool,
+    pub code_integrity: Option<u32>,
+    /// The registry's virtualization-based security setting (Device Guard).
+    pub vbs_setting: Option<u32>,
+    /// The program's own architecture: what Windows runs it as.
+    pub arch: &'static str,
+}
