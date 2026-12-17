@@ -540,3 +540,188 @@ fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
     resp.clicked()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A URL's query value decoded back.
+    fn dec(s: &str) -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' {
+                out.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+
+    /// The value of `name` in `url`'s query, decoded.
+    fn field(url: &str, name: &str) -> String {
+        let query = url.split_once('?').unwrap().1;
+        let raw = query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+            .unwrap_or_else(|| panic!("no {name} in {url}"));
+        dec(raw)
+    }
+
+    fn report(name: &str, body_lines: usize) -> Report {
+        let mut text = String::from(
+            "---- Mister Cleaner crash report ----\n// Sorry about that.\n\nTime: 2026-12-17T09:41:07Z\nDescription: The window stopped responding\nSignature: freeze in mcl_app::pages::show\n\n",
+        );
+        for i in 0..body_lines {
+            text.push_str(&format!("  {i}: some::function & more = 100% <here>\n"));
+        }
+        text.push_str(
+            "-- System details --\nMister Cleaner: 0.1.0 (abc123)\nSystem: Windows 7 Professional 64-bit (build 7601) (x86_64)\n",
+        );
+        Report::parse(PathBuf::from(r"E:\data\crashes").join(name), text)
+    }
+
+    #[test]
+    fn a_report_is_read_for_its_fields() {
+        let r = report("2026-12-17_09-41-07-freeze.txt", 3);
+        assert_eq!(r.description, "The window stopped responding");
+        assert_eq!(r.signature, "freeze in mcl_app::pages::show");
+        assert_eq!(r.version, "0.1.0 (abc123)");
+        assert_eq!(r.system, "Windows 7 Professional 64-bit (build 7601) (x86_64)");
+        assert_eq!(r.when(), "2026-12-17 09:41 UTC");
+        assert_eq!(r.file_name(), "2026-12-17_09-41-07-freeze.txt");
+        // A report without those lines still opens, with nothing filled in.
+        let bare = Report::parse("x.txt".into(), "nothing here".into());
+        assert_eq!(bare.signature, "");
+        assert_eq!(bare.when(), "");
+    }
+
+    /// A short report goes in whole, every field of the bug form filled and readable back.
+    #[test]
+    fn a_short_report_goes_whole_into_the_issue() {
+        let r = report("2026-12-17_09-41-07-freeze.txt", 5);
+        let (url, cut) = new_issue_url(&r);
+        assert!(!cut);
+        assert!(url.len() <= URL_BUDGET);
+        assert!(url.starts_with(&format!(
+            "https://github.com/{REPO}/issues/new?template=bug.yml&"
+        )));
+        assert_eq!(
+            field(&url, "title"),
+            "Crash report: freeze in mcl_app::pages::show"
+        );
+        assert_eq!(field(&url, "version"), "0.1.0 (abc123)");
+        assert!(field(&url, "system").starts_with("Windows 7"));
+        let what = field(&url, "what");
+        assert!(what.contains("The window stopped responding"), "{what}");
+        assert!(what.contains("2026-12-17_09-41-07-freeze.txt"), "{what}");
+        assert!(!what.contains("attached"), "{what}");
+        let log = field(&url, "log");
+        assert_eq!(log, format!("```\n{}\n```\n", r.text.trim_end()));
+        // Characters that mean something in a query are encoded: none is left bare.
+        let query = url.split_once('?').unwrap().1;
+        for kv in query.split('&') {
+            let (_, v) = kv.split_once('=').unwrap();
+            assert!(
+                v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~%".contains(&b)),
+                "{v}"
+            );
+        }
+    }
+
+    /// A long report is cut at a line to keep the address within GitHub's limit, and the issue
+    /// says the whole file is attached; the window then asks for it.
+    #[test]
+    fn a_long_report_is_cut_to_fit_the_address() {
+        let r = report("2026-12-17_09-41-07-freeze.txt", 3000);
+        let (url, cut) = new_issue_url(&r);
+        assert!(cut);
+        assert!(url.len() <= URL_BUDGET, "{}", url.len());
+        // Most of the room is used: the cut isn't far too early.
+        assert!(url.len() > URL_BUDGET - 200, "{}", url.len());
+        let log = field(&url, "log");
+        assert!(log.starts_with("```\n---- Mister Cleaner crash report ----\n"));
+        assert!(log.ends_with("\n```\n"));
+        // Whole lines only, each one of the report's.
+        let body = log.trim_start_matches("```\n").trim_end_matches("\n```\n");
+        for line in body.lines() {
+            assert!(r.text.lines().any(|l| l == line), "{line:?}");
+        }
+        assert!(field(&url, "what").contains("the whole of 2026-12-17_09-41-07-freeze.txt is attached"));
+        let mut offer = Offer::new(r, 0);
+        assert!(offer.cut);
+        assert_eq!(offer.act(Action::Report), Effect::OpenUrl(url));
+    }
+
+    /// Each button does its one thing, and the window remembers a copy and a report.
+    #[test]
+    fn the_window_does_what_its_buttons_say() {
+        let r = report("2026-12-17_09-41-07-freeze.txt", 3);
+        let text = r.text.clone();
+        let mut offer = Offer::new(r, 2);
+        assert!(!offer.copied && !offer.reported && !offer.cut);
+        assert_eq!(offer.act(Action::Copy), Effect::Copy(text));
+        assert!(offer.copied);
+        match offer.act(Action::Report) {
+            Effect::OpenUrl(url) => assert!(url.starts_with("https://github.com/")),
+            other => panic!("{other:?}"),
+        }
+        assert!(offer.reported);
+        assert_eq!(
+            offer.act(Action::OpenFolder),
+            Effect::OpenFolder(PathBuf::from(r"E:\data\crashes"))
+        );
+        assert_eq!(offer.act(Action::Close), Effect::Close);
+        assert_eq!(offer.more, 2);
+    }
+
+    /// The newest report not offered before is offered, with how many more wait (offered with
+    /// it, in the folder); each is offered once; half-written files and other files aren't
+    /// reports.
+    #[test]
+    fn each_report_is_offered_once_newest_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert!(take_offer(dir).is_none(), "an empty folder offered something");
+        let write = |name: &str, desc: &str| {
+            std::fs::write(
+                dir.join(name),
+                format!("Time: x\nDescription: {desc}\nSignature: s\n"),
+            )
+            .unwrap()
+        };
+        write("2026-12-16_08-00-00-crash.txt", "older");
+        write("2026-12-17_09-41-07-panic.txt", "newest");
+        write("2026-12-17_09-50-00-freeze.txt.part", "half written");
+        write("notes.txt", "not a report");
+        std::fs::write(dir.join("2026-12-17_09-41-07-panic.dmp"), b"MDMP").unwrap();
+        let (r, more) = take_offer(dir).expect("a report");
+        assert_eq!(r.description, "newest");
+        // The older one is said to be in the folder, and offered with it: not again.
+        assert_eq!(more, 1);
+        assert!(take_offer(dir).is_none(), "a report offered twice");
+        // A new one after that is offered; the list keeps only reports still there.
+        std::fs::remove_file(dir.join("2026-12-16_08-00-00-crash.txt")).unwrap();
+        write("2026-12-18_10-00-00-exit.txt", "next day");
+        let (r, more) = take_offer(dir).expect("the new one");
+        assert_eq!((r.description.as_str(), more), ("next day", 0));
+        let list = std::fs::read_to_string(dir.join(OFFERED)).unwrap();
+        assert!(!list.contains("2026-12-16"), "{list}");
+    }
+
+    /// The made-up report reads as a real one: every field the window shows is filled.
+    #[test]
+    fn the_example_report_fills_the_window() {
+        let offer = example(Path::new(r"E:\data\crashes"));
+        let r = &offer.report;
+        assert!(!r.description.is_empty() && !r.signature.is_empty());
+        assert_eq!(r.when(), "2026-12-17 09:41 UTC");
+        assert!(r.version.starts_with(&mcl_version::Version::current().display()));
+        assert!(!r.text.contains("{version}"));
+        assert_eq!(offer.more, 2);
+    }
+}
