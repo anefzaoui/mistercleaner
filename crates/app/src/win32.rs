@@ -519,7 +519,7 @@ const CHANGE_RIGHTS: u32 = {
 const ADMIN_OWNERS: [&str; 3] = [
     "S-1-5-32-544",
     "S-1-5-18",
-    "S-1-5-80-956008885-3418522649-1831038044-1858292724-2181434445",
+    "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
 ];
 
 /// The account's unelevated programs, as a token: a copy of this process's token in which the
