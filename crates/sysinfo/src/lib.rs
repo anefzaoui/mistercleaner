@@ -3,6 +3,7 @@
 //! category only builds its page. The readers ask Windows through small traits the app's
 //! win32.rs answers, so they run on fixtures in tests.
 
+pub mod copy;
 pub mod model;
 
 pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, Section, Table};
