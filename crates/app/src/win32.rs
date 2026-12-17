@@ -430,16 +430,39 @@ fn private_rule(sid: &str, elevated: bool) -> String {
 }
 
 /// mcl-ipc's folder maker (`set_folder_maker`, startup.rs): `dir` and each missing folder above it,
-/// made with [`private_rule`] for how this copy runs. A folder that is there already, in any
-/// form, is left as it is (a link among them is mcl-ipc's to refuse, checked after).
+/// made with [`private_rule`] for how this copy runs, and, by an elevated copy, owned by the
+/// Administrators ([`ADMINS_OWN`]). A folder that is there already, in any form, is left as it is
+/// (a link among them is mcl-ipc's to refuse, checked after; the data folder's hold checks the
+/// rest).
 pub fn make_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    make_private_dir_as(dir, is_elevated() == Some(true))
+    let elevated = is_elevated() == Some(true);
+    let owner = if elevated { ADMINS_OWN } else { "" };
+    make_private_dir_with(dir, elevated, owner)
 }
 
-/// [`make_private_dir`] with the rule for an `elevated` copy or not.
+/// The owner an elevated copy gives the folders it makes, in SDDL: the Administrators. Who owns
+/// what an elevated program makes otherwise depends on the account and the system's settings (the
+/// account itself, for one whose programs all run elevated), and the data folder's hold takes,
+/// from an elevated copy, only a folder an unelevated program can't have made: one the
+/// Administrators, the system or TrustedInstaller own.
+const ADMINS_OWN: &str = "O:BA";
+
+/// [`make_private_dir`] with the rule for an `elevated` copy or not, its owner left to Windows
+/// (tests: the rule of an elevated copy made by one that isn't).
+#[cfg(test)]
 fn make_private_dir_as(dir: &std::path::Path, elevated: bool) -> std::io::Result<()> {
+    make_private_dir_with(dir, elevated, "")
+}
+
+/// The missing folders of `dir` made with the rule for an `elevated` copy or not, preceded by
+/// `owner` (SDDL, empty: Windows' choice).
+fn make_private_dir_with(
+    dir: &std::path::Path,
+    elevated: bool,
+    owner: &str,
+) -> std::io::Result<()> {
     let sid = user_sid().ok_or_else(|| std::io::Error::other("this account's SID wasn't given"))?;
-    make_dirs_ruled(dir, &private_rule(&sid, elevated))
+    make_dirs_ruled(dir, &format!("{owner}{}", private_rule(&sid, elevated)))
 }
 
 /// The missing folders of `dir`, each made with the access rule `sddl`.
@@ -1399,11 +1422,15 @@ mod tests {
         let plain = tmp.path().join("plain");
         std::fs::create_dir(&plain).unwrap();
         assert!(hold(&plain, true).is_err());
-        // The app's own, made with an elevated copy's rule: taken when made elevated (owned by
-        // the Administrators), not when made by a run that isn't (owned by the account).
+        // The app's own, made as the app makes it: taken when made elevated (owned by the
+        // Administrators, read only to the account's programs), not when made by a run that
+        // isn't (owned by the account, which has full control).
         let mine = tmp.path().join("mine");
-        make_private_dir_as(&mine, true).unwrap();
+        make_private_dir(&mine).unwrap();
         let elevated = is_elevated() == Some(true);
+        if elevated {
+            assert_eq!(link_owner(&mine).as_deref(), Some("S-1-5-32-544"));
+        }
         match hold(&mine, true) {
             Ok((_, path)) => {
                 assert!(elevated);
