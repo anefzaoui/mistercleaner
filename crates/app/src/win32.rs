@@ -248,44 +248,37 @@ pub fn apps_use_dark_theme() -> bool {
     r == 0 && val == 0
 }
 
-// ---- Read-only facts about the PC, for System Info. Nothing here writes. ----
+// ---- System Info's readers (#77): read-only, nothing here writes. ----
 
-/// What System Info shows. Every field is read from the registry or one system call.
-pub struct Machine {
-    pub os: String,
-    pub cpu: String,
-    pub ram: String,
-    pub board: String,
-    pub gpu: String,
-    pub disks: Vec<String>,
-    pub optical: Vec<String>,
-}
-
-pub fn machine() -> Machine {
-    let (os, _) = system_lines();
-    let cpu = reg_string(
-        r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-        "ProcessorNameString",
-    )
-    .map(|c| clean_cpu_name(&c))
-    .unwrap_or_default();
-    let ram = ram_gb()
-        .map(|g| format!("{:.1}GB", g.round()))
-        .unwrap_or_default();
+/// The quick facts the Summary shows for categories without their own readers yet: the
+/// registry and one system call each, well under 50 ms.
+pub fn basics() -> mcl_sysinfo::summary::Basics {
+    let join = |parts: [Option<String>; 3]| {
+        parts
+            .into_iter()
+            .flatten()
+            .filter(|s| !mcl_sysinfo::smbios::placeholder(s))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
-    let board = [
-        reg_string(bios, "BaseBoardManufacturer"),
-        reg_string(bios, "BaseBoardProduct"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
-    let gpu = reg_string(
-        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000",
-        "DriverDesc",
-    )
-    .unwrap_or_default();
+    // SAFETY: MEMORYSTATUSEX is plain data; all-zero is a valid value.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: m is a valid, sized MEMORYSTATUSEX.
+    let mem = (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m);
+    // Each display adapter's driver (the class's numbered subkeys).
+    let mut gpus: Vec<String> = Vec::new();
+    for n in 0..16 {
+        let key = format!(
+            r"SYSTEM\CurrentControlSet\Control\Class\{{4d36e968-e325-11ce-bfc1-08002be10318}}\{n:04}"
+        );
+        if let Some(d) = reg_string(&key, "DriverDesc")
+            && !gpus.contains(&d)
+        {
+            gpus.push(d);
+        }
+    }
     // The disk driver lists its disks as device ids ("SCSI\Disk&Ven_X&Prod_MODEL\..."); the model
     // is the Prod_ part.
     let model = |id: &str| -> Option<String> {
@@ -293,32 +286,39 @@ pub fn machine() -> Machine {
         let p = p.split('\\').next()?.replace('_', " ");
         Some(p.trim().to_string())
     };
-    let disks = (0..16)
-        .filter_map(|i| {
-            reg_string(
-                r"SYSTEM\CurrentControlSet\Services\disk\Enum",
-                &i.to_string(),
-            )
-        })
-        .filter_map(|id| model(&id))
-        .collect();
-    let optical = (0..8)
-        .filter_map(|i| {
-            reg_string(
-                r"SYSTEM\CurrentControlSet\Services\cdrom\Enum",
-                &i.to_string(),
-            )
-        })
-        .filter_map(|id| model(&id))
-        .collect();
-    Machine {
-        os,
-        cpu,
-        ram,
-        board,
-        gpu,
-        disks,
-        optical,
+    let list = |service: &str, max: u32| -> Vec<String> {
+        (0..max)
+            .filter_map(|i| {
+                reg_string(
+                    &format!(r"SYSTEM\CurrentControlSet\Services\{service}\Enum"),
+                    &i.to_string(),
+                )
+            })
+            .filter_map(|id| model(&id))
+            .collect()
+    };
+    mcl_sysinfo::summary::Basics {
+        os: windows_version(),
+        ram_total: mem.map(|m| m.ullTotalPhys),
+        ram_free: mem.map(|m| m.ullAvailPhys),
+        board: join([
+            reg_string(bios, "BaseBoardManufacturer"),
+            reg_string(bios, "BaseBoardProduct"),
+            reg_string(bios, "BaseBoardVersion"),
+        ]),
+        system: join([
+            reg_string(bios, "SystemManufacturer"),
+            reg_string(bios, "SystemProductName"),
+            None,
+        ]),
+        bios: join([
+            reg_string(bios, "BIOSVendor"),
+            reg_string(bios, "BIOSVersion"),
+            reg_string(bios, "BIOSReleaseDate"),
+        ]),
+        gpus,
+        disks: list("disk", 16),
+        optical: list("cdrom", 8),
     }
 }
 
