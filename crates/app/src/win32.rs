@@ -1207,6 +1207,53 @@ pub fn flash(h: &impl raw_window_handle::HasWindowHandle) {
     unsafe { FlashWindowEx(&flash) };
 }
 
+/// One of the account's own folders as Explorer names it in `Shell Folders` ("Personal" is
+/// Documents, "My Music", "My Pictures", "My Video"): the folder's real place, moved or not.
+/// Read only, for the account Mister Cleaner runs as.
+pub fn shell_folder(name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
+    reg_string_in(HKEY_CURRENT_USER, key, name).filter(|s| !s.is_empty())
+}
+
+/// Windows' version as `major.minor` (6.1 for Windows 7, 10.0 for Windows 10 and 11), for the
+/// definitions that apply to some versions only. Windows 10 and later give their numbers in
+/// `CurrentMajorVersionNumber` and `CurrentMinorVersionNumber`; Windows 7 and 8 in
+/// `CurrentVersion` ("6.1"), which Windows 10 still sets to "6.3".
+pub fn windows_numbers() -> Option<(u32, u32)> {
+    let cur = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    if let (Some(major), Some(minor)) = (
+        reg_dword(cur, "CurrentMajorVersionNumber"),
+        reg_dword(cur, "CurrentMinorVersionNumber"),
+    ) {
+        return Some((major, minor));
+    }
+    let text = reg_string(cur, "CurrentVersion")?;
+    let (major, minor) = text.split_once('.')?;
+    Some((major.trim().parse().ok()?, minor.trim().parse().ok()?))
+}
+
+/// A REG_DWORD value under HKEY_LOCAL_MACHINE, if present.
+fn reg_dword(key: &str, value: &str) -> Option<u32> {
+    use windows_sys::Win32::System::Registry::RRF_RT_REG_DWORD;
+    let (k, v) = (wide(key), wide(value));
+    let mut out = 0u32;
+    let mut len = 4u32;
+    // SAFETY: k and v are NUL-terminated; `out` is 4 bytes, as `len` says, and outlives the call.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            k.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut out).cast(),
+            &mut len,
+        )
+    };
+    (r == 0).then_some(out)
+}
+
 /// Windows' name, edition, version and build for the log's first line: "Windows 11 Pro 64-bit
 /// (24H2, build 26100)".
 pub fn windows_version() -> String {
