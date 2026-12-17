@@ -229,3 +229,8 @@ fn table_lines(rows: &[Vec<Option<String>>], cols: &[usize], right: &[bool]) -> 
         })
         .collect()
 }
+
+/// The whole page.
+pub fn page_text(page: &Page, hide_private: bool) -> String {
+    render(page, hide_private, |_, _, t| Some(0..t.chars().count()))
+}
