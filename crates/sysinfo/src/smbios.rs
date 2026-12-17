@@ -329,3 +329,30 @@ pub struct Module {
     pub serial: Option<String>,
 }
 
+/// Every memory slot's record, filled or not.
+pub fn modules(t: &Smbios) -> Vec<Module> {
+    t.of_kind(17).map(module).collect()
+}
+
+fn module(s: &Structure) -> Module {
+    // Size: KB when bit 15 is set, else MB; 0x7FFF means the extended size (MB) at 0x1C;
+    // 0 is an empty slot; 0xFFFF unknown.
+    let size = match s.word(0x0C) {
+        None | Some(0) | Some(0xFFFF) => None,
+        Some(0x7FFF) => u32_at(&s.data, 0x1C).map(|mb| (mb & 0x7FFF_FFFF) as u64 * (1 << 20)),
+        Some(v) if v & 0x8000 != 0 => Some((v & 0x7FFF) as u64 * 1024),
+        Some(v) => Some(v as u64 * (1 << 20)),
+    };
+    let speed = |o: usize| s.word(o).filter(|&v| v != 0 && v != 0xFFFF);
+    Module {
+        slot: s.string(0x10),
+        size,
+        kind: s.byte(0x12).and_then(memory_kind),
+        speed: speed(0x15),
+        configured_speed: speed(0x20),
+        maker: s.string(0x17),
+        part_number: s.string(0x1A),
+        serial: s.string(0x18),
+    }
+}
+
