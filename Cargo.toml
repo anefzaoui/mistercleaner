@@ -11,6 +11,18 @@ authors = ["Ahmed Nefzaoui"]
 publish = false
 
 [workspace.dependencies]
+# The data folder, single instance and command channel between launches.
+mcl-ipc = { path = "crates/ipc" }
+# The version and its forms (Windows' four numbers, the tag, ordering).
+mcl-version = { path = "crates/version" }
+
+# Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
+# Mister Download Manager uses.
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "3eb5b528b08211844bc5c95c5a4fd169894d52ff" }
+dirs = "7.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
 # UI: egui 0.37 on the anefzaoui/egui fork, the same commits Mister Download Manager uses (see
 # [patch]); OpenGL (glow) only, which Windows 7 can draw with too.
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "accesskit"] }

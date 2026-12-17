@@ -1,0 +1,352 @@
+//! Two instances for real: this test program started again as separate processes, each with the
+//! data folder a test gives it (`MCL_DATA_DIR`, a temporary folder) or a portable `data` folder
+//! beside a copy of it. The first takes the instance lock and opens the channel; a second launch
+//! finds the lock taken and hands its command line over on 127.0.0.1; `/exit` ends the first,
+//! and the lock is free again.
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+/// Which part a started copy plays (none: the test run itself).
+const ROLE: &str = "MCL_IPC_TEST_ROLE";
+/// A second launch's command line, its arguments separated by `|`.
+const ARGS: &str = "MCL_IPC_TEST_ARGS";
+
+/// The part a started copy plays; nothing in the test run itself.
+#[test]
+fn child() {
+    let Ok(role) = std::env::var(ROLE) else {
+        return;
+    };
+    match role.as_str() {
+        "first" => first(),
+        "second" => second(),
+        "lock" => println!("@@LOCK:{}", mcl_ipc::instance_lock().is_some()),
+        "where" => {
+            let shown = |p: Option<PathBuf>| p.map_or("-".into(), |p| p.display().to_string());
+            println!("@@DATA:{}", shown(mcl_ipc::data_dir()));
+            println!("@@READONLY:{}", shown(mcl_ipc::portable_read_only()));
+        }
+        "places" => {
+            let shown = mcl_ipc::data_dir().map_or("-".into(), |p| p.display().to_string());
+            println!("@@DATA:{shown}");
+            println!("@@PLACES:{}", mcl_ipc::writable::app_places("tools").len());
+        }
+        "send" => {
+            let started = std::time::Instant::now();
+            let cmd = mcl_ipc::Command {
+                show: Some("custom".into()),
+                ..Default::default()
+            };
+            let how = match mcl_ipc::send(&cmd) {
+                Ok(()) => "ok",
+                Err(mcl_ipc::SendError::NotRunning(_)) => "not-running",
+                Err(mcl_ipc::SendError::Refused(_)) => "refused",
+            };
+            println!("@@SEND:{how} {}", started.elapsed().as_millis());
+        }
+        other => panic!("unknown role {other}"),
+    }
+}
+
+/// The running app: holds the lock, listens, says what it was given, ends on `/exit`.
+fn first() {
+    let _lock = mcl_ipc::instance_lock().expect("the first instance takes the lock");
+    let (tx, rx) = channel();
+    mcl_ipc::serve(tx, || {}).expect("the channel opens");
+    println!("@@READY:{}", std::process::id());
+    loop {
+        let inc = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("a command within a minute");
+        println!(
+            "@@GOT:show={} exit={}",
+            inc.cmd.show.as_deref().unwrap_or("-"),
+            inc.cmd.exit
+        );
+        if inc.cmd.exit {
+            println!("@@BYE:");
+            return;
+        }
+    }
+}
+
+/// A second launch: finds the lock taken, hands its command line over, ends.
+fn second() {
+    assert!(
+        mcl_ipc::instance_lock().is_none(),
+        "the lock is the first's"
+    );
+    println!("@@LOCKED-OUT:");
+    println!("@@PID:{}", mcl_ipc::app_pid().unwrap_or(0));
+    let args: Vec<String> = std::env::var(ARGS)
+        .unwrap()
+        .split('|')
+        .map(String::from)
+        .collect();
+    let cmd = mcl_ipc::parse_args(&args).expect("a command for the running app");
+    mcl_ipc::Handover::new(cmd)
+        .send_waiting(Duration::from_secs(10))
+        .expect("handed over");
+    println!("@@SENT:");
+}
+
+/// A started copy, ended (by its own process id) if the test stops before it does.
+struct Copy {
+    child: Child,
+    lines: Receiver<String>,
+}
+
+impl Drop for Copy {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Copy {
+    /// `program` (this test program, or a copy of it) playing `role`, with `env` set.
+    fn start(program: &Path, role: &str, env: &[(&str, &str)], data: Option<&Path>) -> Copy {
+        let mut cmd = Command::new(program);
+        cmd.args(["child", "--exact", "--nocapture", "--test-threads=1"])
+            .env(ROLE, role)
+            .env_remove(mcl_ipc::DATA_DIR_VAR)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        if let Some(data) = data {
+            cmd.env(mcl_ipc::DATA_DIR_VAR, data);
+        }
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let mut child = cmd.spawn().expect("started");
+        let out = child.stdout.take().unwrap();
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Copy { child, lines }
+    }
+
+    /// The rest of the first line starting with `mark`, within `wait`.
+    fn said(&self, mark: &str, wait: Duration) -> String {
+        let until = std::time::Instant::now() + wait;
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match self.lines.recv_timeout(left) {
+                // The test harness may have written its own words before ours on the line.
+                Ok(line) => {
+                    if let Some((_, rest)) = line.split_once(&format!("@@{mark}:")) {
+                        return rest.trim().to_owned();
+                    }
+                }
+                Err(e) => panic!("no {mark:?} line: {e}"),
+            }
+        }
+    }
+
+    /// Its exit, within `wait`: whether it ended well.
+    fn ended_well(&mut self, wait: Duration) -> bool {
+        let until = std::time::Instant::now() + wait;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status.success();
+            }
+            assert!(std::time::Instant::now() < until, "still running");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn me() -> PathBuf {
+    std::env::current_exe().unwrap()
+}
+
+const WAIT: Duration = Duration::from_secs(30);
+
+#[test]
+fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data dir");
+    let mut first = Copy::start(&me(), "first", &[], Some(&data));
+    let pid = first.said("READY", WAIT);
+    assert_eq!(pid, first.child.id().to_string());
+    // The channel's file is in the data folder given, with the first's process id.
+    let ipc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(data.join("ipc.json")).unwrap()).unwrap();
+    assert_eq!(ipc["pid"].as_u64(), Some(u64::from(first.child.id())));
+    assert!(ipc["port"].as_u64().is_some_and(|p| p > 0));
+    assert_eq!(ipc["token"].as_str().map(str::len), Some(64));
+    assert!(data.join("instance.lock").is_file());
+
+    // A second launch with `/show Registry`.
+    let mut second = Copy::start(&me(), "second", &[(ARGS, "/show|Registry")], Some(&data));
+    second.said("LOCKED-OUT", WAIT);
+    assert_eq!(second.said("PID", WAIT), pid, "it knows the app's process");
+    second.said("SENT", WAIT);
+    assert!(second.ended_well(WAIT), "the second launch ends");
+    assert_eq!(first.said("GOT", WAIT), "show=registry exit=false");
+
+    // The app's own `--section` switch is handed over the same way.
+    let mut third = Copy::start(
+        &me(),
+        "second",
+        &[(ARGS, "--section|tools/startup")],
+        Some(&data),
+    );
+    third.said("SENT", WAIT);
+    assert!(third.ended_well(WAIT));
+    assert_eq!(first.said("GOT", WAIT), "show=tools/startup exit=false");
+
+    // `/exit`: the first ends, and the lock is free for the next start.
+    let mut exit = Copy::start(&me(), "second", &[(ARGS, "/exit")], Some(&data));
+    exit.said("SENT", WAIT);
+    assert!(exit.ended_well(WAIT));
+    assert_eq!(first.said("GOT", WAIT), "show=- exit=true");
+    first.said("BYE", WAIT);
+    assert!(first.ended_well(WAIT), "the first instance ends");
+    let next = Copy::start(&me(), "lock", &[], Some(&data));
+    assert_eq!(next.said("LOCK", WAIT), "true");
+}
+
+/// Another data folder is another instance: its own lock, its own channel.
+#[test]
+fn another_data_folder_is_another_instance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+    let first = Copy::start(&me(), "first", &[], Some(&a));
+    first.said("READY", WAIT);
+    let other = Copy::start(&me(), "lock", &[], Some(&b));
+    assert_eq!(other.said("LOCK", WAIT), "true");
+    let same = Copy::start(&me(), "lock", &[], Some(&a));
+    assert_eq!(same.said("LOCK", WAIT), "false");
+}
+
+/// The data folder of a copy started for real: `MCL_DATA_DIR`, else a writable `data` folder
+/// beside the program, else the profile's (only worked out here: nothing is made there).
+#[test]
+fn the_data_folder_of_a_real_copy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let program = bin.join(me().file_name().unwrap());
+    std::fs::copy(me(), &program).unwrap();
+    let portable = bin.join("data");
+    let shown = |p: &Path| p.display().to_string();
+
+    // Not portable: the profile's folder.
+    let copy = Copy::start(&program, "where", &[], None);
+    let profile = copy.said("DATA", WAIT);
+    assert!(profile.ends_with("MisterCleaner"), "{profile}");
+    assert!(!profile.starts_with(&shown(tmp.path())), "{profile}");
+    assert_eq!(copy.said("READONLY", WAIT), "-");
+
+    // Portable: the `data` folder beside it.
+    std::fs::create_dir(&portable).unwrap();
+    let copy = Copy::start(&program, "where", &[], None);
+    assert_eq!(copy.said("DATA", WAIT), shown(&portable));
+    assert_eq!(copy.said("READONLY", WAIT), "-");
+
+    // `MCL_DATA_DIR` first, even with a portable folder there.
+    let chosen = tmp.path().join("chosen");
+    let copy = Copy::start(&program, "where", &[], Some(&chosen));
+    assert_eq!(copy.said("DATA", WAIT), shown(&chosen));
+    assert_eq!(copy.said("READONLY", WAIT), "-");
+
+    // A `data` folder that can't be written: the profile's folder, and the app can say why.
+    #[cfg(windows)]
+    {
+        let _deny = DenyWrite::on(&portable);
+        let copy = Copy::start(&program, "where", &[], None);
+        assert_eq!(copy.said("DATA", WAIT), profile);
+        assert_eq!(copy.said("READONLY", WAIT), shown(&portable));
+    }
+}
+
+/// Writing into a folder denied to everyone (an access rule), for as long as it lives.
+#[cfg(windows)]
+struct DenyWrite(PathBuf);
+
+#[cfg(windows)]
+impl DenyWrite {
+    /// Everyone (S-1-1-0) may not add files to `dir`.
+    fn on(dir: &Path) -> DenyWrite {
+        let ok = Command::new("icacls")
+            .arg(dir)
+            .args(["/deny", "*S-1-1-0:(W)"])
+            .stdout(Stdio::null())
+            .status()
+            .expect("icacls runs")
+            .success();
+        assert!(ok, "the access rule was set");
+        let guard = DenyWrite(dir.to_owned());
+        assert!(
+            std::fs::write(dir.join("x"), b"").is_err(),
+            "the folder takes no file now"
+        );
+        guard
+    }
+}
+
+#[cfg(windows)]
+impl Drop for DenyWrite {
+    fn drop(&mut self) {
+        let _ = Command::new("icacls")
+            .arg(&self.0)
+            .args(["/remove:d", "*S-1-1-0"])
+            .stdout(Stdio::null())
+            .status();
+    }
+}
+
+/// A first instance that crashes (killed, no `/exit`): the system frees its lock, so the next
+/// start becomes the instance; its `ipc.json` stays behind, and a second launch reading it is
+/// told at once that nothing runs (no port listens), never left waiting.
+#[test]
+fn a_crashed_first_instance_leaves_the_lock_free_and_its_channel_says_not_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let mut first = Copy::start(&me(), "first", &[], Some(&data));
+    first.said("READY", WAIT);
+    let held = Copy::start(&me(), "lock", &[], Some(&data));
+    assert_eq!(held.said("LOCK", WAIT), "false", "held while it runs");
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
+    assert!(data.join("ipc.json").is_file(), "left behind by the crash");
+    let send = Copy::start(&me(), "send", &[], Some(&data));
+    let said = send.said("SEND", WAIT);
+    let (how, ms) = said.split_once(' ').unwrap();
+    assert_eq!(how, "not-running", "{said}");
+    let ms: u64 = ms.parse().unwrap();
+    // The connection is refused at once on loopback; its own limit is half a second.
+    assert!(ms < 2000, "{ms} ms");
+    let next = Copy::start(&me(), "lock", &[], Some(&data));
+    assert_eq!(next.said("LOCK", WAIT), "true", "free after the crash");
+}
+
+/// An empty `MCL_DATA_DIR` is no folder chosen, the same way everywhere: the data folder is the
+/// usual one, and the places to fall back to include the per-user ones.
+#[test]
+fn an_empty_data_dir_variable_is_unset() {
+    let empty = Copy::start(&me(), "places", &[(mcl_ipc::DATA_DIR_VAR, "")], None);
+    let data = empty.said("DATA", WAIT);
+    let places: usize = empty.said("PLACES", WAIT).parse().unwrap();
+    let unset = Copy::start(&me(), "places", &[], None);
+    assert_eq!(unset.said("DATA", WAIT), data);
+    assert_eq!(unset.said("PLACES", WAIT).parse::<usize>().unwrap(), places);
+    assert!(places > 1, "the per-user places too: {places}");
+    let tmp = tempfile::tempdir().unwrap();
+    let chosen = Copy::start(&me(), "places", &[], Some(tmp.path()));
+    assert_eq!(
+        chosen.said("PLACES", WAIT),
+        "1",
+        "the temporary folder only"
+    );
+}

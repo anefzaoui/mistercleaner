@@ -1,0 +1,413 @@
+//! The data folder's order, the command line, and the channel on loopback (ported from Mister
+//! Download Manager's, with its download and browser cases left out).
+
+use super::*;
+
+/// The data folder is worked out once; later calls (every tick of the window) don't look at the
+/// disk again.
+#[test]
+fn a_kept_value_is_worked_out_once() {
+    let cell = OnceLock::new();
+    let calls = std::cell::Cell::new(0);
+    let make = || {
+        calls.set(calls.get() + 1);
+        Some(PathBuf::from("data"))
+    };
+    assert_eq!(once(&cell, make), Some(PathBuf::from("data")));
+    assert_eq!(once(&cell, make), Some(PathBuf::from("data")));
+    assert_eq!(once(&cell, make), Some(PathBuf::from("data")));
+    assert_eq!(calls.get(), 1);
+}
+
+/// `MCL_DATA_DIR` first, then the portable folder, then the profile's; a later one isn't even
+/// looked for (the portable check writes to the disk).
+#[test]
+fn the_data_folder_is_chosen_in_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let chosen = tmp.path().join("chosen");
+    let portable = tmp.path().join("bin").join("data");
+    let profile = tmp.path().join("Roaming");
+    let never = || -> Option<PathBuf> { panic!("not asked") };
+    assert_eq!(
+        choose_data_dir(Some(chosen.clone()), never, never),
+        Some(chosen)
+    );
+    assert_eq!(
+        choose_data_dir(None, || Some(portable.clone()), never),
+        Some(portable)
+    );
+    assert_eq!(
+        choose_data_dir(None, || None, || Some(profile.clone())),
+        Some(profile.join("MisterCleaner"))
+    );
+    assert_eq!(choose_data_dir(None, || None, || None), None);
+    // A relative folder is made full.
+    assert!(
+        choose_data_dir(Some("rel".into()), never, never)
+            .unwrap()
+            .is_absolute()
+    );
+}
+
+/// A `data` folder beside the program is used when it is there and can be written; without one,
+/// or with a file of that name, the copy isn't portable.
+#[test]
+fn portable_mode_needs_a_data_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(portable_in(tmp.path()), None);
+    assert_eq!(portable_folder(tmp.path()), None);
+    std::fs::write(tmp.path().join("data"), b"").unwrap();
+    assert_eq!(portable_in(tmp.path()), None, "a file named data");
+    std::fs::remove_file(tmp.path().join("data")).unwrap();
+    std::fs::create_dir(tmp.path().join("data")).unwrap();
+    assert_eq!(portable_in(tmp.path()), Some(tmp.path().join("data")));
+    // The test write leaves nothing behind.
+    assert_eq!(
+        std::fs::read_dir(tmp.path().join("data")).unwrap().count(),
+        0
+    );
+}
+
+#[test]
+fn the_command_line() {
+    let a = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+    let c = parse_args(&a("/show Registry")).unwrap();
+    assert_eq!(c.show.as_deref(), Some("registry"));
+    assert!(!c.exit);
+    // The app's own switch, and the other spellings.
+    assert_eq!(
+        parse_args(&a("--section tools/Startup")).unwrap().show,
+        Some("tools/startup".into())
+    );
+    assert_eq!(
+        parse_args(&a("-SHOW custom")).unwrap().show,
+        Some("custom".into())
+    );
+    assert!(parse_args(&a("/exit")).unwrap().exit);
+    assert!(parse_args(&a("/EXIT")).unwrap().exit);
+    // Others are not the running app's.
+    assert!(parse_args(&a("stray")).is_none());
+    assert!(parse_args(&a("--measure")).is_none());
+    assert!(parse_args(&[]).is_none());
+}
+
+/// Send `data` to a fresh local socket and return what `read_request` makes of it.
+fn request_from(data: Vec<u8>) -> Result<String, Option<TooLarge>> {
+    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = l.local_addr().unwrap();
+    let client = std::thread::spawn(move || {
+        let mut s = TcpStream::connect(addr).unwrap();
+        let _ = s.write_all(&data);
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let (conn, _) = l.accept().unwrap();
+    let got = read_request(&conn);
+    client.join().unwrap();
+    got
+}
+
+#[test]
+fn request_lines_are_bounded() {
+    assert_eq!(
+        request_from(b"{\"a\":1}\nrest".to_vec()).ok().as_deref(),
+        Some("{\"a\":1}")
+    );
+    assert!(
+        matches!(
+            request_from(vec![b'x'; MAX_REQUEST + 10]),
+            Err(Some(TooLarge))
+        ),
+        "oversized"
+    );
+}
+
+/// A running accept loop on a fresh port: (port, received commands).
+fn test_server(token: &str) -> (u16, std::sync::mpsc::Receiver<Incoming>) {
+    test_server_waking(token, || {})
+}
+
+/// A running accept loop whose app is woken through `wake`: (port, received commands).
+fn test_server_waking(
+    token: &str,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> (u16, std::sync::mpsc::Receiver<Incoming>) {
+    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let token = token.to_owned();
+    std::thread::spawn(move || accept_loop(l, token, tx, wake));
+    (port, rx)
+}
+
+fn exchange(port: u16, data: &[u8]) -> String {
+    let mut s = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(data).unwrap();
+    let mut reply = String::new();
+    let _ = BufReader::new(s).read_line(&mut reply);
+    reply
+}
+
+#[test]
+fn a_slow_client_does_not_hold_up_a_real_command() {
+    let (port, rx) = test_server("secret");
+    // Connects and says nothing (it would hold a one-at-a-time server for 3 s).
+    let _slow = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let started = std::time::Instant::now();
+    let line = r#"{"token":"secret","show":"registry"}"#.to_owned() + "\n";
+    assert_eq!(exchange(port, line.as_bytes()), "ok\n");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    assert_eq!(rx.recv().unwrap().cmd.show.as_deref(), Some("registry"));
+}
+
+#[test]
+fn too_large_and_quitting_are_said() {
+    let (port, rx) = test_server("secret");
+    let big = format!(
+        "{{\"token\":\"secret\",\"show\":\"{}\"}}\n",
+        "x".repeat(MAX_REQUEST + 10)
+    );
+    assert_eq!(exchange(port, big.as_bytes()), "too-large\n");
+    // A line just under the cap still goes through.
+    let fits = format!(
+        "{{\"token\":\"secret\",\"show\":\"{}\"}}\n",
+        "x".repeat(MAX_REQUEST - 100)
+    );
+    assert_eq!(exchange(port, fits.as_bytes()), "ok\n");
+    drop(rx);
+    let line = b"{\"token\":\"secret\",\"exit\":true}\n";
+    assert_eq!(exchange(port, line), "gone\n", "the app is quitting");
+}
+
+#[test]
+fn web_pages_and_wrong_tokens_get_nothing() {
+    let (port, rx) = test_server("secret");
+    let post = b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n{\"token\":\"secret\"}";
+    assert_eq!(exchange(port, post), "", "no answer to a web page");
+    let get = b"GET /?token=secret HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+    assert_eq!(exchange(port, get), "", "no answer to a web page");
+    let wrong = b"{\"token\":\"guess\",\"exit\":true}\n";
+    assert_eq!(exchange(port, wrong), "denied\n");
+    let none = b"{\"exit\":true}\n";
+    assert_eq!(exchange(port, none), "denied\n");
+    assert!(rx.try_recv().is_err());
+}
+
+/// Every command the app was given so far (waiting a moment for the last ones).
+fn given(rx: &std::sync::mpsc::Receiver<Incoming>) -> Vec<Command> {
+    let mut all = Vec::new();
+    while let Ok(inc) = rx.recv_timeout(Duration::from_millis(500)) {
+        all.push(inc.cmd);
+    }
+    all
+}
+
+fn show(section: &str) -> Command {
+    Command {
+        show: Some(section.into()),
+        ..Default::default()
+    }
+}
+
+/// One hand-over sent again with its id (its `ok` lost) reaches the app once; another hand-over
+/// of the same command (a second `/show` of the same section) is a new one.
+#[test]
+fn a_hand_over_sent_again_is_given_once() {
+    let (port, rx) = test_server("secret");
+    let cmd = show("registry");
+    let wait = Duration::from_secs(5);
+    for _ in 0..3 {
+        let answer = exchange_at(port, "secret".into(), &cmd, Some("hand-over-1"), wait);
+        assert_eq!(answer.ok().as_deref(), Some("ok"));
+    }
+    let other = exchange_at(port, "secret".into(), &cmd, Some("hand-over-2"), wait);
+    assert_eq!(other.ok().as_deref(), Some("ok"));
+    // No id: taken as it comes.
+    for _ in 0..2 {
+        assert_eq!(
+            exchange_at(port, "secret".into(), &cmd, None, wait)
+                .ok()
+                .as_deref(),
+            Some("ok")
+        );
+    }
+    assert_eq!(given(&rx).len(), 4);
+    // An id that isn't one is ignored, not trusted.
+    let bad = "x".repeat(65);
+    for _ in 0..2 {
+        let answer = exchange_at(port, "secret".into(), &cmd, Some(&bad), wait);
+        assert_eq!(answer.ok().as_deref(), Some("ok"));
+    }
+    assert_eq!(given(&rx).len(), 2);
+}
+
+/// An app slow to wake (its window busy) answers before it is woken, and a sender that gave up on
+/// the answer and sent again doesn't give the command twice.
+#[test]
+fn an_answer_too_late_does_not_give_a_command_twice() {
+    let (port, rx) = test_server_waking("secret", || {
+        std::thread::sleep(Duration::from_secs(2));
+    });
+    let cmd = show("custom");
+    let started = std::time::Instant::now();
+    let answer = exchange_at(
+        port,
+        "secret".into(),
+        &cmd,
+        Some("slow-1"),
+        Duration::from_secs(5),
+    );
+    assert_eq!(answer.ok().as_deref(), Some("ok"));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "answered before the app was woken: {:?}",
+        started.elapsed()
+    );
+    // Every attempt with the one id, at once.
+    let attempts: Vec<_> = (0..8)
+        .map(|_| {
+            let cmd = cmd.clone();
+            std::thread::spawn(move || {
+                exchange_at(
+                    port,
+                    "secret".into(),
+                    &cmd,
+                    Some("slow-2"),
+                    Duration::from_secs(5),
+                )
+            })
+        })
+        .collect();
+    for a in attempts {
+        let _ = a.join().unwrap();
+    }
+    assert_eq!(given(&rx).len(), 2, "slow-1 and slow-2, once each");
+}
+
+/// More connections than the channel handles at once are told `busy` (nothing was taken), not
+/// closed unanswered; a [`Handover`]'s attempts go on until one is taken.
+#[test]
+fn over_the_limit_is_busy_and_nothing_is_lost() {
+    let (port, rx) = test_server("secret");
+    // Connections that say nothing hold every place for up to 3 s.
+    let silent: Vec<_> = (0..MAX_IN_FLIGHT)
+        .map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let cmd = show("tools");
+    let answer = exchange_at(
+        port,
+        "secret".into(),
+        &cmd,
+        Some("busy-1"),
+        Duration::from_secs(5),
+    );
+    // `busy`, or the line reset as it closed (the request unread): not `ok`.
+    assert_ne!(answer.ok().as_deref(), Some("ok"), "nothing was taken");
+    assert!(rx.try_recv().is_err());
+    // Sent again with the same id until the places free up: taken once.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while exchange_at(
+        port,
+        "secret".into(),
+        &cmd,
+        Some("busy-1"),
+        Duration::from_secs(5),
+    )
+    .ok()
+    .as_deref()
+        != Some("ok")
+    {
+        assert!(std::time::Instant::now() < until, "never taken");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    drop(silent);
+    assert_eq!(given(&rx).len(), 1);
+}
+
+/// Under load: many hand-overs at once, each attempted several times over, and every one reaches
+/// the app exactly once.
+#[test]
+fn many_hand_overs_at_once_each_given_exactly_once() {
+    let (port, rx) = test_server("secret");
+    let senders: Vec<_> = (0..64)
+        .map(|i| {
+            std::thread::spawn(move || {
+                let cmd = show(&format!("section-{i}"));
+                let id = format!("load-{i}");
+                let mut oks = 0;
+                let until = std::time::Instant::now() + Duration::from_secs(20);
+                // Three attempts that each must be taken, or seen as taken before.
+                while oks < 3 && std::time::Instant::now() < until {
+                    let a = exchange_at(
+                        port,
+                        "secret".into(),
+                        &cmd,
+                        Some(&id),
+                        Duration::from_secs(5),
+                    );
+                    if a.ok().as_deref() == Some("ok") {
+                        oks += 1;
+                    } else {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
+                oks
+            })
+        })
+        .collect();
+    for s in senders {
+        assert_eq!(s.join().unwrap(), 3);
+    }
+    let mut shown: Vec<_> = given(&rx).into_iter().filter_map(|c| c.show).collect();
+    shown.sort();
+    let mut want: Vec<_> = (0..64).map(|i| format!("section-{i}")).collect();
+    want.sort();
+    assert_eq!(shown, want);
+}
+
+/// A hand-over's line carries its id and the command's fields, flat.
+#[test]
+fn a_hand_over_line_carries_its_id() {
+    let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = l.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (conn, _) = l.accept().unwrap();
+        let line = read_request(&conn).ok().unwrap();
+        let _ = (&conn).write_all(b"ok\n");
+        line
+    });
+    let wait = Duration::from_secs(5);
+    let answer = exchange_at(port, "t".into(), &show("sysinfo"), Some("d-1"), wait);
+    assert_eq!(answer.ok().as_deref(), Some("ok"));
+    let line = server.join().unwrap();
+    assert!(line.contains("\"id\":\"d-1\""), "{line}");
+    assert!(line.contains("\"show\":\"sysinfo\""), "{line}");
+    assert!(line.contains("\"token\":\"t\""), "{line}");
+}
+
+#[test]
+fn secrets_compare_whole() {
+    assert!(same_secret("abc", "abc"));
+    assert!(!same_secret("abc", "abx") && !same_secret("abc", "ab"));
+}
+
+#[test]
+fn tokens_are_random() {
+    assert_ne!(random_token(), random_token());
+    let t = random_token();
+    assert_eq!(t.len(), 64);
+    assert!(t.bytes().all(|b| b.is_ascii_hexdigit()));
+    // Its four parts differ (each under its own key).
+    let parts: std::collections::HashSet<_> = (0..4).map(|i| &t[i * 16..i * 16 + 16]).collect();
+    assert_eq!(parts.len(), 4, "{t}");
+    // Each fresh thread takes fresh keys from the system: with a fixed seed every one of these
+    // first tokens would be the same (same process, same words hashed).
+    let firsts: std::collections::HashSet<String> = (0..16)
+        .map(|_| std::thread::spawn(random_token))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .collect();
+    assert_eq!(firsts.len(), 16);
+}
