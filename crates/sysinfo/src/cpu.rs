@@ -135,6 +135,20 @@ pub fn instance_lp(s: &str) -> Option<Lp> {
 
 /// Reads every fact. `cpuid` answers on whichever processor runs it (the native reader), so the
 /// per-processor facts are read on threads pinned by `sys`.
+/// Each logical processor's clock from the counters' samples, and the nominal clock.
+fn clocks_from(samples: &[ClockSample]) -> (Vec<(Lp, f64)>, Option<f64>) {
+    let mut clocks = Vec::new();
+    let mut nominal = None;
+    for s in samples {
+        if let Some(lp) = instance_lp(&s.instance) {
+            clocks.push((lp, s.nominal_mhz * s.percent / 100.0));
+            nominal.get_or_insert(s.nominal_mhz);
+        }
+    }
+    clocks.sort_by_key(|c| c.0);
+    (clocks, nominal)
+}
+
 pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
     let build = sys.build();
     let ident = Ident::read(cpuid);
@@ -157,13 +171,7 @@ pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
     let (mut clocks, mut clocks_boost, mut nominal) = (Vec::new(), false, None);
     if let Some((samples, boost)) = sys.clocks() {
         clocks_boost = boost;
-        for s in samples {
-            if let Some(lp) = instance_lp(&s.instance) {
-                clocks.push((lp, s.nominal_mhz * s.percent / 100.0));
-                nominal.get_or_insert(s.nominal_mhz);
-            }
-        }
-        clocks.sort_by_key(|c| c.0);
+        (clocks, nominal) = clocks_from(&samples);
     }
     let str_value = |name: &str| match sys.reg(PROCESSOR_KEY, name) {
         Some(RegValue::Str(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
