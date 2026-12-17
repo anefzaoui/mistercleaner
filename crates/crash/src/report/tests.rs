@@ -427,6 +427,59 @@ fn a_freeze_in_a_lock_is_a_wait_and_keeps_its_place() {
     );
 }
 
+/// Only the system's waits and the standard library's or parking_lot's locks are waits: a
+/// function of Mister Cleaner's own whose name only sounds like one (`select_all`,
+/// `poll_results`) is ordinary code, so a thread that hardly ran there was starved.
+#[test]
+fn own_code_named_like_a_wait_is_not_a_wait() {
+    for own in [
+        "mistercleaner::custom::Tree::select_all",
+        "mcl_cleaners::analyze::Scan::poll_results",
+        "mistercleaner::app::App::wait_list_row",
+    ] {
+        let mut a = stopped_in_own_code();
+        a.threads[0].frames[0] = frame(own);
+        let input = freeze_with(&a, 400);
+        assert_eq!(verdict_of(Kind::Freeze, &input), Verdict::Starved, "{own}");
+    }
+    // The standard library's and parking_lot's waits, and the system's, still are.
+    let system = |f: &str, module: &str| Frame {
+        function: Some(f.to_owned()),
+        file: None,
+        line: None,
+        module: Some(module.to_owned()),
+        offset: 0x10,
+    };
+    for top in [
+        frame("std::sys::sync::mutex::futex::Mutex::lock_contended"),
+        frame("std::thread::park"),
+        frame("std::sync::mpmc::list::Channel<T>::recv"),
+        frame("parking_lot_core::parking_lot::park"),
+        frame("parking_lot::raw_mutex::RawMutex::lock_slow"),
+        system("NtWaitForSingleObject", "ntdll.dll"),
+        system("ZwDelayExecution", "ntdll.dll"),
+        system("SleepEx", "KERNELBASE.dll"),
+        system("NtUserMsgWaitForMultipleObjectsEx", "win32u.dll"),
+        system("recv", "WS2_32.dll"),
+    ] {
+        let mut a = stopped_in_own_code();
+        a.threads[0].frames.insert(0, top.clone());
+        let input = freeze_with(&a, 400);
+        assert_eq!(
+            verdict_of(Kind::Freeze, &input),
+            Verdict::Waiting,
+            "{top:?}"
+        );
+    }
+    // A system-sounding name in Mister Cleaner's own module is still its own code.
+    let mut a = stopped_in_own_code();
+    a.threads[0].frames.insert(0, system("WaitForWork", "mistercleaner.exe"));
+    assert_eq!(
+        verdict_of(Kind::Freeze, &freeze_with(&a, 400)),
+        Verdict::Starved
+    );
+}
+
 #[test]
 fn a_freeze_that_ran_all_along_is_a_loop() {
     let a = stopped_in_own_code();
