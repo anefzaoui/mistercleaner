@@ -5,11 +5,14 @@
 //! then write its files wherever the link points. A folder that is, or passes through, such a
 //! link is refused.
 //!
-//! A link an administrator made is not such a link: a profile moved to another disk by a
-//! junction (`C:\Users\<name>`, or `C:\Users`, made elevated) and Windows' own links are
-//! owned by the Administrators, the system or TrustedInstaller, an owner an unelevated program
-//! can't give what it makes. The app tells (win32.rs, through [`set_link_check`]); without it
-//! (tests, tools) every link is refused.
+//! A link an administrator made and keeps is not such a link: a profile moved to another disk by a
+//! junction (`C:\Users\<name>`, or `C:\Users`, made elevated) and Windows' own links are owned
+//! by the Administrators, the system or TrustedInstaller (an owner an unelevated program can't
+//! give what it makes), give the user's programs no right to change or remove them, and sit in a
+//! folder that doesn't let them remove what it holds, so they can't be retargeted, or moved away
+//! for another to take their place. Who made a link isn't enough: one an administrator made in a
+//! folder of the user's could be moved where Mister Cleaner's folder goes. The app tells (win32.rs,
+//! through [`set_link_check`]); without it (tests, tools) every link is refused.
 //!
 //! What the check can't stop alone: a link put in place after it. The folder is checked when the
 //! data folder is chosen and again each time it is made or used ([`crate::private_dir`]); what
@@ -19,24 +22,24 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Says whether a link was made by an administrator (its owner is the Administrators, the system
-/// or TrustedInstaller): such a link is not refused ([`set_link_check`]).
+/// Says whether a link is an administrator's, made and kept from the user's programs (see the
+/// module's words): such a link is not refused ([`set_link_check`]).
 pub type LinkCheck = fn(&Path) -> bool;
 
-static ADMIN_MADE: OnceLock<LinkCheck> = OnceLock::new();
+static KEPT: OnceLock<LinkCheck> = OnceLock::new();
 
 /// How a link on the way is told to be an administrator's from now on: set once, by the app at
 /// its start (Windows). Unset (tests, tools): every link is refused. False when one was set
 /// already.
 pub fn set_link_check(check: LinkCheck) -> bool {
-    ADMIN_MADE.set(check).is_ok()
+    KEPT.set(check).is_ok()
 }
 
-/// `Ok` when neither `dir` nor any folder above it is a link an administrator didn't make; else
+/// `Ok` when neither `dir` nor any folder above it is a link an administrator doesn't keep; else
 /// why not, in words for the log. The parts not made yet can't be links (they are checked again
 /// once made).
 pub fn trusted(dir: &Path) -> Result<(), String> {
-    trusted_with(dir, |part| ADMIN_MADE.get().is_some_and(|made| made(part)))
+    trusted_with(dir, |part| KEPT.get().is_some_and(|made| made(part)))
 }
 
 /// [`trusted`], with `admin_made` telling an administrator's link.
@@ -45,13 +48,13 @@ fn trusted_with(dir: &Path, admin_made: impl Fn(&Path) -> bool) -> Result<(), St
     match link_on_the_way(&full, admin_made) {
         Ok(None) => Ok(()),
         Ok(Some(at)) if at == full => Err(format!(
-            "{} is a link (a junction, symbolic link or mount point) an administrator didn't \
-             make: not used",
+            "{} is a link (a junction, symbolic link or mount point) an administrator doesn't \
+             keep: not used",
             full.display()
         )),
         Ok(Some(at)) => Err(format!(
             "{} passes through a link at {} (a junction, symbolic link or mount point) an \
-             administrator didn't make: not used",
+             administrator doesn't keep: not used",
             full.display(),
             at.display()
         )),

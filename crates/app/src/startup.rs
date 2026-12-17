@@ -12,12 +12,12 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 /// folder, a portable copy's `data` folder, the log's folder) gets the access rule of
 /// `win32::make_private_dir` (the Administrators and the system; this account, to read only when
 /// elevated), and a link on the way is passed when an administrator made it
-/// (`win32::link_made_by_admin`: a profile moved to another disk).
+/// (`win32::link_kept_by_admin`: a profile moved to another disk).
 pub fn harden() {
     #[cfg(windows)]
     {
         mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
-        mcl_ipc::trust::set_link_check(crate::win32::link_made_by_admin);
+        mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
     }
 }
 

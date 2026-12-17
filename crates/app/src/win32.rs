@@ -497,41 +497,157 @@ fn make_dirs_with(
     Ok(())
 }
 
-/// mcl-ipc's link check (`trust::set_link_check`, startup.rs): whether the link at `path` (a
-/// junction, symbolic link or mount point; the link itself, not where it points) is owned by the
-/// Administrators, the system or TrustedInstaller. An unelevated program can't give what it makes
-/// such an owner, so such a link was made by an administrator or by Windows (a profile moved to
-/// another disk, Windows' own links). False when its owner can't be read.
-pub fn link_made_by_admin(path: &std::path::Path) -> bool {
-    link_owner(path).is_some_and(|owner| ADMIN_OWNERS.contains(&owner.as_str()))
-}
+/// The rights that let a program change, move or remove a file or folder, or what a folder holds:
+/// its data or entries, its attributes, its rule, its owner, the entry itself.
+const CHANGE_RIGHTS: u32 = {
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_APPEND_DATA, FILE_DELETE_CHILD, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
+        FILE_WRITE_EA, WRITE_DAC, WRITE_OWNER,
+    };
+    DELETE
+        | WRITE_DAC
+        | WRITE_OWNER
+        | FILE_WRITE_DATA
+        | FILE_APPEND_DATA
+        | FILE_WRITE_EA
+        | FILE_WRITE_ATTRIBUTES
+        | FILE_DELETE_CHILD
+};
 
-/// The owners [`link_made_by_admin`] takes: the Administrators, the system, TrustedInstaller.
+/// The owners an unelevated program can't give what it makes: the Administrators, the system,
+/// TrustedInstaller.
 const ADMIN_OWNERS: [&str; 3] = [
     "S-1-5-32-544",
     "S-1-5-18",
     "S-1-5-80-956008885-3418522649-1831038044-1858292724-2181434445",
 ];
 
-/// The owner of the file or folder at `path` itself (a link is not followed), as a SID.
-fn link_owner(path: &std::path::Path) -> Option<String> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT,
+/// The account's unelevated programs, as a token: a copy of this process's token in which the
+/// Administrators only deny, with no privilege and no more than medium integrity, as Windows
+/// gives the programs a user starts. `level`: identification to check access with it,
+/// impersonation to act as it (tests).
+fn user_programs_token(
+    level: windows_sys::Win32::Security::SECURITY_IMPERSONATION_LEVEL,
+) -> Option<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Security::{
+        CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateTokenEx,
+        GetLengthSid, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SetTokenInformation,
+        TOKEN_ADJUST_DEFAULT, TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_MANDATORY_LABEL,
+        TOKEN_QUERY, TokenImpersonation, TokenIntegrityLevel, WinBuiltinAdministratorsSid,
+        WinMediumLabelSid,
     };
-    use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    /// SE_GROUP_INTEGRITY: the label's entry is the integrity level.
+    const INTEGRITY: u32 = 0x20;
+    let sid = |kind| {
+        let mut buf = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut len = SECURITY_MAX_SID_SIZE;
+        // SAFETY: `buf` holds the largest SID; `len` says so.
+        let ok = unsafe {
+            CreateWellKnownSid(
+                kind,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        (ok != 0).then_some(buf)
+    };
+    let mut admins = sid(WinBuiltinAdministratorsSid)?;
+    let mut medium = sid(WinMediumLabelSid)?;
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned right after.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &mut raw) }
+        == 0
+    {
+        return None;
+    }
+    // SAFETY: a handle just opened, owned once.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let disable = SID_AND_ATTRIBUTES {
+        Sid: admins.as_mut_ptr().cast(),
+        Attributes: 0,
+    };
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the process token; `disable` and the SID it points to outlive the call.
+    let made = unsafe {
+        CreateRestrictedToken(
+            std::os::windows::io::AsRawHandle::as_raw_handle(&process),
+            DISABLE_MAX_PRIVILEGE,
+            1,
+            &disable,
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            &mut raw,
+        )
+    };
+    if made == 0 {
+        return None;
+    }
+    // SAFETY: a handle just made, owned once.
+    let restricted = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the restricted token; `raw` receives a handle, owned right after.
+    let copied = unsafe {
+        DuplicateTokenEx(
+            std::os::windows::io::AsRawHandle::as_raw_handle(&restricted),
+            TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_DEFAULT,
+            std::ptr::null(),
+            level,
+            TokenImpersonation,
+            &mut raw,
+        )
+    };
+    if copied == 0 {
+        return None;
+    }
+    // SAFETY: a handle just made, owned once.
+    let token = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let label = TOKEN_MANDATORY_LABEL {
+        Label: SID_AND_ATTRIBUTES {
+            Sid: medium.as_mut_ptr().cast(),
+            Attributes: INTEGRITY,
+        },
+    };
+    // SAFETY: the copy, opened to adjust; `label` and its SID outlive the call. Lowered only: a
+    // token at medium already keeps it.
+    let set = unsafe {
+        let len =
+            std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(label.Label.Sid);
+        SetTokenInformation(
+            std::os::windows::io::AsRawHandle::as_raw_handle(&token),
+            TokenIntegrityLevel,
+            (&label as *const TOKEN_MANDATORY_LABEL).cast(),
+            len,
+        )
+    };
+    (set != 0).then_some(token)
+}
+
+/// The file or folder at `path` itself, a link not followed, opened only to read its rule and
+/// attributes; `share`: what others may do meanwhile (without FILE_SHARE_DELETE, no one can
+/// rename, remove or replace it while the handle lives).
+fn open_entry(
+    path: &std::path::Path,
+    share: u32,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, OPEN_EXISTING, READ_CONTROL,
     };
     let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: a NUL-terminated path; the handle is closed below.
+    // SAFETY: a NUL-terminated path; the handle is owned right after.
     let h = unsafe {
         CreateFileW(
             wide_path.as_ptr(),
-            READ_CONTROL,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            READ_CONTROL | FILE_READ_ATTRIBUTES,
+            share,
             std::ptr::null(),
             OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
@@ -539,14 +655,34 @@ fn link_owner(path: &std::path::Path) -> Option<String> {
         )
     };
     if h == INVALID_HANDLE_VALUE {
-        return None;
+        return Err(std::io::Error::last_os_error());
     }
+    // SAFETY: a handle just opened, owned once.
+    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// Every sharing mode: the entry is only looked at.
+const SHARE_ALL: u32 = {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+};
+
+/// The owner of the entry open as `h`, as a SID.
+fn owner_of(h: &std::os::windows::io::OwnedHandle) -> Option<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
     let mut owner = std::ptr::null_mut();
     let mut sd = std::ptr::null_mut();
     // SAFETY: an open handle; `owner` points into `sd`, LocalAlloc'd, freed below.
     let r = unsafe {
         GetSecurityInfo(
-            h,
+            h.as_raw_handle(),
             SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION,
             &mut owner,
@@ -556,8 +692,6 @@ fn link_owner(path: &std::path::Path) -> Option<String> {
             &mut sd,
         )
     };
-    // SAFETY: the handle opened above, closed once.
-    unsafe { CloseHandle(h) };
     if r != 0 {
         return None;
     }
@@ -568,6 +702,106 @@ fn link_owner(path: &std::path::Path) -> Option<String> {
     unsafe { LocalFree(sd) };
     // SAFETY: the string just allocated, used only here.
     (ok != 0).then(|| unsafe { take_local_string(s) })
+}
+
+/// What the account's unelevated programs may do to the entry open as `h`: the rights Windows
+/// grants their token ([`user_programs_token`]) by the entry's owner, rule and integrity label.
+/// None when it can't be told.
+fn user_programs_rights(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        AccessCheck, DACL_SECURITY_INFORMATION, GENERIC_MAPPING, GROUP_SECURITY_INFORMATION,
+        LABEL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, SecurityIdentification,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    };
+    /// Every right the rule grants.
+    const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
+    let token = user_programs_token(SecurityIdentification)?;
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: an open handle with READ_CONTROL; `sd` is LocalAlloc'd, freed below.
+    let r = unsafe {
+        GetSecurityInfo(
+            h.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION
+                | GROUP_SECURITY_INFORMATION
+                | DACL_SECURITY_INFORMATION
+                | LABEL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    let mapping = GENERIC_MAPPING {
+        GenericRead: FILE_GENERIC_READ,
+        GenericWrite: FILE_GENERIC_WRITE,
+        GenericExecute: FILE_GENERIC_EXECUTE,
+        GenericAll: FILE_ALL_ACCESS,
+    };
+    let mut privileges = [0u64; 16];
+    let mut privileges_len = std::mem::size_of_val(&privileges) as u32;
+    let mut granted = 0u32;
+    let mut allowed = 0;
+    // SAFETY: the descriptor just read, an identification token, buffers that outlive the call.
+    let ok = unsafe {
+        AccessCheck(
+            sd,
+            token.as_raw_handle(),
+            MAXIMUM_ALLOWED,
+            &mapping,
+            privileges.as_mut_ptr().cast(),
+            &mut privileges_len,
+            &mut granted,
+            &mut allowed,
+        )
+    };
+    // SAFETY: the descriptor GetSecurityInfo allocated, no longer used.
+    unsafe { LocalFree(sd) };
+    (ok != 0).then_some(if allowed != 0 { granted } else { 0 })
+}
+
+/// mcl-ipc's link check (`trust::set_link_check`, startup.rs): whether the link at `path` (a
+/// junction, symbolic link or mount point; the link itself, not where it points) is one the
+/// account's unelevated programs can't have made, changed or moved there: owned by the
+/// Administrators, the system or TrustedInstaller (an owner an unelevated program can't give what
+/// it makes), giving those programs no right to change, retarget or remove it, in a folder that
+/// gives them no right to remove what it holds (so it can't be moved away and another put in its
+/// place). A profile moved to another disk by an administrator, and Windows' own links, are such
+/// links; a link an administrator made in the user's own folders isn't. False when it can't be
+/// told.
+pub fn link_kept_by_admin(path: &std::path::Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::FILE_DELETE_CHILD;
+    let Ok(link) = open_entry(path, SHARE_ALL) else {
+        return false;
+    };
+    if !owner_of(&link).is_some_and(|o| ADMIN_OWNERS.contains(&o.as_str())) {
+        return false;
+    }
+    if user_programs_rights(&link).is_none_or(|r| r & CHANGE_RIGHTS != 0) {
+        return false;
+    }
+    match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(parent) => open_entry(parent, SHARE_ALL)
+            .ok()
+            .and_then(|h| user_programs_rights(&h))
+            .is_some_and(|r| r & FILE_DELETE_CHILD == 0),
+        None => true,
+    }
+}
+
+/// The owner of the file or folder at `path` itself (a link is not followed), as a SID; tests.
+#[cfg(test)]
+fn link_owner(path: &std::path::Path) -> Option<String> {
+    owner_of(&open_entry(path, SHARE_ALL).ok()?)
 }
 
 /// A folder's access rule (its DACL, as SDDL), for tests.
@@ -654,79 +888,25 @@ fn canonical_rule(sddl: &str) -> Option<String> {
     (ok != 0).then(|| unsafe { take_local_string(s) })
 }
 
-/// `f` run on a thread of its own as one of this account's unelevated programs: with a copy of
-/// this process's token in which the Administrators only deny and no privilege is left.
+/// `f` run on a thread of its own as one of this account's unelevated programs
+/// ([`user_programs_token`]).
 #[cfg(test)]
 fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
-    use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::Security::{
-        CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateToken,
-        RevertToSelf, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityImpersonation,
-        TOKEN_DUPLICATE, TOKEN_QUERY, WinBuiltinAdministratorsSid,
-    };
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, OpenProcessToken, SetThreadToken,
-    };
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Security::{RevertToSelf, SecurityImpersonation};
+    use windows_sys::Win32::System::Threading::SetThreadToken;
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                let mut process = std::ptr::null_mut();
-                let mut restricted = std::ptr::null_mut();
-                let mut thread = std::ptr::null_mut();
-                let mut admins = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
-                let mut len = SECURITY_MAX_SID_SIZE;
-                // SAFETY: plain calls with valid out-pointers; `admins` holds the largest SID and
-                // outlives `disable`; each handle is closed below.
-                unsafe {
-                    assert_ne!(
-                        OpenProcessToken(
-                            GetCurrentProcess(),
-                            TOKEN_DUPLICATE | TOKEN_QUERY,
-                            &mut process
-                        ),
-                        0
-                    );
-                    assert_ne!(
-                        CreateWellKnownSid(
-                            WinBuiltinAdministratorsSid,
-                            std::ptr::null_mut(),
-                            admins.as_mut_ptr().cast(),
-                            &mut len,
-                        ),
-                        0
-                    );
-                    let disable = SID_AND_ATTRIBUTES {
-                        Sid: admins.as_mut_ptr().cast(),
-                        Attributes: 0,
-                    };
-                    assert_ne!(
-                        CreateRestrictedToken(
-                            process,
-                            DISABLE_MAX_PRIVILEGE,
-                            1,
-                            &disable,
-                            0,
-                            std::ptr::null(),
-                            0,
-                            std::ptr::null(),
-                            &mut restricted,
-                        ),
-                        0
-                    );
-                    assert_ne!(
-                        DuplicateToken(restricted, SecurityImpersonation, &mut thread),
-                        0
-                    );
-                    assert_ne!(SetThreadToken(std::ptr::null(), thread), 0);
-                }
+                let token = user_programs_token(SecurityImpersonation).expect("the token");
+                // SAFETY: an impersonation token for this thread only, reverted below.
+                assert_ne!(
+                    unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) },
+                    0
+                );
                 let out = f();
-                // SAFETY: back to the process's token; the handles opened above, closed once.
-                unsafe {
-                    RevertToSelf();
-                    CloseHandle(thread);
-                    CloseHandle(restricted);
-                    CloseHandle(process);
-                }
+                // SAFETY: back to the process's token.
+                unsafe { RevertToSelf() };
                 out
             })
             .join()
@@ -946,10 +1126,14 @@ mod tests {
         assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 0);
     }
 
-    /// The owner of a link the test makes is this account (an unelevated run), which isn't taken
-    /// as an administrator's; Windows' own links are.
+    /// A link is passed only when an administrator made it and keeps it: a junction made in a
+    /// folder of the account's own (the temporary folder) is refused, whether the account's
+    /// programs made it (a run that isn't elevated: they own it) or an administrator did (CI runs
+    /// elevated: the Administrators own it, but the folder lets the account's programs move it
+    /// away and put another in its place). Windows' own `All Users` link, in the folder of
+    /// accounts' folders, is the system's and kept from them: passed.
     #[test]
-    fn links_an_administrator_made() {
+    fn links_an_administrator_keeps() {
         let tmp = tempfile::tempdir().unwrap();
         let target = tmp.path().join("target");
         std::fs::create_dir(&target).unwrap();
@@ -968,21 +1152,22 @@ mod tests {
         let owner = link_owner(&link).expect("the link's own owner");
         if is_elevated() == Some(false) {
             assert_eq!(owner, user_sid().unwrap());
-            assert!(!link_made_by_admin(&link));
-        } else {
-            // An elevated run's links are owned by the Administrators (or the account).
-            assert_eq!(
-                link_made_by_admin(&link),
-                ADMIN_OWNERS.contains(&owner.as_str())
-            );
         }
+        assert!(!link_kept_by_admin(&link), "owner {owner}");
+        // Why, in an elevated run too: the account's programs may remove what the folder holds.
+        let folder = open_entry(tmp.path(), SHARE_ALL).unwrap();
+        let rights = user_programs_rights(&folder).unwrap();
+        assert_ne!(
+            rights & windows_sys::Win32::Storage::FileSystem::FILE_DELETE_CHILD,
+            0
+        );
         // The link, not where it points: the target is a plain folder of this account's.
         assert_eq!(link_owner(&target), link_owner(&link));
-        // Windows' own: `All Users` in the folder of accounts' folders, to ProgramData; the system's.
+        // Windows' own: `All Users` in the folder of accounts' folders, to ProgramData.
         let windows = std::path::PathBuf::from(std::env::var("SystemDrive").unwrap() + "\\")
             .join("Users")
             .join("All Users");
-        assert!(link_made_by_admin(&windows), "{:?}", link_owner(&windows));
+        assert!(link_kept_by_admin(&windows), "{:?}", link_owner(&windows));
     }
 
     #[test]
