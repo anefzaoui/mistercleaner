@@ -12,7 +12,7 @@ use crate::journal::{
     StepView, fold,
 };
 use crate::model::{
-    Change, Exclusions, PathInfo, RegKey, RegTree, State, TargetIndex, Undo, path_text, size,
+    Change, Exclusions, PathInfo, Pos, RegKey, RegTree, State, TargetIndex, Undo, path_text, size,
 };
 use crate::protect::{self, Protected};
 use crate::system::{ErrorKind, FileId, SysError, SysResult, System};
@@ -893,7 +893,7 @@ impl<S: System> Engine<S> {
                     });
                     continue;
                 }
-                match self.apply(&step) {
+                match self.apply((batch, seq), &step) {
                     Ok(true) => {
                         after.push(Record::Done { batch, seq, time });
                         report.done.push(seq);
@@ -910,7 +910,7 @@ impl<S: System> Engine<S> {
                     }
                     Err(e) => {
                         // Did it change anything before failing?
-                        let partial = !matches!(self.seen(&step), Ok(Seen::Old));
+                        let partial = !matches!(self.seen((batch, seq), &step), Ok(Seen::Old));
                         tracing::warn!(batch, seq, error = %e.log_form(), partial, "change failed");
                         after.push(Record::Failed {
                             batch,
@@ -981,15 +981,17 @@ impl<S: System> Engine<S> {
                     .reg_export_key(key)
                     .map_err(|e| e.to_string())?
                     .ok_or_else(|| "the key is gone".to_owned())?;
-                let rel = format!("b{batch}/{}.key.json", item.seq);
                 let bytes = serde_json::to_vec(&tree).map_err(|e| e.to_string())?;
-                write_atomic(&self.abs(&rel), &bytes)
+                step.holding = holding_rel(batch, item.seq, &step.change);
+                let path = self
+                    .held((batch, item.seq), &step)
+                    .ok_or_else(|| "no place for the key's export".to_owned())?;
+                write_atomic(&path, &bytes)
                     .map_err(|e| format!("the key's export couldn't be saved: {e}"))?;
                 step.digest = Some(digest(&bytes));
-                step.holding = Some(rel);
             }
             Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
-                step.holding = Some(format!("b{batch}/{}", item.seq));
+                step.holding = holding_rel(batch, item.seq, &step.change);
             }
             _ => {}
         }
@@ -1011,18 +1013,31 @@ impl<S: System> Engine<S> {
         Ok(missing)
     }
 
-    /// A path in the holding area from its relative form.
-    fn abs(&self, rel: &str) -> PathBuf {
-        rel.split('/')
-            .fold(self.holding.clone(), |p, part| p.join(part))
+    /// Where a step's holding item is (the moved file or folder, a truncated file's copy, a key's
+    /// export): worked out from its batch and number only, never read from the journal's text. A
+    /// step whose recorded place isn't that one (an edited journal) has no holding item: nothing
+    /// is moved back from it, read from it or deleted for it.
+    fn held(&self, (batch, seq): Pos, step: &Step) -> Option<PathBuf> {
+        let rel = holding_rel(batch, seq, &step.change)?;
+        if step.holding.as_deref() != Some(rel.as_str()) {
+            return None;
+        }
+        let (folder, name) = rel.split_once('/')?;
+        Some(self.holding.join(folder).join(name))
+    }
+
+    /// [`Engine::held`], or the error an operation that needs it gives.
+    fn held_or_err(&self, at: Pos, step: &Step) -> SysResult<PathBuf> {
+        self.held(at, step)
+            .ok_or_else(|| SysError::new(ErrorKind::NotFound, "no holding item recorded"))
     }
 
     /// Makes a change.
     /// Makes a change: whether it was made (an empty folder's removal leaves a folder that isn't
     /// empty).
-    fn apply(&mut self, step: &Step) -> SysResult<bool> {
+    fn apply(&mut self, at: Pos, step: &Step) -> SysResult<bool> {
         if let Change::Truncate { path, .. } = &step.change {
-            let copy = self.abs(step.holding.as_deref().unwrap_or_default());
+            let copy = self.held_or_err(at, step)?;
             self.sys.copy_file(path, &copy)?;
             return self.sys.truncate_file(path).map(|()| true);
         }
@@ -1030,7 +1045,7 @@ impl<S: System> Engine<S> {
             if !self.sys.folder_is_empty(path)? {
                 return Ok(false);
             }
-            let to = self.abs(step.holding.as_deref().unwrap_or_default());
+            let to = self.held_or_err(at, step)?;
             return self.sys.move_path(path, &to).map(|()| true);
         }
         let made = match &step.change {
@@ -1042,7 +1057,7 @@ impl<S: System> Engine<S> {
             Change::DeleteValue { key, name } => self.sys.reg_delete_value(key, name),
             Change::DeleteKey { key } => self.sys.reg_delete_key(key),
             Change::Remove { path, .. } => {
-                let to = self.abs(step.holding.as_deref().unwrap_or_default());
+                let to = self.held_or_err(at, step)?;
                 self.sys.move_path(path, &to)
             }
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
@@ -1054,11 +1069,11 @@ impl<S: System> Engine<S> {
     }
 
     /// Where the system stands for a step: as before it, as after, or neither.
-    fn seen(&self, step: &Step) -> SysResult<Seen> {
+    fn seen(&self, at: Pos, step: &Step) -> SysResult<Seen> {
         if let Change::Truncate { path, .. } = &step.change {
-            let at = self.sys.path_info(path)?;
-            let held = match &step.holding {
-                Some(rel) => self.sys.path_info(&self.abs(rel))?,
+            let here = self.sys.path_info(path)?;
+            let held = match self.held(at, step) {
+                Some(copy) => self.sys.path_info(&copy)?,
                 None => None,
             };
             let old = match &step.old {
@@ -1066,7 +1081,7 @@ impl<S: System> Engine<S> {
                 _ => None,
             };
             // A copy without the emptying is "as before"; the copy is cleaned up by the purge.
-            return Ok(match (at, held) {
+            return Ok(match (here, held) {
                 (Some(a), _) if Some(a) == old => Seen::Old,
                 (Some(a), Some(_)) if a.size == 0 => Seen::New,
                 (None, _) => Seen::Neither("the file is gone".to_owned()),
@@ -1076,19 +1091,19 @@ impl<S: System> Engine<S> {
         }
         match &step.change {
             Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
-                let at = match read_state(&self.sys, &step.change)? {
+                let here = match read_state(&self.sys, &step.change)? {
                     State::Path(p) => p,
                     _ => None,
                 };
-                let held = match &step.holding {
-                    Some(rel) => self.sys.path_info(&self.abs(rel))?,
+                let held = match self.held(at, step) {
+                    Some(item) => self.sys.path_info(&item)?,
                     None => None,
                 };
                 let old = match &step.old {
                     State::Path(p) => *p,
                     _ => None,
                 };
-                Ok(match (at, held) {
+                Ok(match (here, held) {
                     (Some(a), None) if Some(a) == old => Seen::Old,
                     (None, Some(_)) => Seen::New,
                     (Some(_), Some(_)) => {
@@ -1102,7 +1117,7 @@ impl<S: System> Engine<S> {
             }
             Change::DeleteKey { key } => match self.sys.reg_export_key(key)? {
                 None => Ok(Seen::New),
-                Some(now) => match self.export(step) {
+                Some(now) => match self.export(at, step) {
                     Ok(saved) if trees_equal(&saved, &now) => Ok(Seen::Old),
                     Ok(_) => Ok(Seen::Neither(
                         "the key is partly removed or changed".to_owned(),
@@ -1132,12 +1147,11 @@ impl<S: System> Engine<S> {
     }
 
     /// A key removal's saved export, checked against its hash.
-    fn export(&self, step: &Step) -> Result<RegTree, UndoError> {
-        let rel = step
-            .holding
-            .as_deref()
+    fn export(&self, at: Pos, step: &Step) -> Result<RegTree, UndoError> {
+        let path = self
+            .held(at, step)
             .ok_or_else(|| UndoError::HoldingMissing("no export recorded".to_owned()))?;
-        let bytes = fs::read(self.abs(rel))
+        let bytes = fs::read(path)
             .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))?;
         if step.digest.as_deref() != Some(digest(&bytes).as_str()) {
             return Err(UndoError::HoldingMissing(
@@ -1169,12 +1183,12 @@ impl<S: System> Engine<S> {
             .collect();
         for (batch, seq, status, step) in cut {
             let found = match status {
-                Status::Purging => match self.delete_holding(&step) {
+                Status::Purging => match self.delete_holding((batch, seq), &step) {
                     Ok(_) => Found::Purged,
                     // Left as purging: the next purge tries again. Never undoable again.
                     Err(_) => continue,
                 },
-                _ => match (self.seen(&step), status) {
+                _ => match (self.seen((batch, seq), &step), status) {
                     (Err(e), _) => Found::Unknown(format!("couldn't be read: {e}")),
                     (Ok(Seen::New), Status::Pending) => Found::Applied,
                     (Ok(Seen::Old), Status::Pending) => Found::NotApplied,
@@ -1270,7 +1284,7 @@ impl<S: System> Engine<S> {
         if let Some((b, s)) = standing.find(&step.change.target(), (batch, seq)) {
             return Err(UndoError::Conflict { batch: b, seq: s });
         }
-        match self.seen(step).map_err(UndoError::System)? {
+        match self.seen((batch, seq), step).map_err(UndoError::System)? {
             Seen::New => {}
             // Already as before: nothing to write; recorded as undone.
             Seen::Old => return Ok(UndoPlan::AlreadyBefore),
@@ -1281,10 +1295,10 @@ impl<S: System> Engine<S> {
             step.change
         {
             // Nothing can be moved back without its holding item, force or not.
-            let held = self
-                .sys
-                .path_info(&self.abs(step.holding.as_deref().unwrap_or_default()))
-                .map_err(UndoError::System)?;
+            let held = match self.held((batch, seq), step) {
+                Some(item) => self.sys.path_info(&item).map_err(UndoError::System)?,
+                None => None,
+            };
             if held.is_none() {
                 return Err(UndoError::HoldingMissing(
                     "not in the holding area".to_owned(),
@@ -1292,7 +1306,7 @@ impl<S: System> Engine<S> {
             }
         }
         let tree = match step.change {
-            Change::DeleteKey { .. } => Some(self.export(step)?),
+            Change::DeleteKey { .. } => Some(self.export((batch, seq), step)?),
             _ => None,
         };
         Ok(UndoPlan::Revert(Box::new(step.clone()), tree))
@@ -1341,7 +1355,7 @@ impl<S: System> Engine<S> {
                 let (batch, seq) = chunk[i];
                 let result = match plan {
                     UndoPlan::AlreadyBefore => Ok(()),
-                    UndoPlan::Revert(step, tree) => self.revert(&step, tree.as_ref()),
+                    UndoPlan::Revert(step, tree) => self.revert((batch, seq), &step, tree.as_ref()),
                 };
                 let time = self.now();
                 match result {
@@ -1383,7 +1397,7 @@ impl<S: System> Engine<S> {
     }
 
     /// Writes a step's old state back.
-    fn revert(&mut self, step: &Step, tree: Option<&RegTree>) -> SysResult<()> {
+    fn revert(&mut self, at: Pos, step: &Step, tree: Option<&RegTree>) -> SysResult<()> {
         let old_value = match &step.old {
             State::Value(v) => v.clone(),
             _ => None,
@@ -1401,11 +1415,11 @@ impl<S: System> Engine<S> {
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
             Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
-                let from = self.abs(step.holding.as_deref().unwrap_or_default());
+                let from = self.held_or_err(at, step)?;
                 self.sys.move_path(&from, path)
             }
             Change::Truncate { path, .. } => {
-                let copy = self.abs(step.holding.as_deref().unwrap_or_default());
+                let copy = self.held_or_err(at, step)?;
                 self.sys.write_back(&copy, path)?;
                 // The copy isn't needed any more; a purge removes it if this fails.
                 let _ = self.sys.delete_tree(&copy);
@@ -1588,18 +1602,14 @@ impl<S: System> Engine<S> {
                     }
                     // Its export isn't needed any more (the key is back, or never went).
                     Status::Undone | Status::Failed { partial: false } | Status::Purged => {
-                        if let (Change::Truncate { .. }, Some(rel)) =
-                            (&s.step.change, &s.step.holding)
-                        {
-                            let copy = self.abs(rel);
-                            if matches!(self.sys.path_info(&copy), Ok(Some(_))) {
-                                let _ = self.sys.delete_tree(&copy);
+                        let item = self.held((b.id, s.seq), &s.step);
+                        if let (Change::Truncate { .. }, Some(copy)) = (&s.step.change, &item) {
+                            if matches!(self.sys.path_info(copy), Ok(Some(_))) {
+                                let _ = self.sys.delete_tree(copy);
                             }
                         }
-                        if let (Change::DeleteKey { .. }, Some(rel)) =
-                            (&s.step.change, &s.step.holding)
-                        {
-                            let _ = fs::remove_file(self.abs(rel));
+                        if let (Change::DeleteKey { .. }, Some(export)) = (&s.step.change, &item) {
+                            let _ = fs::remove_file(export);
                         }
                     }
                     _ => {
@@ -1625,7 +1635,7 @@ impl<S: System> Engine<S> {
             self.append_all(intents)?;
             let mut after = Vec::new();
             for (batch, seq, _, step) in chunk {
-                match self.delete_holding(step) {
+                match self.delete_holding((*batch, *seq), step) {
                     Ok(bytes) => {
                         let time = self.now();
                         after.push(Record::Purged {
@@ -1647,7 +1657,7 @@ impl<S: System> Engine<S> {
         for batch in batch_ids {
             if !unsettled.contains(&batch) {
                 // Empty now; a folder with anything left stays.
-                let _ = fs::remove_dir(self.abs(&format!("b{batch}")));
+                let _ = fs::remove_dir(self.holding.join(format!("b{batch}")));
             }
         }
         tracing::info!(
@@ -1660,11 +1670,10 @@ impl<S: System> Engine<S> {
     }
 
     /// Deletes a step's holding item; the bytes a file had.
-    fn delete_holding(&mut self, step: &Step) -> SysResult<u64> {
-        let Some(rel) = &step.holding else {
+    fn delete_holding(&mut self, at: Pos, step: &Step) -> SysResult<u64> {
+        let Some(path) = self.held(at, step) else {
             return Ok(0);
         };
-        let path = self.abs(rel);
         match &step.change {
             Change::DeleteKey { .. } => match fs::remove_file(&path) {
                 Ok(()) => Ok(0),
@@ -1818,6 +1827,19 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
         format!("{{{};{}}}", values.join(","), subs.join(","))
     }
     norm(a) == norm(b)
+}
+
+/// A step's holding item, relative to the holding folder: `b<batch>/<seq>` for a moved file or
+/// folder and a truncated file's copy, `b<batch>/<seq>.key.json` for a key's export; none for
+/// the other kinds.
+fn holding_rel(batch: u64, seq: u32, change: &Change) -> Option<String> {
+    match change {
+        Change::DeleteKey { .. } => Some(format!("b{batch}/{seq}.key.json")),
+        Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
+            Some(format!("b{batch}/{seq}"))
+        }
+        _ => None,
+    }
 }
 
 /// Milliseconds since 1970.
