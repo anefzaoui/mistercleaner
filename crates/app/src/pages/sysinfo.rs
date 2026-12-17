@@ -179,7 +179,17 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
     let at = picked.unwrap_or(page);
     let model = st.sysinfo.page(ui.ctx(), SYSINFO[at].id);
     let icon = |id: &str| crate::icons::page(Section::SysInfo, id);
-    match facts::show(ui, body, &model, &mut st.sysinfo.view, &icon) {
+    let ctx = ui.ctx().clone();
+    let icons = &mut st.sysinfo.icons;
+    let mut item_icon = |key: &str| icons.get(&ctx, key);
+    match facts::show(
+        ui,
+        body,
+        &model,
+        &mut st.sysinfo.view,
+        &icon,
+        &mut item_icon,
+    ) {
         Some(Asked::Open(id)) => SYSINFO.iter().position(|p| p.id == id).or(picked),
         None => picked,
     }
