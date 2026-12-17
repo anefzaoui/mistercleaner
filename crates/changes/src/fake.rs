@@ -91,6 +91,27 @@ struct FakeState {
 #[derive(Clone, Debug, Default)]
 pub struct FakeSystem {
     state: Rc<RefCell<FakeState>>,
+    hooks: Rc<RefCell<Vec<Hook>>>,
+}
+
+/// Another program's step, run at a set point of the engine's work.
+struct Hook {
+    op: Op,
+    /// Calls of `op` still to pass first.
+    after: usize,
+    /// Before the call takes effect (else after).
+    before: bool,
+    run: Box<dyn FnOnce(&FakeSystem)>,
+}
+
+impl std::fmt::Debug for Hook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Hook({:?}, {}, before: {})",
+            self.op, self.after, self.before
+        )
+    }
 }
 
 fn key_id(key: &RegKey) -> String {
@@ -244,6 +265,46 @@ impl FakeSystem {
         self.state.borrow_mut().insecure.push(normal(path));
     }
 
+    /// Runs `f` (another program's step) right before the `n`-th next call of `op` (from 0)
+    /// takes effect: between the engine's last check and its call.
+    pub fn before_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
+        self.hooks.borrow_mut().push(Hook {
+            op,
+            after: n,
+            before: true,
+            run: Box::new(f),
+        });
+    }
+
+    /// Runs `f` right after the `n`-th next call of `op` (from 0) took effect.
+    pub fn after_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
+        self.hooks.borrow_mut().push(Hook {
+            op,
+            after: n,
+            before: false,
+            run: Box::new(f),
+        });
+    }
+
+    /// Runs the hook due at this call of `op`, if any.
+    fn hook(&self, op: Op, before: bool) {
+        let due = {
+            let mut hooks = self.hooks.borrow_mut();
+            let i = hooks.iter().position(|h| h.op == op && h.before == before);
+            match i {
+                Some(i) if hooks[i].after == 0 => Some(hooks.remove(i)),
+                Some(i) => {
+                    hooks[i].after -= 1;
+                    None
+                }
+                None => None,
+            }
+        };
+        if let Some(h) = due {
+            (h.run)(self);
+        }
+    }
+
     /// Moves the clock.
     pub fn advance(&self, by: Duration) {
         self.state.borrow_mut().now_ms += by.as_millis() as u64;
@@ -375,6 +436,7 @@ impl FakeSystem {
 
     /// Before a mutating call: an injected failure, if one is due.
     fn check(&self, op: Op) -> Result<(), Failure> {
+        self.hook(op, true);
         let mut st = self.state.borrow_mut();
         let idx = st.failures.iter().position(|f| f.op == op);
         if let Some(i) = idx {
@@ -411,6 +473,7 @@ impl FakeSystem {
         if crash {
             panic!("fake crash after {op:?}");
         }
+        self.hook(op, false);
     }
 
     /// The key of a path's entry: Windows' spelling rules (case, `/`, `\\?\`, `..`, trailing dots
