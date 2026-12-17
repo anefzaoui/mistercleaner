@@ -1403,6 +1403,65 @@ pub mod icon {
             }
         }
     }
+
+    /// A bitmap's width and height.
+    fn bitmap_size(bm: HBITMAP) -> Option<(u32, u32)> {
+        // SAFETY: BITMAP is plain data; GetObjectW fills at most its size.
+        let mut b: BITMAP = unsafe { std::mem::zeroed() };
+        let n = unsafe {
+            GetObjectW(
+                bm,
+                std::mem::size_of::<BITMAP>() as i32,
+                (&mut b as *mut BITMAP).cast(),
+            )
+        };
+        (n != 0 && b.bmWidth > 0 && b.bmHeight != 0)
+            .then(|| (b.bmWidth as u32, b.bmHeight.unsigned_abs()))
+    }
+
+    fn header(w: u32, h: u32, bits: u16) -> BITMAPINFOHEADER {
+        BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w as i32,
+            // Negative: rows top first.
+            biHeight: -(h as i32),
+            biPlanes: 1,
+            biBitCount: bits,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        }
+    }
+
+    /// `bm`'s pixels as 32-bit BGRA rows, top first (its alpha byte kept as it is).
+    fn bgra_bits(dc: &Dc, bm: HBITMAP, w: u32, h: u32) -> Option<Vec<u8>> {
+        let mut bi = BITMAPINFO {
+            bmiHeader: header(w, h, 32),
+            bmiColors: [RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            }],
+        };
+        let mut out = vec![0u8; (w * h * 4) as usize];
+        // SAFETY: `out` holds h rows of w 32-bit pixels, as the header asks; bm is in no DC.
+        let n = unsafe {
+            GetDIBits(
+                dc.0,
+                bm,
+                0,
+                h,
+                out.as_mut_ptr().cast(),
+                &mut bi,
+                DIB_RGB_COLORS,
+            )
+        };
+        (n == h as i32).then_some(out)
+    }
 }
 
 #[cfg(test)]
