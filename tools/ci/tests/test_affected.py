@@ -198,6 +198,12 @@ class Manifests(unittest.TestCase):
                 affected.load_graph(root)
 
 
+class PackageIds(unittest.TestCase):
+    def test_plain_forms(self):
+        for spec in ("winit", "winit:0.30.0", "winit@0.30.0"):
+            self.assertEqual(affected.package_id_name(spec), "winit", spec)
+
+
 class GraphTests(unittest.TestCase):
     def test_owner_is_the_deepest_folder(self):
         g = affected.Graph(dirs={"crates/app": "t-app", "crates/app/inner": "t-inner"}, deps={})
