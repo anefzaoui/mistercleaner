@@ -75,3 +75,39 @@ impl Default for View {
         }
     }
 }
+
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied` and
+/// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
+/// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
+/// would.
+#[derive(Default, Clone)]
+struct Demo {
+    scroll: Option<f32>,
+    select: bool,
+    menu: bool,
+    hover: bool,
+    hint: bool,
+    copied: bool,
+    applied: HashSet<String>,
+}
+
+impl Demo {
+    fn from_env() -> Demo {
+        if !(cfg!(debug_assertions) || cfg!(feature = "dev")) {
+            return Demo::default();
+        }
+        let v = std::env::var("MCL_FACTS_DEMO").unwrap_or_default();
+        let has = |k: &str| v.split(',').any(|p| p.trim() == k);
+        Demo {
+            scroll: std::env::var("MCL_FACTS_SCROLL")
+                .ok()
+                .and_then(|s| s.trim().parse().ok()),
+            select: has("select"),
+            menu: has("menu"),
+            hover: has("hover"),
+            hint: has("hint"),
+            copied: has("copied"),
+            applied: HashSet::new(),
+        }
+    }
+}
