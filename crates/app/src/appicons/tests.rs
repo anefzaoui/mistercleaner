@@ -447,3 +447,17 @@ fn every_kind_has_its_own_bundled_drawing() {
         assert!(!names[i + 1..].contains(a), "{:?}", Kind::ALL[i]);
     }
 }
+
+#[test]
+fn the_generic_icons_uses_only_shrink() {
+    // A new use of a generic or bundled icon in a list has to be added here and argued in
+    // review; a fixed one is removed, and this number lowered with it.
+    const AT_MOST: usize = 2;
+    assert!(
+        GENERIC_USES.len() <= AT_MOST,
+        "a new generic icon use: {GENERIC_USES:#?}"
+    );
+    for (place, why) in GENERIC_USES {
+        assert!(!place.is_empty() && !why.is_empty());
+    }
+}
