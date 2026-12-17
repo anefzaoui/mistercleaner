@@ -1,0 +1,41 @@
+//! One view for every System Info category (#77): it draws any [`Page`] of mcl-sysinfo as
+//! foldable sections of label/value rows, chips and tables, in the app's own palette and fonts,
+//! and lets people take the facts away: a copy button on each row (on hover), on each section
+//! and for the page; a mouse selection across rows and sections; Ctrl+A and Ctrl+C; a context
+//! menu (copy the value, the row, the section, the page; select all); hover explanations of
+//! technical terms; and a switch that hides identifying details from copies.
+//!
+//! Text is egui's (the app's Segoe UI at 12 px, as its buttons and headings), so it can be
+//! measured to the character for selection, and it stays sharp at every display scale. The
+//! selection is our own (mcl-sysinfo's select.rs), over the page's pieces of text in reading
+//! order: egui's own label selection can't select a whole page from Ctrl+A or the menu, and
+//! copies in its own layout, not ours.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use egui::text::CCursor;
+use egui::{
+    Align2, Color32, CornerRadius, Event, Galley, Id, Key, Modifiers, Order, Pos2, Rect, Sense,
+    Stroke, StrokeKind, Ui, pos2, vec2,
+};
+use mcl_sysinfo::copy::{self, Piece};
+use mcl_sysinfo::select::{Caret, Selection};
+use mcl_sysinfo::{ChipState, Item, Page};
+
+use crate::theme;
+use crate::widgets::{self as w, bold, font};
+
+const PAD: f32 = 16.0;
+/// The page's title band, above the scrolled sections.
+const HEAD_H: f32 = 48.0;
+const SB_W: f32 = 10.0;
+const CARD_GAP: f32 = 12.0;
+const CARD_HEAD: f32 = 30.0;
+const ROW_H: f32 = 22.0;
+const CHIP_H: f32 = 20.0;
+const CHIP_PITCH: f32 = 26.0;
+const TEXT_PX: f32 = 12.0;
+const TITLE_PX: f32 = 16.0;
+/// The room a row keeps on its right for its copy button.
+const ROW_BUTTON: f32 = 36.0;
