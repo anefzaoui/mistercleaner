@@ -371,3 +371,18 @@ class Decide(unittest.TestCase):
         self.assertEqual(d.cargo_args(), "-p t-a -p t-b")
         self.assertEqual(d.files["README.md"], "inert")
 
+    def test_moved_file_counts_both_sides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": "", "b": ""})
+            (root / "crates" / "a" / "x.rs").write_text("// x\n" * 20, encoding="utf-8")
+            git(root, "init", "-q")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "one")
+            base = git(root, "rev-parse", "HEAD").strip()
+            git(root, "mv", "crates/a/x.rs", "crates/b/x.rs")
+            git(root, "commit", "-q", "-m", "move")
+            with self.root(root):
+                d = affected.decide(base, "HEAD", "pull_request", None)
+        self.assertEqual(d.cargo_args(), "-p t-a -p t-b")
+
+
