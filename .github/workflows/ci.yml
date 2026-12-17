@@ -69,12 +69,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # python3 on GitHub's runners; a self-hosted Windows runner may have only `python` (and
-      # PowerShell as its default shell, hence bash).
+      # bash, as a self-hosted Windows runner's default shell is PowerShell. Python found as in
+      # .github/actions/affected: each candidate run, none a failure (tools/ci/tests checks every
+      # copy of these lines).
       - name: tools/ci/tests
         shell: bash
         run: |
-          py=$(command -v python3 || command -v python)
+          py=
+          for c in python3 python; do
+            "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break
+          done
+          [ -n "$py" ] || { echo "::error::No Python 3.11 or later on this runner (tried python3, python)."; exit 1; }
           "$py" -I -m unittest discover -s tools/ci/tests
 
   build:
@@ -163,7 +168,11 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          py=$(command -v python3 || command -v python)
+          py=
+          for c in python3 python; do
+            "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break
+          done
+          [ -n "$py" ] || { echo "::error::No Python 3.11 or later on this runner (tried python3, python)."; exit 1; }
           "$py" -I -c '
           import json, os, sys
           needs = json.loads(os.environ["NEEDS"])
@@ -185,32 +194,30 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && needs.ci-ok.result != 'success' }}
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
-    # One at a time across runs, so a push's run and the nightly can't both find no issue and
-    # both open one; the second waits and comments on the first's issue instead.
+    # One at a time across runs, so two runs can't both find no issue and both open one. The group
+    # keeps one job running and one waiting (a third replaces the waiting one), so the job that
+    # runs reports every failed run on main of the last days that no issue names yet, its own
+    # included: a run whose job was replaced is reported by the next (tools/ci/failure_issue.py).
     concurrency:
       group: ci-failure-issue
       cancel-in-progress: false
     permissions:
+      contents: read  # the checkout, for the script
+      actions: read  # the workflow's failed runs
       issues: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Open or update the issue
         # bash on a self-hosted Windows runner too, whose default shell is PowerShell.
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          SHA: ${{ github.sha }}
-          EVENT: ${{ github.event_name }}
         run: |
-          title="CI failed on main"
-          body="The full run ($EVENT) failed on main at $SHA: $RUN_URL"
-          # The open issues themselves, not a search: the search index can miss an issue opened
-          # seconds ago, by the job this one waited for.
-          n=$(gh issue list --state open --limit 1000 --json number,title \
-                --jq "map(select(.title == \"$title\")) | .[0].number // empty")
-          if [ -n "$n" ]; then
-            gh issue comment "$n" --body "$body"
-          else
-            gh issue create --title "$title" --body "$body"
-          fi
+          py=
+          for c in python3 python; do
+            "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break
+          done
+          [ -n "$py" ] || { echo "::error::No Python 3.11 or later on this runner (tried python3, python)."; exit 1; }
+          "$py" -I tools/ci/failure_issue.py

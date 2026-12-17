@@ -1,0 +1,167 @@
+"""Tests of the CI workflow's own shell steps (.github/workflows/ci.yml and the planning action),
+standard library only:
+
+    python3 -m unittest discover -s tools/ci/tests
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import failure_issue  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[3]
+CI_FILES = [".github/workflows/ci.yml", ".github/actions/affected/action.yml"]
+
+# How a step finds Python. A name on the PATH may be the Microsoft Store's stand-in for Python on
+# a self-hosted Windows runner, which runs nothing: each candidate is run, and none is a failure.
+PROBE = "\n".join([
+    "py=",
+    "for c in python3 python; do",
+    "  \"$c\" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break",
+    "done",
+    "[ -n \"$py\" ] || { echo \"::error::No Python 3.11 or later on this runner (tried python3, "
+    "python).\"; exit 1; }",
+])
+
+
+def run_blocks(text: str) -> list[str]:
+    """The `run: |` blocks of a workflow or action file, each dedented."""
+    lines = text.splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        m = re.match(r"^(\s*(?:- )?)run: \|\s*$", lines[i])
+        i += 1
+        if m is None:
+            continue
+        key = len(m.group(1))
+        block = []
+        while i < len(lines) and (not lines[i].strip()
+                                  or len(lines[i]) - len(lines[i].lstrip()) > key):
+            block.append(lines[i])
+            i += 1
+        out.append(textwrap.dedent("\n".join(block)).strip("\n"))
+    return out
+
+
+def ci_blocks() -> list[tuple[str, str]]:
+    """(file, block) for every run block of the CI files."""
+    return [(f, b) for f in CI_FILES
+            for b in run_blocks((REPO / f).read_text(encoding="utf-8"))]
+
+
+class RunBlocks(unittest.TestCase):
+    def test_blocks_end_where_the_indent_does(self):
+        text = ("steps:\n  - name: a\n    run: |\n      one\n\n      two\n  - run: |\n"
+                "      three\n    shell: bash\n")
+        self.assertEqual(run_blocks(text), ["one\n\ntwo", "three"])
+
+
+class PythonSteps(unittest.TestCase):
+    def test_no_step_finds_python_by_its_name_alone(self):
+        for f, b in ci_blocks():
+            self.assertNotRegex(b, r"command -v python|which python|type -P python", f)
+
+    def test_every_step_that_runs_python_probes_for_it_first(self):
+        users = 0
+        for f, b in ci_blocks():
+            if '"$py"' in b or re.search(r"(?m)^\s*python3?\s", b):
+                users += 1
+                self.assertIn(PROBE, b, f"{f}: a step runs Python without the probe:\n{b}")
+                rest = b.split(PROBE, 1)[1]
+                self.assertNotRegex(rest, r"(?m)^\s*python3?\s", f)
+                self.assertNotIn('"$py"', b.split(PROBE, 1)[0], f)
+        # The plan, the analyzer's tests and ci-ok at least: the test can't pass by finding none.
+        self.assertGreaterEqual(users, 3)
+
+
+class FailureIssueJob(unittest.TestCase):
+    def job(self) -> str:
+        text = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        m = re.search(r"(?ms)^  main-issue:\n(.*?)(?=^  \S|\Z)", text)
+        self.assertIsNotNone(m, "ci.yml has no main-issue job")
+        return m.group(1)
+
+    def test_one_at_a_time_and_never_cancelled(self):
+        # Two jobs at once could both find no issue and both open one.
+        job = self.job()
+        self.assertIn("group: ci-failure-issue", job)
+        self.assertIn("cancel-in-progress: false", job)
+
+    def test_the_job_names_the_script_reads(self):
+        # failure_issue.replaced() tells a replaced job from a maintainer's cancel by these names.
+        text = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn(f"    name: {failure_issue.ISSUE_JOB}\n", self.job())
+        self.assertRegex(text, rf"(?m)^  ci-ok:\n    name: {failure_issue.CI_OK}$")
+
+    def test_it_reports_every_failed_run_through_the_script(self):
+        job = self.job()
+        self.assertIn('"$py" -I tools/ci/failure_issue.py', job)
+        self.assertIn("actions: read", job)  # to list the workflow's failed runs
+        self.assertIn("issues: write", job)
+
+
+def git_bash() -> str | None:
+    """bash as `shell: bash` runs it: on Windows Git for Windows' own, never the launcher of the
+    Windows Subsystem for Linux in the Windows folder."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    for up in Path(git).resolve().parents[:3] if git else []:
+        for cand in (up / "bin" / "bash.exe", up / "usr" / "bin" / "bash.exe"):
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+@unittest.skipIf(git_bash() is None, "no bash here (CI's runners have it)")
+class Probe(unittest.TestCase):
+    """The probe run in bash, with stand-ins for python3 and python on an otherwise empty PATH."""
+
+    STAND_IN = ("#!/bin/sh\n"
+                "echo 'Python was not found; run without arguments to install it' >&2\n"
+                "exit 9009\n")
+    REAL = f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n'
+
+    def probe(self, **programs: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in programs.items():
+                p = Path(tmp) / name
+                p.write_bytes(text.encode("utf-8"))
+                p.chmod(0o755)
+            env = dict(os.environ, PATH=tmp)
+            return subprocess.run(
+                [git_bash(), "--noprofile", "--norc", "-c", PROBE + '\necho "found=$py"'],
+                env=env, capture_output=True, text=True, timeout=60,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def test_a_stand_in_python3_is_passed_over(self):
+        r = self.probe(python3=self.STAND_IN, python=self.REAL)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "found=python"), r.stderr)
+
+    def test_python3_first_when_it_runs(self):
+        r = self.probe(python3=self.REAL, python=self.REAL)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "found=python3"), r.stderr)
+
+    def test_only_python(self):
+        r = self.probe(python=self.REAL)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "found=python"), r.stderr)
+
+    def test_none_that_runs_fails_the_step(self):
+        r = self.probe(python3=self.STAND_IN)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("::error::No Python 3.11 or later", r.stdout)
+        self.assertNotIn("found=", r.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
