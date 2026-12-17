@@ -6,7 +6,7 @@ are libraries:
 | Crate | What it holds |
 |---|---|
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
-| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), which the app doesn't use yet |
+| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app doesn't use it yet; the cleaners must leave `<data>\updates` alone |
@@ -141,9 +141,26 @@ Cleaner's own functions on the stack that matters), a freeze's verdict (running,
 starved, over before the snapshot), the stacks named from a release's `.sym` files or the
 program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in
 the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
-dump names only with `--native-debug-info`, and only on a local drive. The app's side (the panic
-hook, the freeze watchdog, starting the monitor, the session's end, the report window) comes
-with its wiring.
+dump names only with `--native-debug-info`, and only on a local drive.
+
+The app's side is `crash.rs` and `crashui.rs`. Only the running copy starts a monitor, once its
+log has started, with the data folder's `crashes` folder made first with the data folder's own
+rule; the monitor is the same windowed program, so it has no console and no window, and it runs
+as the app does (elevated when the app is). The app attaches crash-handler for native crashes
+(`win32.rs`), sets a panic hook that sends the panic and asks for a dump once, and runs a freeze
+watchdog: each frame is two timed stretches (its logic and its drawing, in `Shell`), and one
+running past 8 s is told to the monitor with the window thread's processor time and dumped while
+still stuck (a tick that came very late is the computer waking, not a freeze). The main window's
+procedure tells the monitor when Windows ends the session, and a normal close sends the clean
+mark. The monitor writes each report and leaves with the app (`<data>\logs\monitor.log`). The
+next start offers the newest report not offered before (`crashes\offered.txt` lists those
+shown), in a window drawn over the dimmed main one: what happened, the report to read, select
+and copy, Open folder, and Report on GitHub, which opens the bug form filled in through the
+desktop's Explorer (so the browser runs unelevated), its address kept under 7000 characters by
+cutting the report at a line and asking for the `.txt` to be attached. Nothing is sent by
+itself. Debug and `dev` builds read `MCL_CRASH_TEST=crash|panic|freeze|spin` (the window crashes,
+panics, deadlocks, or runs for 12 s, once the monitor is connected, with Windows' error boxes
+off) and `MCL_CRASH_TEST=report` (the report window from a made-up report).
 
 ## The change engine (`crates/changes`)
 
@@ -324,9 +341,11 @@ The app's own files:
 | File | What it holds |
 |---|---|
 | `main.rs` | the program: calls `lib.rs`'s `main`, nothing else |
-| `lib.rs` | start: the command line picks the role (the app, `--measure`, the `--crash-monitor` stub); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
+| `lib.rs` | start: the command line picks the role (the app, `--measure`, the `--crash-monitor`); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
 | `startup.rs` | the folders' access rule, the link check and the hold, the log's start (its first lines: version, Windows, elevation, the data folder; the temporary folder when there is none) and its end |
 | `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
+| `crash.rs` | crash reports, the app's side: starting the monitor, the panic hook, the freeze watchdog, the crash tests, and the monitor's own role |
+| `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, bottom bar, the selected section; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `metrics.rs` | every measured size and position of the window's frame |
@@ -334,7 +353,7 @@ The app's own files:
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
-| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
+| `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links opened unelevated) |
 
 Outside `win32.rs` the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
