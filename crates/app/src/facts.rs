@@ -457,3 +457,31 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
     l.height = y;
     l
 }
+
+/// The characters `range` covers in `galley`, as rectangles (one per row it spans).
+fn range_rects(galley: &Galley, range: std::ops::Range<usize>) -> Vec<Rect> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for row in &galley.rows {
+        let n = row.char_count_including_newline().0;
+        let (a, b) = (range.start.max(start), range.end.min(start + n));
+        if a < b {
+            let x0 = if a == start {
+                row.rect().min.x
+            } else {
+                galley.pos_from_cursor(CCursor::new(a)).min.x
+            };
+            let x1 = if b == start + n {
+                row.rect().max.x
+            } else {
+                galley.pos_from_cursor(CCursor::new(b)).min.x
+            };
+            out.push(Rect::from_min_max(
+                pos2(x0, row.rect().min.y),
+                pos2(x1, row.rect().max.y),
+            ));
+        }
+        start += n;
+    }
+    out
+}
