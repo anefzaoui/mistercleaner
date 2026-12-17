@@ -168,3 +168,39 @@ impl Column {
         self
     }
 }
+
+impl Section {
+    pub fn new(title: impl Into<String>) -> Section {
+        Section {
+            title: title.into(),
+            ..Section::default()
+        }
+    }
+
+    pub fn row(mut self, row: Row) -> Section {
+        self.items.push(Item::Row(row));
+        self
+    }
+
+    pub fn chips(mut self, label: impl Into<String>, chips: Vec<Chip>) -> Section {
+        self.items.push(Item::Chips(Chips {
+            label: label.into(),
+            hint: None,
+            chips,
+        }));
+        self
+    }
+
+    pub fn table(mut self, table: Table) -> Section {
+        self.items.push(Item::Table(table));
+        self
+    }
+
+    /// Gives the last chip list a hint (an explanation of its label).
+    pub fn chips_hint(mut self, hint: impl Into<String>) -> Section {
+        if let Some(Item::Chips(c)) = self.items.last_mut() {
+            c.hint = Some(hint.into());
+        }
+        self
+    }
+}
