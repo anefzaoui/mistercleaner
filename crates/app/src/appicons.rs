@@ -508,3 +508,56 @@ pub fn package_logo(folder: &Path, px: u32) -> Option<PathBuf> {
     let xml = std::fs::read_to_string(folder.join("AppxManifest.xml")).ok()?;
     package_asset(folder, &manifest_logo(&xml)?, px)
 }
+
+/// Dotted numbers compared as numbers (`1.10.0_0` after `1.9.2_0`).
+fn version_key(name: &str) -> Vec<u64> {
+    name.split(['.', '_'])
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
+}
+
+/// A browser extension's icon file for `px` pixels. `dir` is its version folder (holding
+/// `manifest.json`) or its id folder holding version folders (Chrome's and Edge's
+/// `Extensions\<id>\<version>`; the newest is read). The manifest's `icons` entry that fits
+/// best (the smallest at least `px`, else the largest), else its action's `default_icon`.
+pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
+    let dir = if dir.join("manifest.json").is_file() {
+        dir.to_path_buf()
+    } else {
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join("manifest.json").is_file())
+            .max_by_key(|p| version_key(&p.file_name().unwrap_or_default().to_string_lossy()))?
+    };
+    let text = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
+    // A byte-order mark is allowed in front.
+    let m: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let sized = |v: &serde_json::Value| -> Vec<(u32, String)> {
+        match v {
+            serde_json::Value::Object(o) => o
+                .iter()
+                .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_string())))
+                .collect(),
+            serde_json::Value::String(s) => vec![(0, s.clone())],
+            _ => Vec::new(),
+        }
+    };
+    let mut icons = sized(&m["icons"]);
+    if icons.is_empty() {
+        for action in ["action", "browser_action", "page_action"] {
+            icons = sized(&m[action]["default_icon"]);
+            if !icons.is_empty() {
+                break;
+            }
+        }
+    }
+    let pick = icons
+        .iter()
+        .filter(|(s, _)| *s >= px)
+        .min_by_key(|(s, _)| *s)
+        .or_else(|| icons.iter().max_by_key(|(s, _)| *s))?;
+    let file = dir.join(pick.1.trim_start_matches(['/', '\\']));
+    file.is_file().then_some(file)
+}
