@@ -413,7 +413,7 @@ class Summary(unittest.TestCase):
     def test_scoped_summary(self):
         s = affected.summary(affected.analyze(["crates/mid/src/lib.rs"], chain()))
         self.assertIn("**scoped**", s)
-        self.assertIn("`cargo {clippy,test} -p t-app -p t-mid` on windows-latest", s)
+        self.assertIn("`cargo {clippy,test,build --bins} -p t-app -p t-mid` on windows-latest", s)
         self.assertIn("| t-app | depends on t-mid |", s)
 
     def test_nothing_to_build(self):

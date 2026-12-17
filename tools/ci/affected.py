@@ -457,7 +457,8 @@ def summary(d: Decision) -> str:
     lines.append(f"**{d.mode}**: {d.reason}")
     lines.append("")
     if d.rust():
-        lines.append(f"- Rust: `cargo {{clippy,test}} {o['cargo_args']}` on "
+        # The build job's steps, in ci.yml: clippy, the tests, then the programs (`build --bins`).
+        lines.append(f"- Rust: `cargo {{clippy,test,build --bins}} {o['cargo_args']}` on "
                      + ", ".join(leg["os"] for leg in LEGS))
     else:
         lines.append("- Rust: nothing to build")
