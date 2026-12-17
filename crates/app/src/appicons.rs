@@ -27,3 +27,11 @@ use egui::{Color32, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use image::{ImageBuffer, Rgba, imageops};
 
 use crate::icons;
+
+/// An icon's pixels: `w` x `h`, RGBA with straight (not premultiplied) alpha, rows top first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pixels {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+}
