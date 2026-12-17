@@ -82,11 +82,11 @@ def macro_args(text: str, pos: int) -> list[str]:
     return [a.strip() for a in args[1:] if a.strip()]
 
 
-def manifest_formats(text: str, crate: Path) -> list[Path]:
+def manifest_formats(text: str, crate: Path) -> list[tuple[Path, bool]]:
     """The paths a `format!` builds on the crate's folder: `format!("{}/../../x",
     env!("CARGO_MANIFEST_DIR"))`, or `{0}`, or `{d}` with `d = env!(...)`, or `{d}` or `{}`, d
     after `let d = env!(...)`. A further `{...}` can't be known here: the folder before it stands
-    for every file it could name."""
+    for every file it could name. Each path comes with whether such a placeholder follows it."""
     out = []
     names = set(MANIFEST_NAME.findall(text))
     for m in FORMAT.finditer(text):
@@ -110,12 +110,13 @@ def manifest_formats(text: str, crate: Path) -> list[Path]:
             continue
         # `{{` and `}}` are a brace each; a single `{` starts the next placeholder.
         rest = fmt[head.end():].replace("{{", "\0").replace("}}", "}")
-        if "{" in rest:
+        open_ = "{" in rest
+        if open_:
             before = rest.split("{", 1)[0]
             folder, last = before.rsplit("/", 1) if "/" in before else ("", before)
             # A last piece of only dots is a step up, whatever follows it: keep it.
             rest = before if last in (".", "..") else folder
-        out.append(crate / rest.replace("\0", "{").lstrip("/"))
+        out.append((crate / rest.replace("\0", "{").lstrip("/"), open_))
     return out
 
 
@@ -722,7 +723,7 @@ def named_in(text: str, src: Path, crate: Path, root: Path,
     bases = [crate / m.lstrip("/") for m in MANIFEST_CONCAT.findall(text)]
     # `env!("CARGO_MANIFEST_DIR")` with its .join(), .parent() and .ancestors() steps.
     bases += manifest_chains(text, crate)
-    bases += manifest_formats(text, crate)
+    bases += [p for p, _ in manifest_formats(text, crate)]
     ends = list(bases)
     if build_script or (build_script is None and src.name == "build.rs"):
         # Relative to the crate's folder, whatever the script's own folder.
