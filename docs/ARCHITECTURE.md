@@ -56,16 +56,25 @@ aside: a plain folder whose owner isn't the Administrators, the system or Truste
 whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
 through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
 another program holds open stays as it is, and the next place is used. It is set aside once per
-run: a folder made there again meanwhile is passed over. The rename can't be turned against
-anything else: the folder is opened (the link not followed, without sharing delete) and checked
-through that handle, the way to it is checked for links once it is open (a folder above one open
-so can't be moved), and it is renamed through the same handle, to a name alone in its own folder,
-never over anything that has that name already.
+run: a folder made there again meanwhile is passed over.
+
+The elevated copy renames only what the account's own unelevated programs could already rename,
+so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
+without sharing delete, so neither it nor a folder above it can move from then on) and judged
+through that handle, wherever it really is, whatever path led to it: its owner must be the account
+itself or the Administrators, the system or TrustedInstaller, never another account (a profile
+path the account's own settings point at another account's folder sets nothing aside); and an
+access check of the account's unelevated programs, on the folder and on the folder its final path
+says it is in, must let them delete it (or delete in that folder) and add a folder there. A link
+on the way taken away between the open and the check, or anything else that makes the path say
+something other than the handle, changes nothing: the handle is what is judged. Then the way to
+it is checked for links as well, and it is renamed through the same handle, to a name alone in its
+own folder, never over anything that has that name already.
 
 A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
 be held: the log says so in words, and the folder is used again once that program lets go. A
 folder made at this start (none was there: a first start, or one renamed or removed since the
-last run) is said in the log too.
+last run) is said in the log too, and one made in place of a folder set aside says that instead.
 
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
