@@ -19,7 +19,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/main-custom-clean.webp" alt="Mister Cleaner's main window on Custom Clean: the sidebar of sections on the left, the list of items to clean, and the Analyze and Run Cleaner buttons" width="920">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-custom-clean-dark.webp">
+    <img src="docs/images/main-custom-clean.webp" alt="Mister Cleaner's main window on Custom Clean: the sidebar of sections on the left, the list of items to clean, and the Analyze and Run Cleaner buttons" width="920">
+  </picture>
 </p>
 
 <p align="center">
