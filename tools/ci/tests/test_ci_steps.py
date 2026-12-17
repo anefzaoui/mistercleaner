@@ -81,6 +81,26 @@ class PythonSteps(unittest.TestCase):
         self.assertGreaterEqual(users, 3)
 
 
+class FailureIssueJob(unittest.TestCase):
+    def job(self) -> str:
+        text = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        m = re.search(r"(?ms)^  main-issue:\n(.*?)(?=^  \S|\Z)", text)
+        self.assertIsNotNone(m, "ci.yml has no main-issue job")
+        return m.group(1)
+
+    def test_one_at_a_time_and_never_cancelled(self):
+        # Two jobs at once could both find no issue and both open one.
+        job = self.job()
+        self.assertIn("group: ci-failure-issue", job)
+        self.assertIn("cancel-in-progress: false", job)
+
+    def test_it_reports_every_failed_run_through_the_script(self):
+        job = self.job()
+        self.assertIn('"$py" -I tools/ci/failure_issue.py', job)
+        self.assertIn("actions: read", job)  # to list the workflow's failed runs
+        self.assertIn("issues: write", job)
+
+
 def git_bash() -> str | None:
     """bash as `shell: bash` runs it: on Windows Git for Windows' own, never the launcher of the
     Windows Subsystem for Linux in the Windows folder."""
