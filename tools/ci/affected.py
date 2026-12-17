@@ -175,6 +175,8 @@ class Graph:
         for n, ds in self.deps.items():
             for d in ds:
                 rev.setdefault(d, set()).add(n)
+        for p in self.patched:
+            rev.setdefault(p, set()).update(n for n in self.deps if n != p)
         seen: dict[str, str | None] = {s: None for s in start}
         todo = sorted(start)
         while todo:
