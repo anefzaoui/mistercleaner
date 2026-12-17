@@ -38,6 +38,9 @@ MANIFEST_CONCAT = re.compile(r'concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*
 FORMAT = re.compile(r'format!\(\s*"((?:[^"\\]|\\.)*)"')
 FORMAT_HEAD = re.compile(r'\{(\w*)(?::[^{}]*)?\}')
 NAMED_ARG = re.compile(r'(\w+)\s*=(?!=)(.*)', re.S)  # `d = env!(...)`, not `a == b`
+# A name for the crate's folder: `let d = env!(...)`, or a `const` or `static` (with a type or not).
+MANIFEST_NAME = re.compile(
+    r'\b(?:let(?:\s+mut)?|const|static)\s+(\w+)\s*(?::[^=;]*)?=\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
 UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
@@ -81,9 +84,11 @@ def macro_args(text: str, pos: int) -> list[str]:
 
 def manifest_formats(text: str, crate: Path) -> list[Path]:
     """The paths a `format!` builds on the crate's folder: `format!("{}/../../x",
-    env!("CARGO_MANIFEST_DIR"))`, or `{0}`, or `{d}` with `d = env!(...)`. A further `{...}`
-    can't be known here: the folder before it stands for every file it could name."""
+    env!("CARGO_MANIFEST_DIR"))`, or `{0}`, or `{d}` with `d = env!(...)`, or `{d}` or `{}`, d
+    after `let d = env!(...)`. A further `{...}` can't be known here: the folder before it stands
+    for every file it could name."""
     out = []
+    names = set(MANIFEST_NAME.findall(text))
     for m in FORMAT.finditer(text):
         fmt = m.group(1)
         head = FORMAT_HEAD.match(fmt)
@@ -100,8 +105,8 @@ def manifest_formats(text: str, crate: Path) -> list[Path]:
             i = int(key or 0)
             expr = positional[i] if i < len(positional) else None
         else:
-            expr = named.get(key)
-        if expr is None or not MANIFEST_DIR.fullmatch(expr):
+            expr = named.get(key, key)  # not an argument: a variable of that name (Rust 2021)
+        if expr is None or not (MANIFEST_DIR.fullmatch(expr) or expr in names):
             continue
         # `{{` and `}}` are a brace each; a single `{` starts the next placeholder.
         rest = fmt[head.end():].replace("{{", "\0").replace("}}", "}")
@@ -926,6 +931,11 @@ class Reads(unittest.TestCase):
         text = ('format!("{dir}/../../data/{}.txt",\n'
                 '        name, dir = env!("CARGO_MANIFEST_DIR"))')
         self.assertIn("data", self.scan(text, ["data/x.txt"]))
+
+    def test_format_with_an_inline_variable(self):
+        text = ('let d = env!("CARGO_MANIFEST_DIR");\n'
+                'let p = format!("{d}/../../data/x.txt");')
+        self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
 
     def test_format_on_another_folder_names_nothing(self):
         text = 'format!("{}/../../data/x.txt", other)'
