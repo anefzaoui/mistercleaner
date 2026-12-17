@@ -49,3 +49,9 @@ pub struct Numa {
     pub node: u32,
     pub lps: Vec<Lp>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Group {
+    pub max: u8,
+    pub active: u8,
+}
