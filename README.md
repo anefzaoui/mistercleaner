@@ -144,7 +144,7 @@ licence is adapted, and it is credited.
   - 📋 wiring the version, the data folder, the single instance and the log into the app ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
   - 📋 a crash watcher, minidumps and crash reports ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
   - 🔄 settings: the store is built (backups, damaged files set aside, migrations); binding it to Options comes next ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
-  - 📋 a signed update check and download ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
+  - 🔄 a signed update check and download: the check and the verified download are built; the window and applying the update come next ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
 - 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
 - 📋 An installer and zips, one build for Windows 7 SP1 to 11 (64-bit and 32-bit), signed releases
   ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
