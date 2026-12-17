@@ -365,3 +365,26 @@ fn a_source_without_an_icon_is_remembered_as_missing() {
     assert_eq!(l.status(&key), Status::Missing);
     assert_eq!(l.loads(), 1);
 }
+
+#[test]
+fn the_cache_keeps_to_its_budget_dropping_the_least_used() {
+    // Room for two 16 px icons (1 KiB each).
+    let l = Loader::new(fake_load, 2 * 16 * 16 * 4, 100);
+    let key = |i: u32| Key {
+        source: Source::DeviceClass(i as u128),
+        px: 16,
+    };
+    l.status(&key(1));
+    l.status(&key(2));
+    assert!(l.settle(WAIT));
+    // 1 is used again, so 2 is the oldest when 3 comes.
+    assert_eq!(l.status(&key(1)), Status::Ready);
+    l.status(&key(3));
+    assert!(l.settle(WAIT));
+    assert!(l.bytes() <= 2 * 16 * 16 * 4);
+    assert_eq!(l.status(&key(1)), Status::Ready);
+    assert_eq!(l.status(&key(3)), Status::Ready);
+    // 2 was dropped: asked again, it is read again.
+    assert_eq!(l.status(&key(2)), Status::Loading);
+    assert!(l.settle(WAIT));
+}
