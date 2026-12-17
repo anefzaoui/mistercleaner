@@ -2013,6 +2013,73 @@ pub mod icon {
         .into_iter()
         .find_map(|(root, view)| reg_text(root, view, &key, None))
     }
+
+    /// The icon facts of one installed program's Uninstall entry.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct UninstallIcon {
+        pub name: String,
+        pub display_icon: Option<String>,
+        pub install_location: Option<String>,
+    }
+
+    /// An open registry key, closed when dropped.
+    struct Key(HKEY);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            // SAFETY: the key is ours and used no more.
+            unsafe { RegCloseKey(self.0) };
+        }
+    }
+
+    /// The installed programs' Uninstall entries (the machine's 64-bit and 32-bit views, then
+    /// this account's), read only: their names and icon facts. Never through `Win32_Product`.
+    pub fn uninstall_icons() -> Vec<UninstallIcon> {
+        const KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        let mut out = Vec::new();
+        for (root, sam, view) in [
+            (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, RRF_SUBKEY_WOW6464KEY),
+            (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, RRF_SUBKEY_WOW6432KEY),
+            (HKEY_CURRENT_USER, 0, 0),
+        ] {
+            let k = wide(OsStr::new(KEY));
+            let mut h: HKEY = null_mut();
+            // SAFETY: k is NUL-terminated; the key is closed by its guard.
+            if unsafe { RegOpenKeyExW(root, k.as_ptr(), 0, KEY_READ | sam, &mut h) } != 0 {
+                continue;
+            }
+            let key = Key(h);
+            for i in 0.. {
+                let mut name = [0u16; 256];
+                let mut len = name.len() as u32;
+                // SAFETY: name holds `len` characters; nothing else is asked for.
+                let r = unsafe {
+                    RegEnumKeyExW(
+                        key.0,
+                        i,
+                        name.as_mut_ptr(),
+                        &mut len,
+                        null(),
+                        null_mut(),
+                        null_mut(),
+                        null_mut(),
+                    )
+                };
+                if r != 0 {
+                    break;
+                }
+                let sub = String::from_utf16_lossy(&name[..len as usize]);
+                let Some(display) = reg_text(key.0, view, &sub, Some("DisplayName")) else {
+                    continue;
+                };
+                out.push(UninstallIcon {
+                    name: display,
+                    display_icon: reg_text(key.0, view, &sub, Some("DisplayIcon")),
+                    install_location: reg_text(key.0, view, &sub, Some("InstallLocation")),
+                });
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
