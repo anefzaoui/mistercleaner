@@ -1904,6 +1904,68 @@ pub mod icon {
         // SAFETY: as above.
         unsafe { GetProcAddress(m, name.as_ptr().cast()) }
     }
+
+    type PackagesByFamily =
+        unsafe extern "system" fn(PCWSTR, *mut u32, *mut PWSTR, *mut u32, PWSTR) -> u32;
+    type PathByFullName = unsafe extern "system" fn(PCWSTR, *mut u32, PWSTR) -> u32;
+
+    /// The install folder of a packaged (Store) app, by its family name (`Name_PublisherId`) or
+    /// its full name, for this account: Windows 8 and later; None on Windows 7.
+    pub fn package_folder(name: &str) -> Option<PathBuf> {
+        let by_full = late(c"GetPackagePathByFullName")?;
+        // SAFETY: GetPackagePathByFullName has this signature (appmodel.h).
+        let by_full = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, PathByFullName>(by_full)
+        };
+        // A full name has five parts (name, version, architecture, resource, publisher).
+        let full = if name.split('_').count() >= 5 {
+            name.to_string()
+        } else {
+            first_package_of(name)?
+        };
+        let f = wide(OsStr::new(&full));
+        let mut len = 0u32;
+        // SAFETY: a first call for the length, a second with room for it.
+        let r = unsafe { by_full(f.as_ptr(), &mut len, null_mut()) };
+        if r != ERROR_INSUFFICIENT_BUFFER || len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        let r = unsafe { by_full(f.as_ptr(), &mut len, buf.as_mut_ptr()) };
+        (r == 0).then(|| PathBuf::from(until_nul(&buf)))
+    }
+
+    /// The full name of the first package of a family installed for this account.
+    fn first_package_of(family: &str) -> Option<String> {
+        let by_family = late(c"GetPackagesByPackageFamily")?;
+        // SAFETY: GetPackagesByPackageFamily has this signature (appmodel.h).
+        let by_family = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, PackagesByFamily>(by_family)
+        };
+        let f = wide(OsStr::new(family));
+        let (mut count, mut len) = (0u32, 0u32);
+        // SAFETY: a first call for the sizes, a second with room for them.
+        let r = unsafe { by_family(f.as_ptr(), &mut count, null_mut(), &mut len, null_mut()) };
+        if r != ERROR_INSUFFICIENT_BUFFER || count == 0 || len == 0 {
+            return None;
+        }
+        let mut names: Vec<PWSTR> = vec![null_mut(); count as usize];
+        let mut buf = vec![0u16; len as usize];
+        let r = unsafe {
+            by_family(
+                f.as_ptr(),
+                &mut count,
+                names.as_mut_ptr(),
+                &mut len,
+                buf.as_mut_ptr(),
+            )
+        };
+        if r != 0 || count == 0 {
+            return None;
+        }
+        // Each name points into buf; the first one is at its start.
+        Some(until_nul(&buf))
+    }
 }
 
 #[cfg(test)]
