@@ -53,3 +53,8 @@ def chain() -> affected.Graph:
 
 
 class Globs(unittest.TestCase):
+    def test_double_star_slash_is_any_folders_or_none(self):
+        self.assertTrue(affected.matches("a.md", "**/*.md"))
+        self.assertTrue(affected.matches("docs/x/a.md", "**/*.md"))
+        self.assertFalse(affected.matches("a.mdx", "**/*.md"))
+
