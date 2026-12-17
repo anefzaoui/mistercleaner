@@ -1294,3 +1294,37 @@ fn tick(ui: &Ui, b: Rect, c: Color32) {
         Stroke::new(1.5, c),
     );
 }
+
+/// A hover explanation: wrapped text in a bordered box near `at`.
+fn tooltip(ui: &Ui, at: Pos2, text: &str) {
+    let t = theme::get();
+    let g = ui
+        .painter()
+        .layout(text.to_string(), font(TEXT_PX), t.text, 320.0);
+    let size = g.size() + vec2(16.0, 10.0);
+    let screen = ui.ctx().content_rect();
+    let pos = pos2(
+        at.x.min(screen.max.x - size.x - 4.0),
+        if at.y + size.y > screen.max.y - 4.0 {
+            at.y - size.y - 30.0
+        } else {
+            at.y
+        },
+    );
+    egui::Area::new(Id::unique("facts-tip"))
+        .order(Order::Tooltip)
+        .fixed_pos(pos)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            let r = Rect::from_min_size(pos, size);
+            let p = ui.painter();
+            p.rect_filled(
+                r.translate(vec2(2.0, 2.0)),
+                0.0,
+                Color32::from_black_alpha(40),
+            );
+            p.rect_filled(r, 0.0, t.content_bg);
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
+            p.galley(pos + vec2(8.0, 5.0), g, t.text);
+        });
+}
