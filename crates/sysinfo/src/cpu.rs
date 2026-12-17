@@ -1132,3 +1132,67 @@ pub fn page(f: &CpuFacts) -> Page {
         sections,
     }
 }
+
+/// The CPU's lines on the Summary page.
+pub fn summary(f: &CpuFacts) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let name = f.brand().map(|b| short_name(&b));
+    rows.push(match name {
+        Some(n) => Row::new("Processor", n),
+        None => Row::missing("Processor", "not reported"),
+    });
+    if let Some(t) = &f.topo {
+        let types = f.core_types();
+        let p = types.iter().filter(|t| **t == Some(CoreType::Performance)).count();
+        let e = types.iter().filter(|t| **t == Some(CoreType::Efficient)).count();
+        let mut v = format!(
+            "{}, {}",
+            fmt::count(t.cores.len(), "core", "cores"),
+            fmt::count(t.threads(), "thread", "threads")
+        );
+        if p > 0 && e > 0 {
+            v = format!(
+                "{} ({p}P + {e}E), {}",
+                fmt::count(t.cores.len(), "core", "cores"),
+                fmt::count(t.threads(), "thread", "threads")
+            );
+        }
+        rows.push(Row::new("Cores", v));
+    }
+    let mut clock = Vec::new();
+    if let Some((b, _)) = f.base_mhz() {
+        clock.push(format!("{} base", fmt::mhz(b)));
+    }
+    if let Some(m) = f.ident.max_mhz {
+        clock.push(format!("{} max", fmt::mhz(m as f64)));
+    }
+    if !clock.is_empty() {
+        rows.push(Row::new("Clock", clock.join(", ")));
+    }
+    if let Some(t) = &f.topo {
+        let l3: u64 = t
+            .caches
+            .iter()
+            .filter(|c| c.level == 3)
+            .map(|c| c.size as u64)
+            .sum();
+        let l2: u64 = t
+            .caches
+            .iter()
+            .filter(|c| c.level == 2)
+            .map(|c| c.size as u64)
+            .sum();
+        if l2 + l3 > 0 {
+            let mut v = Vec::new();
+            if l2 > 0 {
+                v.push(format!("L2 {}", fmt::bytes(l2)));
+            }
+            if l3 > 0 {
+                v.push(format!("L3 {}", fmt::bytes(l3)));
+            }
+            rows.push(Row::new("Cache", v.join(", ")));
+        }
+    }
+    rows.push(Row::missing("Temperature", NEEDS_DRIVER));
+    rows
+}
