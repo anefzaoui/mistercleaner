@@ -161,7 +161,9 @@ each subkey with `REG_OPTION_OPEN_LINK` (not `RegDeleteTreeW`, which follows lin
 
 **Apps:** a desktop program whose uninstaller is registered for the account (`HKCU`) isn't
 removed: anything the account runs could have written that command, and Mister Cleaner would run
-it as administrator. Only `HKLM` uninstall commands run, never through a shell.
+it as administrator. Only `HKLM` uninstall commands run, never through a shell. A desktop
+program's id is read strictly (`PackageId::desktop_app`: `<name>` or `HKLM32\<name>`, one key
+name, nothing else); any other is refused.
 
 **The log** gets batch numbers, counts by kind (`Preview::summary`), and error kinds and codes.
 Never a path, key, value or error text. The journal has them (undo needs them); it stays in the
