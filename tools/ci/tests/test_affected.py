@@ -306,3 +306,10 @@ class Summary(unittest.TestCase):
         s = affected.summary(affected.analyze(["README.md"], chain()))
         self.assertIn("- Rust: nothing to build", s)
 
+    def test_long_list_is_cut(self):
+        files = [f"docs/{i}.md" for i in range(600)]
+        s = affected.summary(affected.analyze(files, chain()))
+        self.assertIn("600 changed files", s)
+        self.assertIn("| ... | 100 more |", s)
+
+
