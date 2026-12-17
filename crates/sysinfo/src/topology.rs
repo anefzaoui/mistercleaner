@@ -13,3 +13,12 @@ pub struct Lp {
     pub group: u16,
     pub number: u8,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Core {
+    /// Windows' `LTP_PC_SMT`: the core runs more than one thread.
+    pub smt: bool,
+    /// Higher is faster (performance cores); all equal on most processors.
+    pub efficiency: u8,
+    pub threads: Vec<Lp>,
+}
