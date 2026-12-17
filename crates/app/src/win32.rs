@@ -1700,6 +1700,38 @@ pub mod icon {
         let bgra = bgra_bits(&dc, bm.0, w, h)?;
         Some(bitmap_pixels(w, h, &bgra))
     }
+
+    fn file_info(path: &Path, flags: u32) -> Option<SHFILEINFOW> {
+        let _com = Com::init();
+        let p = wide(path.as_os_str());
+        // SAFETY: SHFILEINFOW is plain data, passed with its size.
+        let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
+        let r = unsafe {
+            SHGetFileInfoW(
+                p.as_ptr(),
+                0,
+                &mut fi,
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                flags,
+            )
+        };
+        (r != 0).then_some(fi)
+    }
+
+    /// Where the shell takes `path`'s icon from: a file and an index, as for `from_file`.
+    pub fn shell_icon_location(path: &Path) -> Option<(PathBuf, i32)> {
+        let fi = file_info(path, SHGFI_ICONLOCATION)?;
+        let file = until_nul(&fi.szDisplayName);
+        (!file.is_empty()).then(|| (PathBuf::from(file), fi.iIcon))
+    }
+
+    /// The shell's large icon for `path`, at the system's large size (32 px at 100 %): the last
+    /// resort when nothing gives one at the size asked.
+    pub fn shell_large_icon(path: &Path) -> Option<Pixels> {
+        let fi = file_info(path, SHGFI_ICON | SHGFI_LARGEICON)?;
+        let icon = Icon(fi.hIcon);
+        (!icon.0.is_null()).then(|| hicon_pixels(icon.0)).flatten()
+    }
 }
 
 #[cfg(test)]
