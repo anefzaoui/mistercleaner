@@ -319,3 +319,9 @@ class Decide(unittest.TestCase):
         with mock.patch.object(affected, "ROOT", path):
             yield
 
+    def test_unreadable_manifests_run_everything(self):
+        with tempfile.TemporaryDirectory() as tmp, self.root(Path(tmp)):
+            d = affected.decide("abc", "HEAD", "pull_request", None)
+        self.assertEqual(d.mode, "full")
+        self.assertIn("the manifests couldn't be read", d.reason)
+
