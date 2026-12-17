@@ -83,3 +83,6 @@ pub struct Column {
     /// Numbers line up on the right.
     pub right: bool,
 }
+
+/// What a row says when the fact needs a kernel driver, which Mister Cleaner doesn't install.
+pub const NEEDS_DRIVER: &str = "not available without a driver";
