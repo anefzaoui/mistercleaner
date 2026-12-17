@@ -86,3 +86,36 @@ pub struct Column {
 
 /// What a row says when the fact needs a kernel driver, which Mister Cleaner doesn't install.
 pub const NEEDS_DRIVER: &str = "not available without a driver";
+
+impl Row {
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Row {
+        Row {
+            label: label.into(),
+            value: value.into(),
+            ..Row::default()
+        }
+    }
+
+    /// A row whose value says why the fact isn't there.
+    pub fn missing(label: impl Into<String>, why: impl Into<String>) -> Row {
+        Row {
+            missing: true,
+            ..Row::new(label, why)
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Row {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn link(mut self, page: impl Into<String>) -> Row {
+        self.link = Some(page.into());
+        self
+    }
+
+    pub fn private(mut self) -> Row {
+        self.private = true;
+        self
+    }
+}
