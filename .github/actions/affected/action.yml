@@ -3,9 +3,10 @@ description: >-
   tools/ci/affected.py's decision for this run (the crates a change affects, and whether anything
   builds), as outputs and in the job's summary. Needs a checkout with fetch-depth 2: a pull
   request's merge commit is compared with its first parent, the base it merges into.
-  A pull request is judged by the base branch's analyzer (the pull request's own only while the
-  base has none), so a pull request can't loosen the rules that judge it. Anything but a pull
-  request runs everything.
+  A pull request's files are judged by the base branch's analyzer (the pull request's own only
+  while the base has none), so a pull request can't loosen the analyzer's lists for itself. This
+  action and ci.yml come from the pull request's own checkout: a change to either runs everything
+  and gets the strict review. Anything but a pull request runs everything.
 outputs:
   mode:
     description: "scoped or full"
