@@ -709,3 +709,23 @@ pub fn bundled(kind: Kind, px: u32) -> Pixels {
             .collect(),
     }
 }
+
+// ---- The cache and the loader's thread. ----
+
+/// One icon in the cache: a source at a size in physical pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Key {
+    pub source: Source,
+    pub px: u32,
+}
+
+/// Where one icon is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    /// Asked for, not read yet.
+    Loading,
+    /// Read: the source has no icon.
+    Missing,
+    /// Read.
+    Ready,
+}
