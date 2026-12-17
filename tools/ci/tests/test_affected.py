@@ -52,6 +52,31 @@ STEP = re.compile(
     r'|\.unwrap\(\)|\.expect\(\s*"[^"]*"\s*\)|\?|\.to_path_buf\(\)|\.to_owned\(\))')
 
 
+def macro_args(text: str, pos: int) -> list[str]:
+    """The arguments of a macro call from `pos` (just after its first argument) to its closing
+    bracket: split at the commas outside brackets and string literals, each stripped."""
+    args, cur, depth, i = [], "", 0, pos
+    while i < len(text):
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < len(text) and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            cur, i = cur + text[i:j + 1], j + 1
+            continue
+        if c in ")]}" and depth == 0:
+            args.append(cur)
+            break
+        if c == "," and depth == 0:
+            args.append(cur)
+            cur, i = "", i + 1
+            continue
+        depth += 1 if c in "([{" else -1 if c in ")]}" else 0
+        cur, i = cur + c, i + 1
+    # The first piece is what lies between the first argument and its comma: nothing.
+    return [a.strip() for a in args[1:] if a.strip()]
+
+
 def manifest_formats(text: str, crate: Path) -> list[Path]:
     """The paths `format!("{}...", env!("CARGO_MANIFEST_DIR"), ...)` builds. A further `{...}`
     can't be known here: the folder before it stands for every file it could name."""
@@ -776,6 +801,21 @@ def tracked_workspace(tmp: str, crates: dict[str, str], files: dict[str, str]) -
     git(root, "init", "-q")
     git(root, "add", "-A")
     return root
+
+
+class MacroArgs(unittest.TestCase):
+    def test_split_at_the_top_level_commas(self):
+        text = 'format!("{}/{}", env!("CARGO_MANIFEST_DIR"), f(a, [b, c]), d = x) + 1'
+        self.assertEqual(macro_args(text, text.index('",') + 1),
+                         ['env!("CARGO_MANIFEST_DIR")', "f(a, [b, c])", "d = x"])
+
+    def test_commas_and_brackets_in_strings_are_text(self):
+        text = 'format!("{}", "a, b)", "c\\", d")'
+        self.assertEqual(macro_args(text, text.index('",') + 1), ['"a, b)"', '"c\\", d"'])
+
+    def test_no_arguments_and_a_trailing_comma(self):
+        self.assertEqual(macro_args('format!("x")', len('format!("x"')), [])
+        self.assertEqual(macro_args('format!("{}", a,)', len('format!("{}"')), ["a"])
 
 
 class DeepestExisting(unittest.TestCase):
