@@ -304,7 +304,8 @@ pub enum PackageKind {
     /// (`Microsoft.BingNews`).
     Provisioned,
     /// A desktop program from Programs and Features; `id` is its key name under the Uninstall
-    /// key, `HKLM` 64-bit view unless written `HKLM32\<name>` or `HKCU\<name>`.
+    /// key, `HKLM` 64-bit view unless written `HKLM32\<name>` or `HKCU\<name>` (refused for
+    /// removal: an uninstaller registered for the account isn't run as administrator).
     Desktop,
 }
 
