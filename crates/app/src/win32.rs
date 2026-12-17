@@ -1048,16 +1048,32 @@ pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String
 /// neither it nor a folder above it is a link an administrator doesn't keep. Its new path; else
 /// why it was left as it is, in words for the log. Nothing in it is read, moved or removed.
 ///
-/// What the account's unelevated programs could try, and why it fails:
+/// It renames nothing the account's own unelevated programs couldn't rename there themselves
+/// ([`theirs_to_rename`], asked through the handle): what they could try, and why it fails:
+/// - send the open elsewhere, by a link higher on the way (one put there before the open, or taken
+///   away after it, or the profile's folders pointed at another place in the registry, which is
+///   theirs): whatever was opened is renamed only when it is this account's or the
+///   administrators' and they could rename it in the folder it is really in, so the rename gives
+///   them nothing; another account's folder, or one in a folder they can't change, is left;
 /// - put something else in its place after the check: the handle, opened with the link not
 ///   followed and without sharing delete (no one else can rename or remove it while it is open),
 ///   is the one checked and the one renamed;
-/// - move a folder above it, or put a link there, to have something else renamed: a folder above
-///   one open so can't be renamed, and the way to it is checked for links once it is open;
 /// - wait under the new name (a link, a file, a folder): the rename never replaces anything, that
 ///   name is passed for the next, and the new name is a name alone, in the renamed folder's own
 ///   folder, never a path that leads elsewhere.
+///
+/// The way to it is checked for links too ([`mcl_ipc::trust::trusted`]), but by its text: a check
+/// a race can pass, so not the one that keeps the rename safe.
 fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf, String> {
+    set_aside_with(dir, elevated, || {})
+}
+
+/// [`set_aside`], with `opened` called once the folder is open (tests: a link taken away then).
+fn set_aside_with(
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce(),
+) -> Result<std::path::PathBuf, String> {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -1073,6 +1089,7 @@ fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf
         FILE_SHARE_READ | FILE_SHARE_WRITE,
     )
     .map_err(|e| left(&format!("can't be opened to be renamed ({e})")))?;
+    opened();
     plain_folder(&h).map_err(|why| left(&why))?;
     match kept_from_user_programs(&h) {
         Ok(()) => {
@@ -1083,6 +1100,7 @@ fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf
         Err(n) if !n.judged() => return Err(left(n.why())),
         Err(_) => {}
     }
+    theirs_to_rename(&h).map_err(|why| left(&why))?;
     mcl_ipc::trust::trusted(dir).map_err(|why| format!("{why} (not set aside)"))?;
     for n in 1..=SET_ASIDE_NAMES {
         let mut new = name.to_os_string();
@@ -1099,6 +1117,60 @@ fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf
     Err(left(&format!(
         "can't be renamed: every name from .refused-1 to .refused-{SET_ASIDE_NAMES} is taken"
     )))
+}
+
+/// Whether the account's own unelevated programs could already rename the folder open as `h` in
+/// the folder it is in, so that [`set_aside`] does nothing they couldn't: it is this account's
+/// (never another account's) or the administrators', and, asked of their token
+/// ([`user_programs_rights`]) through `h` and through the folder it is really in (its final path's
+/// folder, which can't be moved while `h` is open, opened by that path and checked to be it), they
+/// may remove it (DELETE on it, or FILE_DELETE_CHILD on its folder) and add a folder in its folder
+/// (FILE_ADD_SUBDIRECTORY), or rewrite the rules that would let them (WRITE_DAC: an owner can).
+/// Else why not, in words for the log.
+fn theirs_to_rename(h: &std::os::windows::io::OwnedHandle) -> Result<(), String> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_ADD_SUBDIRECTORY, FILE_DELETE_CHILD, VOLUME_NAME_DOS, WRITE_DAC,
+    };
+    let owner = owner_of(h).ok_or("has an owner that can't be read")?;
+    let own = user_sid().ok_or("can't be told this account's (its SID wasn't given)")?;
+    if owner != own && !ADMIN_OWNERS.contains(&owner.as_str()) {
+        return Err("belongs to another account".into());
+    }
+    let here = final_path_as(h, VOLUME_NAME_DOS)
+        .map_err(|e| format!("has no path Windows can give ({e})"))?;
+    let cut = here
+        .iter()
+        .rposition(|&c| c == u16::from(b'\\'))
+        .ok_or("has a path that names no folder")?;
+    let mut above: Vec<u16> = here[..cut].to_vec();
+    // A drive's own folder is named with its `\`.
+    if above.last() == Some(&u16::from(b':')) {
+        above.push(u16::from(b'\\'));
+    }
+    let folder = open_entry(
+        &std::path::PathBuf::from(std::ffi::OsString::from_wide(&above)),
+        SHARE_ALL,
+    )
+    .map_err(|e| format!("is in a folder that can't be opened ({e})"))?;
+    // The folder opened is the one it is in: both paths as Windows gives them, in one form.
+    let folder_here = final_path_as(&folder, VOLUME_NAME_DOS)
+        .map_err(|e| format!("is in a folder with no path Windows can give ({e})"))?;
+    if folder_here != above {
+        return Err("is in a folder that moved while it was checked".into());
+    }
+    let it = user_programs_rights(h).ok_or("has an access rule that can't be checked")?;
+    let there =
+        user_programs_rights(&folder).ok_or("is in a folder whose access rule can't be checked")?;
+    let may = |granted: u32, right: u32| granted & (right | WRITE_DAC) != 0;
+    if !(may(it, DELETE) || may(there, FILE_DELETE_CHILD)) || !may(there, FILE_ADD_SUBDIRECTORY) {
+        return Err(
+            "couldn't be renamed by the account's own programs (Mister Cleaner renames nothing \
+             they couldn't)"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// Why a folder couldn't be opened to be held, in words for the log. Open in another program
