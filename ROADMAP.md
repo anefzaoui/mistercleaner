@@ -43,6 +43,7 @@ Phase E, the classic cleaner's features done properly:
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
+  - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
 - 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
 - 📋 Uninstall with leftover cleanup, bulk and silent uninstall, Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 📋 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
