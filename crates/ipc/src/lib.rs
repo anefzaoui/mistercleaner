@@ -248,17 +248,17 @@ fn choose_data_dir(
     probe: impl Fn(&Path) -> Result<(), String>,
     set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
 ) -> Resolved {
-    let _ = set_aside;
     let mut refused = Vec::new();
-    let found = |dir, refused, portable| Resolved {
+    let mut aside = Vec::new();
+    let found = |dir, refused, portable, set_aside| Resolved {
         dir: Some(dir),
         refused,
         portable,
-        set_aside: Vec::new(),
+        set_aside,
     };
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
-            Ok(dir) => found(dir, refused, false),
+            Ok(dir) => found(dir, refused, false, aside),
             Err(why) => {
                 refused.push(format!("{DATA_DIR_VAR}: {why}"));
                 Resolved {
@@ -270,18 +270,40 @@ fn choose_data_dir(
     }
     if let Some(dir) = portable() {
         match take(&dir).and_then(|dir| probe(&dir).map(|()| dir)) {
-            Ok(dir) => return found(dir, refused, true),
+            Ok(dir) => return found(dir, refused, true, aside),
             Err(why) => refused.push(format!("portable copy: {why}")),
         }
     }
     for dir in profile() {
         match take(&dir) {
-            Ok(dir) => return found(dir, refused, false),
+            Ok(dir) => return found(dir, refused, false, aside),
             Err(why) => refused.push(why),
+        }
+        // Refused: set aside when it was only for who made it or who can change it (an elevated
+        // copy's), so that the place is made new rather than the next one used, and settings
+        // don't split between two folders. Once: a folder made there again meanwhile is passed.
+        let Some(set) = set_aside(&dir) else {
+            continue;
+        };
+        let was_set = set.is_ok();
+        match set {
+            Ok(now) => aside.push(SetAside {
+                was: dir.clone(),
+                now,
+            }),
+            Err(why) => refused.push(why),
+        }
+        // Taken again: made new once set aside, or, when it wasn't, the new folder another copy
+        // starting at the same time made in its place.
+        match take(&dir) {
+            Ok(dir) => return found(dir, refused, false, aside),
+            Err(why) if was_set => refused.push(why),
+            Err(_) => {}
         }
     }
     Resolved {
         refused,
+        set_aside: aside,
         ..Resolved::default()
     }
 }
