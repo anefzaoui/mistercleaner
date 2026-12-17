@@ -624,6 +624,27 @@ def tracked_workspace(tmp: str, crates: dict[str, str], files: dict[str, str]) -
 
 
 class Reads(unittest.TestCase):
+    def scan(self, text: str, files: list[str], src: str = "src/lib.rs") -> set[str]:
+        """What names_in finds in `text`, read by crates/a's `src`, among `files` (written under
+        a new root): the existing paths outside crates/a, relative to the root."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            crate = root / "crates" / "a"
+            (crate / "src").mkdir(parents=True)
+            for rel in files:
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("x", encoding="utf-8")
+            out = set()
+            for p in names_in(text, crate / src, crate, root):
+                if p.exists() and root in p.parents and crate != p and crate not in p.parents:
+                    out.add(p.relative_to(root).as_posix())
+            return out
+
+    def test_parent_then_join(self):
+        text = ('Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent()\n'
+                '    .expect("the root").join("docs/spec/one.json")')
+        self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
+
     def test_untracked_files_are_not_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": ""}, {
