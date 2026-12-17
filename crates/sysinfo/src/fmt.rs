@@ -42,3 +42,24 @@ pub fn yes(b: bool) -> &'static str {
 pub fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
+
+/// A list of numbers with runs shortened: "0-3, 8, 10-11".
+pub fn ranges(mut v: Vec<u32>) -> String {
+    v.sort_unstable();
+    v.dedup();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < v.len() {
+        let mut j = i;
+        while j + 1 < v.len() && v[j + 1] == v[j] + 1 {
+            j += 1;
+        }
+        out.push(match j - i {
+            0 => v[i].to_string(),
+            1 => format!("{}, {}", v[i], v[j]),
+            _ => format!("{}-{}", v[i], v[j]),
+        });
+        i = j + 1;
+    }
+    out.join(", ")
+}
