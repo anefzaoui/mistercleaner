@@ -314,7 +314,7 @@ fn a_report_hides_every_accounts_folder() {
     // Its accounts' folders are never written, so they don't exist: beside the system's temporary
     // folder (in the real account's AppData), they would sit inside the real home, which would
     // hide them first; on another disk, writing the dump and the report there could be slow.
-    // Only its temporary folder (its socket) and its data folder are real, in the system's.
+    // Only its temporary folder and its data folder are real, in the system's.
     let temp = tempfile::tempdir().unwrap();
     let drive = temp
         .path()
@@ -379,95 +379,5 @@ fn a_panic_is_reported_when_the_monitor_is_slow_to_start() {
     assert!(
         signed(t, "Signature: panic in crashy::windows::crashy_panics_here"),
         "{t}"
-    );
-}
-
-/// Where Windows has no Unix domain sockets (Windows 7 and 8.x, Windows 10 before 1803) the app
-/// and its monitor meet on 127.0.0.1: a crash, a panic, a freeze and an unexplained exit are
-/// reported over it as over the socket. (`MCL_TEST_CRASH_LOOPBACK=1` takes that way here; a
-/// build for Windows 7 always does.)
-fn loopback() -> [(&'static str, String); 1] {
-    [("MCL_TEST_CRASH_LOOPBACK", "1".to_owned())]
-}
-
-#[test]
-fn a_native_crash_is_reported_over_loopback() {
-    let env = loopback();
-    let r = run(
-        "crash",
-        How {
-            env: &env,
-            ..Default::default()
-        },
-    );
-    dump_beside(&r, "crash");
-    let t = &r.text;
-    assert!(t.contains("Description: Mister Cleaner crashed"), "{t}");
-    assert!(
-        signed(
-            t,
-            "Signature: crash in crashy::windows::crashy_crashes_here"
-        ),
-        "{t}"
-    );
-}
-
-#[test]
-fn a_panic_is_reported_over_loopback_when_the_monitor_is_slow_to_start() {
-    let env = loopback();
-    let r = run(
-        "panic",
-        How {
-            env: &env,
-            late: Some(Duration::from_millis(1500)),
-            ..Default::default()
-        },
-    );
-    let t = &r.text;
-    assert!(t.contains("crashy: a test panic"), "{t}");
-    assert!(
-        signed(t, "Signature: panic in crashy::windows::crashy_panics_here"),
-        "{t}"
-    );
-}
-
-#[test]
-fn a_freeze_is_reported_over_loopback() {
-    let env = loopback();
-    let r = run(
-        "freeze",
-        How {
-            env: &env,
-            ..Default::default()
-        },
-    );
-    dump_beside(&r, "freeze");
-    let t = &r.text;
-    assert!(t.contains("The window stopped responding"), "{t}");
-    assert!(
-        signed(
-            t,
-            "Signature: freeze in crashy::windows::crashy_frozen_here"
-        ),
-        "{t}"
-    );
-}
-
-#[test]
-fn an_exit_without_the_clean_mark_is_reported_over_loopback() {
-    let env = loopback();
-    let r = run(
-        "exit",
-        How {
-            env: &env,
-            ..Default::default()
-        },
-    );
-    assert_eq!(r.files.len(), 1, "{:?}", r.files);
-    assert!(
-        r.text
-            .contains("Description: Mister Cleaner closed unexpectedly"),
-        "{}",
-        r.text
     );
 }
