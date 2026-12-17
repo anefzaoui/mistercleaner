@@ -151,7 +151,10 @@ the program's own keys and for excluded keys, and a key is never removed when an
 under it. A hive (`HKLM\SOFTWARE`, `SYSTEM`, `SAM`, `SECURITY`, `HARDWARE`, `BCD…`,
 `COMPONENTS`, `DRIVERS`, `HKU\<SID>`, `HKU\<SID>_Classes`), a control set, and the trunks every
 program's keys hang from (`HKLM\SOFTWARE\Microsoft`, `\Classes`, `\Policies`, `\WOW6432Node`,
-`HKCU\Software`, a control set's `Services`, …) are never removed whole. A key whose security
+`HKCU\Software`, a control set's `Services`, …, in both views) are never removed whole. An
+undo removes only created keys that are the value's own key or above it, never a trunk,
+whatever the journal says; a journal with one batch started twice is damage. A key whose
+security
 descriptor can't be read isn't removed, and its export keeps its class and whether it is
 volatile. The registry side of `System` never follows a symbolic key, and a key's removal opens
 each subkey with `REG_OPTION_OPEN_LINK` (not `RegDeleteTreeW`, which follows link subkeys).
