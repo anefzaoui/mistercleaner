@@ -587,8 +587,12 @@ mod tests {
             let rule = folder_rule(made).unwrap();
             assert!(rule.starts_with("D:P"), "protected: {rule}");
             assert_eq!(rule.matches('(').count(), 3, "three entries: {rule}");
-            for who in [sid.as_str(), "BA", "SY"] {
-                assert!(rule.contains(&format!(";FA;;;{who})")), "{who} in {rule}");
+            for entry in [
+                format!(";FA;;;{sid})"),
+                ";FA;;;BA)".into(),
+                ";FA;;;SY)".into(),
+            ] {
+                assert!(rule.contains(&entry), "{entry} in {rule}");
             }
             assert!(!rule.contains("(D;"), "no deny: {rule}");
         }

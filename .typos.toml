@@ -12,6 +12,9 @@ extend-exclude = [
 extend-ignore-re = [
   # GitHub handles, which are names, not words.
   "@[A-Za-z0-9-]+",
+  # Windows access rules (SDDL): an entry ends with a two-letter account alias, `;;;BA)` for the
+  # Administrators, `;;;SY)` for the system (crates/app/src/win32.rs).
+  ";;;[A-Z]{2}\\)",
 ]
 
 [default.extend-words]
