@@ -31,7 +31,9 @@ move it where Mister Cleaner's folder goes.
 2. A portable copy's `data` folder: a copy is portable when the file `mistercleaner.portable` is
    beside the program (a `data` folder alone is not enough: an elevated app can write one
    anywhere, Program Files included). The folder is made when missing, and must take a test write.
-3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`. One an elevated copy refuses
+   only for who made it or who can change it is set aside and made new (below), rather than
+   passed over for the next: settings never split between the two.
 
 The place taken is made when missing, then held for the run (`win32.rs`): opened without sharing
 delete, so no one can rename, remove or replace it, nor move a folder above it, until the app
