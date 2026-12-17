@@ -438,3 +438,24 @@ class ThisRepository(unittest.TestCase):
             for c in r.crates:
                 self.assertIn(c, g.deps, r.pattern)
 
+    def test_embedded_files_lie_in_their_crate(self):
+        """include_str!/include_bytes! of a file outside the crate's folder: the analyzer can't see
+        it, so a change there would skip the crate. Give it a rule in RULES."""
+        g = affected.load_graph(REPO)
+        pattern = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
+        outside = []
+        for folder in g.dirs:
+            crate = (REPO / folder).resolve()
+            for rs in (REPO / folder).rglob("*.rs"):
+                if "target" in rs.relative_to(REPO / folder).parts:
+                    continue
+                for m in pattern.finditer(rs.read_text(encoding="utf-8", errors="replace")):
+                    target = (rs.parent / m.group(1)).resolve()
+                    if crate in target.parents:
+                        continue
+                    rel = target.relative_to(REPO.resolve()).as_posix()
+                    if not any(affected.matches(rel, r.pattern) for r in affected.RULES):
+                        outside.append(f"{rs.relative_to(REPO).as_posix()}: {m.group(1)}")
+        self.assertEqual(outside, [])
+
+
