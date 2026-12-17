@@ -91,6 +91,12 @@ pub enum Refusal {
     NotInRoot,
     /// A file with more than one hard link: emptying it would empty the others.
     HardLinks,
+    /// `HKCR` or `HKCC`: views of other keys, where a write can land in another hive than the
+    /// one read. A change names the key itself (`HKLM\SOFTWARE\Classes\…`,
+    /// `HKCU\Software\Classes\…`).
+    MergedView,
+    /// A hive, a control set or a key every program's keys hang from: never removed whole.
+    SystemKey,
     /// Its path couldn't be checked (the system's answer).
     Unchecked(String),
 }
@@ -109,6 +115,10 @@ impl fmt::Display for Refusal {
             Refusal::Link => f.write_str("a link (junction or symbolic link) is on its path"),
             Refusal::NotInRoot => f.write_str("it isn't inside the folder it was found in"),
             Refusal::HardLinks => f.write_str("the file has other hard links"),
+            Refusal::MergedView => {
+                f.write_str("HKCR and HKCC are views of other keys: the key itself must be named")
+            }
+            Refusal::SystemKey => f.write_str("Windows can't do without this key"),
             Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
         }
     }
