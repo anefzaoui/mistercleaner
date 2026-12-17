@@ -637,6 +637,13 @@ pub fn page(f: &CpuFacts) -> Page {
             .row(Row::new("Current clock (average)", fmt::mhz(avg)).hint(how))
             .row(Row::new("Current clock (fastest core)", fmt::mhz(max)).hint(how));
     }
+    if let Some(l) = f.load {
+        s = s.row(
+            Row::new("Load", format!("{l:.0} %"))
+                .bar(l as f32 / 100.0)
+                .hint("How busy all the processor's threads are together, over the last second."),
+        );
+    }
     let (bus, bus_src) = f.bus();
     s = s.row(
         Row::new("Bus (reference) clock", fmt::mhz(bus))
