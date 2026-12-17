@@ -1156,6 +1156,23 @@ class Reads(unittest.TestCase):
         self.assertEqual(self.reads_of('let p = "../../data/missing.txt";',
                                        {"data/list.txt": "x"}), [])
 
+    def outside_bin(self, files: dict[str, str]) -> list[tuple[str, str, str]]:
+        """reads() of crates/a, whose program is tools/main.rs (`[[bin]] path`), with `files`."""
+        manifest = '[[bin]]\nname = "a"\npath = "../../tools/main.rs"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": manifest}, files)
+            return reads(root, affected.load_graph(root))
+
+    def test_modules_of_an_outside_source(self):
+        found = self.outside_bin({
+            "tools/main.rs": "mod helper;\nfn main() {}",
+            "tools/helper.rs": 'pub const W: &str = include_str!("words.txt");',
+            "tools/words.txt": "words"})
+        self.assertEqual(found, [
+            ("t-a", "crates/a/Cargo.toml", "tools/main.rs"),
+            ("t-a", "tools/helper.rs", "tools/words.txt"),
+            ("t-a", "tools/main.rs", "tools/helper.rs")])
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
