@@ -1891,6 +1891,19 @@ pub mod icon {
         }
         out
     }
+
+    /// A function of kernel32 that Windows 7 lacks, found at run time: None where it isn't there.
+    /// Never imported, so the program starts on every Windows it supports.
+    fn late(name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
+        let k = wide(OsStr::new("kernel32.dll"));
+        // SAFETY: kernel32 is loaded in every process; the name is NUL-terminated.
+        let m: HMODULE = unsafe { GetModuleHandleW(k.as_ptr()) };
+        if m.is_null() {
+            return None;
+        }
+        // SAFETY: as above.
+        unsafe { GetProcAddress(m, name.as_ptr().cast()) }
+    }
 }
 
 #[cfg(test)]
