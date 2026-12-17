@@ -63,3 +63,13 @@ pub trait CpuSystem {
     /// `NtQuerySystemInformation(SystemCodeIntegrityInformation)`'s options.
     fn code_integrity(&self) -> Option<u32>;
 }
+
+// IsProcessorFeaturePresent's features.
+const PF_NX_ENABLED: u32 = 12;
+const PF_SECOND_LEVEL_ADDRESS_TRANSLATION: u32 = 20;
+const PF_VIRT_FIRMWARE_ENABLED: u32 = 21;
+// SYSTEM_CODEINTEGRITY_INFORMATION's options.
+const CI_HVCI_KMCI_ENABLED: u32 = 0x400;
+const CI_HVCI_IUM_ENABLED: u32 = 0x2000;
+
+const PROCESSOR_KEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
