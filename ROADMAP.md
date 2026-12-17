@@ -28,6 +28,10 @@ changelog says.
   - 🔄 Signed update check and download (crate; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
   - ✅ CI runs what a change affects: the crates its files reach, with a build cache from main ([#63](https://github.com/anefzaoui/mistercleaner/issues/63))
     - ✅ Its review follow-ups: a patched-in crate runs every crate, more ways of reading a file are found, no failure issue for a cancelled run
+- 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
+  - ✅ The engine, tested against a simulated Windows (crate only; the Windows side, its VM tests and the wiring next)
+  - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
+  - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date
@@ -40,9 +44,6 @@ changelog says.
 
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
-
-Phase D, the engine every change goes through:
-- 📋 Preview, restore point, change journal and exact undo ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
 
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))

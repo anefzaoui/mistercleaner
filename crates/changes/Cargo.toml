@@ -1,0 +1,24 @@
+[package]
+name = "mcl-changes"
+description = "Mister Cleaner's change engine: preview, restore point, journal and exact undo of every system change"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[features]
+# `FakeSystem`, an in-memory Windows for other crates' tests (this crate's own tests have it).
+fake = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

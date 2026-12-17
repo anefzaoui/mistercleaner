@@ -1,0 +1,2487 @@
+//! The engine: preview, batch, journal, undo, purge. See the crate's documentation for the design.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::hives::Hives;
+use crate::journal::{
+    BatchView, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
+    StepView, fold,
+};
+use crate::model::{
+    Change, Exclusions, PathInfo, Pos, RegKey, RegRoot, RegTree, State, TargetIndex, Undo,
+    path_text, size,
+};
+use crate::protect::{self, Protected};
+use crate::system::{ErrorKind, FileId, HELD_SECURITY, SysError, SysResult, System};
+
+/// The holding area's folder in the engine's folder.
+pub const HOLDING: &str = "holding";
+
+/// Changes journalled together: their intents in one write to the disk, then their outcomes in
+/// another, so a batch of thousands of files doesn't wait for two disk flushes each.
+pub const CHUNK: usize = 256;
+
+/// Where the engine keeps its files, and what else it must never touch.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// The engine's folder: the journal and the holding area (`<dir>\holding`). Never touched by a
+    /// change. It must be a folder only administrators can write, outside every account's
+    /// profile: `%ProgramData%\Mister Cleaner\changes`, which [`System::secure_dir`] creates with
+    /// an administrators-only DACL (and refuses to use when others can write it).
+    pub dir: PathBuf,
+    /// More folders no change may touch: the data folder itself (logs, settings, update files),
+    /// the program's folder.
+    pub protected_paths: Vec<PathBuf>,
+    /// Registry keys no change may touch (the program's own settings and uninstall keys).
+    pub protected_keys: Vec<RegKey>,
+}
+
+/// The caller's answers during a batch.
+pub trait Ask {
+    /// No restore point could be made (`error` says why): go on without one?
+    fn continue_without_restore_point(&mut self, error: &SysError) -> bool;
+}
+
+impl<F: FnMut(&SysError) -> bool> Ask for F {
+    fn continue_without_restore_point(&mut self, error: &SysError) -> bool {
+        self(error)
+    }
+}
+
+/// What the preview says will happen to one change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// It will be made.
+    Apply,
+    /// The target is already as asked: nothing to do.
+    AlreadyDone,
+    /// The target isn't there: nothing to do.
+    Missing,
+    /// It won't be made, and why.
+    Refused(Refusal),
+    /// The target's state couldn't be read; it won't be made.
+    Unreadable(String),
+}
+
+/// Why a change is refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// It would touch Mister Cleaner's own files or keys.
+    OwnFiles,
+    /// The path is relative.
+    NotAbsolute,
+    /// A part of the path (or of its declared root) is `.` or `..`: never resolved by its text.
+    DotPart,
+    /// The path isn't Unicode, so the journal couldn't record it exactly.
+    NotUnicode,
+    /// The path names a stream of a file or folder (`file:name`, `file::$DATA`,
+    /// `folder::$INDEX_ALLOCATION`): a `:` after the drive's.
+    Stream,
+    /// An earlier change of the same batch touches the same thing (`seq`).
+    Overlaps(u32),
+    /// An empty folder's removal names a file.
+    NotAFolder,
+    /// A truncation names a folder.
+    NotAFile,
+    /// It is, is in, or holds something the person excluded.
+    Excluded,
+    /// A junction, symbolic link or mount point is on its path, or is the target itself.
+    Link,
+    /// A registry link key is on the key's way, or is the key itself.
+    KeyLink,
+    /// It isn't inside the folder its cleaner declared.
+    NotInRoot,
+    /// A file with more than one hard link: emptying it would empty the others.
+    HardLinks,
+    /// It isn't on the holding area's volume: moving it there would copy it across drives.
+    OtherVolume,
+    /// It is there but its file system gives no stable identity (FAT, exFAT, a network share),
+    /// so none of the identity checks can be made.
+    NoIdentity,
+    /// A desktop program whose id doesn't name an entry of the computer's Uninstall key
+    /// ([`crate::PackageId::desktop_app`]): one registered for the account (`HKCU`), which
+    /// anything the account runs could have written and Mister Cleaner would run as
+    /// administrator, or an id that reads as anything else.
+    UserUninstaller,
+    /// `HKCR` or `HKCC`: views of other keys, where a write can land in another hive than the
+    /// one read. A change names the key itself (`HKLM\SOFTWARE\Classes\…`,
+    /// `HKCU\Software\Classes\…`).
+    MergedView,
+    /// A hive, a control set or a key every program's keys hang from: never removed whole.
+    SystemKey,
+    /// Its path couldn't be checked (the system's answer).
+    Unchecked(String),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::OwnFiles => f.write_str("Mister Cleaner's own files are never changed"),
+            Refusal::NotAbsolute => f.write_str("not a full path"),
+            Refusal::DotPart => f.write_str("its path has a \".\" or \"..\" part"),
+            Refusal::NotUnicode => f.write_str("its name can't be recorded exactly"),
+            Refusal::Stream => f.write_str("its path names a stream (a \":\" in a name)"),
+            Refusal::Overlaps(seq) => write!(f, "change {seq} of this batch already touches it"),
+            Refusal::NotAFolder => f.write_str("it isn't a folder"),
+            Refusal::NotAFile => f.write_str("it isn't a file"),
+            Refusal::Excluded => f.write_str("it is excluded, or holds something excluded"),
+            Refusal::Link => f.write_str("a link (junction or symbolic link) is on its path"),
+            Refusal::KeyLink => f.write_str("a registry link is on the key's way"),
+            Refusal::NotInRoot => f.write_str("it isn't inside the folder it was found in"),
+            Refusal::HardLinks => f.write_str("the file has other hard links"),
+            Refusal::OtherVolume => {
+                f.write_str("it is on another drive than Mister Cleaner's holding area")
+            }
+            Refusal::NoIdentity => f.write_str("its drive can't tell one file from another"),
+            Refusal::UserUninstaller => f.write_str(
+                "its uninstaller isn't one registered for the computer: run it from Windows' \
+                 Settings",
+            ),
+            Refusal::MergedView => {
+                f.write_str("HKCR and HKCC are views of other keys: the key itself must be named")
+            }
+            Refusal::SystemKey => f.write_str("Windows can't do without this key"),
+            Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
+        }
+    }
+}
+
+/// One change of a preview.
+#[derive(Clone, Debug)]
+pub struct PreviewItem {
+    /// Its number in the batch, from 1.
+    pub seq: u32,
+    pub change: Change,
+    /// Its target now.
+    pub old: State,
+    /// Its target after.
+    pub new: State,
+    pub action: Action,
+    pub undo: Undo,
+    /// The identity of the file or folder the preview saw, which the batch requires.
+    pub(crate) id: Option<FileId>,
+}
+
+impl PreviewItem {
+    /// The file or folder the preview saw at the change's path, if it is one.
+    pub fn old_path(&self) -> Option<PathInfo> {
+        match self.old {
+            State::Path(p) => p,
+            _ => None,
+        }
+    }
+
+    /// What will happen, for the person (it may name files: shown, never logged).
+    pub fn text(&self) -> String {
+        let what = match &self.change {
+            Change::SetValue { key, name, .. } => {
+                format!(
+                    "{key}, value {}: {} → {}",
+                    value_name(name),
+                    self.old,
+                    self.new
+                )
+            }
+            Change::DeleteValue { key, name } => {
+                format!("{key}, value {}: delete ({})", value_name(name), self.old)
+            }
+            Change::DeleteKey { key } => format!("{key}: delete the key, exported first"),
+            Change::Remove { path, .. } => {
+                let what = match &self.old {
+                    State::Path(Some(p)) if p.dir => "folder".to_owned(),
+                    State::Path(Some(p)) => format!("file, {}", size(p.size)),
+                    _ => "missing".to_owned(),
+                };
+                format!("{} ({what}): move to the holding area", path.display())
+            }
+            Change::Truncate { path, .. } => {
+                let size = match &self.old {
+                    State::Path(Some(p)) => size(p.size),
+                    _ => "missing".to_owned(),
+                };
+                format!(
+                    "{} (file, {size}): empty it, a copy kept in the holding area",
+                    path.display()
+                )
+            }
+            Change::RemoveEmptyFolder { path, .. } => format!(
+                "{} (folder): move to the holding area once empty",
+                path.display()
+            ),
+            Change::ServiceStart { service, .. } => {
+                format!("Service {service}: start {} → {}", self.old, self.new)
+            }
+            Change::Task { task, .. } => {
+                format!("Scheduled task {task}: {} → {}", self.old, self.new)
+            }
+            Change::RemovePackage { package } => match &self.old {
+                State::Package(Some(p)) => {
+                    format!("App {} {} ({}): remove", p.name, p.version, p.publisher)
+                }
+                _ => format!("App {}: remove", package.id),
+            },
+            Change::HideMenuEntry { label, .. } => {
+                format!("Context menu entry \"{label}\": hide")
+            }
+        };
+        match &self.action {
+            Action::Apply => format!("{what}. It {}.", self.undo),
+            Action::AlreadyDone => format!("{what}: already so, nothing to do."),
+            Action::Missing => format!("{what}: not there, nothing to do."),
+            Action::Refused(r) => format!("{what}: not done, {r}."),
+            Action::Unreadable(e) => format!("{what}: not done, it can't be read ({e})."),
+        }
+    }
+}
+
+fn value_name(name: &str) -> String {
+    if name.is_empty() {
+        "(default)".to_owned()
+    } else {
+        format!("\"{name}\"")
+    }
+}
+
+/// Exactly what a batch will change, before it runs. Only [`Engine::preview`] makes one, and
+/// nothing changes it after: [`Engine::run`] makes what it says and nothing else, and leaves
+/// alone what it excluded.
+///
+/// ```compile_fail
+/// fn widen(preview: &mut mcl_changes::Preview) {
+///     preview.exclusions = Default::default();
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct Preview {
+    title: String,
+    items: Vec<PreviewItem>,
+    /// What the batch leaves alone, checked again when it runs.
+    exclusions: Exclusions,
+}
+
+impl Preview {
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Each change, in order, with what will happen to it.
+    pub fn items(&self) -> &[PreviewItem] {
+        &self.items
+    }
+
+    /// What the batch leaves alone.
+    pub fn exclusions(&self) -> &Exclusions {
+        &self.exclusions
+    }
+
+    /// The changes that will be made.
+    pub fn to_apply(&self) -> impl Iterator<Item = &PreviewItem> {
+        self.items.iter().filter(|i| i.action == Action::Apply)
+    }
+
+    /// Nothing to change.
+    pub fn is_empty(&self) -> bool {
+        self.to_apply().next().is_none()
+    }
+
+    /// The lines a person reads, one per change.
+    pub fn lines(&self) -> Vec<String> {
+        self.items.iter().map(PreviewItem::text).collect()
+    }
+
+    /// Counts by kind, for the log: never a path or a value ("2 registry values, 14 files and
+    /// folders (3.1 MB); 1 refused").
+    pub fn summary(&self) -> String {
+        let mut counts: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
+        for item in self.to_apply() {
+            let e = counts.entry(item.change.category()).or_default();
+            e.0 += 1;
+            if let State::Path(Some(p)) = &item.old {
+                e.1 += p.size;
+            }
+        }
+        let mut parts: Vec<String> = counts
+            .iter()
+            .map(|(k, (n, bytes))| {
+                if *bytes > 0 {
+                    format!("{n} {k} ({})", size(*bytes))
+                } else {
+                    format!("{n} {k}")
+                }
+            })
+            .collect();
+        if parts.is_empty() {
+            parts.push("nothing to change".to_owned());
+        }
+        let refused = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.action, Action::Refused(_) | Action::Unreadable(_)))
+            .count();
+        let mut s = parts.join(", ");
+        if refused > 0 {
+            s.push_str(&format!("; {refused} not done"));
+        }
+        s
+    }
+}
+
+/// How a batch went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The preview had nothing to change: no batch, no restore point.
+    NothingToDo,
+    Complete,
+    /// Stopped at change `at`: the ones before it stay made. The caller offers to undo the batch
+    /// ([`Engine::undo_batch`]).
+    Halted {
+        at: u32,
+        error: String,
+    },
+    /// No restore point, and the caller said not to go on: nothing was changed.
+    Cancelled,
+}
+
+/// What a batch did.
+#[derive(Clone, Debug)]
+pub struct BatchReport {
+    /// The batch's id in the journal; none when there was nothing to do.
+    pub batch: Option<u64>,
+    pub restore_point: Option<RestorePointRecord>,
+    pub outcome: Outcome,
+    /// The changes made, by number.
+    pub done: Vec<u32>,
+    /// The changes not made because their target changed since the preview, with why.
+    pub skipped: Vec<(u32, String)>,
+}
+
+/// Why an operation of the engine failed as a whole.
+#[derive(Debug)]
+pub enum EngineError {
+    Journal(JournalError),
+    /// Windows couldn't say what the engine needs to know before it starts (the account's SID,
+    /// the control set it started with).
+    System(SysError),
+    /// The engine's folder could be written by other accounts ([`System::secure_dir`]): it isn't
+    /// used, nothing in it is read.
+    Insecure(SysError),
+    /// A record couldn't be written after its change was made; the engine stops until it is
+    /// opened again (which looks at the system and completes the journal).
+    Poisoned,
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::Journal(e) => e.fmt(f),
+            EngineError::System(e) => write!(
+                f,
+                "Windows couldn't say what Mister Cleaner needs to know before it changes \
+                 anything ({e})"
+            ),
+            EngineError::Insecure(e) => write!(
+                f,
+                "the change journal's folder isn't protected from other accounts, so Mister \
+                 Cleaner doesn't use it ({e})"
+            ),
+            EngineError::Poisoned => f.write_str(
+                "the change journal couldn't be written; Mister Cleaner needs to start again \
+                 before it changes anything",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+impl From<JournalError> for EngineError {
+    fn from(e: JournalError) -> EngineError {
+        EngineError::Journal(e)
+    }
+}
+
+impl From<io::Error> for EngineError {
+    fn from(e: io::Error) -> EngineError {
+        EngineError::Journal(JournalError::Io(e))
+    }
+}
+
+/// Options of an undo.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UndoOptions {
+    /// Undo even when the target was changed since by something else (its state is neither the
+    /// change's old nor its new one): the old state is written over whatever is there.
+    pub force: bool,
+}
+
+/// Why one change wasn't undone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UndoError {
+    NoSuchChange,
+    AlreadyUndone,
+    /// It failed without changing anything.
+    NothingToUndo,
+    /// The engine can't undo this kind; the text says how it comes back.
+    NotUndoable(Undo),
+    /// Its holding item was deleted for good.
+    Purged,
+    /// A later change (batch, number) that still stands touches the same thing: undo that first.
+    Conflict {
+        batch: u64,
+        seq: u32,
+    },
+    /// Its target's place fails a check made right before the undo (a link on the way, outside
+    /// its declared root, Mister Cleaner's own or the batch's excluded files): nothing was done,
+    /// `force` or not.
+    Refused(Refusal),
+    /// Changed since by something else (what the system shows now); undo with `force`.
+    Drifted(String),
+    /// Its undo is in progress or its outcome unknown until the engine opens again.
+    Pending,
+    /// The holding item or key export is gone or damaged.
+    HoldingMissing(String),
+    System(SysError),
+    Journal(String),
+}
+
+impl fmt::Display for UndoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UndoError::NoSuchChange => f.write_str("no such change in the journal"),
+            UndoError::AlreadyUndone => f.write_str("already undone"),
+            UndoError::NothingToUndo => f.write_str("it failed without changing anything"),
+            UndoError::NotUndoable(u) => write!(f, "it {u}"),
+            UndoError::Purged => f.write_str("the holding area was emptied since"),
+            UndoError::Conflict { batch, seq } => {
+                write!(
+                    f,
+                    "change {seq} of batch {batch} touches the same thing: undo it first"
+                )
+            }
+            UndoError::Refused(r) => write!(f, "not put back: {r}"),
+            UndoError::Drifted(now) => write!(f, "it was changed since (now {now})"),
+            UndoError::Pending => f.write_str("its outcome is known only after a restart"),
+            UndoError::HoldingMissing(what) => write!(f, "its saved copy is gone: {what}"),
+            UndoError::System(e) => e.fmt(f),
+            UndoError::Journal(e) => write!(f, "the journal couldn't be written: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for UndoError {}
+
+/// What an undo of several changes did.
+#[derive(Clone, Debug, Default)]
+pub struct UndoReport {
+    /// Undone, as (batch, number).
+    pub undone: Vec<(u64, u32)>,
+    /// Not undone, with why (the engine can't undo app removals: [`UndoError::NotUndoable`]).
+    pub failed: Vec<(u64, u32, UndoError)>,
+}
+
+/// What a purge did.
+#[derive(Clone, Debug, Default)]
+pub struct PurgeReport {
+    /// Holding items deleted for good, as (batch, number).
+    pub purged: Vec<(u64, u32)>,
+    /// Bytes of the files among them.
+    pub bytes: u64,
+    /// Kept because their batch or change isn't settled (cut by a crash, outcome unknown).
+    pub kept: Vec<(u64, u32)>,
+    /// Couldn't be deleted (tried again at the next purge).
+    pub failed: Vec<(u64, u32, String)>,
+}
+
+/// What opening the journal found and settled after a crash.
+#[derive(Clone, Debug, Default)]
+pub struct Recovery {
+    /// Steps the crash cut, and what the engine found.
+    pub found: Vec<(u64, u32, Found)>,
+    /// Batches the crash cut, now ended as interrupted.
+    pub interrupted: Vec<u64>,
+}
+
+/// Where the system stands for a change, compared with its step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Seen {
+    Old,
+    New,
+    Neither(String),
+}
+
+/// The change engine over a system `S`.
+pub struct Engine<S: System> {
+    sys: S,
+    journal: Journal,
+    holding: PathBuf,
+    protected: Protected,
+    /// How keys are spelled one way on this system.
+    hives: Hives,
+    /// The folders `protected` was made from, whose identities each preview and batch reads.
+    protected_paths: Vec<PathBuf>,
+    batches: BTreeMap<u64, BatchView>,
+    poisoned: bool,
+}
+
+impl<S: System> Engine<S> {
+    /// Opens the journal in `config.dir` (holding it locked while the engine lives), replays it,
+    /// and settles what a crash cut: each change with an intent and no outcome is looked at on
+    /// the system and its outcome appended.
+    pub fn open(mut sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+        // Only administrators may write what the engine will act on.
+        sys.secure_dir(&config.dir).map_err(EngineError::Insecure)?;
+        let (journal, records) = Journal::open(&config.dir)?;
+        let holding = config.dir.join(HOLDING);
+        fs::create_dir_all(&holding)?;
+        let mut protected = Protected::default();
+        for p in std::iter::once(&config.dir).chain(&config.protected_paths) {
+            protected.add_path(protect::normal(p));
+            if let Ok(real) = fs::canonicalize(p) {
+                protected.add_path(protect::normal(&real));
+            }
+            if let Ok(real) = sys.canonical_path(p) {
+                protected.add_path(protect::normal(&real));
+            }
+        }
+        let sid = sys.user_sid().map_err(EngineError::System)?;
+        // The control set `CurrentControlSet` is: read, never guessed (a wrong one would let a
+        // change reach the running set under the other's name).
+        let control_set = match sys.reg_value(
+            &RegKey::new(RegRoot::LocalMachine, r"SYSTEM\Select"),
+            "Current",
+        ) {
+            Ok(Some(v)) if v.kind == crate::model::RegValue::DWORD && v.data.len() == 4 => {
+                match u32::from_le_bytes([v.data[0], v.data[1], v.data[2], v.data[3]]) {
+                    n @ 1..=999 => n,
+                    _ => return Err(EngineError::System(no_control_set())),
+                }
+            }
+            Ok(_) => return Err(EngineError::System(no_control_set())),
+            Err(e) => return Err(EngineError::System(e)),
+        };
+        let hives = Hives::new(&sid, control_set);
+        for k in &config.protected_keys {
+            for canon in hives.canon_all(k) {
+                protected.add_key(&canon);
+            }
+        }
+        let mut batches = BTreeMap::new();
+        for r in &records {
+            fold(&mut batches, r);
+        }
+        let protected_paths = std::iter::once(config.dir.clone())
+            .chain(config.protected_paths.iter().cloned())
+            .collect();
+        let mut engine = Engine {
+            sys,
+            journal,
+            holding,
+            protected,
+            hives,
+            protected_paths,
+            batches,
+            poisoned: false,
+        };
+        let recovery = engine.recover()?;
+        Ok((engine, recovery))
+    }
+
+    pub fn system(&self) -> &S {
+        &self.sys
+    }
+
+    pub fn system_mut(&mut self) -> &mut S {
+        &mut self.sys
+    }
+
+    /// The batches in the journal, oldest first.
+    pub fn batches(&self) -> impl Iterator<Item = &BatchView> {
+        self.batches.values()
+    }
+
+    pub fn batch(&self, id: u64) -> Option<&BatchView> {
+        self.batches.get(&id)
+    }
+
+    /// The holding area's folder.
+    pub fn holding_dir(&self) -> &Path {
+        &self.holding
+    }
+
+    fn now(&self) -> u64 {
+        ms(self.sys.now())
+    }
+
+    /// Appends records in one write, flushed to the disk, then folds them in. A failure poisons
+    /// the engine: a record may be cut short on the disk, and nothing is written after it until
+    /// the engine is opened again (which drops the cut line and looks at the system).
+    fn append_all(&mut self, records: Vec<Record>) -> Result<(), EngineError> {
+        if self.poisoned {
+            return Err(EngineError::Poisoned);
+        }
+        if let Err(e) = self.journal.append_all(&records) {
+            self.poisoned = true;
+            tracing::error!(error = %e.kind(), "change journal write failed");
+            return Err(EngineError::Poisoned);
+        }
+        for r in &records {
+            fold(&mut self.batches, r);
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, record: Record) -> Result<(), EngineError> {
+        self.append_all(vec![record])
+    }
+
+    // ---- Preview ----
+
+    /// Reads the system and says exactly what each change will do. Nothing is changed.
+    pub fn preview(&self, title: &str, changes: Vec<Change>) -> Preview {
+        self.preview_excluding(title, changes, Exclusions::default())
+    }
+
+    /// [`Engine::preview`], leaving alone what the person excluded.
+    pub fn preview_excluding(
+        &self,
+        title: &str,
+        changes: Vec<Change>,
+        exclusions: Exclusions,
+    ) -> Preview {
+        let guard = self.guard(&exclusions);
+        let mut ids = IdCache::default();
+        let mut items: Vec<PreviewItem> = Vec::with_capacity(changes.len());
+        let mut targets = TargetIndex::default();
+        // The same places by file identity: two spellings of one (a short 8.3 name) overlap too.
+        let mut same_place = IdIndex::default();
+        for (i, change) in changes.into_iter().enumerate() {
+            let seq = i as u32 + 1;
+            let new = new_state(&change);
+            let undo = change.undo();
+            let mut item = PreviewItem {
+                seq,
+                old: new.clone(),
+                new,
+                undo,
+                action: Action::Apply,
+                change,
+                id: None,
+            };
+            let checked = self.check(&item.change, &guard, &mut ids);
+            let empty_folder = matches!(item.change, Change::RemoveEmptyFolder { .. });
+            let by_text = || match empty_folder {
+                true => targets.find_up(&item.change.target(&self.hives), (0, 0)),
+                false => targets.find(&item.change.target(&self.hives), (0, 0)),
+            };
+            let by_id = |c: &Checked| same_place.overlap(c, empty_folder);
+            if let Err(refusal) = &checked {
+                item.action = Action::Refused(refusal.clone());
+            } else if let Some(earlier) = by_text()
+                .map(|(_, s)| s)
+                .into_iter()
+                .chain(checked.as_ref().ok().and_then(by_id))
+                .max()
+            {
+                item.action = Action::Refused(Refusal::Overlaps(earlier));
+            } else {
+                match read_state(&self.sys, &self.hives, &item.change) {
+                    Err(e) => item.action = Action::Unreadable(e.to_string()),
+                    Ok(old) => {
+                        item.action = if !old.exists()
+                            && !matches!(
+                                item.change,
+                                Change::SetValue { .. } | Change::HideMenuEntry { .. }
+                            ) {
+                            Action::Missing
+                        } else if matches!(item.change, Change::RemoveEmptyFolder { .. })
+                            && !matches!(old, State::Path(Some(PathInfo { dir: true, .. })))
+                        {
+                            Action::Refused(Refusal::NotAFolder)
+                        } else if let Change::Truncate { .. } = item.change {
+                            match old {
+                                State::Path(Some(PathInfo { dir: true, .. })) => {
+                                    Action::Refused(Refusal::NotAFile)
+                                }
+                                State::Path(Some(PathInfo { size: 0, .. })) => Action::AlreadyDone,
+                                _ => Action::Apply,
+                            }
+                        } else if old == item.new {
+                            Action::AlreadyDone
+                        } else {
+                            Action::Apply
+                        };
+                        item.old = old;
+                    }
+                }
+            }
+            if item.action == Action::Apply {
+                targets.insert(&item.change.target(&self.hives), (0, seq));
+                if let Ok(c) = &checked {
+                    same_place.insert(c, seq);
+                    item.id = c.target;
+                }
+            }
+            items.push(item);
+        }
+        Preview {
+            title: title.to_owned(),
+            items,
+            exclusions,
+        }
+    }
+
+    /// Why a change may not be made, whatever the system's state: Mister Cleaner's own files and
+    /// keys, the exclusions, and for a path, a link anywhere on it, a declared root it isn't in,
+    /// a file with other hard links to empty; for a path that passes, the identities it read.
+    /// Checked in the preview and again right before the change and its undo are made (a folder
+    /// swapped for a junction since is caught then).
+    fn check(&self, change: &Change, guard: &Guard, ids: &mut IdCache) -> Result<Checked, Refusal> {
+        if let Some((path, root)) = change.path() {
+            return self.check_path(change, path, root, guard, ids);
+        }
+        let (key, tree) = match change {
+            Change::SetValue { key, .. } | Change::DeleteValue { key, .. } => (key.clone(), false),
+            Change::DeleteKey { key } => (key.clone(), true),
+            Change::HideMenuEntry { hide, .. } => (hide.value().0, false),
+            Change::RemovePackage { package } => {
+                // Only an uninstaller registered for the computer is run (HKLM: only
+                // administrators can write it), its entry read strictly.
+                if package.kind == crate::model::PackageKind::Desktop
+                    && package.desktop_app().is_none()
+                {
+                    return Err(Refusal::UserUninstaller);
+                }
+                return Ok(Checked::default());
+            }
+            _ => return Ok(Checked::default()),
+        };
+        // Compared in one spelling: HKCU is HKU\<SID>, the 32-bit view is WOW6432Node.
+        let change_key = key.clone();
+        let Some(key) = self.hives.canon(&key) else {
+            return Err(Refusal::MergedView);
+        };
+        // A hive, a control set, a trunk: never removed whole, whoever asks.
+        if tree && Hives::is_trunk(&key) {
+            return Err(Refusal::SystemKey);
+        }
+        if self.protected.key(&key, tree) {
+            return Err(Refusal::OwnFiles);
+        }
+        if guard.excluded.key(&key, tree) {
+            // A key is never removed with an exclusion under it.
+            return Err(Refusal::Excluded);
+        }
+        // No link key on its way: a write through one lands where the link leads.
+        match real(&self.hives, &change_key).and_then(|k| self.sys.reg_link_on_path(&k)) {
+            Ok(false) => Ok(Checked::default()),
+            Ok(true) => Err(Refusal::KeyLink),
+            Err(e) => Err(Refusal::Unchecked(e.to_string())),
+        }
+    }
+
+    fn check_path(
+        &self,
+        change: &Change,
+        path: &Path,
+        root: Option<&Path>,
+        guard: &Guard,
+        ids: &mut IdCache,
+    ) -> Result<Checked, Refusal> {
+        if path_text(path).is_none() || root.is_some_and(|r| path_text(r).is_none()) {
+            return Err(Refusal::NotUnicode);
+        }
+        if !protect::absolute(path) || root.is_some_and(|r| !protect::absolute(r)) {
+            return Err(Refusal::NotAbsolute);
+        }
+        // The root check below walks the path's ancestors by their text: a `..` would walk out.
+        if protect::has_dot_part(path) || root.is_some_and(protect::has_dot_part) {
+            return Err(Refusal::DotPart);
+        }
+        if protect::names_stream(path) || root.is_some_and(protect::names_stream) {
+            return Err(Refusal::Stream);
+        }
+        // By spelling first (cheap, and what the identity can't see when the path is missing).
+        let mut forms = vec![protect::normal(path)];
+        if let Ok(real) = self.sys.canonical_path(path) {
+            forms.push(protect::normal(&real));
+        }
+        if forms.iter().any(|p| self.protected.path(p)) {
+            return Err(Refusal::OwnFiles);
+        }
+        if forms.iter().any(|p| guard.excluded.path(p)) {
+            return Err(Refusal::Excluded);
+        }
+        // No link anywhere on the path, the path itself included.
+        match self.sys.link_on_path(path) {
+            Ok(None) => {}
+            Ok(Some(_)) => return Err(Refusal::Link),
+            Err(e) => return Err(Refusal::Unchecked(e.to_string())),
+        }
+        // By identity: every spelling of one folder (short names, trailing dots, `\\?\`) is one
+        // file id.
+        let target = match ids.get(&self.sys, path) {
+            Ok(id) => id,
+            Err(e) => return Err(Refusal::Unchecked(e.to_string())),
+        };
+        let mut above = Vec::new();
+        let mut parent = None;
+        for a in path.ancestors().skip(1) {
+            match ids.get(&self.sys, a) {
+                Ok(Some(id)) => {
+                    parent.get_or_insert(id);
+                    above.push(id.key());
+                }
+                Ok(None) => {}
+                Err(e) => return Err(Refusal::Unchecked(e.to_string())),
+            }
+        }
+        let inside = |fence: &Fence| {
+            target.is_some_and(|t| {
+                fence.inside.contains(&t.key()) || fence.holders.contains(&t.key())
+            }) || above.iter().any(|a| fence.inside.contains(a))
+        };
+        if inside(&guard.own) {
+            return Err(Refusal::OwnFiles);
+        }
+        if inside(&guard.excluded_ids) {
+            return Err(Refusal::Excluded);
+        }
+        // There without an identity: nothing above can be relied on.
+        if target.is_none() && matches!(self.sys.path_info(path), Ok(Some(_))) {
+            return Err(Refusal::NoIdentity);
+        }
+        // Into the holding area only by a rename on one volume (its own, or for an undo, the
+        // way back): never a copy across drives.
+        let volume = target.map(|t| t.volume).or(above.first().map(|a| a.0));
+        if let Some(volume) = volume {
+            match guard.holding_volume {
+                Some(h) if h == volume => {}
+                Some(_) => return Err(Refusal::OtherVolume),
+                None => {
+                    return Err(Refusal::Unchecked(
+                        "the holding area's drive couldn't be read".to_owned(),
+                    ));
+                }
+            }
+        }
+        if let Some(root) = root {
+            // By identity. Only when neither is there (the undo of a root's own removal) is a
+            // folder spelled as its root taken to be it: two spellings that read the same can
+            // name two folders (`\\?\D:\Cache.` and `D:\Cache`).
+            let in_root = match ids.get(&self.sys, root) {
+                Ok(Some(r)) => {
+                    target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
+                }
+                Ok(None) => target.is_none() && protect::normal(path) == protect::normal(root),
+                Err(_) => false,
+            };
+            if !in_root {
+                return Err(Refusal::NotInRoot);
+            }
+        }
+        if let (Change::Truncate { .. }, Some(t)) = (change, target)
+            && t.links > 1
+        {
+            return Err(Refusal::HardLinks);
+        }
+        Ok(Checked {
+            target,
+            above,
+            parent,
+        })
+    }
+
+    /// The checks of a preview or a batch: own folders' and exclusions' identities, read now.
+    fn guard(&self, exclusions: &Exclusions) -> Guard {
+        let mut guard = Guard {
+            holding_volume: self
+                .holding
+                .ancestors()
+                .find_map(|a| self.sys.file_id(a).ok().flatten())
+                .map(|id| id.volume),
+            ..Guard::default()
+        };
+        for p in &self.protected_paths {
+            guard.own.add(&self.sys, p);
+        }
+        for p in &exclusions.paths {
+            guard.excluded.add_path(protect::normal(p));
+            if let Ok(real) = self.sys.canonical_path(p) {
+                guard.excluded.add_path(protect::normal(&real));
+            }
+            guard.excluded_ids.add(&self.sys, p);
+        }
+        for k in &exclusions.keys {
+            for canon in self.hives.canon_all(k) {
+                guard.excluded.add_key(&canon);
+            }
+        }
+        guard
+    }
+
+    // ---- Batches ----
+
+    /// Runs a preview's changes as one batch: a restore point first (if none can be made, `ask`
+    /// decides whether to go on), then each change, journalled before and after. A change whose
+    /// target is no longer what the preview showed is skipped. The first change that fails stops
+    /// the batch ([`Outcome::Halted`]): the ones before it stay made, and the caller offers to
+    /// undo the batch.
+    pub fn run(
+        &mut self,
+        preview: &Preview,
+        ask: &mut dyn Ask,
+    ) -> Result<BatchReport, EngineError> {
+        if self.poisoned {
+            return Err(EngineError::Poisoned);
+        }
+        let items: Vec<&PreviewItem> = preview.to_apply().collect();
+        let mut report = BatchReport {
+            batch: None,
+            restore_point: None,
+            outcome: Outcome::NothingToDo,
+            done: Vec::new(),
+            skipped: Vec::new(),
+        };
+        if items.is_empty() {
+            return Ok(report);
+        }
+        let mut batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
+        // The batch's folder in the holding area, made now: a number whose folder is already
+        // there (left by batches of a journal lost since) is taken, and nothing is written over.
+        loop {
+            match fs::create_dir(self.holding.join(format!("b{batch}"))) {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => batch += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        report.batch = Some(batch);
+        let time = self.now();
+        self.append(Record::Batch {
+            batch,
+            time,
+            title: preview.title.clone(),
+            changes: items.len(),
+            exclusions: preview.exclusions.clone(),
+        })?;
+        tracing::info!(batch, summary = %preview.summary(), "change batch starts");
+
+        let rp = match self
+            .sys
+            .create_restore_point(&format!("Mister Cleaner: {}", preview.title))
+        {
+            Ok(point) => RestorePointRecord::Made { point },
+            Err(e) => {
+                tracing::warn!(batch, error = %e.log_form(), "no restore point");
+                let continued = ask.continue_without_restore_point(&e);
+                RestorePointRecord::Failed {
+                    error: e.to_string(),
+                    continued,
+                }
+            }
+        };
+        let time = self.now();
+        self.append(Record::RestorePoint {
+            batch,
+            time,
+            result: rp.clone(),
+        })?;
+        report.restore_point = Some(rp.clone());
+        if let RestorePointRecord::Failed {
+            continued: false, ..
+        } = rp
+        {
+            let time = self.now();
+            self.append(Record::End {
+                batch,
+                time,
+                end: End::Cancelled,
+            })?;
+            report.outcome = Outcome::Cancelled;
+            return Ok(report);
+        }
+
+        let guard = self.guard(&preview.exclusions);
+        let mut halted: Option<(u32, String)> = None;
+        for chunk in items.chunks(CHUNK) {
+            // 1. Each target read again, and what its undo needs saved, before any of the chunk
+            //    is made. The preview refused overlapping changes, so none affects another's
+            //    state, except what empties a folder: its removal compares only "a folder is
+            //    there" here and checks that it is empty when it is made.
+            let mut before = Vec::new();
+            let mut steps = Vec::new();
+            for item in chunk {
+                let seq = item.seq;
+                let now = match read_state(&self.sys, &self.hives, &item.change) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        halted = Some((seq, e.to_string()));
+                        break;
+                    }
+                };
+                if now != item.old {
+                    let reason = "changed since the preview".to_owned();
+                    let time = self.now();
+                    before.push(Record::Skipped {
+                        batch,
+                        seq,
+                        time,
+                        reason: reason.clone(),
+                    });
+                    report.skipped.push((seq, reason));
+                    continue;
+                }
+                // Its place checked before anything is read there for its undo (its security,
+                // its export), and again right before it is made.
+                let refused = match self.check(&item.change, &guard, &mut IdCache::default()) {
+                    Err(r) => Some(format!("{r}: left untouched")),
+                    Ok(c) if !same_file(item.id, c.target) => {
+                        Some("replaced since the preview: left untouched".to_owned())
+                    }
+                    Ok(_) => None,
+                };
+                if let Some(reason) = refused {
+                    let time = self.now();
+                    before.push(Record::Skipped {
+                        batch,
+                        seq,
+                        time,
+                        reason: reason.clone(),
+                    });
+                    report.skipped.push((seq, reason));
+                    continue;
+                }
+                match self.prepare(batch, item) {
+                    // Its undo couldn't be saved whole: left as it is, the batch goes on.
+                    Err(Prep::Skip(reason)) => {
+                        tracing::warn!(batch, seq, "change skipped: its undo couldn't be saved");
+                        let time = self.now();
+                        before.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason: reason.clone(),
+                        });
+                        report.skipped.push((seq, reason));
+                    }
+                    Ok(step) => {
+                        let time = self.now();
+                        before.push(Record::Intent {
+                            batch,
+                            seq,
+                            time,
+                            step: Box::new(step.clone()),
+                        });
+                        steps.push((seq, step));
+                    }
+                    Err(Prep::Halt(e)) => {
+                        halted = Some((seq, e));
+                        break;
+                    }
+                }
+            }
+            // 2. Their intents reach the disk before any of them is made.
+            self.append_all(before)?;
+            // 3. Made in order; their outcomes reach the disk together.
+            let mut after = Vec::new();
+            let mut failed: Option<(u32, String)> = None;
+            for (seq, step) in steps {
+                let time = self.now();
+                if let Some((at, _)) = &failed {
+                    let reason = format!("not made: the batch stopped at change {at}");
+                    report.skipped.push((seq, reason.clone()));
+                    after.push(Record::Skipped {
+                        batch,
+                        seq,
+                        time,
+                        reason,
+                    });
+                    continue;
+                }
+                // Right before it, with nothing remembered from the changes before it: a folder
+                // swapped for a junction, a target moved out of its root or a hard link made
+                // since (by another program, during this very chunk) leaves it untouched.
+                let checked = match self.check(&step.change, &guard, &mut IdCache::default()) {
+                    // The very file or folder the preview saw, not one that looks like it.
+                    Ok(checked) if !same_file(step.id, checked.target) => {
+                        tracing::warn!(batch, seq, "change target replaced since the preview");
+                        let reason = "replaced since the preview: left untouched".to_owned();
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
+                        continue;
+                    }
+                    Ok(checked) => checked,
+                    Err(r) => {
+                        tracing::warn!(batch, seq, "change refused when it was to be made");
+                        let reason = format!("{r}: left untouched");
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
+                        continue;
+                    }
+                };
+                match self.apply((batch, seq), &step, &checked) {
+                    Ok(true) => {
+                        after.push(Record::Done { batch, seq, time });
+                        report.done.push(seq);
+                    }
+                    // Swapped between its check and the call (the system saw another file on the
+                    // handle it opened): nothing was done.
+                    Err(e) if e.kind == ErrorKind::Changed => {
+                        tracing::warn!(batch, seq, "change target swapped as it was made");
+                        let reason = format!("changed as it was to be made ({e}): left untouched");
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
+                    }
+                    Ok(false) => {
+                        let reason = "not empty: left as it is".to_owned();
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
+                    }
+                    Err(e) => {
+                        // Did it change anything before failing?
+                        let partial = !matches!(self.seen((batch, seq), &step), Ok(Seen::Old));
+                        tracing::warn!(batch, seq, error = %e.log_form(), partial, "change failed");
+                        after.push(Record::Failed {
+                            batch,
+                            seq,
+                            time,
+                            error: e.to_string(),
+                            partial,
+                        });
+                        failed = Some((seq, e.to_string()));
+                    }
+                }
+            }
+            self.append_all(after)?;
+            if failed.is_some() {
+                halted = failed;
+            }
+            if halted.is_some() {
+                break;
+            }
+        }
+        let end = match halted {
+            Some((at, error)) => {
+                tracing::warn!(batch, at, "change batch halted");
+                report.outcome = Outcome::Halted {
+                    at,
+                    error: error.clone(),
+                };
+                End::Halted { at, error }
+            }
+            None => {
+                report.outcome = Outcome::Complete;
+                End::Complete
+            }
+        };
+        let time = self.now();
+        self.append(Record::End { batch, time, end })?;
+        tracing::info!(
+            batch,
+            done = report.done.len(),
+            skipped = report.skipped.len(),
+            "change batch ended"
+        );
+        Ok(report)
+    }
+
+    /// The step of a change: what its undo needs, saved before it is made (a key's export is
+    /// written to the holding area here).
+    fn prepare(&mut self, batch: u64, item: &PreviewItem) -> Result<Step, Prep> {
+        let mut step = Step {
+            change: item.change.clone(),
+            old: item.old.clone(),
+            new: item.new.clone(),
+            created_keys: Vec::new(),
+            holding: None,
+            digest: None,
+            id: item.id,
+            security: None,
+        };
+        match &item.change {
+            Change::SetValue { key, .. } => {
+                let key = real(&self.hives, key).map_err(Prep::halt)?;
+                step.created_keys = self.missing_keys(&key).map_err(Prep::halt)?;
+            }
+            Change::HideMenuEntry { hide, .. } => {
+                let (key, _, _) = hide.value();
+                let key = real(&self.hives, &key).map_err(Prep::halt)?;
+                step.created_keys = self.missing_keys(&key).map_err(Prep::halt)?;
+            }
+            Change::DeleteKey { key } => {
+                let key = &real(&self.hives, key).map_err(Prep::halt)?;
+                // A key that can't come back exactly (a subkey or a security descriptor that
+                // can't be read) isn't removed.
+                let tree = match self.sys.reg_export_key(key) {
+                    Ok(Some(tree)) if tree_complete(&tree) => tree,
+                    Ok(Some(_)) => {
+                        return Err(Prep::Skip(
+                            "its security couldn't be read, so it couldn't come back exactly: \
+                             left as it is"
+                                .to_owned(),
+                        ));
+                    }
+                    Ok(None) => return Err(Prep::Halt("the key is gone".to_owned())),
+                    Err(e) => {
+                        return Err(Prep::Skip(format!(
+                            "it couldn't be saved whole ({e}): left as it is"
+                        )));
+                    }
+                };
+                let bytes = serde_json::to_vec(&tree).map_err(Prep::halt)?;
+                step.holding = holding_rel(batch, item.seq, &step.change);
+                let path = self
+                    .held((batch, item.seq), &step)
+                    .ok_or_else(|| Prep::Halt("no place for the key's export".to_owned()))?;
+                write_atomic(&path, &bytes)
+                    .map_err(|e| Prep::Halt(format!("the key's export couldn't be saved: {e}")))?;
+                step.digest = Some(digest(&bytes));
+            }
+            Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
+                // Its own security, put back with it: held, it is for administrators only.
+                let id = expect_id(item.id).map_err(Prep::halt)?;
+                match self.sys.file_security(path, id) {
+                    Ok(sddl) => step.security = Some(sddl),
+                    Err(e) => {
+                        return Err(Prep::Skip(format!(
+                            "its security couldn't be read ({e}): left as it is"
+                        )));
+                    }
+                }
+                step.holding = holding_rel(batch, item.seq, &step.change);
+            }
+            Change::Truncate { .. } => {
+                step.holding = holding_rel(batch, item.seq, &step.change);
+            }
+            _ => {}
+        }
+        Ok(step)
+    }
+
+    /// The keys above and at `key` (a real key) that don't exist, top one first.
+    fn missing_keys(&self, key: &RegKey) -> SysResult<Vec<RegKey>> {
+        let mut missing = Vec::new();
+        let mut k = Some(key.clone());
+        while let Some(cur) = k {
+            if cur.path.is_empty() || self.sys.reg_key(&cur)?.is_some() {
+                break;
+            }
+            k = cur.parent();
+            missing.push(cur);
+        }
+        missing.reverse();
+        Ok(missing)
+    }
+
+    /// Where a step's holding item is (the moved file or folder, a truncated file's copy, a key's
+    /// export): worked out from its batch and number only, never read from the journal's text. A
+    /// step whose recorded place isn't that one (an edited journal) has no holding item: nothing
+    /// is moved back from it, read from it or deleted for it.
+    fn held(&self, (batch, seq): Pos, step: &Step) -> Option<PathBuf> {
+        let rel = holding_rel(batch, seq, &step.change)?;
+        if step.holding.as_deref() != Some(rel.as_str()) {
+            return None;
+        }
+        let (folder, name) = rel.split_once('/')?;
+        Some(self.holding.join(folder).join(name))
+    }
+
+    /// [`Engine::held`], or the error an operation that needs it gives.
+    fn held_or_err(&self, at: Pos, step: &Step) -> SysResult<PathBuf> {
+        self.held(at, step)
+            .ok_or_else(|| SysError::new(ErrorKind::NotFound, "no holding item recorded"))
+    }
+
+    /// Makes a change: whether it was made (an empty folder's removal leaves a folder that isn't
+    /// empty). `checked` is what its check read right before: the system acts only on that
+    /// file, and an empty folder found not empty goes back into the folder it saw.
+    fn apply(&mut self, at: Pos, step: &Step, checked: &Checked) -> SysResult<bool> {
+        let target = checked.target;
+        if let Change::Truncate { path, .. } = &step.change {
+            let id = expect_id(target)?;
+            let copy = self.held_or_err(at, step)?;
+            self.sys.copy_file(path, &copy, id)?;
+            if let Err(e) = self.sys.truncate_file(path, id) {
+                // The file is as it was: its copy isn't needed (a skipped change has no step
+                // for a purge to find it by).
+                let _ = delete_copy(&mut self.sys, &copy);
+                return Err(e);
+            }
+            return Ok(true);
+        }
+        if let Change::RemoveEmptyFolder { path, .. } = &step.change {
+            let id = expect_id(target)?;
+            if !self.sys.folder_is_empty(path, id)? {
+                return Ok(false);
+            }
+            let to = self.held_or_err(at, step)?;
+            let into = self.nearest_folder(&to)?;
+            self.sys.move_path(path, &to, id, into)?;
+            self.sys.set_file_security(&to, id, HELD_SECURITY)?;
+            // Asked again now that only administrators can add to it: something made in it
+            // since the first answer goes back with it.
+            if !self.sys.folder_is_empty(&to, id)? {
+                if let Some(sddl) = &step.security {
+                    self.sys.set_file_security(&to, id, sddl)?;
+                }
+                self.sys
+                    .move_path(&to, path, id, expect_id(checked.parent)?)?;
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        let made = match &step.change {
+            Change::SetValue { key, name, value } => {
+                let key = real(&self.hives, key)?;
+                self.sys.reg_set_value(&key, name, value)
+            }
+            Change::HideMenuEntry { hide, .. } => {
+                let (key, name, value) = hide.value();
+                let key = real(&self.hives, &key)?;
+                self.sys.reg_set_value(&key, &name, &value)
+            }
+            Change::DeleteValue { key, name } => {
+                let key = real(&self.hives, key)?;
+                self.sys.reg_delete_value(&key, name)
+            }
+            Change::DeleteKey { key } => self.sys.reg_delete_key(&real(&self.hives, key)?),
+            Change::Remove { path, .. } => {
+                let to = self.held_or_err(at, step)?;
+                let into = self.nearest_folder(&to)?;
+                let id = expect_id(target)?;
+                self.sys.move_path(path, &to, id, into)?;
+                self.sys.set_file_security(&to, id, HELD_SECURITY)
+            }
+            Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
+            Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
+            Change::RemovePackage { package } => self.sys.remove_package(package),
+            Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => Ok(()),
+        };
+        made.map(|()| true)
+    }
+
+    /// The identity of the nearest folder above `path` that is there: where a move into the
+    /// holding area goes into.
+    fn nearest_folder(&self, path: &Path) -> SysResult<FileId> {
+        for a in path.ancestors().skip(1) {
+            if let Some(id) = self.sys.file_id(a)? {
+                return Ok(id);
+            }
+        }
+        Err(SysError::new(ErrorKind::NotFound, "no folder above it"))
+    }
+
+    /// Where the system stands for a step: as before it, as after, or neither.
+    fn seen(&self, at: Pos, step: &Step) -> SysResult<Seen> {
+        if let Change::Truncate { path, .. } = &step.change {
+            let here = self.sys.path_info(path)?;
+            let held = match self.held(at, step) {
+                Some(copy) => self.sys.path_info(&copy)?,
+                None => None,
+            };
+            let old = match &step.old {
+                State::Path(p) => *p,
+                _ => None,
+            };
+            // A copy without the emptying is "as before"; the copy is cleaned up by the purge.
+            return Ok(match (here, held) {
+                (Some(a), _) if Some(a) == old => Seen::Old,
+                (Some(a), Some(_)) if a.size == 0 => Seen::New,
+                (None, _) => Seen::Neither("the file is gone".to_owned()),
+                (Some(_), None) => Seen::Neither("its copy is gone".to_owned()),
+                (Some(_), Some(_)) => Seen::Neither("written since".to_owned()),
+            });
+        }
+        match &step.change {
+            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
+                let here = match read_state(&self.sys, &self.hives, &step.change)? {
+                    State::Path(p) => p,
+                    _ => None,
+                };
+                let held = match self.held(at, step) {
+                    Some(item) => self.sys.path_info(&item)?,
+                    None => None,
+                };
+                let old = match &step.old {
+                    State::Path(p) => *p,
+                    _ => None,
+                };
+                Ok(match (here, held) {
+                    (Some(a), None) if Some(a) == old => Seen::Old,
+                    (None, Some(_)) => Seen::New,
+                    (Some(_), Some(_)) => {
+                        Seen::Neither("both at its place and in the holding area".to_owned())
+                    }
+                    (None, None) => {
+                        Seen::Neither("neither at its place nor in the holding area".to_owned())
+                    }
+                    (Some(_), None) => Seen::Neither("changed at its place".to_owned()),
+                })
+            }
+            Change::DeleteKey { key } => match self.sys.reg_export_key(&real(&self.hives, key)?)? {
+                None => Ok(Seen::New),
+                Some(now) => match self.export(at, step) {
+                    Ok(saved) if trees_equal(&saved, &now) => Ok(Seen::Old),
+                    Ok(_) => Ok(Seen::Neither(
+                        "the key is partly removed or changed".to_owned(),
+                    )),
+                    Err(e) => Ok(Seen::Neither(e.to_string())),
+                },
+            },
+            Change::RemovePackage { .. } => {
+                let now = read_state(&self.sys, &self.hives, &step.change)?;
+                Ok(if now.exists() == step.old.exists() {
+                    Seen::Old
+                } else {
+                    Seen::New
+                })
+            }
+            change => {
+                let now = read_state(&self.sys, &self.hives, change)?;
+                Ok(if now == step.new {
+                    Seen::New
+                } else if now == step.old {
+                    Seen::Old
+                } else {
+                    Seen::Neither(now.to_string())
+                })
+            }
+        }
+    }
+
+    /// A key removal's saved export, checked against its hash.
+    fn export(&self, at: Pos, step: &Step) -> Result<RegTree, UndoError> {
+        let path = self
+            .held(at, step)
+            .ok_or_else(|| UndoError::HoldingMissing("no export recorded".to_owned()))?;
+        let bytes = fs::read(path)
+            .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))?;
+        if step.digest.as_deref() != Some(digest(&bytes).as_str()) {
+            return Err(UndoError::HoldingMissing(
+                "the key's export was changed".to_owned(),
+            ));
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))
+    }
+
+    // ---- Recovery ----
+
+    fn recover(&mut self) -> Result<Recovery, EngineError> {
+        let mut recovery = Recovery::default();
+        let cut: Vec<(u64, u32, Status, Step)> = self
+            .batches
+            .values()
+            .flat_map(|b| {
+                b.steps
+                    .values()
+                    .filter(|s| {
+                        matches!(
+                            s.status,
+                            Status::Pending | Status::Undoing | Status::Purging
+                        )
+                    })
+                    .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
+            })
+            .collect();
+        for (batch, seq, status, step) in cut {
+            let found = match status {
+                Status::Purging => match self.delete_holding((batch, seq), &step) {
+                    Ok(_) => Found::Purged,
+                    // Left as purging: the next purge tries again. Never undoable again.
+                    Err(_) => continue,
+                },
+                _ => match (self.seen((batch, seq), &step), status) {
+                    (Err(e), _) => Found::Unknown(format!("couldn't be read: {e}")),
+                    (Ok(Seen::New), Status::Pending) => Found::Applied,
+                    (Ok(Seen::Old), Status::Pending) => Found::NotApplied,
+                    (Ok(Seen::Neither(_)), Status::Pending)
+                        if matches!(step.change, Change::DeleteKey { .. }) =>
+                    {
+                        Found::Partial
+                    }
+                    (Ok(Seen::Old), _) => Found::Undone,
+                    (Ok(Seen::New), _) => Found::NotUndone,
+                    (Ok(Seen::Neither(why)), _) => Found::Unknown(why),
+                },
+            };
+            // A move into the holding area the crash cut before its lockdown: locked now.
+            if found == Found::Applied
+                && matches!(
+                    step.change,
+                    Change::Remove { .. } | Change::RemoveEmptyFolder { .. }
+                )
+                && let (Some(held), Some(id)) = (self.held((batch, seq), &step), step.id)
+                && let Err(e) = self.sys.set_file_security(&held, id, HELD_SECURITY)
+            {
+                tracing::warn!(batch, seq, error = %e.log_form(), "held item not locked down");
+            }
+            let time = self.now();
+            self.append(Record::Recovered {
+                batch,
+                seq,
+                time,
+                found: found.clone(),
+            })?;
+            tracing::warn!(
+                batch,
+                seq,
+                found = found.label(),
+                "change settled after a crash"
+            );
+            recovery.found.push((batch, seq, found));
+        }
+        let open: Vec<u64> = self
+            .batches
+            .values()
+            .filter(|b| b.end.is_none())
+            .map(|b| b.id)
+            .collect();
+        for batch in open {
+            let time = self.now();
+            self.append(Record::End {
+                batch,
+                time,
+                end: End::Interrupted,
+            })?;
+            recovery.interrupted.push(batch);
+        }
+        Ok(recovery)
+    }
+
+    // ---- Undo ----
+
+    /// Undoes one change (`batch`, number `seq`).
+    pub fn undo_change(
+        &mut self,
+        batch: u64,
+        seq: u32,
+        options: UndoOptions,
+    ) -> Result<(), UndoError> {
+        let mut report = UndoReport::default();
+        self.undo_list(&[(batch, seq)], options, &mut report);
+        match report.failed.pop() {
+            Some((_, _, e)) => Err(e),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether a change can be undone now, and what its undo needs.
+    fn undo_check(
+        &self,
+        batch: u64,
+        seq: u32,
+        options: UndoOptions,
+        standing: &TargetIndex,
+        guard: &Guard,
+    ) -> Result<UndoPlan, UndoError> {
+        let view = self
+            .batches
+            .get(&batch)
+            .and_then(|b| b.steps.get(&seq))
+            .ok_or(UndoError::NoSuchChange)?;
+        let force = match &view.status {
+            Status::Done => options.force,
+            Status::Failed { partial: true } => true,
+            Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
+            Status::Unknown(why) if !options.force => return Err(UndoError::Drifted(why.clone())),
+            Status::Unknown(_) => true,
+            Status::Undone => return Err(UndoError::AlreadyUndone),
+            Status::Purging | Status::Purged => return Err(UndoError::Purged),
+            Status::Pending | Status::Undoing => return Err(UndoError::Pending),
+        };
+        let step = &view.step;
+        let undo = step.change.undo();
+        if !undo.is_automatic() {
+            return Err(UndoError::NotUndoable(undo));
+        }
+        // A later change that still stands on the same target comes first.
+        if let Some((b, s)) = standing.find(&step.change.target(&self.hives), (batch, seq)) {
+            return Err(UndoError::Conflict { batch: b, seq: s });
+        }
+        // Its place is checked before the system is read there (a link key on the way would
+        // be read through), and again right before the undo.
+        if let Err(r) = self.check(&step.change, guard, &mut IdCache::default()) {
+            return Err(UndoError::Refused(r));
+        }
+        match self.seen((batch, seq), step).map_err(UndoError::System)? {
+            Seen::New => {}
+            // Already as before: nothing to write; recorded as undone.
+            Seen::Old => return Ok(UndoPlan::AlreadyBefore),
+            Seen::Neither(now) if !force => return Err(UndoError::Drifted(now)),
+            Seen::Neither(_) => {}
+        }
+        if let Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } =
+            step.change
+        {
+            // Nothing can be moved back without its holding item, force or not.
+            let held = match self.held((batch, seq), step) {
+                Some(item) => self.sys.path_info(&item).map_err(UndoError::System)?,
+                None => None,
+            };
+            if held.is_none() {
+                return Err(UndoError::HoldingMissing(
+                    "not in the holding area".to_owned(),
+                ));
+            }
+        }
+        let tree = match step.change {
+            Change::DeleteKey { .. } => Some(self.export((batch, seq), step)?),
+            _ => None,
+        };
+        Ok(UndoPlan::Revert(Box::new(step.clone()), tree))
+    }
+
+    /// Undoes changes of one batch, in the order given (at most [`CHUNK`]): their undo intents
+    /// reach the disk together before any is undone, their outcomes together after.
+    fn undo_chunk(
+        &mut self,
+        chunk: &[(u64, u32)],
+        options: UndoOptions,
+        standing: &mut TargetIndex,
+        report: &mut UndoReport,
+    ) {
+        // The chunk's own changes are undone together, last first: none blocks another.
+        let targets: Vec<Option<crate::model::Target>> = chunk
+            .iter()
+            .map(|&(b, s)| self.step(b, s).map(|v| v.step.change.target(&self.hives)))
+            .collect();
+        for (t, &pos) in targets.iter().zip(chunk) {
+            if let Some(t) = t {
+                standing.remove(t, pos);
+            }
+        }
+        // The checks of each batch's run, with the exclusions it was run with.
+        let mut guards: HashMap<u64, Guard> = HashMap::new();
+        for &(batch, _) in chunk {
+            guards.entry(batch).or_insert_with(|| {
+                let exclusions = self
+                    .batches
+                    .get(&batch)
+                    .map(|b| b.exclusions.clone())
+                    .unwrap_or_default();
+                self.guard(&exclusions)
+            });
+        }
+        let mut results: Vec<Option<UndoError>> = Vec::with_capacity(chunk.len());
+        let mut plans = Vec::new();
+        let mut intents = Vec::new();
+        for (i, &(batch, seq)) in chunk.iter().enumerate() {
+            match self.undo_check(batch, seq, options, standing, &guards[&batch]) {
+                Ok(plan) => {
+                    let time = self.now();
+                    intents.push(Record::UndoIntent { batch, seq, time });
+                    plans.push((i, plan));
+                    results.push(None);
+                }
+                Err(e) => results.push(Some(e)),
+            }
+        }
+        if let Err(e) = self.append_all(intents) {
+            for (i, _) in plans {
+                results[i] = Some(UndoError::Journal(e.to_string()));
+            }
+        } else {
+            let mut after = Vec::new();
+            for (i, plan) in plans {
+                let (batch, seq) = chunk[i];
+                let mut partial = false;
+                let result = match plan {
+                    UndoPlan::AlreadyBefore => Ok(()),
+                    UndoPlan::Revert(step, tree) => {
+                        let guard = &guards[&batch];
+                        // Right before it: the same checks as before the change itself, so an
+                        // undo never writes through a link made since, outside its root, or
+                        // into Mister Cleaner's own or the batch's excluded files.
+                        match self.check(&step.change, guard, &mut IdCache::default()) {
+                            Err(r) => Err(UndoError::Refused(r)),
+                            Ok(checked) => {
+                                let r = self.revert((batch, seq), &step, tree.as_ref(), &checked);
+                                // Did it put part back before failing?
+                                partial = r.is_err()
+                                    && !matches!(self.seen((batch, seq), &step), Ok(Seen::New));
+                                r.map_err(UndoError::System)
+                            }
+                        }
+                    }
+                };
+                let time = self.now();
+                match result {
+                    Ok(()) => after.push(Record::Undone { batch, seq, time }),
+                    Err(e) => {
+                        let log = match &e {
+                            UndoError::System(e) => e.log_form(),
+                            _ => "refused".to_owned(),
+                        };
+                        tracing::warn!(batch, seq, error = %log, "undo failed");
+                        after.push(Record::UndoFailed {
+                            batch,
+                            seq,
+                            time,
+                            error: e.to_string(),
+                            partial,
+                        });
+                        results[i] = Some(e);
+                    }
+                }
+            }
+            if let Err(e) = self.append_all(after) {
+                // The undos happened; the next open finds them so.
+                tracing::error!("undo outcomes not journalled: {e}");
+            }
+        }
+        for ((&(batch, seq), result), t) in chunk.iter().zip(results).zip(targets) {
+            match result {
+                None => report.undone.push((batch, seq)),
+                Some(e) => {
+                    // Still standing: it blocks earlier changes on the same target.
+                    if let (Some(t), true) = (t, self.stands(batch, seq)) {
+                        standing.insert(&t, (batch, seq));
+                    }
+                    report.failed.push((batch, seq, e));
+                }
+            }
+        }
+        tracing::info!(
+            undone = report.undone.len(),
+            failed = report.failed.len(),
+            "changes undone"
+        );
+    }
+
+    /// Writes a step's old state back. `checked` is what the check right before it read: a
+    /// file or folder goes back only into the folder it saw.
+    fn revert(
+        &mut self,
+        at: Pos,
+        step: &Step,
+        tree: Option<&RegTree>,
+        checked: &Checked,
+    ) -> SysResult<()> {
+        let old_value = match &step.old {
+            State::Value(v) => v.clone(),
+            _ => None,
+        };
+        match &step.change {
+            Change::SetValue { key, name, .. } | Change::DeleteValue { key, name } => {
+                self.revert_value(key, name, old_value.as_ref(), &step.created_keys)
+            }
+            Change::HideMenuEntry { hide, .. } => {
+                let (key, name, _) = hide.value();
+                self.revert_value(&key, &name, old_value.as_ref(), &step.created_keys)
+            }
+            Change::DeleteKey { key } => match tree {
+                Some(tree) => self.sys.reg_import_key(&real(&self.hives, key)?, tree),
+                None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
+            },
+            Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
+                let from = self.held_or_err(at, step)?;
+                // The holding item is the file the change moved (a rename keeps its identity),
+                // with its own security back first.
+                let id = expect_id(step.id)?;
+                if let Some(sddl) = &step.security {
+                    self.sys.set_file_security(&from, id, sddl)?;
+                }
+                self.sys
+                    .move_path(&from, path, id, expect_id(checked.parent)?)
+            }
+            Change::Truncate { path, .. } => {
+                let copy = self.held_or_err(at, step)?;
+                // The file the change emptied, and no other.
+                self.sys.write_back(&copy, path, expect_id(step.id)?)?;
+                // The copy isn't needed any more; a purge removes it if this fails.
+                let _ = delete_copy(&mut self.sys, &copy);
+                Ok(())
+            }
+            Change::ServiceStart { service, .. } => match step.old {
+                State::Service(Some(start)) => self.sys.set_service_start(service, start),
+                _ => Err(SysError::new(ErrorKind::NotFound, "no old start type")),
+            },
+            Change::Task { task, .. } => match step.old {
+                State::Task(Some(on)) => self.sys.set_task_enabled(task, on),
+                _ => Err(SysError::new(ErrorKind::NotFound, "no old task state")),
+            },
+            Change::RemovePackage { .. } => Err(SysError::new(
+                ErrorKind::Unsupported,
+                "an app removal isn't undone by Mister Cleaner",
+            )),
+        }
+    }
+
+    fn revert_value(
+        &mut self,
+        key: &RegKey,
+        name: &str,
+        old: Option<&crate::model::RegValue>,
+        created: &[RegKey],
+    ) -> SysResult<()> {
+        let key = &real(&self.hives, key)?;
+        // Only what the write could have created: the key itself and the keys above it, never
+        // a trunk, whatever the journal says.
+        let canon = |k: &RegKey| self.hives.canon(k).unwrap_or_default();
+        let own = canon(key);
+        let created: Vec<RegKey> = created
+            .iter()
+            .filter_map(|k| self.hives.real(k))
+            .filter(|k| {
+                let c = canon(k);
+                !c.is_empty() && crate::model::key_within(&own, &c) && !Hives::is_trunk(&c)
+            })
+            .collect();
+        match old {
+            Some(v) => self.sys.reg_set_value(key, name, v),
+            None => {
+                match self.sys.reg_delete_value(key, name) {
+                    Ok(()) => {}
+                    Err(e) if e.kind == ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+                // The keys the write created go too, deepest first, when nothing else is in them.
+                for k in created.iter().rev() {
+                    match self.sys.reg_delete_empty_key(k) {
+                        Ok(()) => {}
+                        Err(e)
+                            if matches!(e.kind, ErrorKind::NotFound | ErrorKind::AlreadyExists) => {
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Undoes a batch: its changes that stand, last first. Goes on past a change it can't undo
+    /// (an app removal, a change made since by something else) and reports each.
+    pub fn undo_batch(&mut self, batch: u64, options: UndoOptions) -> UndoReport {
+        let mut report = UndoReport::default();
+        self.undo_batch_into(batch, options, &mut report);
+        report
+    }
+
+    fn undo_batch_into(&mut self, batch: u64, options: UndoOptions, report: &mut UndoReport) {
+        let Some(b) = self.batches.get(&batch) else {
+            report.failed.push((batch, 0, UndoError::NoSuchChange));
+            return;
+        };
+        let list: Vec<(u64, u32)> = b
+            .steps
+            .values()
+            .rev()
+            .filter(|s| !matches!(s.status, Status::Undone | Status::Failed { partial: false }))
+            .map(|s| (batch, s.seq))
+            .collect();
+        self.undo_list(&list, options, report);
+    }
+
+    /// Undoes changes in the order given, in chunks.
+    fn undo_list(&mut self, list: &[(u64, u32)], options: UndoOptions, report: &mut UndoReport) {
+        let mut standing = TargetIndex::default();
+        for b in self.batches.values() {
+            for s in b.steps.values() {
+                if self.stands(b.id, s.seq) {
+                    standing.insert(&s.step.change.target(&self.hives), (b.id, s.seq));
+                }
+            }
+        }
+        // A chunk's undos are checked before any of them is made, so a chunk never holds two on
+        // the same target (a value set by two batches is undone one batch at a time).
+        let mut start = 0;
+        let mut in_chunk = TargetIndex::default();
+        for (i, &(batch, seq)) in list.iter().enumerate() {
+            let target = self
+                .step(batch, seq)
+                .map(|s| s.step.change.target(&self.hives));
+            let clash = target
+                .as_ref()
+                .is_some_and(|t| in_chunk.find(t, (0, 0)).is_some());
+            if i > start && (clash || i - start == CHUNK) {
+                self.undo_chunk(&list[start..i], options, &mut standing, report);
+                start = i;
+                in_chunk = TargetIndex::default();
+            }
+            if let Some(t) = &target {
+                in_chunk.insert(t, (batch, seq));
+            }
+        }
+        if start < list.len() {
+            self.undo_chunk(&list[start..], options, &mut standing, report);
+        }
+    }
+
+    fn step(&self, batch: u64, seq: u32) -> Option<&StepView> {
+        self.batches.get(&batch).and_then(|b| b.steps.get(&seq))
+    }
+
+    /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
+    fn stands(&self, batch: u64, seq: u32) -> bool {
+        self.step(batch, seq).is_some_and(|s| {
+            matches!(
+                s.status,
+                Status::Done
+                    | Status::Pending
+                    | Status::Undoing
+                    | Status::Unknown(_)
+                    | Status::Failed { partial: true }
+            )
+        })
+    }
+
+    /// Undoes every batch started at `since` or later, newest first.
+    pub fn undo_since(&mut self, since: SystemTime, options: UndoOptions) -> UndoReport {
+        let since = ms(since);
+        let ids: Vec<u64> = self
+            .batches
+            .values()
+            .rev()
+            .filter(|b| b.time >= since)
+            .map(|b| b.id)
+            .collect();
+        let mut list = Vec::new();
+        for id in ids {
+            if let Some(b) = self.batches.get(&id) {
+                list.extend(
+                    b.steps
+                        .values()
+                        .rev()
+                        .filter(|s| {
+                            !matches!(s.status, Status::Undone | Status::Failed { partial: false })
+                        })
+                        .map(|s| (id, s.seq)),
+                );
+            }
+        }
+        let mut report = UndoReport::default();
+        self.undo_list(&list, options, &mut report);
+        report
+    }
+
+    // ---- Purge ----
+
+    /// Deletes for good the holding items of batches started before `before` whose changes are
+    /// settled. A change cut by a crash, of unknown outcome, or of a batch that hasn't ended
+    /// keeps its holding item: an undo may still need it. A purged change can't be undone.
+    pub fn purge(&mut self, before: SystemTime) -> Result<PurgeReport, EngineError> {
+        if self.poisoned {
+            return Err(EngineError::Poisoned);
+        }
+        let before = ms(before);
+        let mut report = PurgeReport::default();
+        // (batch, seq, already purging, step) of every item to delete; batches left unsettled.
+        let mut doomed: Vec<(u64, u32, bool, Step)> = Vec::new();
+        let mut unsettled = Vec::new();
+        let batch_ids: Vec<u64> = self
+            .batches
+            .values()
+            .filter(|b| b.time < before)
+            .map(|b| b.id)
+            .collect();
+        for batch in &batch_ids {
+            let b = &self.batches[batch];
+            for s in b.steps.values().filter(|s| s.step.holding.is_some()) {
+                match s.status {
+                    Status::Done | Status::Purging if b.end.is_some() => {
+                        doomed.push((b.id, s.seq, s.status == Status::Purging, s.step.clone()));
+                    }
+                    // Its export isn't needed any more (the key is back, or never went).
+                    Status::Undone | Status::Failed { partial: false } | Status::Purged => {
+                        let item = self.held((b.id, s.seq), &s.step);
+                        if let (Change::Truncate { .. }, Some(copy)) = (&s.step.change, &item)
+                            && matches!(self.sys.path_info(copy), Ok(Some(_)))
+                        {
+                            let _ = delete_copy(&mut self.sys, copy);
+                        }
+                        if let (Change::DeleteKey { .. }, Some(export)) = (&s.step.change, &item) {
+                            let _ = fs::remove_file(export);
+                        }
+                    }
+                    _ => {
+                        unsettled.push(b.id);
+                        report.kept.push((b.id, s.seq));
+                    }
+                }
+            }
+        }
+        for chunk in doomed.chunks(CHUNK) {
+            let mut intents = Vec::new();
+            for (batch, seq, purging, _) in chunk {
+                if !purging {
+                    let time = self.now();
+                    intents.push(Record::PurgeIntent {
+                        batch: *batch,
+                        seq: *seq,
+                        time,
+                    });
+                }
+            }
+            // From here on these changes can't be undone, whatever happens next.
+            self.append_all(intents)?;
+            let mut after = Vec::new();
+            for (batch, seq, _, step) in chunk {
+                match self.delete_holding((*batch, *seq), step) {
+                    Ok(bytes) => {
+                        let time = self.now();
+                        after.push(Record::Purged {
+                            batch: *batch,
+                            seq: *seq,
+                            time,
+                        });
+                        report.purged.push((*batch, *seq));
+                        report.bytes += bytes;
+                    }
+                    Err(e) => {
+                        unsettled.push(*batch);
+                        report.failed.push((*batch, *seq, e.to_string()));
+                    }
+                }
+            }
+            self.append_all(after)?;
+        }
+        for batch in batch_ids {
+            if !unsettled.contains(&batch) {
+                // Empty now; a folder with anything left stays.
+                let _ = fs::remove_dir(self.holding.join(format!("b{batch}")));
+            }
+        }
+        tracing::info!(
+            purged = report.purged.len(),
+            kept = report.kept.len(),
+            failed = report.failed.len(),
+            "holding area purged"
+        );
+        Ok(report)
+    }
+
+    /// The batch folders in the holding area that no batch of the journal owns, oldest first:
+    /// what the batches of a journal set aside ([`crate::journal::set_aside`]) or lost moved
+    /// there. The engine can't undo those any more; a person decides whether they go
+    /// ([`Engine::purge_orphaned`]).
+    pub fn orphaned(&self) -> Vec<u64> {
+        let Ok(entries) = fs::read_dir(&self.holding) else {
+            return Vec::new();
+        };
+        let mut found: Vec<u64> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str()?.strip_prefix('b')?.parse().ok())
+            .filter(|b| !self.batches.contains_key(b))
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    /// Deletes an orphaned batch folder ([`Engine::orphaned`]) and everything in it, for good:
+    /// through [`System::delete_tree`], with the folder's identity read right before (no step
+    /// pins one). A batch the journal owns is refused ([`ErrorKind::Invalid`]): its items go by
+    /// [`Engine::purge`].
+    pub fn purge_orphaned(&mut self, batch: u64) -> SysResult<()> {
+        if self.batches.contains_key(&batch) {
+            return Err(SysError::new(
+                ErrorKind::Invalid,
+                "the journal owns this batch: purge it",
+            ));
+        }
+        let dir = self.holding.join(format!("b{batch}"));
+        if let Some(id) = self.sys.file_id(&dir)? {
+            self.sys.delete_tree(&dir, id)?;
+        }
+        // What is left of it (the key exports the engine wrote itself), in its own folder.
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(SysError::new(ErrorKind::Other, e.to_string())),
+        }
+        tracing::info!(batch, "orphaned holding folder purged");
+        Ok(())
+    }
+
+    // ---- Compaction ----
+
+    /// Rewrites the journal without the batches nothing is left to do for: ended, every change
+    /// undone, purged or failed without changing anything, and their holding folder gone (the
+    /// purge removes it once empty). The newest batch stays, so batch numbers go on. The journal
+    /// is otherwise only ever appended to; this keeps it, and what opening and undo read, the
+    /// size of what can still be undone. Returns how many batches went.
+    pub fn compact(&mut self) -> Result<usize, EngineError> {
+        if self.poisoned {
+            return Err(EngineError::Poisoned);
+        }
+        let newest = self.batches.keys().next_back().copied();
+        let gone: HashSet<u64> = self
+            .batches
+            .values()
+            .filter(|b| Some(b.id) != newest && b.end.is_some())
+            .filter(|b| {
+                b.steps.values().all(|s| {
+                    matches!(
+                        s.status,
+                        Status::Undone | Status::Purged | Status::Failed { partial: false }
+                    )
+                })
+            })
+            .filter(|b| fs::symlink_metadata(self.holding.join(format!("b{}", b.id))).is_err())
+            .map(|b| b.id)
+            .collect();
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        let path = self.holding.with_file_name(crate::journal::FILE);
+        let kept: Vec<Record> = crate::journal::read(&path)?
+            .into_iter()
+            .filter(|r| r.batch().is_none_or(|b| !gone.contains(&b)))
+            .collect();
+        if let Err(e) = self.journal.rewrite(&kept) {
+            // Where the journal stands isn't known for sure: nothing more until it opens again.
+            self.poisoned = true;
+            tracing::error!(error = %e.kind(), "change journal rewrite failed");
+            return Err(EngineError::Poisoned);
+        }
+        self.batches.retain(|id, _| !gone.contains(id));
+        tracing::info!(batches = gone.len(), "change journal compacted");
+        Ok(gone.len())
+    }
+
+    /// Deletes a step's holding item; the bytes a file had.
+    fn delete_holding(&mut self, at: Pos, step: &Step) -> SysResult<u64> {
+        let Some(path) = self.held(at, step) else {
+            return Ok(0);
+        };
+        match &step.change {
+            Change::DeleteKey { .. } => match fs::remove_file(&path) {
+                Ok(()) => Ok(0),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+                Err(e) => Err(SysError::new(ErrorKind::Other, e.to_string())),
+            },
+            _ => {
+                if self.sys.path_info(&path)?.is_none() {
+                    return Ok(0);
+                }
+                match &step.change {
+                    Change::Truncate { .. } => delete_copy(&mut self.sys, &path)?,
+                    // The file or folder the change moved there, by the identity it was held
+                    // with: nothing that took its place since.
+                    _ => self.sys.delete_tree(&path, expect_id(step.id)?)?,
+                }
+                Ok(match step.old {
+                    State::Path(Some(PathInfo {
+                        dir: false, size, ..
+                    })) => size,
+                    _ => 0,
+                })
+            }
+        }
+    }
+}
+
+/// File ids of folders no change may touch, and of the folders above them.
+#[derive(Debug, Default)]
+struct Fence {
+    inside: HashSet<(u64, u128)>,
+    holders: HashSet<(u64, u128)>,
+}
+
+impl Fence {
+    fn add<S: System>(&mut self, sys: &S, path: &Path) {
+        if let Ok(Some(id)) = sys.file_id(path) {
+            self.inside.insert(id.key());
+        }
+        for a in path.ancestors().skip(1) {
+            if let Ok(Some(id)) = sys.file_id(a) {
+                self.holders.insert(id.key());
+            }
+        }
+    }
+}
+
+/// What a path's check read: its file id (none when missing), those of the folders above it
+/// that exist, and the nearest of them (where an undo moves it back into).
+#[derive(Debug, Default)]
+struct Checked {
+    target: Option<FileId>,
+    above: Vec<(u64, u128)>,
+    parent: Option<FileId>,
+}
+
+/// The file ids of a preview's changes so far, and of the folders above them.
+#[derive(Default)]
+struct IdIndex {
+    targets: HashMap<(u64, u128), u32>,
+    holders: HashMap<(u64, u128), u32>,
+}
+
+impl IdIndex {
+    /// The latest change this one overlaps: the same file or folder, one above it, or (unless
+    /// it is an empty folder's removal, which may follow them) one inside it.
+    fn overlap(&self, c: &Checked, empty_folder: bool) -> Option<u32> {
+        let t = c.target.map(|t| t.key());
+        let same_or_above = t
+            .iter()
+            .chain(&c.above)
+            .filter_map(|k| self.targets.get(k).copied());
+        let inside = t
+            .filter(|_| !empty_folder)
+            .and_then(|k| self.holders.get(&k).copied());
+        same_or_above.chain(inside).max()
+    }
+
+    fn insert(&mut self, c: &Checked, seq: u32) {
+        if let Some(t) = c.target {
+            self.targets.insert(t.key(), seq);
+        }
+        for a in &c.above {
+            self.holders.insert(*a, seq);
+        }
+    }
+}
+
+/// What a preview or a batch checks every path and key against.
+#[derive(Debug, Default)]
+struct Guard {
+    /// The volume serial of the holding area.
+    holding_volume: Option<u64>,
+    own: Fence,
+    excluded: Protected,
+    excluded_ids: Fence,
+}
+
+/// File ids read during one preview or one chunk, by path.
+#[derive(Default)]
+struct IdCache(HashMap<PathBuf, Option<FileId>>);
+
+impl IdCache {
+    fn get<S: System>(&mut self, sys: &S, path: &Path) -> SysResult<Option<FileId>> {
+        if let Some(id) = self.0.get(path) {
+            return Ok(*id);
+        }
+        let id = sys.file_id(path)?;
+        self.0.insert(path.to_owned(), id);
+        Ok(id)
+    }
+}
+
+impl FileId {
+    fn key(&self) -> (u64, u128) {
+        (self.volume, self.id)
+    }
+}
+
+/// Why a change's step couldn't be prepared.
+enum Prep {
+    /// The system or the disk failed: the batch stops.
+    Halt(String),
+    /// This change's undo couldn't be saved: it alone is left as it is.
+    Skip(String),
+}
+
+impl Prep {
+    fn halt(e: impl fmt::Display) -> Prep {
+        Prep::Halt(e.to_string())
+    }
+}
+
+/// Whether every key of an export has its security descriptor: without it, an undo couldn't
+/// put the key back exactly.
+fn tree_complete(tree: &RegTree) -> bool {
+    tree.security.is_some() && tree.subkeys.iter().all(tree_complete)
+}
+
+/// What an undo found it has to do.
+enum UndoPlan {
+    /// The target is already as before the change.
+    AlreadyBefore,
+    /// Write the old state back (with the key's export for a key removal).
+    Revert(Box<Step>, Option<RegTree>),
+}
+
+/// The real key the system is handed ([`Hives::real`]); a merged view has none (and was
+/// refused before it got here).
+fn real(hives: &Hives, key: &RegKey) -> SysResult<RegKey> {
+    hives
+        .real(key)
+        .ok_or_else(|| SysError::new(ErrorKind::Invalid, "HKCR and HKCC are views of other keys"))
+}
+
+/// The state a change leaves its target in.
+fn new_state(change: &Change) -> State {
+    match change {
+        Change::SetValue { value, .. } => State::Value(Some(value.clone())),
+        Change::HideMenuEntry { hide, .. } => State::Value(Some(hide.value().2)),
+        Change::DeleteValue { .. } => State::Value(None),
+        Change::DeleteKey { .. } => State::Key(false),
+        Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => State::Path(None),
+        Change::Truncate { .. } => State::Path(Some(PathInfo {
+            dir: false,
+            size: 0,
+            modified: 0,
+        })),
+        Change::ServiceStart { start, .. } => State::Service(Some(*start)),
+        Change::Task { enabled, .. } => State::Task(Some(*enabled)),
+        Change::RemovePackage { .. } => State::Package(None),
+    }
+}
+
+/// A change's target as the system shows it now.
+fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<State> {
+    Ok(match change {
+        Change::SetValue { key, name, .. } | Change::DeleteValue { key, name } => {
+            State::Value(sys.reg_value(&real(hives, key)?, name)?)
+        }
+        Change::HideMenuEntry { hide, .. } => {
+            let (key, name, _) = hide.value();
+            State::Value(sys.reg_value(&real(hives, &key)?, &name)?)
+        }
+        Change::DeleteKey { key } => State::Key(sys.reg_key(&real(hives, key)?)?.is_some()),
+        Change::Remove { path, .. } | Change::Truncate { path, .. } => {
+            State::Path(sys.path_info(path)?)
+        }
+        // A folder emptied by the batch's earlier changes has a new write time: only "a folder
+        // is there" counts.
+        Change::RemoveEmptyFolder { path, .. } => {
+            State::Path(sys.path_info(path)?.map(|p| PathInfo {
+                dir: p.dir,
+                size: 0,
+                modified: 0,
+            }))
+        }
+        Change::ServiceStart { service, .. } => State::Service(sys.service_start(service)?),
+        Change::Task { task, .. } => State::Task(sys.task_enabled(task)?),
+        Change::RemovePackage { package } => State::Package(sys.package(package)?),
+    })
+}
+
+/// Two exports compare equal whatever the order Windows listed values and subkeys in, and
+/// whatever the case of names.
+fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
+    fn norm(t: &RegTree) -> String {
+        let mut values: Vec<String> = t
+            .values
+            .iter()
+            .map(|v| {
+                format!(
+                    "{}={}:{:?}",
+                    v.name.to_lowercase(),
+                    v.value.kind,
+                    v.value.data
+                )
+            })
+            .collect();
+        values.sort();
+        // Class and volatility too: a key put back without them isn't the same key.
+        values.push(format!("class={:?};volatile={}", t.class, t.volatile));
+        let mut subs: Vec<String> = t
+            .subkeys
+            .iter()
+            .map(|s| format!("[{}]{}", s.name.to_lowercase(), norm(s)))
+            .collect();
+        subs.sort();
+        format!("{{{};{}}}", values.join(","), subs.join(","))
+    }
+    norm(a) == norm(b)
+}
+
+/// Deletes a truncated file's copy, which the engine made in its own folder (its identity
+/// read right before: no change pinned one).
+fn delete_copy<S: System>(sys: &mut S, copy: &Path) -> SysResult<()> {
+    match sys.file_id(copy)? {
+        Some(id) => sys.delete_tree(copy, id),
+        None => Ok(()),
+    }
+}
+
+/// Whether the file a check read now is the one the preview pinned (a change with nothing
+/// pinned, not a file's, passes).
+fn same_file(pinned: Option<FileId>, now: Option<FileId>) -> bool {
+    match pinned {
+        None => true,
+        Some(p) => now.is_some_and(|n| n.key() == p.key()),
+    }
+}
+
+/// `SYSTEM\Select\Current` missing or not a control set's number.
+fn no_control_set() -> SysError {
+    SysError::new(
+        ErrorKind::NotFound,
+        "the control set Windows started with can't be read",
+    )
+}
+
+/// The identity a file operation is to check, or [`ErrorKind::Changed`] when there was none to
+/// read (the target is gone, or its file system gives none).
+fn expect_id(id: Option<FileId>) -> SysResult<FileId> {
+    id.ok_or_else(|| SysError::new(ErrorKind::Changed, "no file identity to check"))
+}
+
+/// A step's holding item, relative to the holding folder: `b<batch>/<seq>` for a moved file or
+/// folder and a truncated file's copy, `b<batch>/<seq>.key.json` for a key's export; none for
+/// the other kinds.
+fn holding_rel(batch: u64, seq: u32, change: &Change) -> Option<String> {
+    match change {
+        Change::DeleteKey { .. } => Some(format!("b{batch}/{seq}.key.json")),
+        Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
+            Some(format!("b{batch}/{seq}"))
+        }
+        _ => None,
+    }
+}
+
+/// Milliseconds since 1970.
+pub(crate) fn ms(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_millis() as u64
+}
+
+/// FNV-1a 64, as hex: a check that a key export is the one written.
+fn digest(bytes: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Writes a new file whole or not at all: a temporary file, flushed, then renamed. A file that
+/// is already there is never written over.
+fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "a file of that name is already in the holding area",
+        ));
+    }
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path)
+}
