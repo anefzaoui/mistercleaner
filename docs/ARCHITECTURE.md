@@ -97,7 +97,13 @@ journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>
 starts and takes the next number while one is there, so a lost journal never starts again over
 items still held. Only what is on the holding area's volume is taken: a move there is a rename,
 which keeps rights, streams, attributes and hard links and can't fill another drive (a holding
-folder per volume is for later).
+folder per volume is for later). A held item is for administrators only while it is held
+(`HELD_SECURITY`): its own security descriptor is kept in its step and put back before it moves
+back, and opening after a crash locks down an item a crash left open. An empty folder is
+listed on its own handle before it moves and again once it is held: a file made in it on the
+way sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
+`Engine::purge_orphaned` deletes one when a person says so. A purge deletes by handle, checked
+against the held item's file id, and never enters a junction swapped in during it.
 
 **Never its own files, never by pattern, never through a link.** Each change names one exact
 target. Every file or folder change is checked in the preview and again right before it is made
