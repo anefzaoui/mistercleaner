@@ -128,3 +128,7 @@ pub const APP_GROUPS: &[(&str, &str)] = &[
     ("Firefox", "Mozilla Firefox Web Browser"),
     (CHROME, "Google Chrome Web Browser"),
 ];
+
+/// The definitions' headings the Windows tab's own groups cover: their entries aren't listed on
+/// the Applications tab (Edge is part of Windows, and has its group there).
+pub const WINDOWS_TAB_HEADINGS: &[&str] = &["Microsoft Edge Web Browser"];
