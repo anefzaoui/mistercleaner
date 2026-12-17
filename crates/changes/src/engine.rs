@@ -636,6 +636,8 @@ impl<S: System> Engine<S> {
         let mut ids = IdCache::default();
         let mut items: Vec<PreviewItem> = Vec::with_capacity(changes.len());
         let mut targets = TargetIndex::default();
+        // The same places by file identity: two spellings of one (a short 8.3 name) overlap too.
+        let mut same_place = IdIndex::default();
         for (i, change) in changes.into_iter().enumerate() {
             let seq = i as u32 + 1;
             let new = new_state(&change);
@@ -648,14 +650,21 @@ impl<S: System> Engine<S> {
                 action: Action::Apply,
                 change,
             };
-            if let Some(refusal) = self.refusal(&item.change, &guard, &mut ids) {
-                item.action = Action::Refused(refusal);
-            } else if let Some((_, earlier)) = match item.change {
-                Change::RemoveEmptyFolder { .. } => {
-                    targets.find_up(&item.change.target(&self.hives), (0, 0))
-                }
-                _ => targets.find(&item.change.target(&self.hives), (0, 0)),
-            } {
+            let checked = self.check(&item.change, &guard, &mut ids);
+            let empty_folder = matches!(item.change, Change::RemoveEmptyFolder { .. });
+            let by_text = || match empty_folder {
+                true => targets.find_up(&item.change.target(&self.hives), (0, 0)),
+                false => targets.find(&item.change.target(&self.hives), (0, 0)),
+            };
+            let by_id = |c: &Checked| same_place.overlap(c, empty_folder);
+            if let Err(refusal) = &checked {
+                item.action = Action::Refused(refusal.clone());
+            } else if let Some(earlier) = by_text()
+                .map(|(_, s)| s)
+                .into_iter()
+                .chain(checked.as_ref().ok().and_then(by_id))
+                .max()
+            {
                 item.action = Action::Refused(Refusal::Overlaps(earlier));
             } else {
                 match read_state(&self.sys, &item.change) {
@@ -690,6 +699,9 @@ impl<S: System> Engine<S> {
             }
             if item.action == Action::Apply {
                 targets.insert(&item.change.target(&self.hives), (0, seq));
+                if let Ok(c) = &checked {
+                    same_place.insert(c, seq);
+                }
             }
             items.push(item);
         }
@@ -1914,6 +1926,38 @@ impl Fence {
 struct Checked {
     target: Option<FileId>,
     above: Vec<(u64, u128)>,
+}
+
+/// The file ids of a preview's changes so far, and of the folders above them.
+#[derive(Default)]
+struct IdIndex {
+    targets: HashMap<(u64, u128), u32>,
+    holders: HashMap<(u64, u128), u32>,
+}
+
+impl IdIndex {
+    /// The latest change this one overlaps: the same file or folder, one above it, or (unless
+    /// it is an empty folder's removal, which may follow them) one inside it.
+    fn overlap(&self, c: &Checked, empty_folder: bool) -> Option<u32> {
+        let t = c.target.map(|t| t.key());
+        let same_or_above = t
+            .iter()
+            .chain(&c.above)
+            .filter_map(|k| self.targets.get(k).copied());
+        let inside = t
+            .filter(|_| !empty_folder)
+            .and_then(|k| self.holders.get(&k).copied());
+        same_or_above.chain(inside).max()
+    }
+
+    fn insert(&mut self, c: &Checked, seq: u32) {
+        if let Some(t) = c.target {
+            self.targets.insert(t.key(), seq);
+        }
+        for a in &c.above {
+            self.holders.insert(*a, seq);
+        }
+    }
 }
 
 /// What a preview or a batch checks every path and key against.
