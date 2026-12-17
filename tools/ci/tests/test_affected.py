@@ -156,3 +156,8 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(g.owner("crates/app/src/lib.rs"), "t-app")
         self.assertEqual(g.owner("crates/app/inner/src/lib.rs"), "t-inner")
 
+    def test_no_owner_outside_crates(self):
+        g = chain()
+        self.assertIsNone(g.owner("README.md"))
+        self.assertIsNone(g.owner("crates/application/x.rs"))
+
