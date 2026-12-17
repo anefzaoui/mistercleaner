@@ -516,3 +516,37 @@ fn a_batch_started_twice_in_the_journal_is_damage() {
         ),
     }
 }
+
+/// The keys a value's undo takes away are only those its write could have made: the key and
+/// the keys above it. A journal edited to list another (empty, but there for a reason) key
+/// doesn't make the undo remove it.
+#[test]
+fn a_forged_created_key_in_the_journal_is_never_removed() {
+    let env = Env::new();
+    let precious = hklm(r"SOFTWARE\Policies\Precious");
+    env.fake.ensure_key(&precious);
+    let mut engine = env.open();
+    let report = run(
+        &mut engine,
+        vec![Change::SetValue {
+            key: hklm(r"SOFTWARE\Vendor\App"),
+            name: "v".to_owned(),
+            value: crate::RegValue::dword(1),
+        }],
+    );
+    assert_eq!(report.done, vec![1]);
+    drop(engine);
+    forge(&env, |lines| {
+        for l in lines.iter_mut() {
+            if l["t"] == "intent" {
+                let keys = l["step"]["created_keys"].as_array_mut().expect("created keys");
+                keys.push(serde_json::json!({"root": "HKLM", "path": r"SOFTWARE\Policies\Precious"}));
+            }
+        }
+    });
+    let (mut engine, _) = env.reopen();
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert_eq!(undo.undone, vec![(1, 1)], "{:?}", undo.failed);
+    assert!(!env.fake.key_exists(&hklm(r"SOFTWARE\Vendor")), "what the write made goes");
+    assert!(env.fake.key_exists(&precious), "the forged key stays");
+}
