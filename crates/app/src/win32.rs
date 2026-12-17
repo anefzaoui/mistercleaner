@@ -2216,8 +2216,8 @@ mod tests {
         // Administrators when elevated, so they can't rewrite that); kept below.
         let sid = user_sid().unwrap();
         let elevated = is_elevated() == Some(true);
-        let owner = if elevated { "O:BA" } else { "" };
-        let close = format!("{owner}D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200a9;;;{sid})");
+        let head = if elevated { "O:BAD:P" } else { "D:P" };
+        let close = format!("{head}(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200a9;;;{sid})");
         set_rule(&elsewhere, &close).unwrap();
         let roaming = tmp.path().join("Roaming");
         junction(&roaming, &elsewhere);
