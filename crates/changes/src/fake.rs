@@ -216,6 +216,43 @@ fn follow(st: &FakeState, mut id: String) -> String {
     id
 }
 
+/// The key `id` with everything under it. `whole`: a link key inside makes it fail, as an
+/// export that opens each subkey with `REG_OPTION_OPEN_LINK` refuses one.
+fn export_id(st: &FakeState, id: &str, whole: bool) -> SysResult<Option<RegTree>> {
+    fn build(st: &FakeState, id: &str, k: &FakeKey) -> SysResult<RegTree> {
+        let prefix = format!("{id}\\");
+        let security = k.security.clone().ok_or_else(|| {
+            SysError::new(ErrorKind::AccessDenied, "a key's security can't be read").with_code(5)
+        })?;
+        Ok(RegTree {
+            name: k.path.rsplit('\\').next().unwrap_or("").to_owned(),
+            values: k.values.values().cloned().collect(),
+            subkeys: st
+                .keys
+                .iter()
+                .filter(|(sid, _)| sid.starts_with(&prefix) && !sid[prefix.len()..].contains('\\'))
+                .map(|(sid, sk)| build(st, sid, sk))
+                .collect::<SysResult<_>>()?,
+            security: Some(security),
+            class: k.class.clone(),
+            volatile: k.volatile,
+        })
+    }
+    let Some(k) = st.keys.get(id) else {
+        return Ok(None);
+    };
+    if whole
+        && links(st)
+            .iter()
+            .any(|(link, _)| link != id && key_within(link, id))
+    {
+        return Err(
+            SysError::new(ErrorKind::AccessDenied, "a link key is inside the key").with_code(5),
+        );
+    }
+    build(st, id, k).map(Some)
+}
+
 /// Whether the key `id` is `parent` or under it.
 fn key_within(id: &str, parent: &str) -> bool {
     id == parent
@@ -416,6 +453,22 @@ impl FakeSystem {
         self.state.borrow_mut().insecure.push(normal(path));
     }
 
+    /// Where a key is for a call of [`System`]: refused when a link key is anywhere on its way,
+    /// itself included, as an implementation that opens each part with `REG_OPTION_OPEN_LINK`
+    /// and checks it refuses one. (The scene's helpers follow links, as Windows does for other
+    /// programs.)
+    fn open_key(&self, key: &RegKey) -> SysResult<String> {
+        let st = self.state.borrow();
+        let id = raw_id(&st, key);
+        if links(&st).iter().any(|(link, _)| key_within(&id, link)) {
+            return Err(SysError::new(
+                ErrorKind::Changed,
+                "a link key is on the key's way",
+            ));
+        }
+        Ok(id)
+    }
+
     /// Runs `f` (another program's step) right before the `n`-th next call of `op` (from 0)
     /// takes effect: between the engine's last check and its call.
     pub fn before_op(&self, op: Op, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
@@ -545,8 +598,13 @@ impl FakeSystem {
 
     // ---- Looking ----
 
+    /// A value, links on the way followed (as another program reads it).
     pub fn value(&self, key: &RegKey, name: &str) -> Option<RegValue> {
-        self.reg_value(key, name).ok().flatten()
+        let st = self.state.borrow();
+        st.keys
+            .get(&key_id(&st, key))
+            .and_then(|k| k.values.get(&fold(name)))
+            .map(|v| v.value.clone())
     }
 
     pub fn key_exists(&self, key: &RegKey) -> bool {
@@ -554,8 +612,10 @@ impl FakeSystem {
         st.keys.contains_key(&key_id(&st, key))
     }
 
+    /// A key with everything under it, links on the way followed.
     pub fn export(&self, key: &RegKey) -> Option<RegTree> {
-        self.reg_export_key(key).ok().flatten()
+        let st = self.state.borrow();
+        export_id(&st, &key_id(&st, key), false).ok().flatten()
     }
 
     pub fn file(&self, path: &Path) -> Option<PathInfo> {
@@ -726,17 +786,24 @@ impl System for FakeSystem {
     }
 
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {
+        let id = self.open_key(key)?;
         let st = self.state.borrow();
         Ok(st
             .keys
-            .get(&key_id(&st, key))
+            .get(&id)
             .and_then(|k| k.values.get(&fold(name)))
             .map(|v| v.value.clone()))
     }
 
-    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
+    fn reg_link_on_path(&self, key: &RegKey) -> SysResult<bool> {
         let st = self.state.borrow();
-        let id = key_id(&st, key);
+        let id = raw_id(&st, key);
+        Ok(links(&st).iter().any(|(link, _)| key_within(&id, link)))
+    }
+
+    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
+        let id = self.open_key(key)?;
+        let st = self.state.borrow();
         let Some(k) = st.keys.get(&id) else {
             return Ok(None);
         };
@@ -754,6 +821,7 @@ impl System for FakeSystem {
 
     fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
         self.check(Op::SetValue).map_err(|f| f.error)?;
+        self.open_key(key)?;
         self.put_value(key, name, value.clone());
         self.did(Op::SetValue);
         Ok(())
@@ -761,9 +829,9 @@ impl System for FakeSystem {
 
     fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
         self.check(Op::DeleteValue).map_err(|f| f.error)?;
+        let id = self.open_key(key)?;
         {
             let mut st = self.state.borrow_mut();
-            let id = key_id(&st, key);
             let k = st.keys.get_mut(&id).ok_or_else(|| not_found("key"))?;
             k.values
                 .remove(&fold(name))
@@ -782,40 +850,15 @@ impl System for FakeSystem {
                 "the key isn't empty",
             ));
         }
-        let mut st = self.state.borrow_mut();
-        let id = key_id(&st, key);
-        st.keys.remove(&id);
-        drop(st);
+        let id = self.open_key(key)?;
+        self.state.borrow_mut().keys.remove(&id);
         self.did(Op::DeleteEmptyKey);
         Ok(())
     }
 
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
-        let st = self.state.borrow();
-        fn build(st: &FakeState, id: &str, k: &FakeKey) -> SysResult<RegTree> {
-            let prefix = format!("{id}\\");
-            let security = k.security.clone().ok_or_else(|| {
-                SysError::new(ErrorKind::AccessDenied, "a key's security can't be read")
-                    .with_code(5)
-            })?;
-            Ok(RegTree {
-                name: k.path.rsplit('\\').next().unwrap_or("").to_owned(),
-                values: k.values.values().cloned().collect(),
-                subkeys: st
-                    .keys
-                    .iter()
-                    .filter(|(sid, _)| {
-                        sid.starts_with(&prefix) && !sid[prefix.len()..].contains('\\')
-                    })
-                    .map(|(sid, sk)| build(st, sid, sk))
-                    .collect::<SysResult<_>>()?,
-                security: Some(security),
-                class: k.class.clone(),
-                volatile: k.volatile,
-            })
-        }
-        let id = key_id(&st, key);
-        st.keys.get(&id).map(|k| build(&st, &id, k)).transpose()
+        let id = self.open_key(key)?;
+        export_id(&self.state.borrow(), &id, true)
     }
 
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
@@ -834,14 +877,16 @@ impl System for FakeSystem {
             }
             return Err(f.error);
         }
+        let id = self.open_key(key)?;
         {
             let mut st = self.state.borrow_mut();
-            let id = key_id(&st, key);
             if !st.keys.contains_key(&id) {
                 return Err(not_found("key"));
             }
             let prefix = format!("{id}\\");
             st.keys.retain(|k, _| k != &id && !k.starts_with(&prefix));
+            // A link key inside goes as a link: what it leads to stays.
+            st.key_links.retain(|(link, _)| !key_within(link, &id));
         }
         self.did(Op::DeleteKey);
         Ok(())
@@ -857,26 +902,26 @@ impl System for FakeSystem {
             }
             return Err(f.error);
         }
-        fn put(fake: &FakeSystem, key: &RegKey, tree: &RegTree) {
+        /// Each key opened (or made) as the contract says: a link key on its way is refused.
+        fn put(fake: &FakeSystem, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+            let id = fake.open_key(key)?;
             fake.ensure_key(key);
             if let Some(sddl) = &tree.security {
                 fake.set_key_security(key, sddl);
             }
-            let mut st = fake.state.borrow_mut();
-            let id = key_id(&st, key);
-            if let Some(k) = st.keys.get_mut(&id) {
+            if let Some(k) = fake.state.borrow_mut().keys.get_mut(&id) {
                 k.class = tree.class.clone();
                 k.volatile = tree.volatile;
             }
-            drop(st);
             for v in &tree.values {
                 fake.put_value(key, &v.name, v.value.clone());
             }
             for sub in &tree.subkeys {
-                put(fake, &key.child(&sub.name), sub);
+                put(fake, &key.child(&sub.name), sub)?;
             }
+            Ok(())
         }
-        put(self, key, tree);
+        put(self, key, tree)?;
         self.did(Op::ImportKey);
         Ok(())
     }
