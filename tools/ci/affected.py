@@ -291,3 +291,8 @@ class Decision:
         if self.mode != "full":
             self.mode, self.reason = "full", reason
 
+    def crate(self, name: str, why: str) -> None:
+        self.changed_crates.setdefault(name, [])
+        if why not in self.changed_crates[name]:
+            self.changed_crates[name].append(why)
+
