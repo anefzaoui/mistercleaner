@@ -1280,3 +1280,17 @@ fn hint_mark(p: &egui::Painter, c: Pos2, col: Color32) {
     p.circle_stroke(c, 5.0, Stroke::new(1.0, col));
     p.text(c, Align2::CENTER_CENTER, "i", font(9.0), col);
 }
+
+/// A check box's tick, in a 12 px box.
+fn tick(ui: &Ui, b: Rect, c: Color32) {
+    let p = ui.painter();
+    let o = b.min;
+    p.line_segment(
+        [o + vec2(2.5, 6.0), o + vec2(5.0, 8.5)],
+        Stroke::new(1.5, c),
+    );
+    p.line_segment(
+        [o + vec2(5.0, 8.5), o + vec2(9.5, 3.5)],
+        Stroke::new(1.5, c),
+    );
+}
