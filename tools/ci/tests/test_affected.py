@@ -282,3 +282,8 @@ class Outputs(unittest.TestCase):
         d.full("bad\nname\r\x7f")
         self.assertEqual(d.outputs()["reason"], "bad name  ")
 
+    def test_every_output_is_one_line(self):
+        d = affected.analyze(["crates/base/src/lib.rs", "x\ny"], chain())
+        for k, v in d.outputs().items():
+            self.assertNotIn("\n", v, k)
+
