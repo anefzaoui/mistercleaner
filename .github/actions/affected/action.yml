@@ -38,3 +38,4 @@ runs:
         elif [ "$EVENT" = pull_request ]; then
           echo "::warning::The base branch has no tools/ci/affected.py yet: this run uses the pull request's own copy."
         fi
+        python3 -I "$analyzer" --repo "$GITHUB_WORKSPACE" --base HEAD^1 --event "$EVENT" --github-output --summary
