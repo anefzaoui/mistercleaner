@@ -150,3 +150,4 @@ class Manifests(unittest.TestCase):
                 affected.load_graph(root)
 
 
+class GraphTests(unittest.TestCase):
