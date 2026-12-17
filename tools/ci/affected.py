@@ -5,3 +5,7 @@
                                  [--files-from FILE] [--repo DIR]
                                  [--github-output] [--summary]
 
+Ported from Mister Download Manager's tools/ci/affected.py and cut to what Mister Cleaner has: one
+system (Windows) and Rust crates only. Like Chromium's `gn analyze`, the changed files are mapped
+to the crates that own them or read them, then to every crate that depends on those (the
+workspace's manifests, dev-dependencies included).
