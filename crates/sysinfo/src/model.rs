@@ -149,3 +149,22 @@ impl Chip {
         }
     }
 }
+
+impl Column {
+    pub fn new(title: impl Into<String>) -> Column {
+        Column {
+            title: title.into(),
+            ..Column::default()
+        }
+    }
+
+    pub fn right(mut self) -> Column {
+        self.right = true;
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Column {
+        self.hint = Some(hint.into());
+        self
+    }
+}
