@@ -1846,10 +1846,10 @@ impl<S: System> Engine<S> {
                     // Its export isn't needed any more (the key is back, or never went).
                     Status::Undone | Status::Failed { partial: false } | Status::Purged => {
                         let item = self.held((b.id, s.seq), &s.step);
-                        if let (Change::Truncate { .. }, Some(copy)) = (&s.step.change, &item) {
-                            if matches!(self.sys.path_info(copy), Ok(Some(_))) {
-                                let _ = self.sys.delete_tree(copy);
-                            }
+                        if let (Change::Truncate { .. }, Some(copy)) = (&s.step.change, &item)
+                            && matches!(self.sys.path_info(copy), Ok(Some(_)))
+                        {
+                            let _ = self.sys.delete_tree(copy);
                         }
                         if let (Change::DeleteKey { .. }, Some(export)) = (&s.step.change, &item) {
                             let _ = fs::remove_file(export);
