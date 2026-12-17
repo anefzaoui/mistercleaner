@@ -909,6 +909,12 @@ class Reads(unittest.TestCase):
         text = 'Path::new(env!("CARGO_MANIFEST_DIR")).join("target/cache/x.json")'
         self.assertEqual(self.reads_of(text), [])
 
+    def test_missing_end_with_only_the_root_on_its_way_is_nothing(self):
+        # The root stands for every file: nothing a rule could scope, and every join on a root
+        # variable would land there.
+        text = 'Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nowhere/x.json")'
+        self.assertEqual(self.reads_of(text), [])
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
