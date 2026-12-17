@@ -118,3 +118,12 @@ pub fn microcode(v: &RegValue) -> Option<u32> {
     }?;
     (r != 0).then_some(r)
 }
+
+/// "0,5" (a `Processor Information` instance) as group 0, processor 5; totals are none.
+pub fn instance_lp(s: &str) -> Option<Lp> {
+    let (g, n) = s.split_once(',')?;
+    Some(Lp {
+        group: g.trim().parse().ok()?,
+        number: n.trim().parse().ok()?,
+    })
+}
