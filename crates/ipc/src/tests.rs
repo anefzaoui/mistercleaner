@@ -309,6 +309,31 @@ fn only_the_profiles_places_are_set_aside() {
     assert_eq!(got.dir, None);
 }
 
+/// Whether the data folder was made now (it wasn't there: a first start, or renamed or removed
+/// since the last run) is kept for the log; one that was there is not.
+#[test]
+fn a_data_folder_made_now_is_told_from_one_that_was_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    let there = tmp.path().join("there");
+    std::fs::create_dir(&there).unwrap();
+    let missing = tmp.path().join("missing");
+    let made = |place: &Path| {
+        choose_data_dir(
+            None,
+            || None,
+            || vec![place.to_owned()],
+            anywhere,
+            writes,
+            no_aside,
+        )
+        .made
+    };
+    assert!(!made(&there));
+    assert!(made(&missing));
+    let chosen = choose_data_dir(Some(there), || None, Vec::new, anywhere, writes, no_aside);
+    assert!(!chosen.made);
+}
+
 /// The data folder is the path the place was taken by (the hold's: links resolved), and whether
 /// it is a portable copy's is kept as such, not told from how its path is written.
 #[test]

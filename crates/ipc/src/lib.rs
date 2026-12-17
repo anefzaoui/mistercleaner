@@ -184,6 +184,8 @@ struct Resolved {
     portable: bool,
     /// The profile's folders set aside on the way ([`SetAside`]).
     set_aside: Vec<SetAside>,
+    /// The folder wasn't there before it was taken: made now.
+    made: bool,
 }
 
 /// A profile's data folder an elevated copy refused for who made it or who can change it, and
@@ -199,6 +201,13 @@ pub struct SetAside {
 /// person (the log, and a note for the window).
 pub fn data_dir_set_aside() -> Vec<SetAside> {
     resolved().set_aside
+}
+
+/// Whether the data folder wasn't there before this run took it, and was made now: a first start,
+/// a folder set aside ([`data_dir_set_aside`]), or one renamed or removed since the last run (by
+/// one of the account's own programs, as likely as by the person), which the log says.
+pub fn data_dir_made() -> bool {
+    resolved().made
 }
 
 fn resolved() -> Resolved {
@@ -250,11 +259,17 @@ fn choose_data_dir(
 ) -> Resolved {
     let mut refused = Vec::new();
     let mut aside = Vec::new();
-    let found = |dir, refused, portable, set_aside| Resolved {
+    let found = |(dir, made), refused, portable, set_aside| Resolved {
         dir: Some(dir),
         refused,
         portable,
         set_aside,
+        made,
+    };
+    // Taken, and whether it was made now (it wasn't there before).
+    let take = |dir: &Path| {
+        let there = std::fs::symlink_metadata(dir).is_ok();
+        take(dir).map(|held| (held, !there))
     };
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
@@ -269,7 +284,7 @@ fn choose_data_dir(
         };
     }
     if let Some(dir) = portable() {
-        match take(&dir).and_then(|dir| probe(&dir).map(|()| dir)) {
+        match take(&dir).and_then(|dir| probe(&dir.0).map(|()| dir)) {
             Ok(dir) => return found(dir, refused, true, aside),
             Err(why) => refused.push(format!("portable copy: {why}")),
         }
