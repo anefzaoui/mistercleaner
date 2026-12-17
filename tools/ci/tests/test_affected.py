@@ -648,6 +648,11 @@ class Reads(unittest.TestCase):
                 '    .expect("the root").join("docs/spec/one.json")')
         self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
 
+    def test_parents_kept_in_a_variable(self):
+        text = ('let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();\n'
+                'fs::read(root.join("docs/spec/one.json"))')
+        self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
+
     def test_ancestors_nth_then_join(self):
         text = 'PathBuf::from(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("data/x.txt")'
         self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
