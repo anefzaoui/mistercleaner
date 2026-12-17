@@ -575,7 +575,7 @@ pub fn stuck(
     }
     let top = top?;
     match top.function.as_deref() {
-        Some(n) if is_wait(n) => Some(Stuck::Waiting),
+        Some(_) if is_wait(top, main) => Some(Stuck::Waiting),
         Some(_) => (share <= STARVED_SHARE).then_some(Stuck::Starved),
         // Unnamed (no symbols): Mister Cleaner's own module is ordinary code; a system module
         // where the thread hardly ran is almost always a wait (the system's waits live there).
@@ -595,15 +595,32 @@ fn is_memory_routines(module: &str) -> bool {
     module.to_ascii_lowercase().starts_with("vcruntime")
 }
 
-/// A function a thread waits in: the system's waits and sleeps, locks, I/O.
-fn is_wait(function: &str) -> bool {
-    const WAITS: &[&str] = &[
+/// A frame a thread waits in: the system's waits and sleeps, in one of Windows' own modules
+/// (ntdll, KERNELBASE, win32u…), or a lock or wait of Rust's standard library or parking_lot
+/// (linked into the program). A function of Mister Cleaner's own, or of any other crate, is never
+/// one, whatever its name says (`select_all`, `poll_results`): a thread that hardly ran there
+/// was starved.
+fn is_wait(frame: &Frame, main: Option<&str>) -> bool {
+    /// The standard library's and parking_lot's waits and locks, by a part of their name.
+    const RUST_WAITS: &[&str] = &[
+        "wait",
+        "park",
+        "sleep",
+        "lock_contended",
+        "_slow",
+        "recv",
+        "futex",
+        "join",
+        "accept",
+    ];
+    /// The system's waits, sleeps and blocking I/O, by a part of their name.
+    const SYSTEM_WAITS: &[&str] = &[
         "Wait",
         "wait",
         "Sleep",
         "sleep",
         "Delay",
-        "futex",
+        "Alert",
         "poll",
         "select",
         "Recv",
@@ -611,12 +628,51 @@ fn is_wait(function: &str) -> bool {
         "NtRead",
         "IoCompletion",
         "accept",
+        "Semaphore",
         "semaphore",
-        "park",
-        "lock_slow",
-        "syscall",
+        "Mutant",
+        "Event",
     ];
-    WAITS.iter().any(|w| function.contains(w))
+    let Some(name) = frame.function.as_deref() else {
+        return false;
+    };
+    let name = trim_function(name);
+    if name.starts_with("std::") || name.starts_with("parking_lot") {
+        return RUST_WAITS.iter().any(|w| name.contains(w));
+    }
+    let system = frame
+        .module
+        .as_deref()
+        .is_some_and(|m| main != Some(m) && is_system_module(m));
+    system && SYSTEM_WAITS.iter().any(|w| name.contains(w))
+}
+
+/// One of Windows' own modules a thread waits in: the system's calls, its windows, sockets and
+/// the C runtime's.
+fn is_system_module(module: &str) -> bool {
+    const SYSTEM: &[&str] = &[
+        "ntdll.dll",
+        "kernelbase.dll",
+        "kernel32.dll",
+        "win32u.dll",
+        "user32.dll",
+        "ws2_32.dll",
+        "mswsock.dll",
+        "combase.dll",
+        "ole32.dll",
+        "rpcrt4.dll",
+        "sechost.dll",
+        "advapi32.dll",
+        "ucrtbase.dll",
+        "msvcrt.dll",
+        "gdi32.dll",
+        "gdi32full.dll",
+        "winhttp.dll",
+        "wininet.dll",
+        "dwmapi.dll",
+    ];
+    let module = module.to_ascii_lowercase();
+    SYSTEM.contains(&module.as_str())
 }
 
 /// Where a panic begins on its thread's stack (core::panicking::panic_fmt and the like): what is
