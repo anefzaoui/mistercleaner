@@ -6,6 +6,7 @@ are libraries:
 | Crate | What it holds |
 |---|---|
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports. The app doesn't use it yet |
+| `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app doesn't use it yet |
 
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
@@ -30,3 +31,33 @@ The window is laid out by measured pixel positions, not by egui's flowing layout
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which
 is what makes the exact pixels possible. Nothing in the app changes the system yet: every page
 shows placeholder or read-only content.
+
+## Custom Clean's definitions and Analyze (`crates/cleaners`)
+
+The items come from three open sources, each kept unchanged in `crates/cleaners/data/` with its
+licence beside it, at the commit `sources.rs` and ATTRIBUTION.md name: BleachBit's own cleaners
+and its community cleaners (CleanerML, XML) and Winapp2.ini. Only Windows definitions are
+vendored, and only their Windows actions are read. Each source is read into one model (`Item`):
+the application, the item, its file rules (a folder pattern, name masks, recursion, which
+folders go once empty), its registry keys and values, the Windows versions, whether it starts
+ticked, how its application is detected, and its source. Edits inside a file (a browser's
+history database, a JSON setting) are named, not measured: each needs its own handler later.
+`page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
+Mister Cleaner's own code (Recycle Bin, clipboard, DNS cache and the others).
+
+Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
+through an environment map the caller fills for the account being cleaned, never from the
+process's own environment: the app always runs as administrator, maybe as another account.
+Values from the map are always literal; only the definition's own text has wildcards.
+
+Analyze lists what the selected items would clean (files and sizes, folders, registry values)
+and changes nothing. It never follows a reparse point (junction, symbolic link, mount point),
+never leaves the folders an item declares (it only goes down from them and refuses `.` and `..`),
+never lists anything in or above a protected folder (Mister Cleaner's own), and stops at its
+limits (entries looked at, targets, depth, time), saying which. The registry is asked through a
+`RegistryView` the caller passes.
+
+The hand-over to the change engine is `Analysis::plan()`: a list of `Target`s, each once, in
+the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
+(each removed only if empty by then), then registry values, then keys (with everything under
+them). The change engine backs each one up before it applies it.

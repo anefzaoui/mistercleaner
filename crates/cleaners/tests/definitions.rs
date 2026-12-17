@@ -1,0 +1,162 @@
+//! The vendored definitions: every file reads, every file gives Windows items, and the counts.
+
+use std::collections::BTreeSet;
+
+use mcl_cleaners::sources::{FILES, Source};
+use mcl_cleaners::{Rule, cleanerml, definitions, winapp2};
+
+#[test]
+fn every_vendored_file_reads_without_problems() {
+    let defs = definitions();
+    assert!(defs.problems.is_empty(), "{:#?}", defs.problems);
+}
+
+#[test]
+fn every_vendored_file_has_windows_items() {
+    let mut empty = Vec::new();
+    for f in FILES {
+        let n = match f.source {
+            Source::Winapp2 => winapp2::parse(f.path, f.text).items.len(),
+            _ => cleanerml::parse(f.source, f.path, f.text)
+                .unwrap()
+                .items
+                .len(),
+        };
+        if n == 0 {
+            empty.push(f.path);
+        }
+    }
+    assert!(empty.is_empty(), "files with no Windows item: {empty:?}");
+}
+
+#[test]
+fn counts_per_source() {
+    let defs = definitions();
+    let counts = defs.counts();
+    for s in Source::ALL {
+        let files = FILES.iter().filter(|f| f.source == s).count();
+        let items = counts.get(&s).copied().unwrap_or(0);
+        let apps: BTreeSet<&str> = defs
+            .items
+            .iter()
+            .filter(|i| i.source == s)
+            .map(|i| i.application.as_str())
+            .collect();
+        println!(
+            "{}: {files} files, {} applications, {items} items",
+            s.id(),
+            apps.len()
+        );
+    }
+    let rules = |f: fn(&Rule) -> bool| {
+        defs.items
+            .iter()
+            .flat_map(|i| &i.rules)
+            .filter(|r| f(r))
+            .count()
+    };
+    println!(
+        "rules: {} file, {} registry, {} in-file",
+        rules(|r| matches!(r, Rule::Files(_))),
+        rules(|r| matches!(r, Rule::Registry { .. })),
+        rules(|r| matches!(r, Rule::InFile { .. }))
+    );
+    assert!(counts[&Source::BleachBit] > 100);
+    assert!(counts[&Source::CleanerMl] > 10);
+    assert!(counts[&Source::Winapp2] > 3500);
+}
+
+#[test]
+fn ids_are_unique() {
+    let mut seen = BTreeSet::new();
+    let dup: Vec<&str> = definitions()
+        .items
+        .iter()
+        .map(|i| i.id.as_str())
+        .filter(|id| !seen.insert(*id))
+        .collect();
+    assert!(dup.is_empty(), "{dup:?}");
+}
+
+/// An environment with every documented variable, pointing into a folder that doesn't exist.
+fn full_env() -> mcl_cleaners::Env {
+    let mut env = mcl_cleaners::Env::new();
+    for (name, _) in mcl_cleaners::env::VARIABLES {
+        env.set(name, [format!(r"C:\nowhere\{name}")]);
+    }
+    env
+}
+
+#[test]
+fn every_path_expands_with_the_documented_variables() {
+    use mcl_cleaners::pattern::{Dialect, expand};
+    let env = full_env();
+    let mut bad = Vec::new();
+    for item in &definitions().items {
+        for rule in &item.rules {
+            if let Rule::Files(r) = rule
+                && let Err(e) = expand(&r.folder, &env, r.dialect)
+            {
+                bad.push(format!("{}: {e}", item.id));
+            }
+        }
+        for d in &item.detect {
+            if let mcl_cleaners::Detect::Path(p) = d
+                && let Err(e) = expand(p, &env, Dialect::Winapp2)
+            {
+                bad.push(format!("{} (detect): {e}", item.id));
+            }
+        }
+    }
+    // Upstream's own mistakes (`%Package` with no closing `%`): Analyze reports these paths as
+    // unusable and lists nothing for them.
+    const UPSTREAM_TYPOS: &[&str] = &[
+        r"winapp2/Dolby Access: not a local absolute path: %Package\LocalCache",
+        r"winapp2/Samsung Live Wallpaper: not a local absolute path: %Package\LiveWallpaperData\Log",
+        r"winapp2/Samsung Live Wallpaper: not a local absolute path: %Package\LiveWallpaperData\Temporary",
+    ];
+    bad.retain(|b| !UPSTREAM_TYPOS.contains(&b.as_str()));
+    assert!(bad.is_empty(), "{} paths:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn every_regular_expression_compiles() {
+    let mut bad = Vec::new();
+    for item in &definitions().items {
+        for rule in &item.rules {
+            if let Rule::Files(r) = rule {
+                for re in r.filter.patterns() {
+                    if let Err(e) = regex::Regex::new(re) {
+                        bad.push(format!("{}: {re}: {e}", item.id));
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn the_pages_items_map_onto_existing_definitions() {
+    use mcl_cleaners::page::{PAGE_ITEMS, Tab};
+    let defs = definitions();
+    let missing: Vec<&str> = PAGE_ITEMS
+        .iter()
+        .flat_map(|p| p.definitions.iter().copied())
+        .filter(|id| defs.get(id).is_none())
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    let mapped = PAGE_ITEMS
+        .iter()
+        .filter(|p| !p.definitions.is_empty())
+        .count();
+    println!(
+        "page items: {} ({} Windows, {} Applications), {mapped} mapped onto definitions",
+        PAGE_ITEMS.len(),
+        PAGE_ITEMS.iter().filter(|p| p.tab == Tab::Windows).count(),
+        PAGE_ITEMS
+            .iter()
+            .filter(|p| p.tab == Tab::Applications)
+            .count(),
+    );
+}

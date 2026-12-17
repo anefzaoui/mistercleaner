@@ -1,0 +1,129 @@
+//! Registry keys and values as definitions name them, and what Analyze may ask of the registry.
+//!
+//! This crate reads no registry itself (it is safe Rust, and tests must not read the user's
+//! data): the caller passes a [`RegistryView`]. Mister Cleaner's own one, for the account being
+//! cleaned (its `HKEY_USERS\<SID>` when the administrator is another account), is a follow-up of
+//! the Custom Clean page.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+/// A registry root key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Hive {
+    CurrentUser,
+    LocalMachine,
+    Users,
+    ClassesRoot,
+    CurrentConfig,
+}
+
+impl Hive {
+    pub fn short(self) -> &'static str {
+        match self {
+            Hive::CurrentUser => "HKCU",
+            Hive::LocalMachine => "HKLM",
+            Hive::Users => "HKU",
+            Hive::ClassesRoot => "HKCR",
+            Hive::CurrentConfig => "HKCC",
+        }
+    }
+}
+
+/// A key: its root and the path under it (`Software\Foo`), as the definition spells it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RegKey {
+    pub hive: Hive,
+    pub path: String,
+}
+
+impl RegKey {
+    /// `HKCU\Software\Foo` or `HKEY_CURRENT_USER\Software\Foo`; `None` for anything else, a key
+    /// with a wildcard included (no vendored definition has one).
+    pub fn parse(text: &str) -> Option<RegKey> {
+        let text = text.trim().trim_end_matches('\\');
+        let (root, path) = text.split_once('\\').unwrap_or((text, ""));
+        let hive = match root.to_ascii_uppercase().as_str() {
+            "HKCU" | "HKEY_CURRENT_USER" => Hive::CurrentUser,
+            "HKLM" | "HKEY_LOCAL_MACHINE" => Hive::LocalMachine,
+            "HKU" | "HKEY_USERS" => Hive::Users,
+            "HKCR" | "HKEY_CLASSES_ROOT" => Hive::ClassesRoot,
+            "HKCC" | "HKEY_CURRENT_CONFIG" => Hive::CurrentConfig,
+            _ => return None,
+        };
+        if path.contains(['*', '?']) || path.split('\\').any(|n| n.is_empty() || n == "..") {
+            return None;
+        }
+        Some(RegKey {
+            hive,
+            path: path.to_string(),
+        })
+    }
+
+    fn folded(&self) -> (Hive, String) {
+        (self.hive, self.path.to_lowercase())
+    }
+}
+
+impl fmt::Display for RegKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}\\{}", self.hive.short(), self.path)
+    }
+}
+
+/// What Analyze asks of the registry. Names compare without regard to case.
+pub trait RegistryView {
+    fn key_exists(&self, key: &RegKey) -> bool;
+    fn value_exists(&self, key: &RegKey, name: &str) -> bool;
+}
+
+/// A registry with nothing in it: Analyze then lists files only.
+pub struct NoRegistry;
+
+impl RegistryView for NoRegistry {
+    fn key_exists(&self, _: &RegKey) -> bool {
+        false
+    }
+    fn value_exists(&self, _: &RegKey, _: &str) -> bool {
+        false
+    }
+}
+
+/// A registry held in memory, for tests and previews.
+#[derive(Default)]
+pub struct MemoryRegistry {
+    keys: BTreeSet<(Hive, String)>,
+    values: BTreeSet<(Hive, String, String)>,
+}
+
+impl MemoryRegistry {
+    /// Adds a key and every key above it.
+    pub fn add_key(&mut self, key: &RegKey) {
+        let (hive, path) = key.folded();
+        let mut at = String::new();
+        for name in path.split('\\') {
+            if !at.is_empty() {
+                at.push('\\');
+            }
+            at.push_str(name);
+            self.keys.insert((hive, at.clone()));
+        }
+    }
+
+    /// Adds a value, and its key.
+    pub fn add_value(&mut self, key: &RegKey, name: &str) {
+        self.add_key(key);
+        let (hive, path) = key.folded();
+        self.values.insert((hive, path, name.to_lowercase()));
+    }
+}
+
+impl RegistryView for MemoryRegistry {
+    fn key_exists(&self, key: &RegKey) -> bool {
+        self.keys.contains(&key.folded())
+    }
+    fn value_exists(&self, key: &RegKey, name: &str) -> bool {
+        let (hive, path) = key.folded();
+        self.values.contains(&(hive, path, name.to_lowercase()))
+    }
+}

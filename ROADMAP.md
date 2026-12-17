@@ -25,7 +25,8 @@ changelog says.
 - 📋 Translations: every visible text through one catalog
 - 📋 Windows 7 SP1 build (Rust's win7 targets, OpenGL), tested in VMs
 - 📋 Installer and portable zip
-- 📋 Custom Clean: Analyze and Run Cleaner, previewed and undoable
+- 🔄 Custom Clean: Analyze and Run Cleaner, previewed and undoable
+  - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
 - 📋 Registry: scan, backup, fix
 - 📋 Tools: Uninstall, Software Updater, Startup, Browser Plugins, Disk Analyzer, Duplicate Finder, System Restore, Drive Wiper
 - 📋 Debloat items, one per tweak, from GPL-compatible debloater scripts
