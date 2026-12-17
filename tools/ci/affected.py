@@ -417,3 +417,7 @@ def summary(d: Decision) -> str:
                      + ", ".join(leg["os"] for leg in LEGS))
     else:
         lines.append("- Rust: nothing to build")
+    if d.affected:
+        lines += ["", "| crate | why |", "|---|---|"]
+        for c, why in sorted(d.affected.items()):
+            lines.append(f"| {c} | {why.replace('|', '/')} |")
