@@ -585,3 +585,36 @@ fn a_target_swapped_for_its_look_alike_after_the_preview_is_left_alone() {
         assert!(exists(&env, &p(path)), "{path}");
     }
 }
+
+/// The reviewer's probe: a file removed from `D:\Cache\a`, then, between the undo's last check
+/// and its move, `D:\Cache\a` swapped for a junction to System32. The move back checks its
+/// destination on the handles it opens: the file stays in the holding area, nothing lands in
+/// System32, and the undo says it failed.
+#[test]
+fn an_undo_never_moves_through_a_junction_swapped_onto_its_destination() {
+    let env = Env::new();
+    let system32 = p(r"C:\Windows\System32");
+    env.fake.put_dir(&system32);
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_dir(&p(r"D:\Cache\a"));
+    env.fake.put_file(&p(r"D:\Cache\a\version.dll"), 100);
+    let mut engine = env.open();
+    let report = run(
+        &mut engine,
+        vec![in_root(r"D:\Cache\a\version.dll", r"D:\Cache")],
+    );
+    assert_eq!(report.done, vec![1]);
+    let held = engine.holding_dir().join("b1").join("1");
+    env.fake.before_op(Op::Move, 0, move |f| {
+        f.take_away(&p(r"D:\Cache\a"));
+        f.junction(&p(r"D:\Cache\a"), &p(r"C:\Windows\System32"));
+    });
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
+    assert!(undo.undone.is_empty(), "{undo:?}");
+    assert!(!exists(&env, &system32.join("version.dll")), "nothing in System32");
+    assert!(exists(&env, &held), "the file is still held");
+    assert!(matches!(
+        engine.batch(1).map(|b| &b.steps[&1].status),
+        Some(Status::Done)
+    ));
+}
