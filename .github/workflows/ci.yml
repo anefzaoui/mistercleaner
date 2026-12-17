@@ -54,3 +54,16 @@ jobs:
       - id: affected
         uses: ./.github/actions/affected
 
+  # The analyzer's own tests (tools/ci/tests), a few seconds: on every run, so a pull request that
+  # changes the analyzer proves its copy before the base branch's judges the next ones.
+  analyzer:
+    name: the analyzer's tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: tools/ci/tests
+        run: python3 -I -m unittest discover -s tools/ci/tests
+
