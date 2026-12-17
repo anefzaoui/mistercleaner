@@ -292,3 +292,21 @@ fn an_install_folders_main_program_is_never_its_uninstaller() {
     );
     assert_eq!(main_program(&[], "A"), None);
 }
+
+#[test]
+fn the_cache_key_includes_the_size() {
+    let a = Key {
+        source: Source::Stock(Stock::RecycleBin),
+        px: 32,
+    };
+    let b = Key {
+        px: 40,
+        ..a.clone()
+    };
+    assert_ne!(a, b);
+    let mut m = HashMap::new();
+    m.insert(a.clone(), 1);
+    m.insert(b.clone(), 2);
+    assert_eq!(m.len(), 2);
+    assert_eq!(m[&a], 1);
+}
