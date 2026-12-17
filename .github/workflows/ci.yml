@@ -148,7 +148,7 @@ jobs:
     name: ci-ok
     needs: [plan, analyzer, build]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Every job passed or had nothing to do
