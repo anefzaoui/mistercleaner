@@ -16,7 +16,6 @@ crash-handler.workspace = true
 minidump.workspace = true
 minidump-processor.workspace = true
 minidump-unwind.workspace = true
-minidumper.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # rust-minidump reads a dump with async calls: one thread's runtime runs them.
@@ -33,9 +32,12 @@ zip.workspace = true
 default = ["native-symbols"]
 native-symbols = ["minidump-unwind/debuginfo"]
 
+# The app and its monitor (Windows only): their key and challenges, the HMAC-SHA256 they prove
+# themselves with, and the dump.
 [target.'cfg(windows)'.dependencies]
 getrandom.workspace = true
 minidump-writer.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
