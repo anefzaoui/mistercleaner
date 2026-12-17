@@ -69,8 +69,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # python3 on GitHub's runners; a self-hosted Windows runner may have only `python` (and
+      # PowerShell as its default shell, hence bash).
       - name: tools/ci/tests
-        run: python3 -I -m unittest discover -s tools/ci/tests
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" -I -m unittest discover -s tools/ci/tests
 
   build:
     name: rust (${{ matrix.os }})
