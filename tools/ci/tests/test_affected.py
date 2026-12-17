@@ -752,6 +752,24 @@ class Reads(unittest.TestCase):
             ("t-a", "tools/gen.rs", "art/logo.png"),
         ])
 
+    def test_build_script_named_in_the_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
+                "crates/a/gen.rs": 'fn main() { println!("cargo:rerun-if-changed=../../art/logo.png"); }',
+                "art/logo.png": "png"})
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual(found, [("t-a", "crates/a/gen.rs", "art/logo.png")])
+
+    def test_test_bench_and_example_paths(self):
+        manifest = "".join(f'[[{k}]]\nname = "{k}"\npath = "../../shared/{k}.rs"\n'
+                           for k in ("test", "bench", "example"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": manifest}, {
+                f"shared/{k}.rs": "" for k in ("test", "bench", "example")})
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual([r for _, _, r in found],
+                         ["shared/bench.rs", "shared/example.rs", "shared/test.rs"])
+
     def test_untracked_files_are_not_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": ""}, {
