@@ -37,6 +37,37 @@ PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
 UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
 JOIN = re.compile(r'\.join\(\s*"([^"]+)"')
+# The crate's folder and the steps a path takes from it: `Path::new(...)`'s closing bracket (first
+# only), `.parent()`, `.ancestors().nth(n)`, `.join("...")`, and what unwraps or copies them.
+MANIFEST_DIR = re.compile(r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
+STEP = re.compile(
+    r'\s*(?:(?P<close>\))'
+    r'|\.parent\(\)'
+    r'|\.ancestors\(\)\s*\.nth\(\s*(?P<nth>\d+)\s*\)'
+    r'|\.join\(\s*"(?P<join>[^"]+)"\s*\)'
+    r'|\.unwrap\(\)|\.expect\(\s*"[^"]*"\s*\)|\?|\.to_path_buf\(\)|\.to_owned\(\))')
+
+
+def manifest_chains(text: str, crate: Path) -> list[Path]:
+    """Where each `env!("CARGO_MANIFEST_DIR")` path ends after its steps, the way Rust's Path
+    takes them (by the names, not the disk): `Path::new(env!(...)).parent().unwrap().join("x")`
+    is the crate's parent's x."""
+    out = []
+    for m in MANIFEST_DIR.finditer(text):
+        p, pos, steps = crate, m.end(), 0
+        while (s := STEP.match(text, pos)) is not None:
+            if s.group("close") is not None and steps:
+                break  # a bracket that closes something else
+            if s.group(0).strip() == ".parent()":
+                p = p.parent
+            elif s.group("nth") is not None:
+                for _ in range(int(s.group("nth"))):
+                    p = p.parent
+            elif s.group("join") is not None:
+                p = p / s.group("join")
+            pos, steps = s.end(), steps + 1
+        out.append(p)
+    return out
 
 
 def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "") -> Path:
