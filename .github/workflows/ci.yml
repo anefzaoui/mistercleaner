@@ -185,6 +185,11 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && needs.ci-ok.result != 'success' }}
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
+    # One at a time across runs, so a push's run and the nightly can't both find no issue and
+    # both open one; the second waits and comments on the first's issue instead.
+    concurrency:
+      group: ci-failure-issue
+      cancel-in-progress: false
     permissions:
       issues: write
     steps:
