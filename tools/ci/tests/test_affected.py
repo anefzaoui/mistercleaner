@@ -244,6 +244,16 @@ class GraphTests(unittest.TestCase):
     def test_a_top_crate_reaches_only_itself(self):
         self.assertEqual(chain().dependents({"t-app"}), {"t-app": None})
 
+    def test_a_patched_member_reaches_every_member(self):
+        g = chain()
+        g.patched = {"t-lone"}
+        self.assertEqual(set(g.dependents({"t-lone"})), {"t-base", "t-mid", "t-app", "t-lone"})
+
+    def test_a_patched_member_is_reached_only_by_its_users(self):
+        g = chain()
+        g.patched = {"t-lone"}
+        self.assertEqual(set(g.dependents({"t-base"})), {"t-base", "t-mid", "t-app"})
+
     def test_diamond(self):
         g = affected.Graph(
             dirs={}, deps={"b": set(), "l": {"b"}, "r": {"b"}, "top": {"l", "r"}})
