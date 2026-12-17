@@ -169,3 +169,19 @@ fn a_hyper_v_root_is_told_from_a_virtual_machine() {
     let id = Ident::read(&Leaves(guest));
     assert!(!id.hypervisor.unwrap().root);
 }
+
+#[test]
+fn each_thread_reads_its_apic_id_and_core_type() {
+    let t = Thread::read(&intel());
+    assert_eq!(t.apic, 16);
+    assert_eq!(t.core_type, Some(CoreType::Performance));
+    // Without topology leaves, leaf 1's 8-bit id; not hybrid, no type.
+    let mut v = amd().0;
+    for e in &mut v {
+        if e.0 == (1, 0) {
+            e.1[1] = 6 << 24;
+        }
+    }
+    let t = Thread::read(&Leaves(v));
+    assert_eq!((t.apic, t.core_type), (6, None));
+}
