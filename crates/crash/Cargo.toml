@@ -42,10 +42,9 @@ sha2.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-# examples/crashy.rs (the end-to-end test's crashing program) asks for its window thread's id and
-# turns Windows' error boxes off.
+# examples/crashy.rs (the end-to-end test's crashing program) turns Windows' error boxes off.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Threading", "Win32_System_Diagnostics_Debug"] }
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Debug"] }
 
 [lints]
 workspace = true
