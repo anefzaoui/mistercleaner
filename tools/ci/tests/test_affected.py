@@ -579,7 +579,29 @@ def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
     return sorted(set(out))
 
 
+def tracked_workspace(tmp: str, crates: dict[str, str], files: dict[str, str]) -> Path:
+    """workspace() with `files` (path -> text) written and added to a new git repository."""
+    root = workspace(Path(tmp).resolve(), crates)
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    return root
+
+
 class Reads(unittest.TestCase):
+    def test_untracked_files_are_not_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": ""}, {
+                "data/x.txt": "x", "crates/a/src/lib.rs": 'include_str!("../../../data/x.txt");'})
+            # Written after `git add`: a scratch file git doesn't know.
+            (root / "crates" / "a" / "src" / "scratch.rs").write_text(
+                'include_str!("../../../data/y.txt");', encoding="utf-8")
+            (root / "data" / "y.txt").write_text("y", encoding="utf-8")
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual(found, [("t-a", "crates/a/src/lib.rs", "data/x.txt")])
+
     def test_every_form_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
