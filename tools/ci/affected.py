@@ -432,3 +432,14 @@ def summary(d: Decision) -> str:
     return "\n".join(lines) + "\n"
 
 
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    ap.add_argument("--base")
+    ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--event", default="pull_request")
+    ap.add_argument("--files-from")
+    ap.add_argument("--github-output", action="store_true")
+    ap.add_argument("--summary", action="store_true")
+    ap.add_argument("--repo", help="the checkout to judge (default: this file's): CI runs the "
+                    "base branch's copy of this file on the pull request's checkout")
+    args = ap.parse_args(argv)
