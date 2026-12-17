@@ -229,6 +229,18 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
     }
 }
 
+/// Whether a window's title bar is drawn dark (DWM attribute 20, as [`title_bar`] sets it), read
+/// back from DWM. `None` where DWM doesn't know attribute 20: Windows 7 and 8 (no dark title bar
+/// at all) and Windows 10 before 20H1 (which used 19); there the attribute is only ever set.
+pub fn title_bar_dark(h: &impl raw_window_handle::HasWindowHandle) -> Option<bool> {
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    let w = hwnd(h)?;
+    let mut on: i32 = 0;
+    // SAFETY: the handle is the live window's; `on` is a 4-byte BOOL buffer of the size given.
+    let r = unsafe { DwmGetWindowAttribute(w as _, 20, (&mut on as *mut i32).cast(), 4) };
+    (r == 0).then_some(on != 0)
+}
+
 /// Whether Windows' apps are dark: `AppsUseLightTheme` is 0 under the user's Personalize key
 /// (Windows 10 and 11). Absent (Windows 7 and 8) or unreadable: light.
 pub fn apps_use_dark_theme() -> bool {
