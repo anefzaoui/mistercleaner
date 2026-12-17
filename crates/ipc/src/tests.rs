@@ -338,7 +338,7 @@ fn a_data_folder_made_now_is_told_from_one_that_was_there() {
 /// it is a portable copy's is kept as such, not told from how its path is written.
 #[test]
 fn the_data_folder_is_the_path_it_was_taken_by() {
-    let held = |p: &Path| Ok(PathBuf::from("held").join(p));
+    let held = |p: &Path| Ok::<_, String>(PathBuf::from("held").join(p));
     let got = choose_data_dir(
         None,
         || Some(PathBuf::from("portable")),
@@ -871,4 +871,42 @@ fn tokens_are_random() {
         .map(|h| h.join().unwrap())
         .collect();
     assert_eq!(firsts.len(), 16);
+}
+
+/// Two copies starting at the same moment (#84): the first is setting the profile's folder aside
+/// (open without sharing delete), so the second's hold meets it busy. The second tries again,
+/// waiting a moment each time, and takes the same folder once the first is done, rather than
+/// passing over to the next place. Deterministic: the busy folder is a hook, and so are the
+/// pauses (nothing sleeps).
+#[test]
+fn a_place_another_copy_holds_for_a_moment_is_waited_for() {
+    let roaming = PathBuf::from("roaming");
+    let local = PathBuf::from("local");
+    let places = || vec![roaming.clone(), local.clone()];
+    let tries = std::cell::Cell::new(0);
+    // Busy for the first two tries: the other copy's set-aside.
+    let take = |p: &Path| {
+        if p != roaming {
+            return Ok(p.to_owned());
+        }
+        tries.set(tries.get() + 1);
+        if tries.get() <= 2 {
+            Err(Refused {
+                why: "roaming is open in another program: not used".into(),
+                busy: true,
+            })
+        } else {
+            Ok(p.to_owned())
+        }
+    };
+    let pauses = std::cell::Cell::new(0);
+    let pause = || {
+        pauses.set(pauses.get() + 1);
+        true
+    };
+    let got = choose_waiting(None, || None, places, take, writes, no_aside, pause);
+    assert_eq!(got.dir, Some(roaming), "{:?}", got.refused);
+    assert_eq!(tries.get(), 3);
+    assert_eq!(pauses.get(), 2, "one pause before each new try");
+    assert!(got.refused.is_empty(), "{:?}", got.refused);
 }

@@ -220,15 +220,35 @@ pub fn data_dir_made() -> bool {
 fn resolved() -> Resolved {
     static RESOLVED: OnceLock<Resolved> = OnceLock::new();
     once(&RESOLVED, || {
-        choose_data_dir(
+        choose_waiting(
             chosen_dir(),
             || portable_folder(&program_dir()?),
             profile_places,
-            take_dir,
+            take,
             writable::probe,
             set_aside,
+            pause_while_busy(BUSY_WAIT),
         )
     })
+}
+
+/// How long a copy waits, in all, for a profile's place that another program holds without
+/// sharing it (another copy setting it aside at that very moment: a matter of microseconds),
+/// before it passes over to the next place (#84).
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+
+/// A pause between two tries of a busy place ([`choose_waiting`]): a short sleep, as long as
+/// `wait` hasn't passed since the first; false once it has.
+fn pause_while_busy(wait: Duration) -> impl FnMut() -> bool {
+    let mut until = None;
+    move || {
+        let until = *until.get_or_insert_with(|| std::time::Instant::now() + wait);
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        true
+    }
 }
 
 /// `MCL_DATA_DIR`, when it is read in this build ([`DATA_DIR_VAR_READ`]), set and not empty.
@@ -252,17 +272,35 @@ fn profile_places() -> Vec<PathBuf> {
     places
 }
 
+/// [`choose_waiting`] that never waits for a busy place (the order's own tests).
+#[cfg(test)]
+fn choose_data_dir<E: Into<Refused>>(
+    chosen: Option<PathBuf>,
+    portable: impl FnOnce() -> Option<PathBuf>,
+    profile: impl FnOnce() -> Vec<PathBuf>,
+    take: impl Fn(&Path) -> Result<PathBuf, E>,
+    probe: impl Fn(&Path) -> Result<(), String>,
+    set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
+) -> Resolved {
+    choose_waiting(chosen, portable, profile, take, probe, set_aside, || false)
+}
+
 /// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else the
 /// first of the profile's places, each used only when `take` accepts it (and, the portable one,
 /// when `probe` can write in it), by the path `take` gives. Each later place is looked for only
 /// when the earlier ones aren't there or were refused.
-fn choose_data_dir(
+///
+/// A profile's place refused only for being busy ([`Refused::busy`]: another copy starting at the
+/// same moment is setting it aside) is to be tried again for as long as `pause` says yes (it
+/// waits a moment each time), so that the two copies don't end up in different folders (#84).
+fn choose_waiting<E: Into<Refused>>(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
     profile: impl FnOnce() -> Vec<PathBuf>,
-    take: impl Fn(&Path) -> Result<PathBuf, String>,
+    take: impl Fn(&Path) -> Result<PathBuf, E>,
     probe: impl Fn(&Path) -> Result<(), String>,
     set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
+    _pause: impl FnMut() -> bool,
 ) -> Resolved {
     let mut refused = Vec::new();
     let mut aside = Vec::new();
@@ -276,7 +314,9 @@ fn choose_data_dir(
     // Taken, and whether it was made now (it wasn't there before).
     let take = |dir: &Path| {
         let there = std::fs::symlink_metadata(dir).is_ok();
-        take(dir).map(|held| (held, !there))
+        take(dir)
+            .map(|held| (held, !there))
+            .map_err(|e| e.into().why)
     };
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
