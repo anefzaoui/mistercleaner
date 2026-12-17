@@ -177,11 +177,11 @@ fn the_engine_never_touches_its_own_folders() {
     let mut engine = env.open();
     let preview = engine.preview("Test", changes);
     for item in &preview.items {
-        // Through the junction it is refused as a link already.
+        // Through the junction it is refused as a link already, with a `..` as such.
         assert!(
             matches!(
                 item.action,
-                Action::Refused(Refusal::OwnFiles) | Action::Refused(Refusal::Link)
+                Action::Refused(Refusal::OwnFiles | Refusal::Link | Refusal::DotPart)
             ),
             "{:?}: {:?}",
             item.change,
