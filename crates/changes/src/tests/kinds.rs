@@ -213,7 +213,8 @@ fn menu_entry_round_trips() {
             }
             MenuHide::Blocked { clsid }
         } else {
-            let verb = RegKey::new(RegRoot::ClassesRoot, &format!(r"*\shell\Verb{i}"));
+            // Named in the hive it is in: HKCR is a view, refused.
+            let verb = hkcu(&format!(r"Software\Classes\*\shell\Verb{i}"));
             env.fake.put_value(&verb, "", RegValue::sz("Do it"));
             MenuHide::LegacyDisable { verb }
         };
