@@ -20,6 +20,8 @@ changelog says.
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+  - 📋 Never clean Mister Cleaner's own files; sweep the staging files a killed write leaves, at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
+  - 📋 Settings: a newer version's file, or one a migration damaged, never falls back to the defaults ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
 

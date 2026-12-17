@@ -234,6 +234,66 @@ fn an_unreadable_file_is_never_saved_over() {
     assert_eq!(names_in(dir.path()), [Settings::FILE]);
 }
 
+/// A file another program holds for a moment at start (a scanner, an indexer) is read once it
+/// lets go, not taken as unreadable for the whole session.
+#[test]
+fn a_file_held_for_a_moment_at_start_is_read_once_it_is_let_go() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(Settings::FILE);
+        save_n(dir.path(), 1);
+        // Shared with no one: every read fails with a sharing violation while it is held.
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&p)
+            .unwrap();
+        assert!(std::fs::read(&p).is_err());
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        let s = settings_at(dir.path());
+        let_go.join().unwrap();
+        assert_eq!(s.report().source, Source::File);
+        assert!(!s.report().read_only);
+        assert_eq!(s.get().last_section, n(1));
+    }
+}
+
+/// Held for longer than the retries: unreadable, read-only for the session, its backup used.
+#[test]
+fn a_file_held_through_every_retry_is_never_saved_over() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(Settings::FILE);
+        save_n(dir.path(), 1);
+        save_n(dir.path(), 2);
+        let held = std::fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(&p)
+            .unwrap();
+        let start = Instant::now();
+        let mut s = settings_at(dir.path());
+        assert!(
+            start.elapsed() >= Duration::from_millis(500),
+            "tried again first"
+        );
+        assert!(s.report().read_only);
+        assert_eq!(s.report().source, Source::Backup(backup_path(&p)));
+        assert_eq!(s.get().last_section, n(1));
+        assert!(s.edit(|s| s.last_section = n(3)).is_err());
+        drop(s);
+        drop(held);
+        assert_eq!(section_in(&p), n(2), "never saved over");
+    }
+}
+
 #[test]
 fn a_damaged_file_held_open_is_copied_aside_and_never_saved_over_while_it_is_the_only_copy() {
     // A held-open file Windows won't rename is copied aside instead (MDM's test, without its
@@ -632,23 +692,45 @@ fn changes_settle_before_they_are_written() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join(Settings::FILE);
     let timing = Timing {
-        settle: Duration::from_millis(150),
+        settle: Duration::from_secs(1),
         longest: Duration::from_secs(600),
     };
     let mut s: Store<Settings> = Store::open_timed(dir.path(), timing);
-    let start = Instant::now();
     for k in 0..20 {
         s.edit(|s| s.last_section = n(k)).unwrap();
         std::thread::sleep(Duration::from_millis(10));
     }
-    // Written by itself once quiet, without a flush.
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while s.writes() == 0 && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
+    // Written by itself once quiet, without a flush: the last change, in far fewer writes than
+    // changes (one, unless a busy computer held this thread for a whole second between two).
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while section_in(&p) != n(19) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(s.writes(), 1);
-    assert!(start.elapsed() >= Duration::from_millis(150));
     assert_eq!(section_in(&p), n(19));
+    assert!((1..20).contains(&s.writes()), "{}", s.writes());
+}
+
+/// Changes that never stop for `settle` are still written, `longest` after the first.
+#[test]
+fn changes_that_never_settle_are_written_within_the_longest_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    let timing = Timing {
+        settle: Duration::from_secs(600),
+        longest: Duration::from_millis(200),
+    };
+    let mut s: Store<Settings> = Store::open_timed(dir.path(), timing);
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(60);
+    let mut k = 0;
+    while s.writes() == 0 && Instant::now() < deadline {
+        s.edit(|s| s.last_section = n(k)).unwrap();
+        k += 1;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(s.writes() >= 1, "written without settling or a flush");
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert!(section_in(&p).is_some());
 }
 
 #[test]

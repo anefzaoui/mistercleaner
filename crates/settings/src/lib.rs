@@ -19,7 +19,14 @@
 //!   the newest once changes have settled ([`Timing`]). The bytes last written are kept in memory,
 //!   so the file isn't read again before it is replaced.
 //!
-//! The store takes the data folder as a parameter (`mcl-ipc` finds it).
+//! The store takes the data folder as a parameter (`mcl-ipc` finds it). One store per file per
+//! process: two stores on the same file would each keep their own last bytes and backups.
+//!
+//! Still to come: sweeping the staging files a killed write leaves (`.settings.json.<pid>-<n>.
+//! craft_tmp`) at start, and keeping every cleaner off Mister Cleaner's own files
+//! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)); a newer version's file, or one a
+//! migration damaged, never falling back to the defaults
+//! ([#49](https://github.com/anefzaoui/mistercleaner/issues/49)).
 
 mod file;
 mod saver;

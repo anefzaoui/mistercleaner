@@ -141,7 +141,7 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
     };
     let mut remembered = None;
     let stamp = now_stamp();
-    let found = match std::fs::read(p) {
+    let found = match read_retrying(p, READ_RETRY) {
         Ok(bytes) => match decode::<T>(&bytes) {
             Some(value) => {
                 remembered = Some(bytes);
@@ -178,6 +178,33 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         None => T::default(),
     };
     (value, Loaded { report, remembered })
+}
+
+/// How often a read that another program's lock refuses is tried again at start, and the first
+/// pause (doubled each time, 200 ms at most): about 0.9 s in all, as craft-atomic's rename retry.
+pub(crate) const READ_RETRY: craft_atomic::RenameRetry = craft_atomic::RenameRetry {
+    attempts: 8,
+    first_delay_ms: 10,
+};
+
+/// Read `p`, trying again while another program holds it (an antivirus scanner, an indexer, a
+/// backup tool): a sharing or lock violation, or access denied (which a file being deleted or
+/// replaced also gives). Only then, still refused, is the file taken as unreadable.
+pub(crate) fn read_retrying(p: &Path, retry: craft_atomic::RenameRetry) -> io::Result<Vec<u8>> {
+    let mut bytes = None;
+    craft_atomic::retry_rename(retry, || {
+        bytes = Some(std::fs::read(p)?);
+        Ok(())
+    })?;
+    bytes.ok_or_else(|| io::Error::other("settings: nothing read"))
+}
+
+/// Write a backup copy atomically (beside it, flushed, renamed over it): a full disk or a crash
+/// leaves the earlier backup whole instead of a cut-off one.
+fn write_copy(to: &Path, bytes: &[u8]) -> io::Result<()> {
+    craft_atomic::WriteOptions::default()
+        .with_new_file_permissions(craft_atomic::NewFilePermissions::Private)
+        .atomic_write(to, bytes)
 }
 
 /// Set `file`, which doesn't read, aside as `to`: renamed, or copied when another program holds
@@ -256,7 +283,7 @@ fn keep_generations(p: &Path, disk: &mut Disk) {
     };
     let current = &*current;
     let hash = hash_of(current);
-    let _ = std::fs::write(backup_path(p), current);
+    let _ = write_copy(&backup_path(p), current);
     let (g1, g2) = (generation_path(p, 1), generation_path(p, 2));
     let g1_age = std::fs::metadata(&g1)
         .and_then(|m| m.modified())
@@ -276,7 +303,7 @@ fn keep_generations(p: &Path, disk: &mut Disk) {
         if g1.exists() {
             let _ = std::fs::rename(&g1, &g2);
         }
-        if std::fs::write(&g1, current).is_ok() {
+        if write_copy(&g1, current).is_ok() {
             disk.first_gen = Some(hash);
         }
     }
