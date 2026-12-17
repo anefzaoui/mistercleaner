@@ -310,3 +310,42 @@ fn the_cache_key_includes_the_size() {
     assert_eq!(m.len(), 2);
     assert_eq!(m[&a], 1);
 }
+
+static FAKE_LOADS: AtomicUsize = AtomicUsize::new(0);
+
+/// A source "has" an icon of its size unless it is a missing file; the pixels say their size.
+fn fake_load(s: &Source, px: u32) -> Option<Pixels> {
+    FAKE_LOADS.fetch_add(1, Ordering::SeqCst);
+    if matches!(s, Source::File { path, .. } if path.ends_with("missing.exe")) {
+        return None;
+    }
+    Some(Pixels {
+        w: px,
+        h: px,
+        rgba: vec![255; (px * px * 4) as usize],
+    })
+}
+
+const WAIT: Duration = Duration::from_secs(10);
+
+#[test]
+fn each_size_is_read_once_and_kept_apart() {
+    let l = Loader::new(fake_load, BUDGET, 100);
+    let key = |px| Key {
+        source: Source::Stock(Stock::Folder),
+        px,
+    };
+    // The first ask queues it; the thread reads it, not the caller.
+    assert_eq!(l.status(&key(32)), Status::Loading);
+    assert_eq!(l.status(&key(64)), Status::Loading);
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key(32)), Status::Ready);
+    assert_eq!(l.status(&key(64)), Status::Ready);
+    assert_eq!(l.pixels(&key(32)).unwrap().w, 32);
+    assert_eq!(l.pixels(&key(64)).unwrap().w, 64);
+    // Asked again: read from the cache, not again.
+    let _ = l.status(&key(32));
+    assert!(l.settle(WAIT));
+    assert_eq!(l.loads(), 2);
+    assert_eq!(l.bytes(), (32 * 32 + 64 * 64) * 4);
+}
