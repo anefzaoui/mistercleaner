@@ -140,7 +140,11 @@ their paths do or their file ids do (a short 8.3 name and the long one are one p
 `System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as
 `WOW6432Node` where WOW64 redirects (Microsoft's table of shared and redirected keys, Windows 7
 and later) and WOW64's compatibility links folded, `CurrentControlSet` as the control set
-`SYSTEM\Select` names. Own keys and exclusions are matched in both views. Changes through `HKCR`
+`SYSTEM\Select` names (an unreadable or invalid `Select\Current` keeps the engine closed),
+its `Hardware Profiles\Current` as `Hardware Profiles\0001` (what `HKCC` shows). Only `\`
+separates a key's parts: `/` is part of a name. The engine hands the system only these real
+keys, and the system opens each part with `REG_OPTION_OPEN_LINK` and refuses a link key anywhere
+on the way (`KeyLink`). Own keys and exclusions are matched in both views. Changes through `HKCR`
 or `HKCC` are refused (views of other keys, where a write can land in another hive than the one
 read; an exclusion through them holds for every key they show). Registry changes are refused for
 the program's own keys and for excluded keys, and a key is never removed when an exclusion lies
