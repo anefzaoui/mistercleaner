@@ -475,3 +475,31 @@ pub enum CoreType {
     Performance,
     Efficient,
 }
+
+impl Thread {
+    pub fn read(c: &impl Cpuid) -> Thread {
+        let max = c.cpuid(0, 0)[0];
+        let mut apic = c.cpuid(1, 0)[1] >> 24;
+        for leaf in [0x1F, 0xB] {
+            if leaf <= max {
+                let t = c.cpuid(leaf, 0);
+                // A leaf the processor implements has a level type at sub-leaf 0.
+                if (t[2] >> 8) & 0xFF != 0 {
+                    apic = t[3];
+                    break;
+                }
+            }
+        }
+        let hybrid = max >= 7 && c.cpuid(7, 0)[3] & (1 << 15) != 0;
+        let core_type = if hybrid && max >= 0x1A {
+            match c.cpuid(0x1A, 0)[0] >> 24 {
+                0x40 => Some(CoreType::Performance),
+                0x20 => Some(CoreType::Efficient),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        Thread { apic, core_type }
+    }
+}
