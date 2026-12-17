@@ -111,3 +111,21 @@ pub fn link(bps: u64) -> String {
         format!("{:.0} Mbit/s", bps as f64 / 1e6)
     }
 }
+
+/// "27.2 GB of 63.7 GB (42 %)" and the share as a fraction for a bar.
+pub fn share(used: u64, total: u64) -> (String, f32) {
+    let f = if total == 0 {
+        0.0
+    } else {
+        used as f64 / total as f64
+    };
+    (
+        format!(
+            "{} of {} ({:.0} %)",
+            fmt::bytes(round_tenth(used)),
+            fmt::bytes(round_tenth(total)),
+            f * 100.0
+        ),
+        f as f32,
+    )
+}
