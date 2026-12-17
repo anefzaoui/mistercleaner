@@ -42,7 +42,7 @@ fn a_folder_swapped_for_a_junction_after_the_preview_is_left_alone() {
             in_root(r"D:\Cache\keep.tmp", r"D:\Cache"),
         ],
     );
-    assert!(preview.items.iter().all(|i| i.action == Action::Apply));
+    assert!(preview.items().iter().all(|i| i.action == Action::Apply));
 
     // Another program swaps D:\Cache\a for a junction to the person's documents, where a file of
     // the same name, size and time waits.
@@ -51,7 +51,7 @@ fn a_folder_swapped_for_a_junction_after_the_preview_is_left_alone() {
     env.fake.put_file(&precious.join("1.tmp"), 10);
     assert_eq!(
         env.fake.file(&p(r"D:\Cache\a\1.tmp")),
-        preview.items[0].old_path(),
+        preview.items()[0].old_path(),
         "the swap is invisible to the path's own state"
     );
 
@@ -87,7 +87,7 @@ fn a_link_as_the_target_or_on_its_path_is_refused_in_the_preview() {
             Change::remove_empty_folder(p(r"D:\Link")),
         ],
     );
-    for item in &preview.items {
+    for item in preview.items() {
         assert_eq!(
             item.action,
             Action::Refused(Refusal::Link),
@@ -117,7 +117,7 @@ fn the_declared_root_is_checked_by_identity() {
             in_root(r"D:\Root.\d.tmp", r"D:\Root"),
         ],
     );
-    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
     assert_eq!(
         actions,
         vec![
@@ -167,8 +167,11 @@ fn a_file_with_other_hard_links_is_never_emptied() {
         "Test",
         vec![truncate(r"D:\Logs\a.log"), truncate(r"D:\Logs\b.log")],
     );
-    assert_eq!(preview.items[0].action, Action::Refused(Refusal::HardLinks));
-    assert_eq!(preview.items[1].action, Action::Apply);
+    assert_eq!(
+        preview.items()[0].action,
+        Action::Refused(Refusal::HardLinks)
+    );
+    assert_eq!(preview.items()[1].action, Action::Apply);
     // A hard link made after the preview is caught when the change is made.
     env.fake
         .hard_link(&p(r"D:\Logs\b.log"), &p(r"D:\Other\b-too.log"));
@@ -249,7 +252,7 @@ fn exclusions_are_left_alone_and_never_removed_with_what_holds_them() {
         ],
         exclusions,
     );
-    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
     assert_eq!(
         actions,
         vec![
@@ -289,7 +292,7 @@ fn a_dot_dot_part_cannot_leave_the_declared_root() {
             in_root(r"D:\Cache\x.tmp", r"D:\Cache\sub\.."),
         ],
     );
-    for item in &preview.items {
+    for item in preview.items() {
         assert_eq!(
             item.action,
             Action::Refused(Refusal::DotPart),

@@ -177,7 +177,7 @@ fn the_engine_never_touches_its_own_folders() {
     });
     let mut engine = env.open();
     let preview = engine.preview("Test", changes);
-    for item in &preview.items {
+    for item in preview.items() {
         // Through the junction it is refused as a link already, with a `..` as such.
         assert!(
             matches!(
@@ -276,7 +276,7 @@ fn folders_go_only_once_empty_and_come_back_with_their_files() {
             Change::remove_empty_folder(p(r"D:\Cache\b\keep.dat")),
         ],
     );
-    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
     assert_eq!(
         actions,
         vec![
@@ -399,7 +399,7 @@ fn only_what_is_on_the_holding_areas_volume_is_taken() {
             Change::remove(p(r"D:\Stick\w.tmp")),
         ],
     );
-    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
     assert_eq!(
         actions,
         vec![

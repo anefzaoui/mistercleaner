@@ -56,7 +56,7 @@ fn its_own_keys_are_found_under_every_name() {
             },
         ],
     );
-    for item in &preview.items {
+    for item in preview.items() {
         assert_eq!(
             item.action,
             Action::Refused(Refusal::OwnFiles),
@@ -82,7 +82,10 @@ fn exclusions_hold_under_every_name() {
             keys: vec![keep],
         },
     );
-    assert_eq!(preview.items[0].action, Action::Refused(Refusal::Excluded));
+    assert_eq!(
+        preview.items()[0].action,
+        Action::Refused(Refusal::Excluded)
+    );
 }
 
 #[test]
@@ -105,7 +108,7 @@ fn two_names_of_one_key_overlap_in_a_batch() {
         ],
     );
     assert_eq!(
-        preview.items[1].action,
+        preview.items()[1].action,
         Action::Refused(Refusal::Overlaps(1))
     );
 }
@@ -127,7 +130,7 @@ fn the_merged_views_are_refused() {
             },
         ],
     );
-    for item in &preview.items {
+    for item in preview.items() {
         assert_eq!(item.action, Action::Refused(Refusal::MergedView));
     }
 }
@@ -166,7 +169,7 @@ fn hives_and_trunks_are_never_removed_whole() {
             .map(|key| Change::DeleteKey { key: key.clone() })
             .collect(),
     );
-    for item in &preview.items {
+    for item in preview.items() {
         assert!(
             matches!(
                 item.action,
@@ -199,7 +202,7 @@ fn an_exclusion_through_hkcr_holds_for_both_classes_keys() {
             keys: vec![RegKey::new(RegRoot::ClassesRoot, ".keep")],
         },
     );
-    for item in &preview.items {
+    for item in preview.items() {
         assert_eq!(item.action, Action::Refused(Refusal::Excluded));
     }
 }

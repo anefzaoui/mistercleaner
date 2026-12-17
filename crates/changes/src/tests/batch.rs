@@ -52,7 +52,7 @@ fn preview_lists_each_change_and_changes_nothing() {
         "{}",
         lines[3]
     );
-    assert_eq!(preview.items[3].action, Action::Missing);
+    assert_eq!(preview.items()[3].action, Action::Missing);
     // The log's form names no path, key or value.
     let summary = preview.summary();
     assert_eq!(
@@ -271,7 +271,7 @@ fn overlapping_changes_in_one_batch_are_refused() {
             },
         ],
     );
-    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
     assert_eq!(
         actions,
         vec![
@@ -303,7 +303,7 @@ fn overlapping_changes_in_one_batch_are_refused() {
             Change::remove(p(r"D:\Junk2")),
         ],
     );
-    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
     assert_eq!(
         actions,
         vec![

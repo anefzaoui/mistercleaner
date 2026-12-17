@@ -237,16 +237,38 @@ fn value_name(name: &str) -> String {
     }
 }
 
-/// Exactly what a batch will change, before it runs.
+/// Exactly what a batch will change, before it runs. Only [`Engine::preview`] makes one, and
+/// nothing changes it after: [`Engine::run`] makes what it says and nothing else, and leaves
+/// alone what it excluded.
+///
+/// ```compile_fail
+/// fn widen(preview: &mut mcl_changes::Preview) {
+///     preview.exclusions = Default::default();
+/// }
+/// ```
 #[derive(Clone, Debug)]
 pub struct Preview {
-    pub title: String,
-    pub items: Vec<PreviewItem>,
+    title: String,
+    items: Vec<PreviewItem>,
     /// What the batch leaves alone, checked again when it runs.
-    pub exclusions: Exclusions,
+    exclusions: Exclusions,
 }
 
 impl Preview {
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// Each change, in order, with what will happen to it.
+    pub fn items(&self) -> &[PreviewItem] {
+        &self.items
+    }
+
+    /// What the batch leaves alone.
+    pub fn exclusions(&self) -> &Exclusions {
+        &self.exclusions
+    }
+
     /// The changes that will be made.
     pub fn to_apply(&self) -> impl Iterator<Item = &PreviewItem> {
         self.items.iter().filter(|i| i.action == Action::Apply)

@@ -17,7 +17,7 @@ fn round_trip(env: &Env, engine: &mut Engine<FakeSystem>, change: Change) {
     let before = env.fake.snapshot();
     let preview = engine.preview("Test", vec![change.clone()]);
     let report = engine.run(&preview, &mut yes).expect("batch runs");
-    if preview.items[0].action == Action::AlreadyDone {
+    if preview.items()[0].action == Action::AlreadyDone {
         assert_eq!(report.outcome, Outcome::NothingToDo);
         assert_eq!(env.fake.snapshot(), before);
         return;
@@ -297,7 +297,7 @@ fn an_uninstaller_registered_for_the_account_is_never_run() {
         );
         let preview = engine.preview("Apps", vec![Change::RemovePackage { package }]);
         assert_eq!(
-            preview.items[0].action,
+            preview.items()[0].action,
             crate::Action::Refused(crate::Refusal::UserUninstaller),
             "{id}"
         );
