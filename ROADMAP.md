@@ -26,6 +26,7 @@ changelog says.
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
+- 🔄 Dark mode for the whole app (follow Windows, light, dark) ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
 
 ## Later
 
