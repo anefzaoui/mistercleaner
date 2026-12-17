@@ -110,3 +110,10 @@ class Manifests(unittest.TestCase):
                      '[workspace.dependencies]\nt-a = { path = "crates/a" }\n')
         self.assertEqual(g.deps["t-b"], {"t-a"})
 
+    def test_registry_and_git_dependencies_are_not_crates_here(self):
+        g = graph_of({"a": (
+            '[dependencies]\nserde = "1"\nx = { version = "1" }\n'
+            'y = { git = "https://example.invalid/y" }\nz.workspace = true\n')},
+            '[workspace.dependencies]\nz = "2"\n')
+        self.assertEqual(g.deps["t-a"], set())
+
