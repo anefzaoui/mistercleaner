@@ -51,3 +51,15 @@ ROOT_FULL = [
     ".rustfmt.toml",
 ]
 
+# Inputs outside a crate's own folder, and the crates that read them. Every rule that matches a
+# file applies (a crate's own files get their crate as well). `crates` are package names. A new
+# file a crate reads from outside its folder (include_str!, include_bytes!, a build script, a
+# test reading a file) must be matched here: tools/ci/tests checks every such read.
+@dataclass(frozen=True)
+class Rule:
+    pattern: str
+    crates: tuple[str, ...] = ()
+    why: str = ""
+    unless: tuple[str, ...] = ()  # paths this rule leaves to the others
+
+
