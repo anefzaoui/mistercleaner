@@ -1618,6 +1618,44 @@ pub mod icon {
             Some(icon_pixels(w, h, None, Some(&m[..half]), Some(&m[half..])))
         }
     }
+
+    /// The icon at `index` in `file` (an .exe, .dll or .ico; a negative index is a resource id),
+    /// made at `px` x `px` from the file's nearest stored size (its 256 px art where it has it).
+    pub fn from_file(file: &Path, index: i32, px: u32) -> Option<Pixels> {
+        let px = px.clamp(1, MAX);
+        let f = wide(file.as_os_str());
+        let mut large: HICON = null_mut();
+        // SAFETY: f is NUL-terminated; the size's low word is the large icon's, the small one
+        // isn't asked for. The icon is ours to destroy.
+        let hr = unsafe { SHDefExtractIconW(f.as_ptr(), index, 0, &mut large, null_mut(), px) };
+        let icon = Icon(large);
+        if hr == 0
+            && !icon.0.is_null()
+            && let Some(p) = hicon_pixels(icon.0)
+        {
+            return Some(p);
+        }
+        drop(icon);
+        let (mut h, mut id): (HICON, u32) = (null_mut(), 0);
+        // SAFETY: room for one icon and its id; the icon is ours to destroy.
+        let n = unsafe {
+            PrivateExtractIconsW(
+                f.as_ptr(),
+                index,
+                px as i32,
+                px as i32,
+                &mut h,
+                &mut id,
+                1,
+                0,
+            )
+        };
+        let icon = Icon(h);
+        if n == 0 || n == u32::MAX || icon.0.is_null() {
+            return None;
+        }
+        hicon_pixels(icon.0)
+    }
 }
 
 #[cfg(test)]
