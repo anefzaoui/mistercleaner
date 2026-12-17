@@ -37,6 +37,12 @@ pub const TITLE: Style = Style {
     underline: false,
 };
 
+/// The font's height in physical pixels at `ppp` pixels per point, rounded as Windows rounds a
+/// font for a DPI (MulDiv: a half rounds up): 11 px is 14 at 125 %, 17 at 150 %, 22 at 200 %.
+pub fn scaled_px(px: i32, ppp: f32) -> i32 {
+    ((f64::from(px) * f64::from(ppp)).round() as i32).max(1)
+}
+
 struct Drawn {
     tex: egui::TextureHandle,
     size: egui::Vec2,
@@ -222,4 +228,23 @@ pub fn measure(face: &str, px: i32, bold: bool, s: &str) {
         y0,
         y1
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_font_is_scaled_and_rounded_as_windows_rounds_it() {
+        assert_eq!(scaled_px(11, 1.0), 11);
+        assert_eq!(scaled_px(11, 1.25), 14); // 13.75
+        assert_eq!(scaled_px(11, 1.5), 17); // 16.5: a half rounds up
+        assert_eq!(scaled_px(11, 1.75), 19); // 19.25
+        assert_eq!(scaled_px(11, 2.0), 22);
+        assert_eq!(scaled_px(11, 2.5), 28); // 27.5
+        assert_eq!(scaled_px(18, 1.25), 23); // 22.5
+        assert_eq!(scaled_px(18, 1.5), 27);
+        // Never nothing, however small the scale.
+        assert_eq!(scaled_px(1, 0.25), 1);
+    }
 }
