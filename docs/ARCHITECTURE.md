@@ -18,19 +18,23 @@ is also scrubbed of account folders. The folder name after a folder of accounts'
 or short (8.3) form, and as `<user>` for any other account.
 
 Crash and freeze reports work as Mister Download Manager's do. The app starts a second copy of
-itself, the monitor (`--crash-monitor <socket> --data <dir> --parent <pid>`), and never writes
-its own dump: when it crashes, panics or its window stops answering, it asks, and the monitor
-writes a minidump of every thread from outside (`client.rs`, `monitor.rs`). The two meet on a
-Unix domain socket in the temp folder, or on 127.0.0.1 with a secret where Windows has none
-(Windows 7 and 8.x, `loopback.rs`). The monitor's standard input is a pipe only the app holds:
-Windows closes it when the app ends, however it ends. An app gone without its clean mark leaves
-a report too (kind `exit`, no dump). A report (`report.rs`, in `<data>\crashes\` beside its
-`.dmp`) has a stable signature (the first of Mister Cleaner's own functions on the stack that
-matters), a freeze's verdict (running, waiting, starved, over before the snapshot), the stacks
-named from a release's `.sym` files or the program's own PDB (`analyze.rs`), the log's last
-lines, and every account's folder hidden as in the log. `mcl-symbolicate` reads a `.dmp` with a
-release's symbols zip. The app's side (the panic hook, the freeze watchdog, starting the monitor,
-the report window) comes with its wiring.
+itself, the monitor (`--crash-monitor --data <dir> --parent <pid>`), and never writes its own
+dump: when it crashes, panics or its window stops answering, it asks, and the monitor writes a
+minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's process only. The
+two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
+standard input, the monitor says its port over its standard output (both pipes only the two
+hold), and each connection proves both sides with that key before anything else is said. The
+standard input also tells the monitor the app has ended: Windows closes it however the app ends.
+An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
+was ending the session. A report (`report.rs`, in `<data>\crashes\` beside its `.dmp`, both new
+files, never written through a junction or a link) has a stable signature (the first of Mister
+Cleaner's own functions on the stack that matters), a freeze's verdict (running, waiting,
+starved, over before the snapshot), the stacks named from a release's `.sym` files or the
+program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in
+the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
+dump names only with `--native-debug-info`, and only on a local drive. The app's side (the panic
+hook, the freeze watchdog, starting the monitor, the session's end, the report window) comes
+with its wiring.
 
 The app's own files:
 
