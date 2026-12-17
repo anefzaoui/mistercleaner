@@ -156,6 +156,10 @@ def matches(path: str, pattern: str) -> bool:
 class Graph:
     dirs: dict[str, str]  # crate folder (relative, "crates/app") -> package name
     deps: dict[str, set[str]]  # package -> workspace packages it depends on (any kind)
+    # Members swapped in for an outside crate ([patch.*] or [replace]). Any crate may build with
+    # one through an outside crate (the app uses eframe, which uses a patched winit), which the
+    # members' manifests don't show: a change to one reaches every member.
+    patched: set[str] = field(default_factory=set)
 
     def owner(self, path: str) -> str | None:
         best = None
