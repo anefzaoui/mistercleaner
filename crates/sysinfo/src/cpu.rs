@@ -103,3 +103,18 @@ pub struct CpuFacts {
     /// The program's own architecture: what Windows runs it as.
     pub arch: &'static str,
 }
+
+/// The microcode revision in a registry value: 4 bytes (Windows 10 and 11), or 8 with the
+/// revision in the upper 4 (Windows 7 and 8).
+pub fn microcode(v: &RegValue) -> Option<u32> {
+    let RegValue::Binary(b) = v else {
+        return None;
+    };
+    let word = |o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?));
+    let r = match b.len() {
+        4 => word(0),
+        8 => word(4).filter(|&w| w != 0).or_else(|| word(0)),
+        _ => None,
+    }?;
+    (r != 0).then_some(r)
+}
