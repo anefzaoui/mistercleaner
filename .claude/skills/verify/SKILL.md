@@ -20,8 +20,10 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
 - Custom Clean's Analyze, and its search for installed applications, look only at a test
   profile on the maintainer's PC, never at his own folders or registry:
   `MCL_TEST_PROFILE=<folder of fixture files>` (its `registry.txt` lists the registry keys it
-  has). Its states are shown by switches, never by clicks: `MCL_CUSTOM_TAB=applications`,
-  `MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1` (debug builds and the `dev` feature only).
+  has, its `windows.txt` the Windows version). Its states are shown by switches, never by
+  clicks: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1` (debug
+  builds and the `dev` feature only; the ones that start work refuse without a test profile).
+  `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 
 ## 1. Cheap checks
