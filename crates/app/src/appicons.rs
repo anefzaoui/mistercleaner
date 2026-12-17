@@ -449,3 +449,62 @@ pub fn manifest_logo(xml: &str) -> Option<String> {
     let end = xml[start..].find("</Logo>")?;
     Some(xml[start..start + end].trim().to_string()).filter(|s| !s.is_empty())
 }
+
+/// One variant of a packaged app's logo and how well it fits.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Fit {
+    /// Made to show without the tile's coloured plate (full colour), not a plate's glyph.
+    unplated: bool,
+    /// At least the size asked (so only ever reduced).
+    big_enough: bool,
+    /// The nearer the size asked, the better.
+    nearness: std::cmp::Reverse<u32>,
+}
+
+/// The file of `logo` (a path relative to the package's folder, as its manifest names it) that
+/// best fits `px` pixels: Windows keeps each logo in qualified variants beside the plain name
+/// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); a full-colour one, the
+/// smallest at least `px` wide, else the largest. High-contrast variants are left out.
+pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
+    let rel = PathBuf::from(logo.replace('\\', "/"));
+    let file = folder.join(&rel);
+    let dir = file.parent()?.to_path_buf();
+    let stem = file.file_stem()?.to_string_lossy().to_lowercase();
+    let ext = file.extension()?.to_string_lossy().to_lowercase();
+    let mut best: Option<(Fit, PathBuf)> = None;
+    for e in std::fs::read_dir(&dir).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        let Some(middle) = name
+            .strip_prefix(&format!("{stem}."))
+            .and_then(|n| n.strip_suffix(&format!(".{ext}")))
+            .or_else(|| (name == format!("{stem}.{ext}")).then_some(""))
+        else {
+            continue;
+        };
+        let q: Vec<&str> = middle.split('_').filter(|q| !q.is_empty()).collect();
+        if q.iter()
+            .any(|q| q.starts_with("contrast-") && *q != "contrast-standard")
+        {
+            continue;
+        }
+        let Ok((w, h)) = image::image_dimensions(e.path()) else {
+            continue;
+        };
+        let size = w.min(h);
+        let fit = Fit {
+            unplated: q.contains(&"altform-unplated"),
+            big_enough: size >= px,
+            nearness: std::cmp::Reverse(size.abs_diff(px)),
+        };
+        if best.as_ref().is_none_or(|(b, _)| fit > *b) {
+            best = Some((fit, e.path()));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// A packaged app's logo file for `px` pixels, from its install folder.
+pub fn package_logo(folder: &Path, px: u32) -> Option<PathBuf> {
+    let xml = std::fs::read_to_string(folder.join("AppxManifest.xml")).ok()?;
+    package_asset(folder, &manifest_logo(&xml)?, px)
+}
