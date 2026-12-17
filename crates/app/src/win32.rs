@@ -1898,6 +1898,30 @@ pub fn copy_text(s: &str) -> bool {
     }
 }
 
+/// Windows' own folder (`C:\Windows`), as the system has it: never from the environment, which
+/// the account's unelevated programs can set.
+fn system_windows_dir() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` is as long as said, and outlives the call.
+    let n = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    (n > 0 && n < buf.len()).then(|| std::ffi::OsString::from_wide(&buf[..n]).into())
+}
+
+/// Open `target` (a web address, a folder) the way the desktop opens it, through Explorer.
+/// Mister Cleaner runs elevated, and a browser or a folder window started from it directly would
+/// be elevated too; Explorer started from it hands the target to the desktop's own Explorer,
+/// which runs as the user, unelevated.
+pub fn open_in_shell(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    let windows = system_windows_dir()
+        .ok_or_else(|| std::io::Error::other("Windows' folder isn't known"))?;
+    std::process::Command::new(windows.join("explorer.exe"))
+        .arg(target)
+        .spawn()
+        .map(drop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
