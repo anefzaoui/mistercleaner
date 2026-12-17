@@ -212,6 +212,9 @@ static TITLE_BAR_DARK: AtomicBool = AtomicBool::new(false);
 /// The main window's own window procedure, which [`keep_title_bar`] hands every message to; 0
 /// until it is in place.
 static WINDOW_PROC: AtomicIsize = AtomicIsize::new(0);
+/// The main window's handle once [`title_bar`] has seen it (0 before): the clipboard's owner when
+/// the report is copied ([`copy_text`]).
+static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// Draws the main window's title bar dark or light, as the app's theme, and keeps it so
 /// ([`keep_title_bar`]). Windows 10 1809+ and 11 only: Windows 7 and 8 have no dark title bar and
@@ -222,6 +225,7 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
         return;
     };
     TITLE_BAR_DARK.store(dark, Ordering::Relaxed);
+    MAIN_WINDOW.store(w as isize, Ordering::Relaxed);
     set_title_bar(w, dark);
     if WINDOW_PROC.load(Ordering::Relaxed) == 0 {
         let new: KeepTitleBar = keep_title_bar;
