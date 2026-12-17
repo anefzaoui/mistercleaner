@@ -17,9 +17,12 @@ are libraries:
 Mister Cleaner always runs as administrator, while the places its data goes can be changed by any
 program of the user, unelevated. So the data folder is the first of these places that is neither
 a link (a junction, symbolic link or mount point) nor under one, unless an administrator made that
-link (`trust.rs`): a link owned by the Administrators, the system or TrustedInstaller, an owner an
-unelevated program can't give what it makes, is passed (a profile moved to another disk by a
-junction, Windows' own links; `win32.rs` reads the owner):
+link and keeps it (`trust.rs`): owned by the Administrators, the system or TrustedInstaller (an
+owner an unelevated program can't give what it makes), giving the user's unelevated programs no
+right to change or remove it, in a folder that doesn't let them remove what it holds (a profile
+moved to another disk by a junction, Windows' own links; `win32.rs` asks Windows what those
+programs may do). A link an administrator made in the user's own folders is refused: they could
+move it where Mister Cleaner's folder goes.
 
 1. `MCL_DATA_DIR`, read in debug builds (tests, `cargo run`, `tools/dev/shot.ps1`) and with the
    `dev` feature only; a release ignores it. Refused, there is no data folder: a test copy never
@@ -29,16 +32,28 @@ junction, Windows' own links; `win32.rs` reads the owner):
    anywhere, Program Files included). The folder is made when missing, and must take a test write.
 3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
 
+The place taken is made when missing, then held for the run (`win32.rs`): opened without sharing
+delete, so no one can rename, remove or replace it, nor move a folder above it, until the app
+ends, and checked through that handle, so what was checked is what stays: a folder, not a link
+nor a file; and, in an elevated copy, one the user's unelevated programs neither made nor can
+change (owned by the Administrators, the system or TrustedInstaller, giving them no right to
+change it). A folder they made beforehand, waiting where Mister Cleaner's goes or left by a copy
+that wasn't elevated, is refused rather than given the app's rule: whatever they put or linked in
+it would stay. From then on the data folder is the path the held folder has, links resolved (a
+moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
+elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
+
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
 inherited: full control for the Administrators and the system; for the account, read only when
 Mister Cleaner runs elevated (the account's other programs run unelevated under it, so they can
-read the log but can't change, empty or replace the folder, nor rewrite its rule), full control in
-a development copy that isn't elevated. No one else.
+read the log but can't add, change or remove anything in the folder, nor rewrite its rule; the
+folder above it is theirs, so the hold is what keeps the folder itself where it is), full control
+in a development copy that isn't elevated. No one else.
 
 With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
-folder (`MisterCleaner-` and 16 random hex digits), and its first lines say why; it runs without
-settings or single instance.
+folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
+first lines say why; it runs without settings or single instance.
 
 ## One running copy
 
@@ -51,10 +66,17 @@ run with `MCL_NO_FOREGROUND=1` never take the foreground.
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
 again for 10 s: a starting copy takes its command once it listens, and an ending one, which
 answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
-the app again at once still leaves one copy. A lock nobody can take (no data folder, a file in its
-place, an access rule) is not waited for: the copy runs on its own and its log says why. The
+the app again at once still leaves one copy. A launch still turned away after 10 s (a copy that
+holds the lock but doesn't take commands) ends, and says why in `logs\launch.log` in the data
+folder (`mcl.log` is the running copy's alone). A lock nobody can take (no data folder, a file in
+its place, an access rule) is not waited for: the copy runs on its own and its log says why. The
 launch passes its right to the foreground on only once the running copy has taken its command,
 to that copy; the window tries to come forward for a second, then flashes its taskbar button.
+
+When the window closes, the channel's gate closes first, under the lock it hands commands over
+under, and what came before it is taken: a command is either taken by the window, which then
+stays open for it, or answered `gone` and taken by the next copy, never answered `ok` and lost.
+The copy lets go of the lock only after the log's last line.
 
 ## The log
 
@@ -69,7 +91,7 @@ The app's own files:
 |---|---|
 | `main.rs` | the program: calls `lib.rs`'s `main`, nothing else |
 | `lib.rs` | start: the command line picks the role (the app, `--measure`, the `--crash-monitor` stub); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
-| `startup.rs` | the folders' access rule and the link check, the log's start (its first lines: version, Windows, elevation, the data folder; the temporary folder when there is none) and its end |
+| `startup.rs` | the folders' access rule, the link check and the hold, the log's start (its first lines: version, Windows, elevation, the data folder; the temporary folder when there is none) and its end |
 | `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
 | `app.rs` | the main window: header, sidebar, bottom bar, the selected section; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
@@ -78,7 +100,7 @@ The app's own files:
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
-| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme, the folders' access rule, links' owners, elevation, the running mark, the window coming forward) |
+| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme, the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
 
 The window is laid out by measured pixel positions, not by egui's flowing layout, so it can match
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which
