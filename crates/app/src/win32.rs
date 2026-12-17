@@ -3108,8 +3108,14 @@ mod tests {
         let system = std::path::Path::new(r"D:\Windows");
         let got = |raw: &str| expand_system(raw, system);
         assert_eq!(got(r"C:\Users\someone"), Ok(r"C:\Users\someone".into()));
-        assert_eq!(got(r"%SystemDrive%\Users\someone"), Ok(r"D:\Users\someone".into()));
-        assert_eq!(got(r"%SYSTEMDRIVE%\Users\someone"), Ok(r"D:\Users\someone".into()));
+        assert_eq!(
+            got(r"%SystemDrive%\Users\someone"),
+            Ok(r"D:\Users\someone".into())
+        );
+        assert_eq!(
+            got(r"%SYSTEMDRIVE%\Users\someone"),
+            Ok(r"D:\Users\someone".into())
+        );
         assert_eq!(
             got(r"%systemroot%\ServiceProfiles\x"),
             Ok(r"D:\Windows\ServiceProfiles\x".into())
