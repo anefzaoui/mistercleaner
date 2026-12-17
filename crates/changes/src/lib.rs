@@ -115,4 +115,6 @@ pub use model::{
     Change, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo,
     RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo, size,
 };
-pub use system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};
+pub use system::{
+    ErrorKind, FileId, HELD_SECURITY, KeyInfo, RestorePoint, SysError, SysResult, System,
+};

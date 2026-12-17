@@ -38,6 +38,7 @@ pub enum Op {
     Copy,
     Truncate,
     WriteBack,
+    SetSecurity,
 }
 
 #[derive(Clone, Debug)]
@@ -1025,10 +1026,11 @@ impl System for FakeSystem {
         Ok(self.file(path))
     }
 
-    fn folder_is_empty(&self, path: &Path) -> SysResult<bool> {
+    fn folder_is_empty(&self, path: &Path, expected: FileId) -> SysResult<bool> {
         if let Some(e) = invalid_path(path) {
             return Err(e);
         }
+        verify(self, path, expected, false)?;
         let n = self.key(path);
         let st = self.state.borrow();
         match st.files.get(&n) {
@@ -1067,6 +1069,25 @@ impl System for FakeSystem {
             id: e.id,
             links: st.files.values().filter(|o| o.id == e.id).count() as u32,
         }))
+    }
+
+    fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String> {
+        verify(self, path, expected, false)?;
+        self.security(path).ok_or_else(|| not_found("path"))
+    }
+
+    fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()> {
+        self.check(Op::SetSecurity).map_err(|f| f.error)?;
+        verify(self, path, expected, false)?;
+        {
+            let mut st = self.state.borrow_mut();
+            // Hard links share it: it is the file's.
+            for e in st.files.values_mut().filter(|e| e.id == expected.id) {
+                e.security = sddl.to_owned();
+            }
+        }
+        self.did(Op::SetSecurity);
+        Ok(())
     }
 
     fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>> {
@@ -1117,7 +1138,8 @@ impl System for FakeSystem {
                     info: e.info,
                     id,
                     reparse: false,
-                    security: PLAIN_SDDL.to_owned(),
+                    // A new file in the holding area: its folder's security.
+                    security: crate::system::HELD_SECURITY.to_owned(),
                 },
             );
         }

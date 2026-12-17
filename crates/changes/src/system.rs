@@ -154,6 +154,12 @@ mod hex128 {
     }
 }
 
+/// The security of an item held in the holding area: owned by `BUILTIN\Administrators`, a
+/// protected DACL (nothing inherited) granting full control to `Administrators` and `SYSTEM`
+/// only. (SIDs written out: `S-1-5-32-544` is Administrators, `S-1-5-18` SYSTEM.)
+pub const HELD_SECURITY: &str =
+    "O:S-1-5-32-544G:S-1-5-18D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
+
 /// A restore point Windows made.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RestorePoint {
@@ -264,9 +270,28 @@ pub trait System {
     /// end the walk.
     fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>>;
 
-    /// Whether a folder has nothing in it (hidden and system files count). A missing folder is
-    /// [`ErrorKind::NotFound`], a file [`ErrorKind::Invalid`].
-    fn folder_is_empty(&self, path: &Path) -> SysResult<bool>;
+    /// Whether a folder has nothing in it (hidden and system files count), listed on a handle
+    /// opened and checked against `expected` as [`System::move_path`] says
+    /// (`NtQueryDirectoryFile` on it, never a second lookup of the path). A missing folder is
+    /// [`ErrorKind::NotFound`], a file [`ErrorKind::Invalid`]. The engine asks again once the
+    /// folder is in the holding area and only administrators can add to it: a file made in it
+    /// between the first answer and the move is found then, and the folder goes back.
+    fn folder_is_empty(&self, path: &Path, expected: FileId) -> SysResult<bool>;
+
+    /// The security descriptor of the file or folder at `path` as SDDL: owner, group, and the
+    /// DACL with its protected or inherited flags (`GetSecurityInfo` on a handle opened and
+    /// checked against `expected` as [`System::move_path`] says). The engine keeps it in the
+    /// step of an item it moves to the holding area, to put back with it.
+    fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String>;
+
+    /// Sets the security descriptor of the file or folder at `path` to `sddl` exactly (owner,
+    /// group, DACL, protected as `sddl` says: `SetSecurityInfo` on a handle opened and checked
+    /// against `expected`, with `WRITE_DAC | WRITE_OWNER`). The engine sets a held item's to
+    /// [`HELD_SECURITY`] right after it moves it into the holding area, and puts its own back
+    /// before it moves it back. Only the item's own: what is inside a held folder keeps its
+    /// rights, and the engine acts on it only through [`System::delete_tree`]'s walk and the
+    /// folder's move back.
+    fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()>;
 
     /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist,
     /// creating the folders between `to` and the folder `into` names. Both ends must be the
@@ -323,8 +348,9 @@ pub trait System {
 
     /// Copies a file's content, attributes and times to `to`, which must not exist (folders
     /// above it are created): the copy a truncation keeps. `from` is opened by handle and
-    /// checked against `expected` as [`System::move_path`] says, and read from that handle. All
-    /// or nothing: on an error no copy is left.
+    /// checked against `expected` as [`System::move_path`] says, and read from that handle. The
+    /// copy is a new file with the security its folder in the holding area gives it
+    /// (administrators only), never the source's. All or nothing: on an error no copy is left.
     fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()>;
 
     /// Sets a file's length to 0 (`SetFileInformationByHandle(FileEndOfFileInfo)`) on a handle

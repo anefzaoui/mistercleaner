@@ -1300,7 +1300,8 @@ impl<S: System> Engine<S> {
             return Ok(true);
         }
         if let Change::RemoveEmptyFolder { path, .. } = &step.change {
-            if !self.sys.folder_is_empty(path)? {
+            let id = expect_id(target)?;
+            if !self.sys.folder_is_empty(path, id)? {
                 return Ok(false);
             }
             let to = self.held_or_err(at, step)?;
