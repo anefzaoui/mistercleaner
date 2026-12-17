@@ -756,3 +756,104 @@ fn listed_devices_carry_their_own_icons() {
     );
     assert!(!copy::page_text(&p, false).contains("class:"));
 }
+
+/// Live values (#77): each item shows its numbers, with a bar for a share, and a copy says what
+/// each number is.
+#[test]
+fn the_summary_shows_each_items_live_values() {
+    use crate::live::{Battery, Gpu, Live, Memory, Net, Volume};
+    use crate::summary::{Basics, Device};
+    let sys = fake(26100);
+    let mut f = cpu::read(&sys, &sys.leaves);
+    const GB: u64 = 1 << 30;
+    let now = Live {
+        uptime_s: Some(3 * 86_400 + 4 * 3600 + 12 * 60 + 5),
+        memory: Some(Memory {
+            total: 32 * GB,
+            available: 20 * GB,
+            committed: 16 * GB,
+            commit_limit: 40 * GB,
+        }),
+        volumes: vec![Volume {
+            letter: "C:".into(),
+            label: "Windows".into(),
+            file_system: "NTFS".into(),
+            total: 500 * GB,
+            free: 200 * GB,
+        }],
+        loads: vec![("0,0".into(), 50.0), ("0,1".into(), 30.0)],
+        load: Some(25.0),
+        clocks: Vec::new(),
+        gpus: vec![Gpu {
+            name: "GPU X".into(),
+            load: Some(7.0),
+            dedicated_used: Some(2 * GB),
+            dedicated_total: Some(8 * GB),
+            shared_used: Some(GB / 2),
+            shared_total: Some(16 * GB),
+            temperature: Some(41.0),
+        }],
+        nets: vec![Net {
+            alias: "Ethernet".into(),
+            description: "Card Y".into(),
+            link_bps: 1_000_000_000,
+            receive: 12.5 * 1024.0,
+            send: 3.0 * 1024.0 * 1024.0,
+        }],
+        battery: Some(Battery {
+            percent: Some(85),
+            charging: true,
+            on_ac: true,
+        }),
+    };
+    f.apply_live(&now);
+    let b = Basics {
+        ram_total: Some(32 * GB),
+        gpus: vec![Device::new("GPU X", None)],
+        ..Default::default()
+    };
+    let p = crate::summary::page(&b, Some(&f), Some(&now));
+    let text = copy::page_text(&p, false);
+    for line in [
+        "Running for: 3 days 4 h 12 min",
+        "In use: 12 GB of 32 GB (38 %)",
+        "Available: 20 GB",
+        "Committed: 16 GB of 40 GB (40 %)",
+        "Load: 25 %",
+        "Load: 7 %",
+        "Dedicated memory: 2 GB of 8 GB (25 %)",
+        "Shared memory: 512 MB of 16 GB (3 %)",
+        "Temperature: 41 °C",
+        "C: Windows (NTFS): 500 GB, 300 GB used (60 %), 200 GB free",
+        "Ethernet: Card Y: 1 Gbit/s link, receiving 12.5 KB/s, sending 3 MB/s",
+        "Charge: 85 % (charging)",
+    ] {
+        assert!(text.contains(line), "{line:?} not in\n{text}");
+    }
+    // Shares come with their bar.
+    let bar = |label: &str| {
+        p.sections
+            .iter()
+            .flat_map(|s| &s.items)
+            .find_map(|i| match i {
+                Item::Row(r) if r.label == label => Some(r.bar),
+                _ => None,
+            })
+            .flatten()
+    };
+    assert_eq!(bar("In use"), Some(0.375));
+    assert_eq!(bar("C: Windows (NTFS)"), Some(0.6));
+    // The CPU page's cores table gets a load column.
+    let cpu_page = cpu::page(&f);
+    let cores = cpu_page
+        .sections
+        .iter()
+        .find(|s| s.title == "Cores")
+        .unwrap();
+    let Item::Table(t) = &cores.items[0] else {
+        panic!()
+    };
+    let load = t.columns.iter().position(|c| c.title == "Load").unwrap();
+    assert_eq!(t.rows[0][load], "40 %");
+}
+
