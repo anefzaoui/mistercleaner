@@ -242,3 +242,10 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.reason, "root file Cargo.lock")
         self.assertEqual(d.unmatched, ["zzz/unknown"])
 
+    def test_rule_adds_its_crate(self):
+        rule = affected.Rule("data/list.json", crates=("t-mid",), why="include_str! in mid")
+        with mock.patch.object(affected, "RULES", [rule]):
+            d = affected.analyze(["data/list.json"], chain())
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-mid")
+        self.assertIn("reads data/list.json (include_str! in mid)", d.changed_crates["t-mid"])
+
