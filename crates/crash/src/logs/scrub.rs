@@ -193,6 +193,23 @@ impl Homes {
     }
 }
 
+/// The path the folder `path` really has, links resolved (a junction, a symbolic link, a moved
+/// profile's), in the form a final path takes without its `\\?\` ([`plain`]); `None` when it
+/// isn't there or can't be opened.
+pub(crate) fn real_path(path: &str) -> Option<String> {
+    let real = std::fs::canonicalize(path).ok()?;
+    Some(plain(&real.to_string_lossy()))
+}
+
+/// `path` without the `\\?\` a final path starts with: `\\?\D:\x` is `D:\x`, and
+/// `\\?\UNC\server\share\x` is `\\server\share\x`.
+fn plain(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+}
+
 /// Two paths name the same folder (letter case and separators aside).
 fn same_path(a: &str, b: &str) -> bool {
     let key = |p: &str| p.replace('/', "\\").to_ascii_lowercase();
