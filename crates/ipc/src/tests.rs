@@ -325,12 +325,23 @@ fn test_server_waking(
     token: &str,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> (u16, std::sync::mpsc::Receiver<Incoming>) {
+    let (port, rx, _) = test_server_gated(token, wake);
+    (port, rx)
+}
+
+/// [`test_server_waking`] with the app's [`Gate`].
+fn test_server_gated(
+    token: &str,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> (u16, std::sync::mpsc::Receiver<Incoming>, Gate) {
     let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = l.local_addr().unwrap().port();
     let (tx, rx) = std::sync::mpsc::channel();
     let token = token.to_owned();
-    std::thread::spawn(move || accept_loop(l, token, tx, wake));
-    (port, rx)
+    let delivered = std::sync::Arc::new(std::sync::Mutex::new(Delivered::default()));
+    let gate = Gate(delivered.clone());
+    std::thread::spawn(move || accept_loop(l, token, tx, delivered, wake));
+    (port, rx, gate)
 }
 
 fn exchange(port: u16, data: &[u8]) -> String {
@@ -371,6 +382,22 @@ fn too_large_and_quitting_are_said() {
     drop(rx);
     let line = b"{\"token\":\"secret\",\"exit\":true}\n";
     assert_eq!(exchange(port, line), "gone\n", "the app is quitting");
+}
+
+/// The app's gate closed (its window closing): a command is answered `gone` and never reaches
+/// the receiver, though the receiver lives; what came before is all there. Opened again (the
+/// window stayed open), commands are taken again.
+#[test]
+fn a_closed_gate_takes_nothing_more() {
+    let (port, rx, gate) = test_server_gated("secret", || {});
+    let line = b"{\"token\":\"secret\",\"show\":\"custom\"}\n";
+    assert_eq!(exchange(port, line), "ok\n");
+    gate.close();
+    assert_eq!(exchange(port, line), "gone\n");
+    assert_eq!(given(&rx), [show("custom")], "only the one taken before");
+    gate.open();
+    assert_eq!(exchange(port, line), "ok\n");
+    assert_eq!(given(&rx), [show("custom")]);
 }
 
 #[test]

@@ -500,8 +500,11 @@ fn exchange_at(
 
 /// Start listening on 127.0.0.1 (a port the system picks; `ipc.json` says which, with a new
 /// token); commands arrive on `tx` and `wake` is called for each (to repaint the window, which
-/// reads them).
-pub fn serve(tx: Sender<Incoming>, wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<()> {
+/// reads them). The [`Gate`] closes the channel for good or for a moment.
+pub fn serve(
+    tx: Sender<Incoming>,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> std::io::Result<Gate> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let port = listener.local_addr()?.port();
     let token = random_token();
@@ -517,10 +520,38 @@ pub fn serve(tx: Sender<Incoming>, wake: impl Fn() + Send + Sync + 'static) -> s
         .map_err(std::io::Error::other)?;
         private_write(&path, &json)?;
     }
+    let delivered = std::sync::Arc::new(std::sync::Mutex::new(Delivered::default()));
+    let gate = Gate(delivered.clone());
     std::thread::Builder::new()
         .name("mcl-ipc".into())
-        .spawn(move || accept_loop(listener, token, tx, wake))?;
-    Ok(())
+        .spawn(move || accept_loop(listener, token, tx, delivered, wake))?;
+    Ok(gate)
+}
+
+/// The app's hold on its channel ([`serve`]): closed, a command is answered `gone`, as by an app
+/// that is quitting, and its sender waits for the lock to start a copy of its own. Closed and
+/// opened under the lock commands are given under: once [`Gate::close`] returns, nothing more
+/// reaches the app's receiver, so what it drains then is all it was told it has.
+#[derive(Clone)]
+pub struct Gate(std::sync::Arc<std::sync::Mutex<Delivered>>);
+
+impl Gate {
+    /// No command is taken from now on.
+    pub fn close(&self) {
+        self.set(true);
+    }
+
+    /// Commands are taken again (the window stayed open after all).
+    pub fn open(&self) {
+        self.set(false);
+    }
+
+    fn set(&self, closed: bool) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed = closed;
+    }
 }
 
 /// Connections handled at once; more are answered `busy` (nothing taken: sent again, it goes
@@ -533,6 +564,8 @@ const MAX_IN_FLIGHT: usize = 8;
 struct Delivered {
     order: std::collections::VecDeque<String>,
     ids: std::collections::HashSet<String>,
+    /// The app closed its channel ([`Gate`]).
+    closed: bool,
 }
 
 /// Hand-over ids remembered: far more than are sent again within a sender's wait (10 s).
@@ -566,12 +599,12 @@ fn accept_loop(
     listener: TcpListener,
     token: String,
     tx: Sender<Incoming>,
+    delivered: std::sync::Arc<std::sync::Mutex<Delivered>>,
     wake: impl Fn() + Send + Sync + 'static,
 ) {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
     let (token, wake) = (Arc::new(token), Arc::new(wake));
-    let delivered = Arc::new(Mutex::new(Delivered::default()));
     let in_flight = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming().flatten() {
         if !conn.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
@@ -636,8 +669,9 @@ fn handle(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if id.as_deref().is_some_and(|id| delivered.has(id)) {
             Given::Before
-        } else if tx.send(Incoming { cmd: env.cmd }).is_err() {
-            // The app is quitting (its receiver gone): the command would be lost.
+        } else if delivered.closed || tx.send(Incoming { cmd: env.cmd }).is_err() {
+            // The app is quitting (its channel closed, or its receiver gone): the command would be
+            // lost.
             Given::Gone
         } else {
             if let Some(id) = id {
