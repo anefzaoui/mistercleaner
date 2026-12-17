@@ -59,3 +59,50 @@ pub struct Smbios {
     pub minor: u8,
     pub structures: Vec<Structure>,
 }
+
+/// Parses `GetSystemFirmwareTable('RSMB', 0)`'s buffer: a RawSMBIOSData header (calling method,
+/// major, minor, DMI revision, length), then the structures.
+pub fn parse(raw: &[u8]) -> Option<Smbios> {
+    let len = u32_at(raw, 4)? as usize;
+    let table = raw.get(8..8 + len.min(raw.len().saturating_sub(8)))?;
+    let mut s = Smbios {
+        major: raw[1],
+        minor: raw[2],
+        structures: Vec::new(),
+    };
+    let mut o = 0;
+    while o + 4 <= table.len() {
+        let kind = table[o];
+        let flen = table[o + 1] as usize;
+        if flen < 4 || o + flen > table.len() {
+            break;
+        }
+        let data = table[o..o + flen].to_vec();
+        // The strings: NUL-terminated, ended by an empty one (two NULs).
+        let mut p = o + flen;
+        let mut strings = Vec::new();
+        loop {
+            let end = table[p..].iter().position(|&b| b == 0).map(|e| p + e)?;
+            if end == p {
+                p += 1;
+                break;
+            }
+            strings.push(String::from_utf8_lossy(&table[p..end]).into_owned());
+            p = end + 1;
+        }
+        // A structure without strings ends with two NULs.
+        if strings.is_empty() && table.get(p) == Some(&0) {
+            p += 1;
+        }
+        s.structures.push(Structure {
+            kind,
+            data,
+            strings,
+        });
+        if kind == 127 {
+            break;
+        }
+        o = p;
+    }
+    Some(s)
+}
