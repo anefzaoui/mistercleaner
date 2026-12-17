@@ -44,8 +44,9 @@ fn icon_of(kind: Kind) -> GroupIcon {
 }
 
 /// A development switch, read in debug builds and with the `dev` feature only (as
-/// `MCL_DATA_DIR`): `MCL_CUSTOM_TAB=applications` opens the Applications tab, `MCL_ANALYZE=1`
-/// starts Analyze, so a test copy shows those states without any click.
+/// `MCL_DATA_DIR`): `MCL_CUSTOM_TAB=applications` opens the Applications tab,
+/// `MCL_CUSTOM_SCROLL=<row>` scrolls its list to that row, `MCL_ANALYZE=1` starts Analyze, so a
+/// test copy shows those states without any click.
 fn dev_switch(name: &str) -> Option<String> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
         return None;
@@ -93,6 +94,9 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         if dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications")) {
             st.custom_tab = 1;
         }
+        if let Some(row) = dev_switch("MCL_CUSTOM_SCROLL").and_then(|v| v.parse().ok()) {
+            st.custom_scroll = row;
+        }
         if dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1") {
             st.custom.analyze(&wake);
         }
@@ -135,6 +139,11 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let mut toggled = None;
     let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H).ceil() as usize;
     let max_scroll = rows.len().saturating_sub(visible - 1);
+    // The list may have shrunk, or a switch asked for a row past its end (an empty list is still
+    // being found: its scroll waits for it).
+    if !rows.is_empty() {
+        st.custom_scroll = st.custom_scroll.min(max_scroll);
+    }
     let tree = Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM));
     let resp = ui.interact(tree, ui.scope_id().with("ctree"), Sense::hover());
     if resp.hovered() {
