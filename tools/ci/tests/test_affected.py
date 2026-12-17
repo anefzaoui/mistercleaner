@@ -197,3 +197,9 @@ class Analyze(unittest.TestCase):
         d = affected.analyze(["crates/lone/Cargo.toml"], chain())
         self.assertEqual(d.cargo_args(), "-p t-lone")
 
+    def test_lock_file_runs_everything(self):
+        d = affected.analyze(["Cargo.lock", "crates/app/src/lib.rs"], chain())
+        self.assertEqual(d.mode, "full")
+        self.assertEqual(d.cargo_args(), "--workspace")
+        self.assertEqual(d.reason, "root file Cargo.lock")
+
