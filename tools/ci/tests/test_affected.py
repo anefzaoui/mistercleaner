@@ -25,6 +25,19 @@ import affected  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[3]
 
+# The ways a crate's code names a file or folder (from Mister Download Manager's tests): each is
+# resolved against the source file's folder, the crate's folder or the repository's root.
+INCLUDE = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"')
+INCLUDE_CONCAT_DIR = re.compile(
+    r'include(?:_str|_bytes)?!\(\s*concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
+INCLUDE_CONCAT = re.compile(r'include(?:_str|_bytes)?!\(\s*concat!\(\s*"([^"]+)"')
+MANIFEST_JOIN = re.compile(r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*"([^"]+)"')
+MANIFEST_CONCAT = re.compile(r'concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
+PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
+UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
+JOIN = re.compile(r'\.join\(\s*"([^"]+)"')
+
 
 def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "") -> Path:
     """A workspace under `tmp`: `crates` maps a folder under crates/ to its manifest's text after
