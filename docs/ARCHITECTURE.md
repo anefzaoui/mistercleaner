@@ -274,7 +274,7 @@ The app's own files:
 | `metrics.rs` | every measured size and position of the window's frame |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
-| `facts.rs` | the one view of System Info's pages: foldable sections, chips, tables, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu |
+| `facts.rs` | the one view of System Info's pages: foldable sections, chips, tables, each listed item's own icon (read from Windows by `pages/sysinfo.rs`, off the UI thread), hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), System Info's readers, the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
