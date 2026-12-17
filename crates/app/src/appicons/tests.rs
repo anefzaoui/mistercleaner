@@ -349,3 +349,19 @@ fn each_size_is_read_once_and_kept_apart() {
     assert_eq!(l.loads(), 2);
     assert_eq!(l.bytes(), (32 * 32 + 64 * 64) * 4);
 }
+
+#[test]
+fn a_source_without_an_icon_is_remembered_as_missing() {
+    let l = Loader::new(fake_load, BUDGET, 100);
+    let key = Key {
+        source: Source::File {
+            path: p(r"C:\missing.exe"),
+            index: 0,
+        },
+        px: 16,
+    };
+    l.status(&key);
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key), Status::Missing);
+    assert_eq!(l.loads(), 1);
+}
