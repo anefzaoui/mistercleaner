@@ -26,3 +26,12 @@ pub struct Selection {
     pub anchor: Caret,
     pub focus: Caret,
 }
+
+impl Selection {
+    /// A selection with nothing in it yet, at `at`.
+    pub fn at(at: Caret) -> Selection {
+        Selection {
+            anchor: at,
+            focus: at,
+        }
+    }
