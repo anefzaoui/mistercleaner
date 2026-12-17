@@ -381,3 +381,26 @@ fn a_panic_is_reported_when_the_monitor_is_slow_to_start() {
         "{t}"
     );
 }
+
+/// A temporary folder with a long path (a long account name, a redirected profile) takes
+/// nothing away: the app and its monitor meet on 127.0.0.1 and no path of theirs is in it. (A
+/// Unix domain socket in it had a path too long to open, and the session went without crash
+/// reports.)
+#[test]
+fn a_panic_is_reported_with_a_long_temporary_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let long = temp.path().join("t".repeat(120)).join("u".repeat(60));
+    std::fs::create_dir_all(&long).unwrap();
+    assert!(long.as_os_str().len() > 108, "{}", long.display());
+    let text = long.display().to_string();
+    let env = [("TEMP", text.clone()), ("TMP", text)];
+    let r = run(
+        "panic",
+        How {
+            env: &env,
+            ..Default::default()
+        },
+    );
+    dump_beside(&r, "panic");
+    assert!(r.text.contains("crashy: a test panic"), "{}", r.text);
+}
