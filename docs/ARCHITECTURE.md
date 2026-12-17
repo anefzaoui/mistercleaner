@@ -6,7 +6,7 @@ are libraries:
 | Crate | What it holds |
 |---|---|
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
-| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports |
+| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), which the app doesn't use yet |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app doesn't use it yet; the cleaners must leave `<data>\updates` alone |
@@ -85,6 +85,25 @@ The log never names what Mister Cleaner cleans: it says counts, sizes and catego
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
 (`C:\Users`, as the account's own variables name it) shows as `~` for this account, in its long
 or short (8.3) form, and as `<user>` for any other account.
+
+Crash and freeze reports work as Mister Download Manager's do. The app starts a second copy of
+itself, the monitor (`--crash-monitor --data <dir> --parent <pid>`), and never writes its own
+dump: when it crashes, panics or its window stops answering, it asks, and the monitor writes a
+minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's process only. The
+two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
+standard input, the monitor says its port over its standard output (both pipes only the two
+hold), and each connection proves both sides with that key before anything else is said. The
+standard input also tells the monitor the app has ended: Windows closes it however the app ends.
+An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
+was ending the session. A report (`report.rs`, in `<data>\crashes\` beside its `.dmp`, both new
+files, never written through a junction or a link) has a stable signature (the first of Mister
+Cleaner's own functions on the stack that matters), a freeze's verdict (running, waiting,
+starved, over before the snapshot), the stacks named from a release's `.sym` files or the
+program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in
+the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
+dump names only with `--native-debug-info`, and only on a local drive. The app's side (the panic
+hook, the freeze watchdog, starting the monitor, the session's end, the report window) comes
+with its wiring.
 
 ## The change engine (`crates/changes`)
 
@@ -276,6 +295,11 @@ The app's own files:
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
+
+Outside `win32.rs` the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
+is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
+(the crash monitor's end-to-end test): it may use `unsafe` in the functions that do it, each
+marked `#[allow(unsafe_code)]` with a comment saying why.
 
 The window is laid out by measured pixel positions, not by egui's flowing layout, so it can match
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which
