@@ -607,3 +607,23 @@ fn a_purge_never_deletes_through_a_junction_on_the_held_items_way() {
     assert!(purge.purged.is_empty(), "{purge:?}");
     assert!(exists(&env, &precious.join("1")));
 }
+
+/// An empty folder's removal checks that it is empty on the handle it moves: a file made in it
+/// between the engine's check and the move comes back with it, and is never purged.
+#[test]
+fn a_file_made_in_an_empty_folder_as_it_goes_stays() {
+    let env = Env::new();
+    let folder = p(r"D:\Cache\empty");
+    env.fake.put_dir(&folder);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![Change::remove_empty_folder(folder.clone())]);
+    assert_eq!(preview.items()[0].action, crate::Action::Apply);
+    let made = folder.join("new.txt");
+    let file = made.clone();
+    env.fake
+        .before_op(Op::Move, 0, move |f| f.put_file(&file, 7));
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert!(report.done.is_empty(), "{report:?}");
+    engine.purge(env.fake.now() + DAY).expect("purge");
+    assert!(exists(&env, &made), "the new file is where it was made");
+}
