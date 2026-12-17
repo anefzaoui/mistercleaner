@@ -213,6 +213,22 @@ def members(root: Path, workspace: dict) -> list[Path]:
     return out
 
 
+def patched_names(root: Path, top: dict, by_dir: dict[Path, str]) -> dict[str, str]:
+    """Outside crates a member replaces ([patch.<source>] or [replace] with a path): the crate's
+    name -> the member. A crate that depends on that name by version builds with the member."""
+    out: dict[str, str] = {}
+    entries = [(k, v) for source in top.get("patch", {}).values() if isinstance(source, dict)
+               for k, v in source.items()]
+    # [replace]'s keys are package ids ("name:version" or "name@version").
+    entries += [(re.split(r"[:@]", k)[0], v) for k, v in top.get("replace", {}).items()]
+    for key, spec in entries:
+        if isinstance(spec, dict) and spec.get("path"):
+            member = by_dir.get((root / spec["path"]).resolve())
+            if member is not None:
+                out[spec.get("package", key)] = member
+    return out
+
+
 def load_graph(root: Path) -> Graph:
     top = read_toml(root / "Cargo.toml")
     workspace = top.get("workspace", {})
