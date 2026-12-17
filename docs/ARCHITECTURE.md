@@ -79,12 +79,22 @@ or purge cut short is settled the same way; batches without an end are ended as 
 **Undo** (`undo_change`, `undo_batch` last change first, `undo_since` a time, newest batch
 first) needs only the journal. It refuses, and says why, when a later change on the same target
 still stands (undo that first), when the target was changed since by something else (`force`
-writes the old state over it), or when the holding item was purged.
+writes the old state over it), when the holding item was purged, or when the target's place
+fails the checks below, made right before each undo with the batch's own exclusions (kept in its
+journal record): an undo never puts a file back through a junction made since. An undo that
+fails partway is recorded as partly undone: its holding item is kept, and the next undo needs
+`force`.
 
-**The holding area** (`<data>\changes\holding\b<batch>\<n>`, and `<n>.key.json` exports) is
-emptied only by `Engine::purge(before)`, for batches older than a time whose changes are all
-settled; a change cut by a crash, of unknown outcome, or of a batch that hasn't ended keeps its
-item. Once a purge's intent is written, the change can't be undone any more.
+**The holding area** (`<dir>\holding\b<batch>\<n>`, and `<n>.key.json` exports) is emptied only
+by `Engine::purge(before)`, for batches older than a time whose changes are all settled; a
+change cut by a crash, of unknown outcome, partly undone, or of a batch that hasn't ended keeps
+its item. Once a purge's intent is written, the change can't be undone any more. An item's place
+is worked out from its batch and number, never read from the journal's text, so an edited
+journal can't point a purge or an undo elsewhere. Each batch makes its `b<batch>` folder when it
+starts and takes the next number while one is there, so a lost journal never starts again over
+items still held. Only what is on the holding area's volume is taken: a move there is a rename,
+which keeps rights, streams, attributes and hard links and can't fill another drive (a holding
+folder per volume is for later).
 
 **Never its own files, never by pattern, never through a link.** Each change names one exact
 target. Every file or folder change is checked in the preview and again right before it is made
