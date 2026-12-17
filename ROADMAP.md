@@ -20,6 +20,7 @@ changelog says.
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
+  - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
 
