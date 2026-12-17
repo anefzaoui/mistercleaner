@@ -988,3 +988,43 @@ fn evict(s: &mut State, budget: usize, max_entries: usize, keep: &Key) {
         }
     }
 }
+
+/// The window's loader (one per window, kept in egui's memory).
+fn loader(ctx: &egui::Context) -> Loader {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Loader>(egui::Id::NULL).clone())
+}
+
+/// Draws the first of `sources` (from [`resolve`]) that has an icon over `r` (a square, in
+/// points): made at `r`'s exact size in physical pixels and `r` snapped to whole pixels, so each
+/// texel lands on one pixel of the screen. While a source is read nothing is drawn there (no
+/// stand-in flashing first); a source without an icon passes to the next; our own bundled icon
+/// ends every list.
+pub fn draw(ui: &Ui, sources: &[Source], r: Rect) {
+    let ctx = ui.ctx();
+    let ppp = ctx.pixels_per_point();
+    let px = (r.width() * ppp).round().clamp(1.0, 256.0) as u32;
+    let min = pos2((r.min.x * ppp).round(), (r.min.y * ppp).round()) / ppp;
+    let at = Rect::from_min_size(min, vec2(px as f32, px as f32) / ppp);
+    let loader = loader(ctx);
+    for source in sources {
+        if let Source::Bundled(kind) = source {
+            icons::draw(ui, kind.icon(), r, Color32::WHITE);
+            return;
+        }
+        let key = Key {
+            source: source.clone(),
+            px,
+        };
+        match loader.status(&key) {
+            Status::Loading => return,
+            Status::Missing => continue,
+            Status::Ready => {
+                if let Some(tex) = loader.texture(ctx, &key) {
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    ui.painter().image(tex.id(), at, uv, Color32::WHITE);
+                }
+                return;
+            }
+        }
+    }
+}
