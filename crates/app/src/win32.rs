@@ -2958,9 +2958,9 @@ mod tests {
     fn a_profiles_folder_is_expanded_by_the_system_only() {
         let system = std::path::Path::new(r"D:\Windows");
         let got = |raw: &str| expand_system(raw, system);
-        assert_eq!(got(r"C:\Users\Ann"), Ok(r"C:\Users\Ann".into()));
-        assert_eq!(got(r"%SystemDrive%\Users\Ann"), Ok(r"D:\Users\Ann".into()));
-        assert_eq!(got(r"%SYSTEMDRIVE%\Users\Ann"), Ok(r"D:\Users\Ann".into()));
+        assert_eq!(got(r"C:\Users\someone"), Ok(r"C:\Users\someone".into()));
+        assert_eq!(got(r"%SystemDrive%\Users\someone"), Ok(r"D:\Users\someone".into()));
+        assert_eq!(got(r"%SYSTEMDRIVE%\Users\someone"), Ok(r"D:\Users\someone".into()));
         assert_eq!(
             got(r"%systemroot%\ServiceProfiles\x"),
             Ok(r"D:\Windows\ServiceProfiles\x".into())
@@ -2968,9 +2968,9 @@ mod tests {
         assert_eq!(got(r"%windir%\x"), Ok(r"D:\Windows\x".into()));
         for raw in [
             r"%USERPROFILE%\x",
-            r"%HOMEDRIVE%\Users\Ann",
-            r"C:\Users\%x",
-            r"Users\Ann",
+            r"%HOMEDRIVE%\Users\someone",
+            r"C:\Data\%x",
+            r"Users\someone",
         ] {
             assert!(got(raw).is_err(), "{raw}: {:?}", got(raw));
         }

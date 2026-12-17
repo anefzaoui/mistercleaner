@@ -460,7 +460,7 @@ mod tests {
     /// first; none when it can't be found: the temporary folder only.
     #[test]
     fn the_per_user_places_are_in_the_profile() {
-        let profile = PathBuf::from(r"C:\Users\Ann");
+        let profile = PathBuf::from(r"C:\Users\someone");
         let data = profile.join("AppData");
         let temp = std::env::temp_dir().join(OWN).join("tools");
         assert_eq!(

@@ -1018,7 +1018,7 @@ fn the_pause_for_a_busy_place_ends() {
 /// copy that doesn't know the profile (tests, tools).
 #[test]
 fn the_profiles_places_are_fixed_places_in_it() {
-    let profile = PathBuf::from(r"C:\Users\Ann");
+    let profile = PathBuf::from(r"C:\Users\someone");
     let elsewhere = || -> Vec<PathBuf> { panic!("the account's settings asked") };
     assert_eq!(
         app_data(&Profile::In(profile.clone()), elsewhere),
