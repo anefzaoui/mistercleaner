@@ -910,6 +910,12 @@ class ModuleFiles(unittest.TestCase):
             Path(os.path.normpath("/r/tools/helper/inner.rs")),
             Path(os.path.normpath("/r/tools/helper/inner/mod.rs"))])
 
+    def test_a_path_attribute(self):
+        src = Path("/r/tools/helper.rs")
+        text = '#[cfg(windows)]\n#[path = "win/impl.rs"]\nmod imp;'
+        self.assertEqual(module_files(src, text, False),
+                         [(Path(os.path.normpath("/r/tools/win/impl.rs")), True)])
+
 class DeepestExisting(unittest.TestCase):
     def test_an_existing_path_is_itself(self):
         with tempfile.TemporaryDirectory() as tmp:
