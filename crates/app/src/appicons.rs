@@ -729,3 +729,51 @@ pub enum Status {
     /// Read.
     Ready,
 }
+
+enum Slot {
+    Loading,
+    Missing,
+    /// The pixels until the window makes them a texture, then the texture.
+    Ready {
+        pixels: Option<Arc<Pixels>>,
+        texture: Option<TextureHandle>,
+    },
+}
+
+struct Entry {
+    slot: Slot,
+    /// When it was last asked for (the clock below), for dropping the oldest first.
+    used: u64,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct State {
+    entries: HashMap<Key, Entry>,
+    queue: VecDeque<Key>,
+    bytes: usize,
+    clock: u64,
+    worker: bool,
+    ctx: Option<egui::Context>,
+    /// Reads done, for the tests.
+    loads: u64,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    wake: Condvar,
+}
+
+/// The icons read so far and the thread that reads them, shared by every list of the window.
+#[derive(Clone)]
+pub struct Loader {
+    shared: Arc<Shared>,
+    load: fn(&Source, u32) -> Option<Pixels>,
+    /// The most bytes of pixels kept; the least recently used go first.
+    budget: usize,
+    /// The most entries kept (sources without an icon cost no pixels, but are bounded too).
+    max_entries: usize,
+}
+
+/// 32 MiB: about 500 icons at 128 px (64 px at 200 %), thousands at list sizes.
+pub const BUDGET: usize = 32 << 20;
