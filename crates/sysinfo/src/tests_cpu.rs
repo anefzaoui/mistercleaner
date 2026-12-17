@@ -275,3 +275,45 @@ fn windows_processor_records_give_cores_threads_caches_and_groups() {
     let b = glpi();
     assert_eq!(topology::parse(&b[..b.len() - 3], 8), None);
 }
+
+// ---- SMBIOS ----
+
+/// RSMB with one processor record (type 4, SMBIOS 3.0 length) and the end record.
+fn rsmb() -> Vec<u8> {
+    let mut t = vec![0u8; 0x32];
+    t[0] = 4;
+    t[1] = 0x32;
+    t[0x04] = 1; // socket designation: string 1
+    t[0x07] = 2; // maker
+    t[0x10] = 3; // version
+    t[0x11] = 0x80 | 12; // 1.2 V
+    t[0x12..0x14].copy_from_slice(&100u16.to_le_bytes());
+    t[0x14..0x16].copy_from_slice(&5800u16.to_le_bytes());
+    t[0x16..0x18].copy_from_slice(&3000u16.to_le_bytes());
+    t[0x18] = 0x41; // populated, enabled
+    t[0x19] = 0x40; // LGA1700
+    t[0x20] = 4; // serial: a placeholder
+    t[0x21] = 5; // asset tag
+    t[0x22] = 0; // no part number
+    t[0x23] = 24;
+    t[0x24] = 24;
+    t[0x25] = 32;
+    t[0x26..0x28].copy_from_slice(&0b1111100u16.to_le_bytes());
+    let mut table = t;
+    for s in [
+        "LGA1700",
+        "Intel(R) Corporation",
+        "13th Gen Intel(R) Core(TM) i9-13900K",
+        "To Be Filled By O.E.M.",
+        "Asset-1234",
+    ] {
+        table.extend(s.as_bytes());
+        table.push(0);
+    }
+    table.push(0);
+    table.extend([127, 4, 0, 0, 0, 0]);
+    let mut raw = vec![0, 3, 6, 0];
+    raw.extend((table.len() as u32).to_le_bytes());
+    raw.extend(table);
+    raw
+}
