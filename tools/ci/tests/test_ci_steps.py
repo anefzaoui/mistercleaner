@@ -16,6 +16,9 @@ import textwrap
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import failure_issue  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[3]
 CI_FILES = [".github/workflows/ci.yml", ".github/actions/affected/action.yml"]
 
@@ -93,6 +96,12 @@ class FailureIssueJob(unittest.TestCase):
         job = self.job()
         self.assertIn("group: ci-failure-issue", job)
         self.assertIn("cancel-in-progress: false", job)
+
+    def test_the_job_names_the_script_reads(self):
+        # failure_issue.replaced() tells a replaced job from a maintainer's cancel by these names.
+        text = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn(f"    name: {failure_issue.ISSUE_JOB}\n", self.job())
+        self.assertRegex(text, rf"(?m)^  ci-ok:\n    name: {failure_issue.CI_OK}$")
 
     def test_it_reports_every_failed_run_through_the_script(self):
         job = self.job()
