@@ -127,3 +127,86 @@ pub fn instance_lp(s: &str) -> Option<Lp> {
         number: n.trim().parse().ok()?,
     })
 }
+
+/// Reads every fact. `cpuid` answers on whichever processor runs it (the native reader), so the
+/// per-processor facts are read on threads pinned by `sys`.
+pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
+    let build = sys.build();
+    let ident = Ident::read(cpuid);
+    let ptr = std::mem::size_of::<usize>();
+    let topo = sys
+        .processor_info()
+        .and_then(|b| topology::parse(&b, ptr));
+    let mut threads = Vec::new();
+    if let Some(t) = &topo {
+        for core in &t.cores {
+            for &lp in &core.threads {
+                let mut got = None;
+                let mut f = || got = Some(Thread::read(cpuid));
+                if sys.on_processor(lp, &mut f)
+                    && let Some(th) = got
+                {
+                    threads.push((lp, th));
+                }
+            }
+        }
+    }
+    let (mut clocks, mut clocks_boost, mut nominal) = (Vec::new(), false, None);
+    if let Some((samples, boost)) = sys.clocks() {
+        clocks_boost = boost;
+        for s in samples {
+            if let Some(lp) = instance_lp(&s.instance) {
+                clocks.push((lp, s.nominal_mhz * s.percent / 100.0));
+                nominal.get_or_insert(s.nominal_mhz);
+            }
+        }
+        clocks.sort_by_key(|c| c.0);
+    }
+    let str_value = |name: &str| match sys.reg(PROCESSOR_KEY, name) {
+        Some(RegValue::Str(s)) => Some(s.trim().to_string()).filter(|s| !s.is_empty()),
+        _ => None,
+    };
+    let rev = |name: &str| sys.reg(PROCESSOR_KEY, name).and_then(|v| microcode(&v));
+    let microcode = rev("Update Revision").or_else(|| rev("Update Signature"));
+    let microcode_before =
+        rev("Previous Update Revision").or_else(|| rev("Previous Update Signature"));
+    let table = sys.smbios().and_then(|b| smbios::parse(&b));
+    let vbs_setting = match sys.reg(
+        r"SYSTEM\CurrentControlSet\Control\DeviceGuard",
+        "EnableVirtualizationBasedSecurity",
+    ) {
+        Some(RegValue::Dword(d)) => Some(d),
+        _ => None,
+    };
+    CpuFacts {
+        build,
+        topo,
+        threads,
+        clocks,
+        clocks_boost,
+        nominal_mhz: nominal,
+        reg_name: str_value("ProcessorNameString"),
+        reg_identifier: str_value("Identifier"),
+        reg_mhz: match sys.reg(PROCESSOR_KEY, "~MHz") {
+            Some(RegValue::Dword(d)) if d > 0 => Some(d),
+            _ => None,
+        },
+        microcode,
+        microcode_before,
+        sockets: table.as_ref().map(smbios::sockets).unwrap_or_default(),
+        smbios_version: table.as_ref().map(|t| t.version()),
+        virt_firmware: sys.feature(PF_VIRT_FIRMWARE_ENABLED),
+        slat: sys.feature(PF_SECOND_LEVEL_ADDRESS_TRANSLATION),
+        nx_enabled: sys.feature(PF_NX_ENABLED),
+        code_integrity: sys.code_integrity(),
+        vbs_setting,
+        arch: if cfg!(target_arch = "x86_64") {
+            "x64"
+        } else if cfg!(target_arch = "x86") {
+            "x86"
+        } else {
+            "ARM64"
+        },
+        ident,
+    }
+}
