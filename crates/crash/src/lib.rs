@@ -7,7 +7,7 @@
 //! - `client`: the app's side (start the monitor, messages, dump requests).
 //! - `monitor`: the monitor's side (the dump server, its events, and its watch on the app: an
 //!   app gone without closing normally leaves a report).
-//! - `loopback`: the two over 127.0.0.1 where Windows has no Unix domain sockets (Windows 7).
+//! - `loopback`: the two over 127.0.0.1, each proving itself with a key only they hold.
 //! - `protocol`: what the app tells its monitor.
 //! - `analyze`: a dump made readable (stacks with function, file and line).
 //! - `report`: the report's text, the problem's signature and a freeze's verdict.
@@ -18,10 +18,15 @@
 //! window) is the app's, and comes with its wiring (#5, #15).
 
 pub mod analyze;
+// The app, its monitor and their connection are Windows': the dump is written with Windows'
+// calls (minidump-writer), of a crash crash-handler catches as Windows reports it. Reading dumps
+// and reports (mcl-symbolicate) works anywhere.
+#[cfg(windows)]
 pub mod client;
 pub mod logs;
 #[cfg(windows)]
 pub mod loopback;
+#[cfg(windows)]
 pub mod monitor;
 pub mod protocol;
 pub mod report;
@@ -29,21 +34,21 @@ pub mod symbols;
 
 pub use crash_handler;
 
-/// The argument that starts Mister Cleaner as the monitor: `--crash-monitor <socket> --data <dir>
-/// --parent <pid>`.
+/// The argument that starts Mister Cleaner as the monitor: `--crash-monitor --data <dir>
+/// --parent <pid>`. (The key and the port go over the monitor's standard input and output, never
+/// its command line.)
 pub const MONITOR_ARG: &str = "--crash-monitor";
 
 /// The monitor's arguments, when this process was started as one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorArgs {
-    pub socket: std::path::PathBuf,
     pub data: std::path::PathBuf,
     pub parent: u32,
 }
 
 impl MonitorArgs {
     pub fn parse(args: &[String]) -> Option<MonitorArgs> {
-        let at = args.iter().position(|a| a == MONITOR_ARG)?;
+        args.iter().position(|a| a == MONITOR_ARG)?;
         let value = |name: &str| {
             args.iter()
                 .position(|a| a == name)
@@ -51,7 +56,6 @@ impl MonitorArgs {
                 .cloned()
         };
         Some(MonitorArgs {
-            socket: args.get(at + 1)?.into(),
             data: value("--data")?.into(),
             parent: value("--parent")?.parse().ok()?,
         })
@@ -64,21 +68,13 @@ mod tests {
 
     #[test]
     fn monitor_arguments_round_trip() {
-        let args: Vec<String> = [
-            "--crash-monitor",
-            r"C:\Temp\s.sock",
-            "--data",
-            r"D:\d",
-            "--parent",
-            "42",
-        ]
+        let args: Vec<String> = ["--crash-monitor", "--data", r"D:\d", "--parent", "42"]
         .iter()
         .map(|s| s.to_string())
         .collect();
         assert_eq!(
             MonitorArgs::parse(&args),
             Some(MonitorArgs {
-                socket: r"C:\Temp\s.sock".into(),
                 data: r"D:\d".into(),
                 parent: 42
             })
@@ -86,7 +82,7 @@ mod tests {
         assert_eq!(MonitorArgs::parse(&["--data".into(), "x".into()]), None);
         // A parent that isn't a number is no monitor's.
         let mut bad = args.clone();
-        bad[5] = "me".into();
+        bad[4] = "me".into();
         assert_eq!(MonitorArgs::parse(&bad), None);
     }
 }
