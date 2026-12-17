@@ -57,3 +57,41 @@ pub enum Source {
     /// Our own icon for a kind of program, where the system has none of the program's own.
     Bundled(Kind),
 }
+
+/// The shell's stock icons MCL's lists use: Windows' own items and drives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Stock {
+    RecycleBin,
+    RecycleBinFull,
+    Folder,
+    DriveFixed,
+    DriveRemovable,
+    DriveCd,
+    DriveNet,
+    Printer,
+    Network,
+    Application,
+    Users,
+    Settings,
+}
+
+impl Stock {
+    /// Its SHSTOCKICONID number (shellapi.h; win32.rs's tests check them against Windows').
+    pub fn siid(self) -> i32 {
+        match self {
+            Stock::RecycleBin => 31,
+            Stock::RecycleBinFull => 32,
+            Stock::Folder => 3,
+            Stock::DriveFixed => 8,
+            Stock::DriveRemovable => 7,
+            Stock::DriveCd => 11,
+            Stock::DriveNet => 9,
+            Stock::Printer => 16,
+            Stock::Network => 17,
+            Stock::Application => 2,
+            Stock::Users => 96,
+            // Windows 8 and later; Windows 7 answers no icon and the next source is used.
+            Stock::Settings => 106,
+        }
+    }
+}
