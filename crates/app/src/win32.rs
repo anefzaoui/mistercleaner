@@ -930,7 +930,7 @@ static HELD: std::sync::Mutex<Vec<std::os::windows::io::OwnedHandle>> =
 /// mcl-ipc's folder hold (`set_folder_hold`, startup.rs): the folder `dir` checked and held open
 /// until the app ends ([`hold`]: it can't be renamed, removed or replaced meanwhile, nor a folder
 /// above it moved), and the path to use for it from now on.
-pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, mcl_ipc::Refused> {
     let (handle, path) = hold(dir, is_elevated() != Some(false))?;
     HELD.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -951,17 +951,22 @@ pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
 ///
 /// With the handle: the folder's own path, links resolved (`\\?\` taken off), or `dir` as it is
 /// when Windows can't give one with a drive letter (a disk mounted in a folder only). Refused: why,
-/// in words for the log.
+/// in words for the log, and whether only because another program has it open without sharing it
+/// ([`mcl_ipc::Refused::busy`]: that passes).
 fn hold(
     dir: &std::path::Path,
     elevated: bool,
-) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), mcl_ipc::Refused> {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
     let refused = |why: &str| format!("{} {why}: not used", dir.display());
-    let h = open_entry_for(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .map_err(|e| refused(&not_opened(&e)))?;
+    let h = open_entry_for(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE).map_err(
+        |e| mcl_ipc::Refused {
+            why: refused(&not_opened(&e)),
+            busy: busy(&e),
+        },
+    )?;
     plain_folder(&h).map_err(|why| refused(&why))?;
     if elevated {
         kept_from_user_programs(&h).map_err(|n| refused(n.why()))?;
@@ -1175,13 +1180,19 @@ fn theirs_to_rename(h: &std::os::windows::io::OwnedHandle) -> Result<(), String>
     Ok(())
 }
 
+/// Whether `e` is Windows' sharing violation: another program has the entry open without sharing
+/// what was asked, which passes once it lets go.
+fn busy(e: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+}
+
 /// Why a folder couldn't be opened to be held, in words for the log. Open in another program
 /// that doesn't share it (Windows' sharing violation): said as such, as it is no fault of the
 /// folder's and passes once that program lets go (one of the account's own programs can do it,
 /// while Mister Cleaner isn't running, to keep it from its folder).
 fn not_opened(e: &std::io::Error) -> String {
-    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
-    if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+    if busy(e) {
         format!(
             "is open in another program that doesn't let it be shared ({e}; it can be held again \
              once that program lets go of it)"
@@ -2062,7 +2073,7 @@ mod tests {
         let theirs = tmp.path().join("theirs");
         as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
         assert_eq!(link_owner(&theirs), user_sid());
-        let why = hold(&theirs, true).unwrap_err();
+        let why = hold(&theirs, true).unwrap_err().why;
         assert!(why.contains("wasn't elevated"), "{why}");
         assert!(
             hold(&theirs, false).is_ok(),
@@ -2088,7 +2099,7 @@ mod tests {
             }
             Err(why) => {
                 assert!(!elevated);
-                assert!(why.contains("wasn't elevated"), "{why}");
+                assert!(why.why.contains("wasn't elevated"), "{why}");
             }
         }
         // Windows' own folder: owned by TrustedInstaller, read only to the account's programs.
@@ -2102,11 +2113,12 @@ mod tests {
         std::fs::create_dir_all(target.join("sub")).unwrap();
         let link = tmp.path().join("link");
         junction(&link, &target);
-        let why = hold(&link, false).unwrap_err();
-        assert!(why.contains("is a link"), "{why}");
+        let refused = hold(&link, false).unwrap_err();
+        assert!(!refused.busy, "a link is no busy folder: {refused}");
+        assert!(refused.why.contains("is a link"), "{refused}");
         let file = tmp.path().join("file");
         std::fs::write(&file, b"x").unwrap();
-        let why = hold(&file, false).unwrap_err();
+        let why = hold(&file, false).unwrap_err().why;
         assert!(why.contains("is not a folder"), "{why}");
         // Through the link: the folder's own path, the link left out.
         let (_, path) = hold(&link.join("sub"), false).unwrap();
@@ -2114,8 +2126,8 @@ mod tests {
     }
 
     /// One of the account's own programs holding the folder open, sharing nothing (while the app
-    /// isn't running): the hold fails, and the log says so in words, not by a number alone; once
-    /// it lets go, the folder is held again.
+    /// isn't running): the hold fails, as busy (it passes), and the log says so in words, not by a
+    /// number alone; once it lets go, the folder is held again.
     #[test]
     fn a_folder_open_elsewhere_without_sharing_is_said_so() {
         use windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY;
@@ -2125,7 +2137,9 @@ mod tests {
         let theirs = as_unelevated(|| {
             open_entry_for(&dir, FILE_LIST_DIRECTORY, 0).expect("opened by their program")
         });
-        let why = hold(&dir, false).unwrap_err();
+        let refused = hold(&dir, false).unwrap_err();
+        assert!(refused.busy, "{refused}");
+        let why = refused.why;
         assert!(
             why.contains("is open in another program that doesn't let it be shared"),
             "{why}"
@@ -2297,7 +2311,7 @@ mod tests {
             std::fs::create_dir(&dir).expect("their folder");
             std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
         });
-        let why = hold(&dir, true).unwrap_err();
+        let why = hold(&dir, true).unwrap_err().why;
         assert!(why.contains("wasn't elevated"), "{why}");
         let aside = set_aside(&dir, true).unwrap();
         assert!(aside.join("settings.json").is_file());
@@ -2320,7 +2334,7 @@ mod tests {
         let tmp = scratch();
         let backups = tmp.path().join("MisterCleaner").join("backups");
         as_unelevated(|| std::fs::create_dir_all(&backups).expect("their folder"));
-        let held = |d: &std::path::Path| hold(d, true).map(|(_, path)| path);
+        let held = |d: &std::path::Path| hold(d, true).map(|(_, path)| path).map_err(|r| r.why);
         let why = mcl_ipc::writable::take_writable_with(&backups, held).unwrap_err();
         assert!(why.contains("wasn't elevated"), "{why}");
         assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);

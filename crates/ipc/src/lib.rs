@@ -348,10 +348,32 @@ pub fn set_folder_maker(make: FolderMaker) -> bool {
     MAKER.set(make).is_ok()
 }
 
+/// Why a folder wasn't taken ([`take_dir`]), in words for the log; `busy` when it was only because
+/// another program had it open without sharing it (Windows' sharing violation), which passes once
+/// that program lets go of it: another copy of Mister Cleaner setting it aside at that very moment
+/// (#84), or one of the account's own programs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub why: String,
+    pub busy: bool,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Refused {
+        Refused { why, busy: false }
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
 /// How a folder of Mister Cleaner's own is held for the run once made ([`set_folder_hold`]):
 /// checked and kept from being moved, its path to use from then on given back, or why it is
 /// refused.
-type FolderHold = fn(&Path) -> Result<PathBuf, String>;
+type FolderHold = fn(&Path) -> Result<PathBuf, Refused>;
 
 static HOLD: OnceLock<FolderHold> = OnceLock::new();
 
@@ -391,6 +413,11 @@ fn set_aside(dir: &Path) -> Option<Result<PathBuf, String>> {
 /// it is then made ([`private_dir`]) and held for the rest of the run, and the path the hold
 /// gives is the one to use (links resolved). Without a hold, `dir` is given back as it is.
 pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
+    take(dir).map_err(|refused| refused.why)
+}
+
+/// [`take_dir`], saying whether a refusal was only because the folder was busy ([`Refused`]).
+fn take(dir: &Path) -> Result<PathBuf, Refused> {
     trust::trusted(dir)?;
     let Some(hold) = HOLD.get() else {
         return Ok(dir.to_owned());
