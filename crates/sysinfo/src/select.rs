@@ -66,7 +66,11 @@ impl Selection {
             return None;
         }
         let start = if piece == a.piece { a.char.min(len) } else { 0 };
-        let end = if piece == b.piece { b.char.min(len) } else { len };
+        let end = if piece == b.piece {
+            b.char.min(len)
+        } else {
+            len
+        };
         (start < end).then_some(start..end)
     }
 
