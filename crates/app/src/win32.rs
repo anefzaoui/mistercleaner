@@ -885,34 +885,42 @@ fn hold(
     dir: &std::path::Path,
     elevated: bool,
 ) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
-    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
     let refused = |why: &str| format!("{} {why}: not used", dir.display());
     let h = open_entry_for(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE)
         .map_err(|e| refused(&format!("can't be held open ({e})")))?;
-    // SAFETY: a plain structure, all zeros until the call fills it.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: an open handle; `info` outlives the call.
-    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
-        let e = std::io::Error::last_os_error();
-        return Err(refused(&format!("can't be looked at ({e})")));
-    }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(refused(
-            "is a link (a junction, symbolic link or mount point)",
-        ));
-    }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
-        return Err(refused("is not a folder"));
-    }
+    plain_folder(&h).map_err(|why| refused(&why))?;
     if elevated {
         kept_from_user_programs(&h).map_err(|n| refused(n.why()))?;
     }
     let path = final_path(&h).unwrap_or_else(|_| dir.to_owned());
     Ok((h, path))
+}
+
+/// Whether the entry open as `h` is a plain folder: not a link (a junction, symbolic link or
+/// mount point) nor a file; else why not, in words for the log.
+fn plain_folder(h: &std::os::windows::io::OwnedHandle) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        GetFileInformationByHandle,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(format!("can't be looked at ({e})"));
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err("is a link (a junction, symbolic link or mount point)".into());
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err("is not a folder".into());
+    }
+    Ok(())
 }
 
 /// Whether the entry open as `h` is out of reach of the account's unelevated programs: owned by
@@ -955,6 +963,11 @@ impl NotKept {
             NotKept::Rights => "can be changed by the account's programs that aren't elevated",
             NotKept::Unknown(why) => why,
         }
+    }
+
+    /// Told for sure, from its owner or its rule as read: not a folder that couldn't be judged.
+    fn judged(self) -> bool {
+        matches!(self, NotKept::Owner | NotKept::Rights)
     }
 }
 
