@@ -1966,6 +1966,53 @@ pub mod icon {
         // Each name points into buf; the first one is at its start.
         Some(until_nul(&buf))
     }
+
+    /// A string value (REG_SZ or REG_EXPAND_SZ, unexpanded) under `root`, in `flags`' view.
+    fn reg_text(root: HKEY, flags: u32, key: &str, value: Option<&str>) -> Option<String> {
+        let k = wide(OsStr::new(key));
+        let v = value.map(|v| wide(OsStr::new(v)));
+        let vp = v.as_ref().map_or(null(), |v| v.as_ptr());
+        let flags = flags | RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+        let mut buf = vec![0u16; 260];
+        for _ in 0..3 {
+            let mut len = (buf.len() * 2) as u32;
+            // SAFETY: k (and v) are NUL-terminated; buf is `len` bytes long.
+            let r = unsafe {
+                RegGetValueW(
+                    root,
+                    k.as_ptr(),
+                    vp,
+                    flags,
+                    null_mut(),
+                    buf.as_mut_ptr().cast(),
+                    &mut len,
+                )
+            };
+            match r {
+                0 => {
+                    let s = until_nul(&buf[..(len as usize / 2).min(buf.len())]);
+                    let s = s.trim().to_string();
+                    return (!s.is_empty()).then_some(s);
+                }
+                ERROR_MORE_DATA => buf = vec![0u16; len as usize / 2 + 1],
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The default value of a program's App Paths entry (`firefox.exe` gives its full path):
+    /// this account's, then the machine's 64-bit and 32-bit views. Unexpanded.
+    pub fn app_path(exe: &str) -> Option<String> {
+        let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+        [
+            (HKEY_CURRENT_USER, 0),
+            (HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6464KEY),
+            (HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY),
+        ]
+        .into_iter()
+        .find_map(|(root, view)| reg_text(root, view, &key, None))
+    }
 }
 
 #[cfg(test)]
