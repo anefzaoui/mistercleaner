@@ -154,3 +154,18 @@ fn amd_family_and_model_add_their_extended_parts() {
     assert_eq!(id.threads_per_core, Some(2));
     assert_eq!(cpu::short_name(&id.brand), "AMD Ryzen 7 5800X");
 }
+
+#[test]
+fn a_hyper_v_root_is_told_from_a_virtual_machine() {
+    let id = Ident::read(&hyperv(intel()));
+    let h = id.hypervisor.clone().unwrap();
+    assert_eq!(h.vendor, "Microsoft Hv");
+    assert!(h.root);
+    // Under Hyper-V, Windows doesn't see VMX.
+    assert!(!id.has("VT-x"));
+    // Without the root's privilege: a virtual machine.
+    let mut guest = hyperv(intel()).0;
+    guest.retain(|e| e.0 != (0x4000_0003, 0));
+    let id = Ident::read(&Leaves(guest));
+    assert!(!id.hypervisor.unwrap().root);
+}
