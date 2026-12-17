@@ -266,3 +266,29 @@ fn a_detect_folder_gives_its_main_program() {
         }
     );
 }
+
+#[test]
+fn an_install_folders_main_program_is_never_its_uninstaller() {
+    let exes =
+        |v: &[(&str, u64)]| -> Vec<(PathBuf, u64)> { v.iter().map(|(n, s)| (p(n), *s)).collect() };
+    // Named like the program wins over a larger file.
+    let e = exes(&[(r"C:\A\big.exe", 900), (r"C:\A\SuperZip.exe", 100)]);
+    assert_eq!(
+        main_program(&e, "Super Zip 9"),
+        Some(p(r"C:\A\SuperZip.exe"))
+    );
+    // Else the largest, never the uninstaller, updater or crash reporter.
+    let e = exes(&[
+        (r"C:\A\unins000.exe", 5000),
+        (r"C:\A\Updater.exe", 4000),
+        (r"C:\A\CrashReporter.exe", 3000),
+        (r"C:\A\main.exe", 200),
+        (r"C:\A\small.exe", 100),
+    ]);
+    assert_eq!(main_program(&e, "Something"), Some(p(r"C:\A\main.exe")));
+    assert_eq!(
+        main_program(&exes(&[(r"C:\A\uninstall.exe", 1)]), "A"),
+        None
+    );
+    assert_eq!(main_program(&[], "A"), None);
+}
