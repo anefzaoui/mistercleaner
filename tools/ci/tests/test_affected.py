@@ -117,3 +117,8 @@ class Manifests(unittest.TestCase):
             '[workspace.dependencies]\nz = "2"\n')
         self.assertEqual(g.deps["t-a"], set())
 
+    def test_exclude(self):
+        g = graph_of({"a": "", "b": ""}, 'exclude = ["crates/b"]\n'.replace("exclude", "exclude"))
+        # `exclude` under [workspace]: written right after members by workspace().
+        self.assertEqual(set(g.dirs.values()), {"t-a"})
+
