@@ -7,9 +7,11 @@ use std::sync::Arc;
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
-use crate::cleaning::{Kind, Row, Tab, Wake};
+use crate::cleaning::task::Report;
+use crate::cleaning::{Kind, Row, Run, Tab, Wake};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
+use mcl_cleaners::Stopped;
 
 /// A group's icon: generic drawings (icons.rs), never a program's logo.
 #[derive(Clone, Copy)]
@@ -245,11 +247,65 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::Stroke::new(1.0, t.panel_border),
         egui::StrokeKind::Inside,
     );
+    match &st.custom.run {
+        Run::Idle => empty_state(ui, o),
+        Run::Finding => {
+            progress_bar(ui, o, 0.0);
+            panel_line(ui, o, 0, "Looking for installed applications...", true);
+        }
+        Run::Running(a) => {
+            progress_bar(ui, o, a.fraction());
+            let title = if a.is_cancelled() {
+                "Stopping..."
+            } else {
+                "Analyzing..."
+            };
+            panel_line(ui, o, 0, title, true);
+            if let Some(current) = a.current() {
+                panel_line(ui, o, 1, current, false);
+            }
+            let seen = format!("{} files and folders looked at", count_text(a.entries()));
+            panel_line(ui, o, 2, &seen, false);
+        }
+        Run::Done(report) => {
+            progress_bar(ui, o, 1.0);
+            results(ui, o, report, &mut st.custom_results_scroll);
+        }
+    }
+
+    let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
+    let analyze = Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0));
+    if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
+        if !busy {
+            st.custom_results_scroll = 0;
+        }
+        st.custom.analyze(&wake);
+    }
+    // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
+    button_off(
+        ui,
+        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
+        "Run Cleaner",
+    );
+    text::draw_right(
+        ui,
+        o.x + 867.0,
+        o.y + 591.0,
+        "Run Cleaner isn't available yet.",
+        UI,
+        t.panel_dim,
+        t.content_bg,
+    );
+}
+
+/// The panel before any Analyze: the bulb and two lines.
+fn empty_state(ui: &Ui, o: Pos2) {
+    let t = theme::get();
     // The reference's bulb ink is at (657, 295), 14 x 21; ours sits 5 px and 1 px into its box.
     crate::icons::draw(
         ui,
         &crate::icons::BULB,
-        Rect::from_min_size(at(652.0, 294.0), vec2(24.0, 24.0)),
+        Rect::from_min_size(o + vec2(652.0, 294.0), vec2(24.0, 24.0)),
         t.icons.bulb,
     );
     text::draw_centered(
@@ -265,24 +321,212 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         ui,
         o.x + 664.0,
         o.y + 360.0,
-        "Analyze only looks: nothing is deleted until you click Run Cleaner.",
+        "Analyze only looks: it lists what could be cleaned and deletes nothing.",
         UI,
         t.panel_dim,
         t.content_bg,
     );
-    button(
+}
+
+/// The bar above the panel (the reference's, measured while it analyzes: 628 x 12 at (330, 76))
+/// and the share done, in bold, right of it.
+fn progress_bar(ui: &Ui, o: Pos2, fraction: f32) {
+    let t = theme::get();
+    let (x, y, w, h) = (330.0, 76.0, 628.0, 12.0);
+    let done = (w * fraction.clamp(0.0, 1.0)).round();
+    px(ui, o.x + x, o.y + y, done, h, t.progress);
+    px(ui, o.x + x + done, o.y + y, w - done, h, t.progress_track);
+    let pct = format!("{}%", (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32);
+    text::draw_right(
         ui,
-        Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0)),
-        "Analyze",
-    );
-    button(
-        ui,
-        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
-        "Run Cleaner",
+        o.x + 990.0,
+        o.y + 77.0,
+        &pct,
+        UI_BOLD,
+        t.panel_text,
+        t.content_bg,
     );
 }
 
-pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) {
+/// The panel's text lines: 18 px apart from (345, 116).
+fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
+    let t = theme::get();
+    let (style, color) = if bold {
+        (UI_BOLD, t.panel_text)
+    } else {
+        (UI, t.panel_dim)
+    };
+    text::draw(
+        ui,
+        o + vec2(345.0, 116.0 + 18.0 * n as f32),
+        s,
+        style,
+        color,
+        t.content_bg,
+    );
+}
+
+// The results table: a header, then a row per ticked item, columns right-aligned at these x.
+const RES_HEAD_Y: f32 = 160.0;
+const RES_TOP: f32 = 182.0;
+const RES_BOTTOM: f32 = 566.0;
+const COL_SIZE: f32 = 790.0;
+const COL_FILES: f32 = 880.0;
+const COL_REGISTRY: f32 = 985.0;
+
+/// What Analyze found: a summary, then each ticked item's files, size and registry entries.
+fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
+    let t = theme::get();
+    let summary = match report.stopped {
+        None => format!(
+            "Analysis done: {} to clean, {}, in {:.1} s.",
+            plural(report.files(), "file", "files"),
+            size_text(report.bytes()),
+            report.elapsed.as_secs_f32()
+        ),
+        Some(Stopped::Cancelled) => {
+            "Analysis cancelled: below is what it found until then.".to_string()
+        }
+        Some(_) => "Analysis stopped at one of its limits: the list below is partial.".to_string(),
+    };
+    panel_line(ui, o, 0, &summary, true);
+    panel_line(
+        ui,
+        o,
+        1,
+        "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.",
+        false,
+    );
+
+    for (title, right) in [
+        ("Size", COL_SIZE),
+        ("Files", COL_FILES),
+        ("Registry", COL_REGISTRY),
+    ] {
+        text::draw_right(
+            ui,
+            o.x + right,
+            o.y + RES_HEAD_Y,
+            title,
+            UI_BOLD,
+            t.panel_text,
+            t.content_bg,
+        );
+    }
+    text::draw(
+        ui,
+        o + vec2(345.0, RES_HEAD_Y),
+        "Item",
+        UI_BOLD,
+        t.panel_text,
+        t.content_bg,
+    );
+    px(
+        ui,
+        o.x + 331.0,
+        o.y + RES_TOP - 4.0,
+        666.0,
+        1.0,
+        t.panel_border,
+    );
+
+    let visible = ((RES_BOTTOM - RES_TOP) / ROW_H).floor() as usize;
+    let max_scroll = report.findings.len().saturating_sub(visible);
+    let area = Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM));
+    let resp = ui.interact(area, ui.scope_id().with("cresults"), Sense::hover());
+    if resp.hovered() {
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel != 0.0 {
+            let step = (-wheel / ROW_H).round() as isize;
+            *scroll = (*scroll as isize + step).clamp(0, max_scroll as isize) as usize;
+        }
+    }
+    *scroll = (*scroll).min(max_scroll);
+    let clip = ui.clip_rect();
+    for (n, f) in report
+        .findings
+        .iter()
+        .skip(*scroll)
+        .take(visible)
+        .enumerate()
+    {
+        let y = RES_TOP + ROW_H * n as f32;
+        let fg = if f.not_yet { t.panel_dim } else { t.panel_text };
+        // A long name stops short of the first number.
+        ui.set_clip_rect(
+            Rect::from_min_max(o + vec2(331.0, y), o + vec2(COL_SIZE - 80.0, y + ROW_H))
+                .intersect(clip),
+        );
+        text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, t.content_bg);
+        ui.set_clip_rect(clip);
+        if f.not_yet {
+            text::draw_right(
+                ui,
+                o.x + COL_REGISTRY,
+                o.y + y + 2.0,
+                "needs its own code, not yet",
+                UI,
+                t.panel_dim,
+                t.content_bg,
+            );
+            continue;
+        }
+        for (value, right) in [
+            (size_text(f.bytes), COL_SIZE),
+            (count_text(f.files), COL_FILES),
+            (count_text(f.registry), COL_REGISTRY),
+        ] {
+            text::draw_right(
+                ui,
+                o.x + right,
+                o.y + y + 2.0,
+                &value,
+                UI,
+                t.panel_text,
+                t.content_bg,
+            );
+        }
+    }
+}
+
+/// A size as people read it: "512 bytes", "4.2 KB", "35 MB", "1.3 GB".
+pub fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return plural(bytes, "byte", "bytes");
+    }
+    let mut v = bytes as f64 / 1024.0;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if v < 10.0 {
+        format!("{:.1} {}", (v * 10.0).floor() / 10.0, UNITS[u])
+    } else {
+        format!("{} {}", v.floor() as u64, UNITS[u])
+    }
+}
+
+/// A count with thousands separated: "12,345".
+pub fn count_text(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", count_text(n), if n == 1 { one } else { many })
+}
+
+/// An action button; returns whether it was clicked.
+pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     let t = theme::get();
     let resp = ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::click());
     let bg = if resp.hovered() {
@@ -300,6 +544,7 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) {
         t.action_text,
         bg,
     );
+    resp.clicked()
 }
 
 /// A button that can't be pressed yet: grey, with dark text.
