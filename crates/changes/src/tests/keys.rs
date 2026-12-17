@@ -380,3 +380,29 @@ fn a_link_key_on_the_way_is_never_written_through() {
 
     assert_eq!(run_key(&env), run_before, "the Run key is as it was");
 }
+
+/// `HKCC` is `Hardware Profiles\Current`, itself a link to the profile `0001`: an exclusion
+/// given through it holds for the key under its own name.
+#[test]
+fn an_exclusion_through_hkcc_holds_for_the_profiles_own_key() {
+    let env = Env::new();
+    let own = hklm(r"SYSTEM\CurrentControlSet\Hardware Profiles\0001\Software\Keep");
+    env.fake.put_value(&own, "v", RegValue::dword(1));
+    let engine = env.open();
+    let preview = engine.preview_excluding(
+        "Test",
+        vec![
+            Change::DeleteKey { key: own },
+            Change::DeleteKey {
+                key: hklm(r"SYSTEM\ControlSet001\Hardware Profiles\0001\Software\Keep"),
+            },
+        ],
+        Exclusions {
+            paths: Vec::new(),
+            keys: vec![RegKey::new(RegRoot::CurrentConfig, r"Software\Keep")],
+        },
+    );
+    for item in preview.items() {
+        assert_eq!(item.action, Action::Refused(Refusal::Excluded));
+    }
+}
