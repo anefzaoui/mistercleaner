@@ -233,3 +233,7 @@ class Analyze(unittest.TestCase):
         d = affected.analyze([], chain())
         self.assertEqual((d.mode, d.reason, d.rust()), ("scoped", "no changed files", False))
 
+    def test_ai_rules_files_are_inert(self):
+        files = ["CLAUDE.md", ".cursor/rules/project.mdc", ".rules", ".windsurfrules"]
+        self.assertFalse(affected.analyze(files, chain()).rust())
+
