@@ -231,3 +231,22 @@ def load_graph(root: Path) -> Graph:
         dirs[d.relative_to(root).as_posix()] = name
         by_dir[d.resolve()] = name
         manifests[name] = (d, manifest)
+    deps: dict[str, set[str]] = {n: set() for n in manifests}
+    for name, (d, manifest) in manifests.items():
+        for table in dep_tables(manifest):
+            for key, spec in table.items():
+                if not isinstance(spec, dict):
+                    continue
+                if spec.get("workspace") is True:
+                    path = shared.get(key, {}).get("path")
+                    base = root
+                else:
+                    path, base = spec.get("path"), d
+                if not path:
+                    continue
+                dep = by_dir.get((base / path).resolve())
+                if dep is not None and dep != name:
+                    deps[name].add(dep)
+    return Graph(dirs, deps)
+
+
