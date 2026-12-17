@@ -142,6 +142,12 @@ impl FakeSystem {
         let fake = FakeSystem::default();
         // 2026-12-17 00:00 UTC.
         fake.state.borrow_mut().now_ms = 1_797_465_600_000;
+        // As on every Windows: the control set the system started with.
+        fake.put_value(
+            &RegKey::new(crate::model::RegRoot::LocalMachine, r"SYSTEM\Select"),
+            "Current",
+            RegValue::dword(1),
+        );
         fake
     }
 
