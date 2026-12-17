@@ -581,6 +581,9 @@ fn a_target_swapped_for_its_look_alike_after_the_preview_is_left_alone() {
     );
     let report = engine.run(&preview, &mut yes).expect("runs");
     assert!(report.done.is_empty(), "{report:?}");
+    for (_, why) in &report.skipped {
+        assert_eq!(why, "replaced since the preview: left untouched");
+    }
     for path in [r"D:\Cache\a.tmp", r"D:\Cache\old", r"D:\Cache\empty"] {
         assert!(exists(&env, &p(path)), "{path}");
     }

@@ -652,6 +652,7 @@ fn a_held_item_is_for_administrators_only_until_it_goes_back() {
             !held.contains(crate::fake::SID),
             "the account keeps no right on a held item: {held}"
         );
+        assert_eq!(held, crate::HELD_SECURITY);
     }
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert_eq!(undo.undone.len(), 2, "{:?}", undo.failed);
