@@ -12,7 +12,7 @@
 //! Adapted from Mister Download Manager's `crates/crash/src/report.rs`.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::analyze::{Analysis, Frame, Thread};
 use crate::logs::Homes;
@@ -348,9 +348,133 @@ pub fn stem(kind: Kind) -> String {
     )
 }
 
+/// How many files of the same name (`<name>-2`, `<name>-3`…) a new one may step over.
+const SAME_NAME: u32 = 100;
+
+/// `<name>.<ext>`, or `<name>-<n>.<ext>` past the first.
+fn numbered(name: &str, n: u32, ext: &str) -> String {
+    if n <= 1 {
+        format!("{name}.{ext}")
+    } else {
+        format!("{name}-{n}.{ext}")
+    }
+}
+
+/// A new file in `dir`, open for writing: `<name>.<ext>`, or `<name>-2.<ext>`… when that is
+/// taken. The monitor may run elevated, and the crashes folder is the user's: so the folder is
+/// made with no junction, symbolic link or other reparse point at it or on the way to it
+/// ([`no_links_on_the_way`]), and the file is always a new one, never one already there (nor
+/// what a link put there leads to). Its access rules are those of the folder, the account's own
+/// data folder, as for `ipc.json` (craft-atomic's private mode, which it is written with, gives a
+/// new file its folder's rules on Windows too).
+pub fn new_file(dir: &Path, name: &str, ext: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
+    folder(dir)?;
+    for n in 1..=SAME_NAME {
+        let path = dir.join(numbered(name, n, ext));
+        match create_new(&path) {
+            Ok(file) => return Ok((file, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("{SAME_NAME} files named {name} in {}", dir.display()),
+    ))
+}
+
+/// Open `path` as a new file: it fails if anything is there, a link included (Windows: the
+/// link itself is what is looked at, never what it leads to).
+fn create_new(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    options.open(path)
+}
+
+/// Make `dir` and the folders above it, none of them a junction or a link.
+fn folder(dir: &Path) -> std::io::Result<()> {
+    let dir = std::path::absolute(dir)?;
+    no_links_on_the_way(&dir)?;
+    std::fs::create_dir_all(&dir)?;
+    no_links_on_the_way(&dir)
+}
+
+/// Refuse `path` when it, or any folder on the way to it, is a junction, a symbolic link, a
+/// mount point or any other reparse point: each is looked at by what it is (its attributes),
+/// never by how its path is spelt. (What isn't there yet is checked once it is made.)
+fn no_links_on_the_way(path: &Path) -> std::io::Result<()> {
+    for p in path.ancestors() {
+        if std::fs::symlink_metadata(p).is_ok_and(|m| is_link(&m)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is a junction or a link: crash files aren't written through one",
+                    p.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_link(m: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    m.file_type().is_symlink()
+}
+
+/// Write `text` as a new `<name>.txt` (or `<name>-2.txt`…) in `dir`: staged whole in a new file
+/// beside it, then linked in place under a name nothing has (a hard link never replaces a
+/// file), so a reader never sees half of it.
+fn write_new_text(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let (mut part, staged) = new_file(dir, &format!("{name}.txt"), "part")?;
+    let written = part
+        .write_all(text.as_bytes())
+        .and_then(|()| part.sync_all());
+    drop(part);
+    let placed = written.and_then(|()| place(&staged, dir, name));
+    let _ = std::fs::remove_file(&staged);
+    placed
+}
+
+/// Give `staged` the first free name of `<name>.txt`, `<name>-2.txt`… in `dir`.
+fn place(staged: &Path, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
+    for n in 1..=SAME_NAME {
+        let path = dir.join(numbered(name, n, "txt"));
+        match std::fs::hard_link(staged, &path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // A disk without hard links (FAT): moved instead, onto a name nothing has.
+            Err(_) if std::fs::symlink_metadata(&path).is_err() => {
+                std::fs::rename(staged, &path)?;
+                return Ok(path);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("{SAME_NAME} reports named {name} in {}", dir.display()),
+    ))
+}
+
 /// Read `dump` (none for an exit nothing caught), write the report beside it in `data`'s crashes
 /// folder, and return it. `symbols`: Breakpad symbol stores to try (a release's). The text is
-/// written whole, then put in place: a reader never sees half of it.
+/// written whole, then put in place: a reader never sees half of it. It never replaces a file,
+/// and never goes through a junction or a link ([`new_file`]).
 pub fn make(
     dump: Option<&Path>,
     kind: Kind,
@@ -377,20 +501,24 @@ pub fn make(
     };
     let text = text(&input, &Homes::of_this_account());
     let signature = signature(kind, &input);
-    let path = match dump {
-        Some(d) => d.with_extension("txt"),
-        None => {
-            crashes_dir(data).join(format!("{}.txt", stem(kind)))
+    // Beside the dump, of the same name; alone in the crashes folder for an exit.
+    let (dir, name) = match dump {
+        Some(d) => (
+            d.parent()
+                .map_or_else(|| crashes_dir(data), Path::to_path_buf),
+            d.file_stem()
+                .map_or_else(|| stem(kind), |s| s.to_string_lossy().into_owned()),
+        ),
+        None => (crashes_dir(data), stem(kind)),
+    };
+    let path = match write_new_text(&dir, &name, &text) {
+        Ok(path) => path,
+        Err(e) => {
+            let path = dir.join(format!("{name}.txt"));
+            tracing::error!("crash report: {} wasn't written: {e}", path.display());
+            path
         }
     };
-    if let Some(p) = path.parent() {
-        let _ = std::fs::create_dir_all(p);
-    }
-    let part = path.with_extension("txt.part");
-    if let Err(e) = std::fs::write(&part, &text).and_then(|()| std::fs::rename(&part, &path)) {
-        tracing::error!("crash report: {} wasn't written: {e}", path.display());
-        let _ = std::fs::remove_file(&part);
-    }
     Made {
         kind,
         text,
