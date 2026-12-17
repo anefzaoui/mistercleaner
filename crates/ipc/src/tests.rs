@@ -233,6 +233,35 @@ fn portable_mode_needs_the_marker() {
     assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
 }
 
+/// The lock held by another instance is told apart from a lock nobody can take: a file where the
+/// data folder should be, or a lock file that can't be opened, fails with why, at once.
+#[test]
+fn a_held_lock_is_told_apart_from_one_that_cant_be_taken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let first = lock_in(&data).expect("the first takes it");
+    assert_eq!(lock_in(&data).unwrap_err(), LockError::Held);
+    drop(first);
+    let again = lock_in(&data).expect("free again");
+    drop(again);
+    // A file in the data folder's place.
+    let file = tmp.path().join("a file");
+    std::fs::write(&file, b"").unwrap();
+    let started = std::time::Instant::now();
+    match lock_in(&file) {
+        Err(LockError::Failed(why)) => assert!(why.contains("instance.lock"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // A folder in the lock file's place.
+    let odd = tmp.path().join("odd");
+    std::fs::create_dir_all(odd.join("instance.lock")).unwrap();
+    match lock_in(&odd) {
+        Err(LockError::Failed(why)) => assert!(why.contains("can't be opened"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
 #[test]
 fn the_command_line() {
     let a = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();

@@ -5,13 +5,17 @@
 
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::nav;
 
 /// How long a launch that lost the race to be the running copy keeps handing its command over
-/// (the winner opens its channel within it).
+/// (the winner opens its channel within it), or waits for a copy that is ending to let go of the
+/// lock.
 const HANDOVER_WAIT: Duration = Duration::from_secs(10);
+
+/// Between two attempts.
+const RETRY: Duration = Duration::from_millis(100);
 
 /// What this launch is.
 pub enum Claim {
@@ -24,9 +28,11 @@ pub enum Claim {
 
 /// The running copy: it holds the lock on `instance.lock` for as long as it lives.
 pub struct Instance {
-    /// None without a data folder (every place refused): no lock and no channel, the app runs on
-    /// its own.
+    /// None when there is no lock to take (no data folder, or the lock file can't be made): no
+    /// channel either, the app runs on its own ([`Instance::alone`] says why).
     lock: Option<std::fs::File>,
+    /// Why there is no lock, for the log (it starts after this).
+    alone: Option<String>,
     /// This launch's own command (`/show <section>` or `--section`: where the window opens).
     cmd: Option<mcl_ipc::Command>,
 }
@@ -35,9 +41,6 @@ pub struct Instance {
 pub fn claim() -> Claim {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = mcl_ipc::parse_args(&args);
-    if mcl_ipc::data_dir().is_none() {
-        return Claim::Runs(Instance { lock: None, cmd });
-    }
     // A second launch, just started by the user, passes its right to the foreground on to the
     // running copy, so Windows lets that window come forward with no trick.
     #[cfg(windows)]
@@ -50,34 +53,82 @@ pub fn claim() -> Claim {
     // attempts reach it.
     let handover = mcl_ipc::Handover::new(cmd.clone().unwrap_or_default());
     let exit = cmd.as_ref().is_some_and(|c| c.exit);
-    if handover.send().is_ok() {
-        return Claim::Ends;
+    match settle(
+        exit,
+        || handover.send(),
+        mcl_ipc::instance_lock,
+        HANDOVER_WAIT,
+    ) {
+        Settled::Ends => Claim::Ends,
+        Settled::Runs(lock) => {
+            #[cfg(windows)]
+            crate::win32::mark_running();
+            Claim::Runs(Instance {
+                lock: Some(lock),
+                alone: None,
+                cmd,
+            })
+        }
+        Settled::Alone(why) => Claim::Runs(Instance {
+            lock: None,
+            alone: Some(why),
+            cmd,
+        }),
     }
-    // No copy answered. Only one launch becomes the running copy (two started together both get
-    // here); the other hands its command over once the winner listens.
-    let Some(lock) = mcl_ipc::instance_lock() else {
-        let _ = if exit {
-            // Until it has it, or has quit (the lock free again: an earlier attempt reached it,
-            // its answer didn't come back).
-            handover.send_while(HANDOVER_WAIT, || mcl_ipc::instance_lock().is_none())
-        } else {
-            handover.send_waiting(HANDOVER_WAIT)
-        };
-        return Claim::Ends;
-    };
-    // `/exit` starts nothing when no copy runs.
-    if exit {
-        return Claim::Ends;
+}
+
+/// What [`settle`] found.
+#[derive(Debug)]
+enum Settled<L> {
+    /// The command was handed over, or `/exit` found no copy running, or none answered in time.
+    Ends,
+    /// This launch holds the lock: it is the running copy.
+    Runs(L),
+    /// There is no lock to take (in words, why): this launch runs on its own.
+    Alone(String),
+}
+
+/// Hand the command over (`send`) or take the lock (`lock`), whichever comes first, trying again
+/// until `wait` passes:
+///
+/// - the command taken: this launch ends;
+/// - the lock taken: no copy runs (or the one that did has ended), and this launch is the
+///   running copy, unless it is an `/exit`, which ends (nothing to close);
+/// - the lock held: a copy is starting (its channel not open yet) or ending (it answers `gone`
+///   while it lets go of the lock): tried again;
+/// - no lock to take (no data folder, the lock file can't be made): no other copy can hold it
+///   either, so this one runs on its own at once, never waiting for one that isn't there.
+fn settle<L>(
+    exit: bool,
+    mut send: impl FnMut() -> Result<(), mcl_ipc::SendError>,
+    mut lock: impl FnMut() -> Result<L, mcl_ipc::LockError>,
+    wait: Duration,
+) -> Settled<L> {
+    let start = Instant::now();
+    loop {
+        if send().is_ok() {
+            return Settled::Ends;
+        }
+        match lock() {
+            Ok(_) if exit => return Settled::Ends,
+            Ok(lock) => return Settled::Runs(lock),
+            Err(mcl_ipc::LockError::Failed(_)) if exit => return Settled::Ends,
+            Err(mcl_ipc::LockError::Failed(why)) => return Settled::Alone(why),
+            Err(mcl_ipc::LockError::Held) => {}
+        }
+        if start.elapsed() >= wait {
+            return Settled::Ends;
+        }
+        std::thread::sleep(RETRY);
     }
-    #[cfg(windows)]
-    crate::win32::mark_running();
-    Claim::Runs(Instance {
-        lock: Some(lock),
-        cmd,
-    })
 }
 
 impl Instance {
+    /// Why this copy runs without single instance, if it does (for the log).
+    pub fn alone(&self) -> Option<&str> {
+        self.alone.as_deref()
+    }
+
     /// The section this launch asked for (`/show <section>`, `--section <section>`), if known.
     pub fn start(&self) -> Option<(nav::Section, Option<String>)> {
         nav::target(self.cmd.as_ref()?.show.as_deref()?)
@@ -209,5 +260,100 @@ impl eframe::App for Shell {
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         self.app.raw_input_hook(ctx, raw_input);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcl_ipc::{LockError, SendError};
+    use std::cell::Cell;
+
+    const WAIT: Duration = Duration::from_secs(2);
+
+    fn not_running() -> Result<(), SendError> {
+        Err(SendError::NotRunning("refused".into()))
+    }
+
+    /// No lock to take (a file where the data folder should be): this launch runs on its own at
+    /// once, saying why, and never waits for a copy that isn't there. `/exit` just ends.
+    #[test]
+    fn no_lock_to_take_runs_alone_at_once() {
+        let started = Instant::now();
+        let failed = || Err::<(), _>(LockError::Failed("x can't be opened".into()));
+        match settle(false, not_running, failed, WAIT) {
+            Settled::Alone(why) => assert_eq!(why, "x can't be opened"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            settle(true, not_running, failed, WAIT),
+            Settled::Ends
+        ));
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    /// The lock free: this launch is the running copy; `/exit` finds nothing to close.
+    #[test]
+    fn a_free_lock_makes_the_running_copy() {
+        assert!(matches!(
+            settle(false, not_running, || Ok(7), WAIT),
+            Settled::Runs(7)
+        ));
+        assert!(matches!(
+            settle(true, not_running, || Ok(7), WAIT),
+            Settled::Ends
+        ));
+    }
+
+    /// A copy that is starting: the lock held, its channel not open yet; the command goes once
+    /// it is.
+    #[test]
+    fn a_starting_copy_is_handed_the_command_once_it_listens() {
+        let tries = Cell::new(0);
+        let send = || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 4 {
+                not_running()
+            } else {
+                Ok(())
+            }
+        };
+        let held = || Err::<(), _>(LockError::Held);
+        assert!(matches!(settle(false, send, held, WAIT), Settled::Ends));
+        assert_eq!(tries.get(), 4);
+    }
+
+    /// A copy that is ending (its window closed, the user starting it again at once): it answers
+    /// `gone` while it still holds the lock; this launch waits for the lock and becomes the
+    /// running copy, never left with none.
+    #[test]
+    fn a_copy_that_is_ending_leaves_the_lock_to_the_next() {
+        let tries = Cell::new(0);
+        let gone = || Err(SendError::Refused("gone".into()));
+        let lock = || {
+            tries.set(tries.get() + 1);
+            if tries.get() < 5 {
+                Err(LockError::Held)
+            } else {
+                Ok("lock")
+            }
+        };
+        assert!(matches!(
+            settle(false, gone, lock, WAIT),
+            Settled::Runs("lock")
+        ));
+        assert_eq!(tries.get(), 5);
+    }
+
+    /// A copy that holds the lock and never answers: this launch gives up after the wait.
+    #[test]
+    fn a_copy_that_never_answers_is_given_up_on() {
+        let started = Instant::now();
+        let held = || Err::<(), _>(LockError::Held);
+        assert!(matches!(
+            settle(false, not_running, held, Duration::from_millis(300)),
+            Settled::Ends
+        ));
+        assert!(started.elapsed() >= Duration::from_millis(300));
     }
 }

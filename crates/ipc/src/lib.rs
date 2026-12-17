@@ -340,18 +340,53 @@ pub fn portable_read_only() -> Option<PathBuf> {
 }
 
 /// Become the one running instance: an OS lock on `instance.lock` in the data folder, held for
-/// as long as the returned file lives. `None` when another instance holds it (or is starting).
-pub fn instance_lock() -> Option<std::fs::File> {
-    let dir = data_dir()?;
-    private_dir(&dir).ok()?;
+/// as long as the returned file lives. [`LockError::Held`] when another instance holds it (or is
+/// starting, or ending); [`LockError::Failed`] when there is no lock to take (no data folder, or
+/// the file can't be made or locked): no instance can hold it either.
+pub fn instance_lock() -> Result<std::fs::File, LockError> {
+    let dir = data_dir().ok_or_else(|| LockError::Failed("no data folder".into()))?;
+    lock_in(&dir)
+}
+
+/// Why [`instance_lock`] gave no lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LockError {
+    /// Another instance holds it.
+    Held,
+    /// It can't be taken by anyone (in words, for the log): no data folder, a file where it
+    /// should be, an access rule that refuses, a disk error.
+    Failed(String),
+}
+
+impl std::fmt::Display for LockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LockError::Held => write!(f, "another instance holds the lock"),
+            LockError::Failed(why) => write!(f, "{why}"),
+        }
+    }
+}
+
+impl std::error::Error for LockError {}
+
+/// [`instance_lock`] in the data folder `dir`.
+fn lock_in(dir: &Path) -> Result<std::fs::File, LockError> {
+    let path = dir.join("instance.lock");
+    let failed = |what: &str, e: &dyn std::fmt::Display| {
+        LockError::Failed(format!("{} {what} ({e})", path.display()))
+    };
+    private_dir(dir).map_err(|e| failed("has no folder to go in", &e))?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(dir.join("instance.lock"))
-        .ok()?;
-    file.try_lock().ok()?;
-    Some(file)
+        .open(&path)
+        .map_err(|e| failed("can't be opened", &e))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held),
+        Err(std::fs::TryLockError::Error(e)) => Err(failed("can't be locked", &e)),
+    }
 }
 
 /// Where the running app says it listens: `ipc.json` in the data folder.

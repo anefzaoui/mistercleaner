@@ -24,7 +24,14 @@ fn child() {
     match role.as_str() {
         "first" => first(),
         "second" => second(),
-        "lock" => println!("@@LOCK:{}", mcl_ipc::instance_lock().is_some()),
+        "lock" => {
+            let how = match mcl_ipc::instance_lock() {
+                Ok(_) => "true",
+                Err(mcl_ipc::LockError::Held) => "held",
+                Err(mcl_ipc::LockError::Failed(_)) => "failed",
+            };
+            println!("@@LOCK:{how}");
+        }
         "where" => {
             let shown = |p: Option<PathBuf>| p.map_or("-".into(), |p| p.display().to_string());
             println!("@@DATA:{}", shown(mcl_ipc::data_dir()));
@@ -76,8 +83,9 @@ fn first() {
 
 /// A second launch: finds the lock taken, hands its command line over, ends.
 fn second() {
-    assert!(
-        mcl_ipc::instance_lock().is_none(),
+    assert_eq!(
+        mcl_ipc::instance_lock().unwrap_err(),
+        mcl_ipc::LockError::Held,
         "the lock is the first's"
     );
     println!("@@LOCKED-OUT:");
@@ -226,7 +234,7 @@ fn another_data_folder_is_another_instance() {
     let other = Copy::start(&me(), "lock", &[], Some(&b));
     assert_eq!(other.said("LOCK", WAIT), "true");
     let same = Copy::start(&me(), "lock", &[], Some(&a));
-    assert_eq!(same.said("LOCK", WAIT), "false");
+    assert_eq!(same.said("LOCK", WAIT), "held");
 }
 
 /// The data folder of a copy started for real: `MCL_DATA_DIR`, else the `data` folder of a
@@ -301,7 +309,7 @@ fn a_junction_as_the_data_folder_is_refused() {
     let copy = Copy::start(&me(), "where", &[], Some(&link));
     assert_eq!(copy.said("DATA", WAIT), "-");
     let copy = Copy::start(&me(), "lock", &[], Some(&link));
-    assert_eq!(copy.said("LOCK", WAIT), "false");
+    assert_eq!(copy.said("LOCK", WAIT), "failed", "no data folder");
     assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
 }
 
@@ -351,7 +359,7 @@ fn a_crashed_first_instance_leaves_the_lock_free_and_its_channel_says_not_runnin
     let mut first = Copy::start(&me(), "first", &[], Some(&data));
     first.said("READY", WAIT);
     let held = Copy::start(&me(), "lock", &[], Some(&data));
-    assert_eq!(held.said("LOCK", WAIT), "false", "held while it runs");
+    assert_eq!(held.said("LOCK", WAIT), "held", "held while it runs");
     first.child.kill().unwrap();
     first.child.wait().unwrap();
     assert!(data.join("ipc.json").is_file(), "left behind by the crash");

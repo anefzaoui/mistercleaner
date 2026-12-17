@@ -144,7 +144,7 @@ fn app() -> eframe::Result {
     let instance::Claim::Runs(instance) = instance::claim() else {
         return Ok(());
     };
-    startup::begin_log();
+    startup::begin_log(instance.alone());
     let inbox = instance.serve();
     let start = start_section().or_else(|| instance.start());
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).

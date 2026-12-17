@@ -24,9 +24,9 @@ pub fn harden() {
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
 /// command over writes none). Its folder is made and checked as the data folder is, never through
 /// a link. Then the first lines: the version, Windows, elevation; why places were passed over for
-/// the data folder; where it is (the home folder shows as `~`). No data folder or no log: the app
-/// runs on without one.
-pub fn begin_log() {
+/// the data folder; where it is (the home folder shows as `~`); why this copy runs without single
+/// instance (`alone`), if it does. No data folder or no log: the app runs on without one.
+pub fn begin_log(alone: Option<&str>) {
     let Some(data) = mcl_ipc::data_dir() else {
         eprintln!("no data folder: {:?}", mcl_ipc::data_dir_refused());
         return;
@@ -43,6 +43,9 @@ pub fn begin_log() {
     tracing::info!("{}", start_line());
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
+    }
+    if let Some(why) = alone {
+        tracing::warn!("single instance is off for this run: {why}");
     }
     if let Some(dir) = mcl_ipc::portable_read_only() {
         tracing::warn!(
