@@ -76,8 +76,9 @@ pub fn take_writable_with(
     dir: &Path,
     take: impl Fn(&Path) -> Result<PathBuf, String>,
 ) -> Result<PathBuf, String> {
-    let _ = take;
-    probe(dir).map(|()| dir.to_owned())
+    let held = take(dir)?;
+    probe(&held)?;
+    Ok(held)
 }
 
 /// A place tried, and why it can't be used.
