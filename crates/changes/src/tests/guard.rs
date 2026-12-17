@@ -450,3 +450,48 @@ fn a_hard_link_made_in_the_middle_of_a_chunk_is_caught() {
         Some(100)
     );
 }
+
+/// Between the engine's last check and the system's call, another program swaps the folder for
+/// a junction: the call, made on a handle checked against the file id the engine read, does
+/// nothing, and the change is skipped. The same for a truncation, whose copy goes too.
+#[test]
+fn a_swap_between_the_check_and_the_call_changes_nothing() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Documents"));
+    env.fake.put_file(&p(r"D:\Documents\1.tmp"), 10);
+    env.fake.put_file(&p(r"D:\Documents\2.log"), 10);
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_dir(&p(r"D:\Cache\a"));
+    env.fake.put_file(&p(r"D:\Cache\a\1.tmp"), 10);
+    env.fake.put_dir(&p(r"D:\Cache\b"));
+    env.fake.put_file(&p(r"D:\Cache\b\2.log"), 10);
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            in_root(r"D:\Cache\a\1.tmp", r"D:\Cache"),
+            Change::Truncate {
+                path: p(r"D:\Cache\b\2.log"),
+                root: Some(p(r"D:\Cache")),
+            },
+        ],
+    );
+    let swap = |folder: &'static str| {
+        move |fake: &crate::fake::FakeSystem| {
+            fake.take_away(&p(folder));
+            fake.junction(&p(folder), &p(r"D:\Documents"));
+        }
+    };
+    env.fake.before_op(Op::Move, 0, swap(r"D:\Cache\a"));
+    env.fake.before_op(Op::Truncate, 0, swap(r"D:\Cache\b"));
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert!(report.done.is_empty(), "{:?}", report.done);
+    assert_eq!(report.skipped.len(), 2, "{:?}", report.skipped);
+    assert!(exists(&env, &p(r"D:\Documents\1.tmp")));
+    assert_eq!(
+        env.fake.file(&p(r"D:\Documents\2.log")).map(|f| f.size),
+        Some(10)
+    );
+    assert!(!exists(&env, &engine.holding_dir().join("b1").join("2")));
+}
