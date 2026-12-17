@@ -4,6 +4,7 @@
 //! win32.rs answers, so they run on fixtures in tests.
 
 pub mod copy;
+pub mod cpu;
 pub mod cpuid;
 pub mod fmt;
 pub mod model;
