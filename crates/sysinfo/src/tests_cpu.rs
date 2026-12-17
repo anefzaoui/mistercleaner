@@ -86,3 +86,17 @@ fn amd() -> Leaves {
     }
     Leaves(v)
 }
+
+/// `base` with Windows running on Hyper-V (its root partition): the hypervisor bit, the vendor
+/// leaf, the root's privileges, and VMX hidden.
+fn hyperv(base: Leaves) -> Leaves {
+    let mut v = base.0;
+    for e in &mut v {
+        if e.0 == (1, 0) {
+            e.1[2] = (e.1[2] | 1 << 31) & !(1 << 5);
+        }
+    }
+    v.push(((0x4000_0000, 0), [0x4000_000B, 0x7263_694D, 0x666F_736F, 0x7648_2074]));
+    v.push(((0x4000_0003, 0), [0, 1, 0, 0]));
+    Leaves(v)
+}
