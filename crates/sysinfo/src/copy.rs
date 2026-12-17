@@ -241,3 +241,10 @@ pub fn section_text(page: &Page, s: usize, hide_private: bool) -> String {
         (p.section() == Some(s)).then(|| 0..t.chars().count())
     })
 }
+
+/// Item `i` of section `s`: "Label: value", a chip list, or a whole table.
+pub fn item_text(page: &Page, s: usize, i: usize, hide_private: bool) -> String {
+    render(page, hide_private, |_, p, t| {
+        (p.item() == Some((s, i))).then(|| 0..t.chars().count())
+    })
+}
