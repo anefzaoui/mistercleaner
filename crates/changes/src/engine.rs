@@ -1083,6 +1083,19 @@ impl<S: System> Engine<S> {
                 // swapped for a junction, a target moved out of its root or a hard link made
                 // since (by another program, during this very chunk) leaves it untouched.
                 let checked = match self.check(&step.change, &guard, &mut IdCache::default()) {
+                    // The very file or folder the preview saw, not one that looks like it.
+                    Ok(checked) if !same_file(step.id, checked.target) => {
+                        tracing::warn!(batch, seq, "change target replaced since the preview");
+                        let reason = "replaced since the preview: left untouched".to_owned();
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
+                        continue;
+                    }
                     Ok(checked) => checked,
                     Err(r) => {
                         tracing::warn!(batch, seq, "change refused when it was to be made");
@@ -2252,6 +2265,15 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
         format!("{{{};{}}}", values.join(","), subs.join(","))
     }
     norm(a) == norm(b)
+}
+
+/// Whether the file a check read now is the one the preview pinned (a change with nothing
+/// pinned, not a file's, passes).
+fn same_file(pinned: Option<FileId>, now: Option<FileId>) -> bool {
+    match pinned {
+        None => true,
+        Some(p) => now.is_some_and(|n| n.key() == p.key()),
+    }
 }
 
 /// `SYSTEM\Select\Current` missing or not a control set's number.
