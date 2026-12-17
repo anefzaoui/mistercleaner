@@ -63,3 +63,6 @@ class Rule:
     unless: tuple[str, ...] = ()  # paths this rule leaves to the others
 
 
+# None today: every file a crate reads lies inside its own folder.
+RULES: list[Rule] = []
+
