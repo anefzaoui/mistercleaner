@@ -346,3 +346,7 @@ impl CpuFacts {
         })
     }
 }
+
+fn hex(v: u32) -> String {
+    format!("{v} (0x{v:X})")
+}
