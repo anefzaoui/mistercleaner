@@ -106,3 +106,15 @@ fn display_icon_variables_expand_in_any_case_and_unknown_ones_stay() {
     assert_eq!(expand("%%", &env), "%%");
     assert_eq!(expand("a%systemroot%b", &env), r"aC:\Windowsb");
 }
+
+#[test]
+fn display_icon_values_without_a_file_give_nothing() {
+    assert_eq!(loc(""), None);
+    assert_eq!(loc("   "), None);
+    assert_eq!(loc(r#""""#), None);
+    // An indirect string (packaged apps write them) names no file.
+    assert_eq!(
+        loc("@{Microsoft.App_1.0_x64__8wekyb3d8bbwe?ms-resource://x}"),
+        None
+    );
+}
