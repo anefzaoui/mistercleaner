@@ -177,9 +177,11 @@ pub trait System {
     /// fail ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back.
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
-    /// Removes a key and everything under it (`RegDeleteTreeW` then `RegDeleteKeyExW`, in the
-    /// key's view). It may stop partway on an error; the engine compares what is left with the
-    /// export.
+    /// Removes a key and everything under it, in the key's view: a recursive delete that opens
+    /// each subkey with `REG_OPTION_OPEN_LINK` (`RegOpenKeyExW`, then `RegDeleteKeyExW` deepest
+    /// first), so a symbolic link subkey is removed as a link and its target is never entered.
+    /// Not `RegDeleteTreeW`, which follows link subkeys. It may stop partway on an error; the
+    /// engine compares what is left with the export.
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()>;
 
     /// Writes an exported tree back at `key`: creates each key that is missing (with the tree's
