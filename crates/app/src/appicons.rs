@@ -1165,3 +1165,74 @@ pub fn dump(dir: &Path) -> std::io::Result<String> {
     std::fs::write(dir.join("report.txt"), &report)?;
     Ok(report)
 }
+
+/// A source's kind, for the dump's report (never its path: the report may be shown).
+#[cfg(windows)]
+fn kind_of(s: &Source) -> String {
+    match s {
+        Source::File { .. } => "file icon".into(),
+        Source::Shell(_) => "shell image".into(),
+        Source::Stock(k) => format!("stock icon {k:?}"),
+        Source::DeviceClass(_) => "device class".into(),
+        Source::Device(_) => "device".into(),
+        Source::Package(_) => "package logo".into(),
+        Source::Extension(_) => "extension icon".into(),
+        Source::Bundled(k) => format!("bundled {k:?}"),
+    }
+}
+
+#[cfg(windows)]
+fn save_png(path: &Path, p: &Pixels) -> std::io::Result<()> {
+    image::RgbaImage::from_raw(p.w, p.h, p.rgba.clone())
+        .ok_or_else(|| std::io::Error::other("pixels of the wrong length"))?
+        .save(path)
+        .map_err(std::io::Error::other)
+}
+
+/// Rows of icons side by side, each on a light and on a dark background.
+#[cfg(windows)]
+fn sheet(rows: &[&Vec<Pixels>]) -> Pixels {
+    const PAD: u32 = 8;
+    let cell = |p: &Pixels| p.w + PAD;
+    let half = rows
+        .iter()
+        .map(|r| r.iter().map(cell).sum::<u32>())
+        .max()
+        .unwrap_or(0)
+        + PAD;
+    let heights: Vec<u32> = rows
+        .iter()
+        .map(|r| r.iter().map(|p| p.h).max().unwrap_or(0) + PAD)
+        .collect();
+    let (w, h) = (half * 2, heights.iter().sum::<u32>() + PAD);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let bg = if x < half { 255 } else { 32 };
+            let i = ((y * w + x) * 4) as usize;
+            out[i..i + 4].copy_from_slice(&[bg, bg, bg, 255]);
+        }
+    }
+    let mut y0 = PAD;
+    for (row, rh) in rows.iter().zip(&heights) {
+        for side in [0, half] {
+            let mut x0 = side + PAD;
+            for p in row.iter() {
+                for y in 0..p.h {
+                    for x in 0..p.w {
+                        let s = ((y * p.w + x) * 4) as usize;
+                        let d = (((y0 + y) * w + x0 + x) * 4) as usize;
+                        let a = p.rgba[s + 3] as u32;
+                        for c in 0..3 {
+                            let (f, b) = (p.rgba[s + c] as u32, out[d + c] as u32);
+                            out[d + c] = ((f * a + b * (255 - a) + 127) / 255) as u8;
+                        }
+                    }
+                }
+                x0 += cell(p);
+            }
+        }
+        y0 += rh;
+    }
+    Pixels { w, h, rgba: out }
+}
