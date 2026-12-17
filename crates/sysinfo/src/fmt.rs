@@ -15,7 +15,7 @@ pub fn bytes(n: u64) -> String {
         return format!("{n} bytes");
     };
     let v = n as f64 / unit as f64;
-    if n % unit == 0 {
+    if n.is_multiple_of(unit) {
         format!("{} {name}", n / unit)
     } else {
         let s = format!("{v:.2}");
