@@ -103,6 +103,49 @@ pub fn begin_log(alone: Option<&str>) {
         ""
     };
     tracing::info!("data folder ({kind}): {}{made}", data.display());
+    if !set_aside.is_empty()
+        && let Err(e) = leave_note(&data, &set_aside)
+    {
+        tracing::warn!("the note for the window can't be written ({e})");
+    }
+}
+
+/// The note a set-aside leaves in the new data folder for the window to show (#73), as text.
+const NOTE: &str = "set-aside.txt";
+
+/// What the person is told when profile folders were set aside (`set_aside`): where each is now,
+/// that a new one took its place, and that nothing was taken from it.
+fn set_aside_note(set_aside: &[mcl_ipc::SetAside]) -> String {
+    let mut note = String::new();
+    for s in set_aside {
+        note.push_str(&format!(
+            "Mister Cleaner's folder {} wasn't made by Mister Cleaner running as administrator, \
+             or other programs could change it, so it isn't used: it is now {}, and a new folder \
+             took its place. Nothing was taken from the old one: its settings, if it had any, \
+             aren't used. Remove it once you no longer need it.\r\n",
+            s.was.display(),
+            s.now.display()
+        ));
+    }
+    note
+}
+
+/// [`set_aside_note`] left in the data folder `data` ([`NOTE`]), for the window to show.
+fn leave_note(data: &std::path::Path, set_aside: &[mcl_ipc::SetAside]) -> std::io::Result<()> {
+    mcl_ipc::private_write(&data.join(NOTE), set_aside_note(set_aside).as_bytes())
+}
+
+/// The note a set-aside left in the data folder for the window, if one waits.
+///
+/// TODO(#16): the window shows it (a bar above the section, as Options' messages will be) once
+/// settings land, then removes the file; until then it waits there, and the log said it.
+pub fn note_to_show() -> Option<String> {
+    note_in(&mcl_ipc::data_dir()?)
+}
+
+/// [`note_to_show`] in the data folder `data`.
+fn note_in(data: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(data.join(NOTE)).ok()
 }
 
 /// The log started in `data`'s `logs` folder, both made and checked as the data folder is.
@@ -179,3 +222,32 @@ pub fn end() {
     mcl_crash::logs::flush(LOG_AT_THE_END);
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A set-aside leaves the window a note in the new data folder: where the old folder is now,
+    /// and that nothing was taken from it; none waits when nothing was set aside.
+    #[test]
+    fn a_set_aside_leaves_a_note_for_the_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(note_in(tmp.path()), None);
+        let was = tmp.path().join("MisterCleaner");
+        let now = tmp.path().join("MisterCleaner.refused-1");
+        leave_note(
+            tmp.path(),
+            &[mcl_ipc::SetAside {
+                was: was.clone(),
+                now: now.clone(),
+            }],
+        )
+        .unwrap();
+        let note = note_in(tmp.path()).unwrap();
+        assert!(note.contains(&was.display().to_string()), "{note}");
+        assert!(note.contains(&now.display().to_string()), "{note}");
+        assert!(
+            note.contains("Nothing was taken from the old one"),
+            "{note}"
+        );
+    }
+}
