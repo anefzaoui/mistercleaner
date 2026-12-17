@@ -406,3 +406,46 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     });
     out
 }
+
+// ---- Reading files: packaged apps' logos and browser extensions' icons. ----
+
+/// The value of the first `name="…"` attribute in `xml` (a whole attribute name, not the end of
+/// a longer one).
+fn attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let pat = format!("{name}=\"");
+    let mut from = 0;
+    while let Some(i) = xml[from..].find(&pat) {
+        let at = from + i;
+        let whole = xml[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_whitespace);
+        let start = at + pat.len();
+        if whole {
+            let end = xml[start..].find('"')?;
+            return Some(&xml[start..start + end]);
+        }
+        from = start;
+    }
+    None
+}
+
+/// The logo a packaged app's `AppxManifest.xml` names for its list icon: the 44 px app list
+/// logo (Windows 10 and 11), the 30 px one (8.1), the small logo (8), else the tile or the
+/// package's logo. A relative path, as the manifest has it.
+pub fn manifest_logo(xml: &str) -> Option<String> {
+    for name in [
+        "Square44x44Logo",
+        "Square30x30Logo",
+        "SmallLogo",
+        "Square150x150Logo",
+        "Logo",
+    ] {
+        if let Some(v) = attribute(xml, name).filter(|v| !v.trim().is_empty()) {
+            return Some(v.trim().to_string());
+        }
+    }
+    let start = xml.find("<Logo>")? + "<Logo>".len();
+    let end = xml[start..].find("</Logo>")?;
+    Some(xml[start..start + end].trim().to_string()).filter(|s| !s.is_empty())
+}
