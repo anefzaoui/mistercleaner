@@ -340,3 +340,49 @@ Display scale: 1
 0x7ff6a1c40000  mistercleaner.exe                {version}            0A1B2C3D4E5F60718293A4B5C6D7E8F91
 0x7ffd3e2f0000  ntdll.dll                        10.0.26100.2454  3C9C1C1E4E0C1F4A9C5B8E2A1D7F6E5B1
 ";
+
+// ---- The window, drawn over the main one in Mister Cleaner's own colours and fonts. ----
+
+use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+
+use crate::text::{self, Style, UI, UI_BOLD};
+use crate::theme;
+
+/// The window's size, centred over the main window.
+const SIZE: (f32, f32) = (680.0, 520.0);
+/// Margins and the title band's height.
+const PAD: f32 = 16.0;
+const TITLE_H: f32 = 40.0;
+/// The buttons' size and the gap between them.
+const BUTTON: (f32, f32) = (132.0, 30.0);
+const GAP: f32 = 8.0;
+/// The title's font.
+const HEADING: Style = Style {
+    face: "Tahoma",
+    px: 14,
+    bold: true,
+    underline: false,
+};
+
+/// Draw the report window over `full` (the main window's client area), the main window dimmed
+/// and out of reach behind it. What the person asked for, if anything, comes back for the app to
+/// do.
+pub fn show(ui: &mut Ui, full: Rect, offer: &mut Offer) -> Option<Effect> {
+    let id = egui::Id::new("crash-report");
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(full.min)
+        .show(ui.ctx(), |ui| {
+            ui.set_clip_rect(full);
+            // The main window, dimmed, takes no clicks while the report is open.
+            ui.allocate_rect(full, Sense::click_and_drag());
+            ui.painter()
+                .rect_filled(full, 0.0, Color32::from_black_alpha(120));
+            let size = vec2(SIZE.0, SIZE.1);
+            let ppp = ui.ctx().pixels_per_point();
+            let c = full.center() - size / 2.0;
+            let o = pos2((c.x * ppp).round() / ppp, (c.y * ppp).round() / ppp);
+            body(ui, Rect::from_min_size(o, size), offer)
+        })
+        .inner
+}
