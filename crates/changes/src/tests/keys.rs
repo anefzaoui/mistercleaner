@@ -298,3 +298,18 @@ fn the_32_bit_trunks_and_their_kin_are_never_removed_whole() {
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+/// Without the control set Windows started with, `CurrentControlSet` has no spelling: the
+/// engine doesn't guess one, it doesn't open.
+#[test]
+fn an_unreadable_control_set_keeps_the_engine_closed() {
+    let env = Env::new();
+    let mut fake = env.fake.clone();
+    fake.reg_delete_value(&hklm(r"SYSTEM\Select"), "Current")
+        .expect("removed");
+    match Engine::open(env.fake.clone(), env.config()) {
+        Err(crate::EngineError::System(_)) => {}
+        Err(e) => panic!("another error: {e}"),
+        Ok(_) => panic!("the engine opened with a guessed control set"),
+    }
+}
