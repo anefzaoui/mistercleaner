@@ -920,6 +920,25 @@ fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
     out
 }
 
+/// The battery, if the PC has one.
+fn live_battery() -> Option<mcl_sysinfo::live::Battery> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: SYSTEM_POWER_STATUS is plain data; all-zero is a valid value.
+    let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: `s` is written.
+    if unsafe { GetSystemPowerStatus(&mut s) } == 0
+        || s.BatteryFlag & 128 != 0
+        || s.BatteryFlag == 255
+    {
+        return None;
+    }
+    Some(mcl_sysinfo::live::Battery {
+        percent: (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent),
+        charging: s.BatteryFlag & 8 != 0,
+        on_ac: s.ACLineStatus == 1,
+    })
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
