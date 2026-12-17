@@ -74,6 +74,19 @@ pub(crate) fn absolute(path: &Path) -> bool {
         || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
 }
 
+/// Whether a part of the path is `.` or `..` (or only dots and spaces, which Windows reads the
+/// same way). Such a path is refused, never resolved by its text: `D:\Cache\..\Documents` names
+/// `D:\Cache` in its text but not on the disk.
+pub(crate) fn has_dot_part(path: &Path) -> bool {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let s = s
+        .strip_prefix("\\\\?\\")
+        .or_else(|| s.strip_prefix("\\\\.\\"))
+        .unwrap_or(&s);
+    s.split('\\')
+        .any(|part| !part.is_empty() && part.trim_end_matches(['.', ' ']).is_empty())
+}
+
 /// Whether normal path `a` is `b` or inside it.
 pub(crate) fn within(a: &str, b: &str) -> bool {
     a == b || (a.len() > b.len() && a.starts_with(b) && a.as_bytes()[b.len()] == b'\\')
@@ -135,5 +148,12 @@ mod tests {
         assert!(absolute(Path::new(r"\\srv\share")));
         assert!(!absolute(Path::new(r"x\y")));
         assert!(!absolute(Path::new(r"C:x")));
+        assert!(has_dot_part(Path::new(r"C:\a\..\b")));
+        assert!(has_dot_part(Path::new(r"C:\a\.\b")));
+        assert!(has_dot_part(Path::new("C:/a/../b")));
+        assert!(has_dot_part(Path::new(r"C:\a\. .")));
+        assert!(!has_dot_part(Path::new(r"\\?\C:\a\b")));
+        assert!(!has_dot_part(Path::new(r"\\.\C:\a\b")));
+        assert!(!has_dot_part(Path::new(r"C:\a.\.b\c..d")));
     }
 }

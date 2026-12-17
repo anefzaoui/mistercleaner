@@ -651,6 +651,10 @@ impl<S: System> Engine<S> {
         if !protect::absolute(path) || root.is_some_and(|r| !protect::absolute(r)) {
             return Some(Refusal::NotAbsolute);
         }
+        // The root check below walks the path's ancestors by their text: a `..` would walk out.
+        if protect::has_dot_part(path) || root.is_some_and(protect::has_dot_part) {
+            return Some(Refusal::DotPart);
+        }
         // By spelling first (cheap, and what the identity can't see when the path is missing).
         let mut forms = vec![protect::normal(path)];
         if let Ok(real) = self.sys.canonical_path(path) {
