@@ -68,12 +68,11 @@ impl Handler {
 }
 
 impl loopback::Handler for Handler {
+    /// A new file, never one already there, in a crashes folder with no junction or link on
+    /// the way ([`report::new_file`]).
     fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
-        std::fs::create_dir_all(&self.dir)?;
         let kind = self.notes().dump_kind();
-        let path = self.dir.join(format!("{}.dmp", stem(kind)));
-        let file = std::fs::File::create(&path)?;
-        Ok((file, path))
+        report::new_file(&self.dir, &stem(kind), "dmp")
     }
 
     fn on_minidump_created(&self, result: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
