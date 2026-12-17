@@ -285,7 +285,7 @@ def load_graph(root: Path) -> Graph:
                 dep = by_dir.get((base / path).resolve()) if path else patched.get(package)
                 if dep is not None and dep != name:
                     deps[name].add(dep)
-    return Graph(dirs, deps)
+    return Graph(dirs, deps, set(patched.values()))
 
 
 # ---- the diff --------------------------------------------------------------------------------
