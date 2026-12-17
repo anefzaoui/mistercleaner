@@ -193,3 +193,267 @@ fn piece_index(page: &Page) -> HashMap<Piece, usize> {
         .map(|(n, (p, _))| (p, n))
         .collect()
 }
+
+/// Lays the page out for a scrolled area `width` wide.
+fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> Layout {
+    let t = theme::get();
+    let idx = piece_index(page);
+    let p = ui.painter();
+    let text = |s: &str, c: Color32| p.layout_no_wrap(s.to_string(), font(TEXT_PX), c);
+    let mut l = Layout {
+        runs: Vec::new(),
+        hots: Vec::new(),
+        paints: Vec::new(),
+        cards: Vec::new(),
+        height: 0.0,
+    };
+    // One label column for the whole page, wide enough for its longest label.
+    let label_w = page
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter_map(|it| match it {
+            Item::Row(r) => Some((r.label.as_str(), r.hint.is_some())),
+            Item::Chips(c) => Some((c.label.as_str(), c.hint.is_some())),
+            Item::Table(_) => None,
+        })
+        .map(|(lab, hint)| text(lab, t.panel_dim).size().x + if hint { 18.0 } else { 0.0 })
+        .fold(0.0f32, f32::max);
+    let label_w = (label_w + 24.0).clamp(140.0, 300.0).round();
+    let (x0, x1) = (PAD, (width - PAD).round());
+    let vx = x0 + 16.0 + label_w;
+    let mut y = 0.0;
+    for (s, sec) in page.sections.iter().enumerate() {
+        let top = y;
+        let head = Rect::from_min_max(pos2(x0, y), pos2(x1, y + CARD_HEAD));
+        l.paints.push(Paint::Fill(head, t.left_bg));
+        let open = !folded(s);
+        l.paints
+            .push(Paint::Arrow(pos2(x0 + 14.0, y + CARD_HEAD / 2.0), open));
+        let mut tx = x0 + 26.0;
+        if let Some(icon) = &sec.icon {
+            l.paints.push(Paint::Icon(
+                Rect::from_min_size(pos2(tx, y + 7.0), vec2(16.0, 16.0)),
+                icon.clone(),
+            ));
+            tx += 22.0;
+        }
+        let g = p.layout_no_wrap(sec.title.clone(), bold(TEXT_PX), t.text);
+        let ty = (y + (CARD_HEAD - g.size().y) / 2.0).round();
+        l.runs.push(Run {
+            piece: idx[&Piece::Heading(s)],
+            pos: pos2(tx, ty),
+            galley: g,
+        });
+        l.hots.push(Hot {
+            s,
+            rect: head,
+            kind: HotKind::Header,
+        });
+        y += CARD_HEAD;
+        if open {
+            l.paints
+                .push(Paint::Line(pos2(x0, y - 0.5), pos2(x1, y - 0.5), t.border));
+            y += 4.0;
+            for (i, item) in sec.items.iter().enumerate() {
+                match item {
+                    Item::Row(r) => {
+                        let lc = if r.link.is_some() {
+                            t.group_text
+                        } else {
+                            t.panel_dim
+                        };
+                        let lg = text(&r.label, lc);
+                        let vc = if r.missing { t.text_dim } else { t.panel_text };
+                        let vg = p.layout(
+                            r.value.clone(),
+                            font(TEXT_PX),
+                            vc,
+                            (x1 - ROW_BUTTON - vx).max(60.0),
+                        );
+                        let h = ROW_H.max(vg.size().y + 7.0).max(lg.size().y + 7.0).round();
+                        let pad = ((ROW_H - lg.size().y) / 2.0).round();
+                        let label = Rect::from_min_size(pos2(x0 + 16.0, y + pad), lg.size());
+                        if r.hint.is_some() {
+                            l.paints
+                                .push(Paint::HintMark(pos2(label.max.x + 10.0, y + ROW_H / 2.0)));
+                        }
+                        l.runs.push(Run {
+                            piece: idx[&Piece::Label(s, i)],
+                            pos: label.min,
+                            galley: lg,
+                        });
+                        l.runs.push(Run {
+                            piece: idx[&Piece::Value(s, i)],
+                            pos: pos2(vx, y + pad),
+                            galley: vg,
+                        });
+                        l.hots.push(Hot {
+                            s,
+                            rect: Rect::from_min_max(pos2(x0 + 1.0, y), pos2(x1 - 1.0, y + h)),
+                            kind: HotKind::Row {
+                                i,
+                                label: label.expand2(vec2(2.0, 2.0)).union(Rect::from_center_size(
+                                    pos2(label.max.x + 8.0, y + ROW_H / 2.0),
+                                    vec2(12.0, 12.0),
+                                )),
+                                hint: r.hint.clone(),
+                                link: r.link.clone(),
+                            },
+                        });
+                        y += h;
+                    }
+                    Item::Chips(c) => {
+                        let lg = text(&c.label, t.panel_dim);
+                        let pad = ((ROW_H - lg.size().y) / 2.0).round();
+                        let label = Rect::from_min_size(pos2(x0 + 16.0, y + pad), lg.size());
+                        if c.hint.is_some() {
+                            l.paints
+                                .push(Paint::HintMark(pos2(label.max.x + 10.0, y + ROW_H / 2.0)));
+                        }
+                        l.runs.push(Run {
+                            piece: idx[&Piece::Label(s, i)],
+                            pos: label.min,
+                            galley: lg,
+                        });
+                        let (mut cx, mut cy) = (vx, y + 1.0);
+                        for (k, chip) in c.chips.iter().enumerate() {
+                            let col = if chip.state == ChipState::Off {
+                                t.text_dim
+                            } else {
+                                t.text
+                            };
+                            let g = text(&chip.text, col);
+                            let cw = (g.size().x + 16.0).round();
+                            if cx + cw > x1 - ROW_BUTTON && cx > vx {
+                                cx = vx;
+                                cy += CHIP_PITCH;
+                            }
+                            let rect = Rect::from_min_size(pos2(cx, cy), vec2(cw, CHIP_H));
+                            l.paints.push(Paint::Chip(rect, chip.state));
+                            l.runs.push(Run {
+                                piece: idx[&Piece::Chip(s, i, k)],
+                                pos: pos2(cx + 8.0, (cy + (CHIP_H - g.size().y) / 2.0).round()),
+                                galley: g,
+                            });
+                            l.hots.push(Hot {
+                                s,
+                                rect,
+                                kind: HotKind::Chip {
+                                    i,
+                                    hint: chip.hint.clone(),
+                                },
+                            });
+                            cx += cw + 6.0;
+                        }
+                        let h = (cy - y) + CHIP_PITCH;
+                        // Under the chips, so a chip's own hover wins.
+                        let at = l.hots.len() - c.chips.len();
+                        l.hots.insert(
+                            at,
+                            Hot {
+                                s,
+                                rect: Rect::from_min_max(pos2(x0 + 1.0, y), pos2(x1 - 1.0, y + h)),
+                                kind: HotKind::Row {
+                                    i,
+                                    label: label.expand2(vec2(2.0, 2.0)).union(
+                                        Rect::from_center_size(
+                                            pos2(label.max.x + 8.0, y + ROW_H / 2.0),
+                                            vec2(12.0, 12.0),
+                                        ),
+                                    ),
+                                    hint: c.hint.clone(),
+                                    link: None,
+                                },
+                            },
+                        );
+                        y += h;
+                    }
+                    Item::Table(tb) => {
+                        y += 4.0;
+                        let tx = x0 + 16.0;
+                        let heads: Vec<Arc<Galley>> = tb
+                            .columns
+                            .iter()
+                            .map(|c| text(&c.title, t.panel_dim))
+                            .collect();
+                        let cells: Vec<Vec<Arc<Galley>>> = tb
+                            .rows
+                            .iter()
+                            .map(|r| {
+                                (0..tb.columns.len())
+                                    .map(|c| {
+                                        text(r.get(c).map_or("", String::as_str), t.panel_text)
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                        let widths: Vec<f32> = (0..tb.columns.len())
+                            .map(|c| {
+                                let w = cells
+                                    .iter()
+                                    .map(|r| r[c].size().x)
+                                    .fold(heads[c].size().x, f32::max);
+                                (w + 20.0).round()
+                            })
+                            .collect();
+                        let right = (tx + widths.iter().sum::<f32>()).min(x1 - 16.0);
+                        let hrow = Rect::from_min_max(pos2(tx, y), pos2(right, y + 24.0));
+                        l.paints.push(Paint::Fill(hrow, t.left_bg));
+                        l.paints.push(Paint::Line(
+                            pos2(tx, hrow.max.y - 0.5),
+                            pos2(right, hrow.max.y - 0.5),
+                            t.border,
+                        ));
+                        let mut place = |row: usize, gs: &[Arc<Galley>], top: f32, h: f32| {
+                            let mut cx = tx;
+                            for (c, g) in gs.iter().enumerate() {
+                                let gx = if tb.columns[c].right {
+                                    cx + widths[c] - 10.0 - g.size().x
+                                } else {
+                                    cx + 10.0
+                                };
+                                l.runs.push(Run {
+                                    piece: idx[&Piece::Cell(s, i, row, c)],
+                                    pos: pos2(gx.round(), (top + (h - g.size().y) / 2.0).round()),
+                                    galley: g.clone(),
+                                });
+                                cx += widths[c];
+                            }
+                        };
+                        place(0, &heads, y, 24.0);
+                        let mut cx = tx;
+                        for (c, col) in tb.columns.iter().enumerate() {
+                            l.hots.push(Hot {
+                                s,
+                                rect: Rect::from_min_size(pos2(cx, y), vec2(widths[c], 24.0)),
+                                kind: HotKind::Column {
+                                    hint: col.hint.clone(),
+                                },
+                            });
+                            cx += widths[c];
+                        }
+                        y += 24.0;
+                        for (r, gs) in cells.iter().enumerate() {
+                            place(r + 1, gs, y, ROW_H);
+                            l.hots.push(Hot {
+                                s,
+                                rect: Rect::from_min_max(pos2(tx, y), pos2(right, y + ROW_H)),
+                                kind: HotKind::TableRow { i, r: r + 1 },
+                            });
+                            y += ROW_H;
+                        }
+                        y += 4.0;
+                    }
+                }
+            }
+            y += 6.0;
+        }
+        let card = Rect::from_min_max(pos2(x0, top), pos2(x1, y));
+        l.paints.push(Paint::Border(card, t.border));
+        l.cards.push((s, card, head));
+        y += CARD_GAP;
+    }
+    l.height = y;
+    l
+}
