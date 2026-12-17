@@ -307,6 +307,17 @@ impl Reporter {
         }
     }
 
+    /// Windows is ending the session (`true`: the window heard WM_QUERYENDSESSION), or called
+    /// it off (`false`: WM_ENDSESSION said no). Logging off or shutting down may end the app
+    /// before it quits normally; the monitor then makes no report of it.
+    pub fn ending(&self, ending: bool) {
+        if let Some(client) = self.client.get() {
+            Self::send_json(client, kind::ENDING, &ending);
+            // In before the system ends the process.
+            let _ = client.ping();
+        }
+    }
+
     pub fn session(&self, s: &Session) {
         let mut kept = self.lock_kept();
         kept.session = Some(s.clone());
