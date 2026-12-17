@@ -249,7 +249,7 @@ fn a_held_lock_is_told_apart_from_one_that_cant_be_taken() {
     std::fs::write(&file, b"").unwrap();
     let started = std::time::Instant::now();
     match lock_in(&file) {
-        Err(LockError::Failed(why)) => assert!(why.contains("instance.lock"), "{why}"),
+        Err(LockError::Failed(why)) => assert!(why.contains("is not a folder"), "{why}"),
         other => panic!("{other:?}"),
     }
     // A folder in the lock file's place.

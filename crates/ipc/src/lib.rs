@@ -284,22 +284,36 @@ pub fn set_folder_maker(make: FolderMaker) -> bool {
 
 /// Make the folder `dir` when it isn't there (as [`set_folder_maker`] says), checking before and
 /// after that neither it nor a folder above it is a link an administrator didn't make
-/// ([`trust::trusted`]): checked again
-/// here, after [`data_dir`] chose it, because a link could have been put in its place since.
-/// Refused: nothing is made.
+/// ([`trust::trusted`]): checked again here, after [`data_dir`] chose it, because a link could
+/// have been put in its place since. Refused: nothing is made. A file in its place is an error.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
     let trusted = || {
         trust::trusted(dir)
             .map_err(|why| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why))
     };
+    // Something else in its place (a file): said as such, not left for a write to stumble on.
+    let not_a_folder = || {
+        std::io::Error::new(
+            std::io::ErrorKind::NotADirectory,
+            format!("{} is not a folder", dir.display()),
+        )
+    };
     trusted()?;
     if !dir.is_dir() {
+        if dir.exists() {
+            return Err(not_a_folder());
+        }
         match MAKER.get() {
             Some(make) => make(dir)?,
             None => std::fs::create_dir_all(dir)?,
         }
     }
-    trusted()
+    trusted()?;
+    if dir.is_dir() {
+        Ok(())
+    } else {
+        Err(not_a_folder())
+    }
 }
 
 /// Write `bytes` to `path` atomically (a reader sees the old file or the new one, never half of
