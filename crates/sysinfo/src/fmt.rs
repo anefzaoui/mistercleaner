@@ -23,3 +23,12 @@ pub fn bytes(n: u64) -> String {
         format!("{s} {name}")
     }
 }
+
+/// A clock: "3.60 GHz" from 1000 MHz up, else "800 MHz".
+pub fn mhz(m: f64) -> String {
+    if m >= 1000.0 {
+        format!("{:.2} GHz", m / 1000.0)
+    } else {
+        format!("{:.0} MHz", m)
+    }
+}
