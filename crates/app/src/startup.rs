@@ -25,28 +25,43 @@ pub fn harden() {
 /// command over writes none). Its folder is made and checked as the data folder is, never through
 /// a link. Then the first lines: the version, Windows, elevation; why places were passed over for
 /// the data folder; where it is (the home folder shows as `~`); why this copy runs without single
-/// instance (`alone`), if it does. No data folder or no log: the app runs on without one.
+/// instance (`alone`), if it does.
+///
+/// With no data folder, or none the log can go in, this run's log goes to a folder of its own in
+/// the temporary folder ([`fallback_dir`]), and its first lines say why: a windowed program has no
+/// console to say it on. With no log at all, the app runs on without one.
 pub fn begin_log(alone: Option<&str>) {
-    let Some(data) = mcl_ipc::data_dir() else {
-        eprintln!("no data folder: {:?}", mcl_ipc::data_dir_refused());
-        return;
+    let data = mcl_ipc::data_dir();
+    let started = match &data {
+        Some(data) => {
+            start_in(data).map_err(|e| format!("the log can't go in {} ({e})", data.display()))
+        }
+        None => Err("no data folder".to_owned()),
     };
-    let logs = mcl_crash::logs::dir(&data);
-    if let Err(e) = mcl_ipc::private_dir(&data).and_then(|()| mcl_ipc::private_dir(&logs)) {
-        eprintln!("no log: {e}");
-        return;
-    }
-    if !mcl_crash::logs::init(&data, mcl_crash::logs::APP) {
-        eprintln!("no log: it didn't start");
-        return;
-    }
+    let without = match started {
+        Ok(()) => None,
+        Err(why) => {
+            let fallback = fallback_dir();
+            if let Err(e) = start_in(&fallback) {
+                eprintln!("no log: {why}; {} ({e})", fallback.display());
+                return;
+            }
+            Some((why, fallback))
+        }
+    };
     tracing::info!("{}", start_line());
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
     }
+    if let Some((why, fallback)) = without {
+        tracing::warn!("{why}: this run's log is in {} instead", fallback.display());
+    }
     if let Some(why) = alone {
         tracing::warn!("single instance is off for this run: {why}");
     }
+    let Some(data) = data else {
+        return;
+    };
     if let Some(dir) = mcl_ipc::portable_read_only() {
         tracing::warn!(
             "portable copy: {} can't be used: the profile's folder is used instead",
@@ -59,6 +74,25 @@ pub fn begin_log(alone: Option<&str>) {
         "this copy's"
     };
     tracing::info!("data folder ({kind}): {}", data.display());
+}
+
+/// The log started in `data`'s `logs` folder, both made and checked as the data folder is.
+fn start_in(data: &std::path::Path) -> std::io::Result<()> {
+    mcl_ipc::private_dir(data)?;
+    mcl_ipc::private_dir(&mcl_crash::logs::dir(data))?;
+    if mcl_crash::logs::init(data, mcl_crash::logs::APP) {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("the log didn't start"))
+    }
+}
+
+/// Where a run with no data folder logs: a new folder in the temporary folder, under a name no
+/// other program can guess beforehand (`MisterCleaner-` and 16 random hex digits), made with the
+/// access rule of the app's folders.
+fn fallback_dir() -> std::path::PathBuf {
+    let token = mcl_ipc::random_token();
+    std::env::temp_dir().join(format!("{}-{}", mcl_ipc::FOLDER, &token[..16]))
 }
 
 /// "Mister Cleaner 0.1.0 (64-bit) starting on Windows 11 Pro 64-bit (24H2, build 26100),
