@@ -2232,6 +2232,37 @@ mod tests {
         assert_eq!(path, canonical(&target.join("sub")));
     }
 
+    /// A junction swapped in on the way after the path's text was checked (#83): the account's
+    /// programs rename a folder above the data folder away and put a junction to a folder
+    /// elsewhere in its place, between the check and the hold. The hold judges what it really
+    /// opens, through its handle: it refuses the link, and nothing elsewhere is held.
+    #[test]
+    fn a_junction_swapped_in_after_the_check_is_caught_through_the_handle() {
+        let tmp = scratch();
+        let roaming = tmp.path().join("Roaming");
+        let dir = roaming.join("MisterCleaner");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Where the junction leads: a folder of the same name, which a hold that followed the
+        // link would take.
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("MisterCleaner")).unwrap();
+        assert_eq!(
+            mcl_ipc::trust::trusted(&dir),
+            Ok(()),
+            "checked: no link yet"
+        );
+        as_unelevated(|| {
+            std::fs::rename(&roaming, tmp.path().join("Roaming.old")).expect("their rename")
+        });
+        junction(&roaming, &elsewhere);
+        let refused = hold(&dir, false).map(|(_, path)| path).unwrap_err();
+        assert!(!refused.busy, "{refused}");
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+    }
+
     /// One of the account's own programs holding the folder open, sharing nothing (while the app
     /// isn't running): the hold fails, as busy (it passes), and the log says so in words, not by a
     /// number alone; once it lets go, the folder is held again.
