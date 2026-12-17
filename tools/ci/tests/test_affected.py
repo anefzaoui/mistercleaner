@@ -325,3 +325,11 @@ class Decide(unittest.TestCase):
         self.assertEqual(d.mode, "full")
         self.assertIn("the manifests couldn't be read", d.reason)
 
+    def test_no_base_runs_everything(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": ""})
+            with self.root(root):
+                for base in (None, "", "0000000000000000000000000000000000000000"):
+                    d = affected.decide(base, "HEAD", "pull_request", None)
+                    self.assertEqual((d.mode, d.reason), ("full", "no base commit to compare with"))
+
