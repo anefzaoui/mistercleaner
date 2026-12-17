@@ -43,6 +43,12 @@ pub fn scaled_px(px: i32, ppp: f32) -> i32 {
     ((f64::from(px) * f64::from(ppp)).round() as i32).max(1)
 }
 
+/// The margin, in physical pixels, GDI draws a string with on each side of its text cell: 2 at
+/// 100 % (ClearType's fringe and an overhanging letter), growing with the scale as the letters do.
+fn scaled_pad(ppp: f32) -> i32 {
+    (2.0 * f64::from(ppp)).ceil().max(2.0) as i32
+}
+
 struct Drawn {
     tex: egui::TextureHandle,
     size: egui::Vec2,
@@ -246,5 +252,16 @@ mod tests {
         assert_eq!(scaled_px(18, 1.5), 27);
         // Never nothing, however small the scale.
         assert_eq!(scaled_px(1, 0.25), 1);
+    }
+
+    #[test]
+    fn the_margin_grows_with_the_scale_and_is_2_at_100() {
+        assert_eq!(scaled_pad(1.0), crate::win32::GDI_PAD);
+        assert_eq!(scaled_pad(1.25), 3);
+        assert_eq!(scaled_pad(1.5), 3);
+        assert_eq!(scaled_pad(2.0), 4);
+        assert_eq!(scaled_pad(2.5), 5);
+        // Below 100 % it stays 2: a fringe is still a pixel wide.
+        assert_eq!(scaled_pad(0.75), 2);
     }
 }
