@@ -94,7 +94,13 @@ struct Drawn {
     advance: f32,
 }
 
-type Key = (String, Style, [u8; 3], [u8; 3]);
+/// A drawn string's cache key: the text, its font, its colours and the scale it was drawn for
+/// (`ppp`'s bits), so a string is drawn anew at a new display scale.
+type Key = (String, Style, [u8; 3], [u8; 3], u32);
+
+fn key(s: &str, st: Style, fg: Color32, bg: Color32, ppp: f32) -> Key {
+    (s.to_string(), st, rgb(fg), rgb(bg), ppp.to_bits())
+}
 
 thread_local! {
     static CACHE: RefCell<HashMap<Key, Drawn>> = RefCell::new(HashMap::new());
@@ -113,7 +119,7 @@ fn with_drawn<R>(
     bg: Color32,
     f: impl FnOnce(&Drawn) -> R,
 ) -> R {
-    let key: Key = (s.to_string(), st, rgb(fg), rgb(bg));
+    let key = key(s, st, fg, bg, ctx.pixels_per_point());
     CACHE.with(|c| {
         let mut map = c.borrow_mut();
         let d = map.entry(key).or_insert_with(|| {
@@ -361,5 +367,20 @@ mod tests {
         assert_eq!(p.cell, Rect::from_min_size(pos2(20.0, 8.0), vec2(51.0, 13.0)));
         let p = place(pos2(20.3, 7.6), 1.0, 55.0, 13.0, 2.0, 51.0, false);
         assert_eq!(p.image, Rect::from_min_size(pos2(18.0, 8.0), vec2(55.0, 13.0)));
+    }
+
+    #[test]
+    fn the_cache_key_holds_the_scale() {
+        let k = |ppp| key("Analyze", UI, Color32::BLACK, Color32::WHITE, ppp);
+        assert_ne!(k(1.0), k(1.25));
+        assert_ne!(k(1.5), k(2.0));
+        assert_eq!(k(1.5), k(1.5));
+        // And the rest still tells strings apart.
+        let base = k(1.0);
+        assert_ne!(base, key("Analyze", UI_BOLD, Color32::BLACK, Color32::WHITE, 1.0));
+        assert_ne!(base, key("Analyze", LINK, Color32::BLACK, Color32::WHITE, 1.0));
+        assert_ne!(base, key("Analyze", UI, Color32::RED, Color32::WHITE, 1.0));
+        assert_ne!(base, key("Analyze", UI, Color32::BLACK, Color32::GRAY, 1.0));
+        assert_ne!(base, key("Analyse", UI, Color32::BLACK, Color32::WHITE, 1.0));
     }
 }
