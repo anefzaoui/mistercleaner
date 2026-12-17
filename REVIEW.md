@@ -112,7 +112,7 @@ Added as misses show up, each under the paths or kinds of change that trigger it
   another one by comparing their text (scrubbing a home folder from logs, protected folders, roots,
   exclusions).
   - [ ] Every spelling of the same place is handled or refused: letter case, 8.3 short names
-        (`MEGAPC~1`), a trailing dot or space, `\\?\` and UNC prefixes, `/` for `\`, and junctions on
+        (`JOHNDO~1`), a trailing dot or space, `\\?\` and UNC prefixes, `/` for `\`, and junctions on
         the way; or the comparison is by file identity (volume serial and file id) instead of text.
         (Missed twice: the log scrub in #11, protected folders in #50.)
 
