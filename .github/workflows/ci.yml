@@ -137,6 +137,10 @@ jobs:
 
       - name: Tests
         shell: bash
+        # Windows runners run elevated: the tests that check more when elevated (the data folder's
+        # hold and set-aside, win32.rs) must, and `ci_runs_these_tests_elevated` fails if not.
+        env:
+          MCL_EXPECT_ELEVATED: "1"
         run: cargo test --locked ${{ needs.plan.outputs.cargo_args }}
 
       # The programs themselves (the window program's subsystem, its icon resource, its link
