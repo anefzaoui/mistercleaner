@@ -276,7 +276,7 @@ The app's own files:
 | `cleaning/` | Custom Clean's adapter to `mcl-cleaners` (the page never sees where an item comes from): `catalog.rs` the two lists' rows, `account.rs` the folders, registry and Windows version Detect and Analyze look at, `task.rs` detection and Analyze on threads of their own (progress, cancel), `state.rs` the page's ticks and Analyze's run |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
-| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme, the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
+| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
 
 The window is laid out by measured pixel positions, not by egui's flowing layout, so it can match
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which

@@ -50,6 +50,10 @@ The reference screens and the measured spec are private, outside the repository
    activated, captures its client area (PrintWindow) and closes it: nothing shows on the desktop.
    `MCL_THEME=light|dark` picks the theme; in debug builds `MCL_ZOOM=1.5` (or `2`) draws the
    window as a 150 % (200 %) display would, to check that icons and lines stay sharp at high DPI.
+   From `MCL_ZOOM=1.5` up the window doesn't fit a 1080-pixel test monitor: its client area is
+   cut to the monitor's height, so the bottom of each page is missing from a shot, and its frame
+   reaches onto the monitors next to the test one. `1.25` is the largest zoom whose whole window
+   fits.
 2. `python -I tools/dev/compare.py <ours.png> <reference.png> -o <diff.png>` writes a diff image
    and the share of differing pixels; look at the diff, not only the number. Expected
    differences (our own icons and logo, the real system line, placeholder data) are listed, the
