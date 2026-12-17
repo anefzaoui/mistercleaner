@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::hives::Hives;
 use crate::model::{
-    NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType, fold,
+    NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView,
+    StartType, fold,
 };
 use crate::protect::{absolute, normal, within};
 use crate::system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};
@@ -79,6 +81,8 @@ struct Failure {
 #[derive(Debug, Default)]
 struct FakeState {
     keys: BTreeMap<String, FakeKey>,
+    /// Link keys a test made, as (link, target) ids; Windows' own are in [`links`].
+    key_links: Vec<(String, String)>,
     files: BTreeMap<String, FakeEntry>,
     /// (alias prefix, real prefix, is a link), both normal: a junction (only what is under it
     /// resolves; the junction itself is its own entry) or a short name (the name itself too).
@@ -129,8 +133,95 @@ impl std::fmt::Debug for Hook {
     }
 }
 
-fn key_id(key: &RegKey) -> String {
-    key.id()
+/// A key's id in the fake: its hive's own name (`HKCU` is `HKU\<SID>`) and its lower-case
+/// path, every link key on the way followed (as `RegCreateKeyExW` and `RegOpenKeyExW` follow
+/// them).
+fn key_id(st: &FakeState, key: &RegKey) -> String {
+    follow(st, raw_id(st, key))
+}
+
+/// A key's id with no link followed.
+fn raw_id(st: &FakeState, key: &RegKey) -> String {
+    if key.view == RegView::Bits32 {
+        // The 32-bit view as WOW64 redirects it. (The fake has no link keys there.)
+        if let Some(id) = Hives::new(SID, control_set(st)).canon(key) {
+            return id;
+        }
+    }
+    let root = match key.root {
+        RegRoot::LocalMachine => "hklm".to_owned(),
+        RegRoot::Users => "hku".to_owned(),
+        RegRoot::CurrentUser => format!("hku\\{}", fold(SID)),
+        // The fake's merged views show the machine's keys only.
+        RegRoot::ClassesRoot => r"hklm\software\classes".to_owned(),
+        RegRoot::CurrentConfig => {
+            r"hklm\system\currentcontrolset\hardware profiles\current".to_owned()
+        }
+    };
+    if key.path.is_empty() {
+        root
+    } else {
+        format!("{root}\\{}", fold(&key.path))
+    }
+}
+
+/// The control set `SYSTEM\Select\Current` names (1 when it can't be read).
+fn control_set(st: &FakeState) -> u32 {
+    st.keys
+        .get(r"hklm\system\select")
+        .and_then(|k| k.values.get("current"))
+        .and_then(|v| <[u8; 4]>::try_from(v.value.data.as_slice()).ok())
+        .map_or(1, u32::from_le_bytes)
+}
+
+/// Every link key, as (link, target) ids: Windows' own and the ones a test made.
+fn links(st: &FakeState) -> Vec<(String, String)> {
+    let sid = fold(SID);
+    let set = format!(r"hklm\system\controlset{:03}", control_set(st));
+    let mut links = vec![
+        (
+            format!(r"hku\{sid}\software\classes"),
+            format!(r"hku\{sid}_classes"),
+        ),
+        (r"hklm\system\currentcontrolset".to_owned(), set.clone()),
+        (
+            format!(r"{set}\hardware profiles\current"),
+            format!(r"{set}\hardware profiles\0001"),
+        ),
+        (
+            r"hklm\software\wow6432node\classes".to_owned(),
+            r"hklm\software\classes\wow6432node".to_owned(),
+        ),
+        (r"hku\s-1-5-18".to_owned(), r"hku\.default".to_owned()),
+    ];
+    for shared in ["appid", "protocols", "typelib"] {
+        links.push((
+            format!(r"hklm\software\classes\wow6432node\{shared}"),
+            format!(r"hklm\software\classes\{shared}"),
+        ));
+    }
+    links.extend(st.key_links.iter().cloned());
+    links
+}
+
+/// An id with every link key on its way followed.
+fn follow(st: &FakeState, mut id: String) -> String {
+    let links = links(st);
+    for _ in 0..32 {
+        let Some((link, target)) = links.iter().find(|(link, _)| key_within(&id, link)) else {
+            break;
+        };
+        id = format!("{target}{}", &id[link.len()..]);
+    }
+    id
+}
+
+/// Whether the key `id` is `parent` or under it.
+fn key_within(id: &str, parent: &str) -> bool {
+    id == parent
+        || id
+            .strip_prefix(parent)
+            .is_some_and(|rest| rest.starts_with('\\'))
 }
 
 fn not_found(what: &str) -> SysError {
@@ -144,7 +235,7 @@ impl FakeSystem {
         fake.state.borrow_mut().now_ms = 1_797_465_600_000;
         // As on every Windows: the control set the system started with.
         fake.put_value(
-            &RegKey::new(crate::model::RegRoot::LocalMachine, r"SYSTEM\Select"),
+            &RegKey::new(RegRoot::LocalMachine, r"SYSTEM\Select"),
             "Current",
             RegValue::dword(1),
         );
@@ -156,7 +247,8 @@ impl FakeSystem {
     pub fn put_value(&self, key: &RegKey, name: &str, value: RegValue) {
         self.ensure_key(key);
         let mut st = self.state.borrow_mut();
-        if let Some(k) = st.keys.get_mut(&key_id(key)) {
+        let id = key_id(&st, key);
+        if let Some(k) = st.keys.get_mut(&id) {
             // As Windows does: a value written under another case keeps the name it has.
             let entry = k.values.entry(fold(name)).or_insert_with(|| NamedValue {
                 name: name.to_owned(),
@@ -174,7 +266,8 @@ impl FakeSystem {
             if cur.path.is_empty() {
                 break;
             }
-            st.keys.entry(key_id(&cur)).or_insert_with(|| FakeKey {
+            let id = key_id(&st, &cur);
+            st.keys.entry(id).or_insert_with(|| FakeKey {
                 path: cur.path.clone(),
                 values: BTreeMap::new(),
                 security: Some(DEFAULT_SDDL.to_owned()),
@@ -185,27 +278,43 @@ impl FakeSystem {
         }
     }
 
+    /// A link key at `link` (`REG_LINK`, as `RegCreateKeyExW` with `REG_OPTION_CREATE_LINK`
+    /// makes one): what is under it is `target`'s.
+    pub fn link_key(&self, link: &RegKey, target: &RegKey) {
+        let mut st = self.state.borrow_mut();
+        let (l, t) = (key_id(&st, link), key_id(&st, target));
+        st.key_links.push((l, t));
+    }
+
     pub fn set_key_security(&self, key: &RegKey, sddl: &str) {
-        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+        let mut st = self.state.borrow_mut();
+        let id = key_id(&st, key);
+        if let Some(k) = st.keys.get_mut(&id) {
             k.security = Some(sddl.to_owned());
         }
     }
 
     /// The key's security descriptor can't be read (its export fails).
     pub fn unreadable_security(&self, key: &RegKey) {
-        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+        let mut st = self.state.borrow_mut();
+        let id = key_id(&st, key);
+        if let Some(k) = st.keys.get_mut(&id) {
             k.security = None;
         }
     }
 
     pub fn set_key_class(&self, key: &RegKey, class: &str) {
-        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+        let mut st = self.state.borrow_mut();
+        let id = key_id(&st, key);
+        if let Some(k) = st.keys.get_mut(&id) {
             k.class = Some(class.to_owned());
         }
     }
 
     pub fn set_key_volatile(&self, key: &RegKey) {
-        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+        let mut st = self.state.borrow_mut();
+        let id = key_id(&st, key);
+        if let Some(k) = st.keys.get_mut(&id) {
             k.volatile = true;
         }
     }
@@ -441,7 +550,8 @@ impl FakeSystem {
     }
 
     pub fn key_exists(&self, key: &RegKey) -> bool {
-        self.state.borrow().keys.contains_key(&key_id(key))
+        let st = self.state.borrow();
+        st.keys.contains_key(&key_id(&st, key))
     }
 
     pub fn export(&self, key: &RegKey) -> Option<RegTree> {
@@ -619,17 +729,18 @@ impl System for FakeSystem {
         let st = self.state.borrow();
         Ok(st
             .keys
-            .get(&key_id(key))
+            .get(&key_id(&st, key))
             .and_then(|k| k.values.get(&fold(name)))
             .map(|v| v.value.clone()))
     }
 
     fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
         let st = self.state.borrow();
-        let Some(k) = st.keys.get(&key_id(key)) else {
+        let id = key_id(&st, key);
+        let Some(k) = st.keys.get(&id) else {
             return Ok(None);
         };
-        let prefix = format!("{}\\", key_id(key));
+        let prefix = format!("{id}\\");
         let subkeys = st
             .keys
             .keys()
@@ -652,10 +763,8 @@ impl System for FakeSystem {
         self.check(Op::DeleteValue).map_err(|f| f.error)?;
         {
             let mut st = self.state.borrow_mut();
-            let k = st
-                .keys
-                .get_mut(&key_id(key))
-                .ok_or_else(|| not_found("key"))?;
+            let id = key_id(&st, key);
+            let k = st.keys.get_mut(&id).ok_or_else(|| not_found("key"))?;
             k.values
                 .remove(&fold(name))
                 .ok_or_else(|| not_found("value"))?;
@@ -673,7 +782,10 @@ impl System for FakeSystem {
                 "the key isn't empty",
             ));
         }
-        self.state.borrow_mut().keys.remove(&key_id(key));
+        let mut st = self.state.borrow_mut();
+        let id = key_id(&st, key);
+        st.keys.remove(&id);
+        drop(st);
         self.did(Op::DeleteEmptyKey);
         Ok(())
     }
@@ -702,7 +814,7 @@ impl System for FakeSystem {
                 volatile: k.volatile,
             })
         }
-        let id = key_id(key);
+        let id = key_id(&st, key);
         st.keys.get(&id).map(|k| build(&st, &id, k)).transpose()
     }
 
@@ -710,7 +822,7 @@ impl System for FakeSystem {
         if let Err(f) = self.check(Op::DeleteKey) {
             if f.partway {
                 let mut st = self.state.borrow_mut();
-                let prefix = format!("{}\\", key_id(key));
+                let prefix = format!("{}\\", key_id(&st, key));
                 if let Some(first) = st.keys.keys().find(|id| id.starts_with(&prefix)).cloned() {
                     let sub = format!("{first}\\");
                     st.keys
@@ -722,9 +834,9 @@ impl System for FakeSystem {
             }
             return Err(f.error);
         }
-        let id = key_id(key);
         {
             let mut st = self.state.borrow_mut();
+            let id = key_id(&st, key);
             if !st.keys.contains_key(&id) {
                 return Err(not_found("key"));
             }
@@ -750,10 +862,13 @@ impl System for FakeSystem {
             if let Some(sddl) = &tree.security {
                 fake.set_key_security(key, sddl);
             }
-            if let Some(k) = fake.state.borrow_mut().keys.get_mut(&key_id(key)) {
+            let mut st = fake.state.borrow_mut();
+            let id = key_id(&st, key);
+            if let Some(k) = st.keys.get_mut(&id) {
                 k.class = tree.class.clone();
                 k.volatile = tree.volatile;
             }
+            drop(st);
             for v in &tree.values {
                 fake.put_value(key, &v.name, v.value.clone());
             }
