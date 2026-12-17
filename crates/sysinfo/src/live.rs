@@ -101,3 +101,13 @@ pub fn rate(bytes_per_s: f64) -> String {
         format!("{:.1} MB/s", kb / 1024.0).replace(".0 ", " ")
     }
 }
+
+/// A link speed: "1 Gbit/s", "100 Mbit/s", "2.5 Gbit/s".
+pub fn link(bps: u64) -> String {
+    let g = bps as f64 / 1e9;
+    if g >= 1.0 {
+        format!("{g:.1} Gbit/s").replace(".0 ", " ")
+    } else {
+        format!("{:.0} Mbit/s", bps as f64 / 1e6)
+    }
+}
