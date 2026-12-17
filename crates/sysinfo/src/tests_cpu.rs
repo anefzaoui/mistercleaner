@@ -66,3 +66,23 @@ fn intel() -> Leaves {
     }
     Leaves(v)
 }
+
+/// An AMD processor (family 0x19, model 0x21), without leaf 0x16.
+fn amd() -> Leaves {
+    let w = words("AMD Ryzen 7 5800X 8-Core Processor             ");
+    let mut v = vec![
+        ((0, 0), [0x10, 0x6874_7541, 0x444D_4163, 0x6974_6E65]),
+        ((1, 0), [0x00A2_0F10, 0, bits(&[0, 23, 28]), bits(&[0, 25, 26])]),
+        ((0x8000_0000, 0), [0x8000_0020, 0, 0, 0]),
+        (
+            (0x8000_0001, 0),
+            [0, 0, bits(&[2, 6, 22]), bits(&[20, 29])],
+        ),
+        ((0x8000_001E, 0), [0, 1 << 8, 0, 0]),
+    ];
+    for (k, leaf) in (0x8000_0002..=0x8000_0004).enumerate() {
+        let c = &w[k * 4..k * 4 + 4];
+        v.push(((leaf, 0), [c[0], c[1], c[2], c[3]]));
+    }
+    Leaves(v)
+}
