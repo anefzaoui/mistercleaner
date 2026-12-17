@@ -1,0 +1,6 @@
+//! System Info's facts (#77): what each category shows, as a [`Page`] of sections, rows, chips
+//! and tables, and its plain-text copy. The app draws every page with one view (facts.rs); a
+//! category only builds its page. The readers ask Windows through small traits the app's
+//! win32.rs answers, so they run on fixtures in tests.
+
+pub mod model;
