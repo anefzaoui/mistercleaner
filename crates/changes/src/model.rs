@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// A registry hive, as Windows names its predefined keys.
+/// A registry hive, as Windows names its predefined keys. Changes name keys under `HKLM`, `HKCU`
+/// or `HKU`; `HKCR` and `HKCC` are views of other keys and are refused as a change's root (they
+/// may still name an exclusion, which then holds for every key they show).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RegRoot {
     #[serde(rename = "HKLM")]
@@ -334,7 +336,9 @@ pub enum MenuHide {
     /// A shell extension, blocked by its class id under
     /// `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked`.
     Blocked { clsid: String },
-    /// A static verb (`…\shell\<verb>`), hidden by its `LegacyDisable` value.
+    /// A static verb (`…\shell\<verb>`), hidden by its `LegacyDisable` value. Named in the hive
+    /// it is in (`HKLM\SOFTWARE\Classes\…` or `HKCU\Software\Classes\…`), never through
+    /// `HKCR`, whose writes can land in either.
     LegacyDisable { verb: RegKey },
 }
 
