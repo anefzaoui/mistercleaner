@@ -30,3 +30,16 @@ pub enum CacheKind {
     Data,
     Trace,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cache {
+    pub level: u8,
+    pub kind: CacheKind,
+    /// Bytes.
+    pub size: u32,
+    pub line: u16,
+    /// Ways; 0xFF is fully associative.
+    pub ways: u8,
+    /// The logical processors that share it.
+    pub shared: Vec<Lp>,
+}
