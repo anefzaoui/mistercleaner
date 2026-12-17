@@ -97,3 +97,49 @@ class Api:
     def post(self, path: str, body: dict) -> dict:
         return self.request("POST", path, body)[0]
 
+
+def report(api: Api, repo: str, run_id: str, now: datetime) -> str:
+    """Report this run and the failed runs not yet named; what was done, in one line."""
+    current = api.get(f"/repos/{repo}/actions/runs/{run_id}")
+    since = (now - timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    failed = api.get_all(f"/repos/{repo}/actions/workflows/{current['workflow_id']}/runs",
+                         {"branch": "main", "status": "failure", "created": f">={since}",
+                          "exclude_pull_requests": "true", "per_page": "100"},
+                         key="workflow_runs")
+
+    def ours(issues: list[dict]) -> dict[int, dict]:
+        return {i["number"]: i for i in issues
+                if i.get("title") == TITLE and "pull_request" not in i}
+
+    # The open issue whatever its age, and every one changed in the window (closed ones too: a
+    # run reported there before it was closed is not reported again). The issues themselves, not
+    # a search: the search index can miss an issue opened seconds ago, by the job before this one.
+    open_ = ours(api.get_all(f"/repos/{repo}/issues", {"state": "open", "per_page": "100"}))
+    issues = {**ours(api.get_all(f"/repos/{repo}/issues",
+                                 {"state": "all", "since": since, "per_page": "100"})), **open_}
+    texts = [i.get("body") or "" for i in issues.values()]
+    for n in sorted(issues):
+        texts += [c.get("body") or "" for c in api.get_all(
+            f"/repos/{repo}/issues/{n}/comments", {"since": since, "per_page": "100"})]
+
+    runs = to_report(current, failed, named_runs(texts))
+    if not runs:
+        return f"run {run_id} is already reported: nothing to add"
+    body = "\n\n".join(line(r) for r in runs)
+    if open_:
+        n = max(open_)  # the newest, as before
+        api.post(f"/repos/{repo}/issues/{n}/comments", {"body": body})
+        return f"added {len(runs)} run(s) to #{n}"
+    issue = api.post(f"/repos/{repo}/issues", {"title": TITLE, "body": body})
+    return f"opened #{issue.get('number')} with {len(runs)} run(s)"
+
+
+def main() -> int:
+    env = os.environ
+    api = Api(env["GH_TOKEN"], env.get("GITHUB_API_URL") or "https://api.github.com")
+    print(report(api, env["GITHUB_REPOSITORY"], env["GITHUB_RUN_ID"], datetime.now(timezone.utc)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
