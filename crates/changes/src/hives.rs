@@ -82,6 +82,141 @@ const REDIRECTED_CLASSES: &[&str] = &[
 /// Subkeys of `HKLM\SOFTWARE\Classes\WOW6432Node` that are links back to the shared key.
 const CLASSES_WOW_LINKS: &[&str] = &["appid", "protocols", "typelib"];
 
+/// Where a trunk is: below a Classes key (the machine's or the account's), a `Software` key
+/// (the machine's or the account's), the rest of an account's hive, a control set, or the rest
+/// of `HKLM\SYSTEM`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Base {
+    Classes,
+    Software,
+    User,
+    ControlSet,
+    System,
+}
+
+/// The keys of trunk rank below each base, lower case, without `WOW6432Node`: removing one
+/// whole would take every program's entries with it (class ids, interfaces, startup and
+/// uninstall entries, services, device classes).
+const TRUNKS: &[(Base, &[&str])] = &[
+    (
+        Base::Classes,
+        &[
+            "*",
+            r"*\shell",
+            r"*\shellex",
+            r"*\shellex\contextmenuhandlers",
+            "allfilesystemobjects",
+            "appid",
+            "applications",
+            "clsid",
+            "component categories",
+            "directory",
+            r"directory\background",
+            r"directory\background\shellex",
+            r"directory\shell",
+            r"directory\shellex",
+            "drive",
+            "folder",
+            r"folder\shell",
+            r"folder\shellex",
+            "interface",
+            "mime",
+            r"mime\database",
+            r"mime\database\content type",
+            "protocols",
+            "record",
+            "systemfileassociations",
+            "typelib",
+        ],
+    ),
+    (
+        Base::Software,
+        &[
+            "classes",
+            "clients",
+            "microsoft",
+            r"microsoft\active setup",
+            r"microsoft\active setup\installed components",
+            r"microsoft\cryptography",
+            r"microsoft\windows",
+            r"microsoft\windows\currentversion",
+            r"microsoft\windows\currentversion\app paths",
+            r"microsoft\windows\currentversion\explorer",
+            r"microsoft\windows\currentversion\explorer\shell folders",
+            r"microsoft\windows\currentversion\explorer\user shell folders",
+            r"microsoft\windows\currentversion\group policy",
+            r"microsoft\windows\currentversion\installer",
+            r"microsoft\windows\currentversion\internet settings",
+            r"microsoft\windows\currentversion\policies",
+            r"microsoft\windows\currentversion\run",
+            r"microsoft\windows\currentversion\runonce",
+            r"microsoft\windows\currentversion\setup",
+            r"microsoft\windows\currentversion\shared dlls",
+            r"microsoft\windows\currentversion\shell extensions",
+            r"microsoft\windows\currentversion\shell extensions\approved",
+            r"microsoft\windows\currentversion\uninstall",
+            r"microsoft\windows nt",
+            r"microsoft\windows nt\currentversion",
+            r"microsoft\windows nt\currentversion\fonts",
+            r"microsoft\windows nt\currentversion\image file execution options",
+            r"microsoft\windows nt\currentversion\profilelist",
+            r"microsoft\windows nt\currentversion\svchost",
+            r"microsoft\windows nt\currentversion\windows",
+            r"microsoft\windows nt\currentversion\winlogon",
+            "policies",
+            r"policies\microsoft",
+            r"policies\microsoft\windows",
+            "registeredapplications",
+        ],
+    ),
+    (
+        Base::User,
+        &[
+            "appevents",
+            "console",
+            "control panel",
+            "environment",
+            "keyboard layout",
+            "network",
+            "printers",
+            "system",
+        ],
+    ),
+    (
+        Base::ControlSet,
+        &[
+            "control",
+            r"control\class",
+            r"control\computername",
+            r"control\criticaldevicedatabase",
+            r"control\deviceclasses",
+            r"control\filesystem",
+            r"control\keyboard layouts",
+            r"control\lsa",
+            r"control\network",
+            r"control\networkprovider",
+            r"control\nls",
+            r"control\print",
+            r"control\safeboot",
+            r"control\safeboot\minimal",
+            r"control\safeboot\network",
+            r"control\securityproviders",
+            r"control\session manager",
+            r"control\session manager\environment",
+            r"control\terminal server",
+            r"control\timezoneinformation",
+            r"control\video",
+            "enum",
+            "hardware profiles",
+            "services",
+        ],
+    ),
+    (
+        Base::System,
+        &["driverdatabase", "mounteddevices", "select", "setup", "wpa"],
+    ),
+];
+
 /// What the engine needs to spell keys one way: the current account's SID and the control set
 /// `CurrentControlSet` is.
 #[derive(Clone, Debug)]
@@ -218,30 +353,31 @@ impl Hives {
     /// A key Windows can't do without, never removed whole: a hive (`HKLM\SOFTWARE`,
     /// `HKLM\SYSTEM`, `HKLM\SAM`, `HKLM\SECURITY`, `HKLM\HARDWARE`, `HKLM\BCD00000000`,
     /// `HKLM\COMPONENTS`, `HKLM\DRIVERS`, `HKU\<SID>`, `HKU\<SID>_Classes`, the roots
-    /// themselves), a control set, and the trunks every program's keys hang from.
+    /// themselves), a control set, and the trunks every program's keys hang from, in both
+    /// views ([`TRUNKS`]).
     pub(crate) fn is_trunk(canon: &str) -> bool {
-        let parts: Vec<&str> = canon.split('\\').collect();
-        match parts.as_slice() {
-            [_] | [_, _] => true,
-            ["hklm", "system", set] => *set == "select" || is_control_set(set),
-            ["hklm", "system", set, "control" | "services" | "enum"] => is_control_set(set),
-            [
-                "hklm",
-                "software",
-                "classes" | "microsoft" | "policies" | "wow6432node",
-            ] => true,
-            ["hklm", "software", "wow6432node", "microsoft" | "policies"] => true,
-            [
-                "hklm",
-                "software",
-                "classes",
-                "wow6432node" | "clsid" | "interface" | "typelib",
-            ] => true,
-            ["hku", _, "software"] => true,
-            ["hku", _, "software", "microsoft" | "policies"] => true,
-            ["hku", c, "clsid" | "interface" | "wow6432node"] => c.ends_with("_classes"),
-            _ => false,
+        // Both views at once: the 32-bit view's trunks are the native ones with WOW6432Node.
+        let loose = Self::loose(canon);
+        let parts: Vec<&str> = loose.split('\\').collect();
+        if parts.len() <= 2 {
+            return true;
         }
+        let (base, rest) = match parts.as_slice() {
+            ["hklm", "software", "classes", rest @ ..] => (Base::Classes, rest),
+            ["hku", c, rest @ ..] if c.ends_with("_classes") => (Base::Classes, rest),
+            ["hklm", "software", rest @ ..] | ["hku", _, "software", rest @ ..] => {
+                (Base::Software, rest)
+            }
+            ["hku", _, rest @ ..] => (Base::User, rest),
+            ["hklm", "system", set, rest @ ..] if is_control_set(set) => (Base::ControlSet, rest),
+            ["hklm", "system", rest @ ..] => (Base::System, rest),
+            _ => return false,
+        };
+        let rest = rest.join("\\");
+        rest.is_empty()
+            || TRUNKS
+                .iter()
+                .any(|(b, keys)| *b == base && keys.contains(&rest.as_str()))
     }
 
     /// A spelling for the guard with every `WOW6432Node` left out: own keys and exclusions are
