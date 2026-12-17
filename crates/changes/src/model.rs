@@ -144,6 +144,14 @@ impl fmt::Display for RegKey {
     }
 }
 
+/// Whether the key `canon` (a [`crate::hives::Hives::canon`] spelling) is `parent` or under it.
+pub(crate) fn key_within(canon: &str, parent: &str) -> bool {
+    canon == parent
+        || canon
+            .strip_prefix(parent)
+            .is_some_and(|rest| rest.starts_with('\\'))
+}
+
 /// Lower case, for names Windows compares without case.
 pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
