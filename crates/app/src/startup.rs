@@ -1,7 +1,7 @@
 //! The app's start and end around its window (#41): the folders it makes get their own access
 //! rule, the log starts once this copy is the running one, and its last lines are written at the
 //! end. The data folder itself is mcl-ipc's (`data_dir`: never through a link an administrator
-//! didn't make, #13).
+//! doesn't keep, and held for the run, #13).
 
 use std::time::Duration;
 

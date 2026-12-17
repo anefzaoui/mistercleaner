@@ -313,7 +313,7 @@ pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Make the folder `dir` when it isn't there (as [`set_folder_maker`] says), checking before and
-/// after that neither it nor a folder above it is a link an administrator didn't make
+/// after that neither it nor a folder above it is a link an administrator doesn't keep
 /// ([`trust::trusted`]): checked again here, after [`data_dir`] chose it, because a link could
 /// have been put in its place since. Refused: nothing is made. A file in its place is an error.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {

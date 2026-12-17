@@ -415,9 +415,11 @@ fn user_sid() -> Option<String> {
 ///
 /// - `elevated` (as it always runs once installed): read only. Windows runs the user's other
 ///   programs unelevated, under the same account, so an access for the account is theirs too:
-///   read, they can't change, empty or replace the folder (a link put in its place, ipc.json
-///   rewritten, a file swapped). The owner's own rights, which would let them rewrite the rule,
-///   are cut to reading as well (`OW`, the owner's entry).
+///   read, they can't add, change or remove anything in the folder (ipc.json rewritten, a file
+///   swapped, a link put inside). The owner's own rights, which would let them rewrite the rule,
+///   are cut to reading as well (`OW`, the owner's entry). The folder itself can still be renamed
+///   through the folder above it, which is theirs: the data folder's hold ([`hold_dir`]) keeps
+///   it in place while the app runs, and refuses one that isn't the app's at the next start.
 /// - not elevated (development and test copies): full control, as nothing more is MCL's then.
 fn private_rule(sid: &str, elevated: bool) -> String {
     if elevated {

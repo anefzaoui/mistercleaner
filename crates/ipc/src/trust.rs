@@ -16,8 +16,11 @@
 //!
 //! What the check can't stop alone: a link put in place after it. The folder is checked when the
 //! data folder is chosen and again each time it is made or used ([`crate::private_dir`]); what
-//! closes the gap is the access rule the elevated app gives the folders it makes (win32.rs): the
-//! user's unelevated programs may read in them, not change, empty or replace them.
+//! closes the gap is the app's hold ([`crate::take_dir`]): the folder taken is held open so that
+//! it can't be renamed or removed, nor a folder above it moved, until the app ends, and is checked
+//! through that handle. Inside it, the access rule the elevated app gives the folders it makes
+//! (win32.rs) lets the user's unelevated programs read, not add, change or remove anything; the
+//! rule alone doesn't keep the folder itself in place, as the folder above it is theirs.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
