@@ -169,6 +169,42 @@ fn an_unexplained_exit_becomes_a_report_and_a_clean_one_does_not() {
     }
 }
 
+/// Windows logging off or shutting down ends the app without its clean mark; the app says so
+/// first (it hears it: WM_QUERYENDSESSION), and its leaving then is no unexplained exit. A
+/// shutdown cancelled after it was announced counts as nothing.
+#[test]
+fn a_session_ending_is_no_unexplained_exit() {
+    for (said, reported) in [(&[true][..], false), (&[true, false][..], true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let m = args(dir.path());
+        let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+        let session = crate::protocol::Session {
+            version: "0.1.0".into(),
+            ..Default::default()
+        };
+        app.send_message(
+            crate::protocol::kind::SESSION,
+            serde_json::to_vec(&session).unwrap(),
+        )
+        .unwrap();
+        for ending in said {
+            app.send_message(
+                crate::protocol::kind::ENDING,
+                serde_json::to_vec(ending).unwrap(),
+            )
+            .unwrap();
+        }
+        app.ping().unwrap();
+        drop(app);
+        match watch.join().unwrap() {
+            Outcome::Closed => assert!(!reported, "{said:?}: no report"),
+            Outcome::Exited(_) => assert!(reported, "{said:?}: a report"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(reports(&m.data).is_empty(), !reported, "{said:?}");
+    }
+}
+
 /// An app that went before it gave its key (its pipe closed at once): the monitor leaves, with
 /// no report and nothing listening.
 #[test]
