@@ -2239,6 +2239,34 @@ pub mod icon {
             assert_eq!(at(0, W - 1), &[0, 0, 0, 255], "bottom left: black");
             assert_eq!(at(W - 1, W - 1)[3], 0, "right half: transparent");
         }
+
+        /// A fifth of the square or more is drawn, and what is drawn is mostly opaque (a glass
+        /// Recycle Bin is partly see-through, so "opaque" is at least half): not an empty or
+        /// all-transparent read, nor colour with its alpha lost.
+        fn looks_like_an_icon(p: &Pixels, px: u32) {
+            assert_eq!(p.rgba.len(), (p.w * p.h * 4) as usize);
+            assert!(p.w >= px * 3 / 4 && p.w <= px, "{} for {px}", p.w);
+            let ink = p.rgba.chunks(4).filter(|c| c[3] > 0).count();
+            let solid = p.rgba.chunks(4).filter(|c| c[3] >= 128).count();
+            let all = (p.w * p.h) as usize;
+            assert!(ink * 5 >= all, "{ink} of {all} drawn");
+            assert!(ink < all, "no transparent pixel: the alpha was lost");
+            assert!(solid * 10 >= ink * 6, "{solid} of {ink} solid");
+        }
+
+        fn notepad() -> PathBuf {
+            let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+            PathBuf::from(root).join("notepad.exe")
+        }
+
+        #[test]
+        fn notepads_icon_comes_out_at_32_and_64_px() {
+            for px in [32, 64] {
+                let p = from_file(&notepad(), 0, px).expect("notepad.exe has an icon");
+                assert_eq!((p.w, p.h), (px, px));
+                looks_like_an_icon(&p, px);
+            }
+        }
     }
 }
 
