@@ -1369,24 +1369,48 @@ impl<S: System> Engine<S> {
             }
         } else {
             let mut after = Vec::new();
+            // The checks of each batch's run, with the exclusions it was run with.
+            let mut guards: HashMap<u64, Guard> = HashMap::new();
             for (i, plan) in plans {
                 let (batch, seq) = chunk[i];
                 let result = match plan {
                     UndoPlan::AlreadyBefore => Ok(()),
-                    UndoPlan::Revert(step, tree) => self.revert((batch, seq), &step, tree.as_ref()),
+                    UndoPlan::Revert(step, tree) => {
+                        let guard = guards.entry(batch).or_insert_with(|| {
+                            let exclusions = self
+                                .batches
+                                .get(&batch)
+                                .map(|b| b.exclusions.clone())
+                                .unwrap_or_default();
+                            self.guard(&exclusions)
+                        });
+                        // Right before it: the same checks as before the change itself, so an
+                        // undo never writes through a link made since, outside its root, or
+                        // into Mister Cleaner's own or the batch's excluded files.
+                        match self.refusal(&step.change, guard, &mut IdCache::default()) {
+                            Some(r) => Err(UndoError::Refused(r)),
+                            None => self
+                                .revert((batch, seq), &step, tree.as_ref())
+                                .map_err(UndoError::System),
+                        }
+                    }
                 };
                 let time = self.now();
                 match result {
                     Ok(()) => after.push(Record::Undone { batch, seq, time }),
                     Err(e) => {
-                        tracing::warn!(batch, seq, error = %e.log_form(), "undo failed");
+                        let log = match &e {
+                            UndoError::System(e) => e.log_form(),
+                            _ => "refused".to_owned(),
+                        };
+                        tracing::warn!(batch, seq, error = %log, "undo failed");
                         after.push(Record::UndoFailed {
                             batch,
                             seq,
                             time,
                             error: e.to_string(),
                         });
-                        results[i] = Some(UndoError::System(e));
+                        results[i] = Some(e);
                     }
                 }
             }
