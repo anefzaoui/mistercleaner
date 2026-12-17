@@ -760,6 +760,7 @@ pub fn page(f: &CpuFacts) -> Page {
         }
         let cols = vec![
             Column::new("Cache"),
+            Column::new("Count").right(),
             Column::new("Size").right(),
             Column::new("Associativity")
                 .hint("How many places in the cache a piece of memory can go (ways)."),
@@ -768,44 +769,61 @@ pub fn page(f: &CpuFacts) -> Page {
                 .hint("The bytes moved at a time."),
             Column::new("Shared by"),
         ];
-        let mut caches = t.caches.clone();
-        caches.sort_by_key(|c| {
-            (
-                c.level,
-                match c.kind {
-                    CacheKind::Data => 0,
-                    CacheKind::Instruction => 1,
-                    _ => 2,
-                },
-                c.shared.first().copied(),
-            )
-        });
-        let rows = caches
+        // Alike caches share a line: same level, kind, size, ways, line and number of cores.
+        type Key = (u8, u8, u32, u8, u16, usize, bool);
+        let mut groups: BTreeMap<Key, Vec<Vec<u32>>> = BTreeMap::new();
+        for c in &t.caches {
+            let order = match c.kind {
+                CacheKind::Data => 0,
+                CacheKind::Instruction => 1,
+                CacheKind::Unified => 2,
+                CacheKind::Trace => 3,
+            };
+            let cores: std::collections::BTreeSet<u32> = c
+                .shared
+                .iter()
+                .filter_map(|&lp| t.core_of(lp))
+                .map(|c| c as u32)
+                .collect();
+            let all = c.shared.len() == all_threads && all_threads > 1;
+            groups
+                .entry((c.level, order, c.size, c.ways, c.line, cores.len(), all))
+                .or_default()
+                .push(cores.into_iter().collect());
+        }
+        let mut groups: Vec<(Key, Vec<Vec<u32>>)> = groups.into_iter().collect();
+        // In each level and kind, the caches of the first cores first.
+        groups
+            .sort_by_key(|((level, order, ..), cores)| (*level, *order, cores[0].first().copied()));
+        let rows = groups
             .iter()
-            .map(|c| {
-                let kind = match c.kind {
-                    CacheKind::Data => " data",
-                    CacheKind::Instruction => " instruction",
-                    CacheKind::Trace => " trace",
-                    CacheKind::Unified => "",
+            .map(|((level, order, size, ways, line, k, all), cores)| {
+                let kind = match order {
+                    0 => " data",
+                    1 => " instruction",
+                    3 => " trace",
+                    _ => "",
                 };
-                let cores: std::collections::BTreeSet<usize> =
-                    c.shared.iter().filter_map(|&lp| t.core_of(lp)).collect();
-                let shared = if c.shared.len() == all_threads && all_threads > 1 {
-                    format!("all {} threads", all_threads)
+                let each = if cores.len() > 1 { " each" } else { "" };
+                let shared = if *all {
+                    format!("all {all_threads} threads")
+                } else if *k == 1 {
+                    let union: Vec<u32> = cores.iter().flatten().copied().collect();
+                    format!("1 core{each} ({})", fmt::ranges(union))
                 } else {
-                    let names = fmt::ranges(cores.iter().map(|&c| c as u32).collect());
-                    format!("{} ({})", fmt::count(cores.len(), "core", "cores"), names)
+                    let lists: Vec<String> = cores.iter().map(|c| fmt::ranges(c.clone())).collect();
+                    format!("{k} cores{each} ({})", lists.join("; "))
                 };
                 vec![
-                    format!("L{}{kind}", c.level),
-                    fmt::bytes(c.size as u64),
-                    match c.ways {
+                    format!("L{level}{kind}"),
+                    cores.len().to_string(),
+                    fmt::bytes(*size as u64),
+                    match ways {
                         0xFF => "fully associative".into(),
                         0 => "".into(),
                         w => format!("{w}-way"),
                     },
-                    format!("{} bytes", c.line),
+                    format!("{line} bytes"),
                     shared,
                 ]
             })
