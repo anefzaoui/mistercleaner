@@ -162,6 +162,11 @@ pub struct Theme {
     // Health Check.
     pub health_ring: Color32,
 
+    /// A light tint of the accent: a feature chip that is on (System Info).
+    pub tint: Color32,
+    /// Behind selected text (System Info's facts).
+    pub text_select: Color32,
+
     pub icons: Icons,
     pub sysinfo: SysInfo,
 }
@@ -219,6 +224,8 @@ pub static LIGHT: Theme = Theme {
     action_off_bg: rgb(0xD2D2D2),
     action_off_text: rgb(0x363636),
     health_ring: rgb(0xDDE6F4),
+    tint: rgb(0xDDE6F4),
+    text_select: rgb(0xC5DCF5),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x3474D0),
@@ -296,6 +303,8 @@ pub static DARK: Theme = Theme {
     action_off_bg: rgb(0x3A3A3A),
     action_off_text: rgb(0x9A9A9A),
     health_ring: rgb(0x2C3B52),
+    tint: rgb(0x2C3B52),
+    text_select: rgb(0x264F78),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x6AA7F5),
