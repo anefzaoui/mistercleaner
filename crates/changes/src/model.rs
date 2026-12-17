@@ -66,10 +66,11 @@ pub struct RegKey {
 }
 
 impl RegKey {
-    /// `path` may use `/` or `\` and carry stray separators; they are tidied.
+    /// `path` is `\`-separated and may carry stray separators; they are tidied. A `/` is part
+    /// of a name, as Windows allows (`…\Content Type\text/html` is one key).
     pub fn new(root: RegRoot, path: &str) -> RegKey {
         let path = path
-            .split(['\\', '/'])
+            .split('\\')
             .filter(|p| !p.is_empty())
             .collect::<Vec<_>>()
             .join("\\");
