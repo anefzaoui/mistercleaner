@@ -116,10 +116,19 @@ pub const PAGE_ITEMS: &[PageItem] = &[
     item(A, CHROME, "Saved Form Information", false, &["bleachbit/google_chrome/form_history"]),
     item(A, CHROME, "Saved Passwords", false, &["bleachbit/google_chrome/passwords"]),
     item(A, CHROME, "Compact Databases", false, &["bleachbit/google_chrome/vacuum"]),
-    item(A, "Applications", "Office", true, &["bleachbit/microsoft_office/mru", "bleachbit/microsoft_office/debug_logs"]),
-    item(A, "Applications", "Media players", true, &["bleachbit/windows_media_player/mru", "bleachbit/windows_media_player/cache", "bleachbit/vlc/mru", "bleachbit/winamp/mru"]),
-    item(A, "Internet", "Downloaders", true, &[]),
-    item(A, "Utilities", "Archivers", true, &["bleachbit/winrar/history", "bleachbit/winrar/temp", "bleachbit/winzip/mru", "cleanerml/7zip/history"]),
-    item(A, "Windows", "Paint", true, &["bleachbit/paint/mru"]),
-    item(A, "Windows", "WordPad", true, &["bleachbit/wordpad/mru"]),
+    // After the browsers, the tab lists each application found on the PC under its heading
+    // (Applications, Internet, Multimedia, Utilities, Windows and the others): the Winapp2 entries
+    // whose detection finds them (see `APP_GROUPS` and the app's catalog).
 ];
+
+/// The Applications tab's own groups, each with the definitions' heading whose entries tell
+/// whether its application is installed. The group shows only when one of those entries is
+/// detected; the heading's entries themselves aren't listed again (the group covers them).
+pub const APP_GROUPS: &[(&str, &str)] = &[
+    ("Firefox", "Mozilla Firefox Web Browser"),
+    (CHROME, "Google Chrome Web Browser"),
+];
+
+/// The definitions' headings the Windows tab's own groups cover: their entries aren't listed on
+/// the Applications tab (Edge is part of Windows, and has its group there).
+pub const WINDOWS_TAB_HEADINGS: &[&str] = &["Microsoft Edge Web Browser"];

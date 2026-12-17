@@ -13,6 +13,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
@@ -68,12 +70,49 @@ impl Default for Limits {
     }
 }
 
-/// Which limit stopped Analyze.
+/// Which limit stopped Analyze, or whether the caller did ([`Progress::cancel`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stopped {
     Entries,
     Targets,
     Time,
+    Cancelled,
+}
+
+/// A running Analyze's progress, shared with another thread (a window showing it): how many
+/// items it has started and how many folder entries it has looked at, and a way to stop it. Analyze
+/// on a thread of its own reports here; the window reads it each frame and never waits for it.
+#[derive(Debug, Default)]
+pub struct Progress {
+    cancel: AtomicBool,
+    items: AtomicUsize,
+    entries: AtomicU64,
+}
+
+impl Progress {
+    pub fn new() -> Arc<Progress> {
+        Arc::new(Progress::default())
+    }
+
+    /// Asks Analyze to stop as soon as it can. What it found until then is kept, and
+    /// [`Analysis::stopped`] says [`Stopped::Cancelled`].
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// The items started so far (the one in progress included).
+    pub fn items_started(&self) -> usize {
+        self.items.load(Ordering::Relaxed)
+    }
+
+    /// The folder entries looked at so far.
+    pub fn entries_seen(&self) -> u64 {
+        self.entries.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -82,9 +121,12 @@ pub struct Options {
     /// (its program and data folders, its backups).
     pub protected: Vec<PathBuf>,
     pub limits: Limits,
+    /// Where Analyze reports how far it is, and looks whether it should stop.
+    pub progress: Option<Arc<Progress>>,
 }
 
-/// What was left out, and why.
+/// What was left out, and why: each place once per item, however many of its rules meet it
+/// (an entry the listing couldn't even name counts each time).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Skipped {
     pub reparse_points: u64,
@@ -189,11 +231,19 @@ pub fn analyze(
         entries: 0,
         targets: 0,
         stopped: None,
+        progress: options.progress.clone(),
         counted: HashSet::new(),
+        skipped_at: HashSet::new(),
         real: HashMap::new(),
     };
     let mut out = Analysis::default();
-    for item in items {
+    for (n, item) in items.iter().enumerate() {
+        if let Some(p) = &walk.progress {
+            p.items.store(n + 1, Ordering::Relaxed);
+        }
+        // A cancel or a limit reached since the last item stops it before its first rule.
+        walk.over();
+        walk.skipped_at.clear();
         let mut report = ItemReport {
             item: item.id.clone(),
             ..ItemReport::default()
@@ -413,8 +463,11 @@ struct Walk<'a> {
     entries: u64,
     targets: usize,
     stopped: Option<Stopped>,
+    progress: Option<Arc<Progress>>,
     /// Files already counted in an earlier item's bytes.
     counted: HashSet<String>,
+    /// Places this item already left out, so two rules meeting one count it once.
+    skipped_at: HashSet<String>,
     /// Real paths already looked up: a folder name as a definition or the environment spells it,
     /// and the folder's real path (`None`: not a plain local folder).
     real: HashMap<PathBuf, Option<PathBuf>>,
@@ -480,7 +533,12 @@ fn kind_at(path: &Path) -> Option<Kind> {
 impl Walk<'_> {
     fn over(&mut self) -> bool {
         if self.stopped.is_none() {
-            if self.entries >= self.limits.max_entries {
+            if let Some(p) = &self.progress {
+                p.entries.store(self.entries, Ordering::Relaxed);
+            }
+            if self.progress.as_ref().is_some_and(|p| p.is_cancelled()) {
+                self.stopped = Some(Stopped::Cancelled);
+            } else if self.entries >= self.limits.max_entries {
                 self.stopped = Some(Stopped::Entries);
             } else if self.targets >= self.limits.max_targets {
                 self.stopped = Some(Stopped::Targets);
@@ -576,29 +634,31 @@ impl Walk<'_> {
                                 // folder was just seen not to be a reparse point, and every
                                 // folder above it was too, so this follows no link.
                                 let Some(real) = self.real(&path) else {
-                                    report.skipped.unreadable += 1;
+                                    self.skip(&mut report.skipped.unreadable, &path);
                                     continue;
                                 };
                                 // The real path must still be a child of the folder it was
                                 // looked up in: anything else (a link swapped in after the
                                 // check above, a name Windows reads as another path) left it.
                                 if !is_child_of(&real, &dir) {
-                                    report.skipped.reparse_points += 1;
+                                    self.skip(&mut report.skipped.reparse_points, &path);
                                     continue;
                                 }
                                 if self.is_protected(&real, false) {
-                                    report.skipped.protected += 1
+                                    self.skip(&mut report.skipped.protected, &real)
                                 } else {
                                     next.push(real)
                                 }
                             }
-                            Some(Kind::Reparse) => report.skipped.reparse_points += 1,
+                            Some(Kind::Reparse) => {
+                                self.skip(&mut report.skipped.reparse_points, &path)
+                            }
                             _ => {}
                         }
                     }
                     _ => {
                         let Ok(read) = fs::read_dir(&dir) else {
-                            report.skipped.unreadable += 1;
+                            self.skip(&mut report.skipped.unreadable, &dir);
                             continue;
                         };
                         for entry in read {
@@ -614,14 +674,17 @@ impl Walk<'_> {
                             if !glob.matches(&name) {
                                 continue;
                             }
+                            let path = entry.path();
                             match entry.metadata().map(|m| kind_of(&m)) {
-                                Ok(Kind::Folder) if self.is_protected(&entry.path(), false) => {
-                                    report.skipped.protected += 1
+                                Ok(Kind::Folder) if self.is_protected(&path, false) => {
+                                    self.skip(&mut report.skipped.protected, &path)
                                 }
-                                Ok(Kind::Folder) => next.push(entry.path()),
-                                Ok(Kind::Reparse) => report.skipped.reparse_points += 1,
+                                Ok(Kind::Folder) => next.push(path),
+                                Ok(Kind::Reparse) => {
+                                    self.skip(&mut report.skipped.reparse_points, &path)
+                                }
                                 Ok(Kind::File(_)) => {}
-                                Err(_) => report.skipped.unreadable += 1,
+                                Err(_) => self.skip(&mut report.skipped.unreadable, &path),
                             }
                         }
                     }
@@ -644,7 +707,7 @@ impl Walk<'_> {
         report: &mut ItemReport,
     ) {
         let Ok(read) = fs::read_dir(folder) else {
-            report.skipped.unreadable += 1;
+            self.skip(&mut report.skipped.unreadable, folder);
             return;
         };
         let name_ok = |name: &str| names.is_empty() || names.iter().any(|g| g.matches(name));
@@ -664,9 +727,11 @@ impl Walk<'_> {
             let kind = entry.metadata().map(|m| kind_of(&m)).map_err(|_| ());
             debug_assert!(path.starts_with(folder));
             match kind {
-                Err(()) => report.skipped.unreadable += 1,
-                Ok(Kind::Reparse) => report.skipped.reparse_points += 1,
-                Ok(_) if self.is_protected(&path, false) => report.skipped.protected += 1,
+                Err(()) => self.skip(&mut report.skipped.unreadable, &path),
+                Ok(Kind::Reparse) => self.skip(&mut report.skipped.reparse_points, &path),
+                Ok(_) if self.is_protected(&path, false) => {
+                    self.skip(&mut report.skipped.protected, &path)
+                }
                 Ok(Kind::File(size)) => {
                     if !name_ok(&name) || rule.only == Some(EntryKind::Folder) {
                         continue;
@@ -675,7 +740,7 @@ impl Walk<'_> {
                         continue;
                     }
                     if excludes.path(&path) {
-                        report.skipped.excluded += 1;
+                        self.skip(&mut report.skipped.excluded, &path);
                         continue;
                     }
                     let target = Target::File {
@@ -688,7 +753,7 @@ impl Walk<'_> {
                 Ok(Kind::Folder) => {
                     if rule.recurse {
                         if depth + 1 > self.limits.max_depth {
-                            report.skipped.too_deep += 1;
+                            self.skip(&mut report.skipped.too_deep, &path);
                             continue;
                         }
                         self.in_folder(&path, depth + 1, rule, names, compiled, excludes, report);
@@ -703,6 +768,13 @@ impl Walk<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Counts a place this item leaves out, once however many of its rules meet it.
+    fn skip(&mut self, count: &mut u64, at: &Path) {
+        if self.skipped_at.insert(fold_path(at)) {
+            *count += 1;
         }
     }
 
@@ -725,11 +797,11 @@ impl Walk<'_> {
             return;
         }
         if self.is_protected(path, true) {
-            report.skipped.protected += 1;
+            self.skip(&mut report.skipped.protected, path);
             return;
         }
         if excludes.path(path) {
-            report.skipped.excluded += 1;
+            self.skip(&mut report.skipped.excluded, path);
             return;
         }
         self.push(
@@ -811,7 +883,9 @@ impl<'a> Walk<'a> {
             entries: 0,
             targets: 0,
             stopped: None,
+            progress: None,
             counted: HashSet::new(),
+            skipped_at: HashSet::new(),
             real: HashMap::new(),
         }
     }
