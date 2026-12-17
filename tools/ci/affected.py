@@ -387,3 +387,23 @@ def decide(base: str | None, head: str, event: str, files_from: str | None) -> D
         d = Decision(event=event)
         d.full(f"the manifests couldn't be read: {type(e).__name__}: {e}")
         return d
+    try:
+        if files_from:
+            files = [ln.strip() for ln in Path(files_from).read_text(encoding="utf-8").splitlines()
+                     if ln.strip()]
+        elif event not in SCOPED_EVENTS:
+            files = []
+        else:
+            if not base or set(base) == {"0"}:
+                d = Decision(event=event)
+                d.full("no base commit to compare with")
+                return d
+            b, h = diff_range(base, head)
+            files = changed_files(b, h)
+        return analyze(files, graph, event)
+    except Exception as e:
+        d = Decision(event=event)
+        d.full(f"analyzer error: {type(e).__name__}: {e}")
+        return d
+
+
