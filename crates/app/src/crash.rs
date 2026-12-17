@@ -457,3 +457,94 @@ fn test_spin(long: Duration) {
         n = std::hint::black_box(n.wrapping_add(1));
     }
 }
+
+/// The monitor's process (`--crash-monitor --data <dir> --parent <pid>`, started by [`start`]):
+/// no window, no console. It logs to `<data>\logs\monitor.log`, waits beside the app, writes the
+/// dump and the report when it crashes, panics or freezes (and the report of an exit nothing
+/// caught), and leaves once the app is gone. The next start offers the report (crashui.rs).
+pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
+    let Some(m) = mcl_crash::MonitorArgs::parse(args) else {
+        return std::process::ExitCode::from(MONITOR_BAD_ARGS);
+    };
+    mcl_crash::logs::init(&m.data, mcl_crash::logs::MONITOR);
+    tracing::info!(
+        "crash monitor (process {}) for {}",
+        std::process::id(),
+        m.parent
+    );
+    let symbols = symbol_stores(&m.data);
+    let write = |dump: Option<&Path>, kind: Kind, notes: Notes| {
+        let made = mcl_crash::report::make(dump, kind, notes, &m.data, &symbols);
+        tracing::warn!("{} report: {}", kind.word(), made.path.display());
+    };
+    match mcl_crash::monitor::watch(&m) {
+        mcl_crash::monitor::Outcome::Dump {
+            dump,
+            kind,
+            notes,
+            events,
+        } => {
+            write(dump.as_deref(), kind, *notes);
+            follow(kind, std::iter::from_fn(|| events.recv().ok()), write);
+        }
+        mcl_crash::monitor::Outcome::Exited(made) => {
+            tracing::warn!("exit report: {}", made.path.display());
+        }
+        mcl_crash::monitor::Outcome::Closed => tracing::info!("the app closed: nothing to report"),
+        mcl_crash::monitor::Outcome::Failed(e) => tracing::warn!("crash monitor failed: {e}"),
+    }
+    mcl_crash::logs::flush(Duration::from_secs(2));
+    std::process::ExitCode::SUCCESS
+}
+
+/// What `--crash-monitor` exits with when its arguments aren't a monitor's.
+pub const MONITOR_BAD_ARGS: u8 = 2;
+
+/// The release's symbols, when they were fetched into the data folder: reports name the stacks'
+/// functions from them. (A build from source names them from its own debug info.)
+fn symbol_stores(data: &Path) -> Vec<std::path::PathBuf> {
+    let version = mcl_version::VERSION;
+    if mcl_crash::symbols::have(data, version) {
+        vec![mcl_crash::symbols::store(data, version)]
+    } else {
+        Vec::new()
+    }
+}
+
+/// After the first dump (`first`, already reported), what else the app's end brings: another
+/// dump is reported as well (a freeze the app lived through, then a crash); an end without the
+/// clean mark after a freeze the window recovered from is an exit of its own. After a crash or a
+/// panic the end is that crash's, and nothing more is written. It stops when the app is gone.
+fn follow(
+    first: Kind,
+    events: impl Iterator<Item = mcl_crash::monitor::Event>,
+    mut write: impl FnMut(Option<&Path>, Kind, Notes),
+) {
+    use mcl_crash::monitor::Event;
+    let (mut last, mut recovered) = (first, false);
+    for e in events {
+        match e {
+            Event::Dump { path, kind, notes } => {
+                write(Some(&path), kind, notes);
+                (last, recovered) = (kind, false);
+            }
+            Event::DumpFailed { kind, notes, error } => {
+                tracing::error!("crash monitor: no dump ({error})");
+                write(None, kind, notes);
+                (last, recovered) = (kind, false);
+            }
+            Event::Recovered => {
+                tracing::info!("the window answers again");
+                recovered = true;
+            }
+            Event::Gone { clean, notes } => {
+                let unexplained = !clean && !notes.ending && notes.session.is_some();
+                if unexplained && last == Kind::Freeze && recovered {
+                    write(None, Kind::Exit, notes);
+                }
+                return;
+            }
+            Event::ParentGone | Event::ServeFailed(_) => return,
+        }
+    }
+}
