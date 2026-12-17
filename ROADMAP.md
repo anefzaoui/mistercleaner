@@ -23,13 +23,8 @@ changelog says.
 
 ## Later
 
-Phase B, three lanes on Mister Download Manager's structure (part of #5):
-- 📋 Crash watcher, minidumps and reports ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
-- 📋 Settings store, then translations ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
-- 📋 Signed update check, download and apply ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
-
-Phase C, releases (part of #5):
-- 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing
+Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
+- 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
 
 Phase D, the engine every change goes through:
 - 📋 Preview, restore point, change journal and exact undo ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
@@ -59,4 +54,4 @@ Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from th
 
 Across the app:
 - 📋 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
-- 📋 Translations: every visible text through one catalog
+- 📋 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))
