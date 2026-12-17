@@ -7,20 +7,16 @@ pub enum Section {
     Custom,
     Registry,
     Tools,
-    Defrag,
-    Recover,
     SysInfo,
     Options,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 6] = [
         Section::Health,
         Section::Custom,
         Section::Registry,
         Section::Tools,
-        Section::Defrag,
-        Section::Recover,
         Section::SysInfo,
         Section::Options,
     ];
@@ -31,8 +27,6 @@ impl Section {
             Section::Custom => "custom",
             Section::Registry => "registry",
             Section::Tools => "tools",
-            Section::Defrag => "defrag",
-            Section::Recover => "recover",
             Section::SysInfo => "sysinfo",
             Section::Options => "options",
         }
@@ -44,8 +38,6 @@ impl Section {
             Section::Custom => "Custom Clean",
             Section::Registry => "Registry",
             Section::Tools => "Tools",
-            Section::Defrag => "Defrag",
-            Section::Recover => "Recover",
             Section::SysInfo => "System Info",
             Section::Options => "Options",
         }

@@ -7,14 +7,12 @@ use crate::metrics as m;
 use crate::nav::{Page, Section};
 
 mod custom;
-mod defrag;
 mod health;
 mod options;
-mod recover;
 mod registry;
 mod sysinfo;
 mod tools;
-use crate::widgets::{self as w, at, bold, font};
+use crate::widgets::{self as w, bold, font};
 
 /// Check box states, tabs, scroll positions and selections that live across frames.
 pub struct PageState {
@@ -30,11 +28,11 @@ pub struct PageState {
     pub registry_sel: Option<usize>,
     /// The issues list's select-all box.
     pub registry_all: bool,
-    /// What Defrag and System Info show about this PC, read once when first needed.
+    /// What System Info shows about this PC, read once when first needed.
     facts: Option<Facts>,
 }
 
-/// Read-only facts about this PC (drives, processor, memory...), for Defrag and System Info.
+/// Read-only facts about this PC (processor, memory, disks...), for System Info.
 #[derive(Default)]
 pub struct Facts {
     pub os: String,
@@ -44,17 +42,6 @@ pub struct Facts {
     pub gpu: String,
     pub disks: Vec<String>,
     pub optical: Vec<String>,
-    pub drives: Vec<DriveRow>,
-}
-
-/// One drive of Defrag's list.
-pub struct DriveRow {
-    pub letter: char,
-    pub label: String,
-    pub fs: String,
-    pub kind: &'static str,
-    pub total: u64,
-    pub free: u64,
 }
 
 impl PageState {
@@ -66,17 +53,6 @@ impl PageState {
 #[cfg(windows)]
 fn read_facts() -> Facts {
     let m = crate::win32::machine();
-    let drives = crate::win32::drives()
-        .into_iter()
-        .map(|d| DriveRow {
-            letter: d.letter,
-            label: d.label,
-            fs: d.fs,
-            kind: d.kind,
-            total: d.total,
-            free: d.free,
-        })
-        .collect();
     Facts {
         os: m.os,
         cpu: m.cpu,
@@ -85,7 +61,6 @@ fn read_facts() -> Facts {
         gpu: m.gpu,
         disks: m.disks,
         optical: m.optical,
-        drives,
     }
 }
 
@@ -117,8 +92,6 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
         Section::Health => health::health(ui, r),
         Section::Custom => custom::custom(ui, r, st),
         Section::Registry => registry::registry(ui, r, st),
-        Section::Recover => recover::recover(ui, r),
-        Section::Defrag => defrag::defrag(ui, r, st),
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
         Section::Tools | Section::Options => {
             let pages = s.pages();

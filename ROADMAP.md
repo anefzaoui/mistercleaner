@@ -19,7 +19,5 @@ Statuses: ✅ done · 🔨 in progress · ⏳ planned.
 - ⏳ Tools: Uninstall, Software Updater, Startup, Browser Plugins, Disk Analyzer, Duplicate
   Finder, System Restore, Drive Wiper
 - ⏳ Debloat items, one per tweak (from open-source debloater scripts, GPL-compatible only)
-- ⏳ Defrag (Defraggler's jobs)
-- ⏳ Recover (Recuva's jobs)
 - ⏳ System Info (Speccy's jobs)
 - ⏳ Options

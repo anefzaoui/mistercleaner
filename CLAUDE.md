@@ -2,9 +2,9 @@
 
 Mister Cleaner is an open-source PC cleaner and system toolkit for Windows (7 SP1 to 11), in
 Rust (egui on the same `anefzaoui/egui` fork as Mister Download Manager). It is laid out the way
-CCleaner Professional users expect, with the jobs of Defraggler, Recuva and Speccy as extra
-sections of the same window. Start with [README.md](README.md), [ROADMAP.md](ROADMAP.md) and
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+CCleaner Professional users expect, with Speccy's job (System Info) as an extra section of the
+same window (defrag and file recovery were dropped on 2026-12-17: not worth their cost). Start
+with [README.md](README.md), [ROADMAP.md](ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Rules
 
@@ -53,7 +53,7 @@ sections of the same window. Start with [README.md](README.md), [ROADMAP.md](ROA
   `cargo build` / `cargo test` / `cargo clippy --all-targets` / `cargo fmt --all`.
 - `cargo run -p mcl-app` — the app. `MCL_DATA_DIR=<empty folder>` gives a test copy its own data.
 - `cargo run -p mcl-app -- --section <id>` — open straight on a section (`health`, `custom`,
-  `registry`, `tools`, `defrag`, `recover`, `sysinfo`, `options`; sub-pages as `tools/startup`).
+  `registry`, `tools`, `sysinfo`, `options`; sub-pages as `tools/startup`).
 - `tools/dev/shot.ps1 -Section <id>` — screenshot MCL's window, off-screen, for comparison.
 
 ## Working rules

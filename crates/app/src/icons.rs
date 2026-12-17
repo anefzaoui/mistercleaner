@@ -13,8 +13,6 @@ pub fn section(p: &Painter, s: Section, r: Rect, c: Color32, bg: Color32) {
         Section::Custom => broom(p, r, c, bg),
         Section::Registry => blocks(p, r, c),
         Section::Tools => wrench(p, r, c, bg),
-        Section::Defrag => defrag(p, r, c),
-        Section::Recover => recover(p, r, c),
         Section::SysInfo => chip(p, r, c, bg),
         Section::Options => gear(p, r, c, bg, 8),
     }
@@ -123,52 +121,6 @@ pub fn gear(p: &Painter, r: Rect, c: Color32, bg: Color32, teeth: usize) {
         p.add(Shape::convex_polygon(vec![ctr, a, b], c, Stroke::NONE));
     }
     p.circle_filled(ctr, ri * 0.45, bg);
-}
-
-/// A disk map: rows of blocks of two shades.
-pub fn defrag(p: &Painter, r: Rect, c: Color32) {
-    let s = r.width() / 32.0;
-    let o = r.min;
-    let dim = c.gamma_multiply(0.45);
-    for row in 0..4 {
-        for col in 0..4 {
-            let filled = (row * 4 + col) % 3 != 2;
-            let rr = Rect::from_min_size(
-                o + vec2(2.0 + col as f32 * 7.5, 3.0 + row as f32 * 7.5) * s,
-                Vec2::splat(6.0 * s),
-            );
-            p.rect_filled(rr, 1.0 * s, if filled { c } else { dim });
-        }
-    }
-}
-
-/// A document with a circular arrow (getting a file back).
-pub fn recover(p: &Painter, r: Rect, c: Color32) {
-    let s = r.width() / 32.0;
-    let o = r.min;
-    let at = |x: f32, y: f32| o + vec2(x, y) * s;
-    p.add(Shape::convex_polygon(
-        vec![
-            at(4.0, 2.0),
-            at(16.0, 2.0),
-            at(21.0, 7.0),
-            at(21.0, 14.0),
-            at(4.0, 28.0),
-        ],
-        c,
-        Stroke::NONE,
-    ));
-    p.rect_filled(Rect::from_min_max(at(4.0, 2.0), at(12.0, 28.0)), 0.0, c);
-    let ctr = at(21.0, 21.0);
-    let arc: Vec<Pos2> = (0..=20)
-        .map(|i| ctr + Vec2::angled(-PI * 0.1 + i as f32 / 20.0 * PI * 1.5) * 7.0 * s)
-        .collect();
-    p.add(Shape::line(arc, Stroke::new(2.5 * s, c)));
-    p.add(Shape::convex_polygon(
-        vec![at(26.0, 14.0), at(31.0, 19.0), at(24.0, 21.0)],
-        c,
-        Stroke::NONE,
-    ));
 }
 
 /// A processor chip with pins.
