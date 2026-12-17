@@ -191,3 +191,14 @@ def read_toml(path: Path) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
+def dep_tables(manifest: dict) -> list[dict]:
+    """Every dependency table of a crate's manifest: normal, dev and build, and the same three
+    under each `[target.'cfg(...)']`."""
+    kinds = ("dependencies", "dev-dependencies", "build-dependencies")
+    tables = [manifest.get(k, {}) for k in kinds]
+    for target in manifest.get("target", {}).values():
+        if isinstance(target, dict):
+            tables += [target.get(k, {}) for k in kinds]
+    return [t for t in tables if isinstance(t, dict)]
+
+
