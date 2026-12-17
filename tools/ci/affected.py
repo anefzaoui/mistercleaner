@@ -380,3 +380,10 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
     return d
 
 
+def decide(base: str | None, head: str, event: str, files_from: str | None) -> Decision:
+    try:
+        graph = load_graph(ROOT)
+    except Exception as e:  # a manifest it can't read: everything
+        d = Decision(event=event)
+        d.full(f"the manifests couldn't be read: {type(e).__name__}: {e}")
+        return d
