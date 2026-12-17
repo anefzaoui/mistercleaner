@@ -565,25 +565,21 @@ class ThisRepository(unittest.TestCase):
             for c in r.crates:
                 self.assertIn(c, g.deps, r.pattern)
 
-    def test_embedded_files_lie_in_their_crate(self):
-        """include_str!/include_bytes! of a file outside the crate's folder: the analyzer can't see
-        it, so a change there would skip the crate. Give it a rule in RULES."""
+    def test_every_read_is_mapped(self):
+        """A file a crate reads from outside its folder must make that crate affected when it
+        changes, or the crate's tests would skip a change that breaks them: give it a rule in
+        RULES (a full run counts too)."""
         g = affected.load_graph(REPO)
-        pattern = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
-        outside = []
-        for folder in g.dirs:
-            crate = (REPO / folder).resolve()
-            for rs in (REPO / folder).rglob("*.rs"):
-                if "target" in rs.relative_to(REPO / folder).parts:
-                    continue
-                for m in pattern.finditer(rs.read_text(encoding="utf-8", errors="replace")):
-                    target = (rs.parent / m.group(1)).resolve()
-                    if crate in target.parents:
-                        continue
-                    rel = target.relative_to(REPO.resolve()).as_posix()
-                    if not any(affected.matches(rel, r.pattern) for r in affected.RULES):
-                        outside.append(f"{rs.relative_to(REPO).as_posix()}: {m.group(1)}")
-        self.assertEqual(outside, [])
+        tracked = [f for f in git(REPO, "ls-files", "-z").split("\0") if f]
+        missing = []
+        for crate, src, target in reads(REPO.resolve(), g):
+            files = [target] if target in tracked else [f for f in tracked
+                                                         if f.startswith(target.rstrip("/") + "/")]
+            for f in files:
+                d = affected.analyze([f], g)
+                if d.mode != "full" and crate not in d.affected:
+                    missing.append(f"{f} (read by {src})")
+        self.assertEqual(missing, [])
 
 
 def git(root: Path, *args: str) -> str:
