@@ -2077,6 +2077,48 @@ impl<S: System> Engine<S> {
         Ok(report)
     }
 
+    /// The batch folders in the holding area that no batch of the journal owns, oldest first:
+    /// what the batches of a journal set aside ([`crate::journal::set_aside`]) or lost moved
+    /// there. The engine can't undo those any more; a person decides whether they go
+    /// ([`Engine::purge_orphaned`]).
+    pub fn orphaned(&self) -> Vec<u64> {
+        let Ok(entries) = fs::read_dir(&self.holding) else {
+            return Vec::new();
+        };
+        let mut found: Vec<u64> = entries
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str()?.strip_prefix('b')?.parse().ok())
+            .filter(|b| !self.batches.contains_key(b))
+            .collect();
+        found.sort_unstable();
+        found
+    }
+
+    /// Deletes an orphaned batch folder ([`Engine::orphaned`]) and everything in it, for good:
+    /// through [`System::delete_tree`], with the folder's identity read right before (no step
+    /// pins one). A batch the journal owns is refused ([`ErrorKind::Invalid`]): its items go by
+    /// [`Engine::purge`].
+    pub fn purge_orphaned(&mut self, batch: u64) -> SysResult<()> {
+        if self.batches.contains_key(&batch) {
+            return Err(SysError::new(
+                ErrorKind::Invalid,
+                "the journal owns this batch: purge it",
+            ));
+        }
+        let dir = self.holding.join(format!("b{batch}"));
+        if let Some(id) = self.sys.file_id(&dir)? {
+            self.sys.delete_tree(&dir, id)?;
+        }
+        // What is left of it (the key exports the engine wrote itself), in its own folder.
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(SysError::new(ErrorKind::Other, e.to_string())),
+        }
+        tracing::info!(batch, "orphaned holding folder purged");
+        Ok(())
+    }
+
     // ---- Compaction ----
 
     /// Rewrites the journal without the batches nothing is left to do for: ended, every change
