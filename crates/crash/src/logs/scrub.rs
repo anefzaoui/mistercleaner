@@ -75,7 +75,11 @@ impl Homes {
             .into_iter()
             .filter_map(text)
             .collect();
-        homes.extend(data.iter().filter_map(|d| before_appdata(d)).map(str::to_owned));
+        homes.extend(
+            data.iter()
+                .filter_map(|d| before_appdata(d))
+                .map(str::to_owned),
+        );
         let mut moved: Vec<String> = homes.iter().filter_map(|h| real(h)).collect();
         moved.extend(
             data.iter()
@@ -545,7 +549,10 @@ mod tests {
     #[test]
     fn moved_application_data_shows_as_a_tilde_by_its_real_path() {
         let homes = moved(&[
-            (r"C:\Homes\Ann Lee\AppData\Roaming", r"E:\Ann\AppData\Roaming"),
+            (
+                r"C:\Homes\Ann Lee\AppData\Roaming",
+                r"E:\Ann\AppData\Roaming",
+            ),
             (r"C:\Homes\Ann Lee\AppData\Local", r"E:\Ann\AppData\Local"),
         ]);
         assert_eq!(
@@ -592,10 +599,8 @@ mod tests {
             .success();
         assert!(made, "the junction");
         let var = link.clone().into_os_string();
-        let homes = Homes::from_vars_and_links(
-            |k| (k == "USERPROFILE").then(|| var.clone()),
-            real_path,
-        );
+        let homes =
+            Homes::from_vars_and_links(|k| (k == "USERPROFILE").then(|| var.clone()), real_path);
         // As a held folder's path is written: links resolved, long names, no `\\?\`.
         let held = plain(&std::fs::canonicalize(&disk).unwrap().to_string_lossy());
         let line = format!(r"data folder: {held}\AppData");
