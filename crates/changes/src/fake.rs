@@ -43,8 +43,14 @@ struct FakeKey {
     /// The key's path in its case.
     path: String,
     values: BTreeMap<String, NamedValue>,
+    /// None: it can't be read (an export fails).
     security: Option<String>,
+    class: Option<String>,
+    volatile: bool,
 }
+
+/// The security a key gets when the fake makes it: administrators and SYSTEM, full control.
+pub const DEFAULT_SDDL: &str = "O:BAG:SYD:(A;CI;KA;;;BA)(A;CI;KA;;;SY)";
 
 #[derive(Clone, Debug)]
 struct FakeEntry {
@@ -163,7 +169,9 @@ impl FakeSystem {
             st.keys.entry(key_id(&cur)).or_insert_with(|| FakeKey {
                 path: cur.path.clone(),
                 values: BTreeMap::new(),
-                security: None,
+                security: Some(DEFAULT_SDDL.to_owned()),
+                class: None,
+                volatile: false,
             });
             k = cur.parent();
         }
@@ -172,6 +180,25 @@ impl FakeSystem {
     pub fn set_key_security(&self, key: &RegKey, sddl: &str) {
         if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
             k.security = Some(sddl.to_owned());
+        }
+    }
+
+    /// The key's security descriptor can't be read (its export fails).
+    pub fn unreadable_security(&self, key: &RegKey) {
+        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+            k.security = None;
+        }
+    }
+
+    pub fn set_key_class(&self, key: &RegKey, class: &str) {
+        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+            k.class = Some(class.to_owned());
+        }
+    }
+
+    pub fn set_key_volatile(&self, key: &RegKey) {
+        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+            k.volatile = true;
         }
     }
 
@@ -457,7 +484,10 @@ impl FakeSystem {
         let st = self.state.borrow();
         let mut out = String::new();
         for (id, k) in &st.keys {
-            out.push_str(&format!("K {id} {:?}\n", k.security));
+            out.push_str(&format!(
+                "K {id} {:?} {:?} {}\n",
+                k.security, k.class, k.volatile
+            ));
             for v in k.values.values() {
                 out.push_str(&format!("  V {} {:?}\n", v.name, v.value));
             }
@@ -634,9 +664,13 @@ impl System for FakeSystem {
 
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
         let st = self.state.borrow();
-        fn build(st: &FakeState, id: &str, k: &FakeKey) -> RegTree {
+        fn build(st: &FakeState, id: &str, k: &FakeKey) -> SysResult<RegTree> {
             let prefix = format!("{id}\\");
-            RegTree {
+            let security = k.security.clone().ok_or_else(|| {
+                SysError::new(ErrorKind::AccessDenied, "a key's security can't be read")
+                    .with_code(5)
+            })?;
+            Ok(RegTree {
                 name: k.path.rsplit('\\').next().unwrap_or("").to_owned(),
                 values: k.values.values().cloned().collect(),
                 subkeys: st
@@ -646,12 +680,14 @@ impl System for FakeSystem {
                         sid.starts_with(&prefix) && !sid[prefix.len()..].contains('\\')
                     })
                     .map(|(sid, sk)| build(st, sid, sk))
-                    .collect(),
-                security: k.security.clone(),
-            }
+                    .collect::<SysResult<_>>()?,
+                security: Some(security),
+                class: k.class.clone(),
+                volatile: k.volatile,
+            })
         }
         let id = key_id(key);
-        Ok(st.keys.get(&id).map(|k| build(&st, &id, k)))
+        st.keys.get(&id).map(|k| build(&st, &id, k)).transpose()
     }
 
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
@@ -697,6 +733,10 @@ impl System for FakeSystem {
             fake.ensure_key(key);
             if let Some(sddl) = &tree.security {
                 fake.set_key_security(key, sddl);
+            }
+            if let Some(k) = fake.state.borrow_mut().keys.get_mut(&key_id(key)) {
+                k.class = tree.class.clone();
+                k.volatile = tree.volatile;
             }
             for v in &tree.values {
                 fake.put_value(key, &v.name, v.value.clone());
