@@ -554,3 +554,18 @@ fn under_hyper_v_virtualization_reads_enabled_and_in_use() {
     };
     assert!(yes.chips.iter().any(|c| c.text == "VT-x"));
 }
+
+#[test]
+fn windows_7_says_what_it_cannot_tell() {
+    let sys = fake(7601);
+    let p = cpu::page(&cpu::read(&sys, &sys.leaves));
+    assert!(value(&p, "Hardware virtualization").ends_with("unknown on Windows 7"));
+    assert_eq!(value(&p, "SLAT"), "unknown on Windows 7");
+    assert_eq!(
+        value(&p, "Virtualization-based security"),
+        "not part of Windows before Windows 10"
+    );
+    // The microcode from Windows 7's value.
+    assert!(value(&p, "Microcode").starts_with("0x12F"));
+    assert!(value(&p, "Current clock (average)").contains("GHz"));
+}
