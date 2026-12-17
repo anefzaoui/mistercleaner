@@ -261,6 +261,10 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// settings (`WM_SETTINGCHANGE`, sent for many settings, not only the theme), where it themes the
 /// window as Windows' app mode again and asks for no new frame, the title bar is set back to the
 /// app's theme. A real change of Windows' theme then reaches the app as a new frame (app.rs).
+///
+/// It also hears the session's end for the crash monitor ([`on_session_end`]): Windows asks
+/// (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
+/// (`WM_ENDSESSION` with no). winit answers neither itself; the answer stays winit's.
 unsafe extern "system" fn keep_title_bar(
     w: windows_sys::Win32::Foundation::HWND,
     msg: u32,
@@ -268,8 +272,14 @@ unsafe extern "system" fn keep_title_bar(
     lp: windows_sys::Win32::Foundation::LPARAM,
 ) -> windows_sys::Win32::Foundation::LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, WM_SETTINGCHANGE, WNDPROC,
+        CallWindowProcW, DefWindowProcW, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
+        WNDPROC,
     };
+    match msg {
+        WM_QUERYENDSESSION => session_ending(true),
+        WM_ENDSESSION if wp == 0 => session_ending(false),
+        _ => {}
+    }
     let prev = WINDOW_PROC.load(Ordering::Relaxed);
     // SAFETY: `prev` is the procedure SetWindowLongPtrW returned for this window, a WNDPROC.
     let r = unsafe {
@@ -284,6 +294,22 @@ unsafe extern "system" fn keep_title_bar(
         set_title_bar(w, TITLE_BAR_DARK.load(Ordering::Relaxed));
     }
     r
+}
+
+/// Who hears that Windows is ending the session (`true`) or called it off (`false`).
+static SESSION_END: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+
+/// Tell `told` when Windows is about to end the session (log off, restart, shut down: `true`)
+/// and when that was called off (`false`), from the main window's procedure. The crash monitor
+/// then takes the app's end for the session's, not for an unexplained exit.
+pub fn on_session_end(told: fn(bool)) {
+    let _ = SESSION_END.set(told);
+}
+
+fn session_ending(ending: bool) {
+    if let Some(told) = SESSION_END.get() {
+        told(ending);
+    }
 }
 
 /// Whether a window's title bar is drawn dark (DWM attribute 20, as [`title_bar`] sets it), read
