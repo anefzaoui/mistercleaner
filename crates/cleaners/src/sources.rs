@@ -120,7 +120,6 @@ pub static FILES: &[DataFile] = &[
     file!(BleachBit, "bleachbit/python.xml"),
     file!(BleachBit, "bleachbit/realplayer.xml"),
     file!(BleachBit, "bleachbit/safari_windows.xml"),
-    file!(BleachBit, "bleachbit/seamonkey.xml"),
     file!(BleachBit, "bleachbit/secondlife_viewer.xml"),
     file!(BleachBit, "bleachbit/silverlight.xml"),
     file!(BleachBit, "bleachbit/skype.xml"),

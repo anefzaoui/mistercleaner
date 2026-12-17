@@ -13,10 +13,7 @@ use crate::pattern::{Dialect, Piece};
 /// The variables the vendored definitions use, with what each one is. The caller sets the ones
 /// it can; an item whose path needs a missing one reports it instead of guessing.
 pub const VARIABLES: &[(&str, &str)] = &[
-    (
-        "UserProfile",
-        "the account's own folder (C:\\Users\\<name>)",
-    ),
+    ("UserProfile", "the account's own folder, its profile"),
     ("AppData", "the account's roaming application data"),
     ("LocalAppData", "the account's local application data"),
     (
