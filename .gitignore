@@ -1,0 +1,25 @@
+# Build output (builds normally go to E:\MCL\target, see tools/dev/env.ps1)
+/target/
+
+# Private notes: maintainer-only, never committed (observation notes live outside the repo,
+# under E:\MCL\observe)
+/notes/private/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+__pycache__/
+node_modules/
+
+# Personal Claude Code settings and agents' worktrees
+/.claude/settings.local.json
+/.claude/worktrees/
+
+# Keys (API keys, signing keys): never committed.
+/k/
+
+# This machine's own dev settings (tools/dev/env.ps1 runs it)
+/tools/dev/local.ps1

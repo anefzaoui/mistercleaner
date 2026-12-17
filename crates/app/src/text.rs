@@ -1,0 +1,217 @@
+//! Text drawn exactly as Windows' classic controls draw it: each string is rendered by GDI
+//! (ClearType) on its known, opaque background and shown as an image, 1 texel per pixel. egui's
+//! own text can't make ClearType's colour fringes; this stopgap goes once the egui fork can
+//! (notes/REQUESTS.md R2). Other systems fall back to egui's text.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use egui::{Color32, Pos2, Rect, Ui, pos2, vec2};
+
+/// A font: face, height in pixels (the em, as GDI's negative lfHeight), weight, underline.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Style {
+    pub face: &'static str,
+    pub px: i32,
+    pub bold: bool,
+    pub underline: bool,
+}
+
+/// The interface font: Tahoma 8 pt (11 px at 96 DPI).
+pub const UI: Style = Style {
+    face: "Tahoma",
+    px: 11,
+    bold: false,
+    underline: false,
+};
+pub const UI_BOLD: Style = Style { bold: true, ..UI };
+pub const LINK: Style = Style {
+    underline: true,
+    ..UI
+};
+/// The product name in the header: Tahoma Bold 18 px.
+pub const TITLE: Style = Style {
+    face: "Tahoma",
+    px: 18,
+    bold: true,
+    underline: false,
+};
+
+pub const fn sized(px: i32, bold: bool) -> Style {
+    Style {
+        face: "Tahoma",
+        px,
+        bold,
+        underline: false,
+    }
+}
+
+struct Drawn {
+    tex: egui::TextureHandle,
+    size: egui::Vec2,
+    pad: f32,
+    advance: f32,
+}
+
+type Key = (String, Style, [u8; 3], [u8; 3]);
+
+thread_local! {
+    static CACHE: RefCell<HashMap<Key, Drawn>> = RefCell::new(HashMap::new());
+}
+
+fn rgb(c: Color32) -> [u8; 3] {
+    [c.r(), c.g(), c.b()]
+}
+
+#[cfg(windows)]
+fn with_drawn<R>(
+    ctx: &egui::Context,
+    s: &str,
+    st: Style,
+    fg: Color32,
+    bg: Color32,
+    f: impl FnOnce(&Drawn) -> R,
+) -> R {
+    let key: Key = (s.to_string(), st, rgb(fg), rgb(bg));
+    CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        let d = map.entry(key).or_insert_with(|| {
+            let g =
+                crate::win32::gdi_text(s, st.face, st.px, st.bold, st.underline, rgb(fg), rgb(bg));
+            let img = egui::ColorImage::from_rgba_unmultiplied([g.w, g.h], &g.rgba);
+            let tex = ctx.load_texture(format!("text:{s}"), img, egui::TextureOptions::NEAREST);
+            Drawn {
+                tex,
+                size: vec2(g.w as f32, g.h as f32),
+                pad: g.pad as f32,
+                advance: g.advance as f32,
+            }
+        });
+        f(d)
+    })
+}
+
+/// The pen's advance width of `s` in pixels.
+pub fn width(ui: &Ui, s: &str, st: Style) -> f32 {
+    #[cfg(windows)]
+    {
+        with_drawn(ui.ctx(), s, st, Color32::BLACK, Color32::WHITE, |d| {
+            d.advance
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        ui.painter()
+            .layout_no_wrap(s.into(), fallback_font(st), Color32::BLACK)
+            .size()
+            .x
+    }
+}
+
+/// Draws `s` with its text cell's top-left at `pos` on background `bg`; returns the cell.
+pub fn draw(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
+    let pos = pos2(pos.x.round(), pos.y.round());
+    #[cfg(windows)]
+    {
+        with_drawn(ui.ctx(), s, st, fg, bg, |d| {
+            // Clipped at the pen on the left, as a control sized to its text clips it: the
+            // ClearType fringe left of the first letter isn't shown.
+            let r = Rect::from_min_size(pos, d.size - vec2(d.pad, 0.0));
+            let uv = Rect::from_min_max(pos2(d.pad / d.size.x, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(d.tex.id(), r, uv, Color32::WHITE);
+            Rect::from_min_size(pos, vec2(d.advance, d.size.y))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bg;
+        ui.painter()
+            .text(pos, egui::Align2::LEFT_TOP, s, fallback_font(st), fg)
+    }
+}
+
+/// Draws `s` with its pen at `pos`, its ClearType fringe left of the first letter included (as a
+/// tree or list draws its items, unclipped); returns the cell.
+pub fn draw_unclipped(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
+    let pos = pos2(pos.x.round(), pos.y.round());
+    #[cfg(windows)]
+    {
+        with_drawn(ui.ctx(), s, st, fg, bg, |d| {
+            let r = Rect::from_min_size(pos - vec2(d.pad, 0.0), d.size);
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(d.tex.id(), r, uv, Color32::WHITE);
+            Rect::from_min_size(pos, vec2(d.advance, d.size.y))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        draw(ui, pos, s, st, fg, bg)
+    }
+}
+
+/// Centred horizontally on `cx` (by the pen's advance, as DrawText's DT_CENTER).
+pub fn draw_centered(
+    ui: &Ui,
+    cx: f32,
+    top: f32,
+    s: &str,
+    st: Style,
+    fg: Color32,
+    bg: Color32,
+) -> Rect {
+    let w = width(ui, s, st);
+    draw(ui, pos2((cx - w / 2.0).floor(), top), s, st, fg, bg)
+}
+
+/// Right-aligned: the pen ends at `right`.
+pub fn draw_right(
+    ui: &Ui,
+    right: f32,
+    top: f32,
+    s: &str,
+    st: Style,
+    fg: Color32,
+    bg: Color32,
+) -> Rect {
+    let w = width(ui, s, st);
+    draw(ui, pos2(right - w, top), s, st, fg, bg)
+}
+
+#[cfg(not(windows))]
+fn fallback_font(st: Style) -> egui::FontId {
+    if st.bold {
+        crate::widgets::bold(st.px as f32)
+    } else {
+        crate::widgets::font(st.px as f32)
+    }
+}
+
+/// `--measure <face> <px> <bold 0|1> <text>`: prints where GDI puts the ink of a string relative
+/// to its text cell, to turn a measured ink position into a cell position (docs/spec/).
+#[cfg(windows)]
+pub fn measure(face: &str, px: i32, bold: bool, s: &str) {
+    let g = crate::win32::gdi_text(s, face, px, bold, false, [0, 0, 0], [255, 255, 255]);
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for y in 0..g.h {
+        for x in 0..g.w {
+            let i = (y * g.w + x) * 4;
+            if g.rgba[i] < 250 || g.rgba[i + 1] < 250 || g.rgba[i + 2] < 250 {
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    let pad = g.pad as i64;
+    println!(
+        "advance {} height {} ascent {}; ink x {}..{} y {}..{} (relative to the pen at the cell's top-left)",
+        g.advance,
+        g.h,
+        g.ascent,
+        x0 as i64 - pad,
+        x1 as i64 - pad,
+        y0,
+        y1
+    );
+}
