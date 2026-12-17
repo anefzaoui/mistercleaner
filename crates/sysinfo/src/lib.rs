@@ -8,6 +8,7 @@ pub mod cpuid;
 pub mod fmt;
 pub mod model;
 pub mod select;
+pub mod topology;
 
 pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, Section, Table};
 
