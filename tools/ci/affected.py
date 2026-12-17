@@ -41,3 +41,6 @@ ROOT_FULL = [
     "rust-toolchain.toml",
     ".cargo/**",
     ".gitattributes",
+    ".github/workflows/ci.yml",
+    ".github/actions/affected/**",
+    "tools/ci/**",
