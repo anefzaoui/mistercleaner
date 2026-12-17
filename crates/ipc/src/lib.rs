@@ -298,7 +298,7 @@ pub fn set_profile_folder(find: ProfileFolder) -> bool {
 
 /// Where the profile's places are.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Profile {
+pub(crate) enum Profile {
     /// In this profile folder, at fixed places.
     In(PathBuf),
     /// Nowhere: the profile folder can't be found (why, for the log).
@@ -309,7 +309,7 @@ enum Profile {
 
 /// Where the profile's places are in this copy: [`PROFILE_DIR_VAR`] when read and set, else the
 /// app's way of finding the profile ([`set_profile_folder`]), else the system's folders.
-fn profile() -> Profile {
+pub(crate) fn profile() -> Profile {
     if let Some(dir) = chosen_from(std::env::var_os(PROFILE_DIR_VAR), DATA_DIR_VAR_READ) {
         return Profile::In(full(dir));
     }
@@ -322,7 +322,7 @@ fn profile() -> Profile {
 /// The profile's application data folders, Roaming then Local: under `profile`'s folder at the
 /// places Windows makes them (`AppData\Roaming`, `AppData\Local`), none when it is unknown, or
 /// `known()` (the system's, tests and tools).
-fn app_data(profile: &Profile, known: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+pub(crate) fn app_data(profile: &Profile, known: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
     match profile {
         Profile::In(dir) => vec![
             dir.join("AppData").join("Roaming"),
@@ -334,7 +334,7 @@ fn app_data(profile: &Profile, known: impl FnOnce() -> Vec<PathBuf>) -> Vec<Path
 }
 
 /// The account's application data folders as the system gives them, Roaming then Local.
-fn known_app_data() -> Vec<PathBuf> {
+pub(crate) fn known_app_data() -> Vec<PathBuf> {
     [dirs::data_dir(), dirs::data_local_dir()]
         .into_iter()
         .flatten()
