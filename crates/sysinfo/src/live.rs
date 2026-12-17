@@ -129,3 +129,23 @@ pub fn share(used: u64, total: u64) -> (String, f32) {
         f as f32,
     )
 }
+
+/// A volume's line: "476.9 GB, 264.6 GB used (56 %), 212.3 GB free", and its used share.
+pub fn volume(v: &Volume) -> (String, f32) {
+    let used = v.total.saturating_sub(v.free);
+    let f = if v.total == 0 {
+        0.0
+    } else {
+        used as f64 / v.total as f64
+    };
+    (
+        format!(
+            "{}, {} used ({:.0} %), {} free",
+            fmt::bytes(round_tenth(v.total)),
+            fmt::bytes(round_tenth(used)),
+            f * 100.0,
+            fmt::bytes(round_tenth(v.free))
+        ),
+        f as f32,
+    )
+}
