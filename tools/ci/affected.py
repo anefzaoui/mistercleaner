@@ -421,3 +421,14 @@ def summary(d: Decision) -> str:
         lines += ["", "| crate | why |", "|---|---|"]
         for c, why in sorted(d.affected.items()):
             lines.append(f"| {c} | {why.replace('|', '/')} |")
+    if d.files:
+        lines += ["", f"<details><summary>{len(d.files)} changed files</summary>", "",
+                  "| file | classified as |", "|---|---|"]
+        for f, how in list(d.files.items())[:500]:
+            lines.append(f"| `{f}` | {how} |")
+        if len(d.files) > 500:
+            lines.append(f"| ... | {len(d.files) - 500} more |")
+        lines += ["", "</details>"]
+    return "\n".join(lines) + "\n"
+
+
