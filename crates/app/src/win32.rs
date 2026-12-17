@@ -683,6 +683,159 @@ unsafe fn take_wide(p: *const u16) -> String {
     String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) })
 }
 
+/// An item's own icon (#87), as Device Manager shows it, `px` pixels square, as RGBA rows (width,
+/// height, bytes). `key` is an mcl-sysinfo icon key: `device:<instance id>` or `class:<guid>`.
+/// Slow enough to stay off the UI thread. Every call exists on Windows 7 SP1.
+pub fn device_icon(key: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        DIGCF_PRESENT, SP_DEVINFO_DATA, SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiLoadClassIcon, SetupDiLoadDeviceIcon,
+        SetupDiOpenDeviceInfoW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
+    use windows_sys::core::GUID;
+    const INVALID: isize = -1;
+    let new_data = || {
+        // SAFETY: SP_DEVINFO_DATA is plain data; all-zero is a valid value.
+        let mut d: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
+        d.cbSize = std::mem::size_of::<SP_DEVINFO_DATA>() as u32;
+        d
+    };
+    let mut icon: HICON = std::ptr::null_mut();
+    if let Some(id) = key.strip_prefix("device:") {
+        let w = wide(id);
+        // SAFETY: an empty set of no class, destroyed below.
+        let set = unsafe { SetupDiCreateDeviceInfoList(std::ptr::null(), std::ptr::null_mut()) };
+        if set == INVALID {
+            return None;
+        }
+        let mut d = new_data();
+        // SAFETY: `w` ends with a NUL; `d` is sized; `icon` receives a handle destroyed below.
+        unsafe {
+            if SetupDiOpenDeviceInfoW(set, w.as_ptr(), std::ptr::null_mut(), 0, &mut d) != 0 {
+                SetupDiLoadDeviceIcon(set, &d, px, px, 0, &mut icon);
+            }
+            SetupDiDestroyDeviceInfoList(set);
+        }
+    } else if let Some(g) = key.strip_prefix("class:") {
+        let guid = GUID::from_u128(u128::from_str_radix(&g.replace('-', ""), 16).ok()?);
+        // The class's first present device gives the class's icon at the size asked.
+        // SAFETY: a valid GUID; the set is destroyed below.
+        let set = unsafe {
+            SetupDiGetClassDevsW(&guid, std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT)
+        };
+        if set != INVALID {
+            let mut d = new_data();
+            // SAFETY: `d` is sized; `icon` receives a handle destroyed below.
+            unsafe {
+                if SetupDiEnumDeviceInfo(set, 0, &mut d) != 0 {
+                    SetupDiLoadDeviceIcon(set, &d, px, px, 0, &mut icon);
+                }
+                SetupDiDestroyDeviceInfoList(set);
+            }
+        }
+        if icon.is_null() {
+            // No such device here: the class's own icon, at the system's icon size.
+            // SAFETY: a valid GUID; `icon` receives a handle destroyed below.
+            unsafe { SetupDiLoadClassIcon(&guid, &mut icon, std::ptr::null_mut()) };
+        }
+    }
+    if icon.is_null() {
+        return None;
+    }
+    let out = icon_rgba(icon);
+    // SAFETY: the icon was made for us above.
+    unsafe { DestroyIcon(icon) };
+    out
+}
+
+/// An icon's pixels as RGBA rows: its colour bitmap with its alpha, or with its mask for an icon
+/// without alpha. A monochrome icon gives `None`.
+fn icon_rgba(
+    icon: windows_sys::Win32::UI::WindowsAndMessaging::HICON,
+) -> Option<(u32, u32, Vec<u8>)> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW, HBITMAP,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+    // SAFETY: ICONINFO is plain data; all-zero is a valid value.
+    let mut ii: ICONINFO = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid icon; the bitmaps it gives are deleted below.
+    if unsafe { GetIconInfo(icon, &mut ii) } == 0 {
+        return None;
+    }
+    // A bitmap's pixels as top-down 32-bit BGRA rows.
+    let read = |bmp: HBITMAP, w: i32, h: i32| -> Option<Vec<u8>> {
+        // SAFETY: BITMAPINFO is plain data; all-zero is a valid value.
+        let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
+        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bi.bmiHeader.biWidth = w;
+        bi.bmiHeader.biHeight = -h;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        let mut buf = vec![0u8; w as usize * h as usize * 4];
+        // SAFETY: a memory DC, deleted below; `buf` holds `h` rows of `w` 32-bit pixels.
+        let n = unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            let n = GetDIBits(
+                dc,
+                bmp,
+                0,
+                h as u32,
+                buf.as_mut_ptr().cast(),
+                &mut bi,
+                DIB_RGB_COLORS,
+            );
+            DeleteDC(dc);
+            n
+        };
+        (n == h).then_some(buf)
+    };
+    let mut out = None;
+    if !ii.hbmColor.is_null() {
+        // SAFETY: BITMAP is plain data; all-zero is a valid value.
+        let mut bm: BITMAP = unsafe { std::mem::zeroed() };
+        // SAFETY: `bm` is a BITMAP of the size given.
+        let got = unsafe {
+            GetObjectW(
+                ii.hbmColor,
+                std::mem::size_of::<BITMAP>() as i32,
+                (&mut bm as *mut BITMAP).cast(),
+            )
+        };
+        let (w, h) = (bm.bmWidth, bm.bmHeight);
+        if got != 0
+            && w > 0
+            && h > 0
+            && let Some(mut px) = read(ii.hbmColor, w, h)
+        {
+            let has_alpha = px.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+            let mask = if has_alpha {
+                None
+            } else {
+                read(ii.hbmMask, w, h)
+            };
+            for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                p.swap(0, 2);
+                if !has_alpha {
+                    // The mask is white where the icon is see-through.
+                    let clear = mask.as_ref().is_some_and(|m| m[i * 4] != 0);
+                    p[3] = if clear { 0 } else { 255 };
+                }
+            }
+            out = Some((w as u32, h as u32, px));
+        }
+    }
+    // SAFETY: the bitmaps GetIconInfo made for us.
+    unsafe {
+        DeleteObject(ii.hbmColor);
+        DeleteObject(ii.hbmMask);
+    }
+    out
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
