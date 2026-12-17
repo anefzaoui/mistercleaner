@@ -129,6 +129,12 @@ jobs:
         shell: bash
         run: cargo test --locked ${{ needs.plan.outputs.cargo_args }}
 
+      # The programs themselves (the window program's subsystem, its icon resource, its link
+      # arguments): the tests build the libraries, not these. A crate without one: nothing to do.
+      - name: Programs
+        shell: bash
+        run: cargo build --locked ${{ needs.plan.outputs.cargo_args }} --bins
+
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name != 'pull_request' && steps.cargo-cache.outputs.cache-hit != 'true'
         with:
