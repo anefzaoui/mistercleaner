@@ -142,3 +142,11 @@ class Manifests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 affected.load_graph(root)
 
+    def test_broken_manifest_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": ""})
+            (root / "crates" / "a" / "Cargo.toml").write_text("[package\n")
+            with self.assertRaises(Exception):
+                affected.load_graph(root)
+
+
