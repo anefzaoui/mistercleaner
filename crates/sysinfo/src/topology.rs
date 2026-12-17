@@ -22,3 +22,11 @@ pub struct Core {
     pub efficiency: u8,
     pub threads: Vec<Lp>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheKind {
+    Unified,
+    Instruction,
+    Data,
+    Trace,
+}
