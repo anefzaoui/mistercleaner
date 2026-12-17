@@ -16,10 +16,13 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 /// for the run once taken (`win32::hold_dir`: it can't be moved away and replaced, and an
 /// elevated copy takes only a folder the user's unelevated programs neither made nor can change).
 /// An elevated copy sets aside a profile's folder refused only for that
-/// (`win32::set_aside_dir`), and makes the place new.
+/// (`win32::set_aside_dir`), and makes the place new. The profile's places are fixed places in the
+/// profile folder the machine's list of profiles gives (`win32::profile_dir`), not the account's
+/// known folders, which its unelevated programs can point anywhere (#83).
 pub fn harden() {
     #[cfg(windows)]
     {
+        mcl_ipc::set_profile_folder(crate::win32::profile_dir);
         mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
         mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
         mcl_ipc::set_folder_hold(crate::win32::hold_dir);

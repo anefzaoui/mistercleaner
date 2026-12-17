@@ -478,6 +478,113 @@ fn user_sid() -> Option<String> {
     Some(unsafe { take_local_string(s) })
 }
 
+/// mcl-ipc's profile folder (`set_profile_folder`, startup.rs): the folder of this account's
+/// profile, from the machine's list of profiles (`ProfileImagePath` under
+/// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\<SID>`, by the account's SID
+/// from this process's token), which only administrators can change. Not the account's known
+/// folders: those come from its own settings (`User Shell Folders` in HKCU), which any of its
+/// programs can point elsewhere, unelevated (#83). The value is expanded here, by the system's own
+/// folder for `%SystemDrive%` and `%SystemRoot%` (as older systems write it), never by the
+/// environment, which the account's programs can set too: any other variable is refused. Why
+/// not, in words for the log.
+pub fn profile_dir() -> Result<std::path::PathBuf, String> {
+    let sid = user_sid().ok_or("this account's SID wasn't given")?;
+    let key = format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}");
+    let raw = reg_value_unexpanded(&key, "ProfileImagePath")
+        .ok_or("the machine's list of profiles has no folder for this account")?;
+    let system = system_dir().ok_or("the system's folder wasn't given")?;
+    expand_system(&raw, &system)
+}
+
+/// A REG_SZ or REG_EXPAND_SZ value under HKEY_LOCAL_MACHINE as it is written, `%...%` left as they
+/// are; None when it isn't there or can't be read.
+fn reg_value_unexpanded(key: &str, value: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
+    use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ};
+    let (k, v) = (wide(key), wide(value));
+    let mut buf = vec![0u16; 260];
+    loop {
+        let mut len = (buf.len() * 2) as u32;
+        // SAFETY: k and v are NUL-terminated; buf is `len` bytes long and outlives the call.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE as HKEY,
+                k.as_ptr(),
+                v.as_ptr(),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        match r {
+            0 => {
+                let n = (len as usize / 2).saturating_sub(1);
+                return Some(String::from_utf16_lossy(&buf[..n.min(buf.len())]));
+            }
+            ERROR_MORE_DATA if buf.len() < 32_768 => buf.resize((len as usize).div_ceil(2) + 1, 0),
+            _ => return None,
+        }
+    }
+}
+
+/// The system's own folder (`C:\Windows`), from the system (`GetSystemWindowsDirectoryW`), not
+/// from the environment.
+fn system_dir() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut buf = vec![0u16; 260];
+    // SAFETY: `buf` holds `buf.len()` characters.
+    let n = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    Some(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &buf[..n],
+    )))
+}
+
+/// A profile's folder as the list of profiles writes it (`raw`), with `%SystemDrive%` and
+/// `%SystemRoot%` (or `%windir%`, any case) given by `system`, the system's own folder: the full
+/// path; else why not (another variable, a path that isn't full).
+fn expand_system(raw: &str, system: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let system_text = system.to_string_lossy();
+    let drive = system_text
+        .get(..2)
+        .filter(|d| d.ends_with(':'))
+        .ok_or("the system's folder has no drive")?;
+    let mut out = String::new();
+    let mut rest = raw.trim();
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = after
+            .find('%')
+            .ok_or_else(|| format!("its folder in the list of profiles has a lone `%`: {raw}"))?;
+        let name = &after[..end];
+        if name.eq_ignore_ascii_case("SystemDrive") {
+            out.push_str(drive);
+        } else if name.eq_ignore_ascii_case("SystemRoot") || name.eq_ignore_ascii_case("windir") {
+            out.push_str(&system_text);
+        } else {
+            return Err(format!(
+                "its folder in the list of profiles names `%{name}%`, which is only the system's \
+                 to give: {raw}"
+            ));
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    let path = std::path::PathBuf::from(out);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "its folder in the list of profiles isn't a full path: {raw}"
+        ))
+    }
+}
+
 /// The access rule (SDDL) of every folder MCL makes (#13): protected, so nothing is inherited
 /// from the folder above (a portable copy's folder may let every user write); full control for
 /// the Administrators and the system, passed on to what the folder holds; no one else but this
@@ -2467,6 +2574,46 @@ mod tests {
                  returned early"
             );
         }
+    }
+
+    /// The profile's folder as the list of profiles writes it: `%SystemDrive%` and `%SystemRoot%`
+    /// (any case) given by the system's own folder; any other variable refused (the environment is
+    /// the account's to set), and so is a path that isn't full.
+    #[test]
+    fn a_profiles_folder_is_expanded_by_the_system_only() {
+        let system = std::path::Path::new(r"D:\Windows");
+        let got = |raw: &str| expand_system(raw, system);
+        assert_eq!(got(r"C:\Users\Ann"), Ok(r"C:\Users\Ann".into()));
+        assert_eq!(got(r"%SystemDrive%\Users\Ann"), Ok(r"D:\Users\Ann".into()));
+        assert_eq!(got(r"%SYSTEMDRIVE%\Users\Ann"), Ok(r"D:\Users\Ann".into()));
+        assert_eq!(
+            got(r"%systemroot%\ServiceProfiles\x"),
+            Ok(r"D:\Windows\ServiceProfiles\x".into())
+        );
+        assert_eq!(got(r"%windir%\x"), Ok(r"D:\Windows\x".into()));
+        for raw in [
+            r"%USERPROFILE%\x",
+            r"%HOMEDRIVE%\Users\Ann",
+            r"C:\Users\%x",
+            r"Users\Ann",
+        ] {
+            assert!(got(raw).is_err(), "{raw}: {:?}", got(raw));
+        }
+        assert!(expand_system(r"%SystemDrive%\x", std::path::Path::new("Windows")).is_err());
+    }
+
+    /// This account's profile folder, from the machine's list of profiles: a folder that is
+    /// there, the one Windows gave this test run as `USERPROFILE` (unchanged here).
+    #[test]
+    fn the_profile_comes_from_the_machines_list() {
+        let dir = profile_dir().unwrap();
+        assert!(dir.is_absolute() && dir.is_dir(), "{}", dir.display());
+        let env = std::env::var("USERPROFILE").unwrap();
+        assert!(
+            dir.to_string_lossy().eq_ignore_ascii_case(&env),
+            "{} and {env}",
+            dir.display()
+        );
     }
 
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
