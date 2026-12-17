@@ -406,6 +406,24 @@ fn the_number_of_entries_is_bounded_too() {
 }
 
 #[test]
+fn an_icon_lands_one_texel_on_each_physical_pixel() {
+    for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+        for x in [0.0, 3.2, 10.5, 101.25] {
+            let r = Rect::from_min_size(egui::pos2(x, x + 0.4), egui::vec2(16.0, 16.0));
+            let (at, px) = place(r, ppp);
+            assert_eq!(px, (16.0 * ppp).round() as u32, "at {ppp}");
+            for v in [at.min.x, at.min.y, at.max.x, at.max.y] {
+                let phys = v * ppp;
+                assert!((phys - phys.round()).abs() < 1e-3, "{v} at {ppp}");
+            }
+            assert!((at.width() * ppp - px as f32).abs() < 1e-3);
+            // Never more than half a pixel from where it was asked.
+            assert!((at.min.x - r.min.x).abs() * ppp <= 0.5 + 1e-3);
+        }
+    }
+}
+
+#[test]
 fn fitting_keeps_the_shape_and_centres_it() {
     // A 4 x 2 opaque red bar made 8 x 8: 8 x 4, centred, transparent above and below.
     let bar = Pixels {
