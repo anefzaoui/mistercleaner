@@ -71,6 +71,8 @@ pub enum Refusal {
     OwnFiles,
     /// The path is relative.
     NotAbsolute,
+    /// A part of the path (or of its declared root) is `.` or `..`: never resolved by its text.
+    DotPart,
     /// The path isn't Unicode, so the journal couldn't record it exactly.
     NotUnicode,
     /// An earlier change of the same batch touches the same thing (`seq`).
@@ -96,6 +98,7 @@ impl fmt::Display for Refusal {
         match self {
             Refusal::OwnFiles => f.write_str("Mister Cleaner's own files are never changed"),
             Refusal::NotAbsolute => f.write_str("not a full path"),
+            Refusal::DotPart => f.write_str("its path has a \".\" or \"..\" part"),
             Refusal::NotUnicode => f.write_str("its name can't be recorded exactly"),
             Refusal::Overlaps(seq) => write!(f, "change {seq} of this batch already touches it"),
             Refusal::NotAFolder => f.write_str("it isn't a folder"),
