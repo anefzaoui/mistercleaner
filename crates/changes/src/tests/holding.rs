@@ -412,3 +412,35 @@ fn only_what_is_on_the_holding_areas_volume_is_taken() {
     let report = engine.run(&preview, &mut yes).expect("runs");
     assert_eq!(report.done, vec![3]);
 }
+
+/// An undo that fails partway (a key half put back) is recorded as such, not as "the change
+/// stands": the purge keeps the key's export, and an undo with `force` finishes the job.
+#[test]
+fn a_key_half_put_back_keeps_its_export() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Half");
+    env.fake.put_value(&key.child("A"), "a", RegValue::dword(1));
+    env.fake.put_value(&key.child("B"), "b", RegValue::dword(2));
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    run(&mut engine, vec![Change::DeleteKey { key: key.clone() }]);
+    env.fake.fail_import_partway();
+    let failed = engine.undo_change(1, 1, UndoOptions::default());
+    assert!(matches!(failed, Err(UndoError::System(_))), "{failed:?}");
+    assert!(env.fake.key_exists(&key), "half put back");
+    assert!(
+        matches!(
+            engine.batch(1).expect("batch").steps[&1].status,
+            Status::Unknown(_)
+        ),
+        "{:?}",
+        engine.batch(1).expect("batch").steps[&1].status
+    );
+    env.fake.advance(DAY);
+    let purge = engine.purge(env.fake.now()).expect("purge");
+    assert_eq!(purge.kept, vec![(1, 1)]);
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.snapshot(), before);
+}
