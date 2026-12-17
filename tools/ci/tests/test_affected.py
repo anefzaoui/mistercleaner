@@ -707,9 +707,12 @@ class Named:
     # its deepest existing folder is read instead: the crate may create the file, or read it only
     # when it is there.
     ends: list[Path] = field(default_factory=list)
+    # The repository's root followed by a name built at run time (`format!("{}/../../{}",
+    # env!("CARGO_MANIFEST_DIR"), name)`): any file may be read, and the scan says so.
+    anywhere: list[Path] = field(default_factory=list)
 
     def all(self) -> list[Path]:
-        return self.found + self.ends
+        return self.found + self.ends + self.anywhere
 
 
 def named_in(text: str, src: Path, crate: Path, root: Path,
@@ -723,7 +726,12 @@ def named_in(text: str, src: Path, crate: Path, root: Path,
     bases = [crate / m.lstrip("/") for m in MANIFEST_CONCAT.findall(text)]
     # `env!("CARGO_MANIFEST_DIR")` with its .join(), .parent() and .ancestors() steps.
     bases += manifest_chains(text, crate)
-    bases += [p for p, _ in manifest_formats(text, crate)]
+    anywhere = []
+    for p, open_ in manifest_formats(text, crate):
+        if open_ and Path(os.path.normpath(p)) == root:
+            anywhere.append(root)
+        else:
+            bases.append(p)
     ends = list(bases)
     if build_script or (build_script is None and src.name == "build.rs"):
         # Relative to the crate's folder, whatever the script's own folder.
@@ -738,7 +746,7 @@ def named_in(text: str, src: Path, crate: Path, root: Path,
             # Chained joins, whole (`root.join("docs").join("x.json")`); each piece above too.
             ends += [b.joinpath(*JOIN.findall(c)) for c in JOIN_CHAIN.findall(text)]
     return Named(found=[Path(os.path.normpath(p)) for p in found],
-                 ends=[Path(os.path.normpath(p)) for p in ends])
+                 ends=[Path(os.path.normpath(p)) for p in ends], anywhere=anywhere)
 
 
 def names_in(text: str, src: Path, crate: Path, root: Path,
@@ -778,8 +786,9 @@ def tracked(root: Path) -> list[str]:
 def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
     """(reading crate, source file or manifest, path it names) for each existing file or folder
     outside its crate that a crate's code or manifest names, and for a chain's end point that
-    doesn't exist, the deepest existing folder on its way (the root excepted). A crate's code is
-    its tracked .rs files and the tracked source files its manifest names, wherever they lie."""
+    doesn't exist, the deepest existing folder on its way (the root excepted). "." is a read that
+    may be of any file (Named.anywhere). A crate's code is its tracked .rs files and the tracked
+    source files its manifest names, wherever they lie."""
     out = []
     files = tracked(root)
     known = set(files)
@@ -821,16 +830,18 @@ def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
                 note(name, folder, by, p)
             for p in named.ends:
                 note(name, folder, by, p, end=True)
+            if named.anywhere:
+                out.append((name, by, "."))
     return sorted(set(out))
 
 
 def unmapped(root: Path, graph: affected.Graph) -> list[str]:
     """The tracked files a crate reads (reads()) whose change wouldn't run that crate: each file
-    read, and each file in a folder read."""
+    read, each file in a folder read, and every file for a read that may be of any (".")."""
     files_here = tracked(root)
     missing = []
     for crate, src, target in reads(root, graph):
-        files = [target] if target in files_here else [
+        files = files_here if target == "." else [target] if target in files_here else [
             f for f in files_here if f.startswith(target.rstrip("/") + "/")]
         for f in files:
             d = affected.analyze([f], graph)
@@ -1047,6 +1058,10 @@ class Reads(unittest.TestCase):
             self.assertEqual(unmapped(root, affected.load_graph(root)), [
                 "crates/b/data/one.txt (read by crates/a/src/lib.rs)",
                 "crates/b/data/two.txt (read by crates/a/src/lib.rs)"])
+
+    def test_format_with_a_trailing_placeholder_on_the_root_reads_anything(self):
+        text = 'let p = format!("{}/../../{}", env!("CARGO_MANIFEST_DIR"), name);'
+        self.assertEqual(self.reads_of(text), [("crates/a/src/lib.rs", ".")])
 
     def test_missing_literal_is_still_nothing(self):
         # A literal path's base is a guess (the crate's folder or the source's): only an existing
