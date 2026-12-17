@@ -34,7 +34,9 @@ impl Env {
         // The data folder is on the fake's disk too, so its identity can be checked, and on the
         // volume of the tests' `D:` paths: the holding area takes only what is on its volume.
         env.fake.put_dir(env.tmp.path());
-        env.fake.set_volume(env.tmp.path(), FakeSystem::drive('D'));
+        // (The folder above it too, where a neighbour of the data folder is made.)
+        let temp = env.tmp.path().parent().unwrap_or(env.tmp.path());
+        env.fake.set_volume(temp, FakeSystem::drive('D'));
         env
     }
 
