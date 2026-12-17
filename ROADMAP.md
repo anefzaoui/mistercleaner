@@ -6,8 +6,8 @@ its issue, where the details and the discussion are. Released changes are in
 
 ✅ done · 🔄 being built · 📋 planned · 🔍 looking into it
 
-A pull request that changes what users notice moves its item here in the same pull request (or
-adds it). Keep the statuses true, and the words public-safe: no security details beyond what the
+Every pull request updates this file in the same pull request: it moves its item (or adds it), and
+an internal step adds or ticks a sub-line under the item it belongs to. Keep the statuses true, and the words public-safe: no security details beyond what the
 changelog says.
 
 ## Next version

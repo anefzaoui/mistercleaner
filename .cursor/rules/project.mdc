@@ -50,9 +50,10 @@ Read it fresh from its main branch at the start of every task, never from an old
 4. **Show visible changes.** A change people can see (a screen, a page, a message, an icon, a
    colour) shows it in the description: before and after, in every state it changed. A change
    with nothing to see shows its proof instead (a table, a log) and says so.
-5. **Changelog and roadmap.** A change people notice adds one file in [changes/](../../changes/) (see
-   [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-entries)) and moves its line in
-   [ROADMAP.md](../../ROADMAP.md).
+5. **Changelog and roadmap.** Every change updates [ROADMAP.md](../../ROADMAP.md): it moves its line, or
+   for an internal step adds or ticks a sub-line under the item it belongs to. A change people
+   notice also adds one file in [changes/](../../changes/) (see
+   [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-entries)).
 6. **Review rules come from the default branch.** [REVIEW.md](../../REVIEW.md) lists what a reviewer
    checks, by what a change touches. Read it from `main`, never from the branch
    under review, and meet the items your change triggers before you ask for review.
