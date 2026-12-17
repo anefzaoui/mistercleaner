@@ -374,12 +374,29 @@ pub enum Change {
     /// Remove a registry key and everything under it, exported first.
     DeleteKey { key: RegKey },
     /// Move a file or folder (by its exact path) to the holding area. It is deleted for good only
-    /// when the holding area is purged.
-    Remove { path: PathBuf },
+    /// when the holding area is purged. With a `root`, the path must be inside that folder
+    /// (checked by file identity when previewed and again when made).
+    Remove {
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root: Option<PathBuf>,
+    },
     /// Move a folder to the holding area only if it is empty when its turn comes (after the
     /// batch's earlier removals of what was in it); otherwise it is left, and reported skipped.
     /// Earlier changes of the batch inside it don't count as overlapping it.
-    RemoveEmptyFolder { path: PathBuf },
+    RemoveEmptyFolder {
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root: Option<PathBuf>,
+    },
+    /// Empty a file in place (its length set to 0; the file, its identity and its rights stay),
+    /// a copy of its content kept in the holding area. Refused for a file with more than one
+    /// hard link (emptying it would empty the others).
+    Truncate {
+        path: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root: Option<PathBuf>,
+    },
     /// Change a service's start type.
     ServiceStart { service: String, start: StartType },
     /// Turn a scheduled task on or off (`\Microsoft\Windows\…\Name`).
@@ -388,6 +405,15 @@ pub enum Change {
     RemovePackage { package: PackageId },
     /// Hide a context menu entry (`label` is what the menu shows, for the preview).
     HideMenuEntry { label: String, hide: MenuHide },
+}
+
+/// What a batch must leave alone besides Mister Cleaner's own files: the person's exclusions
+/// (Options, Exclude). A change to an excluded file, folder or key, to anything inside one, or to
+/// a folder or key that holds one, is refused, in the preview and again when it is made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Exclusions {
+    pub paths: Vec<PathBuf>,
+    pub keys: Vec<RegKey>,
 }
 
 /// How a change can be taken back.
@@ -424,10 +450,38 @@ impl fmt::Display for Undo {
 }
 
 impl Change {
+    /// [`Change::Remove`] without a root.
+    pub fn remove(path: impl Into<PathBuf>) -> Change {
+        Change::Remove {
+            path: path.into(),
+            root: None,
+        }
+    }
+
+    /// [`Change::RemoveEmptyFolder`] without a root.
+    pub fn remove_empty_folder(path: impl Into<PathBuf>) -> Change {
+        Change::RemoveEmptyFolder {
+            path: path.into(),
+            root: None,
+        }
+    }
+
+    /// The path of a change to a file or folder, and its declared root.
+    pub fn path(&self) -> Option<(&Path, Option<&Path>)> {
+        match self {
+            Change::Remove { path, root }
+            | Change::RemoveEmptyFolder { path, root }
+            | Change::Truncate { path, root } => Some((path, root.as_deref())),
+            _ => None,
+        }
+    }
+
     /// How this change is undone.
     pub fn undo(&self) -> Undo {
         match self {
-            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => Undo::UntilPurged,
+            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
+                Undo::UntilPurged
+            }
             Change::RemovePackage { package } => match package.kind {
                 PackageKind::Store => {
                     Undo::Reinstall("it can be installed again from the Microsoft Store".to_owned())
@@ -451,6 +505,7 @@ impl Change {
             Change::SetValue { .. } | Change::DeleteValue { .. } => "registry values",
             Change::DeleteKey { .. } => "registry keys",
             Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => "files and folders",
+            Change::Truncate { .. } => "files emptied",
             Change::ServiceStart { .. } => "services",
             Change::Task { .. } => "scheduled tasks",
             Change::RemovePackage { .. } => "apps",
@@ -469,9 +524,9 @@ impl Change {
                 Target::Value(key, fold(&name))
             }
             Change::DeleteKey { key } => Target::Key(key.clone()),
-            Change::Remove { path } | Change::RemoveEmptyFolder { path } => {
-                Target::Path(crate::protect::normal(path))
-            }
+            Change::Remove { path, .. }
+            | Change::RemoveEmptyFolder { path, .. }
+            | Change::Truncate { path, .. } => Target::Path(crate::protect::normal(path)),
             Change::ServiceStart { service, .. } => Target::Other(format!("svc|{}", fold(service))),
             Change::Task { task, .. } => Target::Other(format!("task|{}", fold(task))),
             Change::RemovePackage { package } => {

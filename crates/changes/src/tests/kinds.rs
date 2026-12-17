@@ -155,7 +155,7 @@ fn remove_round_trips() {
                 env.fake.put_file(&path.join(r"inner\deep.log"), 7);
             }
         }
-        round_trip(&env, &mut engine, Change::Remove { path });
+        round_trip(&env, &mut engine, Change::remove(path));
     }
 }
 
@@ -310,9 +310,7 @@ fn undo_since_restores_everything() {
                 2 => Change::DeleteKey {
                     key: hkcu(&format!(r"Software\MixKey{i}")),
                 },
-                3 => Change::Remove {
-                    path: p(&format!(r"D:\Mix\f{i}.tmp")),
-                },
+                3 => Change::remove(p(&format!(r"D:\Mix\f{i}.tmp"))),
                 4 => Change::ServiceStart {
                     service: format!("MixSvc{i}"),
                     start: [StartType::Disabled, StartType::Automatic][rng.below(2) as usize],

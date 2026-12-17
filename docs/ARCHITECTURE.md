@@ -28,6 +28,7 @@ journalled with its old value, and can be undone (#18).
 | `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
 | `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
 | `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
+| `Truncate` (empty a file in place) | size, write time; a copy of the content in the holding area | exact until purged: the copy written back into the same file |
 | `ServiceStart` | the start type (delayed included) | exact |
 | `Task` | on or off | exact |
 | `HideMenuEntry` | the `Blocked` or `LegacyDisable` value | exact (it is a registry value) |
@@ -70,10 +71,24 @@ emptied only by `Engine::purge(before)`, for batches older than a time whose cha
 settled; a change cut by a crash, of unknown outcome, or of a batch that hasn't ended keeps its
 item. Once a purge's intent is written, the change can't be undone any more.
 
-**Never its own files, never by pattern.** The engine's folder and every folder or key given in
-`Config` (the data folder: logs, settings, update files; the program's folder and keys) are
-refused as targets, and so is any folder that holds one, compared in normal form and through the
-system's final path (links, junctions, short names). Each change names one exact target.
+**Never its own files, never by pattern, never through a link.** Each change names one exact
+target. Every file or folder change is checked in the preview and again right before it is made
+(a plan can go stale: a folder swapped for a junction, a file replaced), and is skipped, left
+untouched, when:
+
+- a junction, symbolic link or mount point is anywhere on its path, the target included
+  (`System::link_on_path`, each part opened without following it);
+- it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:
+  logs, settings, update files; the program's folder), compared by file identity (volume serial
+  and file id, `System::file_id`) so short names, trailing dots and `\\?\` forms can't get
+  around it, and by its normal spelling;
+- the same for the person's exclusions (`Exclusions`, given to `preview_excluding`);
+- it isn't inside the root its cleaner declared (`root`, by identity);
+- it empties a file with more than one hard link (the others would be emptied too).
+
+Registry changes are refused for the program's own keys and for excluded keys, and a key is
+never removed when an exclusion lies under it; a whole hive is never removed. The registry side
+of `System` never follows a symbolic key.
 
 **The log** gets batch numbers, counts by kind (`Preview::summary`), and error kinds and codes.
 Never a path, key, value or error text. The journal has them (undo needs them); it stays in the
@@ -86,10 +101,10 @@ Unicode only, a moved folder's links moved as links, no restore point reported t
 didn't make (it makes at most one a day). Tests use `FakeSystem` (feature `fake`), an in-memory
 Windows with failures and crashes on demand.
 
-**Custom Clean's hand-over (#19):** a `File` target becomes `Remove`, a `Folder` target
-`RemoveEmptyFolder` (in the plan's order, deepest first), a `RegistryValue` `DeleteValue`, a
-`RegistryKey` `DeleteKey`. Truncating a file in place is not in the engine yet (it needs a copy in
-the holding area first; a follow-up).
+**Custom Clean's hand-over (#19):** a `File { path, size, truncate }` target becomes `Remove`
+(or `Truncate` when `truncate`), with its declared root as `root`; a `Folder` target
+`RemoveEmptyFolder` (in the plan's order, deepest first); a `RegistryValue` `DeleteValue`; a
+`RegistryKey` `DeleteKey`. The person's exclusions go to `preview_excluding`.
 
 The app's own files:
 

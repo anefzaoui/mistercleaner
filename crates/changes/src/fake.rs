@@ -14,7 +14,7 @@ use crate::model::{
     NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType, fold,
 };
 use crate::protect::{absolute, normal, within};
-use crate::system::{ErrorKind, KeyInfo, RestorePoint, SysError, SysResult, System};
+use crate::system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};
 
 /// A mutating call, to make it fail or count it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +30,9 @@ pub enum Op {
     SetTask,
     RemovePackage,
     RestorePoint,
+    Copy,
+    Truncate,
+    WriteBack,
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +47,10 @@ struct FakeKey {
 struct FakeEntry {
     path: PathBuf,
     info: PathInfo,
+    /// Its file id; hard links share one.
+    id: u128,
+    /// A junction or symbolic link (the entry is the link itself).
+    reparse: bool,
 }
 
 #[derive(Debug)]
@@ -62,8 +69,10 @@ struct Failure {
 struct FakeState {
     keys: BTreeMap<String, FakeKey>,
     files: BTreeMap<String, FakeEntry>,
-    /// (alias prefix, real prefix), both normal: a junction or a short name.
-    aliases: Vec<(String, String)>,
+    /// (alias prefix, real prefix, is a link), both normal: a junction (only what is under it
+    /// resolves; the junction itself is its own entry) or a short name (the name itself too).
+    aliases: Vec<(String, String, bool)>,
+    next_id: u128,
     services: BTreeMap<String, StartType>,
     tasks: BTreeMap<String, bool>,
     packages: BTreeMap<String, PackageInfo>,
@@ -145,10 +154,13 @@ impl FakeSystem {
     }
 
     fn put_entry(&self, path: &Path, dir: bool, size: u64) {
+        let key = self.key(path);
         let mut st = self.state.borrow_mut();
         let modified = st.now_ms * 10_000;
+        st.next_id += 1;
+        let id = st.next_id;
         st.files.insert(
-            normal(path),
+            key,
             FakeEntry {
                 path: path.to_owned(),
                 info: PathInfo {
@@ -156,8 +168,38 @@ impl FakeSystem {
                     size,
                     modified,
                 },
+                id,
+                reparse: false,
             },
         );
+    }
+
+    /// Takes a file or folder (and what is in it) away, as another program would.
+    pub fn take_away(&self, path: &Path) {
+        let n = self.key(path);
+        self.state.borrow_mut().files.retain(|k, _| !within(k, &n));
+    }
+
+    /// A junction at `link` to the folder `target`: the link is an entry of its own (a reparse
+    /// point), and every path under it reaches the target's.
+    pub fn junction(&self, link: &Path, target: &Path) {
+        self.put_entry(link, true, 0);
+        let key = self.key(link);
+        let mut st = self.state.borrow_mut();
+        if let Some(e) = st.files.get_mut(&key) {
+            e.reparse = true;
+        }
+        st.aliases.push((normal(link), normal(target), true));
+    }
+
+    /// A second name for one file (a hard link): same id, same content.
+    pub fn hard_link(&self, existing: &Path, new: &Path) {
+        let (from, to) = (self.key(existing), self.key(new));
+        let mut st = self.state.borrow_mut();
+        if let Some(mut e) = st.files.get(&from).cloned() {
+            e.path = new.to_owned();
+            st.files.insert(to, e);
+        }
     }
 
     /// Changes a file's size and write time (another program wrote it).
@@ -165,18 +207,19 @@ impl FakeSystem {
         let mut st = self.state.borrow_mut();
         st.now_ms += 1;
         let modified = st.now_ms * 10_000;
-        if let Some(e) = st.files.get_mut(&normal(path)) {
+        let key = resolve(&st, path);
+        if let Some(e) = st.files.get_mut(&key) {
             e.info.size = size;
             e.info.modified = modified;
         }
     }
 
-    /// `alias` resolves to `real` (a junction, a short name): every path under it too.
-    pub fn alias(&self, alias: &Path, real: &Path) {
+    /// `alias` is another name of `real` (a short 8.3 name): not a link, the same folder.
+    pub fn short_name(&self, alias: &Path, real: &Path) {
         self.state
             .borrow_mut()
             .aliases
-            .push((normal(alias), normal(real)));
+            .push((normal(alias), normal(real), false));
     }
 
     pub fn put_service(&self, name: &str, start: StartType) {
@@ -265,7 +308,11 @@ impl FakeSystem {
     }
 
     pub fn file(&self, path: &Path) -> Option<PathInfo> {
-        self.state.borrow().files.get(&normal(path)).map(|e| e.info)
+        self.state
+            .borrow()
+            .files
+            .get(&self.key(path))
+            .map(|e| e.info)
     }
 
     /// Every file and folder path, as given.
@@ -310,7 +357,7 @@ impl FakeSystem {
             }
         }
         for (id, e) in &st.files {
-            out.push_str(&format!("F {id} {:?}\n", e.info));
+            out.push_str(&format!("F {id} {:?} #{} {}\n", e.info, e.id, e.reparse));
         }
         out.push_str(&format!(
             "S {:?}\nT {:?}\nP {:?}\n",
@@ -359,16 +406,25 @@ impl FakeSystem {
         }
     }
 
-    fn resolve(&self, path: &Path) -> String {
-        let n = normal(path);
-        let st = self.state.borrow();
-        for (alias, real) in &st.aliases {
-            if within(&n, alias) {
-                return format!("{real}{}", &n[alias.len()..]);
-            }
-        }
-        n
+    /// The key of a path's entry: Windows' spelling rules (case, `/`, `\\?\`, `..`, trailing dots
+    /// and spaces of each part) and the aliases above it.
+    fn key(&self, path: &Path) -> String {
+        resolve(&self.state.borrow(), path)
     }
+}
+
+fn resolve(st: &FakeState, path: &Path) -> String {
+    let n = normal(path)
+        .split('\\')
+        .map(|part| part.trim_end_matches(['.', ' ']))
+        .collect::<Vec<_>>()
+        .join("\\");
+    for (alias, real, link) in &st.aliases {
+        if within(&n, alias) && !(*link && n == *alias) {
+            return format!("{real}{}", &n[alias.len()..]);
+        }
+    }
+    n
 }
 
 fn package_id(id: &PackageId) -> String {
@@ -528,7 +584,7 @@ impl System for FakeSystem {
         if let Some(e) = invalid_path(path) {
             return Err(e);
         }
-        let n = normal(path);
+        let n = self.key(path);
         let st = self.state.borrow();
         match st.files.get(&n) {
             None => Err(not_found("folder")),
@@ -538,12 +594,125 @@ impl System for FakeSystem {
     }
 
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
-        let real = self.resolve(path);
+        let real = self.key(path);
         if self.state.borrow().files.contains_key(&real) || real != normal(path) {
             Ok(PathBuf::from(real))
         } else {
             Err(not_found("path"))
         }
+    }
+
+    fn file_id(&self, path: &Path) -> SysResult<Option<FileId>> {
+        if let Some(e) = invalid_path(path) {
+            return Err(e);
+        }
+        let key = self.key(path);
+        let st = self.state.borrow();
+        Ok(st.files.get(&key).map(|e| FileId {
+            volume: u64::from(key.as_bytes()[0]),
+            id: e.id,
+            links: st.files.values().filter(|o| o.id == e.id).count() as u32,
+        }))
+    }
+
+    fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>> {
+        if let Some(e) = invalid_path(path) {
+            return Err(e);
+        }
+        let n = normal(path);
+        let parts: Vec<&str> = n.split('\\').collect();
+        for end in 1..=parts.len() {
+            let prefix = PathBuf::from(parts[..end].join("\\") + if end == 1 { "\\" } else { "" });
+            let key = self.key(&prefix);
+            if self
+                .state
+                .borrow()
+                .files
+                .get(&key)
+                .is_some_and(|e| e.reparse)
+            {
+                return Ok(Some(prefix));
+            }
+        }
+        Ok(None)
+    }
+
+    fn copy_file(&mut self, from: &Path, to: &Path) -> SysResult<()> {
+        self.check(Op::Copy).map_err(|f| f.error)?;
+        let (f, t) = (self.key(from), self.key(to));
+        {
+            let mut st = self.state.borrow_mut();
+            let e = st
+                .files
+                .get(&f)
+                .cloned()
+                .ok_or_else(|| not_found("source"))?;
+            if st.files.contains_key(&t) {
+                return Err(SysError::new(
+                    ErrorKind::AlreadyExists,
+                    "destination exists",
+                ));
+            }
+            st.next_id += 1;
+            let id = st.next_id;
+            st.files.insert(
+                t,
+                FakeEntry {
+                    path: to.to_owned(),
+                    info: e.info,
+                    id,
+                    reparse: false,
+                },
+            );
+        }
+        self.did(Op::Copy);
+        Ok(())
+    }
+
+    fn truncate_file(&mut self, path: &Path) -> SysResult<()> {
+        self.check(Op::Truncate).map_err(|f| f.error)?;
+        let key = self.key(path);
+        {
+            let mut st = self.state.borrow_mut();
+            st.now_ms += 1;
+            let modified = st.now_ms * 10_000;
+            let id = st
+                .files
+                .get(&key)
+                .map(|e| e.id)
+                .ok_or_else(|| not_found("file"))?;
+            // Every hard link of the file sees it.
+            for e in st.files.values_mut().filter(|e| e.id == id) {
+                e.info.size = 0;
+                e.info.modified = modified;
+            }
+        }
+        self.did(Op::Truncate);
+        Ok(())
+    }
+
+    fn write_back(&mut self, from: &Path, to: &Path) -> SysResult<()> {
+        self.check(Op::WriteBack).map_err(|f| f.error)?;
+        let (f, t) = (self.key(from), self.key(to));
+        {
+            let mut st = self.state.borrow_mut();
+            let copy = st
+                .files
+                .get(&f)
+                .map(|e| e.info)
+                .ok_or_else(|| not_found("copy"))?;
+            let id = st
+                .files
+                .get(&t)
+                .map(|e| e.id)
+                .ok_or_else(|| not_found("file"))?;
+            for e in st.files.values_mut().filter(|e| e.id == id) {
+                e.info.size = copy.size;
+                e.info.modified = copy.modified;
+            }
+        }
+        self.did(Op::WriteBack);
+        Ok(())
     }
 
     fn move_path(&mut self, from: &Path, to: &Path) -> SysResult<()> {
@@ -553,7 +722,7 @@ impl System for FakeSystem {
         self.check(Op::Move).map_err(|f| f.error)?;
         {
             let mut st = self.state.borrow_mut();
-            let (f, t) = (normal(from), normal(to));
+            let (f, t) = (resolve(&st, from), resolve(&st, to));
             if !st.files.contains_key(&f) {
                 return Err(not_found("source"));
             }
@@ -584,7 +753,7 @@ impl System for FakeSystem {
         self.check(Op::DeleteTree).map_err(|f| f.error)?;
         {
             let mut st = self.state.borrow_mut();
-            let n = normal(path);
+            let n = resolve(&st, path);
             if !st.files.contains_key(&n) {
                 return Err(not_found("path"));
             }

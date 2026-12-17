@@ -23,7 +23,13 @@
 //! 5. **No elevation of its own.** Mister Cleaner always runs as administrator; an
 //!    implementation never starts another process to get more rights (no `TrustedInstaller`, no
 //!    taking ownership): access denied is an answer, [`ErrorKind::AccessDenied`].
-//! 6. **Unicode only.** A name or path that isn't valid UTF-16 (an unpaired surrogate) is
+//! 6. **Links are never followed to the target of a change.** Every path a mutating method
+//!    acts on is opened without following a link (`FILE_FLAG_OPEN_REPARSE_POINT`), and every
+//!    registry key without following a symbolic key (`REG_OPTION_OPEN_LINK`; a link key met
+//!    while exporting, removing or importing is [`ErrorKind::AccessDenied`]). The engine checks
+//!    [`System::link_on_path`] and [`System::file_id`] right before it makes each change, so a
+//!    folder swapped for a junction after the preview is never entered.
+//! 7. **Unicode only.** A name or path that isn't valid UTF-16 (an unpaired surrogate) is
 //!    [`ErrorKind::Invalid`]; the engine never records what it couldn't write back.
 
 use std::fmt;
@@ -108,6 +114,18 @@ pub struct KeyInfo {
     pub subkeys: usize,
 }
 
+/// A file or folder's identity: what two spellings of one path share (a short name, a trailing
+/// dot, `\\?\`), and what two hard links of one file share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FileId {
+    /// The volume's serial number.
+    pub volume: u64,
+    /// The file's id on it (`FILE_ID_INFO`, 128 bits; the 64-bit index on FAT and Windows 7).
+    pub id: u128,
+    /// Its hard links (`nNumberOfLinks`); 1 for a folder.
+    pub links: u32,
+}
+
 /// A restore point Windows made.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RestorePoint {
@@ -170,6 +188,18 @@ pub trait System {
     /// touches its own folders. A missing path is [`ErrorKind::NotFound`].
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf>;
 
+    /// The identity of the file or folder at this path, opened without following a final link
+    /// (`CreateFileW` with `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`, no access
+    /// beyond attributes, every share mode; `GetFileInformationByHandleEx(FileIdInfo)` and
+    /// `GetFileInformationByHandle` for the links); `Ok(None)` when missing.
+    fn file_id(&self, path: &Path) -> SysResult<Option<FileId>>;
+
+    /// The first part of the path, from its root down to the path itself, that is a reparse point
+    /// (junction, symbolic link, mount point, anything with `FILE_ATTRIBUTE_REPARSE_POINT`), each
+    /// part opened without following it; `Ok(None)` when there is none. Parts that don't exist
+    /// end the walk.
+    fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>>;
+
     /// Whether a folder has nothing in it (hidden and system files count). A missing folder is
     /// [`ErrorKind::NotFound`], a file [`ErrorKind::Invalid`].
     fn folder_is_empty(&self, path: &Path) -> SysResult<bool>;
@@ -186,6 +216,20 @@ pub trait System {
     /// in its own holding area. Never follows a link or junction inside the folder: the link is
     /// removed, its target is untouched. May stop partway.
     fn delete_tree(&mut self, path: &Path) -> SysResult<()>;
+
+    /// Copies a file's content, attributes and times to `to`, which must not exist (folders
+    /// above it are created): the copy a truncation keeps. All or nothing: on an error no copy
+    /// is left.
+    fn copy_file(&mut self, from: &Path, to: &Path) -> SysResult<()>;
+
+    /// Sets a file's length to 0 (`SetFileInformationByHandle(FileEndOfFileInfo)` on a handle
+    /// opened without following a link); the file, its identity, rights and attributes stay.
+    fn truncate_file(&mut self, path: &Path) -> SysResult<()>;
+
+    /// Writes a copy's content back into the file at `to` (the same file: identity, rights and
+    /// links stay), then sets its length and last write time to the copy's: the undo of a
+    /// truncation.
+    fn write_back(&mut self, from: &Path, to: &Path) -> SysResult<()>;
 
     // ---- Services ----
 

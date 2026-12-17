@@ -113,9 +113,9 @@ mod tests {
     #[test]
     fn normal_forms() {
         let n = |s: &str| normal(Path::new(s));
-        assert_eq!(n(r"C:\Users\A\AppData\"), r"c:\users\a\appdata");
-        assert_eq!(n(r"\\?\C:\Users\A"), r"c:\users\a");
-        assert_eq!(n("C:/Users/A/./x/../y"), r"c:\users\a\y");
+        assert_eq!(n(r"C:\Data\A\Cache\"), r"c:\data\a\cache");
+        assert_eq!(n(r"\\?\C:\Data\A"), r"c:\data\a");
+        assert_eq!(n("C:/Data/A/./x/../y"), r"c:\data\a\y");
         assert_eq!(n(r"C:\..\..\Windows"), r"c:\windows");
         assert_eq!(n(r"\\?\UNC\srv\share\x"), r"\\srv\share\x");
         assert_eq!(n(r"C:\"), "c:");

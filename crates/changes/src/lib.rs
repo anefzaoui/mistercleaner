@@ -52,12 +52,16 @@
 //! removed → partial (undo puts back what is missing); anything else → unknown (undo needs
 //! `force`). What it finds is appended ([`journal::Record::Recovered`]).
 //!
-//! # Never its own files, never by pattern
+//! # Never its own files, never by pattern, never through a link
 //!
-//! The engine's folder and every folder or key in [`Config`] are refused as targets, and so is
-//! any folder that holds one; paths are compared in their normal form and, through
-//! [`System::canonical_path`], with links, junctions and short names resolved. Every change names
-//! one exact target: the engine has no wildcard and no "everything matching".
+//! Every change names one exact target: the engine has no wildcard and no "everything
+//! matching". A file or folder change is checked in the preview and again right before it is
+//! made, and left untouched when a link is on its path ([`System::link_on_path`]), when it is,
+//! is in, or holds the engine's folder, a folder in [`Config`] or an excluded one
+//! ([`Exclusions`]), compared by file identity ([`System::file_id`]) as well as by spelling,
+//! when it isn't inside its declared `root`, or when it would empty a file with other hard
+//! links. Registry changes are refused for the program's own and excluded keys, and a key is
+//! never removed with an exclusion under it.
 //!
 //! # The log
 //!
@@ -83,7 +87,7 @@ pub use journal::{
     BatchView, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
 };
 pub use model::{
-    Change, MenuHide, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey, RegRoot,
-    RegTree, RegValue, RegView, StartType, State, Undo, size,
+    Change, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo,
+    RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo, size,
 };
-pub use system::{ErrorKind, KeyInfo, RestorePoint, SysError, SysResult, System};
+pub use system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};

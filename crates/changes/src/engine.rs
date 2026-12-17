@@ -1,6 +1,6 @@
 //! The engine: preview, batch, journal, undo, purge. See the crate's documentation for the design.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
@@ -11,9 +11,11 @@ use crate::journal::{
     BatchView, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
     StepView, fold,
 };
-use crate::model::{Change, PathInfo, RegKey, RegTree, State, TargetIndex, Undo, path_text, size};
+use crate::model::{
+    Change, Exclusions, PathInfo, RegKey, RegTree, State, TargetIndex, Undo, path_text, size,
+};
 use crate::protect::{self, Protected};
-use crate::system::{ErrorKind, SysError, SysResult, System};
+use crate::system::{ErrorKind, FileId, SysError, SysResult, System};
 
 /// The holding area's folder in the engine's folder.
 pub const HOLDING: &str = "holding";
@@ -75,6 +77,18 @@ pub enum Refusal {
     Overlaps(u32),
     /// An empty folder's removal names a file.
     NotAFolder,
+    /// A truncation names a folder.
+    NotAFile,
+    /// It is, is in, or holds something the person excluded.
+    Excluded,
+    /// A junction, symbolic link or mount point is on its path, or is the target itself.
+    Link,
+    /// It isn't inside the folder its cleaner declared.
+    NotInRoot,
+    /// A file with more than one hard link: emptying it would empty the others.
+    HardLinks,
+    /// Its path couldn't be checked (the system's answer).
+    Unchecked(String),
 }
 
 impl fmt::Display for Refusal {
@@ -85,6 +99,12 @@ impl fmt::Display for Refusal {
             Refusal::NotUnicode => f.write_str("its name can't be recorded exactly"),
             Refusal::Overlaps(seq) => write!(f, "change {seq} of this batch already touches it"),
             Refusal::NotAFolder => f.write_str("it isn't a folder"),
+            Refusal::NotAFile => f.write_str("it isn't a file"),
+            Refusal::Excluded => f.write_str("it is excluded, or holds something excluded"),
+            Refusal::Link => f.write_str("a link (junction or symbolic link) is on its path"),
+            Refusal::NotInRoot => f.write_str("it isn't inside the folder it was found in"),
+            Refusal::HardLinks => f.write_str("the file has other hard links"),
+            Refusal::Unchecked(e) => write!(f, "it couldn't be checked ({e})"),
         }
     }
 }
@@ -104,6 +124,14 @@ pub struct PreviewItem {
 }
 
 impl PreviewItem {
+    /// The file or folder the preview saw at the change's path, if it is one.
+    pub fn old_path(&self) -> Option<PathInfo> {
+        match self.old {
+            State::Path(p) => p,
+            _ => None,
+        }
+    }
+
     /// What will happen, for the person (it may name files: shown, never logged).
     pub fn text(&self) -> String {
         let what = match &self.change {
@@ -119,7 +147,7 @@ impl PreviewItem {
                 format!("{key}, value {}: delete ({})", value_name(name), self.old)
             }
             Change::DeleteKey { key } => format!("{key}: delete the key, exported first"),
-            Change::Remove { path } => {
+            Change::Remove { path, .. } => {
                 let what = match &self.old {
                     State::Path(Some(p)) if p.dir => "folder".to_owned(),
                     State::Path(Some(p)) => format!("file, {}", size(p.size)),
@@ -127,7 +155,17 @@ impl PreviewItem {
                 };
                 format!("{} ({what}): move to the holding area", path.display())
             }
-            Change::RemoveEmptyFolder { path } => format!(
+            Change::Truncate { path, .. } => {
+                let size = match &self.old {
+                    State::Path(Some(p)) => size(p.size),
+                    _ => "missing".to_owned(),
+                };
+                format!(
+                    "{} (file, {size}): empty it, a copy kept in the holding area",
+                    path.display()
+                )
+            }
+            Change::RemoveEmptyFolder { path, .. } => format!(
                 "{} (folder): move to the holding area once empty",
                 path.display()
             ),
@@ -170,6 +208,8 @@ fn value_name(name: &str) -> String {
 pub struct Preview {
     pub title: String,
     pub items: Vec<PreviewItem>,
+    /// What the batch leaves alone, checked again when it runs.
+    pub exclusions: Exclusions,
 }
 
 impl Preview {
@@ -393,6 +433,8 @@ pub struct Engine<S: System> {
     journal: Journal,
     holding: PathBuf,
     protected: Protected,
+    /// The folders `protected` was made from, whose identities each preview and batch reads.
+    protected_paths: Vec<PathBuf>,
     batches: BTreeMap<u64, BatchView>,
     poisoned: bool,
 }
@@ -422,11 +464,15 @@ impl<S: System> Engine<S> {
         for r in &records {
             fold(&mut batches, r);
         }
+        let protected_paths = std::iter::once(config.dir.clone())
+            .chain(config.protected_paths.iter().cloned())
+            .collect();
         let mut engine = Engine {
             sys,
             journal,
             holding,
             protected,
+            protected_paths,
             batches,
             poisoned: false,
         };
@@ -486,6 +532,18 @@ impl<S: System> Engine<S> {
 
     /// Reads the system and says exactly what each change will do. Nothing is changed.
     pub fn preview(&self, title: &str, changes: Vec<Change>) -> Preview {
+        self.preview_excluding(title, changes, Exclusions::default())
+    }
+
+    /// [`Engine::preview`], leaving alone what the person excluded.
+    pub fn preview_excluding(
+        &self,
+        title: &str,
+        changes: Vec<Change>,
+        exclusions: Exclusions,
+    ) -> Preview {
+        let guard = self.guard(&exclusions);
+        let mut ids = IdCache::default();
         let mut items: Vec<PreviewItem> = Vec::with_capacity(changes.len());
         let mut targets = TargetIndex::default();
         for (i, change) in changes.into_iter().enumerate() {
@@ -500,7 +558,7 @@ impl<S: System> Engine<S> {
                 action: Action::Apply,
                 change,
             };
-            if let Some(refusal) = self.refusal(&item.change) {
+            if let Some(refusal) = self.refusal(&item.change, &guard, &mut ids) {
                 item.action = Action::Refused(refusal);
             } else if let Some((_, earlier)) = match item.change {
                 Change::RemoveEmptyFolder { .. } => targets.find_up(&item.change.target(), (0, 0)),
@@ -521,6 +579,14 @@ impl<S: System> Engine<S> {
                             && !matches!(old, State::Path(Some(PathInfo { dir: true, .. })))
                         {
                             Action::Refused(Refusal::NotAFolder)
+                        } else if let Change::Truncate { .. } = item.change {
+                            match old {
+                                State::Path(Some(PathInfo { dir: true, .. })) => {
+                                    Action::Refused(Refusal::NotAFile)
+                                }
+                                State::Path(Some(PathInfo { size: 0, .. })) => Action::AlreadyDone,
+                                _ => Action::Apply,
+                            }
                         } else if old == item.new {
                             Action::AlreadyDone
                         } else {
@@ -538,40 +604,128 @@ impl<S: System> Engine<S> {
         Preview {
             title: title.to_owned(),
             items,
+            exclusions,
         }
     }
 
-    /// Why a change may not be made at all, whatever the system's state.
-    fn refusal(&self, change: &Change) -> Option<Refusal> {
-        match change {
-            Change::Remove { path } | Change::RemoveEmptyFolder { path } => {
-                if path_text(path).is_none() {
-                    return Some(Refusal::NotUnicode);
-                }
-                if !protect::absolute(path) {
-                    return Some(Refusal::NotAbsolute);
-                }
-                let mut forms = vec![protect::normal(path)];
-                if let Ok(real) = self.sys.canonical_path(path) {
-                    forms.push(protect::normal(&real));
-                }
-                forms
-                    .iter()
-                    .any(|p| self.protected.path(p))
-                    .then_some(Refusal::OwnFiles)
-            }
-            Change::SetValue { key, .. } | Change::DeleteValue { key, .. } => {
-                self.protected.key(key, false).then_some(Refusal::OwnFiles)
-            }
-            // A whole hive is never removed (and would hold Mister Cleaner's own keys).
-            Change::DeleteKey { key } if key.path.is_empty() => Some(Refusal::OwnFiles),
-            Change::DeleteKey { key } => self.protected.key(key, true).then_some(Refusal::OwnFiles),
-            Change::HideMenuEntry { hide, .. } => {
-                let (key, _, _) = hide.value();
-                self.protected.key(&key, false).then_some(Refusal::OwnFiles)
-            }
-            _ => None,
+    /// Why a change may not be made, whatever the system's state: Mister Cleaner's own files and
+    /// keys, the exclusions, and for a path, a link anywhere on it, a declared root it isn't in,
+    /// a file with other hard links to empty. Checked in the preview and again right before the
+    /// change is made (a folder swapped for a junction since is caught then).
+    fn refusal(&self, change: &Change, guard: &Guard, ids: &mut IdCache) -> Option<Refusal> {
+        if let Some((path, root)) = change.path() {
+            return self.path_refusal(change, path, root, guard, ids);
         }
+        let (key, tree) = match change {
+            Change::SetValue { key, .. } | Change::DeleteValue { key, .. } => (key.clone(), false),
+            // A whole hive is never removed (and would hold Mister Cleaner's own keys).
+            Change::DeleteKey { key } if key.path.is_empty() => return Some(Refusal::OwnFiles),
+            Change::DeleteKey { key } => (key.clone(), true),
+            Change::HideMenuEntry { hide, .. } => (hide.value().0, false),
+            _ => return None,
+        };
+        if self.protected.key(&key, tree) {
+            Some(Refusal::OwnFiles)
+        } else if guard.excluded.key(&key, tree) {
+            // A key is never removed with an exclusion under it.
+            Some(Refusal::Excluded)
+        } else {
+            None
+        }
+    }
+
+    fn path_refusal(
+        &self,
+        change: &Change,
+        path: &Path,
+        root: Option<&Path>,
+        guard: &Guard,
+        ids: &mut IdCache,
+    ) -> Option<Refusal> {
+        if path_text(path).is_none() || root.is_some_and(|r| path_text(r).is_none()) {
+            return Some(Refusal::NotUnicode);
+        }
+        if !protect::absolute(path) || root.is_some_and(|r| !protect::absolute(r)) {
+            return Some(Refusal::NotAbsolute);
+        }
+        // By spelling first (cheap, and what the identity can't see when the path is missing).
+        let mut forms = vec![protect::normal(path)];
+        if let Ok(real) = self.sys.canonical_path(path) {
+            forms.push(protect::normal(&real));
+        }
+        if forms.iter().any(|p| self.protected.path(p)) {
+            return Some(Refusal::OwnFiles);
+        }
+        if forms.iter().any(|p| guard.excluded.path(p)) {
+            return Some(Refusal::Excluded);
+        }
+        // No link anywhere on the path, the path itself included.
+        match self.sys.link_on_path(path) {
+            Ok(None) => {}
+            Ok(Some(_)) => return Some(Refusal::Link),
+            Err(e) => return Some(Refusal::Unchecked(e.to_string())),
+        }
+        // By identity: every spelling of one folder (short names, trailing dots, `\\?\`) is one
+        // file id.
+        let target = match ids.get(&self.sys, path) {
+            Ok(id) => id,
+            Err(e) => return Some(Refusal::Unchecked(e.to_string())),
+        };
+        let mut above = Vec::new();
+        for a in path.ancestors().skip(1) {
+            match ids.get(&self.sys, a) {
+                Ok(Some(id)) => above.push(id.key()),
+                Ok(None) => {}
+                Err(e) => return Some(Refusal::Unchecked(e.to_string())),
+            }
+        }
+        let inside = |fence: &Fence| {
+            target.is_some_and(|t| {
+                fence.inside.contains(&t.key()) || fence.holders.contains(&t.key())
+            }) || above.iter().any(|a| fence.inside.contains(a))
+        };
+        if inside(&guard.own) {
+            return Some(Refusal::OwnFiles);
+        }
+        if inside(&guard.excluded_ids) {
+            return Some(Refusal::Excluded);
+        }
+        if let Some(root) = root {
+            let in_root = match ids.get(&self.sys, root) {
+                Ok(Some(r)) => {
+                    target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
+                }
+                _ => false,
+            };
+            if !in_root {
+                return Some(Refusal::NotInRoot);
+            }
+        }
+        if let (Change::Truncate { .. }, Some(t)) = (change, target)
+            && t.links > 1
+        {
+            return Some(Refusal::HardLinks);
+        }
+        None
+    }
+
+    /// The checks of a preview or a batch: own folders' and exclusions' identities, read now.
+    fn guard(&self, exclusions: &Exclusions) -> Guard {
+        let mut guard = Guard::default();
+        for p in &self.protected_paths {
+            guard.own.add(&self.sys, p);
+        }
+        for p in &exclusions.paths {
+            guard.excluded.add_path(protect::normal(p));
+            if let Ok(real) = self.sys.canonical_path(p) {
+                guard.excluded.add_path(protect::normal(&real));
+            }
+            guard.excluded_ids.add(&self.sys, p);
+        }
+        for k in &exclusions.keys {
+            guard.excluded.add_key(k.clone());
+        }
+        guard
     }
 
     // ---- Batches ----
@@ -646,8 +800,10 @@ impl<S: System> Engine<S> {
             return Ok(report);
         }
 
+        let guard = self.guard(&preview.exclusions);
         let mut halted: Option<(u32, String)> = None;
         for chunk in items.chunks(CHUNK) {
+            let mut ids = IdCache::default();
             // 1. Each target read again, and what its undo needs saved, before any of the chunk
             //    is made. The preview refused overlapping changes, so none affects another's
             //    state, except what empties a folder: its removal compares only "a folder is
@@ -663,6 +819,26 @@ impl<S: System> Engine<S> {
                         break;
                     }
                 };
+                let refused = if now == item.old {
+                    self.refusal(&item.change, &guard, &mut ids)
+                } else {
+                    None
+                };
+                if let Some(r) = refused {
+                    // Something changed on its path since the preview (a junction, a swap):
+                    // left untouched.
+                    tracing::warn!(batch, seq, "change refused when it was to be made");
+                    let reason = format!("{r}: left untouched");
+                    let time = self.now();
+                    before.push(Record::Skipped {
+                        batch,
+                        seq,
+                        time,
+                        reason: reason.clone(),
+                    });
+                    report.skipped.push((seq, reason));
+                    continue;
+                }
                 if now != item.old {
                     let reason = "changed since the preview".to_owned();
                     let time = self.now();
@@ -805,7 +981,7 @@ impl<S: System> Engine<S> {
                 step.digest = Some(digest(&bytes));
                 step.holding = Some(rel);
             }
-            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
+            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
                 step.holding = Some(format!("b{batch}/{}", item.seq));
             }
             _ => {}
@@ -838,7 +1014,12 @@ impl<S: System> Engine<S> {
     /// Makes a change: whether it was made (an empty folder's removal leaves a folder that isn't
     /// empty).
     fn apply(&mut self, step: &Step) -> SysResult<bool> {
-        if let Change::RemoveEmptyFolder { path } = &step.change {
+        if let Change::Truncate { path, .. } = &step.change {
+            let copy = self.abs(step.holding.as_deref().unwrap_or_default());
+            self.sys.copy_file(path, &copy)?;
+            return self.sys.truncate_file(path).map(|()| true);
+        }
+        if let Change::RemoveEmptyFolder { path, .. } = &step.change {
             if !self.sys.folder_is_empty(path)? {
                 return Ok(false);
             }
@@ -853,20 +1034,39 @@ impl<S: System> Engine<S> {
             }
             Change::DeleteValue { key, name } => self.sys.reg_delete_value(key, name),
             Change::DeleteKey { key } => self.sys.reg_delete_key(key),
-            Change::Remove { path } => {
+            Change::Remove { path, .. } => {
                 let to = self.abs(step.holding.as_deref().unwrap_or_default());
                 self.sys.move_path(path, &to)
             }
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
             Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
             Change::RemovePackage { package } => self.sys.remove_package(package),
-            Change::RemoveEmptyFolder { .. } => Ok(()),
+            Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => Ok(()),
         };
         made.map(|()| true)
     }
 
     /// Where the system stands for a step: as before it, as after, or neither.
     fn seen(&self, step: &Step) -> SysResult<Seen> {
+        if let Change::Truncate { path, .. } = &step.change {
+            let at = self.sys.path_info(path)?;
+            let held = match &step.holding {
+                Some(rel) => self.sys.path_info(&self.abs(rel))?,
+                None => None,
+            };
+            let old = match &step.old {
+                State::Path(p) => *p,
+                _ => None,
+            };
+            // A copy without the emptying is "as before"; the copy is cleaned up by the purge.
+            return Ok(match (at, held) {
+                (Some(a), _) if Some(a) == old => Seen::Old,
+                (Some(a), Some(_)) if a.size == 0 => Seen::New,
+                (None, _) => Seen::Neither("the file is gone".to_owned()),
+                (Some(_), None) => Seen::Neither("its copy is gone".to_owned()),
+                (Some(_), Some(_)) => Seen::Neither("written since".to_owned()),
+            });
+        }
         match &step.change {
             Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
                 let at = match read_state(&self.sys, &step.change)? {
@@ -1070,7 +1270,9 @@ impl<S: System> Engine<S> {
             Seen::Neither(now) if !force => return Err(UndoError::Drifted(now)),
             Seen::Neither(_) => {}
         }
-        if let Change::Remove { .. } | Change::RemoveEmptyFolder { .. } = step.change {
+        if let Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } =
+            step.change
+        {
             // Nothing can be moved back without its holding item, force or not.
             let held = self
                 .sys
@@ -1191,9 +1393,16 @@ impl<S: System> Engine<S> {
                 Some(tree) => self.sys.reg_import_key(key, tree),
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
-            Change::Remove { path } | Change::RemoveEmptyFolder { path } => {
+            Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
                 let from = self.abs(step.holding.as_deref().unwrap_or_default());
                 self.sys.move_path(&from, path)
+            }
+            Change::Truncate { path, .. } => {
+                let copy = self.abs(step.holding.as_deref().unwrap_or_default());
+                self.sys.write_back(&copy, path)?;
+                // The copy isn't needed any more; a purge removes it if this fails.
+                let _ = self.sys.delete_tree(&copy);
+                Ok(())
             }
             Change::ServiceStart { service, .. } => match step.old {
                 State::Service(Some(start)) => self.sys.set_service_start(service, start),
@@ -1372,6 +1581,14 @@ impl<S: System> Engine<S> {
                     }
                     // Its export isn't needed any more (the key is back, or never went).
                     Status::Undone | Status::Failed { partial: false } | Status::Purged => {
+                        if let (Change::Truncate { .. }, Some(rel)) =
+                            (&s.step.change, &s.step.holding)
+                        {
+                            let copy = self.abs(rel);
+                            if matches!(self.sys.path_info(&copy), Ok(Some(_))) {
+                                let _ = self.sys.delete_tree(&copy);
+                            }
+                        }
                         if let (Change::DeleteKey { .. }, Some(rel)) =
                             (&s.step.change, &s.step.holding)
                         {
@@ -1463,6 +1680,55 @@ impl<S: System> Engine<S> {
     }
 }
 
+/// File ids of folders no change may touch, and of the folders above them.
+#[derive(Debug, Default)]
+struct Fence {
+    inside: HashSet<(u64, u128)>,
+    holders: HashSet<(u64, u128)>,
+}
+
+impl Fence {
+    fn add<S: System>(&mut self, sys: &S, path: &Path) {
+        if let Ok(Some(id)) = sys.file_id(path) {
+            self.inside.insert(id.key());
+        }
+        for a in path.ancestors().skip(1) {
+            if let Ok(Some(id)) = sys.file_id(a) {
+                self.holders.insert(id.key());
+            }
+        }
+    }
+}
+
+/// What a preview or a batch checks every path and key against.
+#[derive(Debug, Default)]
+struct Guard {
+    own: Fence,
+    excluded: Protected,
+    excluded_ids: Fence,
+}
+
+/// File ids read during one preview or one chunk, by path.
+#[derive(Default)]
+struct IdCache(HashMap<PathBuf, Option<FileId>>);
+
+impl IdCache {
+    fn get<S: System>(&mut self, sys: &S, path: &Path) -> SysResult<Option<FileId>> {
+        if let Some(id) = self.0.get(path) {
+            return Ok(*id);
+        }
+        let id = sys.file_id(path)?;
+        self.0.insert(path.to_owned(), id);
+        Ok(id)
+    }
+}
+
+impl FileId {
+    fn key(&self) -> (u64, u128) {
+        (self.volume, self.id)
+    }
+}
+
 /// What an undo found it has to do.
 enum UndoPlan {
     /// The target is already as before the change.
@@ -1479,6 +1745,11 @@ fn new_state(change: &Change) -> State {
         Change::DeleteValue { .. } => State::Value(None),
         Change::DeleteKey { .. } => State::Key(false),
         Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => State::Path(None),
+        Change::Truncate { .. } => State::Path(Some(PathInfo {
+            dir: false,
+            size: 0,
+            modified: 0,
+        })),
         Change::ServiceStart { start, .. } => State::Service(Some(*start)),
         Change::Task { enabled, .. } => State::Task(Some(*enabled)),
         Change::RemovePackage { .. } => State::Package(None),
@@ -1496,14 +1767,18 @@ fn read_state<S: System>(sys: &S, change: &Change) -> SysResult<State> {
             State::Value(sys.reg_value(&key, &name)?)
         }
         Change::DeleteKey { key } => State::Key(sys.reg_key(key)?.is_some()),
-        Change::Remove { path } => State::Path(sys.path_info(path)?),
+        Change::Remove { path, .. } | Change::Truncate { path, .. } => {
+            State::Path(sys.path_info(path)?)
+        }
         // A folder emptied by the batch's earlier changes has a new write time: only "a folder
         // is there" counts.
-        Change::RemoveEmptyFolder { path } => State::Path(sys.path_info(path)?.map(|p| PathInfo {
-            dir: p.dir,
-            size: 0,
-            modified: 0,
-        })),
+        Change::RemoveEmptyFolder { path, .. } => {
+            State::Path(sys.path_info(path)?.map(|p| PathInfo {
+                dir: p.dir,
+                size: 0,
+                modified: 0,
+            }))
+        }
         Change::ServiceStart { service, .. } => State::Service(sys.service_start(service)?),
         Change::Task { task, .. } => State::Task(sys.task_enabled(task)?),
         Change::RemovePackage { package } => State::Package(sys.package(package)?),

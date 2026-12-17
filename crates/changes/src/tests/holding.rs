@@ -21,9 +21,7 @@ fn purge_deletes_only_settled_items_older_than_the_cutoff() {
     let old = run(
         &mut engine,
         vec![
-            Change::Remove {
-                path: p(r"D:\Junk\old.tmp"),
-            },
+            Change::remove(p(r"D:\Junk\old.tmp")),
             Change::DeleteKey {
                 key: hkcu(r"Software\OldKey"),
             },
@@ -40,14 +38,9 @@ fn purge_deletes_only_settled_items_older_than_the_cutoff() {
         "the key's export is saved before the key goes"
     );
     env.fake.advance(3 * DAY);
-    let new = run(
-        &mut engine,
-        vec![Change::Remove {
-            path: p(r"D:\Junk\new.tmp"),
-        }],
-    )
-    .batch
-    .expect("batch");
+    let new = run(&mut engine, vec![Change::remove(p(r"D:\Junk\new.tmp"))])
+        .batch
+        .expect("batch");
     env.fake.advance(DAY);
 
     // Keep two days: only the old batch goes.
@@ -87,12 +80,7 @@ fn purge_keeps_what_an_undo_may_still_need() {
     let env = Env::new();
     env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
     let engine = env.open();
-    let preview = engine.preview(
-        "Test",
-        vec![Change::Remove {
-            path: p(r"D:\Junk\a.tmp"),
-        }],
-    );
+    let preview = engine.preview("Test", vec![Change::remove(p(r"D:\Junk\a.tmp"))]);
     // Moved, then the process dies; before the next start something puts a new a.tmp back.
     env.fake.crash_after(1);
     run_crashing(engine, &preview);
@@ -120,12 +108,7 @@ fn a_purge_cut_by_a_crash_is_finished_and_never_undone() {
     env.fake.put_dir(&p(r"D:\Junk\dir"));
     env.fake.put_file(&p(r"D:\Junk\dir\a.tmp"), 3);
     let mut engine = env.open();
-    run(
-        &mut engine,
-        vec![Change::Remove {
-            path: p(r"D:\Junk\dir"),
-        }],
-    );
+    run(&mut engine, vec![Change::remove(p(r"D:\Junk\dir"))]);
     env.fake.advance(DAY);
     env.fake.crash_before(Op::DeleteTree);
     let cutoff = env.fake.now();
@@ -152,8 +135,8 @@ fn the_engine_never_touches_its_own_folders() {
     let journal = env.dir().join("journal.jsonl");
     let holding_item = env.dir().join("holding").join("b1").join("1");
     // The same folder by a junction, and by its "short name".
-    env.fake.alias(&p(r"D:\Link"), &data);
-    env.fake.alias(&p(r"D:\MISTER~1"), &data);
+    env.fake.junction(&p(r"D:\Link"), &data);
+    env.fake.short_name(&p(r"D:\MISTER~1"), &data);
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let mut targets = vec![
         data.clone(),
@@ -169,6 +152,8 @@ fn the_engine_never_touches_its_own_folders() {
         p(&text(&journal).replace('\\', "/")),
         p(&format!(r"\\?\{}", text(&journal))),
         p(&format!(r"{}\..\changes\journal.jsonl", text(&env.dir()))),
+        // A trailing dot Windows drops: the same folder, another spelling.
+        p(&format!(r"{}.\changes\journal.jsonl", text(&data))),
         p(r"D:\Link\changes\journal.jsonl"),
         p(r"D:\MISTER~1\logs"),
         p(r"C:\Program Files\Mister Cleaner\mistercleaner.exe"),
@@ -177,10 +162,7 @@ fn the_engine_never_touches_its_own_folders() {
     for t in &targets {
         env.fake.put_file(t, 1);
     }
-    let mut changes: Vec<Change> = targets
-        .drain(..)
-        .map(|path| Change::Remove { path })
-        .collect();
+    let mut changes: Vec<Change> = targets.drain(..).map(Change::remove).collect();
     changes.push(Change::SetValue {
         key: hklm(r"SOFTWARE\Mister Cleaner\Settings"),
         name: "x".to_owned(),
@@ -195,11 +177,15 @@ fn the_engine_never_touches_its_own_folders() {
     let mut engine = env.open();
     let preview = engine.preview("Test", changes);
     for item in &preview.items {
-        assert_eq!(
-            item.action,
-            Action::Refused(Refusal::OwnFiles),
-            "{:?}",
-            item.change
+        // Through the junction it is refused as a link already.
+        assert!(
+            matches!(
+                item.action,
+                Action::Refused(Refusal::OwnFiles) | Action::Refused(Refusal::Link)
+            ),
+            "{:?}: {:?}",
+            item.change,
+            item.action
         );
     }
     let report = engine.run(&preview, &mut yes).expect("runs");
@@ -215,7 +201,7 @@ fn a_neighbour_of_its_folders_is_not_mistaken_for_them() {
     let neighbour = p(&format!("{}-other", data.to_string_lossy()));
     env.fake.put_file(&neighbour, 1);
     let mut engine = env.open();
-    let report = run(&mut engine, vec![Change::Remove { path: neighbour }]);
+    let report = run(&mut engine, vec![Change::remove(neighbour)]);
     assert_eq!(report.outcome, Outcome::Complete);
 }
 
@@ -229,7 +215,7 @@ fn a_batch_longer_than_a_chunk_halts_and_undoes_across_chunks() {
         .map(|i| {
             let path = p(&format!(r"D:\Many\f{i}.tmp"));
             env.fake.put_file(&path, 10);
-            Change::Remove { path }
+            Change::remove(path)
         })
         .collect();
     let before = env.fake.snapshot();
@@ -277,28 +263,14 @@ fn folders_go_only_once_empty_and_come_back_with_their_files() {
     let preview = engine.preview(
         "Custom Clean",
         vec![
-            Change::Remove {
-                path: p(r"D:\Cache\a\1.tmp"),
-            },
-            Change::Remove {
-                path: p(r"D:\Cache\b\2.tmp"),
-            },
-            Change::RemoveEmptyFolder {
-                path: p(r"D:\Cache\a"),
-            },
-            Change::RemoveEmptyFolder {
-                path: p(r"D:\Cache\b"),
-            },
-            Change::RemoveEmptyFolder {
-                path: p(r"D:\Cache"),
-            },
+            Change::remove(p(r"D:\Cache\a\1.tmp")),
+            Change::remove(p(r"D:\Cache\b\2.tmp")),
+            Change::remove_empty_folder(p(r"D:\Cache\a")),
+            Change::remove_empty_folder(p(r"D:\Cache\b")),
+            Change::remove_empty_folder(p(r"D:\Cache")),
             // Wrong order: a file inside a folder already planned to go.
-            Change::Remove {
-                path: p(r"D:\Cache\b\keep.dat"),
-            },
-            Change::RemoveEmptyFolder {
-                path: p(r"D:\Cache\b\keep.dat"),
-            },
+            Change::remove(p(r"D:\Cache\b\keep.dat")),
+            Change::remove_empty_folder(p(r"D:\Cache\b\keep.dat")),
         ],
     );
     let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();

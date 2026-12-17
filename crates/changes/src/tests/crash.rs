@@ -64,12 +64,7 @@ fn a_crash_after_the_intent_before_the_change_is_found_not_applied() {
     env.fake.put_file(&p(r"D:\Junk\x.tmp"), 5);
     let before = env.fake.snapshot();
     let engine = env.open();
-    let preview = engine.preview(
-        "Test",
-        vec![Change::Remove {
-            path: p(r"D:\Junk\x.tmp"),
-        }],
-    );
+    let preview = engine.preview("Test", vec![Change::remove(p(r"D:\Junk\x.tmp"))]);
     env.fake.crash_before(Op::Move);
     run_crashing(engine, &preview);
     assert_eq!(env.fake.snapshot(), before);
@@ -176,9 +171,7 @@ fn undo_after_a_restart_needs_only_the_journal() {
                 Change::DeleteKey {
                     key: hkcu(r"Software\Gone"),
                 },
-                Change::Remove {
-                    path: p(r"D:\Junk\keep.tmp"),
-                },
+                Change::remove(p(r"D:\Junk\keep.tmp")),
                 Change::ServiceStart {
                     service: "RestartSvc".to_owned(),
                     start: StartType::Disabled,

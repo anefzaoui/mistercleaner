@@ -14,6 +14,7 @@ use crate::{
 
 mod batch;
 mod crash;
+mod guard;
 mod holding;
 mod kinds;
 
@@ -25,10 +26,13 @@ struct Env {
 
 impl Env {
     fn new() -> Env {
-        Env {
+        let env = Env {
             tmp: tempfile::tempdir().expect("temporary folder"),
             fake: FakeSystem::new(),
-        }
+        };
+        // The data folder is on the fake's disk too, so its identity can be checked.
+        env.fake.put_dir(env.tmp.path());
+        env
     }
 
     /// The engine's folder, inside the "data folder" (the temporary folder).

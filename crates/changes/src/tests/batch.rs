@@ -25,16 +25,12 @@ fn preview_lists_each_change_and_changes_nothing() {
                 name: "Telemetry".to_owned(),
                 value: RegValue::dword(0),
             },
-            Change::Remove {
-                path: p(r"D:\Junk\big.tmp"),
-            },
+            Change::remove(p(r"D:\Junk\big.tmp")),
             Change::ServiceStart {
                 service: "DiagSvc".to_owned(),
                 start: StartType::Disabled,
             },
-            Change::Remove {
-                path: p(r"D:\Junk\gone.tmp"),
-            },
+            Change::remove(p(r"D:\Junk\gone.tmp")),
         ],
     );
     assert!(env.fake.ops().is_empty(), "a preview changes nothing");
@@ -160,9 +156,7 @@ fn a_failure_halfway_stops_the_batch_and_its_undo_puts_everything_back() {
     let report = run(
         &mut engine,
         vec![
-            Change::Remove {
-                path: p(r"D:\Half\x.tmp"),
-            },
+            Change::remove(p(r"D:\Half\x.tmp")),
             Change::SetValue {
                 key: k.clone(),
                 name: "a".to_owned(),
@@ -236,12 +230,8 @@ fn a_target_changed_since_the_preview_is_skipped_untouched() {
     let preview = engine.preview(
         "Test",
         vec![
-            Change::Remove {
-                path: p(r"D:\Junk\a.tmp"),
-            },
-            Change::Remove {
-                path: p(r"D:\Junk\b.tmp"),
-            },
+            Change::remove(p(r"D:\Junk\a.tmp")),
+            Change::remove(p(r"D:\Junk\b.tmp")),
         ],
     );
     // Another program writes a.tmp after the preview.
@@ -271,12 +261,8 @@ fn overlapping_changes_in_one_batch_are_refused() {
     let preview = engine.preview(
         "Test",
         vec![
-            Change::Remove {
-                path: p(r"D:\Junk"),
-            },
-            Change::Remove {
-                path: p(r"d:/junk/A.TMP"),
-            },
+            Change::remove(p(r"D:\Junk")),
+            Change::remove(p(r"d:/junk/A.TMP")),
             Change::DeleteKey { key: k.clone() },
             Change::SetValue {
                 key: k,
@@ -302,12 +288,8 @@ fn overlapping_changes_in_one_batch_are_refused() {
     let preview = engine.preview(
         "Test",
         vec![
-            Change::Remove {
-                path: p(r"D:\Junk\a.tmp"),
-            },
-            Change::Remove {
-                path: p(r"D:\Junk"),
-            },
+            Change::remove(p(r"D:\Junk\a.tmp")),
+            Change::remove(p(r"D:\Junk")),
             Change::SetValue {
                 key: deep.clone(),
                 name: "d".to_owned(),
@@ -318,9 +300,7 @@ fn overlapping_changes_in_one_batch_are_refused() {
             },
             Change::DeleteKey { key: deep },
             // A neighbour whose name starts the same is not inside.
-            Change::Remove {
-                path: p(r"D:\Junk2"),
-            },
+            Change::remove(p(r"D:\Junk2")),
         ],
     );
     let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
@@ -351,9 +331,7 @@ fn nothing_to_do_makes_no_batch_and_no_restore_point() {
                 name: "v".to_owned(),
                 value: RegValue::dword(0),
             },
-            Change::Remove {
-                path: p(r"relative\path"),
-            },
+            Change::remove(p(r"relative\path")),
         ],
     );
     assert_eq!(report.outcome, Outcome::NothingToDo);
