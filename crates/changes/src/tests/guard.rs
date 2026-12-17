@@ -498,3 +498,18 @@ fn a_swap_between_the_check_and_the_call_changes_nothing() {
     );
     assert!(!exists(&env, &engine.holding_dir().join("b1").join("2")));
 }
+
+/// A path spelled like its root is in it only when neither is there (an undo of the root's own
+/// removal): `\\?\D:\Cache.` is another folder than `D:\Cache`, and isn't inside it.
+#[test]
+fn a_folder_spelled_like_its_root_is_compared_by_identity() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_dir(&p(r"\\?\D:\Cache."));
+    let engine = env.open();
+    let preview = engine.preview("Test", vec![in_root(r"\\?\D:\Cache.", r"D:\Cache")]);
+    assert_eq!(
+        preview.items()[0].action,
+        Action::Refused(Refusal::NotInRoot)
+    );
+}
