@@ -526,3 +526,22 @@ fn a_packages_logo_variant_fits_the_size_asked() {
     assert_eq!(pick(80), "AppList.scale-200.png");
     assert_eq!(pick(16), "AppList.targetsize-16.png");
 }
+
+#[test]
+fn a_package_folder_gives_its_logo_through_its_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("AppxManifest.xml"),
+        r#"<Package><uap:VisualElements Square44x44Logo="Assets\L.png"/></Package>"#,
+    )
+    .unwrap();
+    png(&tmp.path().join("Assets").join("L.targetsize-32.png"), 32);
+    let logo = package_logo(tmp.path(), 32).unwrap();
+    assert!(logo.ends_with("L.targetsize-32.png"));
+    // The same through the loader, by the folder's path.
+    let p = load(&Source::Package(tmp.path().display().to_string()), 32).unwrap();
+    assert_eq!((p.w, p.h), (32, 32));
+    assert_eq!(&p.rgba[..4], &[0, 120, 215, 255]);
+    // No manifest: nothing.
+    assert!(package_logo(&tmp.path().join("Assets"), 32).is_none());
+}
