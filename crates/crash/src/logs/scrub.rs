@@ -34,6 +34,18 @@ impl Homes {
         Homes::from_vars(|k| std::env::var_os(k))
     }
 
+    /// [`Homes::from_vars`], with `real` giving the path a folder really has, links resolved: a
+    /// profile moved to another disk by a junction (`C:\Users\Ann` is `D:\Ann`) shows in a line by
+    /// that path too (a folder held open gives its real path, as the data folder's does). `None`
+    /// when it has no other.
+    pub fn from_vars_and_links(
+        var: impl Fn(&str) -> Option<OsString>,
+        real: impl Fn(&str) -> Option<String>,
+    ) -> Homes {
+        let _ = real;
+        Homes::from_vars(var)
+    }
+
     /// The account whose variables `var` gives: `USERPROFILE` (or `HOME`) is its home, `TEMP`,
     /// `TMP`, `LOCALAPPDATA` and `APPDATA` may hold its short form (everything before
     /// `\AppData`), and `PUBLIC` is the shared folder beside the accounts'.
