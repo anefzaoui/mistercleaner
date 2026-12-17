@@ -2122,6 +2122,24 @@ pub mod icon {
             let p = icon_pixels(2, 1, Some(&color), None, None);
             assert_eq!(p.rgba[3], 255);
         }
+
+        #[test]
+        fn a_two_colour_icon_reads_both_masks() {
+            // AND/XOR: 0/0 black, 0/1 white, 1/0 transparent, 1/1 (inverting) black.
+            let and = rows(&["0011"]);
+            let xor = rows(&["0101"]);
+            let p = icon_pixels(4, 1, None, Some(&and), Some(&xor));
+            let px: Vec<&[u8]> = p.rgba.chunks(4).collect();
+            assert_eq!(
+                px,
+                [
+                    [0, 0, 0, 255],
+                    [255, 255, 255, 255],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 255]
+                ]
+            );
+        }
     }
 }
 
