@@ -168,3 +168,9 @@ class GraphTests(unittest.TestCase):
     def test_a_top_crate_reaches_only_itself(self):
         self.assertEqual(chain().dependents({"t-app"}), {"t-app": None})
 
+    def test_diamond(self):
+        g = affected.Graph(
+            dirs={}, deps={"b": set(), "l": {"b"}, "r": {"b"}, "top": {"l", "r"}})
+        self.assertEqual(set(g.dependents({"b"})), {"b", "l", "r", "top"})
+
+
