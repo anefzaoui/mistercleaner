@@ -30,7 +30,7 @@ from PIL import Image
 SIDEBAR = [("health", "health"), ("custom", "custom"), ("registry", "reg-cubes"),
            ("tools", "tools"), ("sysinfo", "sysinfo"), ("options", "options")]
 GROUPS = ["browser", "explorer", "system", "advanced", "applications", "internet",
-          "multimedia", "utilities"]
+          "utilities"]
 SYSINFO = ["summary", "os", "cpu", "ram", "motherboard", "graphics", "storage", "optical",
            "audio", "peripherals", "network"]
 TOOLS = ["uninstall", "updater", "startup", "plugins", "diskanalyzer", "duplicates", "restore",
