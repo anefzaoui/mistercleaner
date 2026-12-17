@@ -657,6 +657,11 @@ class Reads(unittest.TestCase):
                 '    .join("..").join("..").join("docs/spec/one.json")')
         self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
 
+    def test_chained_joins_on_a_root_variable(self):
+        text = ('let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");\n'
+                'fs::read(root.join("docs").join("spec/one.json"))')
+        self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
+
     def test_untracked_files_are_not_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": ""}, {
