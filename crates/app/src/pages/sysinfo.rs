@@ -6,8 +6,11 @@
 //! Facts are read when System Info first opens: the quick ones at once (registry, one call
 //! each), the CPU's on a thread of its own (pinning a thread to each processor and sampling the
 //! clocks take a few hundred milliseconds), so the window never waits.
+//!
+//! Every item the pages list (a drive, an adapter, the processor) shows its own icon as Windows
+//! has it (#87), read off the UI thread at the display's pixel size and kept.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use egui::{Rect, Ui};
@@ -29,7 +32,73 @@ pub struct State {
     /// arrive.
     pages: HashMap<String, Arc<Page>>,
     cpu_in_pages: bool,
+    icons: ItemIcons,
     pub view: facts::View,
+}
+
+/// An icon's key and its size in pixels.
+type IconKey = (String, u32);
+/// The icons the reader threads have read: the pixels, or `None` when Windows has no icon.
+type IconsRead = Arc<Mutex<HashMap<IconKey, Option<egui::ColorImage>>>>;
+
+/// The listed items' own icons, by key and pixel size.
+#[derive(Default)]
+struct ItemIcons {
+    read: IconsRead,
+    asked: HashSet<IconKey>,
+    textures: HashMap<IconKey, Option<egui::TextureHandle>>,
+}
+
+impl ItemIcons {
+    /// Item `key`'s icon at 16 points on this display: once read, else asks for it.
+    fn get(&mut self, ctx: &egui::Context, key: &str) -> Option<egui::TextureHandle> {
+        let px = (16.0 * ctx.pixels_per_point()).round().max(1.0) as u32;
+        let k = (key.to_string(), px);
+        if let Some(t) = self.textures.get(&k) {
+            return t.clone();
+        }
+        let ready = self
+            .read
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&k);
+        if let Some(image) = ready {
+            let t = image.map(|i| {
+                ctx.load_texture(
+                    format!("item-icon:{key}:{px}"),
+                    i,
+                    egui::TextureOptions::LINEAR,
+                )
+            });
+            self.textures.insert(k, t.clone());
+            return t;
+        }
+        if self.asked.insert(k.clone()) {
+            #[cfg(windows)]
+            {
+                let slot = self.read.clone();
+                let ctx = ctx.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("sysinfo-icon".into())
+                    .spawn(move || {
+                        let image = crate::win32::device_icon(&k.0, k.1).map(|(w, h, rgba)| {
+                            egui::ColorImage::from_rgba_unmultiplied(
+                                [w as usize, h as usize],
+                                &rgba,
+                            )
+                        });
+                        slot.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(k, image);
+                        ctx.request_repaint();
+                    });
+                if let Err(e) = spawned {
+                    tracing::warn!("System Info couldn't start reading an icon: {e}");
+                }
+            }
+        }
+        None
+    }
 }
 
 impl State {
