@@ -69,8 +69,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # python3 on GitHub's runners; a self-hosted Windows runner may have only `python` (and
+      # PowerShell as its default shell, hence bash).
       - name: tools/ci/tests
-        run: python3 -I -m unittest discover -s tools/ci/tests
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" -I -m unittest discover -s tools/ci/tests
 
   build:
     name: rust (${{ matrix.os }})
@@ -158,7 +163,8 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          python3 -I -c '
+          py=$(command -v python3 || command -v python)
+          "$py" -I -c '
           import json, os, sys
           needs = json.loads(os.environ["NEEDS"])
           ok = {"plan": ("success",), "analyzer": ("success",)}
@@ -175,13 +181,21 @@ jobs:
   main-issue:
     name: failure issue
     needs: [ci-ok]
-    if: always() && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && needs.ci-ok.result != 'success'
+    # !cancelled(), not always(): a run a maintainer cancels makes ci-ok fail, and is no failure.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && needs.ci-ok.result != 'success' }}
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
+    # One at a time across runs, so a push's run and the nightly can't both find no issue and
+    # both open one; the second waits and comments on the first's issue instead.
+    concurrency:
+      group: ci-failure-issue
+      cancel-in-progress: false
     permissions:
       issues: write
     steps:
       - name: Open or update the issue
+        # bash on a self-hosted Windows runner too, whose default shell is PowerShell.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -191,7 +205,9 @@ jobs:
         run: |
           title="CI failed on main"
           body="The full run ($EVENT) failed on main at $SHA: $RUN_URL"
-          n=$(gh issue list --state open --search "in:title $title" --json number,title \
+          # The open issues themselves, not a search: the search index can miss an issue opened
+          # seconds ago, by the job this one waited for.
+          n=$(gh issue list --state open --limit 1000 --json number,title \
                 --jq "map(select(.title == \"$title\")) | .[0].number // empty")
           if [ -n "$n" ]; then
             gh issue comment "$n" --body "$body"

@@ -31,12 +31,58 @@ INCLUDE = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"')
 INCLUDE_CONCAT_DIR = re.compile(
     r'include(?:_str|_bytes)?!\(\s*concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
 INCLUDE_CONCAT = re.compile(r'include(?:_str|_bytes)?!\(\s*concat!\(\s*"([^"]+)"')
-MANIFEST_JOIN = re.compile(r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*"([^"]+)"')
 MANIFEST_CONCAT = re.compile(r'concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
+# format!("{}/../../x", env!("CARGO_MANIFEST_DIR")): the text after the crate's folder.
+MANIFEST_FORMAT = re.compile(
+    r'format!\(\s*"\{\}([^"]*)"\s*,\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
 UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
 JOIN = re.compile(r'\.join\(\s*"([^"]+)"')
+JOIN_CHAIN = re.compile(r'(?:\.join\(\s*"[^"]+"\s*\)\s*){2,}')
+# The crate's folder and the steps a path takes from it: `Path::new(...)`'s closing bracket (first
+# only), `.parent()`, `.ancestors().nth(n)`, `.join("...")`, and what unwraps or copies them.
+MANIFEST_DIR = re.compile(r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
+STEP = re.compile(
+    r'\s*(?:(?P<close>\))'
+    r'|\.parent\(\)'
+    r'|\.ancestors\(\)\s*\.nth\(\s*(?P<nth>\d+)\s*\)'
+    r'|\.join\(\s*"(?P<join>[^"]+)"\s*\)'
+    r'|\.unwrap\(\)|\.expect\(\s*"[^"]*"\s*\)|\?|\.to_path_buf\(\)|\.to_owned\(\))')
+
+
+def manifest_formats(text: str, crate: Path) -> list[Path]:
+    """The paths `format!("{}...", env!("CARGO_MANIFEST_DIR"), ...)` builds. A further `{...}`
+    can't be known here: the folder before it stands for every file it could name."""
+    out = []
+    for m in MANIFEST_FORMAT.findall(text):
+        if "{" in m:
+            m = m.split("{", 1)[0].rsplit("/", 1)[0]
+        out.append(crate / m.lstrip("/"))
+    return out
+
+
+def manifest_chains(text: str, crate: Path) -> list[Path]:
+    """Where each `env!("CARGO_MANIFEST_DIR")` path ends after its steps, the way Rust's Path
+    takes them (by the names, not the disk): `Path::new(env!(...)).parent().unwrap().join("x")`
+    is the crate's parent's x."""
+    out = []
+    for m in MANIFEST_DIR.finditer(text):
+        p, pos, steps = crate, m.end(), 0
+        while (s := STEP.match(text, pos)) is not None:
+            if s.group("close") is not None and steps:
+                break  # a bracket that closes something else
+            if s.group(0).strip() == ".parent()":
+                p = p.parent
+            elif s.group("nth") is not None:
+                for _ in range(int(s.group("nth"))):
+                    p = p.parent
+            elif s.group("join") is not None:
+                p = p / s.group("join").lstrip("/")  # "/x": the crate's x, rather than nothing
+            pos, steps = s.end(), steps + 1
+        if p != crate:  # the folder alone (a concat!'s first piece, say): the crate's own
+            out.append(p)
+    return out
 
 
 def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "") -> Path:
@@ -138,6 +184,15 @@ class Manifests(unittest.TestCase):
         self.assertEqual(g.deps["t-app"], {"t-egui"})
         self.assertEqual(g.deps["t-other"], {"t-egui"})
 
+    def test_patched_members_are_listed(self):
+        g = graph_of({"egui": "", "fork": "", "app": ""},
+                     '[patch.crates-io]\negui = { path = "crates/egui" }\n'
+                     '[replace]\n"winit:0.30.0" = { path = "crates/fork" }\n')
+        self.assertEqual(g.patched, {"t-egui", "t-fork"})
+
+    def test_no_patch_no_patched_members(self):
+        self.assertEqual(graph_of({"a": "", "b": ""}).patched, set())
+
     def test_patch_of_a_git_source_by_package_name(self):
         g = graph_of({"fork": "", "app": '[dependencies]\nwinit = { version = "0.30" }\n'},
                      '[patch."https://example.invalid/winit"]\n'
@@ -148,6 +203,17 @@ class Manifests(unittest.TestCase):
         g = graph_of({"x": "", "app": '[dependencies]\nx = "1"\n'},
                      '[replace]\n"x:1.0.0" = { path = "crates/x" }\n')
         self.assertEqual(g.deps["t-app"], {"t-x"})
+
+    def test_replace_by_name_at_version(self):
+        g = graph_of({"x": "", "app": '[dependencies]\nx = "1"\n'},
+                     '[replace]\n"x@1.0.0" = { path = "crates/x" }\n')
+        self.assertEqual(g.deps["t-app"], {"t-x"})
+
+    def test_replace_by_url_package_id(self):
+        g = graph_of({"fork": "", "app": '[dependencies]\nwinit = "0.30"\n'},
+                     '[replace]\n"https://github.com/rust-lang/crates.io-index#winit@0.30.0" = '
+                     '{ path = "crates/fork" }\n')
+        self.assertEqual(g.deps["t-app"], {"t-fork"})
 
     def test_patch_to_an_outside_folder_is_no_link(self):
         g = graph_of({"app": '[dependencies]\negui = "0.37"\n'},
@@ -187,6 +253,25 @@ class Manifests(unittest.TestCase):
                 affected.load_graph(root)
 
 
+class PackageIds(unittest.TestCase):
+    def test_plain_forms(self):
+        for spec in ("winit", "winit:0.30.0", "winit@0.30.0"):
+            self.assertEqual(affected.package_id_name(spec), "winit", spec)
+
+    def test_url_with_the_name_after_the_hash(self):
+        for spec in ("https://github.com/rust-lang/crates.io-index#winit@0.30.0",
+                     "https://github.com/rust-lang/crates.io-index#winit:0.30.0",
+                     "registry+https://github.com/rust-lang/crates.io-index#winit@0.30.0",
+                     "https://github.com/rust-lang/crates.io-index#winit"):
+            self.assertEqual(affected.package_id_name(spec), "winit", spec)
+
+    def test_url_named_by_its_last_folder(self):
+        # Cargo's own form when the name is the URL's last folder: `#` holds the version only.
+        for spec in ("https://github.com/rust-windowing/winit#0.30.0",
+                     "https://github.com/rust-windowing/winit"):
+            self.assertEqual(affected.package_id_name(spec), "winit", spec)
+
+
 class GraphTests(unittest.TestCase):
     def test_owner_is_the_deepest_folder(self):
         g = affected.Graph(dirs={"crates/app": "t-app", "crates/app/inner": "t-inner"}, deps={})
@@ -204,6 +289,16 @@ class GraphTests(unittest.TestCase):
 
     def test_a_top_crate_reaches_only_itself(self):
         self.assertEqual(chain().dependents({"t-app"}), {"t-app": None})
+
+    def test_a_patched_member_reaches_every_member(self):
+        g = chain()
+        g.patched = {"t-lone"}
+        self.assertEqual(set(g.dependents({"t-lone"})), {"t-base", "t-mid", "t-app", "t-lone"})
+
+    def test_a_patched_member_is_reached_only_by_its_users(self):
+        g = chain()
+        g.patched = {"t-lone"}
+        self.assertEqual(set(g.dependents({"t-base"})), {"t-base", "t-mid", "t-app"})
 
     def test_diamond(self):
         g = affected.Graph(
@@ -230,6 +325,27 @@ class Analyze(unittest.TestCase):
                              '[patch.crates-io]\negui = { path = "crates/egui" }\n')
             d = affected.analyze(["crates/egui/src/lib.rs"], affected.load_graph(root))
         self.assertEqual(d.cargo_args(), "-p t-app -p t-egui")
+        # A crate that names it keeps the plain reason.
+        self.assertEqual(d.affected["t-app"], "depends on t-egui")
+
+    def test_patched_member_used_through_an_outside_crate_runs_every_member(self):
+        # The app names only eframe (from crates.io), which builds with the patched winit fork.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"winit": "", "app": '[dependencies]\neframe = "0.37"\n',
+                                         "lone": ""},
+                             '[patch.crates-io]\nwinit = { path = "crates/winit" }\n')
+            d = affected.analyze(["crates/winit/src/lib.rs"], affected.load_graph(root))
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-lone -p t-winit")
+        self.assertEqual(d.affected["t-app"],
+                         "may build t-winit through an outside crate ([patch] or [replace])")
+
+    def test_replaced_member_runs_every_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"fork": "", "app": "", "lone": ""},
+                             '[replace]\n"https://github.com/rust-lang/crates.io-index#winit@0.30.0"'
+                             ' = { path = "crates/fork" }\n')
+            d = affected.analyze(["crates/fork/src/lib.rs"], affected.load_graph(root))
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-fork -p t-lone")
 
     def test_base_crate_runs_its_dependents(self):
         d = affected.analyze(["crates/base/src/lib.rs"], chain())
@@ -343,7 +459,7 @@ class Summary(unittest.TestCase):
     def test_scoped_summary(self):
         s = affected.summary(affected.analyze(["crates/mid/src/lib.rs"], chain()))
         self.assertIn("**scoped**", s)
-        self.assertIn("`cargo {clippy,test} -p t-app -p t-mid` on windows-latest", s)
+        self.assertIn("`cargo {clippy,test,build --bins} -p t-app -p t-mid` on windows-latest", s)
         self.assertIn("| t-app | depends on t-mid |", s)
 
     def test_nothing_to_build(self):
@@ -457,15 +573,21 @@ class Main(unittest.TestCase):
         self.assertIn("boom", j["reason"])
 
 
-def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
-    """Every path a source file names, resolved (not yet checked for existence)."""
+def names_in(text: str, src: Path, crate: Path, root: Path,
+             build_script: bool | None = None) -> list[Path]:
+    """Every path a source file names, resolved (not yet checked for existence). A build script's
+    rerun-if-changed lines count too: `build_script`, or by default a file named build.rs."""
     found = [src.parent / m for m in INCLUDE.findall(text)]
     found += [src.parent / m for m in INCLUDE_CONCAT.findall(text)]
     found += [crate / m.lstrip("/") for m in INCLUDE_CONCAT_DIR.findall(text)]
     found += [src.parent / m for m in PATH_ATTR.findall(text)]
-    bases = [crate / m.lstrip("/") for m in MANIFEST_JOIN.findall(text) + MANIFEST_CONCAT.findall(text)]
+    bases = [crate / m.lstrip("/") for m in MANIFEST_CONCAT.findall(text)]
+    # `env!("CARGO_MANIFEST_DIR")` with its .join(), .parent() and .ancestors() steps.
+    bases += manifest_chains(text, crate)
+    bases += manifest_formats(text, crate)
     found += bases
-    if src.name == "build.rs":
+    if build_script or (build_script is None and src.name == "build.rs"):
+        # Relative to the crate's folder, whatever the script's own folder.
         found += [crate / m for m in RERUN.findall(text)]
     for m in UP_LITERAL.findall(text):
         found += [crate / m, src.parent / m]
@@ -474,32 +596,191 @@ def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
         b = Path(os.path.normpath(b))
         if crate not in b.parents and b != crate and b.is_dir():
             found += [b / m for m in JOIN.findall(text)]
+            # Chained joins, whole (`root.join("docs").join("x.json")`); each piece above too.
+            found += [b.joinpath(*JOIN.findall(c)) for c in JOIN_CHAIN.findall(text)]
     return [Path(os.path.normpath(p)) for p in found]
 
 
+def manifest_files(crate: Path) -> tuple[list[Path], Path | None]:
+    """The source files a crate's manifest names (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`
+    and `[[example]]` paths, and `build = "..."`), which may lie outside its folder, and its build
+    script: `build`'s file, or build.rs when there is one and `build` isn't false."""
+    manifest = affected.read_toml(crate / "Cargo.toml")
+    targets = [manifest.get("lib", {})]
+    for kind in ("bin", "test", "bench", "example"):
+        targets += manifest.get(kind, [])
+    files = [crate / t["path"] for t in targets if isinstance(t, dict) and isinstance(t.get("path"), str)]
+    build = manifest.get("package", {}).get("build")
+    script = None
+    if isinstance(build, str):
+        script = crate / build
+        files.append(script)
+    elif build is not False and (crate / "build.rs").is_file():
+        script = crate / "build.rs"
+    files = [Path(os.path.normpath(f)) for f in files]
+    return files, (Path(os.path.normpath(script)) if script else None)
+
+
+def tracked(root: Path) -> list[str]:
+    """The files git tracks under `root`, as Mister Download Manager's tests read them: build
+    output, a stray scratch file or another checkout inside the folder are not the crate's code."""
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True,
+                         encoding="utf-8", check=True).stdout
+    return sorted(f for f in out.split("\0") if f)
+
+
 def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
-    """(reading crate, source file, path it names) for each existing file or folder outside its
-    crate that a crate's code names."""
+    """(reading crate, source file or manifest, path it names) for each existing file or folder
+    outside its crate that a crate's code or manifest names. A crate's code is its tracked .rs
+    files and the tracked source files its manifest names, wherever they lie."""
     out = []
+    files = tracked(root)
+    known = set(files)
+
+    def note(name: str, folder: str, by: str, p: Path) -> None:
+        try:
+            rel = p.relative_to(root).as_posix()
+        except ValueError:
+            return
+        if rel in ("", ".") or rel == folder or rel.startswith(folder + "/"):
+            return
+        if p.exists():
+            out.append((name, by, rel))
+
     for folder, name in graph.dirs.items():
         crate = root / folder
-        for src in crate.rglob("*.rs"):
-            if "target" in src.relative_to(crate).parts:
-                continue
+        named, script = manifest_files(crate)
+        # The manifest's own paths outside the folder ([lib] path, build = "..."): read by it.
+        for p in named:
+            note(name, folder, f"{folder}/Cargo.toml", p)
+        sources = [Path(os.path.normpath(root / f)) for f in files
+                   if f.startswith(folder + "/") and f.endswith(".rs")]
+        for p in named:
+            try:
+                outside_and_tracked = p.relative_to(root).as_posix() in known
+            except ValueError:
+                outside_and_tracked = False
+            if outside_and_tracked and p not in sources:
+                sources.append(p)
+        for src in sources:
             text = src.read_text(encoding="utf-8", errors="replace")
-            for p in names_in(text, src, crate, root):
-                try:
-                    rel = p.relative_to(root).as_posix()
-                except ValueError:
-                    continue
-                if rel in ("", ".") or rel == folder or rel.startswith(folder + "/"):
-                    continue
-                if p.exists():
-                    out.append((name, src.relative_to(root).as_posix(), rel))
+            is_script = True if script is not None and src == script else None
+            for p in names_in(text, src, crate, root, build_script=is_script):
+                note(name, folder, src.relative_to(root).as_posix(), p)
     return sorted(set(out))
 
 
+def tracked_workspace(tmp: str, crates: dict[str, str], files: dict[str, str]) -> Path:
+    """workspace() with `files` (path -> text) written and added to a new git repository."""
+    root = workspace(Path(tmp).resolve(), crates)
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    return root
+
+
 class Reads(unittest.TestCase):
+    def scan(self, text: str, files: list[str], src: str = "src/lib.rs") -> set[str]:
+        """What names_in finds in `text`, read by crates/a's `src`, among `files` (written under
+        a new root): the existing paths outside crates/a, relative to the root."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            crate = root / "crates" / "a"
+            (crate / "src").mkdir(parents=True)
+            for rel in files:
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("x", encoding="utf-8")
+            out = set()
+            for p in names_in(text, crate / src, crate, root):
+                if p.exists() and root in p.parents and crate != p and crate not in p.parents:
+                    out.add(p.relative_to(root).as_posix())
+            return out
+
+    def test_parent_then_join(self):
+        text = ('Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent()\n'
+                '    .expect("the root").join("docs/spec/one.json")')
+        self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
+
+    def test_parents_kept_in_a_variable(self):
+        text = ('let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();\n'
+                'fs::read(root.join("docs/spec/one.json"))')
+        self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
+
+    def test_ancestors_nth_then_join(self):
+        text = 'PathBuf::from(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("data/x.txt")'
+        self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
+
+    def test_format_on_the_manifest_folder(self):
+        text = 'let p = format!("{}/../../data/x.txt", env!("CARGO_MANIFEST_DIR"));'
+        self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
+
+    def test_format_with_another_placeholder_names_its_folder(self):
+        text = 'format!("{}/../../data/{}.txt", env!("CARGO_MANIFEST_DIR"), name)'
+        self.assertIn("data", self.scan(text, ["data/x.txt"]))
+
+    def test_chained_joins(self):
+        text = ('Path::new(env!("CARGO_MANIFEST_DIR"))\n'
+                '    .join("..").join("..").join("docs/spec/one.json")')
+        self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
+
+    def test_chained_joins_on_a_root_variable(self):
+        text = ('let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");\n'
+                'fs::read(root.join("docs").join("spec/one.json"))')
+        self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
+
+    def test_manifest_paths_outside_the_crate(self):
+        manifest = ('build = "../../tools/gen.rs"\n'
+                    '[lib]\npath = "../../shared/lib.rs"\n'
+                    '[[bin]]\nname = "a"\npath = "../../tools/main.rs"\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": manifest}, {
+                "shared/lib.rs": 'pub const W: &str = include_str!("words.txt");',
+                "shared/words.txt": "words",
+                "tools/main.rs": "fn main() {}",
+                "tools/gen.rs": 'fn main() { println!("cargo:rerun-if-changed=../../art/logo.png"); }',
+                "art/logo.png": "png"})
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual(found, [
+            ("t-a", "crates/a/Cargo.toml", "shared/lib.rs"),
+            ("t-a", "crates/a/Cargo.toml", "tools/gen.rs"),
+            ("t-a", "crates/a/Cargo.toml", "tools/main.rs"),
+            # The outside sources are the crate's code: their own reads count, and the build
+            # script's rerun-if-changed paths are the crate folder's.
+            ("t-a", "shared/lib.rs", "shared/words.txt"),
+            ("t-a", "tools/gen.rs", "art/logo.png"),
+        ])
+
+    def test_build_script_named_in_the_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
+                "crates/a/gen.rs": 'fn main() { println!("cargo:rerun-if-changed=../../art/logo.png"); }',
+                "art/logo.png": "png"})
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual(found, [("t-a", "crates/a/gen.rs", "art/logo.png")])
+
+    def test_test_bench_and_example_paths(self):
+        manifest = "".join(f'[[{k}]]\nname = "{k}"\npath = "../../shared/{k}.rs"\n'
+                           for k in ("test", "bench", "example"))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": manifest}, {
+                f"shared/{k}.rs": "" for k in ("test", "bench", "example")})
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual([r for _, _, r in found],
+                         ["shared/bench.rs", "shared/example.rs", "shared/test.rs"])
+
+    def test_untracked_files_are_not_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": ""}, {
+                "data/x.txt": "x", "crates/a/src/lib.rs": 'include_str!("../../../data/x.txt");'})
+            # Written after `git add`: a scratch file git doesn't know.
+            (root / "crates" / "a" / "src" / "scratch.rs").write_text(
+                'include_str!("../../../data/y.txt");', encoding="utf-8")
+            (root / "data" / "y.txt").write_text("y", encoding="utf-8")
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual(found, [("t-a", "crates/a/src/lib.rs", "data/x.txt")])
+
     def test_every_form_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -541,6 +822,17 @@ class Reads(unittest.TestCase):
             found = names_in(text, crate / "build.rs", crate, root)
         self.assertIn(Path(os.path.normpath(root / "art" / "logo.png")), found)
 
+    def test_build_script_by_another_name(self):
+        # `build = "tools/gen.rs"`: its rerun-if-changed paths are still the crate folder's.
+        text = 'println!("cargo:rerun-if-changed=../../art/logo.png");'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            crate = root / "crates" / "a"
+            found = names_in(text, crate / "tools" / "gen.rs", crate, root, build_script=True)
+            plain = names_in(text, crate / "tools" / "gen.rs", crate, root)
+        self.assertIn(Path(os.path.normpath(root / "art" / "logo.png")), found)
+        self.assertEqual(plain, [])
+
 
 class ThisRepository(unittest.TestCase):
     def test_graph_reads_every_crate(self):
@@ -572,11 +864,11 @@ class ThisRepository(unittest.TestCase):
         changes, or the crate's tests would skip a change that breaks them: give it a rule in
         RULES (a full run counts too)."""
         g = affected.load_graph(REPO)
-        tracked = [f for f in git(REPO, "ls-files", "-z").split("\0") if f]
+        files_here = tracked(REPO)
         missing = []
         for crate, src, target in reads(REPO.resolve(), g):
-            files = [target] if target in tracked else [f for f in tracked
-                                                         if f.startswith(target.rstrip("/") + "/")]
+            files = [target] if target in files_here else [
+                f for f in files_here if f.startswith(target.rstrip("/") + "/")]
             for f in files:
                 d = affected.analyze([f], g)
                 if d.mode != "full" and crate not in d.affected:

@@ -99,7 +99,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
         Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
         Section::Tools | Section::Options => {
             let pages = s.pages();
-            let (picked, body) = subnav(ui, r, pages, page);
+            let (picked, body) = subnav(ui, r, s, page);
             let pg = pages[picked.unwrap_or(page)];
             if s == Section::Tools {
                 tools::tools_page(ui, body, pg);
@@ -113,9 +113,11 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
 }
 
 /// The second-level list of Tools and Options: buttons 150 x 34 px, every 35 px from the content
-/// area's top (measured). Their colours weren't captured yet: these follow Custom Clean's column.
-fn subnav(ui: &mut Ui, r: Rect, pages: &[Page], sel: usize) -> (Option<usize>, Rect) {
+/// area's top (measured). Their colours and insides weren't captured yet: these follow Custom
+/// Clean's column, with each page's 16 px icon (icons.rs) before its label.
+fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
     let t = theme::get();
+    let pages: &[Page] = s.pages();
     let list = Rect::from_min_size(r.min, vec2(150.0, r.height()));
     crate::widgets::fill_px(ui, list, t.left_bg);
     let mut picked = None;
@@ -137,9 +139,13 @@ fn subnav(ui: &mut Ui, r: Rect, pages: &[Page], sel: usize) -> (Option<usize>, R
         if on {
             crate::widgets::fill_px(ui, Rect::from_min_size(item.min, vec2(3.0, 34.0)), t.accent);
         }
+        if let Some(icon) = crate::icons::page(s, i) {
+            let at = Rect::from_min_size(item.min + vec2(12.0, 9.0), vec2(16.0, 16.0));
+            crate::icons::draw(ui, icon, at, egui::Color32::WHITE);
+        }
         crate::text::draw(
             ui,
-            pos2(item.min.x + 14.0, item.min.y + 10.0),
+            pos2(item.min.x + 36.0, item.min.y + 10.0),
             pg.label,
             if on {
                 crate::text::UI_BOLD

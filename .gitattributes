@@ -5,3 +5,6 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 # Add your own, for example test fixtures that must keep their bytes: tests/fixtures/** -text
+# Vendored cleaner definitions keep upstream's exact bytes (Winapp2.ini has CRLF line ends), so a
+# copy can be compared with its upstream commit.
+crates/cleaners/data/** -text

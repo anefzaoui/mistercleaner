@@ -10,11 +10,11 @@ pub fn health(ui: &mut Ui, r: Rect) {
     let c = pos2(r.center().x, r.min.y + 170.0);
     let p = ui.painter();
     p.circle_stroke(c, 78.0, Stroke::new(2.0, t.health_ring));
-    crate::icons::heart(
-        p,
+    crate::icons::draw(
+        ui,
+        &crate::icons::HERO_HEART,
         Rect::from_center_size(c, vec2(96.0, 96.0)),
-        t.accent,
-        t.content_bg,
+        t.icons.hero,
     );
     p.text(
         pos2(r.center().x, r.min.y + 290.0),
