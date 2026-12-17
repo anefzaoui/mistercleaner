@@ -83,3 +83,8 @@ jobs:
         with:
           persist-credentials: false
 
+      # rust-toolchain.toml picks stable with rustfmt and clippy.
+      - name: Toolchain
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+
