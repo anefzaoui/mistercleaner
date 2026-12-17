@@ -783,3 +783,135 @@ impl Default for Loader {
         Loader::new(load, BUDGET, 8192)
     }
 }
+
+impl Loader {
+    pub fn new(
+        load: fn(&Source, u32) -> Option<Pixels>,
+        budget: usize,
+        max_entries: usize,
+    ) -> Self {
+        Loader {
+            shared: Arc::new(Shared {
+                state: Mutex::new(State::default()),
+                wake: Condvar::new(),
+            }),
+            load,
+            budget,
+            max_entries,
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.shared.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Where `key` is; a key not asked for yet is queued for the loader's thread.
+    pub fn status(&self, key: &Key) -> Status {
+        let mut s = self.lock();
+        s.clock += 1;
+        let now = s.clock;
+        if let Some(e) = s.entries.get_mut(key) {
+            e.used = now;
+            return match e.slot {
+                Slot::Loading => Status::Loading,
+                Slot::Missing => Status::Missing,
+                Slot::Ready { .. } => Status::Ready,
+            };
+        }
+        s.entries.insert(
+            key.clone(),
+            Entry {
+                slot: Slot::Loading,
+                used: now,
+                bytes: 0,
+            },
+        );
+        s.queue.push_back(key.clone());
+        if !s.worker {
+            s.worker = true;
+            self.spawn();
+        }
+        drop(s);
+        self.shared.wake.notify_one();
+        Status::Loading
+    }
+
+    /// The pixels of a key that is ready and not yet made a texture (tests, the dump).
+    pub fn pixels(&self, key: &Key) -> Option<Arc<Pixels>> {
+        match &self.lock().entries.get(key)?.slot {
+            Slot::Ready { pixels, .. } => pixels.clone(),
+            _ => None,
+        }
+    }
+
+    /// How many reads the thread has done (tests).
+    pub fn loads(&self) -> u64 {
+        self.lock().loads
+    }
+
+    /// The bytes of pixels kept now (tests).
+    pub fn bytes(&self) -> usize {
+        self.lock().bytes
+    }
+
+    /// Waits until nothing is queued or being read (tests, the dump); false on timeout.
+    pub fn settle(&self, timeout: Duration) -> bool {
+        let end = std::time::Instant::now() + timeout;
+        loop {
+            {
+                let s = self.lock();
+                let busy = s.entries.values().any(|e| matches!(e.slot, Slot::Loading));
+                if !busy {
+                    return true;
+                }
+            }
+            if std::time::Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The texture of a ready key, made on first use (on the window's thread).
+    fn texture(&self, ctx: &egui::Context, key: &Key) -> Option<TextureHandle> {
+        let mut s = self.lock();
+        if s.ctx.is_none() {
+            s.ctx = Some(ctx.clone());
+        }
+        let Slot::Ready { pixels, texture } = &mut s.entries.get_mut(key)?.slot else {
+            return None;
+        };
+        if texture.is_none() {
+            let p = pixels.take()?;
+            let im =
+                egui::ColorImage::from_rgba_unmultiplied([p.w as usize, p.h as usize], &p.rgba);
+            *texture = Some(ctx.load_texture(
+                format!("appicon {:?} {}", key.source, key.px),
+                im,
+                TextureOptions::LINEAR,
+            ));
+        }
+        texture.clone()
+    }
+
+    fn spawn(&self) {
+        let weak = Arc::downgrade(&self.shared);
+        let load = self.load;
+        let (budget, max_entries) = (self.budget, self.max_entries);
+        let started = std::thread::Builder::new()
+            .name("mcl-icons".into())
+            .spawn(move || work(weak, load, budget, max_entries));
+        if started.is_err() {
+            // No thread: nothing will be read; every source shows as missing, so each list
+            // falls back to the bundled icons instead of waiting forever.
+            let mut s = self.lock();
+            s.worker = false;
+            for e in s.entries.values_mut() {
+                if matches!(e.slot, Slot::Loading) {
+                    e.slot = Slot::Missing;
+                }
+            }
+            s.queue.clear();
+        }
+    }
+}
