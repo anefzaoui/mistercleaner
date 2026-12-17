@@ -2,6 +2,8 @@
 //! GDI text, the title bar's theme and Windows' app theme.
 #![allow(unsafe_code)]
 
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
@@ -205,25 +207,91 @@ pub fn gdi_text(
     }
 }
 
-/// Draws a window's title bar dark or light, as the app's theme (Windows 10 1809+ and 11; older
-/// Windows has no dark title bar and ignores the attribute).
+/// The title bar's theme the app set last, for [`keep_title_bar`].
+static TITLE_BAR_DARK: AtomicBool = AtomicBool::new(false);
+/// The main window's own window procedure, which [`keep_title_bar`] hands every message to; 0
+/// until it is in place.
+static WINDOW_PROC: AtomicIsize = AtomicIsize::new(0);
+
+/// Draws the main window's title bar dark or light, as the app's theme, and keeps it so
+/// ([`keep_title_bar`]). Windows 10 1809+ and 11 only: Windows 7 and 8 have no dark title bar and
+/// refuse the attribute, which changes nothing there.
 pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
-    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GWLP_WNDPROC, SetWindowLongPtrW};
+    let Some(w) = hwnd_of(h) else {
+        return;
+    };
+    TITLE_BAR_DARK.store(dark, Ordering::Relaxed);
+    set_title_bar(w, dark);
+    if WINDOW_PROC.load(Ordering::Relaxed) == 0 {
+        let new: KeepTitleBar = keep_title_bar;
+        // SAFETY: on the window's own thread (eframe's, the only one that draws it); the new
+        // procedure hands every message on to the one it replaces. SetWindowLongPtrW is
+        // SetWindowLongW on 32-bit Windows, hence the casts.
+        let old = unsafe { SetWindowLongPtrW(w, GWLP_WNDPROC, new as usize as _) };
+        WINDOW_PROC.store(old as isize, Ordering::Relaxed);
+    }
+}
+
+/// Sets DWM's dark title bar attribute of `w`.
+fn set_title_bar(w: windows_sys::Win32::Foundation::HWND, dark: bool) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    let Ok(handle) = h.window_handle() else {
-        return;
-    };
-    let RawWindowHandle::Win32(w) = handle.as_raw() else {
-        return;
-    };
     let on: i32 = i32::from(dark);
     // SAFETY: the handle is the live window's; the value is a 4-byte BOOL.
     unsafe {
         // DWMWA_USE_IMMERSIVE_DARK_MODE (20; 19 on Windows 10 before 20H1).
         for attr in [20u32, 19] {
-            DwmSetWindowAttribute(w.hwnd.get() as _, attr, (&on as *const i32).cast(), 4);
+            DwmSetWindowAttribute(w, attr, (&on as *const i32).cast(), 4);
         }
     }
+}
+
+type KeepTitleBar = unsafe extern "system" fn(
+    windows_sys::Win32::Foundation::HWND,
+    u32,
+    windows_sys::Win32::Foundation::WPARAM,
+    windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT;
+
+/// The main window's procedure in front of winit's: after winit has handled a change of Windows'
+/// settings (`WM_SETTINGCHANGE`, sent for many settings, not only the theme), where it themes the
+/// window as Windows' app mode again and asks for no new frame, the title bar is set back to the
+/// app's theme. A real change of Windows' theme then reaches the app as a new frame (app.rs).
+unsafe extern "system" fn keep_title_bar(
+    w: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wp: windows_sys::Win32::Foundation::WPARAM,
+    lp: windows_sys::Win32::Foundation::LPARAM,
+) -> windows_sys::Win32::Foundation::LRESULT {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, WM_SETTINGCHANGE, WNDPROC,
+    };
+    let prev = WINDOW_PROC.load(Ordering::Relaxed);
+    // SAFETY: `prev` is the procedure SetWindowLongPtrW returned for this window, a WNDPROC.
+    let r = unsafe {
+        if prev == 0 {
+            DefWindowProcW(w, msg, wp, lp)
+        } else {
+            let prev: WNDPROC = std::mem::transmute::<isize, WNDPROC>(prev);
+            CallWindowProcW(prev, w, msg, wp, lp)
+        }
+    };
+    if msg == WM_SETTINGCHANGE {
+        set_title_bar(w, TITLE_BAR_DARK.load(Ordering::Relaxed));
+    }
+    r
+}
+
+/// Whether a window's title bar is drawn dark (DWM attribute 20, as [`title_bar`] sets it), read
+/// back from DWM. `None` where DWM doesn't know attribute 20: Windows 7 and 8 (no dark title bar
+/// at all) and Windows 10 before 20H1 (which used 19); there the attribute is only ever set.
+pub fn title_bar_dark(h: &impl raw_window_handle::HasWindowHandle) -> Option<bool> {
+    use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
+    let w = hwnd_of(h)?;
+    let mut on: i32 = 0;
+    // SAFETY: the handle is the live window's; `on` is a 4-byte BOOL buffer of the size given.
+    let r = unsafe { DwmGetWindowAttribute(w, 20, (&mut on as *mut i32).cast(), 4) };
+    (r == 0).then_some(on != 0)
 }
 
 /// Whether Windows' apps are dark: `AppsUseLightTheme` is 0 under the user's Personalize key
