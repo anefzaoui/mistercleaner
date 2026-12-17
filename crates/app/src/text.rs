@@ -178,7 +178,8 @@ fn with_drawn<R>(
 fn paint(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32, clipped: bool) -> Rect {
     with_drawn(ui.ctx(), s, st, fg, bg, |d, ppp| {
         let p = place(pos, ppp, d.w, d.h, d.pad, d.advance, clipped);
-        ui.painter().image(d.tex.id(), p.image, p.uv, Color32::WHITE);
+        ui.painter()
+            .image(d.tex.id(), p.image, p.uv, Color32::WHITE);
         p.cell
     })
 }
@@ -392,11 +393,23 @@ mod tests {
         }
         // At 100 %, the rectangles main drew: the pen rounded, the texture's own size.
         let p = place(pos2(20.3, 7.6), 1.0, 55.0, 13.0, 2.0, 51.0, true);
-        assert_eq!(p.image, Rect::from_min_size(pos2(20.0, 8.0), vec2(53.0, 13.0)));
-        assert_eq!(p.uv, Rect::from_min_max(pos2(2.0 / 55.0, 0.0), pos2(1.0, 1.0)));
-        assert_eq!(p.cell, Rect::from_min_size(pos2(20.0, 8.0), vec2(51.0, 13.0)));
+        assert_eq!(
+            p.image,
+            Rect::from_min_size(pos2(20.0, 8.0), vec2(53.0, 13.0))
+        );
+        assert_eq!(
+            p.uv,
+            Rect::from_min_max(pos2(2.0 / 55.0, 0.0), pos2(1.0, 1.0))
+        );
+        assert_eq!(
+            p.cell,
+            Rect::from_min_size(pos2(20.0, 8.0), vec2(51.0, 13.0))
+        );
         let p = place(pos2(20.3, 7.6), 1.0, 55.0, 13.0, 2.0, 51.0, false);
-        assert_eq!(p.image, Rect::from_min_size(pos2(18.0, 8.0), vec2(55.0, 13.0)));
+        assert_eq!(
+            p.image,
+            Rect::from_min_size(pos2(18.0, 8.0), vec2(55.0, 13.0))
+        );
     }
 
     #[test]
@@ -407,10 +420,19 @@ mod tests {
         assert_eq!(k(1.5), k(1.5));
         // And the rest still tells strings apart.
         let base = k(1.0);
-        assert_ne!(base, key("Analyze", UI_BOLD, Color32::BLACK, Color32::WHITE, 1.0));
-        assert_ne!(base, key("Analyze", LINK, Color32::BLACK, Color32::WHITE, 1.0));
+        assert_ne!(
+            base,
+            key("Analyze", UI_BOLD, Color32::BLACK, Color32::WHITE, 1.0)
+        );
+        assert_ne!(
+            base,
+            key("Analyze", LINK, Color32::BLACK, Color32::WHITE, 1.0)
+        );
         assert_ne!(base, key("Analyze", UI, Color32::RED, Color32::WHITE, 1.0));
         assert_ne!(base, key("Analyze", UI, Color32::BLACK, Color32::GRAY, 1.0));
-        assert_ne!(base, key("Analyse", UI, Color32::BLACK, Color32::WHITE, 1.0));
+        assert_ne!(
+            base,
+            key("Analyse", UI, Color32::BLACK, Color32::WHITE, 1.0)
+        );
     }
 }
