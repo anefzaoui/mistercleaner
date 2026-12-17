@@ -851,25 +851,25 @@ mod tests {
 
     #[test]
     fn a_real_path_must_stay_in_its_folder() {
-        assert!(is_child_of(Path::new(r"C:\Users"), Path::new(r"C:\")));
+        assert!(is_child_of(Path::new(r"C:\Data"), Path::new(r"C:\")));
         assert!(is_child_of(
-            Path::new(r"C:\Users\A\Local"),
-            Path::new(r"c:\users\a")
+            Path::new(r"C:\Data\A\Local"),
+            Path::new(r"c:\data\a")
         ));
         assert!(is_child_of(
-            Path::new(r"C:\Users\A\Local"),
-            Path::new(r"C:\Users\A\")
+            Path::new(r"C:\Data\A\Local"),
+            Path::new(r"C:\Data\A\")
         ));
         // A folder that resolved somewhere else (a swapped-in link, a drive in the name).
         assert!(!is_child_of(
             Path::new(r"C:\Windows"),
-            Path::new(r"C:\Users\A\Local\App")
+            Path::new(r"C:\Data\A\Local\App")
         ));
         assert!(!is_child_of(
-            Path::new(r"C:\Users\A\Local\App\Sub"),
-            Path::new(r"C:\Users\A")
+            Path::new(r"C:\Data\A\Local\App\Sub"),
+            Path::new(r"C:\Data\A")
         ));
-        assert!(!is_child_of(Path::new(r"D:\Users"), Path::new(r"C:\")));
+        assert!(!is_child_of(Path::new(r"D:\Data"), Path::new(r"C:\")));
         assert!(!is_child_of(Path::new(r"C:\"), Path::new(r"C:\")));
     }
 }
