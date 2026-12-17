@@ -255,3 +255,44 @@ pub fn expand(s: &str, env: &dyn Fn(&str) -> Option<String>) -> String {
     out.push_str(rest);
     out
 }
+
+/// A path as the registry may hold it: spaces and surrounding quotes taken off.
+fn unquote(s: &str) -> &str {
+    let s = s.trim();
+    let s = s.strip_prefix('"').unwrap_or(s);
+    s.strip_suffix('"').unwrap_or(s).trim()
+}
+
+/// An icon location as an Uninstall entry's `DisplayIcon` or a class's `IconPath` holds it:
+/// `"C:\…\app.exe",0`, `C:\…\app.exe,-101`, `%ProgramFiles%\…\app.ico`: its file, variables
+/// expanded, and its index (negative: a resource id; none: 0). None when there is no file in it
+/// (empty, or an indirect `@{…}` string).
+pub fn parse_icon_location(
+    s: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<(PathBuf, i32)> {
+    let s = s.trim();
+    if s.is_empty() || s.starts_with('@') {
+        return None;
+    }
+    let (path, index) = if let Some(q) = s.strip_prefix('"') {
+        match q.find('"') {
+            Some(end) => {
+                let rest = q[end + 1..].trim();
+                let index = rest
+                    .strip_prefix(',')
+                    .and_then(|i| i.trim().parse().ok())
+                    .unwrap_or(0);
+                (&q[..end], index)
+            }
+            None => (q, 0),
+        }
+    } else {
+        match s.rsplit_once(',') {
+            Some((p, i)) if i.trim().parse::<i32>().is_ok() => (p, i.trim().parse().unwrap_or(0)),
+            _ => (s, 0),
+        }
+    };
+    let path = expand(unquote(path), env);
+    (!path.is_empty()).then(|| (PathBuf::from(path), index))
+}
