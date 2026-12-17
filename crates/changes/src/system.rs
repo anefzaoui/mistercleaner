@@ -24,9 +24,15 @@
 //!    implementation never starts another process to get more rights (no `TrustedInstaller`, no
 //!    taking ownership): access denied is an answer, [`ErrorKind::AccessDenied`].
 //! 6. **Links are never followed to the target of a change.** Every path a mutating method
-//!    acts on is opened without following a link (`FILE_FLAG_OPEN_REPARSE_POINT`), and every
-//!    registry key without following a symbolic key (`REG_OPTION_OPEN_LINK`; a link key met
-//!    while exporting, removing or importing is [`ErrorKind::AccessDenied`]). The engine checks
+//!    acts on is opened without following a link (`FILE_FLAG_OPEN_REPARSE_POINT`). Every
+//!    registry key, read or written, is opened one part at a time from its hive, each part
+//!    relative to the one above with `REG_OPTION_OPEN_LINK` and checked: a link key anywhere on
+//!    the way, the key itself included, is [`ErrorKind::Changed`] and nothing is read or written
+//!    (`RegCreateKeyExW` and `RegOpenKeyExW` follow a link in the middle of a path;
+//!    `REG_OPTION_OPEN_LINK` covers only the last part). The engine hands only real keys (under
+//!    `HKLM` or `HKU`, native view, `HKU\<SID>_Classes` and `ControlSet###` named as such), so
+//!    no link of Windows' own is on their way; a link key met inside a key being exported or
+//!    imported is [`ErrorKind::AccessDenied`]. The engine checks
 //!    [`System::link_on_path`] and [`System::file_id`] right before it makes each change, and
 //!    passes the file id it read to the method that makes it: the method opens the target by
 //!    handle, compares id, volume and final path on that handle, and acts through it, so a
@@ -155,6 +161,13 @@ pub trait System {
     /// A value; `Ok(None)` when the value or its key is missing. Raw type and bytes exactly
     /// (`RegQueryValueExW`), with no expansion of `REG_EXPAND_SZ`.
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>>;
+
+    /// Whether a link key (`REG_LINK`, made with `REG_OPTION_CREATE_LINK`) is on the key's way,
+    /// the key itself included: each part opened from the hive with `REG_OPTION_OPEN_LINK` and
+    /// checked (`NtQueryKey(KeyFlagsInformation)`, or its `SymbolicLinkValue`). Parts that
+    /// don't exist end the walk. Like [`System::link_on_path`] for files: the engine refuses a
+    /// key with one in the preview, and each method refuses one again on its own handles.
+    fn reg_link_on_path(&self, key: &RegKey) -> SysResult<bool>;
 
     /// Whether a key exists and how much is directly in it; `Ok(None)` when missing.
     fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>>;
