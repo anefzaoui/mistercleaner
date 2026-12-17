@@ -80,3 +80,4 @@ class Globs(unittest.TestCase):
         self.assertFalse(affected.matches("Cargo.toml.bak", "Cargo.toml"))
 
 
+class Manifests(unittest.TestCase):
