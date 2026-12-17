@@ -1,6 +1,7 @@
 """Generates logo candidates for Mister Cleaner through OpenRouter's image endpoint.
 
     python -I tools/art/gen_logo.py <out-folder> --refs idm.jpg mdm.png ccleaner.png [-n 4]
+        [--add "extra directions, appended to the prompt"]
 
 The method that made Mister Download Manager's logo: show the model the original logo (1), what
 Mister Download Manager made of it (2), and the logo to transform the same way (3), and ask for
@@ -97,15 +98,17 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--refs", nargs="+", required=True, help="original, its Mister version, logo to transform")
     ap.add_argument("-n", type=int, default=4)
+    ap.add_argument("--add", default="", help="extra directions appended to the prompt")
     ap.add_argument("--model", default="openai/gpt-image-2.6-sunburst")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     key = api_key()
     refs = [data_url(p) for p in a.refs]
-    (out / "prompt.txt").write_text(PROMPT + "\n", encoding="utf-8")
+    prompt = PROMPT + (" " + a.add.strip() if a.add.strip() else "")
+    (out / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
     results = {}
-    threads = [threading.Thread(target=generate, args=(key, a.model, refs, PROMPT, n, out, results))
+    threads = [threading.Thread(target=generate, args=(key, a.model, refs, prompt, n, out, results))
                for n in range(1, a.n + 1)]
     for t in threads:
         t.start()
