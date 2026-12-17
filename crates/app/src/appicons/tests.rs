@@ -647,3 +647,10 @@ fn notepad_and_the_recycle_bin_load_at_32_and_64_px() {
     assert!(l.settle(WAIT));
     looks_like_an_icon(&l.pixels(&key).unwrap(), 32);
 }
+
+#[cfg(windows)]
+#[test]
+fn the_disk_drive_class_loads() {
+    let p = load(&Source::DeviceClass(DISK_DRIVES), 32).expect("the disk drives' icon");
+    looks_like_an_icon(&p, 32);
+}
