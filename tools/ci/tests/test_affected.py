@@ -386,3 +386,4 @@ class Decide(unittest.TestCase):
         self.assertEqual(d.cargo_args(), "-p t-a -p t-b")
 
 
+class Main(unittest.TestCase):
