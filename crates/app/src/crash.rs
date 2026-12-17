@@ -133,3 +133,45 @@ fn session(dark: bool) -> Session {
         renderer: "OpenGL (glow)".to_owned(),
     }
 }
+
+/// A panic hook, as `std::panic::set_hook` takes it.
+type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+/// A panic as the report has it: its message, where, on which thread, and Rust's backtrace.
+fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
+    Panic {
+        message: info
+            .payload_as_str()
+            .unwrap_or("(a panic without a message)")
+            .to_owned(),
+        location: info.location().map(|l| l.to_string()).unwrap_or_default(),
+        thread: std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .to_owned(),
+        backtrace: std::backtrace::Backtrace::force_capture().to_string(),
+    }
+}
+
+/// The panic hook: `record` has the panic first ([`report_panic`]: the monitor writes its dump),
+/// then the hook it replaces (`previous`, Rust's own) runs, and the panic goes on: on the window
+/// thread it ends Mister Cleaner, on another it ends that thread.
+fn hook(previous: Hook, record: fn(Panic)) -> Hook {
+    Box::new(move |info| {
+        record(panic_of(info));
+        previous(info);
+    })
+}
+
+/// A panic for the report: logged, its log lines in the file, then its message and backtrace to
+/// the monitor and a dump of every thread, this one asking. Once per run.
+fn report_panic(p: Panic) {
+    tracing::error!("panic: {} at {} ({})", p.message, p.location, p.thread);
+    mcl_crash::logs::flush(LOG_FOR_A_REPORT);
+    if let Some(r) = REPORTER.get()
+        && !PANICKED.swap(true, Ordering::AcqRel)
+    {
+        r.panic(&p);
+        crate::win32::dump_now();
+    }
+}
