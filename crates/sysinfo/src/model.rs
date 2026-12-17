@@ -139,6 +139,11 @@ impl Row {
         self.private = true;
         self
     }
+
+    pub fn icon(mut self, key: impl Into<String>) -> Row {
+        self.icon = Some(key.into());
+        self
+    }
 }
 
 impl Chip {
