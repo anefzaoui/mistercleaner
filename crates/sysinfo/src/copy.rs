@@ -201,3 +201,31 @@ pub fn render(
 fn underline(s: &str, c: char) -> String {
     std::iter::repeat_n(c, s.chars().count()).collect()
 }
+
+/// Rows of cells as aligned columns, two spaces apart; a missing cell is blank.
+fn table_lines(rows: &[Vec<Option<String>>], cols: &[usize], right: &[bool]) -> Vec<String> {
+    let width = |c: usize| {
+        rows.iter()
+            .map(|r| r[c].as_deref().map_or(0, |s| s.chars().count()))
+            .max()
+            .unwrap_or(0)
+    };
+    let widths: Vec<usize> = cols.iter().map(|&c| width(c)).collect();
+    rows.iter()
+        .map(|r| {
+            let cells: Vec<String> = cols
+                .iter()
+                .zip(&widths)
+                .map(|(&c, &w)| {
+                    let s = r[c].as_deref().unwrap_or("");
+                    if right[c] {
+                        format!("{s:>w$}")
+                    } else {
+                        format!("{s:<w$}")
+                    }
+                })
+                .collect();
+            cells.join("  ").trim_end().to_string()
+        })
+        .collect()
+}
