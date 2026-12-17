@@ -270,3 +270,73 @@ impl Offer {
         }
     }
 }
+
+/// The made-up report `MCL_CRASH_TEST=report` shows (crash.rs): the window as a real report
+/// fills it, with nothing crashed. Its file is in `crashes` by name only; nothing is written.
+pub fn example(crashes: &Path) -> Offer {
+    let text = EXAMPLE.replace("{version}", &mcl_version::Version::current().display());
+    let report = Report::parse(crashes.join("example-panic.txt"), text);
+    Offer::new(report, 2)
+}
+
+/// [`example`]'s text, in the monitor's own form (report.rs).
+const EXAMPLE: &str = "---- Mister Cleaner crash report ----
+// This one is on us.
+
+Time: 2026-12-17T09:41:07Z
+Description: Mister Cleaner hit an internal error and closed
+Signature: panic in mcl_app::crash::test_tick
+Dump: example-panic.dmp
+Drawing with: OpenGL (glow)
+
+crash test: a panic on purpose (an example report: nothing crashed)
+  at crates\\app\\src\\crash.rs:412:23
+  thread: main
+
+-- Thread that crashed: main (7716) --
+  0: mcl_app::crash::test_tick
+       at crates/app/src/crash.rs:412
+  1: mcl_app::instance::Shell::logic
+       at crates/app/src/instance.rs:333
+  2: eframe::native::epi_integration::EpiIntegration::update
+       at git/checkouts/egui/crates/eframe/src/native/epi_integration.rs:291
+  3: eframe::native::glow_integration::GlowWinitRunning::run_ui_and_paint
+       at git/checkouts/egui/crates/eframe/src/native/glow_integration.rs:548
+  4: winit::platform_impl::windows::event_loop::thread_event_target_callback
+       at git/checkouts/winit/src/platform_impl/windows/event_loop.rs:2240
+  5: user32.dll + 0x10f61
+  6: user32.dll + 0x10a5b
+  7: mcl_app::app
+       at crates/app/src/lib.rs:230
+  8: mistercleaner::main
+       at crates/app/src/main.rs:7
+
+-- What Mister Cleaner was doing (its log) --
+2026-12-17T09:41:04.112Z  INFO main mcl_app::startup: Mister Cleaner {version} (64-bit) starting on Windows 11 Pro 64-bit (24H2, build 26100), elevated, process 7716
+2026-12-17T09:41:04.120Z  INFO main mcl_app::startup: data folder (this copy's): ~\\AppData\\Roaming\\MisterCleaner
+2026-12-17T09:41:04.391Z  INFO main mcl_app::crash: crash reports on: monitor 8120
+2026-12-17T09:41:07.402Z  WARN main mcl_app::crash: crash test: Panic, on purpose
+2026-12-17T09:41:07.405Z ERROR main mcl_app::crash: panic: crash test: a panic on purpose at crates\\app\\src\\crash.rs:412:23 (main)
+
+-- System details --
+Mister Cleaner: {version} (not recorded)
+Installed with: Built from source (debug)
+System: Windows 11 Pro 64-bit (24H2, build 26100) (x86_64)
+Language: English
+Theme: light
+Program: ~\\MisterCleaner\\mistercleaner.exe
+Running for: 3 s
+Section open: health
+Running: none
+Items found: 0
+Windows open: main
+Display scale: 1
+
+-- Thread crash monitor connector (8124) --
+  0: ntdll.dll + 0xa0d94
+  1: KERNELBASE.dll + 0x6a8b5
+
+-- Modules --
+0x7ff6a1c40000  mistercleaner.exe                {version}            0A1B2C3D4E5F60718293A4B5C6D7E8F91
+0x7ffd3e2f0000  ntdll.dll                        10.0.26100.2454  3C9C1C1E4E0C1F4A9C5B8E2A1D7F6E5B1
+";
