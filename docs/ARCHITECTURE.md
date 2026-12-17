@@ -31,13 +31,30 @@ move it where Mister Cleaner's folder goes.
 2. A portable copy's `data` folder: a copy is portable when the file `mistercleaner.portable` is
    beside the program (a `data` folder alone is not enough: an elevated app can write one
    anywhere, Program Files included). The folder is made when missing, and must take a test write.
-3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`. One an elevated copy refuses
-   only for who made it or who can change it is set aside and made new (below), rather than
-   passed over for the next: settings never split between the two.
+3. The profile's `AppData\Roaming\MisterCleaner`, then its `AppData\Local\MisterCleaner`: fixed
+   places in the account's profile folder, which the app finds in the machine's list of profiles
+   (`ProfileImagePath` under `HKLM\...\ProfileList`, by the SID of its own token; `win32.rs`),
+   which only administrators can change. Not the account's known folders (`%APPDATA%`): those
+   come from its own settings (`User Shell Folders` in HKCU), which any of its programs can point
+   anywhere, unelevated (#83). So an AppData redirected elsewhere (folder redirection to a share
+   included) isn't followed: the data stays in the profile on this PC. The value is expanded by
+   the system's own folder (`%SystemDrive%`, `%SystemRoot%`), never by the environment, which is
+   the account's to set too; with no profile found, there is no profile place, and the log says
+   why. One an elevated copy refuses only for who made it or who can change it is set aside and
+   made new (below), rather than passed over for the next: settings never split between the two.
+   Test builds may give a profile folder of their own (`MCL_PROFILE_DIR`, read as
+   `MCL_DATA_DIR` is), so its places can be checked without touching the account's.
 
-The place taken is made when missing, then held for the run (`win32.rs`): opened without sharing
-delete, so no one can rename, remove or replace it, nor move a folder above it, until the app
-ends, and checked through that handle, so what was checked is what stays: a folder, not a link
+The place taken is reached from the root of its drive through held handles (`win32.rs`), never
+by a second look at the path's text: each folder on the way is opened by the path Windows gives
+the folder before it (no link in it) plus the next name, the link not followed, and held without
+sharing delete until the walk is over, so nothing on the way can be renamed and replaced by a link
+meanwhile. A link on the way is judged through its own handle and its folder's, and followed only
+when an administrator made it and keeps it, whenever it was put there: a junction swapped in
+after the path was first checked is refused all the same (#83). A missing folder is made in the
+folder held before it. Then the place is held for the run: opened without sharing delete, so no
+one can rename, remove or replace it, nor move a folder above it, until the app ends, and checked
+through that handle, so what was checked is what stays: a folder, not a link
 nor a file; and, in an elevated copy, one the user's unelevated programs neither made nor can
 change (owned by the Administrators, the system or TrustedInstaller, giving them no right to
 change it). A folder they made beforehand, waiting where Mister Cleaner's goes or left by a copy
@@ -73,6 +90,9 @@ own folder, never over anything that has that name already.
 
 A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
 be held: the log says so in words, and the folder is used again once that program lets go. A
+profile's place found busy so is tried again for up to a second first (#84): another copy starting
+at the same moment may be setting it aside, and both copies then end in the same folder, so
+single instance holds between them. A
 folder made at this start (none was there: a first start, or one renamed or removed since the
 last run) is said in the log too, and one made in place of a folder set aside says that instead.
 
@@ -85,9 +105,11 @@ folder above it is theirs, so the hold is what keeps the folder itself where it 
 in a development copy that isn't elevated. No one else.
 
 The places for Mister Cleaner's other folders of its own (backups, tools: `writable.rs`, when
-the data folder's can't be written) are taken the same way before anything is written in them:
-never through a link, held for the run, and, by an elevated copy, refused when the user's
-unelevated programs made them or can change them. The path used is the one the hold gives.
+the data folder's can't be written: the profile's Local and Roaming application data, found as
+the data folder's are, then the temporary folder) are taken the same way before anything is
+written in them: never through a link, held for the run, and, by an elevated copy, refused when
+the user's unelevated programs made them or can change them. The path used is the one the hold
+gives.
 
 With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
 folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
