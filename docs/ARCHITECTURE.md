@@ -46,6 +46,27 @@ it would stay. From then on the data folder is the path the held folder has, lin
 moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
 elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
 
+A profile's folder refused that way (a profile copied back from a backup, a development copy's
+leftovers, a program that made it first) would otherwise be lost for good: every elevated run
+would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
+`MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
+rule, takes nothing from the old folder, says so in the log, and leaves a note in the new folder
+for the window to show (shown once settings land, #16). Only a folder judged for sure is set
+aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
+whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
+through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
+another program holds open stays as it is, and the next place is used. It is set aside once per
+run: a folder made there again meanwhile is passed over. The rename can't be turned against
+anything else: the folder is opened (the link not followed, without sharing delete) and checked
+through that handle, the way to it is checked for links once it is open (a folder above one open
+so can't be moved), and it is renamed through the same handle, to a name alone in its own folder,
+never over anything that has that name already.
+
+A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
+be held: the log says so in words, and the folder is used again once that program lets go. A
+folder made at this start (none was there: a first start, or one renamed or removed since the
+last run) is said in the log too.
+
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
 inherited, and owned by the Administrators when Mister Cleaner runs elevated: full control for
