@@ -389,7 +389,7 @@ fn a_hand_over_line_carries_its_id() {
 #[test]
 fn secrets_compare_whole() {
     assert!(same_secret("abc", "abc"));
-    assert!(!same_secret("abc", "abd") && !same_secret("abc", "ab"));
+    assert!(!same_secret("abc", "abx") && !same_secret("abc", "ab"));
 }
 
 #[test]
