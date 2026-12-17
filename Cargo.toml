@@ -44,6 +44,12 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # The time on the log's own lines ("… lines were dropped").
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Custom Clean's definitions (crates/cleaners): BleachBit's CleanerML files are XML, and some of
+# their actions filter names with regular expressions.
+roxmltree = "0.21.3"
+regex = { version = "1.12", default-features = false, features = ["std", "perf", "unicode"] }
+# Tests: the vendored definitions' SHA-256 against their manifest (crates/cleaners/data).
+sha2 = "0.11.3"
 # Tests: temporary folders only, removed when a test ends.
 tempfile = "3.27.0"
 # Signed updates (crates/update), at the versions Mister Download Manager's lock has: the

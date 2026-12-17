@@ -1,0 +1,875 @@
+//! Analyze: what the selected items would clean, found without changing anything.
+//!
+//! The walk's promises:
+//! - it never follows a reparse point (a junction, a symbolic link, a mount point; also cloud
+//!   placeholders and other reparse files): it neither enters nor lists one, and counts it;
+//! - it never leaves the folders an item declares: it only goes down from them, through what it
+//!   listed itself, and refuses `.` and `..` names;
+//! - it never lists anything in or above a protected folder (Mister Cleaner's own), whatever
+//!   spelling names it: every path it builds is the folder's real one (long names, the case the
+//!   file system has), and the protected folders are made real the same way first;
+//! - it stops at the [`Limits`] (entries looked at, targets listed, depth, time) and says so.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use regex::Regex;
+
+use crate::env::Env;
+use crate::model::{Detect, EntryKind, Exclude, FileRule, FolderPolicy, Item, Rule};
+use crate::pattern::{self, Dialect, Glob, PathPattern};
+use crate::registry::{RegKey, RegistryView};
+
+/// One thing to clean: the hand-over to the change engine, which backs it up and applies it.
+/// The list can go stale: the change engine opens each target again without following links and
+/// re-checks reparse points, the item's folders and the protected folders before it acts (see
+/// docs/ARCHITECTURE.md).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// Delete the file, or with `truncate` empty it. `size` is its size when Analyze saw it.
+    /// Emptying a file with more than one hard link would empty its other names too: the change
+    /// engine checks the link count and refuses (this crate can't read it in safe stable Rust).
+    File {
+        path: PathBuf,
+        size: u64,
+        truncate: bool,
+    },
+    /// Remove the folder only if it is empty once the files listed before it are gone.
+    Folder { path: PathBuf },
+    /// Delete the value.
+    RegistryValue { key: RegKey, name: String },
+    /// Delete the key with everything under it.
+    RegistryKey { key: RegKey },
+}
+
+/// When Analyze stops early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// Folder entries looked at, across every item.
+    pub max_entries: u64,
+    /// Targets listed, across every item.
+    pub max_targets: usize,
+    /// Folders below an item's folder.
+    pub max_depth: usize,
+    /// Wall time.
+    pub max_time: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            max_entries: 500_000,
+            max_targets: 200_000,
+            max_depth: 64,
+            max_time: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Which limit stopped Analyze.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    Entries,
+    Targets,
+    Time,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Folders never listed nor entered, nor removed as an emptied parent: Mister Cleaner's own
+    /// (its program and data folders, its backups).
+    pub protected: Vec<PathBuf>,
+    pub limits: Limits,
+}
+
+/// What was left out, and why.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Skipped {
+    pub reparse_points: u64,
+    pub protected: u64,
+    pub excluded: u64,
+    /// Folders or entries that could not be read (no access, gone meanwhile).
+    pub unreadable: u64,
+    /// Folders deeper than [`Limits::max_depth`].
+    pub too_deep: u64,
+}
+
+/// One item's findings.
+#[derive(Clone, Debug, Default)]
+pub struct ItemReport {
+    pub item: String,
+    pub targets: Vec<Target>,
+    /// Files' bytes (each file counted once, for the first item that lists it).
+    pub bytes: u64,
+    pub files: u64,
+    pub skipped: Skipped,
+    /// Paths it could not use: an unknown variable, a path that isn't local and absolute, a
+    /// regular expression Rust's engine doesn't take.
+    pub unresolved: Vec<String>,
+    /// In-file edits it names but doesn't measure (`chrome.history: <path>`).
+    pub in_file: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Analysis {
+    pub items: Vec<ItemReport>,
+    pub stopped: Option<Stopped>,
+    pub entries_seen: u64,
+}
+
+impl Analysis {
+    pub fn bytes(&self) -> u64 {
+        self.items.iter().map(|i| i.bytes).sum()
+    }
+
+    pub fn files(&self) -> u64 {
+        self.items.iter().map(|i| i.files).sum()
+    }
+
+    /// Every target once, in the order to apply them: files, then folders deepest first, then
+    /// registry values, then keys.
+    pub fn plan(&self) -> Vec<Target> {
+        let mut seen = HashSet::new();
+        let mut out: Vec<Target> = self
+            .items
+            .iter()
+            .flat_map(|i| i.targets.iter())
+            .filter(|t| seen.insert(identity(t)))
+            .cloned()
+            .collect();
+        out.sort_by_key(|t| match t {
+            Target::File { .. } => (0, 0),
+            Target::Folder { path } => (1, usize::MAX - path.components().count()),
+            Target::RegistryValue { .. } => (2, 0),
+            Target::RegistryKey { .. } => (3, 0),
+        });
+        out
+    }
+}
+
+fn identity(t: &Target) -> String {
+    match t {
+        Target::File { path, .. } => format!("f:{}", fold_path(path)),
+        Target::Folder { path } => format!("d:{}", fold_path(path)),
+        Target::RegistryValue { key, name } => format!("v:{}|{}", key, name).to_lowercase(),
+        Target::RegistryKey { key } => format!("k:{key}").to_lowercase(),
+    }
+}
+
+fn fold_path(p: &Path) -> String {
+    p.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+/// Whether `child` sits directly in `dir`, compared as folded text (both are real paths).
+fn is_child_of(child: &Path, dir: &Path) -> bool {
+    let fold = |p: &Path| fold_path(p).trim_end_matches('\\').to_string();
+    child
+        .parent()
+        .is_some_and(|parent| fold(parent) == fold(dir))
+}
+
+/// Lists what `items` would clean. Reads folders and asks `registry`; changes nothing.
+pub fn analyze(
+    items: &[&Item],
+    env: &Env,
+    registry: &dyn RegistryView,
+    options: &Options,
+) -> Analysis {
+    let mut walk = Walk {
+        env,
+        limits: options.limits,
+        protected: options
+            .protected
+            .iter()
+            .map(|p| fold_path(&real_or_lexical(p)))
+            .collect(),
+        start: Instant::now(),
+        entries: 0,
+        targets: 0,
+        stopped: None,
+        counted: HashSet::new(),
+        real: HashMap::new(),
+    };
+    let mut out = Analysis::default();
+    for item in items {
+        let mut report = ItemReport {
+            item: item.id.clone(),
+            ..ItemReport::default()
+        };
+        let excludes = Excludes::new(item, env, &mut report);
+        for rule in &item.rules {
+            if walk.stopped.is_some() {
+                break;
+            }
+            match rule {
+                Rule::Files(r) => walk.files(r, &excludes, &mut report),
+                Rule::Registry { key, value } => registry_target(
+                    key,
+                    value.as_deref(),
+                    registry,
+                    &excludes,
+                    &mut walk,
+                    &mut report,
+                ),
+                Rule::InFile { command, path } => report.in_file.push(format!("{command}: {path}")),
+            }
+        }
+        out.items.push(report);
+    }
+    out.stopped = walk.stopped;
+    out.entries_seen = walk.entries;
+    out
+}
+
+fn registry_target(
+    key: &RegKey,
+    value: Option<&str>,
+    registry: &dyn RegistryView,
+    excludes: &Excludes,
+    walk: &mut Walk,
+    report: &mut ItemReport,
+) {
+    if excludes.registry(key, value) {
+        report.skipped.excluded += 1;
+        return;
+    }
+    let exists = match value {
+        Some(name) => registry.value_exists(key, name),
+        None => registry.key_exists(key),
+    };
+    if !exists {
+        return;
+    }
+    if value.is_none() {
+        // A whole key goes with everything under it: never when an exclusion lies inside it
+        // (the exclusion would go too), and never a key that is too broad to delete whole.
+        if let Some(inside) = excludes.registry_inside(key) {
+            report.unresolved.push(format!(
+                "{key}: not deleted whole, the exclusion {inside} lies inside it"
+            ));
+            return;
+        }
+        if let Some(why) = crate::registry::too_broad(key) {
+            report
+                .unresolved
+                .push(format!("{key}: not deleted whole, {why}"));
+            return;
+        }
+    }
+    let target = match value {
+        Some(name) => Target::RegistryValue {
+            key: key.clone(),
+            name: name.to_string(),
+        },
+        None => Target::RegistryKey { key: key.clone() },
+    };
+    walk.push(report, target);
+}
+
+/// An item's exclusions, expanded.
+struct Excludes {
+    files: Vec<(PathPattern, Vec<Glob>)>,
+    trees: Vec<(PathPattern, Vec<Glob>)>,
+    registry: Vec<(RegKey, Option<String>)>,
+}
+
+impl Excludes {
+    fn new(item: &Item, env: &Env, report: &mut ItemReport) -> Excludes {
+        let mut x = Excludes {
+            files: Vec::new(),
+            trees: Vec::new(),
+            registry: Vec::new(),
+        };
+        for e in &item.excludes {
+            let (folder, names, tree) = match e {
+                Exclude::Files { folder, names } => (folder, names, false),
+                Exclude::Tree { folder, names } => (folder, names, true),
+                Exclude::Registry { key, value } => {
+                    x.registry.push((key.clone(), value.clone()));
+                    continue;
+                }
+            };
+            match pattern::expand(folder, env, Dialect::Winapp2) {
+                Ok(patterns) => {
+                    let names: Vec<Glob> = names
+                        .iter()
+                        .map(|n| Glob::parse(n, Dialect::Winapp2))
+                        .collect();
+                    for p in patterns.into_iter().map(real_prefix) {
+                        if tree {
+                            x.trees.push((p, names.clone()));
+                        } else {
+                            x.files.push((p, names.clone()));
+                        }
+                    }
+                }
+                Err(e) => report.unresolved.push(format!("exclude: {e}")),
+            }
+        }
+        x
+    }
+
+    fn path(&self, path: &Path) -> bool {
+        let names: Vec<String> = path_names(path);
+        let Some((drive, names)) = names.split_first() else {
+            return false;
+        };
+        let name = names.last().map(String::as_str).unwrap_or_default();
+        let masks_match =
+            |masks: &[Glob]| masks.is_empty() || masks.iter().any(|m| m.matches(name));
+        self.files.iter().any(|(p, masks)| {
+            p.drive.eq_ignore_ascii_case(drive)
+                && names.len() == p.names.len() + 1
+                && prefix_matches(&p.names, names)
+                && masks_match(masks)
+        }) || self.trees.iter().any(|(p, masks)| {
+            p.drive.eq_ignore_ascii_case(drive)
+                && names.len() > p.names.len()
+                && prefix_matches(&p.names, names)
+                && masks_match(masks)
+        })
+    }
+
+    /// An exclusion at or below `key`, which deleting `key` whole would take with it.
+    fn registry_inside(&self, key: &RegKey) -> Option<String> {
+        self.registry.iter().find_map(|(k, v)| {
+            let inside = k.hive == key.hive
+                && (k.path.eq_ignore_ascii_case(&key.path)
+                    || k.path
+                        .to_lowercase()
+                        .starts_with(&format!("{}\\", key.path.to_lowercase())));
+            inside.then(|| match v {
+                Some(v) => format!("{k}|{v}"),
+                None => k.to_string(),
+            })
+        })
+    }
+
+    fn registry(&self, key: &RegKey, value: Option<&str>) -> bool {
+        self.registry.iter().any(|(k, v)| {
+            let under = key.hive == k.hive
+                && (key.path.eq_ignore_ascii_case(&k.path)
+                    || key
+                        .path
+                        .to_lowercase()
+                        .starts_with(&format!("{}\\", k.path.to_lowercase())));
+            under
+                && match v {
+                    None => true,
+                    Some(v) => value.is_some_and(|value| value.eq_ignore_ascii_case(v)),
+                }
+        })
+    }
+}
+
+/// The pattern with its leading literal names replaced by the real path of the deepest of them
+/// that exists, so it compares with the real paths the walk builds (an environment value may use
+/// a short 8.3 name).
+fn real_prefix(mut p: PathPattern) -> PathPattern {
+    let literal = p
+        .names
+        .iter()
+        .take_while(|g| g.as_literal().is_some())
+        .count();
+    for n in (1..=literal).rev() {
+        let mut path = PathBuf::from(format!("{}\\", p.drive));
+        for g in &p.names[..n] {
+            path.push(g.as_literal().unwrap_or_default());
+        }
+        if let Some(real) = real_path(&path) {
+            let names = path_names(&real);
+            if let Some((drive, rest)) = names.split_first() {
+                let mut out: Vec<Glob> = rest.iter().map(|n| Glob::literal(n)).collect();
+                out.extend(p.names.drain(n..));
+                p.drive = drive.to_ascii_uppercase();
+                p.names = out;
+            }
+            break;
+        }
+    }
+    p
+}
+
+fn prefix_matches(pattern: &[Glob], names: &[String]) -> bool {
+    pattern.iter().zip(names).all(|(g, n)| g.matches(n))
+}
+
+/// A path as names, the drive first (`C:`), without the separators.
+fn path_names(path: &Path) -> Vec<String> {
+    path.to_string_lossy()
+        .split(['\\', '/'])
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+struct Walk<'a> {
+    env: &'a Env,
+    limits: Limits,
+    protected: Vec<String>,
+    start: Instant,
+    entries: u64,
+    targets: usize,
+    stopped: Option<Stopped>,
+    /// Files already counted in an earlier item's bytes.
+    counted: HashSet<String>,
+    /// Real paths already looked up: a folder name as a definition or the environment spells it,
+    /// and the folder's real path (`None`: not a plain local folder).
+    real: HashMap<PathBuf, Option<PathBuf>>,
+}
+
+/// The real path of an existing file or folder: long names, the file system's case, no `\\?\`
+/// prefix, no trailing dots or spaces. `None` when it can't be opened or isn't on a local drive.
+pub fn real_path(path: &Path) -> Option<PathBuf> {
+    let canonical = fs::canonicalize(path).ok()?;
+    let text = canonical.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => Some(PathBuf::from(rest)),
+        Some(_) => None,
+        None => Some(canonical),
+    }
+}
+
+/// The real path when it exists, else the path as given without a `\\?\` prefix.
+fn real_or_lexical(path: &Path) -> PathBuf {
+    real_path(path).unwrap_or_else(|| {
+        let text = path.to_string_lossy();
+        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_string())
+    })
+}
+
+struct Compiled {
+    regex: Option<Regex>,
+    nregex: Option<Regex>,
+    wholeregex: Option<Regex>,
+    nwholeregex: Option<Regex>,
+}
+
+/// What a folder entry is, read without following it.
+enum Kind {
+    File(u64),
+    Folder,
+    Reparse,
+}
+
+fn kind_of(meta: &fs::Metadata) -> Kind {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Kind::Reparse;
+        }
+    }
+    if meta.file_type().is_symlink() {
+        Kind::Reparse
+    } else if meta.is_dir() {
+        Kind::Folder
+    } else {
+        Kind::File(meta.len())
+    }
+}
+
+/// Reads what `path` is without following it (a junction or link is reported as such).
+fn kind_at(path: &Path) -> Option<Kind> {
+    fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
+}
+
+impl Walk<'_> {
+    fn over(&mut self) -> bool {
+        if self.stopped.is_none() {
+            if self.entries >= self.limits.max_entries {
+                self.stopped = Some(Stopped::Entries);
+            } else if self.targets >= self.limits.max_targets {
+                self.stopped = Some(Stopped::Targets);
+            } else if self.start.elapsed() >= self.limits.max_time {
+                self.stopped = Some(Stopped::Time);
+            }
+        }
+        self.stopped.is_some()
+    }
+
+    fn push(&mut self, report: &mut ItemReport, target: Target) {
+        if self.over() {
+            return;
+        }
+        if let Target::File { path, size, .. } = &target {
+            report.files += 1;
+            if self.counted.insert(fold_path(path)) {
+                report.bytes += size;
+            }
+        }
+        self.targets += 1;
+        report.targets.push(target);
+    }
+
+    fn real(&mut self, path: &Path) -> Option<PathBuf> {
+        if let Some(r) = self.real.get(path) {
+            return r.clone();
+        }
+        let r = real_path(path);
+        self.real.insert(path.to_path_buf(), r.clone());
+        r
+    }
+
+    /// Whether `path` is protected, or (`or_above`) holds a protected folder.
+    fn is_protected(&self, path: &Path, or_above: bool) -> bool {
+        let p = fold_path(path);
+        self.protected
+            .iter()
+            .any(|q| under(&p, q) || (or_above && under(q, &p)))
+    }
+
+    fn files(&mut self, rule: &FileRule, excludes: &Excludes, report: &mut ItemReport) {
+        let patterns = match pattern::expand(&rule.folder, self.env, rule.dialect) {
+            Ok(p) => p,
+            Err(e) => {
+                report.unresolved.push(e.to_string());
+                return;
+            }
+        };
+        let compiled = match compile(rule) {
+            Ok(c) => c,
+            Err(e) => {
+                report.unresolved.push(e);
+                return;
+            }
+        };
+        let names: Vec<Glob> = rule
+            .names
+            .iter()
+            .map(|n| Glob::parse(n, rule.dialect))
+            .collect();
+        for p in patterns {
+            for folder in self.folders(&p, report) {
+                if self.over() {
+                    return;
+                }
+                self.in_folder(&folder, 0, rule, &names, &compiled, excludes, report);
+                if rule.folders == FolderPolicy::SubfoldersAndSelf {
+                    self.folder_target(&folder, rule, &compiled, excludes, report);
+                }
+            }
+        }
+    }
+
+    /// The folders a pattern matches, found by listing from its drive down; never through a
+    /// reparse point, never into a protected folder.
+    fn folders(&mut self, p: &PathPattern, report: &mut ItemReport) -> Vec<PathBuf> {
+        let mut current = vec![PathBuf::from(format!("{}\\", p.drive))];
+        for glob in &p.names {
+            let mut next = Vec::new();
+            for dir in current {
+                if self.over() {
+                    return Vec::new();
+                }
+                match glob.as_literal() {
+                    Some(name) => {
+                        let path = dir.join(name);
+                        self.entries += 1;
+                        match kind_at(&path) {
+                            Some(Kind::Folder) => {
+                                // The folder's real path: a short (8.3) name or another spelling
+                                // becomes the one protected folders are compared with. The
+                                // folder was just seen not to be a reparse point, and every
+                                // folder above it was too, so this follows no link.
+                                let Some(real) = self.real(&path) else {
+                                    report.skipped.unreadable += 1;
+                                    continue;
+                                };
+                                // The real path must still be a child of the folder it was
+                                // looked up in: anything else (a link swapped in after the
+                                // check above, a name Windows reads as another path) left it.
+                                if !is_child_of(&real, &dir) {
+                                    report.skipped.reparse_points += 1;
+                                    continue;
+                                }
+                                if self.is_protected(&real, false) {
+                                    report.skipped.protected += 1
+                                } else {
+                                    next.push(real)
+                                }
+                            }
+                            Some(Kind::Reparse) => report.skipped.reparse_points += 1,
+                            _ => {}
+                        }
+                    }
+                    _ => {
+                        let Ok(read) = fs::read_dir(&dir) else {
+                            report.skipped.unreadable += 1;
+                            continue;
+                        };
+                        for entry in read {
+                            if self.over() {
+                                break;
+                            }
+                            self.entries += 1;
+                            let Ok(entry) = entry else {
+                                report.skipped.unreadable += 1;
+                                continue;
+                            };
+                            let name = entry.file_name().to_string_lossy().into_owned();
+                            if !glob.matches(&name) {
+                                continue;
+                            }
+                            match entry.metadata().map(|m| kind_of(&m)) {
+                                Ok(Kind::Folder) if self.is_protected(&entry.path(), false) => {
+                                    report.skipped.protected += 1
+                                }
+                                Ok(Kind::Folder) => next.push(entry.path()),
+                                Ok(Kind::Reparse) => report.skipped.reparse_points += 1,
+                                Ok(Kind::File(_)) => {}
+                                Err(_) => report.skipped.unreadable += 1,
+                            }
+                        }
+                    }
+                }
+            }
+            current = next;
+        }
+        current
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn in_folder(
+        &mut self,
+        folder: &Path,
+        depth: usize,
+        rule: &FileRule,
+        names: &[Glob],
+        compiled: &Compiled,
+        excludes: &Excludes,
+        report: &mut ItemReport,
+    ) {
+        let Ok(read) = fs::read_dir(folder) else {
+            report.skipped.unreadable += 1;
+            return;
+        };
+        let name_ok = |name: &str| names.is_empty() || names.iter().any(|g| g.matches(name));
+        // Each entry is handled as the listing gives it, so a huge folder costs no memory; NTFS
+        // lists names in order, so two runs list the same targets in the same order.
+        for entry in read {
+            if self.over() {
+                return;
+            }
+            self.entries += 1;
+            let Ok(entry) = entry else {
+                report.skipped.unreadable += 1;
+                continue;
+            };
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let kind = entry.metadata().map(|m| kind_of(&m)).map_err(|_| ());
+            debug_assert!(path.starts_with(folder));
+            match kind {
+                Err(()) => report.skipped.unreadable += 1,
+                Ok(Kind::Reparse) => report.skipped.reparse_points += 1,
+                Ok(_) if self.is_protected(&path, false) => report.skipped.protected += 1,
+                Ok(Kind::File(size)) => {
+                    if !name_ok(&name) || rule.only == Some(EntryKind::Folder) {
+                        continue;
+                    }
+                    if !compiled.accepts(&name, &path) {
+                        continue;
+                    }
+                    if excludes.path(&path) {
+                        report.skipped.excluded += 1;
+                        continue;
+                    }
+                    let target = Target::File {
+                        path,
+                        size,
+                        truncate: rule.truncate,
+                    };
+                    self.push(report, target);
+                }
+                Ok(Kind::Folder) => {
+                    if rule.recurse {
+                        if depth + 1 > self.limits.max_depth {
+                            report.skipped.too_deep += 1;
+                            continue;
+                        }
+                        self.in_folder(&path, depth + 1, rule, names, compiled, excludes, report);
+                        if matches!(
+                            rule.folders,
+                            FolderPolicy::Subfolders | FolderPolicy::SubfoldersAndSelf
+                        ) {
+                            self.folder_target(&path, rule, compiled, excludes, report);
+                        }
+                    } else if rule.folders == FolderPolicy::Matching && name_ok(&name) {
+                        self.folder_target(&path, rule, compiled, excludes, report);
+                    }
+                }
+            }
+        }
+    }
+
+    fn folder_target(
+        &mut self,
+        path: &Path,
+        rule: &FileRule,
+        compiled: &Compiled,
+        excludes: &Excludes,
+        report: &mut ItemReport,
+    ) {
+        if rule.only == Some(EntryKind::File) {
+            return;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if !compiled.accepts(&name, path) {
+            return;
+        }
+        if self.is_protected(path, true) {
+            report.skipped.protected += 1;
+            return;
+        }
+        if excludes.path(path) {
+            report.skipped.excluded += 1;
+            return;
+        }
+        self.push(
+            report,
+            Target::Folder {
+                path: path.to_path_buf(),
+            },
+        );
+    }
+}
+
+/// `p` is `q` or below it (both folded).
+fn under(p: &str, q: &str) -> bool {
+    let q = q.trim_end_matches('\\');
+    p == q || (p.starts_with(q) && p[q.len()..].starts_with('\\'))
+}
+
+fn compile(rule: &FileRule) -> Result<Compiled, String> {
+    let one = |r: &Option<String>| -> Result<Option<Regex>, String> {
+        r.as_deref()
+            .map(|r| Regex::new(r).map_err(|e| format!("regular expression {r}: {e}")))
+            .transpose()
+    };
+    Ok(Compiled {
+        regex: one(&rule.filter.regex)?,
+        nregex: one(&rule.filter.nregex)?,
+        wholeregex: one(&rule.filter.wholeregex)?,
+        nwholeregex: one(&rule.filter.nwholeregex)?,
+    })
+}
+
+impl Compiled {
+    fn accepts(&self, name: &str, path: &Path) -> bool {
+        let whole = path.to_string_lossy();
+        self.regex.as_ref().is_none_or(|r| r.is_match(name))
+            && self.nregex.as_ref().is_none_or(|r| !r.is_match(name))
+            && self.wholeregex.as_ref().is_none_or(|r| r.is_match(&whole))
+            && self
+                .nwholeregex
+                .as_ref()
+                .is_none_or(|r| !r.is_match(&whole))
+    }
+}
+
+/// Whether each item's application is there (see [`crate::detected`]), within one shared
+/// budget: `None` for the items not checked once the limits ran out.
+pub fn detect_all(
+    items: &[&Item],
+    env: &Env,
+    registry: &dyn RegistryView,
+    limits: &Limits,
+) -> Vec<Option<bool>> {
+    let mut walk = Walk::new(env, *limits);
+    items
+        .iter()
+        .map(|item| {
+            if walk.over() {
+                return None;
+            }
+            let found = item.detect.is_empty()
+                || item.detect.iter().any(|d| match d {
+                    Detect::RegistryKey(key) => registry.key_exists(key),
+                    Detect::Special(_) => true,
+                    Detect::Path(path) => exists(&mut walk, path),
+                });
+            // A check cut short by the limits is not an answer.
+            (!walk.over() || found).then_some(found)
+        })
+        .collect()
+}
+
+impl<'a> Walk<'a> {
+    fn new(env: &'a Env, limits: Limits) -> Walk<'a> {
+        Walk {
+            env,
+            limits,
+            protected: Vec::new(),
+            start: Instant::now(),
+            entries: 0,
+            targets: 0,
+            stopped: None,
+            counted: HashSet::new(),
+            real: HashMap::new(),
+        }
+    }
+}
+
+/// Whether a Winapp2 path pattern (`DetectFile`) names a file or folder that exists, found
+/// without following reparse points.
+fn exists(walk: &mut Walk, path: &str) -> bool {
+    let Ok(patterns) = pattern::expand(path, walk.env, Dialect::Winapp2) else {
+        return false;
+    };
+    let mut scratch = ItemReport::default();
+    patterns.into_iter().any(|mut p| {
+        let Some(last) = p.names.pop() else {
+            return false;
+        };
+        walk.folders(&p, &mut scratch)
+            .into_iter()
+            .any(|dir| match last.as_literal() {
+                Some(name) => {
+                    matches!(kind_at(&dir.join(name)), Some(Kind::File(_) | Kind::Folder))
+                }
+                None => fs::read_dir(&dir).is_ok_and(|read| {
+                    read.flatten().any(|e| {
+                        last.matches(&e.file_name().to_string_lossy())
+                            && e.metadata()
+                                .is_ok_and(|m| !matches!(kind_of(&m), Kind::Reparse))
+                    })
+                }),
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_real_path_must_stay_in_its_folder() {
+        assert!(is_child_of(Path::new(r"C:\Data"), Path::new(r"C:\")));
+        assert!(is_child_of(
+            Path::new(r"C:\Data\A\Local"),
+            Path::new(r"c:\data\a")
+        ));
+        assert!(is_child_of(
+            Path::new(r"C:\Data\A\Local"),
+            Path::new(r"C:\Data\A\")
+        ));
+        // A folder that resolved somewhere else (a swapped-in link, a drive in the name).
+        assert!(!is_child_of(
+            Path::new(r"C:\Windows"),
+            Path::new(r"C:\Data\A\Local\App")
+        ));
+        assert!(!is_child_of(
+            Path::new(r"C:\Data\A\Local\App\Sub"),
+            Path::new(r"C:\Data\A")
+        ));
+        assert!(!is_child_of(Path::new(r"D:\Data"), Path::new(r"C:\")));
+        assert!(!is_child_of(Path::new(r"C:\"), Path::new(r"C:\")));
+    }
+}

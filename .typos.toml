@@ -6,6 +6,9 @@
 extend-exclude = [
   # Vendored or generated files, kept as they came.
   # "third_party/",
+  # Cleaner definitions from BleachBit, CleanerML and Winapp2, kept exactly as upstream wrote
+  # them (application names, file names, upstream's own spellings).
+  "crates/cleaners/data/",
 ]
 
 [default]
