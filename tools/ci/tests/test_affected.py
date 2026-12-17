@@ -66,3 +66,8 @@ class Globs(unittest.TestCase):
         self.assertTrue(affected.matches("tools/ci/tests/x.py", "tools/ci/**"))
         self.assertFalse(affected.matches("tools/cix/a.py", "tools/ci/**"))
 
+    def test_question_mark_is_one_character(self):
+        self.assertTrue(affected.matches("a1.txt", "a?.txt"))
+        self.assertFalse(affected.matches("a/.txt", "a?.txt"))
+        self.assertFalse(affected.matches("a12.txt", "a?.txt"))
+
