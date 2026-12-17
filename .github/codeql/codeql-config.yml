@@ -1,0 +1,11 @@
+# CodeQL's configuration (codeql.yml reads it for every language).
+#
+# Leave out only code that isn't the project's own or never ships: vendored third-party code,
+# generated files, test servers and lab scripts. Say why on each line, so a reviewer can check the
+# reason still holds. Everything else is analysed, with every query.
+paths-ignore:
+  # AI Rulebook's toolbox, checked out by some workflows; not part of this repository.
+  - .rulebook-toolbox
+  # Examples (uncomment and adapt):
+  # - third_party       # vendored libraries, kept as they came
+  # - "**/generated"    # code made by a generator from a checked-in source

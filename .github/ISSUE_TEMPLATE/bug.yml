@@ -1,0 +1,69 @@
+# The bug report form. Every report carries the version and system it happened on, and the steps
+# to make it happen: what a maintainer needs to reproduce it before anything else.
+# Change the "Where" options to the parts of your project; keep "Something else" last.
+name: Bug report
+description: Something in the project doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. A security problem? Please don't report it here: see [SECURITY.md](../blob/HEAD/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version you use (`--version`, the About page, or the commit if you built it yourself).
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The operating system and its version, and anything else that matters (browser, runtime, device).
+      placeholder: Windows 11 24H2, macOS 15, Ubuntu 24.04, Node.js 22, Chrome 131
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Installing or updating
+        - Using it
+        - The documentation
+        - Something else
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or screenshots
+      description: Paste the error or the log lines around it, and drag screenshots in here. Remove anything private first (names, tokens, paths with your user name).
+  - type: checkboxes
+    id: searched
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked through the open issues and this one isn't there yet.
+          required: true

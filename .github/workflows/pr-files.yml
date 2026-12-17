@@ -1,0 +1,83 @@
+# What a pull request adds, line by line, against the rules no reviewer should have to repeat:
+# no merge-conflict marker, no secret-shaped string or path into someone's user folder
+# (scan-for-secrets), no invisible character that changes how text reads (scan-control-chars),
+# changelog fragments in their one form, and the AI assistants' files in step with AGENTS.md.
+# The scanners are AI Rulebook's toolbox at the commit pinned in
+# .github/actions/rulebook-toolbox; the pull request's lines are read as data.
+#
+# It runs for every pull request, docs alone included, apart from CI. A fork's run waits for a
+# maintainer's approval, as GitHub does for `pull_request`. The token is read-only, no secrets.
+name: PR files
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-files-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  files:
+    name: files
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      # The merge commit and its first parent (the base): `HEAD^1..HEAD` is exactly what the pull
+      # request adds, without fetching the whole history of a large repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - uses: ./.github/actions/rulebook-toolbox
+
+      - name: Merge-conflict markers
+        if: always()
+        shell: bash
+        run: |
+          # Only lines the pull request adds. "=======" alone is also a Markdown heading line,
+          # so only the opening, base and closing markers count.
+          git diff --no-color -U0 HEAD^1 HEAD -- . ':(exclude).rulebook-toolbox' \
+            | awk '/^\+\+\+ b\//{f=substr($0,7)} /^@@/{split($3,a,/[+,]/); n=a[2]-1}
+                   /^\+/ && !/^\+\+\+ /{n++; if ($0 ~ /^\+(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\|)( |$)/) {print f":"n": merge-conflict marker"; bad=1}}
+                   /^ /{n++} END{exit bad}'
+
+      - name: Secrets and paths into user folders
+        if: always()
+        shell: bash
+        run: '"$PY" -I "$TOOLBOX/components/scan-for-secrets.py" --diff HEAD^1..HEAD --format text'
+
+      - name: Invisible characters
+        if: always()
+        shell: bash
+        run: '"$PY" -I "$TOOLBOX/components/scan-control-chars.py" --diff HEAD^1..HEAD --format text'
+
+      - name: Changelog fragments
+        if: always()
+        shell: bash
+        run: |
+          # Each new or changed file in changes/ is one section heading and its entry
+          # (CONTRIBUTING.md, "Changelog entries").
+          bad=0
+          for f in $(git diff --name-only --diff-filter=AM HEAD^1 HEAD -- 'changes/*.md'); do
+            first=$(grep -m1 -v '^[[:space:]]*$' "$f" || true)
+            case "$first" in
+              "### Added"|"### Changed"|"### Deprecated"|"### Removed"|"### Fixed"|"### Security") ;;
+              *) echo "$f: the first line must be one of ### Added, Changed, Deprecated, Removed, Fixed, Security"; bad=1 ;;
+            esac
+            if [ "$(grep -c '^### ' "$f")" -ne 1 ]; then
+              echo "$f: one section heading per file; put a second change in a second file"; bad=1
+            fi
+          done
+          exit "$bad"
+
+      - name: AI assistants' files match AGENTS.md
+        if: always()
+        shell: bash
+        run: |
+          "$PY" -I .github/rulebook/ai_rules.py --check
+          "$PY" -I -m unittest discover -s .github/rulebook/tests

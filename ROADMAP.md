@@ -1,23 +1,30 @@
 # Roadmap
 
-Statuses: ✅ done · 🔨 in progress · ⏳ planned.
+What is planned for Mister Cleaner, what is being built, and what is done. Each item links to
+its issue, where the details and the discussion are. Released changes are in
+[CHANGELOG.md](CHANGELOG.md).
 
-## Foundations
+✅ done · 🔄 being built · 📋 planned · 🔍 looking into it
 
-- 🔨 Rules: CLAUDE.md, REVIEW.md, verify skill, request log (R1)
-- 🔨 Reference spec of the layout, measured (docs/spec/)
-- 🔨 First UI: every section and sub-page, pixel-exact, placeholder content (R1)
-- ⏳ Translations (every visible text through one catalog, as in MDM)
-- ⏳ Windows 7 SP1 build (Rust's win7 targets, OpenGL), tested in VMs
-- ⏳ Installer and portable zip
+A pull request that changes what users notice moves its item here in the same pull request (or
+adds it). Keep the statuses true, and the words public-safe: no security details beyond what the
+changelog says.
 
-## Sections
+## Next version
 
-- ⏳ Health Check
-- ⏳ Custom Clean: Windows and Applications items, Analyze, Run Cleaner
-- ⏳ Registry: scan, review, backup, fix
-- ⏳ Tools: Uninstall, Software Updater, Startup, Browser Plugins, Disk Analyzer, Duplicate
-  Finder, System Restore, Drive Wiper
-- ⏳ Debloat items, one per tweak (from open-source debloater scripts, GPL-compatible only)
-- ⏳ System Info (Speccy's jobs)
-- ⏳ Options
+- 🔄 First UI: every section and sub-page laid out pixel for pixel, with placeholder content ([#1](https://github.com/anefzaoui/mistercleaner/issues/1))
+  - ✅ Header, sidebar, bottom bar, Custom Clean, Registry, the logo
+  - ✅ System Info, with this PC's facts
+  - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
+- 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
+
+## Later
+
+- 📋 Translations: every visible text through one catalog
+- 📋 Windows 7 SP1 build (Rust's win7 targets, OpenGL), tested in VMs
+- 📋 Installer and portable zip
+- 📋 Custom Clean: Analyze and Run Cleaner, previewed and undoable
+- 📋 Registry: scan, backup, fix
+- 📋 Tools: Uninstall, Software Updater, Startup, Browser Plugins, Disk Analyzer, Duplicate Finder, System Restore, Drive Wiper
+- 📋 Debloat items, one per tweak, from GPL-compatible debloater scripts
+- 📋 Options

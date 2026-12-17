@@ -1,0 +1,133 @@
+# Build, lint and test, for any language. The project's own commands live in .github/ci-areas.json,
+# not here: one entry per area of the repository (one for a small project; one per service,
+# package or app in a monorepo), each with the paths it owns, the systems it runs on and four
+# commands (setup, build, lint, test). This file only decides what runs, and reports one result.
+#
+# - `plan` reads the pull request's changed files and picks the areas they touch. Files that
+#   match `skip` (docs, changelog fragments) run nothing. A push to the default branch, the
+#   nightly and a manual run take every area: what a pull request skipped is caught there.
+# - `build` runs each picked area on each of its systems.
+# - `ci-ok` is the one check to require in the branch rules. It fails when a job it needs failed
+#   or was cancelled, and passes when they passed or had nothing to do. CI has no paths filter on
+#   purpose: a required check that never starts would block the pull request.
+#
+# Paths are shell-style patterns (fnmatch): `*` matches any characters, slashes included, so
+# `services/api/*` is everything under services/api.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 1 * * *"
+
+concurrency:
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: what to run
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read # the pull request's changed files
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - name: Changed files
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename' > "$RUNNER_TEMP/changed.txt"
+
+      - id: plan
+        name: Areas to run
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" -I - .github/ci-areas.json "$RUNNER_TEMP/changed.txt" "$GITHUB_EVENT_NAME" <<'PY'
+          import fnmatch, json, os, sys
+          config_path, changed_path, event = sys.argv[1:4]
+          config = json.load(open(config_path, encoding="utf-8"))
+          def hits(path, patterns):
+              return any(fnmatch.fnmatchcase(path, p) for p in patterns)
+          if event == "pull_request":
+              changed = [l.strip() for l in open(changed_path, encoding="utf-8") if l.strip()]
+              changed = [p for p in changed if not hits(p, config.get("skip", []))]
+              picked = [a for a in config["areas"] if any(hits(p, a["paths"]) for p in changed)]
+              print(f"{len(changed)} changed file(s) to build for")
+          else:
+              picked = config["areas"]
+          include = [dict(area=a["name"], os=o, setup=a.get("setup", ""), build=a.get("build", ""),
+                          lint=a.get("lint", ""), test=a.get("test", ""))
+                     for a in picked for o in a.get("os", ["ubuntu-latest"])]
+          summary = ", ".join(sorted({a["name"] for a in picked})) or "none"
+          print(f"areas: {summary}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"matrix={json.dumps({'include': include})}\n")
+              out.write(f"any={'true' if include else 'false'}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write(f"Areas this run builds and tests: {summary}\n")
+          PY
+
+  build:
+    name: ${{ matrix.area }} (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The commands come from .github/ci-areas.json. Each runs in bash, on every system
+      # (Windows runners have it too), from the repository's root.
+      - name: Setup
+        shell: bash
+        run: ${{ matrix.setup || 'true' }}
+      - name: Build
+        shell: bash
+        run: ${{ matrix.build || 'true' }}
+      - name: Lint
+        shell: bash
+        run: ${{ matrix.lint || 'true' }}
+      - name: Test
+        shell: bash
+        run: ${{ matrix.test || 'true' }}
+
+  ci-ok:
+    name: ci-ok
+    needs: [plan, build]
+    if: always()
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or had nothing to do
+        shell: bash
+        env:
+          PLAN: ${{ needs.plan.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "plan: $PLAN, build: $BUILD"
+          [ "$PLAN" = success ] || exit 1
+          case "$BUILD" in success|skipped) ;; *) exit 1 ;; esac

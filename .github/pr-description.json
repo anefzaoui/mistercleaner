@@ -1,0 +1,6 @@
+{
+  "required_lines": ["Verified:", "Not verified:"],
+  "images_when_changed": [],
+  "issue_keywords": ["Refs"],
+  "require_issue_reference": false
+}

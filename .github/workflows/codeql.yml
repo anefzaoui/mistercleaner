@@ -1,0 +1,66 @@
+# CodeQL: GitHub's static analysis of the source, for mistakes that become security problems
+# (unchecked input reaching a file path, a command or a URL, and the like). On every pull request,
+# every push to the default branch, and weekly, as new queries arrive. Results go to the Security
+# tab (Code scanning), and a pull request shows those it adds.
+#
+# The languages are the matrix below. `actions` (the workflows themselves) needs nothing; add your
+# project's: c-cpp, csharp, go, java-kotlin, javascript-typescript, python, ruby, rust, swift.
+# Most are analysed from the source alone (build-mode none). Go is built by CodeQL itself
+# (autobuild). Swift, and C or C++ that the source alone doesn't explain, need your build: see
+# https://docs.github.com/code-security/code-scanning/creating-an-advanced-setup-for-code-scanning/codeql-code-scanning-for-compiled-languages
+#
+# A private or internal repository needs GitHub Code Security for results to reach the Security
+# tab. Without it, set `upload` below to `never`: the analysis still runs, and its results are the
+# run's artifact.
+name: CodeQL
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 3 * * 2"
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: codeql (${{ matrix.language }})
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      actions: read # CodeQL reads its own run's details (needed in private repositories)
+      contents: read
+      security-events: write # upload the results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ["actions"] # rulebook-setup: codeql-languages
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          upload: always # rulebook-setup: codeql-upload
+          output: ${{ runner.temp }}/codeql
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-${{ matrix.language }}
+          path: ${{ runner.temp }}/codeql
+          retention-days: 7

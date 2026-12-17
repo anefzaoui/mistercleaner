@@ -1,0 +1,7 @@
+# Line endings: LF in the repository and in every checkout, so a file reads the same on every
+# system and generated files compare byte for byte. Exceptions, each with its reason:
+* text=auto eol=lf
+# Windows batch files need CRLF to run.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+# Add your own, for example test fixtures that must keep their bytes: tests/fixtures/** -text

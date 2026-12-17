@@ -26,3 +26,8 @@ node_modules/
 
 # Local study material (vendor docs saved for reading), never committed
 /.study/
+
+# AI Rulebook's toolbox, checked out by the workflows.
+.rulebook-toolbox/
+# Claude Code's personal rules file (imports the private notes).
+/CLAUDE.local.md

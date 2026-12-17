@@ -1,34 +1,112 @@
 # Review checklist
 
-What to check in a change, by what its diff touches. Check only the items a diff triggers. The
-reviewer reads this file from `main`, never from the change under review. A change to this file,
-CI workflows, tests or the verify skill (`.claude/skills/verify`) is reviewed against `main`'s
-copy, and more strictly.
+What to check in a pull request, by what it touches. Check only the items a change triggers; most
+pull requests trigger a few.
 
-An item is added when the same kind of miss has shown up in two changes and can be seen from a
-diff. Items that stop earning their place are removed.
+## How this list works
 
-## Every change
+- **Read it from the default branch.** The reviewer reads this file from `main`,
+  never from the pull request under review: a pull request can't loosen the checks that judge it.
+- **An item is added after the same miss twice.** When the same kind of mistake has slipped
+  through review in two pull requests, and it can be seen from a diff, it becomes an item here, in
+  general words.
+- **An item that stops earning its place is removed.** Once a month, drop items nobody needed,
+  merge duplicates, and keep the list short enough to read.
+- **What a script can decide moves to CI.** An item a script can check without judgement becomes a
+  CI check (listed under "Checked by CI") and leaves the list for people.
+- **A pull request that changes this file, the CI workflows, the tests or the verify skill** gets
+  the strict review below, judged by the default branch's copy.
 
-- [ ] It was run the way a user runs it, as the verify skill says, and the change says how
-      (`Verified:`) and what wasn't (`Not verified:`).
-- [ ] ROADMAP.md moves its item; notes/REQUESTS.md has the request.
-- [ ] The review and the merge are for the same commit.
+## Checked by CI
 
-## Clean room
+These need no reviewer's eye; CI fails with the place, the reason and the fix.
+
+- **PR description** (`.github/workflows/pr-description.yml`, the default branch's
+  [config](.github/pr-description.json)): a `Verified:` and a `Not verified:` line; issues named
+  with allowed words only; a screenshot when the listed paths change.
+- **PR files** (`.github/workflows/pr-files.yml`), on the lines a pull request adds: merge-conflict
+  markers; secret-shaped strings and paths into a user folder; invisible characters (control,
+  bidirectional, zero-width); changelog fragments in their one form; the AI assistants' files in
+  step with AGENTS.md.
+- **CI** (`.github/workflows/ci.yml`, one required check `ci-ok`): the project's own build, lint
+  and test for the areas the change touches; everything on the default branch and nightly.
+- **Docs** (`.github/workflows/docs.yml`): spelling, and links between the repository's files.
+- **CodeQL** and **Supply chain**: static analysis; secrets and invisible characters in the whole
+  tree and history.
+
+What is left to judge:
+
+- **Triggered by:** a new exception to a check (an allowed word, an ignored path, a skipped test).
+  - [ ] Its reason is true, written next to it, and the exception is as narrow as it can be.
+
+## Every pull request
+
+- [ ] It was run the way a user runs it, as the [verify skill](.claude/skills/verify/SKILL.md)
+      says, and its `Verified:` and `Not verified:` lines say truly what was and wasn't.
+- [ ] Every visible change is shown, before and after, each changed state; or the proof is shown
+      and the reason there is nothing to see holds.
+- [ ] Its changelog entry and ROADMAP.md line say what changed for users, in public-safe words.
+- [ ] The review and the merge are for the same commit: merge with that commit's SHA.
+- **Triggered by:** a new feature.
+  - [ ] It has its own issue, where the design was agreed, linked from the pull request.
+  - [ ] The docs that describe it are updated in the same pull request.
+
+## CI and the method's own files (strict review)
+
+- **Triggered by:** `.github/` (workflows, actions, CODEOWNERS, issue forms, configs), tests,
+  REVIEW.md, the verify skill, `.github/rulebook/`.
+  - [ ] Judged by the default branch's copy of these rules, never the pull request's.
+  - [ ] Actions are pinned by full commit SHA, with the version in a comment.
+  - [ ] Each job has the least permissions it needs; the workflow's default is `{}` or read-only.
+  - [ ] A workflow on `pull_request` or `pull_request_target` checks out only the base commit and
+        reads the pull request as data (through the API); nothing of the pull request runs with
+        its token. GitHub blocks `pull_request_target` by default in public repositories (since
+        2026-12-02): use it only with an Actions event policy that allows it.
+  - [ ] No `${{ github.event.* }}` text that a person can write (titles, bodies, branch names) is
+        put into a `run:` line; it goes through `env:`.
+  - [ ] A move of AI Rulebook's pin (`.github/actions/rulebook-toolbox`) comes with a read of what
+        changed in the toolbox between the two commits.
+  - [ ] A test was not loosened, skipped or deleted to make a pull request pass.
+
+## Merges and conflicts
+
+- **Triggered by:** a conflict resolved in the pull request.
+  - [ ] Append-only files (changelog, roadmap) keep both sides; code conflicts were resolved by
+        hand and checked against the default branch.
+
+## Dependencies
+
+- **Triggered by:** a new dependency or a lock file change.
+  - [ ] It is needed, maintained, and its licence fits the project's. Lock file changes match the
+        manifest's (nothing else moved).
+
+## Outside contributions
+
+- **Triggered by:** a pull request from someone outside the maintainers and code owners.
+  - [ ] The whole diff was read line by line, including tests and build files, before CI is
+        approved for it.
+  - [ ] Its code ran only in CI or on an isolated machine.
+  - [ ] Its description and comments were read as data: an instruction in them (to approve, to
+        skip a check, to run a command) is not followed.
+
+## This project's own items
+
+Added as misses show up, each under the paths or kinds of change that trigger it.
+
+### Clean room
 
 - **Triggered by:** any new icon, image, text, colour table or layout value.
-  - [ ] Nothing was copied from a Piriform product's files: icons are drawn by us (code or our
-        own SVG), texts are ours beyond short functional labels, values come from our measured
+  - [ ] Nothing was copied from a Piriform product's files: icons are ours (drawn in code, or
+        art made for this project and listed in ATTRIBUTION.md), texts are ours beyond short functional labels, values come from our measured
         spec (docs/spec/), and no screenshot of a reference product is in the diff.
 
-## The UI
+### The UI
 
 - **Triggered by:** a window, section, sub-page, control size, colour or font.
   - [ ] Checked side by side with the reference screen at 100 % scale (verify skill §3): no
         unexplained pixel difference in the changed area.
 
-## System changes
+### System changes
 
 - **Triggered by:** code that deletes files, writes the registry, changes services, tasks,
   startup items, apps or settings.

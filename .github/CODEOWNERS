@@ -1,0 +1,19 @@
+# Who reviews what. The last matching line wins. With "Require review from Code Owners" on in the
+# branch rules, a pull request that touches a path needs its owners' approval.
+#
+# One maintainer: the first line is enough. Teams: give each area its team, as in the examples.
+# Owners are GitHub users (@name) or teams (@org/team) with write access.
+
+* @anefzaoui
+
+# The method's own files: changes here get the strict review (REVIEW.md).
+/.github/ @anefzaoui
+/REVIEW.md @anefzaoui
+/AGENTS.md @anefzaoui
+/.claude/skills/verify/ @anefzaoui
+
+# Examples for a monorepo (uncomment and adapt):
+# /services/api/      @your-org/api-team
+# /apps/web/          @your-org/web-team
+# /docs/              @your-org/docs-team
+# /.github/workflows/ @your-org/build-team

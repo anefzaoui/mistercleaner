@@ -1,0 +1,140 @@
+# Hides comments that try to make people run a program from the internet. Spam accounts answer bug
+# reports with "paste this into your terminal to fix it": a command that downloads a script and
+# runs it. People who just reported a problem are exactly the ones who try a fix.
+#
+# Every new or edited issue, discussion and comment from someone outside the project (not an
+# owner, member or collaborator) is read by AI Rulebook's comment-lure-scan. A comment that matches
+# one of its rules is hidden as spam (minimized: still there for a maintainer to delete and
+# report), a note under it tells readers not to run it, and the issue gets the
+# `unsafe comment hidden` label. An issue or discussion whose own text is a lure gets the note and
+# the label. Deleting the comment and blocking the account stay a maintainer's job: a workflow's
+# token can do neither.
+#
+# Run it by hand (Actions, Comment guard, Run workflow) with a comment's id to check one comment,
+# whoever wrote it.
+#
+# Safety: the text is only ever data to the scanner, never put into a shell line or an
+# expression. These events always run the default branch's copy of this workflow.
+name: Comment guard
+
+on:
+  issue_comment:
+    types: [created, edited]
+  issues:
+    types: [opened, edited]
+  discussion:
+    types: [created, edited]
+  discussion_comment:
+    types: [created, edited]
+  workflow_dispatch:
+    inputs:
+      comment_id:
+        description: "The id of an issue or pull request comment (the number after #issuecomment- in its link)"
+        required: true
+
+permissions: {}
+
+jobs:
+  guard:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!endsWith(github.actor, '[bot]') &&
+       !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'),
+                 github.event.comment.author_association || github.event.issue.author_association || github.event.discussion.author_association))
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # hide an issue comment, a note under it, the label
+      pull-requests: write # the same for a comment in a pull request's conversation
+      discussions: write # hide a discussion comment, a note under it
+    concurrency:
+      group: comment-guard-${{ github.event.issue.number || github.event.discussion.number || github.run_id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: ./.github/actions/rulebook-toolbox
+
+      - name: The text, as data
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            case "$COMMENT_ID" in ''|*[!0-9]*) echo "::error::comment_id must be a number"; exit 2 ;; esac
+            gh api "repos/$REPO/issues/comments/$COMMENT_ID" > "$RUNNER_TEMP/subject.json"
+            src="$RUNNER_TEMP/subject.json"
+          else
+            src="$GITHUB_EVENT_PATH"
+          fi
+          "$PY" -I - "$src" "$GITHUB_EVENT_NAME" "$RUNNER_TEMP" <<'PY'
+          import json, sys
+          src, event, tmp = sys.argv[1:4]
+          data = json.load(open(src, encoding="utf-8"))
+          if event == "workflow_dispatch":
+              subject, kind = data, "comment"
+          elif "comment" in data:
+              subject, kind = data["comment"], "comment"
+          else:
+              subject = data.get("issue") or data.get("discussion")
+              kind = "post"
+              subject = dict(subject, body=(subject.get("title") or "") + "\n" + (subject.get("body") or ""))
+          number = subject.get("issue_url", "").rstrip("/").rsplit("/", 1)[-1]
+          if not number.isdigit():
+              number = str((data.get("issue") or data.get("discussion") or {}).get("number", ""))
+          with open(f"{tmp}/subject.jsonl", "w", encoding="utf-8") as out:
+              out.write(json.dumps(subject) + "\n")
+          with open(f"{tmp}/facts.env", "w", encoding="utf-8") as out:
+              out.write(f"KIND={kind}\nNODE_ID={subject.get('node_id', '')}\nNUMBER={number}\n"
+                        f"WHERE={'discussion' if 'discussion' in data else 'issue'}\n")
+          PY
+
+      - name: Scan, then hide and warn
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          "$PY" -I "$TOOLBOX/components/comment-lure-scan.py" --file "$RUNNER_TEMP/subject.jsonl" \
+            --no-account-age --format text > "$RUNNER_TEMP/scan.txt"
+          code=$?
+          set -e
+          # The log is public: it names the rule, never the text.
+          cat "$RUNNER_TEMP/scan.txt"
+          [ "$code" -eq 0 ] && exit 0
+          [ "$code" -ne 1 ] && exit "$code"
+          . "$RUNNER_TEMP/facts.env"
+          case "$NUMBER" in ''|*[!0-9]*) echo "::error::no issue or discussion number"; exit 1 ;; esac
+          if [ "$KIND" = comment ]; then
+            gh api graphql -f id="$NODE_ID" -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: SPAM}) { minimizedComment { isMinimized } } }' > /dev/null
+            echo "hidden as spam"
+          fi
+          tag="<!-- rulebook:comment-guard:$NODE_ID -->"
+          {
+            echo "**Don't run the command in the $KIND above.** It downloads a program from the internet and runs it on your computer. It was hidden automatically and a maintainer will look at it."
+            echo
+            echo "If you already ran it: disconnect from the network, scan your computer with an up-to-date antivirus, and change the passwords you used on it from another device."
+            echo
+            echo "$tag"
+          } > "$RUNNER_TEMP/note.md"
+          if [ "$WHERE" = issue ]; then
+            if ! gh api --paginate "repos/$REPO/issues/$NUMBER/comments" --jq '.[].body' | grep -qF "$tag"; then
+              gh issue comment "$NUMBER" --repo "$REPO" --body-file "$RUNNER_TEMP/note.md" > /dev/null
+            fi
+            gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=unsafe comment hidden" > /dev/null
+          else
+            owner=${REPO%/*}; name=${REPO#*/}
+            did=$(gh api graphql -f o="$owner" -f r="$name" -F n="$NUMBER" \
+              -f query='query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { discussion(number: $n) { id } } }' \
+              --jq '.data.repository.discussion.id')
+            gh api graphql -f id="$did" -F body=@"$RUNNER_TEMP/note.md" \
+              -f query='mutation($id: ID!, $body: String!) { addDiscussionComment(input: {discussionId: $id, body: $body}) { comment { url } } }' > /dev/null
+          fi
+          echo "note and label added (or already there)"

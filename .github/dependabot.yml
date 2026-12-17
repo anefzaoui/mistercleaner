@@ -1,0 +1,40 @@
+# Dependabot proposes updates. Kept quiet: once a week, minor and patch updates in one pull request
+# per ecosystem (a major update comes alone), a few open at a time, and a release a week old
+# before it is proposed. Security updates come grouped the same way, as soon as an advisory is
+# published. Every pull request runs CI like any other.
+#
+# The workflows' actions are set up below. Add one block per package manager the project uses,
+# with the folder that holds its manifest; the commented blocks show the ecosystem names. A
+# dependency you patch or fork yourself goes under `ignore`, with the reason, and moves by hand.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: Dependencies
+    labels: [dependencies]
+    groups:
+      actions:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        update-types: [minor, patch]
+
+  # Examples. Copy the github-actions block above and change these two lines:
+  #   npm (Node.js)        package-ecosystem: npm       directory: /web
+  #   pip (Python)         package-ecosystem: pip       directory: /
+  #   NuGet (.NET)         package-ecosystem: nuget     directory: /src
+  #   Go modules           package-ecosystem: gomod     directory: /
+  #   Maven / Gradle       package-ecosystem: maven     / gradle
+  #   Cargo (Rust)         package-ecosystem: cargo     directory: /
+  #   Docker images        package-ecosystem: docker    directory: /
+  #   Git submodules       package-ecosystem: gitsubmodule
+  # A monorepo lists one block per folder, or `directories: ["/services/*"]`.

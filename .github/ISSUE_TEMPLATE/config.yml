@@ -1,0 +1,15 @@
+# Every issue starts from a form, so reports carry the version and system they happened on. Ideas
+# and questions go to Discussions, where people talk them over; the issues are kept for problems
+# and planned work. Security problems go to the private form.
+# A repository without Discussions: point the first two links at your forum or chat instead.
+blank_issues_enabled: false
+contact_links:
+  - name: Suggest an idea
+    url: "https://github.com/anefzaoui/mistercleaner/discussions/categories/ideas"
+    about: Something the project should do, or do differently. Ideas are talked over in Discussions first.
+  - name: Ask a question
+    url: "https://github.com/anefzaoui/mistercleaner/discussions/categories/q-a"
+    about: How to use it, or why it does what it does.
+  - name: Security problem
+    url: "https://github.com/anefzaoui/mistercleaner/security/advisories/new"
+    about: Report it privately, never as an issue.

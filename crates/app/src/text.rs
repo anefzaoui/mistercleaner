@@ -37,15 +37,6 @@ pub const TITLE: Style = Style {
     underline: false,
 };
 
-pub const fn sized(px: i32, bold: bool) -> Style {
-    Style {
-        face: "Tahoma",
-        px,
-        bold,
-        underline: false,
-    }
-}
-
 struct Drawn {
     tex: egui::TextureHandle,
     size: egui::Vec2,
