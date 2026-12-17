@@ -1078,7 +1078,13 @@ impl<S: System> Engine<S> {
             let id = expect_id(target)?;
             let copy = self.held_or_err(at, step)?;
             self.sys.copy_file(path, &copy, id)?;
-            return self.sys.truncate_file(path, id).map(|()| true);
+            if let Err(e) = self.sys.truncate_file(path, id) {
+                // The file is as it was: its copy isn't needed (a skipped change has no step
+                // for a purge to find it by).
+                let _ = self.sys.delete_tree(&copy);
+                return Err(e);
+            }
+            return Ok(true);
         }
         if let Change::RemoveEmptyFolder { path, .. } = &step.change {
             if !self.sys.folder_is_empty(path)? {
