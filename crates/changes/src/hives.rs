@@ -192,8 +192,6 @@ impl Hives {
             if parts.len() >= 4 && parts[2] == "classes" {
                 // Classes is shared, but for a few of its subkeys.
                 REDIRECTED_CLASSES.contains(&parts[3].as_str()).then_some(3)
-            } else if parts.len() == 3 && parts[2] == "classes" {
-                None
             } else if SHARED_HKLM_SOFTWARE
                 .iter()
                 .any(|s| below == *s || below.starts_with(&format!("{s}\\")))
