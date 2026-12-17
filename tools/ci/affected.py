@@ -339,3 +339,10 @@ def classify(path: str, graph: Graph) -> tuple[str | None, list[Rule], bool, boo
     return owner, rules, full, inert
 
 
+def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Decision:
+    d = Decision(event=event)
+    if event not in SCOPED_EVENTS:
+        d.full(f"a {event} event runs everything")
+    if not files and d.mode != "full":
+        d.reason = "no changed files"
+
