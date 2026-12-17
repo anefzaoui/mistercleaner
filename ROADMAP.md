@@ -22,6 +22,7 @@ changelog says.
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
+- 🔄 Dark mode for the whole app (follow Windows, light, dark) ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
 
 ## Later
 
