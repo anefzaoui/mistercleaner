@@ -1562,6 +1562,35 @@ pub mod icon {
         }
         Pixels { w, h, rgba }
     }
+
+    /// The straight-alpha RGBA of a 32-bit bitmap from the shell (BGRA rows, top first). Its
+    /// alpha is premultiplied (an image made for AlphaBlend) unless some pixel is brighter than
+    /// its alpha, which only straight alpha allows; no alpha at all means opaque.
+    pub fn bitmap_pixels(w: u32, h: u32, bgra: &[u8]) -> Pixels {
+        let any_alpha = bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+        let premultiplied = any_alpha
+            && bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]);
+        let mut rgba = Vec::with_capacity(bgra.len());
+        for p in bgra.as_chunks::<4>().0.iter() {
+            let (b, g, r) = (p[0], p[1], p[2]);
+            let a = if any_alpha { p[3] } else { 255 };
+            let un = |c: u8| -> u8 {
+                if !premultiplied {
+                    c
+                } else if a == 0 {
+                    0
+                } else {
+                    ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8
+                }
+            };
+            rgba.extend_from_slice(&[un(r), un(g), un(b), a]);
+        }
+        Pixels { w, h, rgba }
+    }
 }
 
 #[cfg(test)]
