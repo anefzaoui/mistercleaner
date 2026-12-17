@@ -258,3 +258,10 @@ pub fn table_row_text(page: &Page, s: usize, i: usize, r: usize, hide_private: b
         _ => None,
     })
 }
+
+/// One piece alone: a value, a chip, a cell or a label.
+pub fn piece_text(page: &Page, piece: Piece, hide_private: bool) -> String {
+    render(page, hide_private, |_, p, t| {
+        (p == piece).then(|| 0..t.chars().count())
+    })
+}
