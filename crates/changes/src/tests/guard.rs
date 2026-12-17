@@ -374,3 +374,26 @@ fn a_root_removed_as_an_empty_folder_comes_back() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// What a batch left alone is in its journal record, so its undos, after a restart too, are
+/// checked against the same exclusions.
+#[test]
+fn a_batch_keeps_its_exclusions_across_a_restart() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    let exclusions = Exclusions {
+        paths: vec![p(r"D:\Keep")],
+        keys: vec![hkcu(r"Software\Keep")],
+    };
+    {
+        let mut engine = env.open();
+        let preview = engine.preview_excluding(
+            "Test",
+            vec![Change::remove(p(r"D:\Junk\a.tmp"))],
+            exclusions.clone(),
+        );
+        engine.run(&preview, &mut yes).expect("runs");
+    }
+    let engine = env.open();
+    assert_eq!(engine.batch(1).expect("batch").exclusions, exclusions);
+}
