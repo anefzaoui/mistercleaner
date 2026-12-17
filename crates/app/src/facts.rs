@@ -1027,6 +1027,26 @@ pub fn show(
                 }
             }
             Paint::HintMark(c) => hint_mark(&painter, to_screen(*c), t.text_dim),
+            Paint::Bar(rc, share) => {
+                // The track in the app's scroll-bar colour, outlined so it shows on white; the
+                // used part in the accent.
+                let rc = snap(rc.translate(o.to_vec2()));
+                painter.rect_filled(rc, CornerRadius::same(2), t.track);
+                let used = rc.width() * share.clamp(0.0, 1.0);
+                if used >= 1.0 {
+                    painter.rect_filled(
+                        Rect::from_min_size(rc.min, vec2(used.round(), rc.height())),
+                        CornerRadius::same(2),
+                        t.accent,
+                    );
+                }
+                painter.rect_stroke(
+                    rc,
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, t.border),
+                    StrokeKind::Inside,
+                );
+            }
         }
     }
     // The selection, under its text.
