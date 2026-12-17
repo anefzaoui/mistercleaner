@@ -138,6 +138,15 @@ class Manifests(unittest.TestCase):
         self.assertEqual(g.deps["t-app"], {"t-egui"})
         self.assertEqual(g.deps["t-other"], {"t-egui"})
 
+    def test_patched_members_are_listed(self):
+        g = graph_of({"egui": "", "fork": "", "app": ""},
+                     '[patch.crates-io]\negui = { path = "crates/egui" }\n'
+                     '[replace]\n"winit:0.30.0" = { path = "crates/fork" }\n')
+        self.assertEqual(g.patched, {"t-egui", "t-fork"})
+
+    def test_no_patch_no_patched_members(self):
+        self.assertEqual(graph_of({"a": "", "b": ""}).patched, set())
+
     def test_patch_of_a_git_source_by_package_name(self):
         g = graph_of({"fork": "", "app": '[dependencies]\nwinit = { version = "0.30" }\n'},
                      '[patch."https://example.invalid/winit"]\n'
