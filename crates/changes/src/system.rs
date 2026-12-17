@@ -179,6 +179,20 @@ pub trait System {
 
     // ---- Files and folders ----
 
+    /// Makes sure the engine's own folder (the journal and the holding area) can be written only
+    /// by administrators, before the engine reads anything in it. Mister Cleaner runs elevated
+    /// and acts on what the journal says (an undo moves files, a purge deletes them), so a folder
+    /// a standard program could write would let it steer those.
+    ///
+    /// A missing folder is created (with the folders above it) owned by `BUILTIN\Administrators`,
+    /// with a protected DACL (no inheritance) that grants full control to `SYSTEM` and
+    /// `Administrators` only. A folder that exists must already be so: its owner `SYSTEM` or
+    /// `Administrators`, its DACL protected, and no entry granting anyone else a right to write,
+    /// delete, change permissions or take ownership; the same for every folder and file in it
+    /// that doesn't inherit. Anything else is [`ErrorKind::AccessDenied`] and the folder is left
+    /// as it is: the engine doesn't open, and a person looks.
+    fn secure_dir(&mut self, path: &Path) -> SysResult<()>;
+
     /// The file or folder at this exact path (not following a final link); `Ok(None)` when
     /// missing.
     fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>>;

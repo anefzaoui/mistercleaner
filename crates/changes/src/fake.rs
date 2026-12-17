@@ -77,6 +77,8 @@ struct FakeState {
     tasks: BTreeMap<String, bool>,
     packages: BTreeMap<String, PackageInfo>,
     restore_points: Vec<String>,
+    /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
+    insecure: Vec<String>,
     now_ms: u64,
     failures: Vec<Failure>,
     /// Panic after this many more mutating calls have taken effect.
@@ -235,6 +237,11 @@ impl FakeSystem {
             .borrow_mut()
             .packages
             .insert(package_id(id), info);
+    }
+
+    /// A folder other accounts can write (made by a standard program, or with a loose DACL).
+    pub fn make_insecure(&self, path: &Path) {
+        self.state.borrow_mut().insecure.push(normal(path));
     }
 
     /// Moves the clock.
@@ -570,6 +577,21 @@ impl System for FakeSystem {
         }
         put(self, key, tree);
         self.did(Op::ImportKey);
+        Ok(())
+    }
+
+    fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
+        if let Some(e) = invalid_path(path) {
+            return Err(e);
+        }
+        let n = normal(path);
+        if self.state.borrow().insecure.iter().any(|i| within(&n, i)) {
+            return Err(SysError::new(
+                ErrorKind::AccessDenied,
+                "other accounts can write this folder",
+            )
+            .with_code(5));
+        }
         Ok(())
     }
 
