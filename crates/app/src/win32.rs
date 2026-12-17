@@ -1858,6 +1858,46 @@ pub fn crash_now() {
     unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u32>(), 1) };
 }
 
+/// Put `s` on the clipboard as text, owned by the main window. False when the clipboard was
+/// busy (another program holds it open) or refused it.
+pub fn copy_text(s: &str) -> bool {
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock,
+    };
+    /// Windows' standard format for UTF-16 text.
+    const CF_UNICODETEXT: u32 = 13;
+    let text = wide(s);
+    let owner = MAIN_WINDOW.load(Ordering::Relaxed) as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: the clipboard is opened and closed here; the memory handed over is a movable global
+    // block holding exactly `text` (NUL included), which the clipboard owns once it is set and is
+    // freed here otherwise.
+    unsafe {
+        if OpenClipboard(owner) == 0 {
+            return false;
+        }
+        let mut set = false;
+        if EmptyClipboard() != 0 {
+            let mem = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
+            if !mem.is_null() {
+                let p = GlobalLock(mem).cast::<u16>();
+                if !p.is_null() {
+                    std::ptr::copy_nonoverlapping(text.as_ptr(), p, text.len());
+                    GlobalUnlock(mem);
+                    set = !SetClipboardData(CF_UNICODETEXT, mem).is_null();
+                }
+                if !set {
+                    GlobalFree(mem);
+                }
+            }
+        }
+        CloseClipboard();
+        set
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
