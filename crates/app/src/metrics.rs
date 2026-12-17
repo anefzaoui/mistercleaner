@@ -7,10 +7,10 @@
 use egui::Color32;
 
 /// The window's client area (inside the system frame). The reference is 1008 x 669 with five
-/// sidebar items; Mister Cleaner's three extra sections (Defrag, Recover, System Info) add their
-/// three items' height, so every item keeps its measured size.
+/// sidebar items; Mister Cleaner's extra section (System Info) adds its item's height, so every
+/// item keeps its measured size.
 pub const CLIENT_W: f32 = 1008.0;
-pub const CLIENT_H: f32 = 669.0 + 3.0 * SIDEBAR_PITCH;
+pub const CLIENT_H: f32 = 669.0 + SIDEBAR_PITCH;
 
 // Header band across the top.
 pub const HEADER_H: f32 = 60.0;

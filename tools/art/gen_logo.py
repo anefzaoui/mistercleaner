@@ -1,12 +1,13 @@
-"""Generates logo candidates for Mister Cleaner with an image model through OpenRouter.
+"""Generates logo candidates for Mister Cleaner through OpenRouter's image endpoint.
 
-    python -I tools/art/gen_logo.py <out-folder> [--only 1,3]
+    python -I tools/art/gen_logo.py <out-folder> [--only 1,3] [--model openai/gpt-image-2.6-sunburst]
 
-Each candidate's prompt is below. Mister Download Manager's logo (art/Mister Download Manager.png
-in the sibling repository, the maintainer's own artwork) goes with every request as the style
-reference; no other product's artwork is sent. The key: OPENROUTER_API_KEY, else k/openrouter.key
-(git-ignored); it is never printed. The model can't draw transparency (its endpoint accepts
-opaque only), so it draws on flat magenta and images get one (the magenta backdrop keyed out), and the original is kept beside it.
+POST https://openrouter.ai/api/v1/images with `background: transparent` and png output, which
+OpenAI's GPT Image 2.5 and 2.6 models accept (their endpoint listing:
+https://openrouter.ai/api/v1/images/models/<model>/endpoints). Mister Download Manager's logo (the
+maintainer's own artwork, art/Mister Download Manager.png in the sibling repository) goes with
+every request as the style reference (`input_references`); no other product's artwork is sent.
+The key: OPENROUTER_API_KEY, else k/openrouter.key (git-ignored); it is never printed.
 """
 
 import argparse
@@ -23,18 +24,15 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = "openai/gpt-5.4-image-2"
-URL = "https://openrouter.ai/api/v1/chat/completions"
+URL = "https://openrouter.ai/api/v1/images"
 STYLE_REF = ROOT.parent / "misterdownloadmanager" / "art" / "Mister Download Manager.png"
 
 STYLE = (
-    "Match the attached Mister Download Manager logo exactly in style: glossy, modern vector "
-    "illustration, smooth gradients with soft highlights, saturated greens and blues, a black top "
-    "hat with a bright green band, a curly black handlebar moustache, crisp edges, no text, no "
-    "letters other than the one described, no frame, no shadow box, no ground shadow, centred, "
-    "square 1024x1024, on a perfectly flat, uniform pure magenta (#FF00FF) background and nothing "
-    "else, with no magenta or pink anywhere in the logo itself (the magenta is cut out later). It "
-    "must read clearly as a small app icon."
+    "Match the reference image (the Mister Download Manager logo) exactly in style: glossy, "
+    "modern vector illustration, smooth gradients with soft highlights, saturated greens and "
+    "blues, a black top hat with a bright green band, a curly black handlebar moustache, crisp "
+    "edges. No text, no letters other than the one described, no frame, no backdrop, no ground "
+    "shadow, centred, on a transparent background. It must read clearly as a small app icon."
 )
 
 PROMPTS = {
@@ -79,91 +77,59 @@ def api_key():
 
 def ref_data_url():
     im = Image.open(STYLE_REF).convert("RGBA")
-    im.thumbnail((512, 512))
+    im.thumbnail((1024, 1024))
     buf = io.BytesIO()
     im.save(buf, "PNG")
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-KEY = (255, 0, 255)
-
-
-def transparent(im: Image.Image) -> Image.Image:
-    """Cuts out the flat magenta backdrop: alpha from each pixel's distance to magenta (soft
-    between the two thresholds), and the edge colours un-mixed from magenta (no pink fringe)."""
-    im = im.convert("RGB")
-    out = Image.new("RGBA", im.size)
-    src, dst = im.load(), out.load()
-    near, far = 60.0, 160.0
-    for y in range(im.height):
-        for x in range(im.width):
-            r, g, b = src[x, y]
-            d = ((r - KEY[0]) ** 2 + (g - KEY[1]) ** 2 + (b - KEY[2]) ** 2) ** 0.5
-            a = min(1.0, max(0.0, (d - near) / (far - near)))
-            if a <= 0.0:
-                dst[x, y] = (0, 0, 0, 0)
-                continue
-            # p = a*c + (1-a)*key  =>  c = (p - (1-a)*key) / a
-            c = [min(255, max(0, round((v - (1 - a) * k) / a))) for v, k in zip((r, g, b), KEY)]
-            dst[x, y] = (c[0], c[1], c[2], round(a * 255))
-    return out
-
-
-def generate(key, ref, n, prompt, out: Path, results):
+def generate(key, model, ref, n, prompt, out: Path, results):
     body = {
-        "model": MODEL,
-        "modalities": ["image", "text"],
-        "messages": [{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url": {"url": ref}},
-            ],
-        }],
-        "image_config": {"background": "opaque", "size": "1024x1024", "quality": "high"},
+        "model": model,
+        "prompt": prompt,
+        "size": "1024x1024",
+        "quality": "high",
+        "output_format": "png",
+        "background": "transparent",
+        "input_references": [{"type": "image_url", "image_url": {"url": ref}}],
     }
     req = urllib.request.Request(URL, data=json.dumps(body).encode(), headers={
         "Authorization": f"Bearer {key}", "Content-Type": "application/json",
         "X-Title": "Mister Cleaner logo",
     })
     try:
-        with urllib.request.urlopen(req, timeout=600) as r:
+        with urllib.request.urlopen(req, timeout=900) as r:
             data = json.load(r)
     except urllib.error.HTTPError as e:  # the server's message only, never the request
-        results[n] = f"failed: {e} {e.read().decode(errors='replace')[:400]}"
+        results[n] = f"failed: {e} {e.read().decode(errors='replace')[:300]}"
         return
     except Exception as e:
         results[n] = f"failed: {e}"
         return
-    msg = data["choices"][0]["message"]
-    images = msg.get("images") or []
-    if not images:
-        results[n] = "no image returned: " + str(msg.get("content"))[:300]
+    items = data.get("data") or []
+    if not items or not items[0].get("b64_json"):
+        results[n] = "no image returned: " + json.dumps(data)[:300]
         return
-    raw = base64.b64decode(images[0]["image_url"]["url"].split(",", 1)[1])
-    im = Image.open(io.BytesIO(raw))
+    im = Image.open(io.BytesIO(base64.b64decode(items[0]["b64_json"])))
     path = out / f"mcl-logo-{n}.png"
-    alpha = im.mode == "RGBA" and im.getchannel("A").getextrema()[0] < 255
-    if alpha:
-        im.save(path)
-    else:
-        im.save(out / f"mcl-logo-{n}-original.png")
-        transparent(im).save(path)
-    cost = data.get("usage", {}).get("cost")
-    results[n] = f"{path.name} {im.size} alpha={'model' if alpha else 'added'} cost={cost}"
+    im.save(path)
+    lo = im.getchannel("A").getextrema()[0] if im.mode == "RGBA" else 255
+    cost = (data.get("usage") or {}).get("cost")
+    results[n] = f"{path.name} {im.size} {im.mode} transparent={'yes' if lo < 255 else 'NO'} cost={cost}"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--only", default="")
+    ap.add_argument("--model", default="openai/gpt-image-2.6-sunburst")
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     which = [int(v) for v in a.only.split(",") if v] or list(PROMPTS)
     key, ref = api_key(), ref_data_url()
     results = {}
-    threads = [threading.Thread(target=generate, args=(key, ref, n, PROMPTS[n], out, results)) for n in which]
+    threads = [threading.Thread(target=generate, args=(key, a.model, ref, n, PROMPTS[n], out, results)) for n in which]
     for t in threads:
         t.start()
     for t in threads:

@@ -23,3 +23,6 @@ node_modules/
 
 # This machine's own dev settings (tools/dev/env.ps1 runs it)
 /tools/dev/local.ps1
+
+# Local study material (vendor docs saved for reading), never committed
+/.study/
