@@ -310,3 +310,22 @@ pub fn upgrade_name(v: u8) -> Option<&'static str> {
         v => NAMES.get(v as usize - 1).copied(),
     }
 }
+
+/// One memory module's record (type 17), as the firmware describes it.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Module {
+    /// Where it sits ("DIMM_A1").
+    pub slot: Option<String>,
+    /// Bytes; `None` for an empty slot.
+    pub size: Option<u64>,
+    /// "DDR5", "DDR4"...
+    pub kind: Option<&'static str>,
+    /// The module's rated speed and the speed it runs at, MT/s.
+    pub speed: Option<u16>,
+    pub configured_speed: Option<u16>,
+    pub maker: Option<String>,
+    pub part_number: Option<String>,
+    /// Identifies the module: hidden from copies on request.
+    pub serial: Option<String>,
+}
+
