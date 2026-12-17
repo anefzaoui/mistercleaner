@@ -832,7 +832,6 @@ impl<S: System> Engine<S> {
         let guard = self.guard(&preview.exclusions);
         let mut halted: Option<(u32, String)> = None;
         for chunk in items.chunks(CHUNK) {
-            let mut ids = IdCache::default();
             // 1. Each target read again, and what its undo needs saved, before any of the chunk
             //    is made. The preview refused overlapping changes, so none affects another's
             //    state, except what empties a folder: its removal compares only "a folder is
@@ -848,26 +847,6 @@ impl<S: System> Engine<S> {
                         break;
                     }
                 };
-                let refused = if now == item.old {
-                    self.refusal(&item.change, &guard, &mut ids)
-                } else {
-                    None
-                };
-                if let Some(r) = refused {
-                    // Something changed on its path since the preview (a junction, a swap):
-                    // left untouched.
-                    tracing::warn!(batch, seq, "change refused when it was to be made");
-                    let reason = format!("{r}: left untouched");
-                    let time = self.now();
-                    before.push(Record::Skipped {
-                        batch,
-                        seq,
-                        time,
-                        reason: reason.clone(),
-                    });
-                    report.skipped.push((seq, reason));
-                    continue;
-                }
                 if now != item.old {
                     let reason = "changed since the preview".to_owned();
                     let time = self.now();
@@ -906,6 +885,21 @@ impl<S: System> Engine<S> {
                 let time = self.now();
                 if let Some((at, _)) = &failed {
                     let reason = format!("not made: the batch stopped at change {at}");
+                    report.skipped.push((seq, reason.clone()));
+                    after.push(Record::Skipped {
+                        batch,
+                        seq,
+                        time,
+                        reason,
+                    });
+                    continue;
+                }
+                // Right before it, with nothing remembered from the changes before it: a folder
+                // swapped for a junction, a target moved out of its root or a hard link made
+                // since (by another program, during this very chunk) leaves it untouched.
+                if let Some(r) = self.refusal(&step.change, &guard, &mut IdCache::default()) {
+                    tracing::warn!(batch, seq, "change refused when it was to be made");
+                    let reason = format!("{r}: left untouched");
                     report.skipped.push((seq, reason.clone()));
                     after.push(Record::Skipped {
                         batch,
