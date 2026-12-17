@@ -156,7 +156,6 @@ pub struct Theme {
     pub text_select: Color32,
 
     pub icons: Icons,
-    pub sysinfo: SysInfo,
 }
 
 /// The measured colours of the reference screens.
@@ -282,22 +281,6 @@ pub static DARK: Theme = Theme {
         hero: rgb(0x6AA7F5),
         bulb: rgb(0x6AA7F5),
     },
-    // Speccy-style dark panels, as System Info has shown them from the start.
-    sysinfo: SysInfo {
-        bg: rgb(0x505050),
-        panel: rgb(0x515151),
-        rings: [
-            rgb(0x646464),
-            rgb(0x404040),
-            rgb(0x464646),
-            rgb(0x4A4A4A),
-            rgb(0x4E4E4E),
-        ],
-        heading: rgb(0x87CEFA),
-        value: rgb(0xFFFFFF),
-        dim: rgb(0xB0B0B0),
-        hover: rgb(0x5C5C5C),
-    },
 };
 
 /// The window's frame is drawn by one thread; the theme in use is a flag beside it.
@@ -390,7 +373,14 @@ mod tests {
             ("action button", t.action_text, t.action),
             ("button", t.text, t.button_bg),
             ("button, hovered", t.text, t.button_hover_bg),
-            ("System Info value", s.value, s.panel),
+            ("System Info label", t.panel_dim, t.content_bg),
+            ("System Info label, hovered", t.panel_dim, t.left_bg),
+            ("System Info value, hovered", t.panel_text, t.left_bg),
+            ("System Info link", t.group_text, t.content_bg),
+            ("System Info section heading", t.text, t.left_bg),
+            ("System Info chip", t.text, t.left_bg),
+            ("System Info chip, on", t.text, t.tint),
+            ("System Info selected text", t.panel_text, t.text_select),
         ];
         for (what, fg, bg) in text {
             let r = contrast(fg, bg);
@@ -404,8 +394,8 @@ mod tests {
             ("check box border", t.box_border, t.left_bg),
             ("tick", t.tick, t.box_fill),
             ("scroll bar arrow", t.arrow, t.track),
-            ("System Info heading", s.heading, s.panel),
-            ("System Info placeholder", s.dim, s.panel),
+            ("System Info missing value", t.text_dim, t.content_bg),
+            ("System Info chip, off", t.text_dim, t.content_bg),
         ];
         for (what, fg, bg) in marks {
             let r = contrast(fg, bg);
@@ -418,12 +408,16 @@ mod tests {
 
     #[test]
     fn system_info_light_text_is_readable() {
-        let s = &LIGHT.sysinfo;
+        let t = &LIGHT;
         for (what, fg, bg, min) in [
-            ("heading", s.heading, s.panel, 4.5),
-            ("value", s.value, s.panel, 4.5),
-            ("placeholder", s.dim, s.panel, 4.5),
-            ("heading, hovered", s.heading, s.hover, 4.5),
+            ("label", t.panel_dim, t.content_bg, 4.5),
+            ("label, hovered", t.panel_dim, t.left_bg, 4.5),
+            ("value", t.panel_text, t.content_bg, 4.5),
+            ("link", t.group_text, t.content_bg, 4.5),
+            ("section heading", t.text, t.left_bg, 4.5),
+            ("chip, on", t.text, t.tint, 4.5),
+            ("selected text", t.panel_text, t.text_select, 4.5),
+            ("missing value", t.text_dim, t.content_bg, 3.0),
         ] {
             let r = contrast(fg, bg);
             assert!(r >= min, "{what}: {r:.2}:1");
