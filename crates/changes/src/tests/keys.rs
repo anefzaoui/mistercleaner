@@ -313,3 +313,69 @@ fn an_unreadable_control_set_keeps_the_engine_closed() {
         Ok(_) => panic!("the engine opened with a guessed control set"),
     }
 }
+
+const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+
+/// What the machine's Run key holds: names of values and subkeys.
+fn run_key(env: &Env) -> String {
+    format!("{:?}", env.fake.export(&hklm(RUN)))
+}
+
+/// A link key the account made in its own hive, pointing at the machine's Run key, is never
+/// written through: not when the preview sees it, not when it is made between the preview and
+/// the batch, not by an undo, not by a key's import.
+#[test]
+fn a_link_key_on_the_way_is_never_written_through() {
+    let env = Env::new();
+    env.fake.put_value(&hklm(RUN), "Existing", RegValue::sz("ok.exe"));
+    env.fake.put_value(&hkcu(r"Software\App"), "v", RegValue::dword(7));
+    env.fake
+        .put_value(&hkcu(r"Software\App2\Sub"), "w", RegValue::dword(8));
+    let run_before = run_key(&env);
+    let mut engine = env.open();
+    let set = |key: &str| Change::SetValue {
+        key: hkcu(key),
+        name: "evil".to_owned(),
+        value: RegValue::sz(r"C:\evil.exe"),
+    };
+
+    // 1. There at the preview.
+    env.fake.link_key(&hkcu(r"Software\Linked"), &hklm(RUN));
+    let preview = engine.preview("Test", vec![set(r"Software\Linked")]);
+    assert!(
+        matches!(preview.items()[0].action, Action::Refused(_)),
+        "{:?}",
+        preview.items()[0].action
+    );
+
+    // 2. Made between the preview and the change.
+    let preview = engine.preview("Test", vec![set(r"Software\Later")]);
+    assert_eq!(preview.items()[0].action, Action::Apply);
+    env.fake.before_op(crate::fake::Op::SetValue, 0, |f| {
+        f.link_key(&hkcu(r"Software\Later"), &hklm(RUN));
+    });
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert!(report.done.is_empty(), "{report:?}");
+
+    // 3. and 4. Made after the changes, before their undo.
+    let report = run(
+        &mut engine,
+        vec![
+            Change::DeleteValue {
+                key: hkcu(r"Software\App"),
+                name: "v".to_owned(),
+            },
+            Change::DeleteKey {
+                key: hkcu(r"Software\App2\Sub"),
+            },
+        ],
+    );
+    assert_eq!(report.done, vec![1, 2]);
+    let batch = report.batch.expect("a batch");
+    env.fake.link_key(&hkcu(r"Software\App"), &hklm(RUN));
+    env.fake.link_key(&hkcu(r"Software\App2"), &hklm(RUN));
+    let undo = engine.undo_batch(batch, crate::UndoOptions { force: true });
+    assert!(undo.undone.is_empty(), "{undo:?}");
+
+    assert_eq!(run_key(&env), run_before, "the Run key is as it was");
+}
