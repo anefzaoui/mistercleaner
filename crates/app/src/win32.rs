@@ -2267,6 +2267,15 @@ pub mod icon {
                 looks_like_an_icon(&p, px);
             }
         }
+
+        #[test]
+        fn the_shell_gives_notepads_icon_at_the_size_asked() {
+            for px in [32, 64] {
+                let p = shell_image(&notepad(), px).expect("the shell has notepad's icon");
+                looks_like_an_icon(&p, px);
+            }
+            looks_like_an_icon(&shell_large_icon(&notepad()).unwrap(), 32);
+        }
     }
 }
 
