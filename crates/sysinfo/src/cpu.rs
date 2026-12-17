@@ -134,9 +134,7 @@ pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
     let build = sys.build();
     let ident = Ident::read(cpuid);
     let ptr = std::mem::size_of::<usize>();
-    let topo = sys
-        .processor_info()
-        .and_then(|b| topology::parse(&b, ptr));
+    let topo = sys.processor_info().and_then(|b| topology::parse(&b, ptr));
     let mut threads = Vec::new();
     if let Some(t) = &topo {
         for core in &t.cores {
@@ -306,14 +304,24 @@ impl CpuFacts {
         } else if let Some(m) = self.reg_mhz {
             Some((m as f64, "as Windows measured it at start"))
         } else {
-            self.nominal_mhz.map(|n| (n, "from Windows' performance counters"))
+            self.nominal_mhz
+                .map(|n| (n, "from Windows' performance counters"))
         }
     }
 
     /// The x86-64 level (v1 to v4) the instruction sets reach.
     pub fn x86_64_level(&self) -> Option<u8> {
         let has = |names: &[&str]| names.iter().all(|n| self.ident.has(n));
-        if !has(&["x86-64", "CMOV", "CMPXCHG8B", "FPU", "FXSR", "MMX", "SSE", "SSE2"]) {
+        if !has(&[
+            "x86-64",
+            "CMOV",
+            "CMPXCHG8B",
+            "FPU",
+            "FXSR",
+            "MMX",
+            "SSE",
+            "SSE2",
+        ]) {
             return None;
         }
         let v2 = [
@@ -391,9 +399,8 @@ pub fn page(f: &CpuFacts) -> Page {
     }
     if p_cores > 0 && e_cores > 0 {
         glance.push(
-            Chip::plain(format!("{p_cores}P + {e_cores}E")).hint(
-                "Performance cores for heavy work, efficient cores for background work.",
-            ),
+            Chip::plain(format!("{p_cores}P + {e_cores}E"))
+                .hint("Performance cores for heavy work, efficient cores for background work."),
         );
     }
     if let Some((b, _)) = f.base_mhz() {
@@ -410,9 +417,10 @@ pub fn page(f: &CpuFacts) -> Page {
     let virt_name = if id.is_amd() { "AMD-V" } else { "VT-x" };
     let virt_on = f.virt_firmware || f.hyperv_root();
     if id.has("VT-x") || id.has("AMD-V") || f.hyperv_root() {
-        glance.push(Chip::on_off(virt_name, virt_on).hint(
-            "Hardware support for virtual machines; on means the firmware turned it on.",
-        ));
+        glance
+            .push(Chip::on_off(virt_name, virt_on).hint(
+                "Hardware support for virtual machines; on means the firmware turned it on.",
+            ));
     }
     if smt_on {
         glance.push(Chip::on_off(
@@ -427,11 +435,11 @@ pub fn page(f: &CpuFacts) -> Page {
     s = s.chips("At a glance", glance);
     match &brand {
         Some(b) => {
-            s = s
-                .row(Row::new("Name", short_name(b)))
-                .row(Row::new("Specification", b.clone()).hint(
+            s = s.row(Row::new("Name", short_name(b))).row(
+                Row::new("Specification", b.clone()).hint(
                     "The full name the processor reports about itself (CPUID's brand string).",
-                ));
+                ),
+            );
         }
         None => s = s.row(Row::missing("Name", "the processor doesn't report it")),
     }
@@ -459,7 +467,10 @@ pub fn page(f: &CpuFacts) -> Page {
             Row::new("Socket", v).hint("The slot on the motherboard the processor sits in.")
         });
     } else {
-        s = s.row(Row::missing("Socket", "the firmware doesn't say (no SMBIOS record)"));
+        s = s.row(Row::missing(
+            "Socket",
+            "the firmware doesn't say (no SMBIOS record)",
+        ));
     }
     if let Some(t) = topo {
         s = s.row(
@@ -485,10 +496,7 @@ pub fn page(f: &CpuFacts) -> Page {
             .hint("Hybrid processors mix fast performance cores with small efficient ones."),
         );
     } else if !win10 {
-        s = s.row(Row::missing(
-            "Core types",
-            "not reported before Windows 10",
-        ));
+        s = s.row(Row::missing("Core types", "not reported before Windows 10"));
     } else {
         s = s.row(Row::new("Core types", "one kind (not a hybrid processor)"));
     }
@@ -521,9 +529,8 @@ pub fn page(f: &CpuFacts) -> Page {
             {
                 v.push_str(&format!(" (updated by Windows from 0x{b:X})"));
             }
-            Row::new("Microcode", v).hint(
-                "The processor's own firmware revision; updates fix bugs and security holes.",
-            )
+            Row::new("Microcode", v)
+                .hint("The processor's own firmware revision; updates fix bugs and security holes.")
         }
         None => Row::missing("Microcode", "Windows didn't record it"),
     });
@@ -537,8 +544,9 @@ pub fn page(f: &CpuFacts) -> Page {
     // ---- Clocks ----
     let mut s = Section::new("Clocks");
     s = s.row(match f.base_mhz() {
-        Some((b, src)) => Row::new("Base clock", fmt::mhz(b))
-            .hint(format!("The guaranteed clock, {src}.")),
+        Some((b, src)) => {
+            Row::new("Base clock", fmt::mhz(b)).hint(format!("The guaranteed clock, {src}."))
+        }
         None => Row::missing("Base clock", "not reported"),
     });
     s = s.row(match id.max_mhz {
@@ -609,7 +617,8 @@ pub fn page(f: &CpuFacts) -> Page {
 
     // ---- Cores ----
     if let Some(t) = topo {
-        let groups = t.groups.len() > 1 || t.cores.iter().flat_map(|c| &c.threads).any(|l| l.group > 0);
+        let groups =
+            t.groups.len() > 1 || t.cores.iter().flat_map(|c| &c.threads).any(|l| l.group > 0);
         let hybrid = types.iter().any(Option::is_some);
         let mut cols = vec![Column::new("Core").right()];
         if hybrid {
@@ -743,7 +752,9 @@ pub fn page(f: &CpuFacts) -> Page {
             Column::new("Size").right(),
             Column::new("Associativity")
                 .hint("How many places in the cache a piece of memory can go (ways)."),
-            Column::new("Line").right().hint("The bytes moved at a time."),
+            Column::new("Line")
+                .right()
+                .hint("The bytes moved at a time."),
             Column::new("Shared by"),
         ];
         let mut caches = t.caches.clone();
@@ -773,11 +784,7 @@ pub fn page(f: &CpuFacts) -> Page {
                     format!("all {} threads", all_threads)
                 } else {
                     let names = fmt::ranges(cores.iter().map(|&c| c as u32).collect());
-                    format!(
-                        "{} ({})",
-                        fmt::count(cores.len(), "core", "cores"),
-                        names
-                    )
+                    format!("{} ({})", fmt::count(cores.len(), "core", "cores"), names)
                 };
                 vec![
                     format!("L{}{kind}", c.level),
@@ -792,7 +799,10 @@ pub fn page(f: &CpuFacts) -> Page {
                 ]
             })
             .collect();
-        s = s.table(Table { columns: cols, rows });
+        s = s.table(Table {
+            columns: cols,
+            rows,
+        });
         sections.push(s);
     }
 
@@ -824,8 +834,14 @@ pub fn page(f: &CpuFacts) -> Page {
     }
     if let Some(p) = id.phys_bits {
         s = s.row(
-            Row::new("Physical address bits", format!("{p} ({} of memory)", fmt::bytes(1u64.checked_shl(p).unwrap_or(0))))
-                .hint("How much memory the processor can address."),
+            Row::new(
+                "Physical address bits",
+                format!(
+                    "{p} ({} of memory)",
+                    fmt::bytes(1u64.checked_shl(p).unwrap_or(0))
+                ),
+            )
+            .hint("How much memory the processor can address."),
         );
     }
     if let Some(v) = id.virt_bits {
@@ -834,15 +850,22 @@ pub fn page(f: &CpuFacts) -> Page {
     if let Some(l) = id.clflush_line {
         s = s.row(Row::new("Cache line", format!("{l} bytes")));
     }
-    s = s.row(Row::new(
-        "Highest leaves",
-        format!("0x{:X} basic, 0x{:X} extended", id.max_leaf, id.max_ext),
-    ).hint("The highest CPUID leaves the processor answers."));
+    s = s.row(
+        Row::new(
+            "Highest leaves",
+            format!("0x{:X} basic, 0x{:X} extended", id.max_leaf, id.max_ext),
+        )
+        .hint("The highest CPUID leaves the processor answers."),
+    );
     sections.push(s);
 
     // ---- Virtualization ----
     let mut s = Section::new("Virtualization");
-    let hw = if id.is_amd() { "AMD-V (SVM)" } else { "VT-x (VMX)" };
+    let hw = if id.is_amd() {
+        "AMD-V (SVM)"
+    } else {
+        "VT-x (VMX)"
+    };
     let supported = id.has("VT-x") || id.has("AMD-V");
     s = s.row(if f.hyperv_root() {
         Row::new(
@@ -995,10 +1018,7 @@ pub fn page(f: &CpuFacts) -> Page {
             // Hyper-V hides VMX/SVM from Windows: the feature is there, in use.
             let name = if id.is_amd() { "AMD-V" } else { "VT-x" };
             no.retain(|c| c.text != name);
-            yes.push(
-                Chip::plain(name)
-                    .hint("Hidden from Windows while Hyper-V uses it."),
-            );
+            yes.push(Chip::plain(name).hint("Hidden from Windows while Hyper-V uses it."));
         }
         if yes.is_empty() {
             s = s.row(Row::missing("Supported", "none reported"));
@@ -1071,7 +1091,10 @@ pub fn page(f: &CpuFacts) -> Page {
                 None => Row::missing("Dies", "not reported before Windows 10"),
             });
         if let Some(m) = t.modules {
-            s = s.row(Row::new("Modules", m.to_string()).hint("Clusters of cores that share a cache (Windows 11)."));
+            s = s.row(
+                Row::new("Modules", m.to_string())
+                    .hint("Clusters of cores that share a cache (Windows 11)."),
+            );
         }
         sections.push(s);
     }
@@ -1093,17 +1116,30 @@ pub fn page(f: &CpuFacts) -> Page {
             s = opt(s, "Socket type", sock.upgrade.map(String::from));
             s = opt(s, "Maker", sock.maker.clone());
             s = opt(s, "Version", sock.version.clone());
-            s = s.row(Row::new(
-                "Populated",
-                fmt::yes(sock.populated).to_string(),
-            ));
+            s = s.row(Row::new("Populated", fmt::yes(sock.populated).to_string()));
             s = opt(s, "Status", sock.status.map(String::from));
-            s = opt(s, "External clock", sock.external_clock.map(|c| format!("{c} MHz")));
-            s = opt(s, "Current speed", sock.current_speed.map(|c| format!("{c} MHz")));
+            s = opt(
+                s,
+                "External clock",
+                sock.external_clock.map(|c| format!("{c} MHz")),
+            );
+            s = opt(
+                s,
+                "Current speed",
+                sock.current_speed.map(|c| format!("{c} MHz")),
+            );
             s = opt(s, "Cores", sock.cores.map(|c| c.to_string()));
-            s = opt(s, "Cores enabled", sock.cores_enabled.map(|c| c.to_string()));
+            s = opt(
+                s,
+                "Cores enabled",
+                sock.cores_enabled.map(|c| c.to_string()),
+            );
             s = opt(s, "Threads", sock.threads.map(|c| c.to_string()));
-            s = opt(s, "Threads enabled", sock.threads_enabled.map(|c| c.to_string()));
+            s = opt(
+                s,
+                "Threads enabled",
+                sock.threads_enabled.map(|c| c.to_string()),
+            );
             if let Some(v) = &sock.serial {
                 s = s.row(Row::new("Serial number", v.clone()).private());
             }
@@ -1114,13 +1150,17 @@ pub fn page(f: &CpuFacts) -> Page {
             if !sock.characteristics.is_empty() {
                 s = s.chips(
                     "Characteristics",
-                    sock.characteristics.iter().map(|c| Chip::plain(*c)).collect(),
+                    sock.characteristics
+                        .iter()
+                        .map(|c| Chip::plain(*c))
+                        .collect(),
                 );
             }
             if let Some(v) = &f.smbios_version {
-                s = s.row(Row::new("SMBIOS version", v.clone()).hint(
-                    "The version of the standard the firmware describes the PC with.",
-                ));
+                s = s.row(
+                    Row::new("SMBIOS version", v.clone())
+                        .hint("The version of the standard the firmware describes the PC with."),
+                );
             }
             sections.push(s);
         }
@@ -1143,8 +1183,14 @@ pub fn summary(f: &CpuFacts) -> Vec<Row> {
     });
     if let Some(t) = &f.topo {
         let types = f.core_types();
-        let p = types.iter().filter(|t| **t == Some(CoreType::Performance)).count();
-        let e = types.iter().filter(|t| **t == Some(CoreType::Efficient)).count();
+        let p = types
+            .iter()
+            .filter(|t| **t == Some(CoreType::Performance))
+            .count();
+        let e = types
+            .iter()
+            .filter(|t| **t == Some(CoreType::Efficient))
+            .count();
         let mut v = format!(
             "{}, {}",
             fmt::count(t.cores.len(), "core", "cores"),
