@@ -1201,6 +1201,15 @@ class Reads(unittest.TestCase):
             found = reads(root, affected.load_graph(root))
         self.assertIn(("t-a", "shared/more.rs", "shared/data.txt"), found)
 
+    def test_untracked_module_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = '[[bin]]\nname = "a"\npath = "../../tools/main.rs"\n'
+            root = tracked_workspace(tmp, {"a": manifest}, {"tools/main.rs": "mod scratch;"})
+            (root / "tools" / "scratch.rs").write_text('include_str!("x.txt");', encoding="utf-8")
+            (root / "tools" / "x.txt").write_text("x", encoding="utf-8")
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual(found, [("t-a", "crates/a/Cargo.toml", "tools/main.rs")])
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
