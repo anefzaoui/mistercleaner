@@ -1294,7 +1294,7 @@ impl<S: System> Engine<S> {
             if let Err(e) = self.sys.truncate_file(path, id) {
                 // The file is as it was: its copy isn't needed (a skipped change has no step
                 // for a purge to find it by).
-                let _ = self.sys.delete_tree(&copy);
+                let _ = delete_copy(&mut self.sys, &copy);
                 return Err(e);
             }
             return Ok(true);
@@ -1752,7 +1752,7 @@ impl<S: System> Engine<S> {
                 // The file the change emptied, and no other.
                 self.sys.write_back(&copy, path, expect_id(step.id)?)?;
                 // The copy isn't needed any more; a purge removes it if this fails.
-                let _ = self.sys.delete_tree(&copy);
+                let _ = delete_copy(&mut self.sys, &copy);
                 Ok(())
             }
             Change::ServiceStart { service, .. } => match step.old {
@@ -1951,7 +1951,7 @@ impl<S: System> Engine<S> {
                         if let (Change::Truncate { .. }, Some(copy)) = (&s.step.change, &item)
                             && matches!(self.sys.path_info(copy), Ok(Some(_)))
                         {
-                            let _ = self.sys.delete_tree(copy);
+                            let _ = delete_copy(&mut self.sys, copy);
                         }
                         if let (Change::DeleteKey { .. }, Some(export)) = (&s.step.change, &item) {
                             let _ = fs::remove_file(export);
@@ -2075,7 +2075,12 @@ impl<S: System> Engine<S> {
                 if self.sys.path_info(&path)?.is_none() {
                     return Ok(0);
                 }
-                self.sys.delete_tree(&path)?;
+                match &step.change {
+                    Change::Truncate { .. } => delete_copy(&mut self.sys, &path)?,
+                    // The file or folder the change moved there, by the identity it was held
+                    // with: nothing that took its place since.
+                    _ => self.sys.delete_tree(&path, expect_id(step.id)?)?,
+                }
                 Ok(match step.old {
                     State::Path(Some(PathInfo {
                         dir: false, size, ..
@@ -2291,6 +2296,15 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
         format!("{{{};{}}}", values.join(","), subs.join(","))
     }
     norm(a) == norm(b)
+}
+
+/// Deletes a truncated file's copy, which the engine made in its own folder (its identity
+/// read right before: no change pinned one).
+fn delete_copy<S: System>(sys: &mut S, copy: &Path) -> SysResult<()> {
+    match sys.file_id(copy)? {
+        Some(id) => sys.delete_tree(copy, id),
+        None => Ok(()),
+    }
 }
 
 /// Whether the file a check read now is the one the preview pinned (a change with nothing

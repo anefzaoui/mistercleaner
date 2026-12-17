@@ -1213,30 +1213,28 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn delete_tree(&mut self, path: &Path) -> SysResult<()> {
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         if let Some(e) = invalid_path(path) {
             return Err(e);
         }
         self.check(Op::DeleteTree).map_err(|f| f.error)?;
-        // Item by item, deepest first, each by its path, as a walk that lists the tree and
-        // then deletes what it listed does.
-        let paths: Vec<PathBuf> = {
-            let st = self.state.borrow();
-            let n = resolve(&st, path);
-            if !st.files.contains_key(&n) {
-                return Err(not_found("path"));
-            }
-            let mut inside: Vec<(&String, &FakeEntry)> =
-                st.files.iter().filter(|(k, _)| within(k, &n)).collect();
-            inside.sort_by_key(|(k, _)| std::cmp::Reverse(k.matches('\\').count()));
-            inside.into_iter().map(|(_, e)| e.path.clone()).collect()
-        };
-        for (i, item) in paths.iter().enumerate() {
-            {
-                let mut st = self.state.borrow_mut();
-                let k = resolve(&st, item);
-                st.files.remove(&k);
-            }
+        // The top, on its handle: the item held, by no link.
+        verify(self, path, expected, false)?;
+        let top = self.key(path);
+        // Then item by item, deepest first, each opened relative to its folder: what is
+        // inside the top's folder now (a junction swapped in is an item of its own, deleted as
+        // itself), never a path looked up again from the top.
+        for i in 0.. {
+            let next = {
+                let st = self.state.borrow();
+                st.files
+                    .keys()
+                    .filter(|k| within(k, &top))
+                    .max_by_key(|k| k.matches('\\').count())
+                    .cloned()
+            };
+            let Some(next) = next else { break };
+            self.state.borrow_mut().files.remove(&next);
             self.hook_during(i);
         }
         self.did(Op::DeleteTree);

@@ -304,9 +304,22 @@ pub trait System {
     ) -> SysResult<()>;
 
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
-    /// in its own holding area. Never follows a link or junction inside the folder: the link is
-    /// removed, its target is untouched. May stop partway.
-    fn delete_tree(&mut self, path: &Path) -> SysResult<()>;
+    /// in its own holding area, with the identity the item was held with. Race-free, whatever
+    /// another program does while it runs:
+    ///
+    /// 1. `path` is opened by handle without following a link and checked against `expected`
+    ///    as [`System::move_path`] says (id, volume, final path): a difference is
+    ///    [`ErrorKind::Changed`], nothing deleted.
+    /// 2. Each item inside is listed on its folder's handle and opened relative to it
+    ///    (`NtCreateFile` with `RootDirectory` and `FILE_OPEN_REPARSE_POINT`, `DELETE` access),
+    ///    never by a path from the top: a folder swapped for a junction during the walk is
+    ///    opened as the junction.
+    /// 3. A link or junction is deleted as itself, its target never entered; everything is
+    ///    deleted by handle (`FileDispositionInfoEx` with `FILE_DISPOSITION_FLAG_DELETE`, and
+    ///    `POSIX_SEMANTICS` where the system has it), deepest first, the top last.
+    ///
+    /// May stop partway (an item in use); the next purge goes on.
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
 
     /// Copies a file's content, attributes and times to `to`, which must not exist (folders
     /// above it are created): the copy a truncation keeps. `from` is opened by handle and
