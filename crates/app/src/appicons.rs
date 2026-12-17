@@ -994,6 +994,18 @@ fn loader(ctx: &egui::Context) -> Loader {
     ctx.data_mut(|d| d.get_temp_mut_or_default::<Loader>(egui::Id::NULL).clone())
 }
 
+/// Where an icon over `r` (a square, in points) is drawn at `ppp` physical pixels per point, and
+/// its size in pixels: its corner snapped to the physical pixel grid and its side whole pixels,
+/// so each texel of a `px` x `px` texture lands on one pixel (as text.rs `place` does for text).
+fn place(r: Rect, ppp: f32) -> (Rect, u32) {
+    let px = (r.width() * ppp).round().clamp(1.0, 256.0) as u32;
+    let min = pos2((r.min.x * ppp).round(), (r.min.y * ppp).round()) / ppp;
+    (
+        Rect::from_min_size(min, vec2(px as f32, px as f32) / ppp),
+        px,
+    )
+}
+
 /// Draws the first of `sources` (from [`resolve`]) that has an icon over `r` (a square, in
 /// points): made at `r`'s exact size in physical pixels and `r` snapped to whole pixels, so each
 /// texel lands on one pixel of the screen. While a source is read nothing is drawn there (no
@@ -1001,10 +1013,7 @@ fn loader(ctx: &egui::Context) -> Loader {
 /// ends every list.
 pub fn draw(ui: &Ui, sources: &[Source], r: Rect) {
     let ctx = ui.ctx();
-    let ppp = ctx.pixels_per_point();
-    let px = (r.width() * ppp).round().clamp(1.0, 256.0) as u32;
-    let min = pos2((r.min.x * ppp).round(), (r.min.y * ppp).round()) / ppp;
-    let at = Rect::from_min_size(min, vec2(px as f32, px as f32) / ppp);
+    let (at, px) = place(r, ctx.pixels_per_point());
     let loader = loader(ctx);
     for source in sources {
         if let Source::Bundled(kind) = source {
