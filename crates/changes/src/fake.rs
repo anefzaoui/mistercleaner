@@ -101,6 +101,9 @@ struct FakeState {
     restore_points: Vec<String>,
     /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
     insecure: Vec<String>,
+    /// Folders [`System::secure_dir`] holds open (normal form): no one can take them away or
+    /// put a junction in their place.
+    pinned: Vec<String>,
     /// Folders (normal form) on another volume than their drive letter says, and its serial.
     volumes: Vec<(String, u64)>,
     /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
@@ -427,17 +430,25 @@ impl FakeSystem {
     }
 
     /// Takes a file or folder (and what is in it) away, as another program would.
-    /// Whether it could.
+    /// Whether it could: not a folder the engine holds open, or one above it.
     pub fn take_away(&self, path: &Path) -> bool {
         let n = self.key(path);
-        self.state.borrow_mut().files.retain(|k, _| !within(k, &n));
+        let mut st = self.state.borrow_mut();
+        if st.pinned.iter().any(|p| within(p, &n)) {
+            return false;
+        }
+        st.files.retain(|k, _| !within(k, &n));
         true
     }
 
     /// A junction at `link` to the folder `target`: the link is an entry of its own (a reparse
     /// point), and every path under it reaches the target's.
-    /// Whether it could.
+    /// Whether it could: not in place of a folder the engine holds open.
     pub fn junction(&self, link: &Path, target: &Path) -> bool {
+        let n = self.key(link);
+        if self.state.borrow().pinned.iter().any(|p| within(p, &n)) {
+            return false;
+        }
         self.put_entry(link, true, 0);
         let key = self.key(link);
         let mut st = self.state.borrow_mut();
@@ -1012,6 +1023,14 @@ impl System for FakeSystem {
         if let Some(e) = invalid_path(path) {
             return Err(e);
         }
+        // No link on its way, as a walk that opens each folder without following one sees.
+        if self.link_on_path(path)?.is_some() {
+            return Err(SysError::new(
+                ErrorKind::AccessDenied,
+                "a link is on the folder's way",
+            ));
+        }
+        // The folder and every one above it.
         let n = normal(path);
         if self.state.borrow().insecure.iter().any(|i| within(&n, i)) {
             return Err(SysError::new(
@@ -1019,6 +1038,14 @@ impl System for FakeSystem {
                 "other accounts can write this folder",
             )
             .with_code(5));
+        }
+        // Held open, with the folders above it.
+        let mut st = self.state.borrow_mut();
+        for a in path.ancestors() {
+            let a = normal(a);
+            if !st.pinned.contains(&a) {
+                st.pinned.push(a);
+            }
         }
         Ok(())
     }
