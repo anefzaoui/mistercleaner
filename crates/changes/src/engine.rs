@@ -27,8 +27,10 @@ pub const CHUNK: usize = 256;
 /// Where the engine keeps its files, and what else it must never touch.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// The engine's folder (`<data>\changes`): the journal and the holding area
-    /// (`<dir>\holding`). Never touched by a change.
+    /// The engine's folder: the journal and the holding area (`<dir>\holding`). Never touched by a
+    /// change. It must be a folder only administrators can write, outside every account's
+    /// profile: `%ProgramData%\Mister Cleaner\changes`, which [`System::secure_dir`] creates with
+    /// an administrators-only DACL (and refuses to use when others can write it).
     pub dir: PathBuf,
     /// More folders no change may touch: the data folder itself (logs, settings, update files),
     /// the program's folder.
@@ -301,6 +303,9 @@ pub struct BatchReport {
 #[derive(Debug)]
 pub enum EngineError {
     Journal(JournalError),
+    /// The engine's folder could be written by other accounts ([`System::secure_dir`]): it isn't
+    /// used, nothing in it is read.
+    Insecure(SysError),
     /// A record couldn't be written after its change was made; the engine stops until it is
     /// opened again (which looks at the system and completes the journal).
     Poisoned,
@@ -310,6 +315,11 @@ impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EngineError::Journal(e) => e.fmt(f),
+            EngineError::Insecure(e) => write!(
+                f,
+                "the change journal's folder isn't protected from other accounts, so Mister \
+                 Cleaner doesn't use it ({e})"
+            ),
             EngineError::Poisoned => f.write_str(
                 "the change journal couldn't be written; Mister Cleaner needs to start again \
                  before it changes anything",
@@ -446,7 +456,9 @@ impl<S: System> Engine<S> {
     /// Opens the journal in `config.dir` (holding it locked while the engine lives), replays it,
     /// and settles what a crash cut: each change with an intent and no outcome is looked at on
     /// the system and its outcome appended.
-    pub fn open(sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+    pub fn open(mut sys: S, config: Config) -> Result<(Engine<S>, Recovery), EngineError> {
+        // Only administrators may write what the engine will act on.
+        sys.secure_dir(&config.dir).map_err(EngineError::Insecure)?;
         let (journal, records) = Journal::open(&config.dir)?;
         let holding = config.dir.join(HOLDING);
         fs::create_dir_all(&holding)?;
