@@ -165,3 +165,6 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(chain().dependents({"t-base"}),
                          {"t-base": None, "t-mid": "t-base", "t-app": "t-mid"})
 
+    def test_a_top_crate_reaches_only_itself(self):
+        self.assertEqual(chain().dependents({"t-app"}), {"t-app": None})
+
