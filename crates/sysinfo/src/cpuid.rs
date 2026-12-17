@@ -469,3 +469,9 @@ pub struct Thread {
     pub apic: u32,
     pub core_type: Option<CoreType>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CoreType {
+    Performance,
+    Efficient,
+}
