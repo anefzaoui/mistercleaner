@@ -901,6 +901,10 @@ class Reads(unittest.TestCase):
         self.assertEqual(self.reads_of(text, {"data/list.txt": "x"}),
                          [("crates/a/src/lib.rs", "data")])
 
+    def test_missing_end_in_another_crate_is_that_crate(self):
+        text = 'Path::new(env!("CARGO_MANIFEST_DIR")).join("../b/generated/x.rs")'
+        self.assertEqual(self.reads_of(text), [("crates/a/src/lib.rs", "crates/b")])
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
