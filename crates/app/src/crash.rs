@@ -548,3 +548,186 @@ fn follow(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FREEZE: u64 = FREEZE_AFTER.as_millis() as u64;
+    const STEP: u64 = TICK.as_millis() as u64;
+
+    /// The watchdog's ticks over `ms`, the window thread in `stretch` all along; the first tick
+    /// that saw a freeze, and its seconds.
+    fn run(w: &mut Watch, from: u64, ms: u64, stretch: u64) -> Option<(u64, u64)> {
+        let mut now = from;
+        while now < from + ms {
+            now += STEP;
+            if let Some(s) = w.tick(now, stretch) {
+                return Some((now, s));
+            }
+        }
+        None
+    }
+
+    /// A stretch that runs past the limit is a freeze, seen within a tick of it, and reported
+    /// once however long it lasts; frames that end in time never are.
+    #[test]
+    fn the_watchdog_sees_a_stalled_frame_once() {
+        let mut w = Watch::new(0);
+        // A frame began at 1000 ms (stored + 1) and never ends.
+        let (at, secs) = run(&mut w, 1000, 20_000, 1001).expect("a freeze");
+        assert!(at >= 1000 + FREEZE && at <= 1000 + FREEZE + STEP, "{at}");
+        assert_eq!(secs, FREEZE / 1000);
+        assert_eq!(run(&mut w, at, 30_000, 1001), None, "reported twice");
+        // Short frames, one after the other, and the waits between them (0).
+        let mut w = Watch::new(0);
+        let mut now = 0;
+        for frame in 0..100u64 {
+            now += STEP;
+            assert_eq!(w.tick(now, now - 200 + 1), None, "frame {frame}");
+            now += STEP;
+            assert_eq!(w.tick(now, 0), None);
+        }
+    }
+
+    /// A tick that came very late is the computer waking: the stretch's time counts from the
+    /// wake, so a frame open as it went to sleep isn't a freeze unless it stays stuck after.
+    #[test]
+    fn a_sleep_in_a_frame_is_no_freeze() {
+        let mut w = Watch::new(0);
+        assert_eq!(w.tick(STEP, 1), None);
+        // An hour asleep in the middle of the frame.
+        let woke = STEP + 3_600_000;
+        assert_eq!(w.tick(woke, 1), None, "the sleep was taken for a freeze");
+        // Still stuck well after the wake: that one is a freeze, counted from the wake.
+        let (at, secs) = run(&mut w, woke, 20_000, 1).expect("a freeze after the wake");
+        assert!(at >= woke + FREEZE, "{at}");
+        assert_eq!(secs, FREEZE / 1000);
+    }
+
+    /// The hook records the panic (its message, place and thread) before Rust's own hook runs,
+    /// and the panic goes on.
+    #[test]
+    fn the_panic_hook_records_the_panic() {
+        static SEEN: std::sync::Mutex<Vec<Panic>> = std::sync::Mutex::new(Vec::new());
+        static PREVIOUS: AtomicBool = AtomicBool::new(false);
+        fn record(p: Panic) {
+            // Only this test's panic: other tests may panic meanwhile.
+            if p.message.contains("hook test 7d1f") {
+                SEEN.lock().unwrap().push(p);
+            }
+        }
+        let previous: Hook = Box::new(|_| PREVIOUS.store(true, Ordering::SeqCst));
+        std::panic::set_hook(hook(previous, record));
+        let ended = std::thread::Builder::new()
+            .name("hook-test".into())
+            .spawn(|| panic!("hook test 7d1f: on purpose"))
+            .unwrap()
+            .join();
+        let _ = std::panic::take_hook();
+        assert!(ended.is_err(), "the panic didn't go on");
+        assert!(PREVIOUS.load(Ordering::SeqCst), "Rust's own hook didn't run");
+        let seen = SEEN.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].message, "hook test 7d1f: on purpose");
+        assert_eq!(seen[0].thread, "hook-test");
+        assert!(seen[0].location.contains("crash.rs"), "{}", seen[0].location);
+        assert!(!seen[0].backtrace.is_empty());
+    }
+
+    #[test]
+    fn crash_tests_are_named() {
+        assert_eq!(Test::parse("crash"), Some(Test::Crash));
+        assert_eq!(Test::parse(" panic "), Some(Test::Panic));
+        assert_eq!(Test::parse("freeze"), Some(Test::Freeze));
+        assert_eq!(Test::parse("spin"), Some(Test::Spin));
+        assert_eq!(Test::parse("report"), Some(Test::Report));
+        assert_eq!(Test::parse("1"), None);
+        assert_eq!(Test::parse(""), None);
+    }
+
+    /// The monitor is started with the arguments its role reads: the command line
+    /// `Reporter::start` gives it is the monitor's role in lib.rs, for this data folder and this
+    /// process; anything else isn't started as a monitor.
+    #[test]
+    fn the_monitor_is_started_with_its_arguments() {
+        let data = r"E:\data\MisterCleaner";
+        let pid = std::process::id().to_string();
+        // As mcl-crash's Reporter::start writes it.
+        let args: Vec<String> = [
+            r"C:\Program Files\Mister Cleaner\mistercleaner.exe",
+            mcl_crash::MONITOR_ARG,
+            "--data",
+            data,
+            "--parent",
+            &pid,
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(crate::CRASH_MONITOR, mcl_crash::MONITOR_ARG);
+        assert_eq!(
+            mcl_crash::MonitorArgs::parse(&args),
+            Some(mcl_crash::MonitorArgs {
+                data: data.into(),
+                parent: std::process::id(),
+            })
+        );
+        let bad: Vec<String> = ["x", mcl_crash::MONITOR_ARG, "--data", data]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            monitor_main(&bad),
+            std::process::ExitCode::from(MONITOR_BAD_ARGS)
+        );
+    }
+
+    fn notes(clean: bool, ending: bool) -> Notes {
+        Notes {
+            session: Some(Session::default()),
+            clean,
+            ending,
+            ..Default::default()
+        }
+    }
+
+    /// What the monitor writes after its first dump, by what follows it.
+    fn follows(first: Kind, events: Vec<mcl_crash::monitor::Event>) -> Vec<Kind> {
+        let mut written = Vec::new();
+        follow(first, events.into_iter(), |_, k, _| written.push(k));
+        written
+    }
+
+    /// A crash's or a panic's end is that crash's: no exit report after it. A freeze the window
+    /// recovered from, then an end without the clean mark, is an exit of its own; a later dump
+    /// is reported too; the session's end and a clean close are nothing.
+    #[test]
+    fn the_monitor_reports_what_follows_a_dump() {
+        use mcl_crash::monitor::Event;
+        let gone = |clean, ending| Event::Gone {
+            clean,
+            notes: notes(clean, ending),
+        };
+        assert!(follows(Kind::Crash, vec![gone(false, false)]).is_empty());
+        assert!(follows(Kind::Panic, vec![gone(false, false)]).is_empty());
+        assert!(follows(Kind::Freeze, vec![gone(false, false)]).is_empty());
+        assert_eq!(
+            follows(Kind::Freeze, vec![Event::Recovered, gone(false, false)]),
+            vec![Kind::Exit]
+        );
+        assert!(follows(Kind::Freeze, vec![Event::Recovered, gone(true, false)]).is_empty());
+        assert!(follows(Kind::Freeze, vec![Event::Recovered, gone(false, true)]).is_empty());
+        let crash = Event::Dump {
+            path: "x.dmp".into(),
+            kind: Kind::Crash,
+            notes: notes(false, false),
+        };
+        assert_eq!(
+            follows(Kind::Freeze, vec![Event::Recovered, crash, gone(false, false)]),
+            vec![Kind::Crash]
+        );
+        // Nothing after the app is gone.
+        assert!(follows(Kind::Freeze, vec![Event::ParentGone, Event::Recovered]).is_empty());
+    }
+}
