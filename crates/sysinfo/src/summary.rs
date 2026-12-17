@@ -88,3 +88,10 @@ fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>) -> Vec<Row> {
         _ => vec![Row::missing("Details", LATER)],
     }
 }
+
+/// Bytes Windows reports as installed memory, rounded to the GB the modules add up to
+/// (Windows keeps some for the hardware).
+fn round_gb(b: u64) -> u64 {
+    let gb = 1u64 << 30;
+    b.div_ceil(gb) * gb
+}
