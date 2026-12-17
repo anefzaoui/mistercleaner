@@ -13,3 +13,8 @@ Anything it can't decide runs everything. A full run is chosen for every event b
 (main's pushes, the nightly, manual runs), for a root file (Cargo.lock, the toolchain, the CI
 workflow, this analyzer), for a file no rule knows, and for any error (a missing base, git failing,
 a manifest it can't read, a bug here). It never exits non-zero: a failure is a full run, said so.
+Standard library only, as it runs before anything is installed: the manifests are read with tomllib
+(Python 3.11 and later), not with cargo, so the planning job needs no Rust toolchain. Its tests are
+in tools/ci/tests.
+"""
+
