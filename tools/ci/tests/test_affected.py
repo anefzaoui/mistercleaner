@@ -161,3 +161,7 @@ class GraphTests(unittest.TestCase):
         self.assertIsNone(g.owner("README.md"))
         self.assertIsNone(g.owner("crates/application/x.rs"))
 
+    def test_dependents_are_transitive(self):
+        self.assertEqual(chain().dependents({"t-base"}),
+                         {"t-base": None, "t-mid": "t-base", "t-app": "t-mid"})
+
