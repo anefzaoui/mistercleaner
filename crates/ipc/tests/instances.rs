@@ -397,3 +397,49 @@ fn an_empty_data_dir_variable_is_unset() {
         "the temporary folder only"
     );
 }
+
+/// The profile's data folder is a fixed place in the profile, whatever the account's settings
+/// say about its application data (#83): a copy whose settings point AppData at a folder outside
+/// the profile (here through `USERPROFILE`, which the system's AppData path is written with)
+/// still uses `<profile>\AppData\Roaming\MisterCleaner`. The profile is a test folder, given with
+/// `MCL_PROFILE_DIR` (read by test builds only); nothing is made in either.
+#[cfg(windows)]
+#[test]
+fn a_redirected_appdata_outside_the_profile_is_not_used() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path().join("profile");
+    let outside = tmp.path().join("outside");
+    let shown = |p: &Path| p.display().to_string();
+    // The folders the redirection leads to (the system gives a folder only when it is there).
+    for sub in ["Roaming", "Local"] {
+        std::fs::create_dir_all(outside.join("AppData").join(sub)).unwrap();
+    }
+    // The redirection alone: followed by a copy that asks the system (no profile given).
+    let asked = Copy::start(&me(), "where", &[("USERPROFILE", &shown(&outside))], None);
+    let followed = asked.said("DATA", WAIT);
+    assert!(followed.starts_with(&shown(&outside)), "{followed}");
+    // With the profile given: its own place, not the redirected one.
+    let copy = Copy::start(
+        &me(),
+        "where",
+        &[
+            ("USERPROFILE", &shown(&outside)),
+            ("MCL_PROFILE_DIR", &shown(&profile)),
+        ],
+        None,
+    );
+    let data = copy.said("DATA", WAIT);
+    let roaming = profile
+        .join("AppData")
+        .join("Roaming")
+        .join("MisterCleaner");
+    assert_eq!(data, shown(&roaming));
+    assert!(!profile.exists(), "nothing made");
+    assert!(
+        !outside
+            .join("AppData")
+            .join("Roaming")
+            .join("MisterCleaner")
+            .exists()
+    );
+}
