@@ -268,6 +268,14 @@ def patched_names(root: Path, top: dict, by_dir: dict[Path, str],
             member = by_dir.get((root / spec["path"]).resolve())
             if member is not None:
                 out[spec.get("package", key)] = member
+    # Path overrides (`paths = ["crates/x"]` in the configuration): the folder's crate stands in
+    # for every outside crate of its own name.
+    for config in configs or []:
+        paths = config.get("paths", [])
+        for p in paths if isinstance(paths, list) else []:
+            member = by_dir.get((root / p).resolve()) if isinstance(p, str) else None
+            if member is not None:
+                out[member] = member
     return out
 
 
