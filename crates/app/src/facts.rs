@@ -277,11 +277,13 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         let vc = if r.missing { t.text_dim } else { t.panel_text };
                         // A listed item's own icon goes before its value.
                         let ix = if r.icon.is_some() { ICON_ROOM } else { 0.0 };
+                        // A share's bar follows its value.
+                        let bx = if r.bar.is_some() { BAR_ROOM } else { 0.0 };
                         let vg = p.layout(
                             r.value.clone(),
                             font(TEXT_PX),
                             vc,
-                            (x1 - ROW_BUTTON - vx - ix).max(60.0),
+                            (x1 - ROW_BUTTON - vx - ix - bx).max(60.0),
                         );
                         let h = ROW_H.max(vg.size().y + 7.0).max(lg.size().y + 7.0).round();
                         let pad = ((ROW_H - lg.size().y) / 2.0).round();
@@ -302,6 +304,18 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                     vec2(16.0, 16.0),
                                 ),
                                 key.clone(),
+                            ));
+                        }
+                        if let Some(share) = r.bar {
+                            l.paints.push(Paint::Bar(
+                                Rect::from_min_size(
+                                    pos2(
+                                        (vx + ix + vg.size().x + 12.0).round(),
+                                        (y + (ROW_H - BAR_H) / 2.0).round(),
+                                    ),
+                                    vec2(BAR_W, BAR_H),
+                                ),
+                                share,
                             ));
                         }
                         l.runs.push(Run {
