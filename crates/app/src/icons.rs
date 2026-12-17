@@ -58,6 +58,22 @@ pub mod groups {
     pub static REGISTRY: Icon = icon!("groups" / "regcleaner", false);
 }
 
+/// The bundled icons by kind of program (appicons.rs `Kind`), drawn in code by
+/// `tools/icon/draw_kind_icons.py` (style B-1): only where the system has no icon of the
+/// program's own (#87). The browser kind is the list's globe. Placeholders until the kind icons
+/// are drawn with the rest of the set (#38).
+pub mod kinds {
+    use super::Icon;
+    pub static BROWSER: &Icon = &super::groups::BROWSER;
+    pub static APP: Icon = icon!("kinds" / "app", false);
+    pub static GAME: Icon = icon!("kinds" / "game", false);
+    pub static ARCHIVE: Icon = icon!("kinds" / "archive", false);
+    pub static MEDIA: Icon = icon!("kinds" / "media", false);
+    pub static OFFICE: Icon = icon!("kinds" / "office", false);
+    pub static DEVELOPER: Icon = icon!("kinds" / "developer", false);
+    pub static SYSTEM: Icon = icon!("kinds" / "system", false);
+}
+
 /// Health Check's heart (96 x 96 at 100 %).
 pub static HERO_HEART: Icon = icon!("extras" / "hero-heart", true);
 /// Custom Clean's empty-state bulb (24 x 24 at 100 %).
@@ -250,6 +266,13 @@ mod tests {
             &groups::REGISTRY,
             &HERO_HEART,
             &BULB,
+            &kinds::APP,
+            &kinds::GAME,
+            &kinds::ARCHIVE,
+            &kinds::MEDIA,
+            &kinds::OFFICE,
+            &kinds::DEVELOPER,
+            &kinds::SYSTEM,
         ]);
         v.extend(
             SYSINFO
