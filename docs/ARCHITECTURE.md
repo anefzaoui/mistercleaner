@@ -112,7 +112,10 @@ The copy lets go of the lock only after the log's last line.
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
 (`C:\Users`, as the account's own variables name it) shows as `~` for this account, in its long
-or short (8.3) form, and as `<user>` for any other account.
+or short (8.3) form, and as `<user>` for any other account. The account's folders are also found
+by their real paths, links resolved, asked of the disk once when the log starts: a profile moved
+to another disk by a junction shows as `~` in the data folder's path too, which is written by its
+real path. A share's path is found in either form (`\\server\share\...`, `\\?\UNC\server\...`).
 
 ## The change engine (`crates/changes`)
 
