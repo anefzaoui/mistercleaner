@@ -152,3 +152,35 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "Bundled(kind): the system has no icon of the program's own",
     ),
 ];
+
+// ---- What a page knows, and the sources it gives. ----
+
+/// What a page knows about one item. Every field is optional; text fields are as the registry
+/// or the definitions have them (quotes, `%Variables%`), [`resolve`] cleans them.
+#[derive(Clone, Debug, Default)]
+pub struct Known<'a> {
+    /// The item's name, to pick the main program of an install folder.
+    pub name: &'a str,
+    /// What kind of program it is, for our own icon when the system has none.
+    pub kind: Kind,
+    /// An Uninstall entry's `DisplayIcon`.
+    pub display_icon: Option<&'a str>,
+    /// An Uninstall entry's `InstallLocation`.
+    pub install_location: Option<&'a str>,
+    /// A program file found for the item (a running program, a known path).
+    pub exe: Option<&'a str>,
+    /// The program's App Paths name (`firefox.exe`).
+    pub app_path: Option<&'a str>,
+    /// A Winapp2 entry's `DetectFile` (a file or a folder).
+    pub detect_file: Option<&'a str>,
+    /// A packaged app's family name, full name or install folder.
+    pub package: Option<&'a str>,
+    /// A browser extension's folder.
+    pub extension: Option<&'a Path>,
+    /// A Windows item's stock icon.
+    pub stock: Option<Stock>,
+    /// A device's instance id.
+    pub device: Option<&'a str>,
+    /// A device class's GUID.
+    pub device_class: Option<u128>,
+}
