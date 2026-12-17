@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use crate::model::RegKey;
+use crate::hives::Hives;
 
 /// A path's normal form (see the module's documentation).
 pub(crate) fn normal(path: &Path) -> String {
@@ -96,7 +96,9 @@ pub(crate) fn within(a: &str, b: &str) -> bool {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Protected {
     paths: Vec<String>,
-    keys: Vec<RegKey>,
+    /// Keys in their one spelling ([`Hives::canon`]), with every `WOW6432Node` left out
+    /// ([`Hives::loose`]).
+    keys: Vec<String>,
 }
 
 impl Protected {
@@ -106,8 +108,12 @@ impl Protected {
         }
     }
 
-    pub(crate) fn add_key(&mut self, key: RegKey) {
-        self.keys.push(key);
+    /// A key in its one spelling ([`Hives::canon_all`]).
+    pub(crate) fn add_key(&mut self, canon: &str) {
+        let loose = Hives::loose(canon);
+        if !self.keys.contains(&loose) {
+            self.keys.push(loose);
+        }
     }
 
     /// Whether a change to this normal path would touch a protected folder: it is one, is inside
@@ -118,12 +124,13 @@ impl Protected {
             .any(|p| within(normal_path, p) || within(p, normal_path))
     }
 
-    /// Whether a change to a value in this key (or, with `tree`, to the key and everything under
-    /// it) would touch a protected key.
-    pub(crate) fn key(&self, key: &RegKey, tree: bool) -> bool {
+    /// Whether a change to a value in this key (in its one spelling; or, with `tree`, to the key
+    /// and everything under it) would touch a protected key. Compared in both registry views.
+    pub(crate) fn key(&self, canon: &str, tree: bool) -> bool {
+        let key = Hives::loose(canon);
         self.keys
             .iter()
-            .any(|k| key.is_within(k) || (tree && k.is_within(key)))
+            .any(|k| within(&key, k) || (tree && within(k, &key)))
     }
 }
 

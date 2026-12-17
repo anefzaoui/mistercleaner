@@ -521,17 +521,19 @@ impl Change {
         }
     }
 
-    /// What it touches, for overlap checks between changes.
-    pub(crate) fn target(&self) -> Target {
+    /// What it touches, for overlap checks between changes: keys in their one spelling.
+    pub(crate) fn target(&self, hives: &crate::hives::Hives) -> Target {
+        // A merged view (refused before it is made) keeps its own name.
+        let canon = |key: &RegKey| hives.canon(key).unwrap_or_else(|| key.id());
         match self {
             Change::SetValue { key, name, .. } | Change::DeleteValue { key, name } => {
-                Target::Value(key.clone(), fold(name))
+                Target::Value(canon(key), fold(name))
             }
             Change::HideMenuEntry { hide, .. } => {
                 let (key, name, _) = hide.value();
-                Target::Value(key, fold(&name))
+                Target::Value(canon(&key), fold(&name))
             }
-            Change::DeleteKey { key } => Target::Key(key.clone()),
+            Change::DeleteKey { key } => Target::Key(canon(key)),
             Change::Remove { path, .. }
             | Change::RemoveEmptyFolder { path, .. }
             | Change::Truncate { path, .. } => Target::Path(crate::protect::normal(path)),
@@ -547,8 +549,9 @@ impl Change {
 /// What a change touches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
-    Value(RegKey, String),
-    Key(RegKey),
+    /// A key in its one spelling, and a value's lower-case name.
+    Value(String, String),
+    Key(String),
     /// A normalised path ([`crate::protect::normal`]).
     Path(String),
     Other(String),
@@ -577,10 +580,10 @@ impl TargetIndex {
     fn entries(t: &Target) -> Vec<(Slot, String)> {
         match t {
             Target::Value(k, n) => vec![
-                (Slot::Values, format!("{}\u{0}{n}", k.id())),
-                (Slot::ValueKeys, k.id()),
+                (Slot::Values, format!("{k}\u{0}{n}")),
+                (Slot::ValueKeys, k.clone()),
             ],
-            Target::Key(k) => vec![(Slot::Keys, k.id())],
+            Target::Key(k) => vec![(Slot::Keys, k.clone())],
             Target::Path(p) => vec![(Slot::Paths, p.clone())],
             Target::Other(o) => vec![(Slot::Other, o.clone())],
         }
@@ -627,14 +630,14 @@ impl TargetIndex {
     pub(crate) fn find(&self, t: &Target, after: Pos) -> Option<Pos> {
         let hits = match t {
             Target::Value(k, n) => [
-                exact(&self.values, &format!("{}\u{0}{n}", k.id()), after),
+                exact(&self.values, &format!("{k}\u{0}{n}"), after),
                 // A removal of the value's key, or of a key above it.
-                walk(&self.keys, &k.id(), after, true, false),
+                walk(&self.keys, k, after, true, false),
             ],
             Target::Key(k) => [
-                walk(&self.keys, &k.id(), after, true, true),
+                walk(&self.keys, k, after, true, true),
                 // A value in the key or under it.
-                walk(&self.value_keys, &k.id(), after, false, true),
+                walk(&self.value_keys, k, after, false, true),
             ],
             Target::Path(p) => [walk(&self.paths, p, after, true, true), None],
             Target::Other(o) => [exact(&self.other, o, after), None],

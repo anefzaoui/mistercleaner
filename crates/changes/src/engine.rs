@@ -7,12 +7,14 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::hives::Hives;
 use crate::journal::{
     BatchView, End, Found, Journal, JournalError, Record, RestorePointRecord, Status, Step,
     StepView, fold,
 };
 use crate::model::{
-    Change, Exclusions, PathInfo, Pos, RegKey, RegTree, State, TargetIndex, Undo, path_text, size,
+    Change, Exclusions, PathInfo, Pos, RegKey, RegRoot, RegTree, State, TargetIndex, Undo,
+    path_text, size,
 };
 use crate::protect::{self, Protected};
 use crate::system::{ErrorKind, FileId, SysError, SysResult, System};
@@ -313,6 +315,8 @@ pub struct BatchReport {
 #[derive(Debug)]
 pub enum EngineError {
     Journal(JournalError),
+    /// Windows couldn't say what the engine needs to know before it starts (the account's SID).
+    System(SysError),
     /// The engine's folder could be written by other accounts ([`System::secure_dir`]): it isn't
     /// used, nothing in it is read.
     Insecure(SysError),
@@ -325,6 +329,7 @@ impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EngineError::Journal(e) => e.fmt(f),
+            EngineError::System(e) => write!(f, "Windows couldn't say which account this is ({e})"),
             EngineError::Insecure(e) => write!(
                 f,
                 "the change journal's folder isn't protected from other accounts, so Mister \
@@ -461,6 +466,8 @@ pub struct Engine<S: System> {
     journal: Journal,
     holding: PathBuf,
     protected: Protected,
+    /// How keys are spelled one way on this system.
+    hives: Hives,
     /// The folders `protected` was made from, whose identities each preview and batch reads.
     protected_paths: Vec<PathBuf>,
     batches: BTreeMap<u64, BatchView>,
@@ -487,8 +494,21 @@ impl<S: System> Engine<S> {
                 protected.add_path(protect::normal(&real));
             }
         }
-        for k in config.protected_keys {
-            protected.add_key(k);
+        let sid = sys.user_sid().map_err(EngineError::System)?;
+        let control_set = match sys.reg_value(
+            &RegKey::new(RegRoot::LocalMachine, r"SYSTEM\Select"),
+            "Current",
+        ) {
+            Ok(Some(v)) if v.kind == crate::model::RegValue::DWORD && v.data.len() == 4 => {
+                u32::from_le_bytes([v.data[0], v.data[1], v.data[2], v.data[3]])
+            }
+            _ => 1,
+        };
+        let hives = Hives::new(&sid, control_set);
+        for k in &config.protected_keys {
+            for canon in hives.canon_all(k) {
+                protected.add_key(&canon);
+            }
         }
         let mut batches = BTreeMap::new();
         for r in &records {
@@ -502,6 +522,7 @@ impl<S: System> Engine<S> {
             journal,
             holding,
             protected,
+            hives,
             protected_paths,
             batches,
             poisoned: false,
@@ -591,8 +612,10 @@ impl<S: System> Engine<S> {
             if let Some(refusal) = self.refusal(&item.change, &guard, &mut ids) {
                 item.action = Action::Refused(refusal);
             } else if let Some((_, earlier)) = match item.change {
-                Change::RemoveEmptyFolder { .. } => targets.find_up(&item.change.target(), (0, 0)),
-                _ => targets.find(&item.change.target(), (0, 0)),
+                Change::RemoveEmptyFolder { .. } => {
+                    targets.find_up(&item.change.target(&self.hives), (0, 0))
+                }
+                _ => targets.find(&item.change.target(&self.hives), (0, 0)),
             } {
                 item.action = Action::Refused(Refusal::Overlaps(earlier));
             } else {
@@ -627,7 +650,7 @@ impl<S: System> Engine<S> {
                 }
             }
             if item.action == Action::Apply {
-                targets.insert(&item.change.target(), (0, seq));
+                targets.insert(&item.change.target(&self.hives), (0, seq));
             }
             items.push(item);
         }
@@ -653,12 +676,18 @@ impl<S: System> Engine<S> {
         }
         let (key, tree) = match change {
             Change::SetValue { key, .. } | Change::DeleteValue { key, .. } => (key.clone(), false),
-            // A whole hive is never removed (and would hold Mister Cleaner's own keys).
-            Change::DeleteKey { key } if key.path.is_empty() => return Err(Refusal::OwnFiles),
             Change::DeleteKey { key } => (key.clone(), true),
             Change::HideMenuEntry { hide, .. } => (hide.value().0, false),
             _ => return Ok(Checked::default()),
         };
+        // Compared in one spelling: HKCU is HKU\<SID>, the 32-bit view is WOW6432Node.
+        let Some(key) = self.hives.canon(&key) else {
+            return Err(Refusal::MergedView);
+        };
+        // A hive, a control set, a trunk: never removed whole, whoever asks.
+        if tree && Hives::is_trunk(&key) {
+            return Err(Refusal::SystemKey);
+        }
         if self.protected.key(&key, tree) {
             Err(Refusal::OwnFiles)
         } else if guard.excluded.key(&key, tree) {
@@ -766,7 +795,9 @@ impl<S: System> Engine<S> {
             guard.excluded_ids.add(&self.sys, p);
         }
         for k in &exclusions.keys {
-            guard.excluded.add_key(k.clone());
+            for canon in self.hives.canon_all(k) {
+                guard.excluded.add_key(&canon);
+            }
         }
         guard
     }
@@ -1339,7 +1370,7 @@ impl<S: System> Engine<S> {
             return Err(UndoError::NotUndoable(undo));
         }
         // A later change that still stands on the same target comes first.
-        if let Some((b, s)) = standing.find(&step.change.target(), (batch, seq)) {
+        if let Some((b, s)) = standing.find(&step.change.target(&self.hives), (batch, seq)) {
             return Err(UndoError::Conflict { batch: b, seq: s });
         }
         match self.seen((batch, seq), step).map_err(UndoError::System)? {
@@ -1382,7 +1413,7 @@ impl<S: System> Engine<S> {
         // The chunk's own changes are undone together, last first: none blocks another.
         let targets: Vec<Option<crate::model::Target>> = chunk
             .iter()
-            .map(|&(b, s)| self.step(b, s).map(|v| v.step.change.target()))
+            .map(|&(b, s)| self.step(b, s).map(|v| v.step.change.target(&self.hives)))
             .collect();
         for (t, &pos) in targets.iter().zip(chunk) {
             if let Some(t) = t {
@@ -1583,7 +1614,7 @@ impl<S: System> Engine<S> {
         for b in self.batches.values() {
             for s in b.steps.values() {
                 if self.stands(b.id, s.seq) {
-                    standing.insert(&s.step.change.target(), (b.id, s.seq));
+                    standing.insert(&s.step.change.target(&self.hives), (b.id, s.seq));
                 }
             }
         }
@@ -1592,7 +1623,9 @@ impl<S: System> Engine<S> {
         let mut start = 0;
         let mut in_chunk = TargetIndex::default();
         for (i, &(batch, seq)) in list.iter().enumerate() {
-            let target = self.step(batch, seq).map(|s| s.step.change.target());
+            let target = self
+                .step(batch, seq)
+                .map(|s| s.step.change.target(&self.hives));
             let clash = target
                 .as_ref()
                 .is_some_and(|t| in_chunk.find(t, (0, 0)).is_some());
