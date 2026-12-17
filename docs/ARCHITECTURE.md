@@ -306,17 +306,24 @@ Winapp2 entries start unticked, as Winapp2 means them. Finding the applications 
 thread of its own, the first time the Applications tab opens or Analyze is clicked; Analyze
 runs on another, sharing a `Progress` (items started, entries looked at, a cancel) the window
 reads each frame, and its report sums each ticked row's files, bytes and registry entries (a
-definition two rows name counts for the first). Run Cleaner stays off until the change engine
-is wired to the system.
+definition two rows name counts for the first), and what it had to leave out (unreadable
+folders, links, Mister Cleaner's own folders, paths it couldn't use), shown beside the row so a
+"0 bytes" isn't taken for empty. A panic inside either thread is caught and answered as a
+failure, and a thread that ends without an answer counts as one too: the log says why, the page
+says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Run
+Cleaner stays off until the change engine is wired to the system.
 
 The page looks at the account Mister Cleaner runs as: its environment and Explorer's shell
 folders fill the map, and `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
-a key or value is there, opened for reading values only). Another account's folders and its
+a key or value is there, opened for reading values only, always in 64-bit Windows' native view,
+the one the definitions mean). Another account's folders and its
 `HKEY_USERS\<SID>` are for later. A development copy can look at a test profile instead
 (`MCL_TEST_PROFILE=<folder>`, debug builds and the `dev` feature only): every variable then
-names a folder inside it, and the registry is the list in its `registry.txt`. Its other
-switches show the page's states without a click: `MCL_CUSTOM_TAB=applications`,
-`MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1`.
+names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
+version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
+states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
+`MCL_ANALYZE=1`. The two that start work refuse, and log why, unless `MCL_TEST_PROFILE` names
+an existing folder: no switch reads the real profile.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the
