@@ -33,9 +33,7 @@ fn intel() -> Leaves {
                 bits(&[
                     0, 1, 5, 9, 12, 13, 19, 20, 21, 22, 23, 25, 26, 27, 28, 29, 30,
                 ]),
-                bits(&[
-                    0, 4, 6, 8, 9, 11, 12, 14, 15, 16, 19, 23, 24, 25, 26, 28,
-                ]),
+                bits(&[0, 4, 6, 8, 9, 11, 12, 14, 15, 16, 19, 23, 24, 25, 26, 28]),
             ],
         ),
         ((6, 0), [0b10, 0, 0, 0]),
@@ -72,12 +70,12 @@ fn amd() -> Leaves {
     let w = words("AMD Ryzen 7 5800X 8-Core Processor             ");
     let mut v = vec![
         ((0, 0), [0x10, 0x6874_7541, 0x444D_4163, 0x6974_6E65]),
-        ((1, 0), [0x00A2_0F10, 0, bits(&[0, 23, 28]), bits(&[0, 25, 26])]),
-        ((0x8000_0000, 0), [0x8000_0020, 0, 0, 0]),
         (
-            (0x8000_0001, 0),
-            [0, 0, bits(&[2, 6, 22]), bits(&[20, 29])],
+            (1, 0),
+            [0x00A2_0F10, 0, bits(&[0, 23, 28]), bits(&[0, 25, 26])],
         ),
+        ((0x8000_0000, 0), [0x8000_0020, 0, 0, 0]),
+        ((0x8000_0001, 0), [0, 0, bits(&[2, 6, 22]), bits(&[20, 29])]),
         ((0x8000_001E, 0), [0, 1 << 8, 0, 0]),
     ];
     for (k, leaf) in (0x8000_0002..=0x8000_0004).enumerate() {
@@ -96,7 +94,10 @@ fn hyperv(base: Leaves) -> Leaves {
             e.1[2] = (e.1[2] | 1 << 31) & !(1 << 5);
         }
     }
-    v.push(((0x4000_0000, 0), [0x4000_000B, 0x7263_694D, 0x666F_736F, 0x7648_2074]));
+    v.push((
+        (0x4000_0000, 0),
+        [0x4000_000B, 0x7263_694D, 0x666F_736F, 0x7648_2074],
+    ));
     v.push(((0x4000_0003, 0), [0, 1, 0, 0]));
     Leaves(v)
 }
@@ -108,11 +109,20 @@ fn cpuid_decodes_the_name_family_model_stepping_and_clocks() {
     assert_eq!(id.maker(), "Intel");
     assert_eq!(id.brand, "13th Gen Intel(R) Core(TM) i9-13900K");
     assert_eq!(
-        (id.base_family, id.ext_family, id.base_model, id.ext_model, id.stepping),
+        (
+            id.base_family,
+            id.ext_family,
+            id.base_model,
+            id.ext_model,
+            id.stepping
+        ),
         (6, 0, 7, 0xB, 1)
     );
     assert_eq!((id.family, id.model), (6, 0xB7));
-    assert_eq!((id.base_mhz, id.max_mhz, id.bus_mhz), (Some(3000), Some(5800), Some(100)));
+    assert_eq!(
+        (id.base_mhz, id.max_mhz, id.bus_mhz),
+        (Some(3000), Some(5800), Some(100))
+    );
     assert_eq!((id.phys_bits, id.virt_bits), (Some(39), Some(48)));
     assert_eq!(id.threads_per_core, Some(2));
     assert_eq!(id.clflush_line, Some(64));
@@ -123,8 +133,23 @@ fn cpuid_decodes_the_name_family_model_stepping_and_clocks() {
 fn cpuid_names_each_feature_bit() {
     let id = Ident::read(&intel());
     for has in [
-        "SSE4.2", "AVX", "AVX2", "AES", "SHA", "FMA3", "VT-x", "x86-64", "NX", "POPCNT",
-        "AVX-VNNI", "Hybrid", "Turbo Boost", "Invariant TSC", "SMEP", "SMAP", "LZCNT",
+        "SSE4.2",
+        "AVX",
+        "AVX2",
+        "AES",
+        "SHA",
+        "FMA3",
+        "VT-x",
+        "x86-64",
+        "NX",
+        "POPCNT",
+        "AVX-VNNI",
+        "Hybrid",
+        "Turbo Boost",
+        "Invariant TSC",
+        "SMEP",
+        "SMAP",
+        "LZCNT",
     ] {
         assert!(id.has(has), "{has}");
     }
@@ -258,14 +283,26 @@ fn windows_processor_records_give_cores_threads_caches_and_groups() {
     assert!(t.cores[0].smt && !t.cores[1].smt);
     assert_eq!(
         t.cores[0].threads,
-        vec![Lp { group: 0, number: 0 }, Lp { group: 0, number: 1 }]
+        vec![
+            Lp {
+                group: 0,
+                number: 0
+            },
+            Lp {
+                group: 0,
+                number: 1
+            }
+        ]
     );
     assert_eq!(t.classes(), vec![1, 0]);
     assert!(t.hybrid());
     assert_eq!(t.packages.len(), 1);
     assert_eq!(t.caches.len(), 6);
     assert_eq!(t.caches[0].kind, CacheKind::Data);
-    assert_eq!((t.caches[5].level, t.caches[5].size, t.caches[5].ways), (3, 36 << 20, 12));
+    assert_eq!(
+        (t.caches[5].level, t.caches[5].size, t.caches[5].ways),
+        (3, 36 << 20, 12)
+    );
     assert_eq!(t.numa.len(), 1);
     assert_eq!(t.numa[0].lps.len(), 4);
     assert_eq!(t.groups, vec![topology::Group { max: 4, active: 4 }]);
@@ -328,17 +365,29 @@ fn smbios_gives_the_socket_and_the_firmwares_view() {
     assert_eq!(s.upgrade, Some("Socket LGA1700"));
     assert_eq!(s.maker.as_deref(), Some("Intel(R) Corporation"));
     assert_eq!(s.voltage, Some(1.2));
-    assert_eq!((s.external_clock, s.max_speed, s.current_speed), (Some(100), Some(5800), Some(3000)));
+    assert_eq!(
+        (s.external_clock, s.max_speed, s.current_speed),
+        (Some(100), Some(5800), Some(3000))
+    );
     assert!(s.populated);
     assert_eq!(s.status, Some("enabled"));
     // A placeholder is no value.
     assert_eq!(s.serial, None);
     assert_eq!(s.asset_tag.as_deref(), Some("Asset-1234"));
     assert_eq!(s.part_number, None);
-    assert_eq!((s.cores, s.cores_enabled, s.threads), (Some(24), Some(24), Some(32)));
+    assert_eq!(
+        (s.cores, s.cores_enabled, s.threads),
+        (Some(24), Some(24), Some(32))
+    );
     assert_eq!(
         s.characteristics,
-        vec!["64-bit", "multi-core", "hardware threads", "execute protection", "enhanced virtualization"]
+        vec![
+            "64-bit",
+            "multi-core",
+            "hardware threads",
+            "execute protection",
+            "enhanced virtualization"
+        ]
     );
     assert_eq!(smbios::upgrade_name(0x31), Some("Socket AM4"));
     assert_eq!(smbios::upgrade_name(0x49), Some("Socket AM5"));
@@ -351,7 +400,10 @@ fn the_microcode_revision_reads_from_four_or_eight_bytes() {
     // Windows 10 and 11: the revision itself.
     assert_eq!(cpu::microcode(&b(&[0x2F, 0x01, 0, 0])), Some(0x12F));
     // Windows 7 and 8: in the upper four bytes.
-    assert_eq!(cpu::microcode(&b(&[0, 0, 0, 0, 0x2F, 0x01, 0, 0])), Some(0x12F));
+    assert_eq!(
+        cpu::microcode(&b(&[0, 0, 0, 0, 0x2F, 0x01, 0, 0])),
+        Some(0x12F)
+    );
     assert_eq!(cpu::microcode(&b(&[0; 8])), None);
     assert_eq!(cpu::microcode(&RegValue::Dword(5)), None);
 }
@@ -366,7 +418,10 @@ fn names_lose_their_marks_and_clock() {
         cpu::short_name("13th Gen Intel(R) Core(TM) i9-13900K"),
         "13th Gen Intel Core i9-13900K"
     );
-    assert_eq!(cpu::short_name("AMD Ryzen 9 7950X 16-Core Processor"), "AMD Ryzen 9 7950X");
+    assert_eq!(
+        cpu::short_name("AMD Ryzen 9 7950X 16-Core Processor"),
+        "AMD Ryzen 9 7950X"
+    );
 }
 
 #[test]
@@ -409,9 +464,7 @@ impl CpuSystem for Fake {
             "Update Signature" if cpu0 && self.build < 9200 => {
                 Some(RegValue::Binary(vec![0, 0, 0, 0, 0x2F, 0x01, 0, 0]))
             }
-            "Previous Update Revision" if cpu0 => {
-                Some(RegValue::Binary(vec![0x1D, 0x01, 0, 0]))
-            }
+            "Previous Update Revision" if cpu0 => Some(RegValue::Binary(vec![0x1D, 0x01, 0, 0])),
             _ => None,
         }
     }
@@ -480,15 +533,27 @@ fn the_cpu_page_shows_every_part_of_the_processor() {
     let f = cpu::read(&sys, &sys.leaves);
     let p = cpu::page(&f);
     assert_eq!(value(&p, "Name"), "13th Gen Intel Core i9-13900K");
-    assert_eq!(value(&p, "Specification"), "13th Gen Intel(R) Core(TM) i9-13900K");
+    assert_eq!(
+        value(&p, "Specification"),
+        "13th Gen Intel(R) Core(TM) i9-13900K"
+    );
     assert_eq!(value(&p, "Cores"), "3");
     assert_eq!(value(&p, "Threads"), "4");
     assert_eq!(value(&p, "Core types"), "1 performance + 2 efficient");
-    assert_eq!(value(&p, "Socket"), "Socket LGA1700 (labelled \"LGA1700\" on the board)");
-    assert_eq!(value(&p, "Microcode"), "0x12F (updated by Windows from 0x11D)");
+    assert_eq!(
+        value(&p, "Socket"),
+        "Socket LGA1700 (labelled \"LGA1700\" on the board)"
+    );
+    assert_eq!(
+        value(&p, "Microcode"),
+        "0x12F (updated by Windows from 0x11D)"
+    );
     assert_eq!(value(&p, "Family"), "6 (0x6)");
     assert_eq!(value(&p, "Extended model"), "11 (0xB)");
-    assert_eq!(value(&p, "Family and model"), "family 6 (0x6), model 183 (0xB7)");
+    assert_eq!(
+        value(&p, "Family and model"),
+        "family 6 (0x6), model 183 (0xB7)"
+    );
     assert_eq!(value(&p, "Base clock"), "3.00 GHz");
     assert_eq!(value(&p, "Max boost clock"), "5.80 GHz");
     assert_eq!(value(&p, "Bus (reference) clock"), "100 MHz");
@@ -501,7 +566,10 @@ fn the_cpu_page_shows_every_part_of_the_processor() {
         "VT-x (VMX): supported, on in the firmware"
     );
     assert_eq!(value(&p, "x86-64 level"), "v3");
-    assert_eq!(value(&p, "L1 data"), "1 x 48 KB + 2 x 32 KB (112 KB in all)");
+    assert_eq!(
+        value(&p, "L1 data"),
+        "1 x 48 KB + 2 x 32 KB (112 KB in all)"
+    );
     assert_eq!(value(&p, "L3"), "36 MB");
     // The per-core table: clock and multiplier per core, its threads' APIC ids.
     let cores = p.sections.iter().find(|s| s.title == "Cores").unwrap();
@@ -521,11 +589,28 @@ fn the_cpu_page_shows_every_part_of_the_processor() {
             "Efficiency class"
         ]
     );
-    assert_eq!(t.rows[0], ["0", "Performance", "5.40 GHz", "x54.0", "16, 16", "0, 1", "1"]);
-    assert_eq!(t.rows[1], ["1", "Efficient", "3.30 GHz", "x33.0", "16", "2", "0"]);
+    assert_eq!(
+        t.rows[0],
+        [
+            "0",
+            "Performance",
+            "5.40 GHz",
+            "x54.0",
+            "16, 16",
+            "0, 1",
+            "1"
+        ]
+    );
+    assert_eq!(
+        t.rows[1],
+        ["1", "Efficient", "3.30 GHz", "x33.0", "16", "2", "0"]
+    );
     // The firmware's asset tag is identifying.
     let text = copy::page_text(&p, true);
-    assert!(text.contains("Asset tag: [hidden]") && !text.contains("Asset-1234"), "{text}");
+    assert!(
+        text.contains("Asset tag: [hidden]") && !text.contains("Asset-1234"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -584,14 +669,23 @@ fn the_summary_links_each_line_to_its_category() {
     let p = crate::summary::page(&b, Some(&f));
     assert_eq!(p.sections[0].title, "Operating System");
     for s in &p.sections {
-        assert_eq!(s.icon.as_deref(), s.items.iter().find_map(|i| match i {
-            Item::Row(r) => r.link.as_deref(),
-            _ => None,
-        }));
+        assert_eq!(
+            s.icon.as_deref(),
+            s.items.iter().find_map(|i| match i {
+                Item::Row(r) => r.link.as_deref(),
+                _ => None,
+            })
+        );
     }
     let text = copy::page_text(&p, false);
-    assert!(text.contains("Processor: 13th Gen Intel Core i9-13900K"), "{text}");
-    assert!(text.contains("Cores: 3 cores (1P + 2E), 4 threads"), "{text}");
+    assert!(
+        text.contains("Processor: 13th Gen Intel Core i9-13900K"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Cores: 3 cores (1P + 2E), 4 threads"),
+        "{text}"
+    );
     assert!(text.contains("Installed: 32 GB"), "{text}");
     // While the CPU is read, it says so.
     let p = crate::summary::page(&b, None);
