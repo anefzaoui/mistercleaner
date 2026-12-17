@@ -255,22 +255,31 @@ impl State {
     /// Category `id`'s page, from what has been read so far.
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
         self.start(ctx);
-        let cpu = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        self.live.seen(ctx);
+        let mut cpu = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if cpu.is_some() && !self.cpu_in_pages {
             self.pages.clear();
             self.cpu_in_pages = true;
+        }
+        let (n, live) = self.live.latest();
+        if n != self.live_in_pages {
+            self.pages.clear();
+            self.live_in_pages = n;
+        }
+        if let (Some(f), Some(l)) = (cpu.as_mut(), live.as_ref()) {
+            f.apply_live(l);
         }
         let basics = self.basics.clone().unwrap_or_default();
         self.pages
             .entry(id.to_string())
             .or_insert_with(|| {
                 Arc::new(match id {
-                    "summary" => summary::page(&basics, cpu.as_ref()),
+                    "summary" => summary::page(&basics, cpu.as_ref(), live.as_ref()),
                     "cpu" => match &cpu {
                         Some(f) => cpu::page(f),
                         None => reading("cpu", "CPU"),
                     },
-                    other => summary::interim_page(other, &basics),
+                    other => summary::interim_page(other, &basics, cpu.as_ref(), live.as_ref()),
                 })
             })
             .clone()
