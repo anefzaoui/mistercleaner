@@ -414,3 +414,9 @@ class Main(unittest.TestCase):
 
 
 class ThisRepository(unittest.TestCase):
+    def test_graph_reads_every_crate(self):
+        g = affected.load_graph(REPO)
+        folders = {p.parent.relative_to(REPO).as_posix()
+                   for p in (REPO / "crates").glob("*/Cargo.toml")}
+        self.assertEqual(set(g.dirs), folders)
+
