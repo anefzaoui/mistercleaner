@@ -473,3 +473,57 @@ fn value(p: &Page, label: &str) -> String {
     }
     panic!("no row {label:?} in {}", copy::page_text(p, false));
 }
+
+#[test]
+fn the_cpu_page_shows_every_part_of_the_processor() {
+    let sys = fake(26100);
+    let f = cpu::read(&sys, &sys.leaves);
+    let p = cpu::page(&f);
+    assert_eq!(value(&p, "Name"), "13th Gen Intel Core i9-13900K");
+    assert_eq!(value(&p, "Specification"), "13th Gen Intel(R) Core(TM) i9-13900K");
+    assert_eq!(value(&p, "Cores"), "3");
+    assert_eq!(value(&p, "Threads"), "4");
+    assert_eq!(value(&p, "Core types"), "1 performance + 2 efficient");
+    assert_eq!(value(&p, "Socket"), "Socket LGA1700 (labelled \"LGA1700\" on the board)");
+    assert_eq!(value(&p, "Microcode"), "0x12F (updated by Windows from 0x11D)");
+    assert_eq!(value(&p, "Family"), "6 (0x6)");
+    assert_eq!(value(&p, "Extended model"), "11 (0xB)");
+    assert_eq!(value(&p, "Family and model"), "family 6 (0x6), model 183 (0xB7)");
+    assert_eq!(value(&p, "Base clock"), "3.00 GHz");
+    assert_eq!(value(&p, "Max boost clock"), "5.80 GHz");
+    assert_eq!(value(&p, "Bus (reference) clock"), "100 MHz");
+    // The fastest core: 180 % of 3000 MHz over a 100 MHz bus.
+    assert_eq!(value(&p, "Current clock (fastest core)"), "5.40 GHz");
+    assert_eq!(value(&p, "Multiplier (approx.)"), "x54.0");
+    assert_eq!(value(&p, "Temperature"), NEEDS_DRIVER);
+    assert_eq!(
+        value(&p, "Hardware virtualization"),
+        "VT-x (VMX): supported, on in the firmware"
+    );
+    assert_eq!(value(&p, "x86-64 level"), "v3");
+    assert_eq!(value(&p, "L1 data"), "1 x 48 KB + 2 x 32 KB (112 KB in all)");
+    assert_eq!(value(&p, "L3"), "36 MB");
+    // The per-core table: clock and multiplier per core, its threads' APIC ids.
+    let cores = p.sections.iter().find(|s| s.title == "Cores").unwrap();
+    let Item::Table(t) = &cores.items[0] else {
+        panic!()
+    };
+    let titles: Vec<&str> = t.columns.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Core",
+            "Type",
+            "Clock",
+            "Multiplier (approx.)",
+            "Threads (APIC id)",
+            "Windows' CPUs",
+            "Efficiency class"
+        ]
+    );
+    assert_eq!(t.rows[0], ["0", "Performance", "5.40 GHz", "x54.0", "16, 16", "0, 1", "1"]);
+    assert_eq!(t.rows[1], ["1", "Efficient", "3.30 GHz", "x33.0", "16", "2", "0"]);
+    // The firmware's asset tag is identifying.
+    let text = copy::page_text(&p, true);
+    assert!(text.contains("Asset tag: [hidden]") && !text.contains("Asset-1234"), "{text}");
+}
