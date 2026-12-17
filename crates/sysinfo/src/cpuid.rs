@@ -300,3 +300,10 @@ pub struct Hypervisor {
     /// Hyper-V's root partition: Windows itself runs on Hyper-V (Hyper-V, VBS, WSL 2...).
     pub root: bool,
 }
+
+fn ascii(words: &[u32]) -> String {
+    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    String::from_utf8_lossy(&bytes)
+        .trim_matches(|c: char| c == '\0' || c.is_whitespace())
+        .to_string()
+}
