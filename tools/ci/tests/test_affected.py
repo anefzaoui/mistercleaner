@@ -86,3 +86,7 @@ class Manifests(unittest.TestCase):
         self.assertEqual(g.dirs, {"crates/a": "t-a", "crates/b": "t-b"})
         self.assertEqual(g.deps, {"t-a": set(), "t-b": set()})
 
+    def test_path_dependency(self):
+        g = graph_of({"a": "", "b": '[dependencies]\nt-a = { path = "../a" }\n'})
+        self.assertEqual(g.deps["t-b"], {"t-a"})
+
