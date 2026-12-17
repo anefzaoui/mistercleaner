@@ -8,7 +8,7 @@ use mcl_cleaners::Item;
 
 use super::account::Account;
 use super::catalog::{self, Row};
-use super::task::{Analyzing, Detecting, Report, Selected};
+use super::task::{Analyzing, Detecting, Polled, Report, Selected};
 
 /// What a tab is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,6 +24,8 @@ pub enum Run {
     Finding,
     Running(Analyzing),
     Done(Report),
+    /// It failed inside Mister Cleaner (the log says why); Analyze can be clicked again.
+    Failed,
 }
 
 /// Calls for the window to be drawn again (a thread's work is ready).
@@ -36,6 +38,9 @@ pub struct Custom {
     apps: Option<Vec<Row>>,
     apps_on: Vec<bool>,
     detecting: Option<Detecting>,
+    /// The last search for the installed applications failed (the log says why); the tab or
+    /// Analyze starts it again.
+    apps_failed: bool,
     pub run: Run,
     defs: fn() -> &'static [Item],
     account: Option<Arc<Account>>,
@@ -58,6 +63,7 @@ impl Custom {
             apps: None,
             apps_on: Vec::new(),
             detecting: None,
+            apps_failed: false,
             run: Run::Idle,
             defs,
             account,
@@ -95,11 +101,18 @@ impl Custom {
         self.detecting.is_some()
     }
 
-    /// Starts looking for the installed applications, once.
+    /// Whether the last search for the installed applications failed.
+    pub fn apps_failed(&self) -> bool {
+        self.apps_failed
+    }
+
+    /// Starts looking for the installed applications, unless they are found or being looked
+    /// for; after a failure, it starts again.
     pub fn find_apps(&mut self, wake: &Wake) {
         if self.apps.is_some() || self.detecting.is_some() {
             return;
         }
+        self.apps_failed = false;
         let account = self.account();
         let wake = wake.clone();
         let defs = self.defs;
@@ -112,7 +125,7 @@ impl Custom {
         match &self.run {
             Run::Running(a) => a.cancel(),
             Run::Finding => self.run = Run::Idle,
-            Run::Idle | Run::Done(_) => {
+            Run::Idle | Run::Done(_) | Run::Failed => {
                 if self.apps.is_some() {
                     self.start(wake);
                 } else {
@@ -158,18 +171,41 @@ impl Custom {
     /// Takes what the background work has finished. Returns whether some is still running (the
     /// window then draws again soon, for the progress).
     pub fn tick(&mut self, wake: &Wake) -> bool {
-        if let Some(rows) = self.detecting.as_ref().and_then(Detecting::poll) {
-            self.apps_on = catalog::defaults(&rows);
-            self.apps = Some(rows);
-            self.detecting = None;
-            if matches!(self.run, Run::Finding) {
-                self.start(wake);
+        let detected = self.detecting.as_ref().map(Detecting::poll);
+        match detected {
+            None | Some(Polled::Pending) => {}
+            Some(Polled::Ready(rows)) => {
+                self.detecting = None;
+                self.apps_on = catalog::defaults(&rows);
+                self.apps = Some(rows);
+                if matches!(self.run, Run::Finding) {
+                    self.start(wake);
+                }
+            }
+            // The task logged why. Nothing waits for it any more; the next try starts afresh.
+            Some(Polled::Failed(why)) => {
+                tracing::warn!(
+                    "Custom Clean: no list of applications ({why}); a click on the tab or on \
+                     Analyze tries again"
+                );
+                self.detecting = None;
+                self.apps_failed = true;
+                if matches!(self.run, Run::Finding) {
+                    self.run = Run::Failed;
+                }
             }
         }
-        if let Run::Running(a) = &self.run
-            && let Some(report) = a.poll()
-        {
-            self.run = Run::Done(report);
+        if let Run::Running(a) = &self.run {
+            match a.poll() {
+                Polled::Pending => {}
+                Polled::Ready(report) => self.run = Run::Done(report),
+                Polled::Failed(why) => {
+                    tracing::warn!(
+                        "Custom Clean: Analyze ended without results ({why}); it can be run again"
+                    );
+                    self.run = Run::Failed;
+                }
+            }
         }
         self.detecting.is_some() || matches!(self.run, Run::Running(_) | Run::Finding)
     }
@@ -290,5 +326,67 @@ mod tests {
         assert!(matches!(c.run, Run::Idle));
         settle(&mut c, &w);
         assert!(matches!(c.run, Run::Idle));
+    }
+
+    /// A page with its own definitions (a test's, which may panic on purpose).
+    fn custom_with(root: &Path, defs: fn() -> &'static [Item]) -> Custom {
+        let mut c = custom(root);
+        c.defs = defs;
+        c
+    }
+
+    #[test]
+    fn a_failed_search_for_applications_shows_and_can_be_tried_again() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static BROKEN: AtomicBool = AtomicBool::new(true);
+        fn flaky() -> &'static [Item] {
+            assert!(!BROKEN.load(Ordering::SeqCst), "injected: detection");
+            fixture()
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(r"Program Files\Delta")).unwrap();
+        let mut c = custom_with(tmp.path(), flaky);
+        let w = wake();
+        // Analyze asked while the applications are looked for: the search fails, and so does it.
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(c.apps_failed());
+        assert!(!c.finding_apps());
+        assert!(matches!(c.run, Run::Failed));
+        assert!(c.rows(Tab::Applications).0.is_empty());
+        // Nothing keeps the window busy, and a new try works.
+        assert!(!c.tick(&w));
+        BROKEN.store(false, Ordering::SeqCst);
+        c.find_apps(&w);
+        assert!(!c.apps_failed());
+        settle(&mut c, &w);
+        assert_eq!(c.rows(Tab::Applications).0.len(), 2);
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Done(_)));
+    }
+
+    #[test]
+    fn a_failed_analyze_shows_and_can_be_run_again() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static BROKEN: AtomicBool = AtomicBool::new(false);
+        fn flaky() -> &'static [Item] {
+            assert!(!BROKEN.load(Ordering::SeqCst), "injected: analyze");
+            fixture()
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = custom_with(tmp.path(), flaky);
+        let w = wake();
+        c.find_apps(&w);
+        settle(&mut c, &w);
+        BROKEN.store(true, Ordering::SeqCst);
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Failed));
+        assert!(!c.tick(&w));
+        BROKEN.store(false, Ordering::SeqCst);
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Done(_)));
     }
 }
