@@ -149,11 +149,18 @@ pub struct Notes {
 
 impl Notes {
     /// Take in one message from the app; unknown kinds and bad bodies are ignored (an older or
-    /// newer app may send others).
+    /// newer app may send others): a body that doesn't read keeps what the last good one said.
+    /// A freeze is the exception: its dump is due whatever its body says, and an earlier freeze's
+    /// details would be wrong for it.
     pub fn take(&mut self, kind: u32, body: &[u8]) {
+        fn keep<T: serde::de::DeserializeOwned>(old: &mut T, body: &[u8]) {
+            if let Ok(new) = serde_json::from_slice(body) {
+                *old = new;
+            }
+        }
         match kind {
-            kind::SESSION => self.session = serde_json::from_slice(body).ok(),
-            kind::PANIC => self.panic = serde_json::from_slice(body).ok(),
+            kind::SESSION => keep(&mut self.session, body),
+            kind::PANIC => keep(&mut self.panic, body),
             kind::FREEZE => {
                 self.freeze = serde_json::from_slice(body).ok();
                 self.recovered = false;
@@ -161,8 +168,8 @@ impl Notes {
             }
             kind::RECOVERED => self.recovered = true,
             kind::CLEAN => self.clean = true,
-            kind::STATE => self.state = serde_json::from_slice(body).ok(),
-            kind::LOG => self.log = serde_json::from_slice(body).unwrap_or_default(),
+            kind::STATE => keep(&mut self.state, body),
+            kind::LOG => keep(&mut self.log, body),
             _ => {}
         }
     }
