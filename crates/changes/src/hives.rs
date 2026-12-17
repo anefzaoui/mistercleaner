@@ -152,6 +152,36 @@ impl Hives {
         Some(parts.join("\\"))
     }
 
+    /// Every key a name may reach, for what must be left alone: a merged view's key is either
+    /// of the keys it shows (`HKCR\X` is `HKLM\SOFTWARE\Classes\X` and the account's
+    /// `Classes\X`; `HKCC` is the current hardware profile).
+    pub(crate) fn canon_all(&self, key: &RegKey) -> Vec<String> {
+        let under = |root: RegRoot, base: &str| {
+            let path = if key.path.is_empty() {
+                base.to_owned()
+            } else {
+                format!("{base}\\{}", key.path)
+            };
+            self.canon(&RegKey::new(root, &path).in_view(key.view))
+        };
+        match key.root {
+            RegRoot::ClassesRoot => [
+                under(RegRoot::LocalMachine, r"SOFTWARE\Classes"),
+                under(RegRoot::CurrentUser, r"Software\Classes"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            RegRoot::CurrentConfig => under(
+                RegRoot::LocalMachine,
+                r"SYSTEM\CurrentControlSet\Hardware Profiles\Current",
+            )
+            .into_iter()
+            .collect(),
+            _ => self.canon(key).into_iter().collect(),
+        }
+    }
+
     /// The 32-bit view's key for a native path: `WOW6432Node` put where WOW64 redirects.
     fn redirect(&self, parts: &mut Vec<String>) {
         if parts.iter().any(|p| p == "wow6432node") {
