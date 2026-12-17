@@ -222,3 +222,149 @@ pub fn light_title_bar(h: &impl raw_window_handle::HasWindowHandle) {
         }
     }
 }
+
+// ---- Read-only facts about the PC, for Defrag and System Info. Nothing here writes. ----
+
+/// One drive with a letter: what Defrag's drive list shows.
+pub struct Drive {
+    pub letter: char,
+    pub label: String,
+    pub fs: String,
+    /// "Fixed", "Removable", "Network", "CD/DVD" or "Other".
+    pub kind: &'static str,
+    pub total: u64,
+    pub free: u64,
+}
+
+pub fn drives() -> Vec<Drive> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+    };
+    let mut out = Vec::new();
+    // SAFETY: no arguments.
+    let mask = unsafe { GetLogicalDrives() };
+    for i in 0..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = (b'A' + i as u8) as char;
+        let root = wide(&format!("{letter}:\\"));
+        // SAFETY: root is NUL-terminated.
+        let kind = match unsafe { GetDriveTypeW(root.as_ptr()) } {
+            2 => "Removable",
+            3 => "Fixed",
+            4 => "Network",
+            5 => "CD/DVD",
+            _ => "Other",
+        };
+        if kind == "Network" || kind == "Other" {
+            continue;
+        }
+        let mut name = [0u16; 261];
+        let mut fs = [0u16; 261];
+        // SAFETY: buffers are as long as the lengths given; a drive without a disc just fails.
+        let ok = unsafe {
+            GetVolumeInformationW(
+                root.as_ptr(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                fs.as_mut_ptr(),
+                fs.len() as u32,
+            )
+        } != 0;
+        let (mut total, mut free) = (0u64, 0u64);
+        if ok {
+            // SAFETY: out pointers to u64s that live through the call.
+            unsafe {
+                GetDiskFreeSpaceExW(root.as_ptr(), std::ptr::null_mut(), &mut total, &mut free)
+            };
+        }
+        let cut = |b: &[u16]| {
+            String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())])
+        };
+        out.push(Drive {
+            letter,
+            label: cut(&name),
+            fs: cut(&fs),
+            kind,
+            total,
+            free,
+        });
+    }
+    out
+}
+
+/// What System Info shows. Every field is read from the registry or one system call.
+pub struct Machine {
+    pub os: String,
+    pub cpu: String,
+    pub ram: String,
+    pub board: String,
+    pub gpu: String,
+    pub disks: Vec<String>,
+    pub optical: Vec<String>,
+}
+
+pub fn machine() -> Machine {
+    let (os, _) = system_lines();
+    let cpu = reg_string(
+        r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+        "ProcessorNameString",
+    )
+    .map(|c| clean_cpu_name(&c))
+    .unwrap_or_default();
+    let ram = ram_gb()
+        .map(|g| format!("{:.1}GB", g.round()))
+        .unwrap_or_default();
+    let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
+    let board = [
+        reg_string(bios, "BaseBoardManufacturer"),
+        reg_string(bios, "BaseBoardProduct"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" ");
+    let gpu = reg_string(
+        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000",
+        "DriverDesc",
+    )
+    .unwrap_or_default();
+    // The disk driver lists its disks as device ids ("SCSI\Disk&Ven_X&Prod_MODEL\..."); the model
+    // is the Prod_ part.
+    let model = |id: &str| -> Option<String> {
+        let p = id.split('&').find_map(|part| part.strip_prefix("Prod_"))?;
+        let p = p.split('\\').next()?.replace('_', " ");
+        Some(p.trim().to_string())
+    };
+    let disks = (0..16)
+        .filter_map(|i| {
+            reg_string(
+                r"SYSTEM\CurrentControlSet\Services\disk\Enum",
+                &i.to_string(),
+            )
+        })
+        .filter_map(|id| model(&id))
+        .collect();
+    let optical = (0..8)
+        .filter_map(|i| {
+            reg_string(
+                r"SYSTEM\CurrentControlSet\Services\cdrom\Enum",
+                &i.to_string(),
+            )
+        })
+        .filter_map(|id| model(&id))
+        .collect();
+    Machine {
+        os,
+        cpu,
+        ram,
+        board,
+        gpu,
+        disks,
+        optical,
+    }
+}

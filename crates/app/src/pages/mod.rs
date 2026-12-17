@@ -1,7 +1,7 @@
 //! Each section's content, with placeholder data until its feature lands. Positions are pixels
 //! from the content area's top-left.
 
-use egui::{Align2, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 
 use crate::metrics as m;
 use crate::nav::{Page, Section};
@@ -30,6 +30,69 @@ pub struct PageState {
     pub registry_sel: Option<usize>,
     /// The issues list's select-all box.
     pub registry_all: bool,
+    /// What Defrag and System Info show about this PC, read once when first needed.
+    facts: Option<Facts>,
+}
+
+/// Read-only facts about this PC (drives, processor, memory...), for Defrag and System Info.
+#[derive(Default)]
+pub struct Facts {
+    pub os: String,
+    pub cpu: String,
+    pub ram: String,
+    pub board: String,
+    pub gpu: String,
+    pub disks: Vec<String>,
+    pub optical: Vec<String>,
+    pub drives: Vec<DriveRow>,
+}
+
+/// One drive of Defrag's list.
+pub struct DriveRow {
+    pub letter: char,
+    pub label: String,
+    pub fs: String,
+    pub kind: &'static str,
+    pub total: u64,
+    pub free: u64,
+}
+
+impl PageState {
+    pub fn facts(&mut self) -> &Facts {
+        self.facts.get_or_insert_with(read_facts)
+    }
+}
+
+#[cfg(windows)]
+fn read_facts() -> Facts {
+    let m = crate::win32::machine();
+    let drives = crate::win32::drives()
+        .into_iter()
+        .map(|d| DriveRow {
+            letter: d.letter,
+            label: d.label,
+            fs: d.fs,
+            kind: d.kind,
+            total: d.total,
+            free: d.free,
+        })
+        .collect();
+    Facts {
+        os: m.os,
+        cpu: m.cpu,
+        ram: m.ram,
+        board: m.board,
+        gpu: m.gpu,
+        disks: m.disks,
+        optical: m.optical,
+        drives,
+    }
+}
+
+#[cfg(not(windows))]
+fn read_facts() -> Facts {
+    // Not built for other systems yet: Mister Cleaner is Windows-only for now.
+    Facts::default()
 }
 
 impl Default for PageState {
@@ -43,6 +106,7 @@ impl Default for PageState {
             registry: registry::REGISTRY.iter().map(|_| true).collect(),
             registry_sel: None,
             registry_all: true,
+            facts: None,
         }
     }
 }
@@ -54,64 +118,62 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
         Section::Custom => custom::custom(ui, r, st),
         Section::Registry => registry::registry(ui, r, st),
         Section::Recover => recover::recover(ui, r),
-        Section::Defrag => defrag::defrag(ui, r),
-        _ => {}
+        Section::Defrag => defrag::defrag(ui, r, st),
+        Section::SysInfo => return sysinfo::sysinfo(ui, r, page, st),
+        Section::Tools | Section::Options => {
+            let pages = s.pages();
+            let (picked, body) = subnav(ui, r, pages, page);
+            let pg = pages[picked.unwrap_or(page)];
+            if s == Section::Tools {
+                tools::tools_page(ui, body, pg);
+            } else {
+                options::options_page(ui, body, pg);
+            }
+            return picked;
+        }
     }
-    let pages = s.pages();
-    if pages.is_empty() {
-        return None;
-    }
-    let (picked, body) = subnav(ui, r, pages, page);
-    let pg = pages[picked.unwrap_or(page)];
-    match s {
-        Section::Tools => tools::tools_page(ui, body, pg),
-        Section::Options => options::options_page(ui, body, pg),
-        Section::SysInfo => sysinfo::sysinfo_page(ui, body, pg),
-        _ => {}
-    }
-    picked
+    None
 }
 
-/// The second-level list on the left of a section, and the area right of it.
+/// The second-level list of Tools and Options: buttons 150 x 34 px, every 35 px from the content
+/// area's top (measured). Their colours weren't captured yet: these follow Custom Clean's column.
 fn subnav(ui: &mut Ui, r: Rect, pages: &[Page], sel: usize) -> (Option<usize>, Rect) {
     let list = Rect::from_min_size(r.min, vec2(150.0, r.height()));
-    ui.painter().rect_filled(list, 0.0, m::SUBNAV_BG);
-    ui.painter().line_segment(
-        [
-            list.right_top() - vec2(0.5, 0.0),
-            list.right_bottom() - vec2(0.5, 0.0),
-        ],
-        Stroke::new(1.0, m::BORDER),
-    );
+    crate::widgets::fill_px(ui, list, custom::LEFT_BG);
     let mut picked = None;
     for (i, pg) in pages.iter().enumerate() {
-        let item = at(list.min, 0.0, 8.0 + i as f32 * 28.0, 149.0, 28.0);
+        let item = Rect::from_min_size(r.min + vec2(0.0, 35.0 * i as f32), vec2(150.0, 34.0));
         let resp = ui.interact(item, ui.scope_id().with(("sub", pg.id)), Sense::click());
         if resp.clicked() {
             picked = Some(i);
         }
         let on = picked.unwrap_or(sel) == i;
+        let bg = if on {
+            Color32::WHITE
+        } else if resp.hovered() {
+            Color32::from_rgb(0xE8, 0xE8, 0xE8)
+        } else {
+            custom::LEFT_BG
+        };
+        crate::widgets::fill_px(ui, item, bg);
         if on {
-            ui.painter().rect_filled(item, 0.0, m::SUBNAV_SEL);
-            ui.painter().rect_filled(
-                Rect::from_min_size(item.min, vec2(3.0, 28.0)),
-                0.0,
+            crate::widgets::fill_px(
+                ui,
+                Rect::from_min_size(item.min, vec2(3.0, 34.0)),
                 m::ACCENT,
             );
-        } else if resp.hovered() {
-            ui.painter()
-                .rect_filled(item, 0.0, Color32::from_rgb(0xE8, 0xE8, 0xE8));
         }
-        ui.painter().text(
-            pos2(item.min.x + 14.0, item.center().y),
-            Align2::LEFT_CENTER,
+        crate::text::draw(
+            ui,
+            pos2(item.min.x + 14.0, item.min.y + 10.0),
             pg.label,
             if on {
-                bold(m::FONT_UI)
+                crate::text::UI_BOLD
             } else {
-                font(m::FONT_UI)
+                crate::text::UI
             },
-            m::TEXT,
+            Color32::BLACK,
+            bg,
         );
     }
     (picked, Rect::from_min_max(pos2(list.max.x, r.min.y), r.max))
