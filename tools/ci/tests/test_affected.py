@@ -295,3 +295,4 @@ class Outputs(unittest.TestCase):
         json.dumps(j)
 
 
+class Summary(unittest.TestCase):
