@@ -94,6 +94,13 @@ jobs:
         shell: bash
         run: rustup show active-toolchain || rustup toolchain install
 
+      # The compiler's version in the cache's name: a new compiler rebuilds everything anyway, and
+      # main then saves a copy for it instead of pull requests restoring a stale one for months.
+      - name: The compiler's version
+        id: rustc
+        shell: bash
+        run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
       # Restored everywhere, saved from main only (the step after the tests): a pull request's own
       # copy would count against the repository's 10 GB as well. Keyed by Cargo.lock: a pull
       # request that changes it starts from main's newest copy (restore-keys).
