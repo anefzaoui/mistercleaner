@@ -258,3 +258,13 @@ def git(*args: str) -> str:
                           encoding="utf-8", errors="replace", check=True).stdout
 
 
+def diff_range(base: str, head: str) -> tuple[str, str]:
+    git("cat-file", "-e", f"{base}^{{commit}}")
+    git("cat-file", "-e", f"{head}^{{commit}}")
+    try:
+        mb = git("merge-base", base, head).strip()
+    except subprocess.CalledProcessError:
+        mb = base  # a shallow clone: the base itself (the merge commit's first parent)
+    return mb, head
+
+
