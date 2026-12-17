@@ -1716,6 +1716,19 @@ impl<S: System> Engine<S> {
         old: Option<&crate::model::RegValue>,
         created: &[RegKey],
     ) -> SysResult<()> {
+        let key = &real(&self.hives, key)?;
+        // Only what the write could have created: the key itself and the keys above it, never
+        // a trunk, whatever the journal says.
+        let canon = |k: &RegKey| self.hives.canon(k).unwrap_or_default();
+        let own = canon(key);
+        let created: Vec<RegKey> = created
+            .iter()
+            .filter_map(|k| self.hives.real(k))
+            .filter(|k| {
+                let c = canon(k);
+                !c.is_empty() && crate::model::key_within(&own, &c) && !Hives::is_trunk(&c)
+            })
+            .collect();
         match old {
             Some(v) => self.sys.reg_set_value(key, name, v),
             None => {
