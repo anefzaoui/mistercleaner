@@ -296,3 +296,45 @@ pub fn parse_icon_location(
     let path = expand(unquote(path), env);
     (!path.is_empty()).then(|| (PathBuf::from(path), index))
 }
+
+/// A file's own icon: from the file itself when it holds icons, else the shell's for it.
+fn file_source(path: PathBuf, index: i32) -> Source {
+    const ICON_FILES: [&str; 8] = ["exe", "dll", "ico", "icl", "cpl", "ocx", "scr", "mun"];
+    let holds_icons = path.extension().is_some_and(|x| {
+        ICON_FILES
+            .iter()
+            .any(|e| x.to_string_lossy().eq_ignore_ascii_case(e))
+    });
+    if holds_icons {
+        Source::File { path, index }
+    } else {
+        Source::Shell(path)
+    }
+}
+
+/// Words of a program file's name that say it isn't the program itself.
+const NOT_THE_PROGRAM: [&str; 11] = [
+    "unins", "uninst", "setup", "update", "crash", "report", "helper", "install", "elevat",
+    "notif", "repair",
+];
+
+/// The main program of an install folder: one named like the item (a word of its name in the
+/// file's), else the largest; never its uninstaller, updater or crash reporter.
+pub fn main_program(exes: &[(PathBuf, u64)], name: &str) -> Option<PathBuf> {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .map(str::to_lowercase)
+        .collect();
+    exes.iter()
+        .filter_map(|(p, size)| {
+            let stem = p.file_stem()?.to_string_lossy().to_lowercase();
+            if NOT_THE_PROGRAM.iter().any(|w| stem.contains(w)) {
+                return None;
+            }
+            let named = words.iter().any(|w| stem.contains(w.as_str()));
+            Some(((named, *size), p))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(a.1)))
+        .map(|(_, p)| p.clone())
+}
