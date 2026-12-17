@@ -78,8 +78,16 @@ impl Analysis {
 }
 
 /// Read `dump` with the `.sym` folders in `symbols` and, failing them, each module's own debug
-/// info.
+/// info (the monitor's reading of the dump it wrote itself, of its own app).
 pub fn analyze(dump: &Path, symbols: &[PathBuf]) -> Result<Analysis, String> {
+    analyze_with(dump, symbols, true)
+}
+
+/// [`analyze`], reading the modules' own files (their unwind tables and debug info) only when
+/// `native` is true. A dump is anyone's to write and names the files it was taken with: those
+/// are opened only on a local drive ([`readable_module`]) and only when asked for, so reading a
+/// dump someone sent can't make Windows sign in to a share they named.
+pub fn analyze_with(dump: &Path, symbols: &[PathBuf], native: bool) -> Result<Analysis, String> {
     let bytes = std::fs::read(dump).map_err(|e| e.to_string())?;
     let dump = minidump::Minidump::read(bytes).map_err(|e| e.to_string())?;
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -104,12 +112,23 @@ pub fn analyze(dump: &Path, symbols: &[PathBuf]) -> Result<Analysis, String> {
         // other, such as a 32-bit Windows one): those are read with the .sym files alone, which
         // carry their unwinding too. (Its unwinding is always on; its names need the
         // `native-symbols` feature.)
-        if matches!(
-            system_info.cpu,
-            minidump::system_info::Cpu::X86_64 | minidump::system_info::Cpu::Arm64
-        ) {
+        if native
+            && matches!(
+                system_info.cpu,
+                minidump::system_info::Cpu::X86_64 | minidump::system_info::Cpu::Arm64
+            )
+        {
+            // Only the modules whose files are on a local drive: the provider opens every
+            // module's file it is given, and the dump says where they are.
+            let local = minidump::MinidumpModuleList::from_modules(
+                modules
+                    .iter()
+                    .filter(|m| readable_module(&m.code_file(), m.debug_file().as_deref()))
+                    .cloned()
+                    .collect(),
+            );
             provider.add(Box::new(
-                minidump_unwind::debuginfo::DebugInfoSymbolProvider::new(&system_info, &modules)
+                minidump_unwind::debuginfo::DebugInfoSymbolProvider::new(&system_info, &local)
                     .await,
             ));
         }
@@ -207,6 +226,23 @@ fn is_requested(reason: &str) -> bool {
         || r.contains("0xcca11ed")
         || r.contains("sigusr2")
         || r.contains("simulated")
+}
+
+/// A module whose files may be opened: its own file on a local drive, and its debug file on
+/// one too, or named without a folder (looked for beside the module's file).
+fn readable_module(code_file: &str, debug_file: Option<&str>) -> bool {
+    local_drive_path(code_file)
+        && debug_file.is_none_or(|d| local_drive_path(d) || !d.contains(['/', '\\', ':']))
+}
+
+/// A full path on a drive letter (`C:\…`, or `\\?\C:\…`): never a share (`\\server\…`,
+/// `\\?\UNC\…`), a device (`\\.\…`, `\\?\GLOBALROOT\…`), an NT path (`\??\…`) or a path
+/// relative to a drive's current folder (`C:x`). `/` reads as `\`, as Windows reads it.
+fn local_drive_path(p: &str) -> bool {
+    let p = p.replace('/', "\\");
+    let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
+    let b = p.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
 }
 
 /// The last part of a path, whichever its separators.
@@ -351,9 +387,15 @@ mod tests {
         assert!(readable_module(r"C:\a\app.exe", Some(r"C:\a\app.pdb")));
         assert!(readable_module(r"C:\a\app.exe", Some("app.pdb")));
         assert!(readable_module(r"C:\a\app.exe", None));
-        assert!(!readable_module(r"C:\a\app.exe", Some(r"\\attacker\s\app.pdb")));
+        assert!(!readable_module(
+            r"C:\a\app.exe",
+            Some(r"\\attacker\s\app.pdb")
+        ));
         assert!(!readable_module(r"\\attacker\s\app.exe", Some("app.pdb")));
-        assert!(!readable_module(r"C:\a\app.exe", Some(r"\\?\UNC\attacker\s\app.pdb")));
+        assert!(!readable_module(
+            r"C:\a\app.exe",
+            Some(r"\\?\UNC\attacker\s\app.pdb")
+        ));
     }
 
     #[test]
