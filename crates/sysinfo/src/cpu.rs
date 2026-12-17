@@ -358,3 +358,777 @@ fn lp_name(lp: Lp, groups: bool) -> String {
         lp.number.to_string()
     }
 }
+
+/// The CPU page.
+pub fn page(f: &CpuFacts) -> Page {
+    let id = &f.ident;
+    let topo = f.topo.as_ref();
+    let win7 = f.build < 9200;
+    let win10 = f.build >= 10240;
+    let mut sections = Vec::new();
+
+    // ---- Overview ----
+    let mut s = Section::new("Overview");
+    let brand = f.brand();
+    let cores = topo.map(|t| t.cores.len());
+    let threads = topo.map(|t| t.threads());
+    let types = f.core_types();
+    let p_cores = types
+        .iter()
+        .filter(|t| **t == Some(CoreType::Performance))
+        .count();
+    let e_cores = types
+        .iter()
+        .filter(|t| **t == Some(CoreType::Efficient))
+        .count();
+    let smt_on = topo.is_some_and(|t| t.cores.iter().any(|c| c.smt));
+    let mut glance = Vec::new();
+    if let Some(c) = cores {
+        glance.push(Chip::plain(fmt::count(c, "core", "cores")));
+    }
+    if let Some(t) = threads {
+        glance.push(Chip::plain(fmt::count(t, "thread", "threads")));
+    }
+    if p_cores > 0 && e_cores > 0 {
+        glance.push(
+            Chip::plain(format!("{p_cores}P + {e_cores}E")).hint(
+                "Performance cores for heavy work, efficient cores for background work.",
+            ),
+        );
+    }
+    if let Some((b, _)) = f.base_mhz() {
+        glance.push(Chip::plain(format!("{} base", fmt::mhz(b))));
+    }
+    if let Some(m) = id.max_mhz {
+        glance.push(Chip::plain(format!("{} max", fmt::mhz(m as f64))));
+    }
+    if let Some(l) = f.x86_64_level() {
+        glance.push(Chip::plain(format!("x86-64-v{l}")).hint(
+            "The instruction level programs can require: v2 has SSE4.2 and POPCNT, v3 adds AVX2, v4 adds AVX-512.",
+        ));
+    }
+    let virt_name = if id.is_amd() { "AMD-V" } else { "VT-x" };
+    let virt_on = f.virt_firmware || f.hyperv_root();
+    if id.has("VT-x") || id.has("AMD-V") || f.hyperv_root() {
+        glance.push(Chip::on_off(virt_name, virt_on).hint(
+            "Hardware support for virtual machines; on means the firmware turned it on.",
+        ));
+    }
+    if smt_on {
+        glance.push(Chip::on_off(
+            if id.is_intel() {
+                "Hyper-Threading"
+            } else {
+                "SMT"
+            },
+            true,
+        ));
+    }
+    s = s.chips("At a glance", glance);
+    match &brand {
+        Some(b) => {
+            s = s
+                .row(Row::new("Name", short_name(b)))
+                .row(Row::new("Specification", b.clone()).hint(
+                    "The full name the processor reports about itself (CPUID's brand string).",
+                ));
+        }
+        None => s = s.row(Row::missing("Name", "the processor doesn't report it")),
+    }
+    s = s.row(
+        Row::new(
+            "Maker",
+            if id.vendor.is_empty() {
+                "unknown".into()
+            } else {
+                format!("{} ({})", id.maker(), id.vendor)
+            },
+        )
+        .hint("The vendor string the processor reports."),
+    );
+    if let Some(sock) = f.sockets.first() {
+        let v = match (sock.upgrade, &sock.designation) {
+            (Some(u), Some(d)) => format!("{u} (labelled \"{d}\" on the board)"),
+            (Some(u), None) => u.to_string(),
+            (None, Some(d)) => format!("labelled \"{d}\" on the board"),
+            (None, None) => String::new(),
+        };
+        s = s.row(if v.is_empty() {
+            Row::missing("Socket", "the firmware doesn't say")
+        } else {
+            Row::new("Socket", v).hint("The slot on the motherboard the processor sits in.")
+        });
+    } else {
+        s = s.row(Row::missing("Socket", "the firmware doesn't say (no SMBIOS record)"));
+    }
+    if let Some(t) = topo {
+        s = s.row(
+            Row::new("Packages", t.packages.len().to_string())
+                .hint("Physical processors (chips in sockets)."),
+        );
+    }
+    s = s.row(match cores {
+        Some(c) => Row::new("Cores", c.to_string()).hint("Independent processing units."),
+        None => Row::missing("Cores", "Windows didn't say"),
+    });
+    s = s.row(match threads {
+        Some(t) => Row::new("Threads", t.to_string())
+            .hint("Logical processors: what Task Manager shows as CPUs."),
+        None => Row::missing("Threads", "Windows didn't say"),
+    });
+    if p_cores > 0 && e_cores > 0 {
+        s = s.row(
+            Row::new(
+                "Core types",
+                format!("{p_cores} performance + {e_cores} efficient"),
+            )
+            .hint("Hybrid processors mix fast performance cores with small efficient ones."),
+        );
+    } else if !win10 {
+        s = s.row(Row::missing(
+            "Core types",
+            "not reported before Windows 10",
+        ));
+    } else {
+        s = s.row(Row::new("Core types", "one kind (not a hybrid processor)"));
+    }
+    let ht_label = if id.is_intel() {
+        "Hyper-Threading"
+    } else {
+        "SMT"
+    };
+    let tpc = id.threads_per_core.unwrap_or(1);
+    let ht = if smt_on {
+        let smt_cores = topo.map_or(0, |t| t.cores.iter().filter(|c| c.smt).count());
+        if cores.is_some_and(|c| c != smt_cores) {
+            format!("supported, on ({smt_cores} of the cores run 2 threads)")
+        } else {
+            "supported, on (2 threads per core)".to_string()
+        }
+    } else if tpc > 1 {
+        "supported, off".to_string()
+    } else {
+        "off or not supported (one thread per core)".to_string()
+    };
+    s = s.row(Row::new(ht_label, ht).hint(
+        "One core runs two threads at once, sharing its units: more work done when programs use many threads.",
+    ));
+    s = s.row(match f.microcode {
+        Some(m) => {
+            let mut v = format!("0x{m:X}");
+            if let Some(b) = f.microcode_before
+                && b != m
+            {
+                v.push_str(&format!(" (updated by Windows from 0x{b:X})"));
+            }
+            Row::new("Microcode", v).hint(
+                "The processor's own firmware revision; updates fix bugs and security holes.",
+            )
+        }
+        None => Row::missing("Microcode", "Windows didn't record it"),
+    });
+    s = s
+        .row(Row::new("Architecture", format!("{} (this copy of Mister Cleaner runs as {})", if id.has("x86-64") { "x86-64 (64-bit)" } else if id.vendor.is_empty() { "unknown" } else { "x86 (32-bit only)" }, f.arch)))
+        .row(Row::missing("Temperature", NEEDS_DRIVER).hint(
+            "The processor's sensors are read through a kernel driver; Mister Cleaner installs none.",
+        ));
+    sections.push(s);
+
+    // ---- Clocks ----
+    let mut s = Section::new("Clocks");
+    s = s.row(match f.base_mhz() {
+        Some((b, src)) => Row::new("Base clock", fmt::mhz(b))
+            .hint(format!("The guaranteed clock, {src}.")),
+        None => Row::missing("Base clock", "not reported"),
+    });
+    s = s.row(match id.max_mhz {
+        Some(m) => Row::new("Max boost clock", fmt::mhz(m as f64))
+            .hint("The highest clock the processor reports it can reach (CPUID)."),
+        None => Row::missing(
+            "Max boost clock",
+            if id.is_amd() {
+                "AMD processors don't report it"
+            } else {
+                "not reported by this processor"
+            },
+        ),
+    });
+    let all: Vec<f64> = f.clocks.iter().map(|c| c.1).collect();
+    if all.is_empty() {
+        s = s.row(Row::missing(
+            "Current clock",
+            "Windows' performance counters didn't answer",
+        ));
+    } else {
+        let avg = all.iter().sum::<f64>() / all.len() as f64;
+        let max = all.iter().cloned().fold(0.0, f64::max);
+        let how = if f.clocks_boost {
+            "sampled from Windows' performance counters (% Processor Performance x the nominal clock)"
+        } else {
+            "sampled from Windows' performance counters; this Windows reports no boost, so it stops at the nominal clock"
+        };
+        s = s
+            .row(Row::new("Current clock (average)", fmt::mhz(avg)).hint(how))
+            .row(Row::new("Current clock (fastest core)", fmt::mhz(max)).hint(how));
+    }
+    let (bus, bus_src) = f.bus();
+    s = s.row(
+        Row::new("Bus (reference) clock", fmt::mhz(bus))
+            .hint(format!("The clock the multiplier multiplies, {bus_src}.")),
+    );
+    if let Some(max) = all.iter().cloned().reduce(f64::max) {
+        s = s.row(
+            Row::new("Multiplier (approx.)", format!("x{:.1}", max / bus))
+                .hint("The fastest core's clock divided by the bus clock. The exact multiplier is read through a driver."),
+        );
+    }
+    if let Some(m) = f.reg_mhz {
+        s = s.row(
+            Row::new("Measured by Windows at start", fmt::mhz(m as f64))
+                .hint("The clock Windows measured when it started (registry ~MHz)."),
+        );
+    }
+    if let Some(sock) = f.sockets.first() {
+        if let Some(m) = sock.max_speed {
+            s = s.row(
+                Row::new("Max speed (firmware)", fmt::mhz(m as f64))
+                    .hint("As the motherboard's firmware states it; often a placeholder."),
+            );
+        }
+        if let Some(v) = sock.voltage {
+            s = s.row(
+                Row::new("Voltage (firmware)", format!("{v:.1} V"))
+                    .hint("As the firmware states it, not measured."),
+            );
+        }
+    }
+    s = s
+        .row(Row::missing("Core voltage", NEEDS_DRIVER))
+        .row(Row::missing("Package power", NEEDS_DRIVER));
+    sections.push(s);
+
+    // ---- Cores ----
+    if let Some(t) = topo {
+        let groups = t.groups.len() > 1 || t.cores.iter().flat_map(|c| &c.threads).any(|l| l.group > 0);
+        let hybrid = types.iter().any(Option::is_some);
+        let mut cols = vec![Column::new("Core").right()];
+        if hybrid {
+            cols.push(Column::new("Type"));
+        }
+        cols.push(
+            Column::new("Clock")
+                .right()
+                .hint("The core's fastest thread, sampled from Windows' counters."),
+        );
+        cols.push(
+            Column::new("Multiplier (approx.)")
+                .right()
+                .hint("The clock divided by the bus clock."),
+        );
+        cols.push(
+            Column::new("Threads (APIC id)")
+                .hint("Each thread's APIC id: its number in the processor's own numbering."),
+        );
+        cols.push(Column::new("Windows' CPUs").hint("The numbers Task Manager gives the threads."));
+        if hybrid {
+            cols.push(
+                Column::new("Efficiency class")
+                    .right()
+                    .hint("Windows' ranking of the core: higher is faster."),
+            );
+        }
+        let mut rows = Vec::new();
+        for (i, core) in t.cores.iter().enumerate() {
+            let mut r = vec![i.to_string()];
+            if hybrid {
+                r.push(
+                    match types.get(i).copied().flatten() {
+                        Some(CoreType::Performance) => "Performance",
+                        Some(CoreType::Efficient) => "Efficient",
+                        None => "",
+                    }
+                    .into(),
+                );
+            }
+            match f.clock_of(&core.threads) {
+                Some(c) => {
+                    r.push(fmt::mhz(c));
+                    r.push(format!("x{:.1}", c / bus));
+                }
+                None => {
+                    r.push("not read".into());
+                    r.push("not read".into());
+                }
+            }
+            let apics: Vec<String> = core
+                .threads
+                .iter()
+                .map(|lp| {
+                    f.threads
+                        .iter()
+                        .find(|(l, _)| l == lp)
+                        .map_or("?".into(), |(_, th)| th.apic.to_string())
+                })
+                .collect();
+            r.push(apics.join(", "));
+            r.push(
+                core.threads
+                    .iter()
+                    .map(|&lp| lp_name(lp, groups))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            if hybrid {
+                r.push(core.efficiency.to_string());
+            }
+            rows.push(r);
+        }
+        sections.push(Section::new("Cores").table(Table {
+            columns: cols,
+            rows,
+        }));
+    }
+
+    // ---- Caches ----
+    if let Some(t) = topo
+        && !t.caches.is_empty()
+    {
+        let mut s = Section::new("Caches");
+        let all_threads = t.threads();
+        // One line per level and kind: "6 x 48 KB + 4 x 32 KB".
+        let mut by_kind: BTreeMap<(u8, u8), BTreeMap<u32, usize>> = BTreeMap::new();
+        for c in &t.caches {
+            let order = match c.kind {
+                CacheKind::Data => 0,
+                CacheKind::Instruction => 1,
+                CacheKind::Unified => 2,
+                CacheKind::Trace => 3,
+            };
+            *by_kind
+                .entry((c.level, order))
+                .or_default()
+                .entry(c.size)
+                .or_default() += 1;
+        }
+        for ((level, order), sizes) in &by_kind {
+            let label = match order {
+                0 => format!("L{level} data"),
+                1 => format!("L{level} instruction"),
+                3 => format!("L{level} trace"),
+                _ => format!("L{level}"),
+            };
+            let mut parts: Vec<(u32, usize)> = sizes.iter().map(|(s, n)| (*s, *n)).collect();
+            parts.sort_by(|a, b| b.0.cmp(&a.0));
+            let total: u64 = parts.iter().map(|(s, n)| *s as u64 * *n as u64).sum();
+            let v = parts
+                .iter()
+                .map(|(s, n)| format!("{n} x {}", fmt::bytes(*s as u64)))
+                .collect::<Vec<_>>()
+                .join(" + ");
+            // One cache alone reads as its size; several add up.
+            let v = if parts.len() > 1 || parts[0].1 > 1 {
+                format!("{v} ({} in all)", fmt::bytes(total))
+            } else {
+                fmt::bytes(total)
+            };
+            let hint = match level {
+                1 => "The smallest, fastest memory, inside each core.",
+                2 => "A larger, slower cache, per core or per cluster of cores.",
+                _ => "The largest cache, usually shared by every core.",
+            };
+            s = s.row(Row::new(label, v).hint(hint));
+        }
+        let cols = vec![
+            Column::new("Cache"),
+            Column::new("Size").right(),
+            Column::new("Associativity")
+                .hint("How many places in the cache a piece of memory can go (ways)."),
+            Column::new("Line").right().hint("The bytes moved at a time."),
+            Column::new("Shared by"),
+        ];
+        let mut caches = t.caches.clone();
+        caches.sort_by_key(|c| {
+            (
+                c.level,
+                match c.kind {
+                    CacheKind::Data => 0,
+                    CacheKind::Instruction => 1,
+                    _ => 2,
+                },
+                c.shared.first().copied(),
+            )
+        });
+        let rows = caches
+            .iter()
+            .map(|c| {
+                let kind = match c.kind {
+                    CacheKind::Data => " data",
+                    CacheKind::Instruction => " instruction",
+                    CacheKind::Trace => " trace",
+                    CacheKind::Unified => "",
+                };
+                let cores: std::collections::BTreeSet<usize> =
+                    c.shared.iter().filter_map(|&lp| t.core_of(lp)).collect();
+                let shared = if c.shared.len() == all_threads && all_threads > 1 {
+                    format!("all {} threads", all_threads)
+                } else {
+                    let names = fmt::ranges(cores.iter().map(|&c| c as u32).collect());
+                    format!(
+                        "{} ({})",
+                        fmt::count(cores.len(), "core", "cores"),
+                        names
+                    )
+                };
+                vec![
+                    format!("L{}{kind}", c.level),
+                    fmt::bytes(c.size as u64),
+                    match c.ways {
+                        0xFF => "fully associative".into(),
+                        0 => "".into(),
+                        w => format!("{w}-way"),
+                    },
+                    format!("{} bytes", c.line),
+                    shared,
+                ]
+            })
+            .collect();
+        s = s.table(Table { columns: cols, rows });
+        sections.push(s);
+    }
+
+    // ---- Identification ----
+    let mut s = Section::new("Identification");
+    if id.max_leaf == 0 {
+        s = s.row(Row::missing(
+            "CPUID",
+            "this processor doesn't answer CPUID (not an x86 processor)",
+        ));
+    } else {
+        s = s
+            .row(Row::new("Family", hex(id.base_family)).hint("The processor generation's number, as the maker numbers it (base part)."))
+            .row(Row::new("Extended family", hex(id.ext_family)).hint("Added to the family when the family is 15."))
+            .row(Row::new("Model", hex(id.base_model)).hint("The design within the family (base part)."))
+            .row(Row::new("Extended model", hex(id.ext_model)).hint("The model's upper digit."))
+            .row(Row::new("Stepping", hex(id.stepping)).hint("The revision of the chip's design."))
+            .row(
+                Row::new(
+                    "Family and model",
+                    format!("family {} (0x{:X}), model {} (0x{:X})", id.family, id.family, id.model, id.model),
+                )
+                .hint("The full numbers, extended parts included, as tools and the makers' documents use them."),
+            )
+            .row(Row::new("Signature", format!("0x{:08X}", id.signature)).hint("CPUID leaf 1's EAX: family, model and stepping in one number."));
+    }
+    if let Some(i) = &f.reg_identifier {
+        s = s.row(Row::new("Windows' identifier", i.clone()));
+    }
+    if let Some(p) = id.phys_bits {
+        s = s.row(
+            Row::new("Physical address bits", format!("{p} ({} of memory)", fmt::bytes(1u64.checked_shl(p).unwrap_or(0))))
+                .hint("How much memory the processor can address."),
+        );
+    }
+    if let Some(v) = id.virt_bits {
+        s = s.row(Row::new("Virtual address bits", v.to_string()));
+    }
+    if let Some(l) = id.clflush_line {
+        s = s.row(Row::new("Cache line", format!("{l} bytes")));
+    }
+    s = s.row(Row::new(
+        "Highest leaves",
+        format!("0x{:X} basic, 0x{:X} extended", id.max_leaf, id.max_ext),
+    ).hint("The highest CPUID leaves the processor answers."));
+    sections.push(s);
+
+    // ---- Virtualization ----
+    let mut s = Section::new("Virtualization");
+    let hw = if id.is_amd() { "AMD-V (SVM)" } else { "VT-x (VMX)" };
+    let supported = id.has("VT-x") || id.has("AMD-V");
+    s = s.row(if f.hyperv_root() {
+        Row::new(
+            "Hardware virtualization",
+            format!("{hw}: enabled, in use by Hyper-V"),
+        )
+        .hint("Windows itself runs on Microsoft's hypervisor (Hyper-V, virtualization-based security or WSL 2), which keeps the processor's virtualization for itself.")
+    } else if f.in_vm() {
+        Row::new(
+            "Hardware virtualization",
+            if supported {
+                format!("{hw}: passed on to this virtual machine")
+            } else {
+                "not passed on to this virtual machine".to_string()
+            },
+        )
+    } else if !supported {
+        Row::new("Hardware virtualization", "not supported by this processor")
+    } else if win7 {
+        Row::new(
+            "Hardware virtualization",
+            format!("{hw}: supported; on or off in the firmware is unknown on Windows 7"),
+        )
+    } else if f.virt_firmware {
+        Row::new("Hardware virtualization", format!("{hw}: supported, on in the firmware"))
+    } else {
+        Row::new(
+            "Hardware virtualization",
+            format!("{hw}: supported, off in the firmware (turn it on in the BIOS/UEFI setup)"),
+        )
+    });
+    s = s.row(if win7 {
+        Row::missing("SLAT", "unknown on Windows 7")
+    } else if f.slat {
+        Row::new("SLAT", "yes")
+    } else if f.hyperv_root() {
+        Row::missing("SLAT", "not reported while Hyper-V runs")
+    } else {
+        Row::new("SLAT", "no")
+    }
+    .hint("Second-level address translation (Intel EPT, AMD NPT): Hyper-V and fast virtual machines need it."));
+    s = s.row(match &id.hypervisor {
+        Some(h) => Row::new(
+            "Hypervisor",
+            format!(
+                "{} ({})",
+                match h.vendor.as_str() {
+                    "Microsoft Hv" => "Microsoft Hyper-V",
+                    "VMwareVMware" => "VMware",
+                    "KVMKVMKVM" => "KVM",
+                    "VBoxVBoxVBox" => "VirtualBox",
+                    "XenVMMXenVMM" => "Xen",
+                    "prl hyperv" => "Parallels",
+                    "TCGTCGTCGTCG" => "QEMU",
+                    v => v,
+                },
+                if h.root {
+                    "Windows runs on it as its root"
+                } else {
+                    "Windows runs in a virtual machine"
+                }
+            ),
+        )
+        .hint("Software that runs operating systems on the processor's virtualization."),
+        None => Row::new("Hypervisor", "none: Windows runs directly on the hardware"),
+    });
+    if win10 {
+        let ci = f.code_integrity.unwrap_or(0);
+        let running = ci & CI_HVCI_IUM_ENABLED != 0 || ci & CI_HVCI_KMCI_ENABLED != 0;
+        let vbs = if running {
+            "running".to_string()
+        } else {
+            match f.vbs_setting {
+                Some(1) => "turned on in the settings, not running".into(),
+                Some(0) => "off".into(),
+                _ => "off (not set)".into(),
+            }
+        };
+        s = s
+            .row(Row::new("Virtualization-based security", vbs).hint(
+                "Windows keeps its most sensitive parts in a separate, isolated memory area run by the hypervisor.",
+            ))
+            .row(
+                Row::new(
+                    "Memory integrity",
+                    if ci & CI_HVCI_KMCI_ENABLED != 0 { "on" } else { "off" },
+                )
+                .hint("Core isolation's memory integrity (HVCI): drivers are checked by the hypervisor before they run."),
+            );
+    } else {
+        s = s.row(Row::missing(
+            "Virtualization-based security",
+            "not part of Windows before Windows 10",
+        ));
+    }
+    s = s.row(
+        Row::new(
+            "No-execute (DEP)",
+            if f.nx_enabled {
+                "on in Windows"
+            } else if id.has("NX") {
+                "supported, off in Windows"
+            } else {
+                "not supported"
+            },
+        )
+        .hint("Data memory can't be run as code: blocks a common kind of attack."),
+    );
+    sections.push(s);
+
+    // ---- Features: one section per group, what it has and what it hasn't ----
+    for (group, title, hint) in [
+        (
+            Group::Instructions,
+            "Instruction sets",
+            "Groups of instructions programs can use. Some programs and games need a given set.",
+        ),
+        (
+            Group::Security,
+            "Security features",
+            "Features that protect memory and code from attacks.",
+        ),
+        (
+            Group::Platform,
+            "Platform features",
+            "Clocks, power, memory paging and the processor's other abilities.",
+        ),
+        (
+            Group::Virtualization,
+            "Virtualization features",
+            "Hardware support for running virtual machines.",
+        ),
+    ] {
+        let (has, hasnt) = id.split(group);
+        let mut s = Section::new(title);
+        let chip = |fl: &crate::cpuid::Flag, on: bool| {
+            let mut c = if on {
+                Chip::plain(fl.name)
+            } else {
+                Chip::on_off(fl.name, false)
+            };
+            if !fl.hint.is_empty() {
+                c = c.hint(fl.hint);
+            }
+            c
+        };
+        let mut yes: Vec<Chip> = has.iter().map(|fl| chip(fl, true)).collect();
+        let mut no: Vec<Chip> = hasnt.iter().map(|fl| chip(fl, false)).collect();
+        if group == Group::Virtualization && f.hyperv_root() {
+            // Hyper-V hides VMX/SVM from Windows: the feature is there, in use.
+            let name = if id.is_amd() { "AMD-V" } else { "VT-x" };
+            no.retain(|c| c.text != name);
+            yes.push(
+                Chip::plain(name)
+                    .hint("Hidden from Windows while Hyper-V uses it."),
+            );
+        }
+        if yes.is_empty() {
+            s = s.row(Row::missing("Supported", "none reported"));
+        } else {
+            s = s.chips("Supported", yes).chips_hint(hint);
+        }
+        if !no.is_empty() {
+            s = s
+                .chips("Not supported", no)
+                .chips_hint("Features this processor doesn't report (or Windows hides).");
+        }
+        sections.push(s);
+    }
+    if let Some(l) = f.x86_64_level() {
+        let last = sections.len() - 4;
+        let s = std::mem::take(&mut sections[last]);
+        sections[last] = s.row(
+            Row::new("x86-64 level", format!("v{l}"))
+                .hint("The level programs can require: v2 has SSE4.2 and POPCNT, v3 adds AVX2, v4 adds AVX-512."),
+        )
+        .row(
+            Row::new(
+                "Windows 11 24H2's instruction needs",
+                fmt::yes(id.has("POPCNT") && id.has("SSE4.2")).to_string(),
+            )
+            .hint("Windows 11 24H2 and later need POPCNT and SSE4.2."),
+        );
+    }
+
+    // ---- Topology ----
+    if let Some(t) = topo {
+        let mut s = Section::new("Topology");
+        let active: usize = t.groups.iter().map(|g| g.active as usize).sum();
+        let max: usize = t.groups.iter().map(|g| g.max as usize).sum();
+        s = s
+            .row(
+                Row::new(
+                    "Processor groups",
+                    format!(
+                        "{} ({} of {} logical processors active)",
+                        t.groups.len(),
+                        active,
+                        max
+                    ),
+                )
+                .hint("Windows puts at most 64 logical processors in a group; PCs with more have several."),
+            )
+            .row(
+                Row::new(
+                    "NUMA nodes",
+                    format!(
+                        "{} ({})",
+                        t.numa.len(),
+                        t.numa
+                            .iter()
+                            .map(|n| format!(
+                                "node {}: {}",
+                                n.node,
+                                fmt::count(n.lps.len(), "processor", "processors")
+                            ))
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ),
+                )
+                .hint("Parts of the processor with their own memory nearby; most PCs have one."),
+            )
+            .row(match t.dies {
+                Some(d) => Row::new("Dies", d.to_string()).hint("Separate pieces of silicon in the package."),
+                None if win10 => Row::new("Dies", "not reported"),
+                None => Row::missing("Dies", "not reported before Windows 10"),
+            });
+        if let Some(m) = t.modules {
+            s = s.row(Row::new("Modules", m.to_string()).hint("Clusters of cores that share a cache (Windows 11)."));
+        }
+        sections.push(s);
+    }
+
+    // ---- The firmware's record ----
+    if !f.sockets.is_empty() {
+        for (n, sock) in f.sockets.iter().enumerate() {
+            let title = if f.sockets.len() > 1 {
+                format!("Firmware record, socket {}", n + 1)
+            } else {
+                "Firmware record".to_string()
+            };
+            let mut s = Section::new(title);
+            let opt = |s: Section, label: &str, v: Option<String>| match v {
+                Some(v) => s.row(Row::new(label, v)),
+                None => s,
+            };
+            s = opt(s, "Socket label", sock.designation.clone());
+            s = opt(s, "Socket type", sock.upgrade.map(String::from));
+            s = opt(s, "Maker", sock.maker.clone());
+            s = opt(s, "Version", sock.version.clone());
+            s = s.row(Row::new(
+                "Populated",
+                fmt::yes(sock.populated).to_string(),
+            ));
+            s = opt(s, "Status", sock.status.map(String::from));
+            s = opt(s, "External clock", sock.external_clock.map(|c| format!("{c} MHz")));
+            s = opt(s, "Current speed", sock.current_speed.map(|c| format!("{c} MHz")));
+            s = opt(s, "Cores", sock.cores.map(|c| c.to_string()));
+            s = opt(s, "Cores enabled", sock.cores_enabled.map(|c| c.to_string()));
+            s = opt(s, "Threads", sock.threads.map(|c| c.to_string()));
+            s = opt(s, "Threads enabled", sock.threads_enabled.map(|c| c.to_string()));
+            if let Some(v) = &sock.serial {
+                s = s.row(Row::new("Serial number", v.clone()).private());
+            }
+            if let Some(v) = &sock.asset_tag {
+                s = s.row(Row::new("Asset tag", v.clone()).private());
+            }
+            s = opt(s, "Part number", sock.part_number.clone());
+            if !sock.characteristics.is_empty() {
+                s = s.chips(
+                    "Characteristics",
+                    sock.characteristics.iter().map(|c| Chip::plain(*c)).collect(),
+                );
+            }
+            if let Some(v) = &f.smbios_version {
+                s = s.row(Row::new("SMBIOS version", v.clone()).hint(
+                    "The version of the standard the firmware describes the PC with.",
+                ));
+            }
+            sections.push(s);
+        }
+    }
+
+    Page {
+        id: "cpu".into(),
+        title: "CPU".into(),
+        sections,
+    }
+}
