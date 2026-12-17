@@ -1,0 +1,702 @@
+//! What a change is: its target, the value it sets, the state before and after, and how it is
+//! undone. Everything here is plain data, written to the journal as JSON.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// A registry hive, as Windows names its predefined keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RegRoot {
+    #[serde(rename = "HKLM")]
+    LocalMachine,
+    /// The hive of the account Mister Cleaner runs as (an elevated copy started by another
+    /// administrator account sees that account's); another account's hive is `Users\<SID>`.
+    #[serde(rename = "HKCU")]
+    CurrentUser,
+    #[serde(rename = "HKU")]
+    Users,
+    #[serde(rename = "HKCR")]
+    ClassesRoot,
+    #[serde(rename = "HKCC")]
+    CurrentConfig,
+}
+
+impl RegRoot {
+    pub fn short(self) -> &'static str {
+        match self {
+            RegRoot::LocalMachine => "HKLM",
+            RegRoot::CurrentUser => "HKCU",
+            RegRoot::Users => "HKU",
+            RegRoot::ClassesRoot => "HKCR",
+            RegRoot::CurrentConfig => "HKCC",
+        }
+    }
+}
+
+/// Which registry view a key is read and written in (`KEY_WOW64_64KEY` / `KEY_WOW64_32KEY`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegView {
+    /// The system's own view: 64-bit on 64-bit Windows.
+    #[default]
+    Native,
+    /// The 32-bit programs' view (`WOW6432Node`) on 64-bit Windows.
+    Bits32,
+}
+
+impl RegView {
+    fn is_native(&self) -> bool {
+        *self == RegView::Native
+    }
+}
+
+/// A registry key: hive, view and path below the hive (`SOFTWARE\Policies\…`, no leading or
+/// trailing backslash). Compared without regard to case, as Windows does.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RegKey {
+    pub root: RegRoot,
+    #[serde(default, skip_serializing_if = "RegView::is_native")]
+    pub view: RegView,
+    pub path: String,
+}
+
+impl RegKey {
+    /// `path` may use `/` or `\` and carry stray separators; they are tidied.
+    pub fn new(root: RegRoot, path: &str) -> RegKey {
+        let path = path
+            .split(['\\', '/'])
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("\\");
+        RegKey {
+            root,
+            view: RegView::Native,
+            path,
+        }
+    }
+
+    pub fn in_view(mut self, view: RegView) -> RegKey {
+        self.view = view;
+        self
+    }
+
+    /// The key above this one; none for a hive's top.
+    pub fn parent(&self) -> Option<RegKey> {
+        if self.path.is_empty() {
+            return None;
+        }
+        let path = self.path.rsplit_once('\\').map_or("", |(p, _)| p);
+        Some(RegKey {
+            root: self.root,
+            view: self.view,
+            path: path.to_owned(),
+        })
+    }
+
+    pub fn child(&self, name: &str) -> RegKey {
+        let path = if self.path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{}\\{name}", self.path)
+        };
+        RegKey::new(self.root, &path).in_view(self.view)
+    }
+
+    /// This key, or one under it.
+    pub fn is_within(&self, other: &RegKey) -> bool {
+        if self.root != other.root || self.view != other.view {
+            return false;
+        }
+        let (a, b) = (fold(&self.path), fold(&other.path));
+        b.is_empty() || a == b || a.starts_with(&format!("{b}\\"))
+    }
+
+    /// The identity used to compare keys: hive, view, lower-cased path.
+    pub fn id(&self) -> String {
+        format!("{}|{:?}|{}", self.root.short(), self.view, fold(&self.path))
+    }
+}
+
+impl PartialEq for RegKey {
+    fn eq(&self, other: &RegKey) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for RegKey {}
+
+impl fmt::Display for RegKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.root.short())?;
+        if self.view == RegView::Bits32 {
+            f.write_str(" (32-bit)")?;
+        }
+        if !self.path.is_empty() {
+            write!(f, "\\{}", self.path)?;
+        }
+        Ok(())
+    }
+}
+
+/// Lower case, for names Windows compares without case.
+pub(crate) fn fold(s: &str) -> String {
+    s.to_lowercase()
+}
+
+/// A registry value, exactly: its type number and raw bytes, whatever the type (`REG_NONE`,
+/// `REG_LINK` and types no program declares included), so an undo writes back the same bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegValue {
+    /// `REG_SZ` = 1, `REG_EXPAND_SZ` = 2, `REG_BINARY` = 3, `REG_DWORD` = 4, `REG_MULTI_SZ` = 7,
+    /// `REG_QWORD` = 11, …
+    #[serde(rename = "type")]
+    pub kind: u32,
+    #[serde(with = "hex")]
+    pub data: Vec<u8>,
+}
+
+impl RegValue {
+    pub const SZ: u32 = 1;
+    pub const EXPAND_SZ: u32 = 2;
+    pub const BINARY: u32 = 3;
+    pub const DWORD: u32 = 4;
+    pub const MULTI_SZ: u32 = 7;
+    pub const QWORD: u32 = 11;
+
+    pub fn dword(n: u32) -> RegValue {
+        RegValue {
+            kind: Self::DWORD,
+            data: n.to_le_bytes().to_vec(),
+        }
+    }
+
+    pub fn qword(n: u64) -> RegValue {
+        RegValue {
+            kind: Self::QWORD,
+            data: n.to_le_bytes().to_vec(),
+        }
+    }
+
+    /// A `REG_SZ`, UTF-16 with its terminating zero, as Windows stores it.
+    pub fn sz(s: &str) -> RegValue {
+        RegValue {
+            kind: Self::SZ,
+            data: s
+                .encode_utf16()
+                .chain([0])
+                .flat_map(u16::to_le_bytes)
+                .collect(),
+        }
+    }
+
+    fn text(&self) -> String {
+        let units: Vec<u16> = self
+            .data
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        let s = String::from_utf16_lossy(&units);
+        s.trim_end_matches('\0').replace('\0', " | ")
+    }
+}
+
+impl fmt::Display for RegValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.kind, self.data.len()) {
+            (Self::DWORD, 4) => {
+                let n = u32::from_le_bytes(self.data[..4].try_into().unwrap_or([0; 4]));
+                write!(f, "DWORD {n}")
+            }
+            (Self::QWORD, 8) => {
+                let n = u64::from_le_bytes(self.data[..8].try_into().unwrap_or([0; 8]));
+                write!(f, "QWORD {n}")
+            }
+            (Self::SZ, _) => write!(f, "text \"{}\"", self.text()),
+            (Self::EXPAND_SZ, _) => write!(f, "expandable text \"{}\"", self.text()),
+            (Self::MULTI_SZ, _) => write!(f, "list \"{}\"", self.text()),
+            (kind, n) => write!(f, "type {kind}, {n} bytes"),
+        }
+    }
+}
+
+/// A value with its name (`""` is the key's default value).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NamedValue {
+    pub name: String,
+    pub value: RegValue,
+}
+
+/// A registry key exported with everything under it: what a key removal keeps to undo it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegTree {
+    /// The key's own name (the last part of its path), in its case.
+    pub name: String,
+    pub values: Vec<NamedValue>,
+    pub subkeys: Vec<RegTree>,
+    /// The key's security descriptor in SDDL form (owner, group, DACL), when the system could
+    /// read it; written back on import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub security: Option<String>,
+}
+
+impl RegTree {
+    /// Values and keys in the tree, this key included.
+    pub fn counts(&self) -> (usize, usize) {
+        self.subkeys
+            .iter()
+            .fold((self.values.len(), 1), |(v, k), s| {
+                let (sv, sk) = s.counts();
+                (v + sv, k + sk)
+            })
+    }
+}
+
+/// A file or folder as the engine compares it: kind, size, last write time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathInfo {
+    pub dir: bool,
+    /// Bytes (a file's size; for a folder, 0: folders are compared by their write time).
+    pub size: u64,
+    /// The last write time as Windows keeps it (100 ns since 1601), 0 if unknown.
+    pub modified: u64,
+}
+
+/// A service's start type, `StartType` and `DelayedAutostart` together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartType {
+    Boot,
+    System,
+    Automatic,
+    AutomaticDelayed,
+    Manual,
+    Disabled,
+}
+
+impl fmt::Display for StartType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            StartType::Boot => "Boot",
+            StartType::System => "System",
+            StartType::Automatic => "Automatic",
+            StartType::AutomaticDelayed => "Automatic (delayed start)",
+            StartType::Manual => "Manual",
+            StartType::Disabled => "Disabled",
+        })
+    }
+}
+
+/// What kind of app a package removal removes; it decides what an undo can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageKind {
+    /// A Store (AppX/MSIX) app installed for the account MCL runs as; `id` is its full name
+    /// (`Microsoft.BingNews_4.55.62231.0_x64__8wekyb3d8bbwe`).
+    Store,
+    /// A Store app provisioned for new accounts; `id` is its package name
+    /// (`Microsoft.BingNews`).
+    Provisioned,
+    /// A desktop program from Programs and Features; `id` is its key name under the Uninstall
+    /// key, `HKLM` 64-bit view unless written `HKLM32\<name>` or `HKCU\<name>`.
+    Desktop,
+}
+
+/// Which app a package removal removes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageId {
+    pub kind: PackageKind,
+    pub id: String,
+}
+
+/// What the system says about an installed app: what a report and a reinstall need.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageInfo {
+    pub name: String,
+    #[serde(default)]
+    pub publisher: String,
+    #[serde(default)]
+    pub version: String,
+    /// A Store app's family name (`Microsoft.BingNews_8wekyb3d8bbwe`), which finds it in the
+    /// Store again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+}
+
+/// How a context menu entry is hidden. Both are a registry value, undone exactly.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "snake_case")]
+pub enum MenuHide {
+    /// A shell extension, blocked by its class id under
+    /// `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked`.
+    Blocked { clsid: String },
+    /// A static verb (`…\shell\<verb>`), hidden by its `LegacyDisable` value.
+    LegacyDisable { verb: RegKey },
+}
+
+impl MenuHide {
+    /// The value it sets: key, name, value.
+    pub fn value(&self) -> (RegKey, String, RegValue) {
+        match self {
+            MenuHide::Blocked { clsid } => (
+                RegKey::new(
+                    RegRoot::LocalMachine,
+                    "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Shell Extensions\\Blocked",
+                ),
+                clsid.clone(),
+                RegValue::sz(""),
+            ),
+            MenuHide::LegacyDisable { verb } => {
+                (verb.clone(), "LegacyDisable".to_owned(), RegValue::sz(""))
+            }
+        }
+    }
+}
+
+/// One change Mister Cleaner makes to the system. Each kind knows its target, how the engine
+/// reads its state and how it is undone ([`Change::undo`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    /// Set a registry value, creating the value (and keys above it) if missing.
+    SetValue {
+        key: RegKey,
+        name: String,
+        value: RegValue,
+    },
+    /// Remove a registry value. Give its name as it is stored: its undo writes it back under
+    /// this spelling (Windows matches names without case, but shows them as written).
+    DeleteValue { key: RegKey, name: String },
+    /// Remove a registry key and everything under it, exported first.
+    DeleteKey { key: RegKey },
+    /// Move a file or folder (by its exact path) to the holding area. It is deleted for good only
+    /// when the holding area is purged.
+    Remove { path: PathBuf },
+    /// Change a service's start type.
+    ServiceStart { service: String, start: StartType },
+    /// Turn a scheduled task on or off (`\Microsoft\Windows\…\Name`).
+    Task { task: String, enabled: bool },
+    /// Remove an app.
+    RemovePackage { package: PackageId },
+    /// Hide a context menu entry (`label` is what the menu shows, for the preview).
+    HideMenuEntry { label: String, hide: MenuHide },
+}
+
+/// How a change can be taken back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "undo", content = "why", rename_all = "snake_case")]
+pub enum Undo {
+    /// The old state is written back exactly.
+    Exact,
+    /// Moved back from the holding area exactly, until the holding area is purged.
+    UntilPurged,
+    /// The engine can't put it back; a person can, the way the text says.
+    Reinstall(String),
+    /// Only the batch's restore point can bring it back.
+    RestorePointOnly(String),
+}
+
+impl Undo {
+    pub fn is_automatic(&self) -> bool {
+        matches!(self, Undo::Exact | Undo::UntilPurged)
+    }
+}
+
+impl fmt::Display for Undo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Undo::Exact => f.write_str("can be undone exactly"),
+            Undo::UntilPurged => f.write_str("can be undone until the holding area is emptied"),
+            Undo::Reinstall(how) => write!(f, "can't be undone by Mister Cleaner: {how}"),
+            Undo::RestorePointOnly(why) => {
+                write!(f, "only the restore point brings it back: {why}")
+            }
+        }
+    }
+}
+
+impl Change {
+    /// How this change is undone.
+    pub fn undo(&self) -> Undo {
+        match self {
+            Change::Remove { .. } => Undo::UntilPurged,
+            Change::RemovePackage { package } => match package.kind {
+                PackageKind::Store => {
+                    Undo::Reinstall("it can be installed again from the Microsoft Store".to_owned())
+                }
+                PackageKind::Provisioned => Undo::RestorePointOnly(
+                    "new accounts no longer get this app, and Windows keeps no copy to put back"
+                        .to_owned(),
+                ),
+                PackageKind::Desktop => Undo::RestorePointOnly(
+                    "an uninstalled program comes back with the restore point or its own installer"
+                        .to_owned(),
+                ),
+            },
+            _ => Undo::Exact,
+        }
+    }
+
+    /// A short name of the kind, for counts in the log ("3 registry values").
+    pub fn category(&self) -> &'static str {
+        match self {
+            Change::SetValue { .. } | Change::DeleteValue { .. } => "registry values",
+            Change::DeleteKey { .. } => "registry keys",
+            Change::Remove { .. } => "files and folders",
+            Change::ServiceStart { .. } => "services",
+            Change::Task { .. } => "scheduled tasks",
+            Change::RemovePackage { .. } => "apps",
+            Change::HideMenuEntry { .. } => "context menu entries",
+        }
+    }
+
+    /// What it touches, for overlap checks between changes.
+    pub(crate) fn target(&self) -> Target {
+        match self {
+            Change::SetValue { key, name, .. } | Change::DeleteValue { key, name } => {
+                Target::Value(key.clone(), fold(name))
+            }
+            Change::HideMenuEntry { hide, .. } => {
+                let (key, name, _) = hide.value();
+                Target::Value(key, fold(&name))
+            }
+            Change::DeleteKey { key } => Target::Key(key.clone()),
+            Change::Remove { path } => Target::Path(crate::protect::normal(path)),
+            Change::ServiceStart { service, .. } => Target::Other(format!("svc|{}", fold(service))),
+            Change::Task { task, .. } => Target::Other(format!("task|{}", fold(task))),
+            Change::RemovePackage { package } => {
+                Target::Other(format!("pkg|{:?}|{}", package.kind, fold(&package.id)))
+            }
+        }
+    }
+}
+
+/// What a change touches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Value(RegKey, String),
+    Key(RegKey),
+    /// A normalised path ([`crate::protect::normal`]).
+    Path(String),
+    Other(String),
+}
+
+/// Where a change stands in the journal's order: (batch, number). A preview's changes are
+/// batch 0.
+pub(crate) type Pos = (u64, u32);
+
+/// Changes' targets, to find the ones that overlap a target in O(depth) (folders and keys are
+/// trees: a change to a folder overlaps one to anything inside it).
+#[derive(Debug, Default)]
+pub(crate) struct TargetIndex {
+    paths: Tree,
+    keys: Tree,
+    /// The keys of value changes, to find them under a removed key.
+    value_keys: Tree,
+    values: Tree,
+    other: Tree,
+}
+
+/// Normal names (paths and key ids, `\`-separated) and the changes on each.
+type Tree = BTreeMap<String, BTreeSet<Pos>>;
+
+impl TargetIndex {
+    fn entries(t: &Target) -> Vec<(Slot, String)> {
+        match t {
+            Target::Value(k, n) => vec![
+                (Slot::Values, format!("{}\u{0}{n}", k.id())),
+                (Slot::ValueKeys, k.id()),
+            ],
+            Target::Key(k) => vec![(Slot::Keys, k.id())],
+            Target::Path(p) => vec![(Slot::Paths, p.clone())],
+            Target::Other(o) => vec![(Slot::Other, o.clone())],
+        }
+    }
+
+    fn tree(&mut self, slot: Slot) -> &mut Tree {
+        match slot {
+            Slot::Paths => &mut self.paths,
+            Slot::Keys => &mut self.keys,
+            Slot::ValueKeys => &mut self.value_keys,
+            Slot::Values => &mut self.values,
+            Slot::Other => &mut self.other,
+        }
+    }
+
+    pub(crate) fn insert(&mut self, t: &Target, pos: Pos) {
+        for (slot, name) in Self::entries(t) {
+            self.tree(slot).entry(name).or_default().insert(pos);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, t: &Target, pos: Pos) {
+        for (slot, name) in Self::entries(t) {
+            let tree = self.tree(slot);
+            if let Some(set) = tree.get_mut(&name) {
+                set.remove(&pos);
+                if set.is_empty() {
+                    tree.remove(&name);
+                }
+            }
+        }
+    }
+
+    /// The latest change after `after` whose target overlaps `t`.
+    pub(crate) fn find(&self, t: &Target, after: Pos) -> Option<Pos> {
+        let hits = match t {
+            Target::Value(k, n) => [
+                exact(&self.values, &format!("{}\u{0}{n}", k.id()), after),
+                // A removal of the value's key, or of a key above it.
+                walk(&self.keys, &k.id(), after, true, false),
+            ],
+            Target::Key(k) => [
+                walk(&self.keys, &k.id(), after, true, true),
+                // A value in the key or under it.
+                walk(&self.value_keys, &k.id(), after, false, true),
+            ],
+            Target::Path(p) => [walk(&self.paths, p, after, true, true), None],
+            Target::Other(o) => [exact(&self.other, o, after), None],
+        };
+        hits.into_iter().flatten().max()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Slot {
+    Paths,
+    Keys,
+    ValueKeys,
+    Values,
+    Other,
+}
+
+fn exact(tree: &Tree, name: &str, after: Pos) -> Option<Pos> {
+    tree.get(name)
+        .and_then(|set| set.last().copied())
+        .filter(|p| *p > after)
+}
+
+/// A change after `after` on `name` itself, on a name above it (`up`) or below it (`down`).
+fn walk(tree: &Tree, name: &str, after: Pos, up: bool, down: bool) -> Option<Pos> {
+    let mut best = exact(tree, name, after);
+    if up {
+        for (i, _) in name.match_indices('\\') {
+            best = best.max(exact(tree, &name[..i], after));
+        }
+    }
+    if down {
+        let below = format!("{name}\\");
+        for (k, set) in tree.range(below.clone()..) {
+            if !k.starts_with(&below) {
+                break;
+            }
+            best = best.max(set.last().copied().filter(|p| *p > after));
+        }
+    }
+    best
+}
+
+/// The state of a change's target, before or after: what the journal keeps as the old and the
+/// new value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "is", rename_all = "snake_case")]
+pub enum State {
+    /// A registry value; none when missing.
+    Value(Option<RegValue>),
+    /// A registry key: whether it exists (its contents are in the export file).
+    Key(bool),
+    /// A file or folder; none when missing.
+    Path(Option<PathInfo>),
+    /// A service's start type; none when there is no such service.
+    Service(Option<StartType>),
+    /// A scheduled task on or off; none when there is no such task.
+    Task(Option<bool>),
+    /// An installed app; none when not installed.
+    Package(Option<PackageInfo>),
+}
+
+impl State {
+    /// Whether the target is there at all.
+    pub fn exists(&self) -> bool {
+        match self {
+            State::Value(v) => v.is_some(),
+            State::Key(b) => *b,
+            State::Path(p) => p.is_some(),
+            State::Service(s) => s.is_some(),
+            State::Task(t) => t.is_some(),
+            State::Package(p) => p.is_some(),
+        }
+    }
+}
+
+impl fmt::Display for State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            State::Value(None) | State::Key(false) | State::Path(None) => f.write_str("missing"),
+            State::Value(Some(v)) => v.fmt(f),
+            State::Key(true) => f.write_str("present"),
+            State::Path(Some(p)) if p.dir => f.write_str("folder"),
+            State::Path(Some(p)) => write!(f, "file, {}", size(p.size)),
+            State::Service(None) | State::Task(None) | State::Package(None) => {
+                f.write_str("not on this system")
+            }
+            State::Service(Some(s)) => s.fmt(f),
+            State::Task(Some(true)) => f.write_str("on"),
+            State::Task(Some(false)) => f.write_str("off"),
+            State::Package(Some(p)) => f.write_str(&p.name),
+        }
+    }
+}
+
+/// A size as people read it.
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} bytes")
+    } else {
+        format!("{v:.1} {}", UNITS[unit])
+    }
+}
+
+/// A path as text, only when it is Unicode (every path the journal keeps must be).
+pub(crate) fn path_text(p: &Path) -> Option<&str> {
+    p.to_str()
+}
+
+/// Bytes as lower-case hex in JSON.
+mod hex {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for b in bytes {
+            out.push_str(&format!("{b:02x}"));
+        }
+        s.serialize_str(&out)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let s = String::deserialize(d)?;
+        if s.len() % 2 != 0 {
+            return Err(D::Error::custom("hex of odd length"));
+        }
+        (0..s.len())
+            .step_by(2)
+            .map(|i| {
+                s.get(i..i + 2)
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+                    .ok_or_else(|| D::Error::custom("not hex"))
+            })
+            .collect()
+    }
+}

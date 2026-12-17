@@ -1,0 +1,226 @@
+//! Every call the engine makes into Windows, behind one trait. The real implementation lives in
+//! the app's `win32.rs` (the only module allowed `unsafe`); this crate's tests use
+//! [`FakeSystem`](crate::fake::FakeSystem).
+//!
+//! # The contract an implementation keeps
+//!
+//! The engine's promises (an exact undo, a journal that can be replayed after a crash) rest on
+//! these. Each method says its own; these hold for all of them:
+//!
+//! 1. **Exact targets only.** Every method acts on the one key, value, path, service, task or
+//!    package it is given. Nothing is matched by pattern, nothing is expanded
+//!    (`%TEMP%`, `*`, `~`), nothing follows a link to somewhere else unless the method says so.
+//!    A path is absolute; a relative one is an [`ErrorKind::Invalid`] error.
+//! 2. **All or nothing where it can be.** A method that fails leaves its target as it found it,
+//!    except where it says otherwise ([`System::reg_delete_key`] and [`System::delete_tree`] may
+//!    stop partway; the engine checks what is left).
+//! 3. **Reads say "missing" with `Ok(None)`**, never with an error: [`ErrorKind::NotFound`] is
+//!    for a method that needs its target to exist.
+//! 4. **Errors carry the Windows error code** (`GetLastError`, `HRESULT`, or the registry call's
+//!    return) in [`SysError::code`], and a [`SysError::kind`] the engine decides by. Their
+//!    [`SysError::detail`] may name the target for the person reading the result; the engine
+//!    never logs it.
+//! 5. **No elevation of its own.** Mister Cleaner always runs as administrator; an
+//!    implementation never starts another process to get more rights (no `TrustedInstaller`, no
+//!    taking ownership): access denied is an answer, [`ErrorKind::AccessDenied`].
+//! 6. **Unicode only.** A name or path that isn't valid UTF-16 (an unpaired surrogate) is
+//!    [`ErrorKind::Invalid`]; the engine never records what it couldn't write back.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::model::{PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType};
+
+/// What kind of failure, as the engine decides by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorKind {
+    /// The target a method needs isn't there.
+    NotFound,
+    /// Where something is to be created, something already is.
+    AlreadyExists,
+    /// Windows refused (`ERROR_ACCESS_DENIED`, a protected service, a system app).
+    AccessDenied,
+    /// A file is open in another program, or a service is marked for deletion.
+    InUse,
+    /// System Restore is off for the system drive, or turned off by policy.
+    Disabled,
+    /// Not possible on this Windows (a Store app on Windows 7).
+    Unsupported,
+    /// An argument the method can't take: a relative path, a name that isn't Unicode.
+    Invalid,
+    /// Anything else, with its code.
+    Other,
+}
+
+/// A failed system call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SysError {
+    pub kind: ErrorKind,
+    /// The Windows error code, if there was one.
+    pub code: Option<i64>,
+    /// What happened, for the person; may name the target. Never logged.
+    pub detail: String,
+}
+
+impl SysError {
+    pub fn new(kind: ErrorKind, detail: impl Into<String>) -> SysError {
+        SysError {
+            kind,
+            code: None,
+            detail: detail.into(),
+        }
+    }
+
+    pub fn with_code(mut self, code: i64) -> SysError {
+        self.code = Some(code);
+        self
+    }
+
+    /// The kind and code only, for the log.
+    pub fn log_form(&self) -> String {
+        match self.code {
+            Some(code) => format!("{:?} ({code:#x})", self.kind),
+            None => format!("{:?}", self.kind),
+        }
+    }
+}
+
+impl fmt::Display for SysError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.detail)?;
+        if let Some(code) = self.code {
+            write!(f, " (error {code:#x})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for SysError {}
+
+pub type SysResult<T> = Result<T, SysError>;
+
+/// The registry key's size: values and subkeys directly in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyInfo {
+    pub values: usize,
+    pub subkeys: usize,
+}
+
+/// A restore point Windows made.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RestorePoint {
+    /// Its sequence number, as System Restore lists it.
+    pub sequence: u64,
+}
+
+/// Windows, as the change engine sees it. See the module's documentation for the contract every
+/// method keeps.
+pub trait System {
+    /// The time now (the journal's clock; a fake moves it by hand).
+    fn now(&self) -> SystemTime;
+
+    // ---- Registry ----
+
+    /// A value; `Ok(None)` when the value or its key is missing. Raw type and bytes exactly
+    /// (`RegQueryValueExW`), with no expansion of `REG_EXPAND_SZ`.
+    fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>>;
+
+    /// Whether a key exists and how much is directly in it; `Ok(None)` when missing.
+    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>>;
+
+    /// Writes a value (`RegSetValueExW`, the type and bytes as given), creating the key and any
+    /// missing keys above it (`RegCreateKeyExW`, default security).
+    fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()>;
+
+    /// Removes a value. A missing value or key is [`ErrorKind::NotFound`].
+    fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()>;
+
+    /// Removes an empty key (no values, no subkeys). A key that isn't empty is
+    /// [`ErrorKind::AlreadyExists`] and stays; a missing one is [`ErrorKind::NotFound`]. The
+    /// engine uses it to take away keys a [`System::reg_set_value`] created.
+    fn reg_delete_empty_key(&mut self, key: &RegKey) -> SysResult<()>;
+
+    /// The key with every value and subkey under it, and each key's security descriptor as SDDL
+    /// where it can be read (owner, group, DACL); `Ok(None)` when missing. Values are raw, as
+    /// [`System::reg_value`] reads them. A subkey that can't be opened makes the whole export
+    /// fail ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back.
+    fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
+
+    /// Removes a key and everything under it (`RegDeleteTreeW` then `RegDeleteKeyExW`, in the
+    /// key's view). It may stop partway on an error; the engine compares what is left with the
+    /// export.
+    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()>;
+
+    /// Writes an exported tree back at `key`: creates each key that is missing (with the tree's
+    /// security descriptor when it has one), writes each value of the tree over what is there.
+    /// Values and keys that are there but not in the tree are left. After an import of an export
+    /// into a key that is missing, the key is exactly the export.
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
+
+    // ---- Files and folders ----
+
+    /// The file or folder at this exact path (not following a final link); `Ok(None)` when
+    /// missing.
+    fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>>;
+
+    /// The path with every link, junction and short (8.3) name resolved
+    /// (`GetFinalPathNameByHandleW`, without its `\\?\`), for the engine's check that it never
+    /// touches its own folders. A missing path is [`ErrorKind::NotFound`].
+    fn canonical_path(&self, path: &Path) -> SysResult<PathBuf>;
+
+    /// Moves a file or folder (with everything in it) to `to`, which must not exist; creates the
+    /// folders above `to`. On the same volume a rename (`MoveFileExW` without
+    /// `MOVEFILE_COPY_ALLOWED`). Across volumes: copies everything, checks the copy, then deletes
+    /// the source; on an error before the source is deleted, removes the partial copy and leaves
+    /// the source as it was. Links and junctions inside a moved folder move as links: their
+    /// targets are never entered.
+    fn move_path(&mut self, from: &Path, to: &Path) -> SysResult<()>;
+
+    /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
+    /// in its own holding area. Never follows a link or junction inside the folder: the link is
+    /// removed, its target is untouched. May stop partway.
+    fn delete_tree(&mut self, path: &Path) -> SysResult<()>;
+
+    // ---- Services ----
+
+    /// A service's start type (`QueryServiceConfigW`, with `SERVICE_CONFIG_DELAYED_AUTO_START_INFO`
+    /// for the delayed flag); `Ok(None)` when there is no such service.
+    fn service_start(&self, service: &str) -> SysResult<Option<StartType>>;
+
+    /// Sets a service's start type (`ChangeServiceConfigW`, then the delayed flag on or off for
+    /// automatic starts). Doesn't start or stop the service.
+    fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()>;
+
+    // ---- Scheduled tasks ----
+
+    /// Whether a task (full path, `\Microsoft\Windows\…\Name`) is on; `Ok(None)` when missing.
+    fn task_enabled(&self, task: &str) -> SysResult<Option<bool>>;
+
+    /// Turns a task on or off (`IRegisteredTask::put_Enabled`), nothing else.
+    fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()>;
+
+    // ---- Apps ----
+
+    /// An installed app; `Ok(None)` when not installed. For [`crate::PackageKind::Desktop`],
+    /// from its Uninstall key.
+    fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>>;
+
+    /// Removes an app: a Store app for this account (`RemovePackageAsync`), a provisioned one
+    /// (`DISM`'s remove-provisioned), or a desktop program by its `QuietUninstallString` only (an
+    /// uninstaller that needs a person is [`ErrorKind::Unsupported`]), waiting for it to finish.
+    fn remove_package(&mut self, package: &PackageId) -> SysResult<()>;
+
+    // ---- Restore points ----
+
+    /// Creates a restore point of the system drive (`SRSetRestorePointW`,
+    /// `BEGIN_SYSTEM_CHANGE` then `END_SYSTEM_CHANGE`, type `MODIFY_SETTINGS`) and returns its
+    /// sequence number. System Restore off is [`ErrorKind::Disabled`]. Windows 8 and later make
+    /// at most one restore point a day unless
+    /// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\SystemRestorePointCreationFrequency`
+    /// says otherwise: an implementation must not report a point it didn't make (it compares the
+    /// newest point System Restore lists before and after). It returns [`ErrorKind::Other`] then,
+    /// with "Windows made no new restore point (one a day)" as detail, and the caller decides.
+    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
+}

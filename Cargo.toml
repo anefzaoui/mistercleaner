@@ -30,6 +30,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 # The time on the log's own lines ("… lines were dropped").
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# The change journal's records (crates/changes), the same versions as crates/ipc's (#12).
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 # Tests: temporary folders only, removed when a test ends.
 tempfile = "3.27.0"
 

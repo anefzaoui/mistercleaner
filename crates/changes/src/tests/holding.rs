@@ -1,0 +1,261 @@
+//! The holding area is purged only when no undo can need it, and the engine never touches its
+//! own folders or keys, whatever form their path takes.
+
+use std::time::Duration;
+
+use super::*;
+use crate::fake::Op;
+use crate::journal::Found;
+use crate::{Action, Outcome, Refusal, RegValue, Status, UndoError, UndoOptions};
+
+const DAY: Duration = Duration::from_secs(24 * 3600);
+
+#[test]
+fn purge_deletes_only_settled_items_older_than_the_cutoff() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Junk\old.tmp"), 1000);
+    env.fake.put_file(&p(r"D:\Junk\new.tmp"), 2000);
+    env.fake
+        .put_value(&hkcu(r"Software\OldKey"), "v", RegValue::dword(1));
+    let mut engine = env.open();
+    let old = run(
+        &mut engine,
+        vec![
+            Change::Remove {
+                path: p(r"D:\Junk\old.tmp"),
+            },
+            Change::DeleteKey {
+                key: hkcu(r"Software\OldKey"),
+            },
+        ],
+    )
+    .batch
+    .expect("batch");
+    let export = engine
+        .holding_dir()
+        .join(format!("b{old}"))
+        .join("2.key.json");
+    assert!(
+        export.is_file(),
+        "the key's export is saved before the key goes"
+    );
+    env.fake.advance(3 * DAY);
+    let new = run(
+        &mut engine,
+        vec![Change::Remove {
+            path: p(r"D:\Junk\new.tmp"),
+        }],
+    )
+    .batch
+    .expect("batch");
+    env.fake.advance(DAY);
+
+    // Keep two days: only the old batch goes.
+    let report = engine.purge(env.fake.now() - 2 * DAY).expect("purge");
+    assert_eq!(report.purged, vec![(old, 1), (old, 2)]);
+    assert_eq!(report.bytes, 1000);
+    assert!(report.kept.is_empty() && report.failed.is_empty());
+    assert!(!export.exists());
+    let holding = |b: u64, s: u32| {
+        engine
+            .holding_dir()
+            .join(format!("b{b}"))
+            .join(s.to_string())
+    };
+    assert!(!exists(&env, &holding(old, 1)));
+    assert!(exists(&env, &holding(new, 1)));
+    assert_eq!(
+        engine.undo_change(old, 1, UndoOptions::default()),
+        Err(UndoError::Purged)
+    );
+    assert_eq!(
+        engine.undo_change(old, 2, UndoOptions::default()),
+        Err(UndoError::Purged)
+    );
+    // The newer batch still undoes.
+    engine
+        .undo_change(new, 1, UndoOptions::default())
+        .expect("undo");
+    assert_eq!(
+        env.fake.file(&p(r"D:\Junk\new.tmp")).map(|f| f.size),
+        Some(2000)
+    );
+}
+
+#[test]
+fn purge_keeps_what_an_undo_may_still_need() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    let engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![Change::Remove {
+            path: p(r"D:\Junk\a.tmp"),
+        }],
+    );
+    // Moved, then the process dies; before the next start something puts a new a.tmp back.
+    env.fake.crash_after(1);
+    run_crashing(engine, &preview);
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 2);
+    let (mut engine, recovery) = env.reopen();
+    assert!(
+        matches!(&recovery.found[..], [(1, 1, Found::Unknown(_))]),
+        "{recovery:?}"
+    );
+    env.fake.advance(30 * DAY);
+    let report = engine.purge(env.fake.now()).expect("purge");
+    assert!(report.purged.is_empty());
+    assert_eq!(report.kept, vec![(1, 1)]);
+    let held = engine.holding_dir().join("b1").join("1");
+    assert!(
+        exists(&env, &held),
+        "the moved file is still there to put back"
+    );
+    assert!(!env.fake.ops().contains(&Op::DeleteTree));
+}
+
+#[test]
+fn a_purge_cut_by_a_crash_is_finished_and_never_undone() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Junk\dir"));
+    env.fake.put_file(&p(r"D:\Junk\dir\a.tmp"), 3);
+    let mut engine = env.open();
+    run(
+        &mut engine,
+        vec![Change::Remove {
+            path: p(r"D:\Junk\dir"),
+        }],
+    );
+    env.fake.advance(DAY);
+    env.fake.crash_before(Op::DeleteTree);
+    let cutoff = env.fake.now();
+    let r = catch_unwind(AssertUnwindSafe(|| engine.purge(cutoff)));
+    assert!(r.is_err());
+    drop(engine);
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::Purged)]);
+    assert!(!exists(&env, &engine.holding_dir().join("b1").join("1")));
+    assert_eq!(
+        engine.batch(1).expect("batch").steps[&1].status,
+        Status::Purged
+    );
+    assert_eq!(
+        engine.undo_change(1, 1, UndoOptions::default()),
+        Err(UndoError::Purged)
+    );
+}
+
+#[test]
+fn the_engine_never_touches_its_own_folders() {
+    let env = Env::new();
+    let data = env.tmp.path().to_owned();
+    let journal = env.dir().join("journal.jsonl");
+    let holding_item = env.dir().join("holding").join("b1").join("1");
+    // The same folder by a junction, and by its "short name".
+    env.fake.alias(&p(r"D:\Link"), &data);
+    env.fake.alias(&p(r"D:\MISTER~1"), &data);
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let mut targets = vec![
+        data.clone(),
+        journal.clone(),
+        holding_item,
+        env.dir(),
+        data.join("logs").join("mcl.log"),
+        data.join("updates").join("setup.exe"),
+        // A folder that holds the data folder.
+        data.parent().expect("parent").to_owned(),
+        // Other spellings of the same path.
+        p(&text(&journal).to_uppercase()),
+        p(&text(&journal).replace('\\', "/")),
+        p(&format!(r"\\?\{}", text(&journal))),
+        p(&format!(r"{}\..\changes\journal.jsonl", text(&env.dir()))),
+        p(r"D:\Link\changes\journal.jsonl"),
+        p(r"D:\MISTER~1\logs"),
+        p(r"C:\Program Files\Mister Cleaner\mistercleaner.exe"),
+        p(r"C:\Program Files"),
+    ];
+    for t in &targets {
+        env.fake.put_file(t, 1);
+    }
+    let mut changes: Vec<Change> = targets
+        .drain(..)
+        .map(|path| Change::Remove { path })
+        .collect();
+    changes.push(Change::SetValue {
+        key: hklm(r"SOFTWARE\Mister Cleaner\Settings"),
+        name: "x".to_owned(),
+        value: RegValue::dword(1),
+    });
+    changes.push(Change::DeleteKey {
+        key: hklm(r"software\mister cleaner"),
+    });
+    changes.push(Change::DeleteKey {
+        key: hklm("SOFTWARE"),
+    });
+    let mut engine = env.open();
+    let preview = engine.preview("Test", changes);
+    for item in &preview.items {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::OwnFiles),
+            "{:?}",
+            item.change
+        );
+    }
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.outcome, Outcome::NothingToDo);
+    assert!(env.fake.ops().is_empty());
+}
+
+#[test]
+fn a_neighbour_of_its_folders_is_not_mistaken_for_them() {
+    let env = Env::new();
+    let data = env.tmp.path().to_owned();
+    // "<data>-other" starts with the data folder's text but isn't inside it.
+    let neighbour = p(&format!("{}-other", data.to_string_lossy()));
+    env.fake.put_file(&neighbour, 1);
+    let mut engine = env.open();
+    let report = run(&mut engine, vec![Change::Remove { path: neighbour }]);
+    assert_eq!(report.outcome, Outcome::Complete);
+}
+
+/// A batch of more changes than a chunk holds: a failure in its second chunk stops it there,
+/// the rest of that chunk is recorded as not made, and undoing the batch puts every file back.
+#[test]
+fn a_batch_longer_than_a_chunk_halts_and_undoes_across_chunks() {
+    let env = Env::new();
+    let n = crate::CHUNK * 2 + 10;
+    let changes: Vec<Change> = (0..n)
+        .map(|i| {
+            let path = p(&format!(r"D:\Many\f{i}.tmp"));
+            env.fake.put_file(&path, 10);
+            Change::Remove { path }
+        })
+        .collect();
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    // The move of change CHUNK + 6 fails.
+    let fails_at = crate::CHUNK + 6;
+    env.fake.fail(
+        Op::Move,
+        fails_at - 1,
+        crate::SysError::new(crate::ErrorKind::InUse, "in use").with_code(32),
+    );
+    let report = run(&mut engine, changes);
+    let batch = report.batch.expect("batch");
+    assert!(
+        matches!(report.outcome, Outcome::Halted { at, .. } if at as usize == fails_at),
+        "{:?}",
+        report.outcome
+    );
+    assert_eq!(report.done.len(), fails_at - 1);
+    // Not made: the rest of the failing change's chunk (their intents were written with it).
+    assert_eq!(report.skipped.len(), crate::CHUNK * 2 - fails_at);
+    let view = engine.batch(batch).expect("batch");
+    assert_eq!(view.steps.len(), fails_at);
+    assert!(view.steps.values().all(|s| s.status != Status::Pending));
+    let undo = engine.undo_batch(batch, UndoOptions::default());
+    assert_eq!(undo.undone.len(), fails_at - 1);
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+}

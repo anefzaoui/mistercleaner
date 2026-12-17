@@ -1,0 +1,130 @@
+//! Mister Cleaner's own files and keys, which no change may touch: the journal, the holding
+//! area, the logs, the update files, the program's folder, whatever the caller adds. A change is
+//! refused when its target is one of them, is inside one, or holds one (removing a folder above
+//! the data folder would take the journal with it).
+//!
+//! Paths are compared in a normal form: `/` as `\`, no `\\?\`, `.` and `..` resolved by their
+//! text, no trailing `\`, lower case. The engine checks a target's text and, when the system can
+//! resolve it, its final path ([`crate::System::canonical_path`]: links, junctions, short names),
+//! against both forms of each protected folder.
+
+use std::path::Path;
+
+use crate::model::RegKey;
+
+/// A path's normal form (see the module's documentation).
+pub(crate) fn normal(path: &Path) -> String {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let s = if let Some(rest) = s.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{rest}")
+    } else if let Some(rest) = s
+        .strip_prefix("\\\\?\\")
+        .or_else(|| s.strip_prefix("\\\\.\\"))
+    {
+        rest.to_owned()
+    } else {
+        s
+    };
+    let (prefix, rest) = if let Some(unc) = s.strip_prefix("\\\\") {
+        // \\server\share is the root.
+        let mut parts = unc.splitn(3, '\\');
+        let server = parts.next().unwrap_or("");
+        let share = parts.next().unwrap_or("");
+        (
+            format!("\\\\{server}\\{share}"),
+            parts.next().unwrap_or("").to_owned(),
+        )
+    } else if s.len() >= 2 && s.as_bytes()[1] == b':' {
+        (s[..2].to_owned(), s[2..].to_owned())
+    } else {
+        (String::new(), s)
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in rest.split('\\') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            p => parts.push(p),
+        }
+    }
+    let joined = parts.join("\\");
+    let out = match (prefix.is_empty(), joined.is_empty()) {
+        (true, _) => joined,
+        (false, true) => prefix,
+        (false, false) => format!("{prefix}\\{joined}"),
+    };
+    out.to_lowercase()
+}
+
+/// Whether a path is absolute the Windows way: a drive and a backslash, or a share.
+pub(crate) fn absolute(path: &Path) -> bool {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let b = s.as_bytes();
+    s.starts_with("\\\\")
+        || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+}
+
+/// Whether normal path `a` is `b` or inside it.
+pub(crate) fn within(a: &str, b: &str) -> bool {
+    a == b || (a.len() > b.len() && a.starts_with(b) && a.as_bytes()[b.len()] == b'\\')
+}
+
+/// The folders and keys no change may touch.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Protected {
+    paths: Vec<String>,
+    keys: Vec<RegKey>,
+}
+
+impl Protected {
+    pub(crate) fn add_path(&mut self, normal_path: String) {
+        if !normal_path.is_empty() && !self.paths.contains(&normal_path) {
+            self.paths.push(normal_path);
+        }
+    }
+
+    pub(crate) fn add_key(&mut self, key: RegKey) {
+        self.keys.push(key);
+    }
+
+    /// Whether a change to this normal path would touch a protected folder: it is one, is inside
+    /// one, or holds one.
+    pub(crate) fn path(&self, normal_path: &str) -> bool {
+        self.paths
+            .iter()
+            .any(|p| within(normal_path, p) || within(p, normal_path))
+    }
+
+    /// Whether a change to a value in this key (or, with `tree`, to the key and everything under
+    /// it) would touch a protected key.
+    pub(crate) fn key(&self, key: &RegKey, tree: bool) -> bool {
+        self.keys
+            .iter()
+            .any(|k| key.is_within(k) || (tree && k.is_within(key)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_forms() {
+        let n = |s: &str| normal(Path::new(s));
+        assert_eq!(n(r"C:\Users\A\AppData\"), r"c:\users\a\appdata");
+        assert_eq!(n(r"\\?\C:\Users\A"), r"c:\users\a");
+        assert_eq!(n("C:/Users/A/./x/../y"), r"c:\users\a\y");
+        assert_eq!(n(r"C:\..\..\Windows"), r"c:\windows");
+        assert_eq!(n(r"\\?\UNC\srv\share\x"), r"\\srv\share\x");
+        assert_eq!(n(r"C:\"), "c:");
+        assert!(within(r"c:\a\b", "c:"));
+        assert!(within(r"c:\a\b", r"c:\a"));
+        assert!(!within(r"c:\ab", r"c:\a"));
+        assert!(absolute(Path::new(r"C:\x")));
+        assert!(absolute(Path::new(r"\\srv\share")));
+        assert!(!absolute(Path::new(r"x\y")));
+        assert!(!absolute(Path::new(r"C:x")));
+    }
+}

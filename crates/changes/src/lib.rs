@@ -1,0 +1,86 @@
+//! Mister Cleaner's change engine (#18): every change Mister Cleaner makes to the system goes
+//! through it, so each one is previewed, journalled with its old value, and can be undone.
+//!
+//! # How a batch goes
+//!
+//! 1. **Preview.** [`Engine::preview`] reads the system and lists exactly what each [`Change`]
+//!    will do (old state, new state, how it is undone, [`PreviewItem::text`]). Changes that
+//!    would touch Mister Cleaner's own files or keys, that aren't full Unicode paths, or that
+//!    touch what an earlier change of the batch touches are refused; changes with nothing to do
+//!    are listed as such. Nothing is changed.
+//! 2. **Restore point.** [`Engine::run`] asks the system for a restore point first. If none can
+//!    be made, the caller's [`Ask`] decides whether to go on; "no" ends the batch with nothing
+//!    changed ([`Outcome::Cancelled`]).
+//! 3. **Each change**, in the preview's order: its target is read again (changed since the
+//!    preview: skipped, never touched); what its undo needs is saved (a key's export goes to the
+//!    holding area); its intent is journalled; it is made; its outcome is journalled.
+//! 4. **Failure halfway:** the first change that fails stops the batch ([`Outcome::Halted`]).
+//!    The changes before it stay made and the caller offers [`Engine::undo_batch`]. The engine
+//!    doesn't undo on its own: the person sees what was done and decides, and an automatic undo
+//!    that failed in turn would leave a state nobody chose.
+//!
+//! # Undo
+//!
+//! Every change kind knows its exact undo ([`Change::undo`]): a registry value written back with
+//! its type and bytes (and the keys its write created removed again when empty), a key imported
+//! from its export, a file or folder moved back from the holding area, a service's start type and
+//! a task's state set back. An app removal can't be undone by the engine: a Store app can be
+//! installed again from the Store, a provisioned app or a desktop program only comes back with
+//! the restore point; the preview says so per kind.
+//!
+//! Undo works on one change ([`Engine::undo_change`]), one batch, last change first
+//! ([`Engine::undo_batch`]), or every batch since a time ([`Engine::undo_since`]), from the
+//! journal alone (after a restart too). An undo refuses, and says why, when:
+//!
+//! - a later change that still stands touches the same target (undo that one first);
+//! - the target was changed since by something else (neither its old nor new state): `force`
+//!   writes the old state over it;
+//! - its holding item was purged.
+//!
+//! # Journal and holding area
+//!
+//! `<dir>\journal.jsonl` ([`journal`]) and `<dir>\holding\b<batch>\<n>` (moved files and
+//! folders, `<n>.key.json` key exports). The holding area is emptied only by [`Engine::purge`],
+//! for batches older than a time whose changes are all settled: an item an undo may still need
+//! (a change cut by a crash, a batch that hasn't ended) is kept.
+//!
+//! After a crash, [`Engine::open`] replays the journal and looks at the system for each change
+//! whose intent has no outcome: as after → applied; as before → not applied; a key partly
+//! removed → partial (undo puts back what is missing); anything else → unknown (undo needs
+//! `force`). What it finds is appended ([`journal::Record::Recovered`]).
+//!
+//! # Never its own files, never by pattern
+//!
+//! The engine's folder and every folder or key in [`Config`] are refused as targets, and so is
+//! any folder that holds one; paths are compared in their normal form and, through
+//! [`System::canonical_path`], with links, junctions and short names resolved. Every change names
+//! one exact target: the engine has no wildcard and no "everything matching".
+//!
+//! # The log
+//!
+//! The engine logs batch numbers, counts by kind ([`Preview::summary`]), and error kinds and
+//! codes ([`SysError::log_form`]). Never a path, a key, a value or an error's text.
+
+mod engine;
+#[cfg(any(test, feature = "fake"))]
+pub mod fake;
+pub mod journal;
+mod model;
+mod protect;
+mod system;
+
+#[cfg(test)]
+mod tests;
+
+pub use engine::{
+    Action, Ask, BatchReport, CHUNK, Config, Engine, EngineError, HOLDING, Outcome, Preview,
+    PreviewItem, PurgeReport, Recovery, Refusal, UndoError, UndoOptions, UndoReport,
+};
+pub use journal::{
+    BatchView, End, Found, JournalError, RestorePointRecord, Status, Step, StepView,
+};
+pub use model::{
+    Change, MenuHide, NamedValue, PackageId, PackageInfo, PackageKind, PathInfo, RegKey, RegRoot,
+    RegTree, RegValue, RegView, StartType, State, Undo, size,
+};
+pub use system::{ErrorKind, KeyInfo, RestorePoint, SysError, SysResult, System};

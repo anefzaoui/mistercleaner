@@ -1,0 +1,650 @@
+//! An in-memory Windows for tests: registry, files, services, tasks, apps and restore points,
+//! with failures and crashes on demand. Nothing it does reaches the real system.
+//!
+//! Clones share one state, so a test keeps a handle while the engine owns another, and the state
+//! outlives an engine dropped by a simulated crash ([`FakeSystem::crash_after`]).
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::model::{
+    NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType, fold,
+};
+use crate::protect::{absolute, normal, within};
+use crate::system::{ErrorKind, KeyInfo, RestorePoint, SysError, SysResult, System};
+
+/// A mutating call, to make it fail or count it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    SetValue,
+    DeleteValue,
+    DeleteEmptyKey,
+    DeleteKey,
+    ImportKey,
+    Move,
+    DeleteTree,
+    SetService,
+    SetTask,
+    RemovePackage,
+    RestorePoint,
+}
+
+#[derive(Clone, Debug)]
+struct FakeKey {
+    /// The key's path in its case.
+    path: String,
+    values: BTreeMap<String, NamedValue>,
+    security: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct FakeEntry {
+    path: PathBuf,
+    info: PathInfo,
+}
+
+#[derive(Debug)]
+struct Failure {
+    op: Op,
+    /// Calls of `op` that still succeed first.
+    after: usize,
+    error: SysError,
+    /// A key removal removes its first subkey before failing.
+    partway: bool,
+    /// Panic instead of returning the error (after the partway removal, if any).
+    crash: bool,
+}
+
+#[derive(Debug, Default)]
+struct FakeState {
+    keys: BTreeMap<String, FakeKey>,
+    files: BTreeMap<String, FakeEntry>,
+    /// (alias prefix, real prefix), both normal: a junction or a short name.
+    aliases: Vec<(String, String)>,
+    services: BTreeMap<String, StartType>,
+    tasks: BTreeMap<String, bool>,
+    packages: BTreeMap<String, PackageInfo>,
+    restore_points: Vec<String>,
+    now_ms: u64,
+    failures: Vec<Failure>,
+    /// Panic after this many more mutating calls have taken effect.
+    crash_after: Option<usize>,
+    /// Every mutating call that took effect, in order.
+    log: Vec<Op>,
+}
+
+/// The fake system. See the module's documentation.
+#[derive(Clone, Debug, Default)]
+pub struct FakeSystem {
+    state: Rc<RefCell<FakeState>>,
+}
+
+fn key_id(key: &RegKey) -> String {
+    key.id()
+}
+
+fn not_found(what: &str) -> SysError {
+    SysError::new(ErrorKind::NotFound, format!("{what} not found")).with_code(2)
+}
+
+impl FakeSystem {
+    pub fn new() -> FakeSystem {
+        let fake = FakeSystem::default();
+        // 2026-12-17 00:00 UTC.
+        fake.state.borrow_mut().now_ms = 1_797_465_600_000;
+        fake
+    }
+
+    // ---- Setting the scene ----
+
+    pub fn put_value(&self, key: &RegKey, name: &str, value: RegValue) {
+        self.ensure_key(key);
+        let mut st = self.state.borrow_mut();
+        if let Some(k) = st.keys.get_mut(&key_id(key)) {
+            // As Windows does: a value written under another case keeps the name it has.
+            let entry = k.values.entry(fold(name)).or_insert_with(|| NamedValue {
+                name: name.to_owned(),
+                value: value.clone(),
+            });
+            entry.value = value;
+        }
+    }
+
+    /// Creates a key and the keys above it.
+    pub fn ensure_key(&self, key: &RegKey) {
+        let mut st = self.state.borrow_mut();
+        let mut k = Some(key.clone());
+        while let Some(cur) = k {
+            if cur.path.is_empty() {
+                break;
+            }
+            st.keys.entry(key_id(&cur)).or_insert_with(|| FakeKey {
+                path: cur.path.clone(),
+                values: BTreeMap::new(),
+                security: None,
+            });
+            k = cur.parent();
+        }
+    }
+
+    pub fn set_key_security(&self, key: &RegKey, sddl: &str) {
+        if let Some(k) = self.state.borrow_mut().keys.get_mut(&key_id(key)) {
+            k.security = Some(sddl.to_owned());
+        }
+    }
+
+    pub fn put_file(&self, path: &Path, size: u64) {
+        self.put_entry(path, false, size);
+    }
+
+    pub fn put_dir(&self, path: &Path) {
+        self.put_entry(path, true, 0);
+    }
+
+    fn put_entry(&self, path: &Path, dir: bool, size: u64) {
+        let mut st = self.state.borrow_mut();
+        let modified = st.now_ms * 10_000;
+        st.files.insert(
+            normal(path),
+            FakeEntry {
+                path: path.to_owned(),
+                info: PathInfo {
+                    dir,
+                    size,
+                    modified,
+                },
+            },
+        );
+    }
+
+    /// Changes a file's size and write time (another program wrote it).
+    pub fn touch(&self, path: &Path, size: u64) {
+        let mut st = self.state.borrow_mut();
+        st.now_ms += 1;
+        let modified = st.now_ms * 10_000;
+        if let Some(e) = st.files.get_mut(&normal(path)) {
+            e.info.size = size;
+            e.info.modified = modified;
+        }
+    }
+
+    /// `alias` resolves to `real` (a junction, a short name): every path under it too.
+    pub fn alias(&self, alias: &Path, real: &Path) {
+        self.state
+            .borrow_mut()
+            .aliases
+            .push((normal(alias), normal(real)));
+    }
+
+    pub fn put_service(&self, name: &str, start: StartType) {
+        self.state.borrow_mut().services.insert(fold(name), start);
+    }
+
+    pub fn put_task(&self, task: &str, enabled: bool) {
+        self.state.borrow_mut().tasks.insert(fold(task), enabled);
+    }
+
+    pub fn put_package(&self, id: &PackageId, info: PackageInfo) {
+        self.state
+            .borrow_mut()
+            .packages
+            .insert(package_id(id), info);
+    }
+
+    /// Moves the clock.
+    pub fn advance(&self, by: Duration) {
+        self.state.borrow_mut().now_ms += by.as_millis() as u64;
+    }
+
+    /// The `n`-th next call of `op` (from 0) fails with `error`, and only that one.
+    pub fn fail(&self, op: Op, after: usize, error: SysError) {
+        self.state.borrow_mut().failures.push(Failure {
+            op,
+            after,
+            error,
+            partway: false,
+            crash: false,
+        });
+    }
+
+    /// The next call of `op` panics before taking effect: the process "dies" between a change's
+    /// journalled intent and the change.
+    pub fn crash_before(&self, op: Op) {
+        self.state.borrow_mut().failures.push(Failure {
+            op,
+            after: 0,
+            error: SysError::new(ErrorKind::Other, "crash"),
+            partway: false,
+            crash: true,
+        });
+    }
+
+    /// The next key removal removes the key's first subkey, then the process "dies".
+    pub fn crash_key_delete_partway(&self) {
+        self.state.borrow_mut().failures.push(Failure {
+            op: Op::DeleteKey,
+            after: 0,
+            error: SysError::new(ErrorKind::Other, "crash"),
+            partway: true,
+            crash: true,
+        });
+    }
+
+    /// The next key removal removes the key's first subkey, then fails.
+    pub fn fail_key_delete_partway(&self) {
+        self.state.borrow_mut().failures.push(Failure {
+            op: Op::DeleteKey,
+            after: 0,
+            error: SysError::new(ErrorKind::AccessDenied, "access denied").with_code(5),
+            partway: true,
+            crash: false,
+        });
+    }
+
+    /// After `n` more mutating calls take effect, the next one panics after taking effect: the
+    /// process "dies" between a change and its journal record.
+    pub fn crash_after(&self, n: usize) {
+        self.state.borrow_mut().crash_after = Some(n);
+    }
+
+    // ---- Looking ----
+
+    pub fn value(&self, key: &RegKey, name: &str) -> Option<RegValue> {
+        self.reg_value(key, name).ok().flatten()
+    }
+
+    pub fn key_exists(&self, key: &RegKey) -> bool {
+        self.state.borrow().keys.contains_key(&key_id(key))
+    }
+
+    pub fn export(&self, key: &RegKey) -> Option<RegTree> {
+        self.reg_export_key(key).ok().flatten()
+    }
+
+    pub fn file(&self, path: &Path) -> Option<PathInfo> {
+        self.state.borrow().files.get(&normal(path)).map(|e| e.info)
+    }
+
+    /// Every file and folder path, as given.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.state
+            .borrow()
+            .files
+            .values()
+            .map(|e| e.path.clone())
+            .collect()
+    }
+
+    pub fn service(&self, name: &str) -> Option<StartType> {
+        self.state.borrow().services.get(&fold(name)).copied()
+    }
+
+    pub fn task(&self, task: &str) -> Option<bool> {
+        self.state.borrow().tasks.get(&fold(task)).copied()
+    }
+
+    pub fn has_package(&self, id: &PackageId) -> bool {
+        self.state.borrow().packages.contains_key(&package_id(id))
+    }
+
+    pub fn restore_points(&self) -> Vec<String> {
+        self.state.borrow().restore_points.clone()
+    }
+
+    /// Every mutating call that took effect.
+    pub fn ops(&self) -> Vec<Op> {
+        self.state.borrow().log.clone()
+    }
+
+    /// A snapshot of everything, to compare before and after.
+    pub fn snapshot(&self) -> String {
+        let st = self.state.borrow();
+        let mut out = String::new();
+        for (id, k) in &st.keys {
+            out.push_str(&format!("K {id} {:?}\n", k.security));
+            for v in k.values.values() {
+                out.push_str(&format!("  V {} {:?}\n", v.name, v.value));
+            }
+        }
+        for (id, e) in &st.files {
+            out.push_str(&format!("F {id} {:?}\n", e.info));
+        }
+        out.push_str(&format!(
+            "S {:?}\nT {:?}\nP {:?}\n",
+            st.services, st.tasks, st.packages
+        ));
+        out
+    }
+
+    /// Before a mutating call: an injected failure, if one is due.
+    fn check(&self, op: Op) -> Result<(), Failure> {
+        let mut st = self.state.borrow_mut();
+        let idx = st.failures.iter().position(|f| f.op == op);
+        if let Some(i) = idx {
+            if st.failures[i].after == 0 {
+                let f = st.failures.remove(i);
+                if f.crash && !f.partway {
+                    drop(st);
+                    panic!("fake crash before {op:?}");
+                }
+                return Err(f);
+            }
+            st.failures[i].after -= 1;
+        }
+        Ok(())
+    }
+
+    /// After a mutating call took effect: logs it, and "crashes" when told to.
+    fn did(&self, op: Op) {
+        let crash = {
+            let mut st = self.state.borrow_mut();
+            st.log.push(op);
+            match st.crash_after {
+                Some(0) => {
+                    st.crash_after = None;
+                    true
+                }
+                Some(n) => {
+                    st.crash_after = Some(n - 1);
+                    false
+                }
+                None => false,
+            }
+        };
+        if crash {
+            panic!("fake crash after {op:?}");
+        }
+    }
+
+    fn resolve(&self, path: &Path) -> String {
+        let n = normal(path);
+        let st = self.state.borrow();
+        for (alias, real) in &st.aliases {
+            if within(&n, alias) {
+                return format!("{real}{}", &n[alias.len()..]);
+            }
+        }
+        n
+    }
+}
+
+fn package_id(id: &PackageId) -> String {
+    format!("{:?}|{}", id.kind, fold(&id.id))
+}
+
+fn invalid_path(path: &Path) -> Option<SysError> {
+    (!absolute(path)).then(|| SysError::new(ErrorKind::Invalid, "not a full path"))
+}
+
+impl System for FakeSystem {
+    fn now(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_millis(self.state.borrow().now_ms)
+    }
+
+    fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {
+        let st = self.state.borrow();
+        Ok(st
+            .keys
+            .get(&key_id(key))
+            .and_then(|k| k.values.get(&fold(name)))
+            .map(|v| v.value.clone()))
+    }
+
+    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
+        let st = self.state.borrow();
+        let Some(k) = st.keys.get(&key_id(key)) else {
+            return Ok(None);
+        };
+        let prefix = format!("{}\\", key_id(key));
+        let subkeys = st
+            .keys
+            .keys()
+            .filter(|id| id.starts_with(&prefix) && !id[prefix.len()..].contains('\\'))
+            .count();
+        Ok(Some(KeyInfo {
+            values: k.values.len(),
+            subkeys,
+        }))
+    }
+
+    fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        self.check(Op::SetValue).map_err(|f| f.error)?;
+        self.put_value(key, name, value.clone());
+        self.did(Op::SetValue);
+        Ok(())
+    }
+
+    fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
+        self.check(Op::DeleteValue).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let k = st
+                .keys
+                .get_mut(&key_id(key))
+                .ok_or_else(|| not_found("key"))?;
+            k.values
+                .remove(&fold(name))
+                .ok_or_else(|| not_found("value"))?;
+        }
+        self.did(Op::DeleteValue);
+        Ok(())
+    }
+
+    fn reg_delete_empty_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.check(Op::DeleteEmptyKey).map_err(|f| f.error)?;
+        let info = self.reg_key(key)?.ok_or_else(|| not_found("key"))?;
+        if info.values > 0 || info.subkeys > 0 {
+            return Err(SysError::new(
+                ErrorKind::AlreadyExists,
+                "the key isn't empty",
+            ));
+        }
+        self.state.borrow_mut().keys.remove(&key_id(key));
+        self.did(Op::DeleteEmptyKey);
+        Ok(())
+    }
+
+    fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
+        let st = self.state.borrow();
+        fn build(st: &FakeState, id: &str, k: &FakeKey) -> RegTree {
+            let prefix = format!("{id}\\");
+            RegTree {
+                name: k.path.rsplit('\\').next().unwrap_or("").to_owned(),
+                values: k.values.values().cloned().collect(),
+                subkeys: st
+                    .keys
+                    .iter()
+                    .filter(|(sid, _)| {
+                        sid.starts_with(&prefix) && !sid[prefix.len()..].contains('\\')
+                    })
+                    .map(|(sid, sk)| build(st, sid, sk))
+                    .collect(),
+                security: k.security.clone(),
+            }
+        }
+        let id = key_id(key);
+        Ok(st.keys.get(&id).map(|k| build(&st, &id, k)))
+    }
+
+    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        if let Err(f) = self.check(Op::DeleteKey) {
+            if f.partway {
+                let mut st = self.state.borrow_mut();
+                let prefix = format!("{}\\", key_id(key));
+                if let Some(first) = st.keys.keys().find(|id| id.starts_with(&prefix)).cloned() {
+                    let sub = format!("{first}\\");
+                    st.keys
+                        .retain(|id, _| id != &first && !id.starts_with(&sub));
+                }
+            }
+            if f.crash {
+                panic!("fake crash partway through a key removal");
+            }
+            return Err(f.error);
+        }
+        let id = key_id(key);
+        {
+            let mut st = self.state.borrow_mut();
+            if !st.keys.contains_key(&id) {
+                return Err(not_found("key"));
+            }
+            let prefix = format!("{id}\\");
+            st.keys.retain(|k, _| k != &id && !k.starts_with(&prefix));
+        }
+        self.did(Op::DeleteKey);
+        Ok(())
+    }
+
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        self.check(Op::ImportKey).map_err(|f| f.error)?;
+        fn put(fake: &FakeSystem, key: &RegKey, tree: &RegTree) {
+            fake.ensure_key(key);
+            if let Some(sddl) = &tree.security {
+                fake.set_key_security(key, sddl);
+            }
+            for v in &tree.values {
+                fake.put_value(key, &v.name, v.value.clone());
+            }
+            for sub in &tree.subkeys {
+                put(fake, &key.child(&sub.name), sub);
+            }
+        }
+        put(self, key, tree);
+        self.did(Op::ImportKey);
+        Ok(())
+    }
+
+    fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
+        if let Some(e) = invalid_path(path) {
+            return Err(e);
+        }
+        Ok(self.file(path))
+    }
+
+    fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
+        let real = self.resolve(path);
+        if self.state.borrow().files.contains_key(&real) || real != normal(path) {
+            Ok(PathBuf::from(real))
+        } else {
+            Err(not_found("path"))
+        }
+    }
+
+    fn move_path(&mut self, from: &Path, to: &Path) -> SysResult<()> {
+        if let Some(e) = invalid_path(from).or_else(|| invalid_path(to)) {
+            return Err(e);
+        }
+        self.check(Op::Move).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let (f, t) = (normal(from), normal(to));
+            if !st.files.contains_key(&f) {
+                return Err(not_found("source"));
+            }
+            if st.files.contains_key(&t) {
+                return Err(
+                    SysError::new(ErrorKind::AlreadyExists, "destination exists").with_code(183),
+                );
+            }
+            let moving: Vec<String> = st.files.keys().filter(|k| within(k, &f)).cloned().collect();
+            for k in moving {
+                if let Some(mut e) = st.files.remove(&k) {
+                    let rest = &k[f.len()..];
+                    let dest = format!("{t}{rest}");
+                    let shown = format!("{}{rest}", to.to_string_lossy());
+                    e.path = PathBuf::from(shown);
+                    st.files.insert(dest, e);
+                }
+            }
+        }
+        self.did(Op::Move);
+        Ok(())
+    }
+
+    fn delete_tree(&mut self, path: &Path) -> SysResult<()> {
+        if let Some(e) = invalid_path(path) {
+            return Err(e);
+        }
+        self.check(Op::DeleteTree).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let n = normal(path);
+            if !st.files.contains_key(&n) {
+                return Err(not_found("path"));
+            }
+            st.files.retain(|k, _| !within(k, &n));
+        }
+        self.did(Op::DeleteTree);
+        Ok(())
+    }
+
+    fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {
+        Ok(self.service(service))
+    }
+
+    fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()> {
+        self.check(Op::SetService).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let s = st
+                .services
+                .get_mut(&fold(service))
+                .ok_or_else(|| not_found("service"))?;
+            *s = start;
+        }
+        self.did(Op::SetService);
+        Ok(())
+    }
+
+    fn task_enabled(&self, task: &str) -> SysResult<Option<bool>> {
+        Ok(self.task(task))
+    }
+
+    fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()> {
+        self.check(Op::SetTask).map_err(|f| f.error)?;
+        {
+            let mut st = self.state.borrow_mut();
+            let t = st
+                .tasks
+                .get_mut(&fold(task))
+                .ok_or_else(|| not_found("task"))?;
+            *t = enabled;
+        }
+        self.did(Op::SetTask);
+        Ok(())
+    }
+
+    fn package(&self, package: &PackageId) -> SysResult<Option<PackageInfo>> {
+        Ok(self
+            .state
+            .borrow()
+            .packages
+            .get(&package_id(package))
+            .cloned())
+    }
+
+    fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
+        self.check(Op::RemovePackage).map_err(|f| f.error)?;
+        self.state
+            .borrow_mut()
+            .packages
+            .remove(&package_id(package))
+            .ok_or_else(|| not_found("package"))?;
+        self.did(Op::RemovePackage);
+        Ok(())
+    }
+
+    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
+        self.check(Op::RestorePoint).map_err(|f| f.error)?;
+        let sequence = {
+            let mut st = self.state.borrow_mut();
+            st.restore_points.push(description.to_owned());
+            st.restore_points.len() as u64
+        };
+        self.did(Op::RestorePoint);
+        Ok(RestorePoint { sequence })
+    }
+}
