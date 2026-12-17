@@ -238,7 +238,9 @@ fn a_clean_exit_ends_a_monitor_that_never_connected_and_sends_no_more() {
     // nothing is connected.
     let reporter = reporter(Some(slow_program()));
     let seen = serve_for(&reporter);
-    wait_until("the monitor never listened", || reporter.port.get().is_some());
+    wait_until("the monitor never listened", || {
+        reporter.port.get().is_some()
+    });
     reporter.session(&Session {
         version: "test".into(),
         ..Default::default()
@@ -288,7 +290,10 @@ fn a_listener_that_is_not_the_monitor_is_told_nothing() {
     assert!(!timed_out);
     assert!(reporter.off(), "crash reports kept trying an impostor");
     assert!(!reporter.connected());
-    assert!(reporter.monitor_pid().is_none(), "the monitor was left behind");
+    assert!(
+        reporter.monitor_pid().is_none(),
+        "the monitor was left behind"
+    );
     assert!(
         heard.join().unwrap().is_empty(),
         "the app said more to a listener that didn't prove itself"
