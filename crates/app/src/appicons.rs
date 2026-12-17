@@ -95,3 +95,46 @@ impl Stock {
         }
     }
 }
+
+/// A kind of program, for our own icon when the system has none of the program's own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Browser,
+    GameLauncher,
+    Archiver,
+    MediaPlayer,
+    Office,
+    Developer,
+    SystemTool,
+    /// Any other program: the generic icon.
+    #[default]
+    App,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 8] = [
+        Kind::Browser,
+        Kind::GameLauncher,
+        Kind::Archiver,
+        Kind::MediaPlayer,
+        Kind::Office,
+        Kind::Developer,
+        Kind::SystemTool,
+        Kind::App,
+    ];
+
+    /// Our drawing for this kind (icons.rs `kinds`).
+    pub fn icon(self) -> &'static icons::Icon {
+        use icons::kinds as k;
+        match self {
+            Kind::Browser => k::BROWSER,
+            Kind::GameLauncher => &k::GAME,
+            Kind::Archiver => &k::ARCHIVE,
+            Kind::MediaPlayer => &k::MEDIA,
+            Kind::Office => &k::OFFICE,
+            Kind::Developer => &k::DEVELOPER,
+            Kind::SystemTool => &k::SYSTEM,
+            Kind::App => &k::APP,
+        }
+    }
+}
