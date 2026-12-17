@@ -85,6 +85,19 @@ def manifest_chains(text: str, crate: Path) -> list[Path]:
     return out
 
 
+def deepest_existing(p: Path, root: Path) -> Path | None:
+    """`p` if it exists, else the deepest existing folder on its way down from `root` (a file a
+    crate may write before reading it, or reads only when it is there); None when that is the root
+    itself or `p` lies outside it: the root stands for every file, which no rule can scope."""
+    p = Path(os.path.normpath(p))
+    for q in (p, *p.parents):
+        if q == root or root not in q.parents:
+            return None
+        if q.exists():
+            return q
+    return None
+
+
 def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "",
               config: dict[str, str] | None = None) -> Path:
     """A workspace under `tmp`: `crates` maps a folder under crates/ to its manifest's text after
@@ -731,6 +744,37 @@ def tracked_workspace(tmp: str, crates: dict[str, str], files: dict[str, str]) -
     git(root, "init", "-q")
     git(root, "add", "-A")
     return root
+
+
+class DeepestExisting(unittest.TestCase):
+    def test_an_existing_path_is_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "data").mkdir()
+            (root / "data" / "x.txt").write_text("x", encoding="utf-8")
+            self.assertEqual(deepest_existing(root / "data" / "x.txt", root),
+                             root / "data" / "x.txt")
+
+    def test_a_missing_file_is_its_deepest_existing_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "data").mkdir()
+            self.assertEqual(deepest_existing(root / "data" / "new" / "x.txt", root), root / "data")
+
+    def test_steps_up_are_taken_by_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "data").mkdir()
+            (root / "crates" / "a").mkdir(parents=True)
+            self.assertEqual(deepest_existing(root / "crates" / "a" / ".." / ".." / "data" / "x",
+                                              root), root / "data")
+
+    def test_the_root_and_outside_are_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self.assertIsNone(deepest_existing(root / "new" / "x.txt", root))
+            self.assertIsNone(deepest_existing(root, root))
+            self.assertIsNone(deepest_existing(root.parent / "elsewhere", root))
 
 
 class Reads(unittest.TestCase):
