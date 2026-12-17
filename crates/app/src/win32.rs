@@ -1811,6 +1811,48 @@ pub mod icon {
             .then(|| hicon_pixels(icon.0))
             .flatten()
     }
+
+    /// A device information set, destroyed when dropped.
+    struct DevList(HDEVINFO);
+    impl Drop for DevList {
+        fn drop(&mut self) {
+            // SAFETY: the set is ours and used no more.
+            unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+        }
+    }
+
+    fn dev_list(set: HDEVINFO) -> Option<DevList> {
+        (set != INVALID_HANDLE_VALUE as HDEVINFO && set != 0).then_some(DevList(set))
+    }
+
+    /// A device's own icon by its instance id (`USBSTOR\DISK&...`) at `px` x `px` (Vista and
+    /// later), and its class, for the class's icon when it has none.
+    pub fn device_icon(instance_id: &str, px: u32) -> (Option<Pixels>, Option<u128>) {
+        // SAFETY: an empty set of no class, with no window.
+        let Some(list) = dev_list(unsafe { SetupDiCreateDeviceInfoList(null(), null_mut()) })
+        else {
+            return (None, None);
+        };
+        let id = wide(OsStr::new(instance_id));
+        let mut d = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: id is NUL-terminated; d's size is set.
+        if unsafe { SetupDiOpenDeviceInfoW(list.0, id.as_ptr(), null_mut(), 0, &mut d) } == 0 {
+            return (None, None);
+        }
+        let class = Some(guid_u128(&d.ClassGuid)).filter(|&c| c != 0);
+        let px = px.clamp(1, MAX);
+        let mut h: HICON = null_mut();
+        // SAFETY: d is a member of the set; the icon is ours to destroy.
+        let ok = unsafe { SetupDiLoadDeviceIcon(list.0, &d, px, px, 0, &mut h) };
+        let icon = Icon(h);
+        let pixels = (ok != 0 && !icon.0.is_null())
+            .then(|| hicon_pixels(icon.0))
+            .flatten();
+        (pixels, class)
+    }
 }
 
 #[cfg(test)]
