@@ -101,3 +101,8 @@ jobs:
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
 
+      # The whole workspace's format: a second at most, nothing to build.
+      - name: Format
+        shell: bash
+        run: cargo fmt --all -- --check
+
