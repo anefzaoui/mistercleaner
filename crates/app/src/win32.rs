@@ -1337,6 +1337,26 @@ pub fn windows_version() -> String {
 mod tests {
     use super::*;
 
+    /// Windows' own version key: there on every Windows, read for its presence only.
+    #[test]
+    fn the_live_registry_sees_keys_and_values_without_changing_them() {
+        use mcl_cleaners::{RegKey, RegistryView};
+        let cur = RegKey::parse(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
+        let reg = LiveRegistry;
+        assert!(reg.key_exists(&cur));
+        assert!(reg.value_exists(&cur, "CurrentBuildNumber"));
+        assert!(!reg.value_exists(&cur, "No Such Value Of Mister Cleaner"));
+        let missing = RegKey::parse(r"HKLM\SOFTWARE\No Such Key Of Mister Cleaner").unwrap();
+        assert!(!reg.key_exists(&missing));
+        assert!(!reg.value_exists(&missing, "x"));
+    }
+
+    #[test]
+    fn windows_numbers_are_those_of_windows_7_or_later() {
+        let (major, minor) = windows_numbers().unwrap();
+        assert!((major, minor) >= (6, 1), "{major}.{minor}");
+    }
+
     /// The folders MCL makes have their own rule: protected (nothing inherited), full control for
     /// the Administrators and the system, and for this account in a copy that isn't elevated; a
     /// file made inside gets the same. A folder that was there already keeps its own.
