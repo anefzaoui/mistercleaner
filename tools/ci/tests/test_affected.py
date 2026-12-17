@@ -247,6 +247,10 @@ class Manifests(unittest.TestCase):
         g = graph_of({"winit": "", "app": ""}, config={"config.toml": 'paths = ["crates/winit"]\n'})
         self.assertEqual(g.patched, {"t-winit"})
 
+    def test_cargo_configuration_without_patches(self):
+        g = graph_of({"a": ""}, config={"config.toml": '[env]\nX = "1"\n'})
+        self.assertEqual(g.patched, set())
+
     def test_exclude(self):
         g = graph_of({"a": "", "b": ""}, 'exclude = ["crates/b"]\n'.replace("exclude", "exclude"))
         # `exclude` under [workspace]: written right after members by workspace().
