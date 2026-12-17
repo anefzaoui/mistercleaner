@@ -377,6 +377,22 @@ impl FakeSystem {
     fn put_entry(&self, path: &Path, dir: bool, size: u64) {
         let key = self.key(path);
         let mut st = self.state.borrow_mut();
+        // A drive's root folder is always there.
+        if key.as_bytes().get(1) == Some(&b':') && !st.files.contains_key(&key[..2]) {
+            st.next_id += 1;
+            let id = st.next_id;
+            let root = FakeEntry {
+                path: PathBuf::from(format!("{}\\", key[..2].to_uppercase())),
+                info: PathInfo {
+                    dir: true,
+                    size: 0,
+                    modified: 0,
+                },
+                id,
+                reparse: false,
+            };
+            st.files.insert(key[..2].to_owned(), root);
+        }
         let modified = st.now_ms * 10_000;
         st.next_id += 1;
         let id = st.next_id;
