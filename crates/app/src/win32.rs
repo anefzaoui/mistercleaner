@@ -2302,6 +2302,16 @@ pub mod icon {
             }
             looks_like_an_icon(&stock_large_icon(SIID_RECYCLER).unwrap(), 32);
         }
+
+        #[test]
+        fn the_stock_numbers_appicons_uses_are_windows_own() {
+            use crate::appicons::Stock;
+            assert_eq!(Stock::RecycleBin.siid(), SIID_RECYCLER);
+            assert_eq!(Stock::RecycleBinFull.siid(), SIID_RECYCLERFULL);
+            assert_eq!(Stock::Folder.siid(), SIID_FOLDER);
+            assert_eq!(Stock::DriveFixed.siid(), SIID_DRIVEFIXED);
+            assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
+        }
     }
 }
 
