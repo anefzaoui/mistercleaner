@@ -368,7 +368,7 @@ const HEADING: Style = Style {
 /// and out of reach behind it. What the person asked for, if anything, comes back for the app to
 /// do.
 pub fn show(ui: &mut Ui, full: Rect, offer: &mut Offer) -> Option<Effect> {
-    let id = egui::Id::new("crash-report");
+    let id = egui::Id::unique("crash-report");
     egui::Area::new(id)
         .order(egui::Order::Foreground)
         .fixed_pos(full.min)
@@ -526,7 +526,7 @@ fn report_box(ui: &mut Ui, r: Rect, text: &str) {
 /// clicked.
 fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
     let t = theme::get();
-    let resp = ui.interact(r, ui.id().with(("crash-button", label)), Sense::click());
+    let resp = ui.interact(r, ui.scope_id().with(("crash-button", label)), Sense::click());
     let hover = resp.hovered();
     let (bg, fg, border, style) = match (primary, hover) {
         (true, false) => (t.action, t.action_text, t.action, UI_BOLD),
@@ -539,3 +539,4 @@ fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
     text::draw_centered(ui, r.center().x, r.min.y + 8.0, label, style, fg, bg);
     resp.clicked()
 }
+
