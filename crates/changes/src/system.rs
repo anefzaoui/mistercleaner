@@ -407,8 +407,10 @@ pub trait System {
     /// Only a command registered under `HKLM` (which only administrators can write) is run: one
     /// under `HKCU` could have been written by any program the account ran, and would run here
     /// as administrator, so it is [`ErrorKind::Unsupported`] (the engine refuses it before). The
-    /// command line is split by `CommandLineToArgvW` rules and its program must be an absolute
-    /// path that exists; it is never handed to a shell.
+    /// entry is the one [`PackageId::desktop_app`] reads, and nothing else: an id it reads as
+    /// none is [`ErrorKind::Unsupported`]. The command line is split by `CommandLineToArgvW`
+    /// rules and its program must be an absolute path that exists; it is never handed to a
+    /// shell.
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()>;
 
     // ---- Restore points ----

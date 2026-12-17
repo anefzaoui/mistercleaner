@@ -1359,6 +1359,13 @@ impl System for FakeSystem {
 
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         self.check(Op::RemovePackage).map_err(|f| f.error)?;
+        // As the contract says: a desktop program by its computer's entry only.
+        if package.kind == crate::model::PackageKind::Desktop && package.desktop_app().is_none() {
+            return Err(SysError::new(
+                ErrorKind::Unsupported,
+                "not an entry of the computer's Uninstall key",
+            ));
+        }
         self.state
             .borrow_mut()
             .packages
