@@ -492,3 +492,37 @@ fn a_manifest_names_its_list_logo() {
     // An attribute ending with a known name isn't that name.
     assert_eq!(manifest_logo(r#"<x WideLogo="w.png"/>"#), None);
 }
+
+#[test]
+fn a_packages_logo_variant_fits_the_size_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("Assets");
+    png(&a.join("AppList.png"), 44);
+    png(&a.join("AppList.scale-200.png"), 88);
+    png(&a.join("AppList.targetsize-16.png"), 16);
+    png(&a.join("AppList.targetsize-32.png"), 32);
+    png(&a.join("AppList.targetsize-48.png"), 48);
+    png(&a.join("AppList.targetsize-32_altform-unplated.png"), 32);
+    png(&a.join("AppList.targetsize-64_altform-unplated.png"), 64);
+    png(&a.join("AppList.targetsize-256_contrast-black.png"), 256);
+    png(&a.join("Other.targetsize-32.png"), 32);
+    let pick = |px| {
+        package_asset(tmp.path(), r"Assets\AppList.png", px)
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    // Full colour first, the smallest big enough, else the largest; never high contrast.
+    assert_eq!(pick(24), "AppList.targetsize-32_altform-unplated.png");
+    assert_eq!(pick(40), "AppList.targetsize-64_altform-unplated.png");
+    assert_eq!(pick(128), "AppList.targetsize-64_altform-unplated.png");
+    // Without full-colour variants: the plain ones and scales, by size.
+    for f in ["32_altform-unplated", "64_altform-unplated"] {
+        std::fs::remove_file(a.join(format!("AppList.targetsize-{f}.png"))).unwrap();
+    }
+    assert_eq!(pick(40), "AppList.png");
+    assert_eq!(pick(80), "AppList.scale-200.png");
+    assert_eq!(pick(16), "AppList.targetsize-16.png");
+}
