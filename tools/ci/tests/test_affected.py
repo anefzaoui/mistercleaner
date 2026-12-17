@@ -58,3 +58,7 @@ class Globs(unittest.TestCase):
         self.assertTrue(affected.matches("docs/x/a.md", "**/*.md"))
         self.assertFalse(affected.matches("a.mdx", "**/*.md"))
 
+    def test_star_stays_within_one_name(self):
+        self.assertTrue(affected.matches("crates/app/Cargo.toml", "crates/*/Cargo.toml"))
+        self.assertFalse(affected.matches("crates/app/x/Cargo.toml", "crates/*/Cargo.toml"))
+
