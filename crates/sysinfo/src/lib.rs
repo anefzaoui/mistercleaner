@@ -5,5 +5,6 @@
 
 pub mod copy;
 pub mod model;
+pub mod select;
 
 pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, Section, Table};
