@@ -263,8 +263,13 @@ impl From<io::Error> for JournalError {
 /// The open journal, locked for this engine.
 pub(crate) struct Journal {
     file: File,
+    /// The journal's path.
+    path: std::path::PathBuf,
     _lock: File,
 }
+
+/// Where a rewritten journal is written before it takes the journal's place.
+const NEW: &str = "journal.jsonl.new";
 
 impl Journal {
     /// Opens (or starts) the journal in `dir`, drops a cut last line, and returns its records.
@@ -280,6 +285,12 @@ impl Journal {
             Err(TryLockError::WouldBlock) => return Err(JournalError::Busy),
             Err(TryLockError::Error(e)) => return Err(e.into()),
         }
+        // A rewrite cut by a crash before it took the journal's place: the journal is whole.
+        match fs::remove_file(dir.join(NEW)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         let path = dir.join(FILE);
         let (records, good_len, total_len) = parse_file(&path)?;
         if good_len < total_len {
@@ -289,7 +300,11 @@ impl Journal {
             f.sync_all()?;
         }
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let mut journal = Journal { file, _lock: lock };
+        let mut journal = Journal {
+            file,
+            path,
+            _lock: lock,
+        };
         let records = if records.is_empty() {
             let header = Record::Header { format: FORMAT };
             journal.append(&header)?;
@@ -298,6 +313,26 @@ impl Journal {
             records
         };
         Ok((journal, records))
+    }
+
+    /// Replaces the journal with these records: written whole and flushed beside it, then put in
+    /// its place with one rename. A crash before the rename leaves the old journal; after, the
+    /// new one.
+    pub(crate) fn rewrite(&mut self, records: &[Record]) -> io::Result<()> {
+        let new = self.path.with_file_name(NEW);
+        let mut lines = Vec::new();
+        for r in records {
+            serde_json::to_writer(&mut lines, r).map_err(io::Error::other)?;
+            lines.push(b'\n');
+        }
+        {
+            let mut f = File::create(&new)?;
+            f.write_all(&lines)?;
+            f.sync_all()?;
+        }
+        // The old journal's handle goes first; the new file is appended to from here on.
+        self.file = OpenOptions::new().append(true).open(&new)?;
+        fs::rename(&new, &self.path)
     }
 
     /// Appends one record and flushes it to the disk.
@@ -404,6 +439,28 @@ fn parse_file(path: &Path) -> Result<(Vec<Record>, u64, u64), JournalError> {
         return Err(JournalError::Corrupt { line: 1 });
     }
     Ok((records, good_len as u64, bytes.len() as u64))
+}
+
+impl Record {
+    /// The batch a record is about; none for the header.
+    pub fn batch(&self) -> Option<u64> {
+        match self {
+            Record::Header { .. } => None,
+            Record::Batch { batch, .. }
+            | Record::RestorePoint { batch, .. }
+            | Record::Intent { batch, .. }
+            | Record::Done { batch, .. }
+            | Record::Failed { batch, .. }
+            | Record::Skipped { batch, .. }
+            | Record::End { batch, .. }
+            | Record::UndoIntent { batch, .. }
+            | Record::Undone { batch, .. }
+            | Record::UndoFailed { batch, .. }
+            | Record::PurgeIntent { batch, .. }
+            | Record::Purged { batch, .. }
+            | Record::Recovered { batch, .. } => Some(*batch),
+        }
+    }
 }
 
 /// Where a change stands, from its records.
