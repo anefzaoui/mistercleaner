@@ -1,0 +1,82 @@
+//! System Info's live values: what changes while the page is open (memory in use, free space,
+//! load, clocks, transfer rates), sampled about once a second off the UI thread while System
+//! Info is visible, and how they read.
+
+use crate::cpu::ClockSample;
+use crate::fmt;
+
+/// One sample of everything live. A part Windows didn't give is empty or `None`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Live {
+    /// Seconds since Windows started.
+    pub uptime_s: Option<u64>,
+    pub memory: Option<Memory>,
+    pub volumes: Vec<Volume>,
+    /// Each logical processor's load, % (its `\Processor Information` instance name).
+    pub loads: Vec<(String, f64)>,
+    /// All processors together, %.
+    pub load: Option<f64>,
+    /// Each logical processor's clock, as the CPU page reads it at start.
+    pub clocks: Vec<ClockSample>,
+    pub gpus: Vec<Gpu>,
+    pub nets: Vec<Net>,
+    pub battery: Option<Battery>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Memory {
+    /// Bytes Windows can use, and how many of them are free for programs now.
+    pub total: u64,
+    pub available: u64,
+    /// Memory promised to programs, and the most it can promise (memory plus the page file).
+    pub committed: u64,
+    pub commit_limit: u64,
+}
+
+/// A drive letter on a fixed disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Volume {
+    /// "C:".
+    pub letter: String,
+    pub label: String,
+    /// "NTFS".
+    pub file_system: String,
+    pub total: u64,
+    pub free: u64,
+}
+
+/// A graphics adapter's live values (Windows 10 on; its temperature from Windows 10 1803 on,
+/// when its driver reports it).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gpu {
+    pub name: String,
+    /// Its busiest engine, %, as Task Manager counts it.
+    pub load: Option<f64>,
+    pub dedicated_used: Option<u64>,
+    pub dedicated_total: Option<u64>,
+    pub shared_used: Option<u64>,
+    pub shared_total: Option<u64>,
+    /// °C.
+    pub temperature: Option<f64>,
+}
+
+/// A network adapter that is up.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Net {
+    /// Windows' name for the connection ("Ethernet").
+    pub alias: String,
+    /// The adapter ("Intel(R) Ethernet Controller I225-V").
+    pub description: String,
+    /// Bits per second.
+    pub link_bps: u64,
+    /// Bytes per second, since the last sample.
+    pub receive: f64,
+    pub send: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Battery {
+    pub percent: Option<u8>,
+    pub charging: bool,
+    pub on_ac: bool,
+}
