@@ -101,6 +101,7 @@ target. Every file or folder change is checked in the preview and again right be
 (a plan can go stale: a folder swapped for a junction, a file replaced), and is skipped, left
 untouched, when:
 
+- a part of its path, or of its declared root, is `.` or `..` (never resolved by text);
 - a junction, symbolic link or mount point is anywhere on its path, the target included
   (`System::link_on_path`, each part opened without following it);
 - it is, is inside, or holds the engine's folder or a folder given in `Config` (the data folder:
@@ -108,12 +109,37 @@ untouched, when:
   and file id, `System::file_id`) so short names, trailing dots and `\\?\` forms can't get
   around it, and by its normal spelling;
 - the same for the person's exclusions (`Exclusions`, given to `preview_excluding`);
+- it is there but its file system gives no file id (FAT, exFAT, a share): nothing above could
+  be checked;
+- it is on another volume than the holding area;
 - it isn't inside the root its cleaner declared (`root`, by identity);
 - it empties a file with more than one hard link (the others would be emptied too).
 
-Registry changes are refused for the program's own keys and for excluded keys, and a key is
-never removed when an exclusion lies under it; a whole hive is never removed. The registry side
-of `System` never follows a symbolic key.
+Then the system acts on a handle: it opens the target without following a link and compares the
+file id, volume and final path on that handle with what the engine checked, and moves (a rename
+by handle), copies, empties or writes back through it. A swap between the check and the call is
+`ErrorKind::Changed`: nothing done, the change skipped. Within a batch, two changes overlap when
+their paths do or their file ids do (a short 8.3 name and the long one are one place).
+
+**Registry keys** are compared in one spelling (`hives.rs`): `HKCU` as `HKU\<SID>` (the SID from
+`System::user_sid`), `HKCU\Software\Classes` as `HKU\<SID>_Classes`, the 32-bit view as
+`WOW6432Node` where WOW64 redirects (Microsoft's table of shared and redirected keys, Windows 7
+and later) and WOW64's compatibility links folded, `CurrentControlSet` as the control set
+`SYSTEM\Select` names. Own keys and exclusions are matched in both views. Changes through `HKCR`
+or `HKCC` are refused (views of other keys, where a write can land in another hive than the one
+read; an exclusion through them holds for every key they show). Registry changes are refused for
+the program's own keys and for excluded keys, and a key is never removed when an exclusion lies
+under it. A hive (`HKLM\SOFTWARE`, `SYSTEM`, `SAM`, `SECURITY`, `HARDWARE`, `BCD…`,
+`COMPONENTS`, `DRIVERS`, `HKU\<SID>`, `HKU\<SID>_Classes`), a control set, and the trunks every
+program's keys hang from (`HKLM\SOFTWARE\Microsoft`, `\Classes`, `\Policies`, `\WOW6432Node`,
+`HKCU\Software`, a control set's `Services`, …) are never removed whole. A key whose security
+descriptor can't be read isn't removed, and its export keeps its class and whether it is
+volatile. The registry side of `System` never follows a symbolic key, and a key's removal opens
+each subkey with `REG_OPTION_OPEN_LINK` (not `RegDeleteTreeW`, which follows link subkeys).
+
+**Apps:** a desktop program whose uninstaller is registered for the account (`HKCU`) isn't
+removed: anything the account runs could have written that command, and Mister Cleaner would run
+it as administrator. Only `HKLM` uninstall commands run, never through a shell.
 
 **The log** gets batch numbers, counts by kind (`Preview::summary`), and error kinds and codes.
 Never a path, key, value or error text. The journal has them (undo needs them); it stays in the
