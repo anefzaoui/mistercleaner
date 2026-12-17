@@ -322,6 +322,67 @@ pub fn machine() -> Machine {
     }
 }
 
+/// Any value under HKEY_LOCAL_MACHINE: a string, a number or bytes.
+fn reg_any(key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
+    use mcl_sysinfo::cpu::RegValue;
+    use windows_sys::Win32::System::Registry::{
+        REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY,
+    };
+    let (k, v) = (wide(key), wide(value));
+    let mut kind = 0u32;
+    let mut len = 0u32;
+    // SAFETY: k and v are NUL-terminated; asks for the type and size only (no buffer).
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE as HKEY,
+            k.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_ANY | RRF_NOEXPAND,
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    };
+    if r != 0 || len > 1 << 16 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize + 2];
+    let mut len = buf.len() as u32;
+    // SAFETY: as above, with `buf` of `len` bytes, which outlives the call.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE as HKEY,
+            k.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_ANY | RRF_NOEXPAND,
+            &mut kind,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    buf.truncate(len as usize);
+    match kind {
+        REG_SZ | REG_EXPAND_SZ => {
+            let w: Vec<u16> = buf
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
+                .take_while(|&c| c != 0)
+                .collect();
+            Some(RegValue::Str(String::from_utf16_lossy(&w)))
+        }
+        REG_DWORD if buf.len() >= 4 => Some(RegValue::Dword(u32::from_le_bytes([
+            buf[0], buf[1], buf[2], buf[3],
+        ]))),
+        REG_BINARY => Some(RegValue::Binary(buf)),
+        _ => None,
+    }
+}
+
 /// Each processor's effective clock from the performance counters (`\Processor Information`),
 /// sampled twice 250 ms apart: `% Processor Performance` (Windows 8 on: includes boost), else
 /// `% of Maximum Frequency` (Windows 7), times `Processor Frequency`.
