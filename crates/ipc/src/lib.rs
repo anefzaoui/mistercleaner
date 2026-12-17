@@ -182,6 +182,23 @@ struct Resolved {
     /// The folder is a portable copy's `data` folder (its path may be written otherwise than
     /// the program's: the path the hold gives, links resolved).
     portable: bool,
+    /// The profile's folders set aside on the way ([`SetAside`]).
+    set_aside: Vec<SetAside>,
+}
+
+/// A profile's data folder an elevated copy refused for who made it or who can change it, and
+/// renamed aside so that a new one could be made in its place ([`set_folder_set_aside`]): where it
+/// was, and its path now. Nothing was taken from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    pub was: PathBuf,
+    pub now: PathBuf,
+}
+
+/// The profile's data folders this run set aside, in order ([`SetAside`]): the app tells the
+/// person (the log, and a note for the window).
+pub fn data_dir_set_aside() -> Vec<SetAside> {
+    resolved().set_aside
 }
 
 fn resolved() -> Resolved {
@@ -193,6 +210,7 @@ fn resolved() -> Resolved {
             profile_places,
             take_dir,
             writable::probe,
+            set_aside,
         )
     })
 }
@@ -228,12 +246,15 @@ fn choose_data_dir(
     profile: impl FnOnce() -> Vec<PathBuf>,
     take: impl Fn(&Path) -> Result<PathBuf, String>,
     probe: impl Fn(&Path) -> Result<(), String>,
+    set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
 ) -> Resolved {
+    let _ = set_aside;
     let mut refused = Vec::new();
     let found = |dir, refused, portable| Resolved {
         dir: Some(dir),
         refused,
         portable,
+        set_aside: Vec::new(),
     };
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
@@ -297,6 +318,28 @@ static HOLD: OnceLock<FolderHold> = OnceLock::new();
 /// it is, and not made. False when one was set already.
 pub fn set_folder_hold(hold: FolderHold) -> bool {
     HOLD.set(hold).is_ok()
+}
+
+/// How a profile's data folder the hold refused is set aside ([`set_folder_set_aside`]): its path
+/// now, or why it was left as it is.
+type FolderSetAside = fn(&Path) -> Result<PathBuf, String>;
+
+static SET_ASIDE: OnceLock<FolderSetAside> = OnceLock::new();
+
+/// How a profile's data folder ([`data_dir`]'s third place) that the hold refused is set aside
+/// from now on: set once, by an elevated app at its start (Windows: renamed
+/// `MisterCleaner.refused-<n>` beside it when it was refused only for who made it or who can
+/// change it, checked through the handle it is renamed by; anything else left as it is). The
+/// place is then made new and taken, with nothing of the old folder's. Unset (tests, tools, a
+/// copy that isn't elevated): nothing is set aside. False when one was set already.
+pub fn set_folder_set_aside(set_aside: FolderSetAside) -> bool {
+    SET_ASIDE.set(set_aside).is_ok()
+}
+
+/// The profile's data folder `dir` set aside as [`set_folder_set_aside`] says; `None` when nothing
+/// is set aside in this copy.
+fn set_aside(dir: &Path) -> Option<Result<PathBuf, String>> {
+    SET_ASIDE.get().map(|set_aside| set_aside(dir))
 }
 
 /// The folder `dir` taken as a data folder: `Ok` with the path to use for it, or why not (in

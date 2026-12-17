@@ -46,6 +46,11 @@ fn writes(_: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Sets nothing aside (a copy without the app's set-aside: tests, tools, not elevated).
+fn no_aside(_: &Path) -> Option<Result<PathBuf, String>> {
+    None
+}
+
 /// `MCL_DATA_DIR` first, then the portable folder, then the profile's places in order; a later
 /// one isn't even looked for (the portable check writes to the disk).
 #[test]
@@ -64,7 +69,8 @@ fn the_data_folder_is_chosen_in_order() {
             never,
             no_places,
             anywhere,
-            writes
+            writes,
+            no_aside
         )),
         Some(chosen)
     );
@@ -74,24 +80,32 @@ fn the_data_folder_is_chosen_in_order() {
             || Some(portable.clone()),
             no_places,
             anywhere,
-            writes
+            writes,
+            no_aside
         )),
         Some(portable)
     );
     let places = || vec![roaming.clone(), local.clone()];
-    let got = choose_data_dir(None, || None, places, anywhere, writes);
+    let got = choose_data_dir(None, || None, places, anywhere, writes, no_aside);
     assert_eq!(got.dir, Some(roaming.clone()));
     assert!(got.refused.is_empty());
     assert_eq!(
-        choose_data_dir(None, || None, Vec::new, anywhere, writes),
+        choose_data_dir(None, || None, Vec::new, anywhere, writes, no_aside),
         Resolved::default()
     );
     // A relative folder is made full.
     assert!(
-        choose_data_dir(Some("rel".into()), never, no_places, anywhere, writes)
-            .dir
-            .unwrap()
-            .is_absolute()
+        choose_data_dir(
+            Some("rel".into()),
+            never,
+            no_places,
+            anywhere,
+            writes,
+            no_aside
+        )
+        .dir
+        .unwrap()
+        .is_absolute()
     );
 }
 
@@ -113,7 +127,7 @@ fn a_refused_place_falls_back_to_the_next_and_says_why() {
         }
     };
     let places = || vec![roaming.clone(), local.clone()];
-    let got = choose_data_dir(None, || None, places, not("roaming"), writes);
+    let got = choose_data_dir(None, || None, places, not("roaming"), writes, no_aside);
     assert_eq!(got.dir, Some(local.clone()));
     assert_eq!(got.refused, ["roaming is a link"]);
 
@@ -123,22 +137,37 @@ fn a_refused_place_falls_back_to_the_next_and_says_why() {
         places,
         not("portable"),
         writes,
+        no_aside,
     );
     assert_eq!(got.dir, Some(roaming.clone()));
     assert_eq!(got.refused, ["portable copy: portable is a link"]);
 
     let read_only = |_: &Path| Err("portable takes no file".to_string());
-    let got = choose_data_dir(None, || Some(portable.clone()), places, anywhere, read_only);
+    let got = choose_data_dir(
+        None,
+        || Some(portable.clone()),
+        places,
+        anywhere,
+        read_only,
+        no_aside,
+    );
     assert_eq!(got.dir, Some(roaming.clone()));
     assert_eq!(got.refused, ["portable copy: portable takes no file"]);
 
     let both = |p: &Path| not("roaming")(p).and_then(|_| not("local")(p));
-    let got = choose_data_dir(None, || None, places, both, writes);
+    let got = choose_data_dir(None, || None, places, both, writes, no_aside);
     assert_eq!(got.dir, None);
     assert_eq!(got.refused.len(), 2);
 
     let never = || -> Vec<PathBuf> { panic!("not asked") };
-    let got = choose_data_dir(Some("chosen".into()), || None, never, not("chosen"), writes);
+    let got = choose_data_dir(
+        Some("chosen".into()),
+        || None,
+        never,
+        not("chosen"),
+        writes,
+        no_aside,
+    );
     assert_eq!(got.dir, None, "no fallback for a test copy's own folder");
     assert!(
         got.refused[0].starts_with("MCL_DATA_DIR: "),
@@ -158,6 +187,7 @@ fn the_data_folder_is_the_path_it_was_taken_by() {
         Vec::new,
         held,
         writes,
+        no_aside,
     );
     assert_eq!(got.dir, Some(PathBuf::from("held").join("portable")));
     assert!(got.portable);
@@ -167,6 +197,7 @@ fn the_data_folder_is_the_path_it_was_taken_by() {
         || vec![PathBuf::from("roaming")],
         held,
         writes,
+        no_aside,
     );
     assert_eq!(got.dir, Some(PathBuf::from("held").join("roaming")));
     assert!(!got.portable);
@@ -182,6 +213,7 @@ fn the_data_folder_is_the_path_it_was_taken_by() {
         Vec::new,
         held,
         probe,
+        no_aside,
     );
     assert_eq!(*probed.borrow(), [PathBuf::from("held").join("portable")]);
 }
@@ -210,12 +242,19 @@ fn a_planted_junction_as_the_data_folder_is_refused() {
     junction(&planted, &target);
     let local = tmp.path().join("Local").join(FOLDER);
     let places = || vec![planted.clone(), local.clone()];
-    let got = choose_data_dir(None, || None, places, take_dir, writable::probe);
+    let got = choose_data_dir(None, || None, places, take_dir, writable::probe, no_aside);
     assert_eq!(got.dir, Some(local.clone()));
     assert!(got.refused[0].contains("is a link"), "{:?}", got.refused);
     // The same junction as `MCL_DATA_DIR`, or above it: no data folder.
     for chosen in [planted.clone(), planted.join("sub")] {
-        let got = choose_data_dir(Some(chosen), || None, Vec::new, take_dir, writable::probe);
+        let got = choose_data_dir(
+            Some(chosen),
+            || None,
+            Vec::new,
+            take_dir,
+            writable::probe,
+            no_aside,
+        );
         assert_eq!(got.dir, None, "{:?}", got.refused);
     }
     // Made or used through `private_dir`: refused too, and nothing written where it points.
@@ -270,6 +309,7 @@ fn portable_mode_needs_the_marker() {
         Vec::new,
         take_dir,
         writable::probe,
+        no_aside,
     );
     assert_eq!(got.dir, Some(data.clone()));
     assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
