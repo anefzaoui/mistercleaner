@@ -1,5 +1,5 @@
 ﻿# Screenshots Mister Cleaner's client area on one section, without disturbing the desktop: a
-# test copy opens off every screen (MCL_POS), not activated, with its own data folder, renders
+# test copy opens on the top-left monitor (MCL_POS), not activated, with its own data folder, renders
 # itself (PrintWindow, client area only) and is closed by its process id.
 #   tools\dev\shot.ps1 -Section custom -Out shots\custom.png
 # -Release takes a release build made with `--features dev` (`cargo build --release -p mcl-app
@@ -40,7 +40,8 @@ public static class MclShot {
 $data = Join-Path ([IO.Path]::GetTempPath()) ("mcl-shot-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $data | Out-Null
 $env:MCL_DATA_DIR = $data
-$env:MCL_POS = "-8000,-8000"
+# The top-left monitor (the one the maintainer set aside for test windows), never activated.
+$env:MCL_POS = "-1900,-1060"
 $p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru
 try {
   Start-Sleep -Milliseconds $WaitMs
