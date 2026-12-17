@@ -350,3 +350,11 @@ impl CpuFacts {
 fn hex(v: u32) -> String {
     format!("{v} (0x{v:X})")
 }
+
+fn lp_name(lp: Lp, groups: bool) -> String {
+    if groups {
+        format!("{}:{}", lp.group, lp.number)
+    } else {
+        lp.number.to_string()
+    }
+}
