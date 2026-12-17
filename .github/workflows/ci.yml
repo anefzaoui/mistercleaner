@@ -19,3 +19,12 @@ on:
   schedule:
     - cron: "23 1 * * *"
 
+# A newer commit on a pull request makes its older run moot: cancel it (main runs to the end). The
+# nightly has a group of its own, so a push to main never replaces it while it waits.
+concurrency:
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
