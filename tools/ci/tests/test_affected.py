@@ -279,6 +279,8 @@ class Analyze(unittest.TestCase):
                              '[patch.crates-io]\negui = { path = "crates/egui" }\n')
             d = affected.analyze(["crates/egui/src/lib.rs"], affected.load_graph(root))
         self.assertEqual(d.cargo_args(), "-p t-app -p t-egui")
+        # A crate that names it keeps the plain reason.
+        self.assertEqual(d.affected["t-app"], "depends on t-egui")
 
     def test_patched_member_used_through_an_outside_crate_runs_every_member(self):
         # The app names only eframe (from crates.io), which builds with the patched winit fork.
