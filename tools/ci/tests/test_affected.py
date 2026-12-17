@@ -85,11 +85,16 @@ def manifest_chains(text: str, crate: Path) -> list[Path]:
     return out
 
 
-def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "") -> Path:
+def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "",
+              config: dict[str, str] | None = None) -> Path:
     """A workspace under `tmp`: `crates` maps a folder under crates/ to its manifest's text after
-    the [package] name, which is the folder's name prefixed with `t-`."""
+    the [package] name, which is the folder's name prefixed with `t-`. `config` maps a file name
+    in .cargo ("config.toml" or "config") to its text."""
     (tmp / "Cargo.toml").write_text(
         '[workspace]\nmembers = ["crates/*"]\n' + top_extra, encoding="utf-8")
+    for name, text in (config or {}).items():
+        (tmp / ".cargo").mkdir(exist_ok=True)
+        (tmp / ".cargo" / name).write_text(text, encoding="utf-8")
     for folder, rest in crates.items():
         d = tmp / "crates" / folder
         d.mkdir(parents=True)
@@ -97,9 +102,10 @@ def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "") -> Path:
     return tmp
 
 
-def graph_of(crates: dict[str, str], top_extra: str = "") -> affected.Graph:
+def graph_of(crates: dict[str, str], top_extra: str = "",
+             config: dict[str, str] | None = None) -> affected.Graph:
     with tempfile.TemporaryDirectory() as tmp:
-        return affected.load_graph(workspace(Path(tmp), crates, top_extra))
+        return affected.load_graph(workspace(Path(tmp), crates, top_extra, config))
 
 
 def chain() -> affected.Graph:
