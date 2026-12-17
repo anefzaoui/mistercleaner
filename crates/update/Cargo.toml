@@ -1,0 +1,30 @@
+[package]
+name = "mcl-update"
+description = "Mister Cleaner's signed updates: the release check, the OpenPGP-signed checksum list, the checked download"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
+reqwest.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing.workspace = true
+# GitHub's latest-release answer.
+serde_json.workspace = true
+# The data folder's portable mode (how this copy was installed), and the running version.
+mcl-ipc.workspace = true
+mcl-version.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
