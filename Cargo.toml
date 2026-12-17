@@ -19,6 +19,8 @@ mcl-version = { path = "crates/version" }
 mcl-crash = { path = "crates/crash" }
 # The settings on disk (settings.json: backups, migrations, written on a thread of its own).
 mcl-settings = { path = "crates/settings" }
+# System Info's facts: what each category shows, its readers and its plain-text copy (#77).
+mcl-sysinfo = { path = "crates/sysinfo" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
