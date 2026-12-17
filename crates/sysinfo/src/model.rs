@@ -27,3 +27,20 @@ pub enum Item {
     Chips(Chips),
     Table(Table),
 }
+
+/// A label and its value.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Row {
+    pub label: String,
+    pub value: String,
+    /// The value is not a fact but why there is none ("not available without a driver"): drawn
+    /// dimmed.
+    pub missing: bool,
+    /// A short plain-language explanation of the label, shown on hover.
+    pub hint: Option<String>,
+    /// The category this row opens when its label is clicked (Summary), by its id.
+    pub link: Option<String>,
+    /// Identifies this PC or its owner (a serial number, an address): masked in copies when the
+    /// user hides identifying details.
+    pub private: bool,
+}
