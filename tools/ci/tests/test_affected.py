@@ -895,6 +895,15 @@ class MacroArgs(unittest.TestCase):
         self.assertEqual(macro_args('format!("{}", a,)', len('format!("{}"')), ["a"])
 
 
+class ModuleFiles(unittest.TestCase):
+    def test_next_to_a_root(self):
+        src = Path("/r/tools/main.rs")
+        self.assertEqual(module_files(src, "mod helper;\npub(crate) mod sub;", True), [
+            (Path(os.path.normpath("/r/tools/helper.rs")), False),
+            (Path(os.path.normpath("/r/tools/helper/mod.rs")), True),
+            (Path(os.path.normpath("/r/tools/sub.rs")), False),
+            (Path(os.path.normpath("/r/tools/sub/mod.rs")), True)])
+
 class DeepestExisting(unittest.TestCase):
     def test_an_existing_path_is_itself(self):
         with tempfile.TemporaryDirectory() as tmp:
