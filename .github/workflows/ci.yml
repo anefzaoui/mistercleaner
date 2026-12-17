@@ -136,7 +136,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-cargo-${{ hashFiles('Cargo.lock') }}
 
   ci-ok:
     name: ci-ok
