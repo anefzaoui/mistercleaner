@@ -140,3 +140,12 @@ def glob_re(pattern: str) -> re.Pattern[str]:
     return re.compile(out + r"\Z")
 
 
+_GLOBS: dict[str, re.Pattern[str]] = {}
+
+
+def matches(path: str, pattern: str) -> bool:
+    if pattern not in _GLOBS:
+        _GLOBS[pattern] = glob_re(pattern)
+    return bool(_GLOBS[pattern].match(path))
+
+
