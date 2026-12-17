@@ -30,6 +30,9 @@ changelog says.
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
 - 🔄 Dark mode for the whole app (follow Windows, light, dark) ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+- 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
+  - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
+  - 📋 Each program's own icon in Custom Clean's lists, the generic icons as the fallback
 
 ## Later
 
@@ -40,7 +43,13 @@ Phase D, the engine every change goes through:
 - 📋 Preview, restore point, change journal and exact undo ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
 
 Phase E, the classic cleaner's features done properly:
-- 📋 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
+- 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
+  - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; the page and Run Cleaner next)
+  - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
+  - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
+  - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
+  - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
+  - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
 - 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
 - 📋 Uninstall with leftover cleanup, bulk and silent uninstall, Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 📋 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
@@ -62,6 +71,10 @@ Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from th
 - 📋 Security hardening ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
 - 📋 UI tweaks: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
 
+Phase G, the rest of the suite, once the cleaner is stable (each section a module, its design learned from open-source projects first):
+- 📋 Every section a module: the shell knows no section, each section its own crate ([#58](https://github.com/anefzaoui/mistercleaner/issues/58))
+- 📋 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
+- 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
+
 Across the app:
-- 📋 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
 - 📋 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))
