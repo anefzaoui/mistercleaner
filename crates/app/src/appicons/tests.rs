@@ -118,3 +118,29 @@ fn display_icon_values_without_a_file_give_nothing() {
         None
     );
 }
+
+#[test]
+fn a_missing_display_icon_file_passes_to_the_next_source() {
+    let fake = Fake {
+        files: vec![p(r"C:\App\app.exe")],
+        dirs: vec![p(r"C:\App")],
+        exes: HashMap::from([(p(r"C:\App"), vec![(p(r"C:\App\app.exe"), 10)])]),
+        ..Default::default()
+    };
+    let k = Known {
+        name: "App",
+        display_icon: Some(r"C:\Gone\gone.exe,0"),
+        install_location: Some(r"C:\App"),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve(&k, &fake),
+        [
+            Source::File {
+                path: p(r"C:\App\app.exe"),
+                index: 0
+            },
+            Source::Bundled(Kind::App)
+        ]
+    );
+}
