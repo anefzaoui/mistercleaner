@@ -2153,6 +2153,59 @@ pub mod icon {
             let p = bitmap_pixels(1, 1, &[1, 2, 3, 0]);
             assert_eq!(p.rgba, vec![3, 2, 1, 255]);
         }
+
+        /// A real HICON made from our own bitmaps, read back through GetIconInfo and GetDIBits.
+        #[test]
+        fn a_synthetic_icon_with_alpha_reads_back_exactly() {
+            const W: u32 = 8;
+            let bi = BITMAPINFO {
+                bmiHeader: header(W, W, 32),
+                bmiColors: [RGBQUAD {
+                    rgbBlue: 0,
+                    rgbGreen: 0,
+                    rgbRed: 0,
+                    rgbReserved: 0,
+                }],
+            };
+            let mut bits: *mut c_void = null_mut();
+            // SAFETY: a 32-bit top-down DIB section of W x W; its bits are written within size.
+            let color = Gdi(unsafe {
+                CreateDIBSection(null_mut(), &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0)
+            });
+            assert!(!color.0.is_null() && !bits.is_null());
+            let px =
+                unsafe { std::slice::from_raw_parts_mut(bits.cast::<u8>(), (W * W * 4) as usize) };
+            for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                // Left half opaque blue, right half a quarter-opaque red (straight alpha).
+                let a = if i as u32 % W < W / 2 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 64]
+                };
+                p.copy_from_slice(&a);
+            }
+            let zeros = vec![0u8; mask_stride(W) * W as usize];
+            // SAFETY: a 1-bit W x W bitmap from rows padded to 2 bytes (CreateBitmap's padding).
+            let mask =
+                Gdi(unsafe { CreateBitmap(W as i32, W as i32, 1, 1, zeros.as_ptr().cast()) });
+            let ii = ICONINFO {
+                fIcon: 1,
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask.0,
+                hbmColor: color.0,
+            };
+            // SAFETY: both bitmaps are valid; the icon copies them and is destroyed by its guard.
+            let icon = Icon(unsafe { CreateIconIndirect(&ii) });
+            assert!(!icon.0.is_null());
+            let p = hicon_pixels(icon.0).unwrap();
+            assert_eq!((p.w, p.h), (W, W));
+            assert_eq!(&p.rgba[..4], &[0, 0, 255, 255]);
+            assert_eq!(
+                &p.rgba[(W as usize - 1) * 4..W as usize * 4],
+                &[255, 0, 0, 64]
+            );
+        }
     }
 }
 
