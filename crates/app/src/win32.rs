@@ -876,7 +876,8 @@ pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
 /// - when `elevated` (an elevated copy, or one that can't tell), one the account's unelevated
 ///   programs neither made nor can change ([`kept_from_user_programs`]). One they made beforehand
 ///   (waiting where Mister Cleaner's goes, or left by a copy that wasn't elevated) is refused:
-///   giving it the app's rule now would keep whatever they put or linked in it.
+///   giving it the app's rule now would keep whatever they put or linked in it. A profile's data
+///   folder refused so is then set aside and made new ([`set_aside`], through mcl-ipc).
 ///
 /// With the handle: the folder's own path, links resolved (`\\?\` taken off), or `dir` as it is
 /// when Windows can't give one with a drive letter (a disk mounted in a folder only). Refused: why,
