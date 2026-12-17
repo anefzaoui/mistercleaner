@@ -1834,6 +1834,7 @@ dependencies = [
  "mcl-ipc",
  "mcl-version",
  "raw-window-handle",
+ "serde_json",
  "tempfile",
  "tracing",
  "windows-sys 0.61.2",
