@@ -93,7 +93,10 @@ fn own_env() -> Env {
     let shell = crate::win32::shell_folder;
     #[cfg(not(windows))]
     let shell = |_: &str| None;
-    env_from(|name| std::env::var(name).ok().filter(|v| !v.is_empty()), shell)
+    env_from(
+        |name| std::env::var(name).ok().filter(|v| !v.is_empty()),
+        shell,
+    )
 }
 
 /// The variables of a test profile at `root`: an account named `tester` and a whole system,
@@ -136,7 +139,10 @@ pub fn test_env(root: &Path) -> Env {
 /// variables (`get`) and Explorer's shell folders (`shell`). Variables with two values on 64-bit
 /// Windows (`%ProgramFiles%`) get both; a variable with no value is left out, and the items that
 /// need it say so.
-pub fn env_from(get: impl Fn(&str) -> Option<String>, shell: impl Fn(&str) -> Option<String>) -> Env {
+pub fn env_from(
+    get: impl Fn(&str) -> Option<String>,
+    shell: impl Fn(&str) -> Option<String>,
+) -> Env {
     let mut env = Env::new();
     let mut set = |name: &str, values: Vec<Option<String>>| {
         let mut values: Vec<String> = values.into_iter().flatten().collect();
@@ -152,9 +158,11 @@ pub fn env_from(get: impl Fn(&str) -> Option<String>, shell: impl Fn(&str) -> Op
     let program_data = get("PROGRAMDATA").or_else(|| get("ALLUSERSPROFILE"));
     let temp = get("TEMP").or_else(|| get("TMP"));
     // The low-integrity folder sits beside Local.
-    let local_low = local
-        .as_ref()
-        .and_then(|l| Path::new(l).parent().map(|p| p.join("LocalLow").display().to_string()));
+    let local_low = local.as_ref().and_then(|l| {
+        Path::new(l)
+            .parent()
+            .map(|p| p.join("LocalLow").display().to_string())
+    });
 
     set("UserProfile", vec![profile.clone()]);
     set("AppData", vec![get("APPDATA")]);
@@ -169,7 +177,10 @@ pub fn env_from(get: impl Fn(&str) -> Option<String>, shell: impl Fn(&str) -> Op
         ("Pictures", "My Pictures", "Pictures"),
         ("Video", "My Video", "Videos"),
     ] {
-        set(var, vec![shell(shell_name).or_else(|| join(&profile, fallback))]);
+        set(
+            var,
+            vec![shell(shell_name).or_else(|| join(&profile, fallback))],
+        );
     }
     set("UserName", vec![get("USERNAME")]);
     set("ProgramData", vec![program_data.clone()]);
@@ -201,10 +212,7 @@ pub fn env_from(get: impl Fn(&str) -> Option<String>, shell: impl Fn(&str) -> Op
             get("COMMONPROGRAMFILES(X86)"),
         ],
     );
-    set(
-        "IELocalAppData",
-        vec![join(&local, r"Microsoft\Windows")],
-    );
+    set("IELocalAppData", vec![join(&local, r"Microsoft\Windows")]);
     env
 }
 

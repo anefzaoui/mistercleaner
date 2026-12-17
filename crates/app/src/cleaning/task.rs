@@ -21,7 +21,11 @@ pub struct Detecting {
 
 impl Detecting {
     /// Starts looking; `wake` is called once the rows are ready (to draw the window again).
-    pub fn start(defs: Loader, account: Arc<Account>, wake: impl Fn() + Send + 'static) -> Detecting {
+    pub fn start(
+        defs: Loader,
+        account: Arc<Account>,
+        wake: impl Fn() + Send + 'static,
+    ) -> Detecting {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("mcl-detect".into())
@@ -160,10 +164,9 @@ impl Analyzing {
     /// How far it is, from 0 to 1: the share of its items started.
     pub fn fraction(&self) -> f32 {
         match self.owners.get() {
-            Some(o) if !o.is_empty() => {
-                (self.progress.items_started().saturating_sub(1) as f32 / o.len() as f32)
-                    .clamp(0.0, 1.0)
-            }
+            Some(o) if !o.is_empty() => (self.progress.items_started().saturating_sub(1) as f32
+                / o.len() as f32)
+                .clamp(0.0, 1.0),
             _ => 0.0,
         }
     }

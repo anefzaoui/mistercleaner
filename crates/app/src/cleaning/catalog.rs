@@ -40,7 +40,13 @@ pub enum Row {
 }
 
 /// The applications' headings in the order the tab shows them, after the browsers.
-const HEADINGS: &[&str] = &["Applications", "Internet", "Multimedia", "Utilities", "Windows"];
+const HEADINGS: &[&str] = &[
+    "Applications",
+    "Internet",
+    "Multimedia",
+    "Utilities",
+    "Windows",
+];
 
 /// A heading's kind: the page's own groups, Winapp2's headings, and its named sections (a web
 /// browser's, a game's).
@@ -128,7 +134,10 @@ pub fn app_rows(
             && d.windows.contains(windows)
             && !covered.contains(d.application.as_str())
         {
-            by_heading.entry(d.application.as_str()).or_default().push(d);
+            by_heading
+                .entry(d.application.as_str())
+                .or_default()
+                .push(d);
         }
     }
     let rank = |h: &str| -> (u8, usize) {
@@ -166,7 +175,15 @@ pub fn app_rows(
 /// Each row's starting tick: the item's default, never a group's.
 pub fn defaults(rows: &[Row]) -> Vec<bool> {
     rows.iter()
-        .map(|r| matches!(r, Row::Item { default_on: true, .. }))
+        .map(|r| {
+            matches!(
+                r,
+                Row::Item {
+                    default_on: true,
+                    ..
+                }
+            )
+        })
         .collect()
 }
 
@@ -279,7 +296,9 @@ mod tests {
         let defs = fixture();
         let found = vec![true; defs.len()];
         for r in app_rows(PAGE, GROUPS, &defs, &found, WinVer(10, 0)) {
-            if let Row::Item { group, defs: ids, .. } = r
+            if let Row::Item {
+                group, defs: ids, ..
+            } = r
                 && group != "Firefox"
             {
                 assert_eq!(ids.len(), 1);
