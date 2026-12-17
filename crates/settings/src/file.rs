@@ -1,0 +1,304 @@
+//! The file on disk: reading it (or its newest good backup), setting damaged copies aside, the
+//! backups kept before each save, and the atomic write. Adapted from Mister Download Manager's
+//! `crates/app/src/store.rs` (GPL-3.0-or-later).
+
+use std::borrow::Cow;
+use std::ffi::OsString;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::{Document, LoadReport, Object, Source};
+
+/// How often an older backup (`.1.bak`, then `.2.bak`) is kept.
+pub const GENERATION_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// What the writer thread knows of the file without reading it again.
+pub(crate) struct Disk {
+    /// The bytes the file last held, as written here or read at start from the file itself:
+    /// what the next save's backup is made from, so the file isn't read just before it is
+    /// replaced, and what tells a save that changes nothing.
+    pub(crate) last: Option<Vec<u8>>,
+    /// A hash of what this process last wrote to `.1.bak`: whether the file changed since is told
+    /// from it, so `.1.bak` isn't read just before it becomes `.2.bak`.
+    pub(crate) first_gen: Option<u64>,
+    /// The file couldn't be read at start: never written over.
+    pub(crate) read_only: bool,
+    /// Whether bytes read from the disk are a good file (the document's decoder).
+    pub(crate) valid: fn(&[u8]) -> bool,
+    /// Writes go through it (tests inject faults).
+    pub(crate) fs: Box<dyn craft_atomic::AtomicFs + Send + Sync>,
+}
+
+impl Disk {
+    pub(crate) fn new<T: Document>(
+        last: Option<Vec<u8>>,
+        read_only: bool,
+        fs: Box<dyn craft_atomic::AtomicFs + Send + Sync>,
+    ) -> Disk {
+        Disk {
+            last,
+            first_gen: None,
+            read_only,
+            valid: |b| decode::<T>(b).is_some(),
+            fs,
+        }
+    }
+}
+
+/// What [`load`] found besides the values.
+pub(crate) struct Loaded {
+    pub(crate) report: LoadReport,
+    /// The file's bytes, when the values came from the file itself.
+    pub(crate) remembered: Option<Vec<u8>>,
+}
+
+/// `p` with `suffix` added to its name (`settings.json` → `settings.json.bak`).
+fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+    let mut name: OsString = p.file_name().map(|n| n.to_owned()).unwrap_or_default();
+    name.push(suffix);
+    p.with_file_name(name)
+}
+
+/// The file before the last save.
+pub(crate) fn backup_path(p: &Path) -> PathBuf {
+    with_suffix(p, ".bak")
+}
+
+/// Older backups: `.1.bak` (at least [`GENERATION_EVERY`] old when replaced), `.2.bak`.
+pub(crate) fn generation_path(p: &Path, n: u32) -> PathBuf {
+    with_suffix(p, &format!(".{n}.bak"))
+}
+
+/// The backups, newest first.
+fn generations(p: &Path) -> [PathBuf; 3] {
+    [backup_path(p), generation_path(p, 1), generation_path(p, 2)]
+}
+
+/// Where a copy of `p` that doesn't read is set aside: `<its name>.corrupt-<rest>`, with `-1`,
+/// `-2`… before `.bak` when that name is taken (two starts in the same second): an earlier copy
+/// is never written over.
+pub(crate) fn aside_path(p: &Path, stamp: u64, generation: Option<usize>) -> PathBuf {
+    let rest = generation.map_or(String::new(), |n| format!(".gen{n}"));
+    let mut candidate = with_suffix(p, &format!(".corrupt-{stamp}{rest}.bak"));
+    let mut n = 1;
+    while std::fs::symlink_metadata(&candidate).is_ok() {
+        candidate = with_suffix(p, &format!(".corrupt-{stamp}{rest}-{n}.bak"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Seconds since 1970: what a copy set aside is named after.
+fn now_stamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Read `bytes` as a `T`: a UTF-8 byte-order mark is tolerated (editors and PowerShell add one);
+/// an older format is migrated first. `None` when it isn't a JSON object that reads as a `T`.
+pub(crate) fn decode<T: Document>(bytes: &[u8]) -> Option<T> {
+    let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let mut object: Object = serde_json::from_slice(json).ok()?;
+    let from = match object.get("version") {
+        None => 0,
+        Some(v) => u32::try_from(v.as_u64()?).ok()?,
+    };
+    if from < T::VERSION {
+        T::migrate(&mut object, from);
+    }
+    // Brought up to date, or a newer Mister Cleaner's: its number stays, so that version doesn't
+    // migrate again what is already in its format.
+    object.insert("version".into(), from.max(T::VERSION).into());
+    serde_json::from_value(serde_json::Value::Object(object)).ok()
+}
+
+/// `value` as it is written: pretty JSON, its `version` key added when the type has none.
+pub(crate) fn encode<T: Document>(value: &T) -> io::Result<Vec<u8>> {
+    let mut json = serde_json::to_value(value).map_err(io::Error::other)?;
+    let Some(object) = json.as_object_mut() else {
+        return Err(io::Error::other("settings: not a JSON object"));
+    };
+    object.entry("version").or_insert_with(|| T::VERSION.into());
+    serde_json::to_vec_pretty(&json).map_err(io::Error::other)
+}
+
+/// Read the file at `p`: the file itself, else its newest backup that reads, else the defaults.
+/// A copy that doesn't read is set aside; a file that is there but can't be read, or is damaged
+/// and can't be set aside, is marked read-only.
+pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
+    let there = |q: &Path| {
+        !matches!(std::fs::symlink_metadata(q),
+            Err(e) if e.kind() == io::ErrorKind::NotFound)
+    };
+    let first_start = !there(p) && !generations(p).iter().any(|g| there(g));
+    let mut report = LoadReport {
+        source: Source::Defaults,
+        set_aside: Vec::new(),
+        read_only: false,
+        first_start,
+    };
+    let mut remembered = None;
+    let stamp = now_stamp();
+    let found = match std::fs::read(p) {
+        Ok(bytes) => match decode::<T>(&bytes) {
+            Some(value) => {
+                remembered = Some(bytes);
+                Some((value, Source::File))
+            }
+            None => {
+                // Damaged: kept aside (never over an earlier copy), and a backup used.
+                let to = aside_path(p, stamp, None);
+                if keep_aside(p, &to) {
+                    report.set_aside.push(to);
+                } else {
+                    // The only copy, still in its place: not saved over.
+                    report.read_only = true;
+                }
+                generation_or_aside::<T>(p, stamp, &mut report.set_aside)
+            }
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            generation_or_aside::<T>(p, stamp, &mut report.set_aside)
+        }
+        // There but unreadable (no access, a lock, a folder): work from a backup, and never
+        // save over the real file.
+        Err(e) => {
+            tracing::warn!("settings: {} can't be read ({e})", p.display());
+            report.read_only = true;
+            newest_generation::<T>(p)
+        }
+    };
+    let value = match found {
+        Some((value, source)) => {
+            report.source = source;
+            value
+        }
+        None => T::default(),
+    };
+    (value, Loaded { report, remembered })
+}
+
+/// Set `file`, which doesn't read, aside as `to`: renamed, or copied when another program holds
+/// it open and Windows won't rename it. False when neither could be.
+fn keep_aside(file: &Path, to: &Path) -> bool {
+    let kept = std::fs::rename(file, to).or_else(|_| std::fs::copy(file, to).map(drop));
+    if let Err(e) = &kept {
+        tracing::warn!("settings: {} can't be set aside ({e})", file.display());
+    }
+    kept.is_ok()
+}
+
+/// The newest backup of `p` that reads. One that doesn't is set aside under `stamp`, as the file
+/// itself is: the saves that follow rotate the backups, and would write over what may be the only
+/// other copy of it.
+fn generation_or_aside<T: Document>(
+    p: &Path,
+    stamp: u64,
+    set_aside: &mut Vec<PathBuf>,
+) -> Option<(T, Source)> {
+    let mut newest = None;
+    for (n, g) in generations(p).iter().enumerate() {
+        let Ok(bytes) = std::fs::read(g) else {
+            continue;
+        };
+        match decode::<T>(&bytes) {
+            Some(value) => {
+                if newest.is_none() {
+                    newest = Some((value, Source::Backup(g.clone())));
+                }
+            }
+            None => {
+                let to = aside_path(p, stamp, Some(n));
+                if keep_aside(g, &to) {
+                    set_aside.push(to);
+                }
+            }
+        }
+    }
+    newest
+}
+
+fn newest_generation<T: Document>(p: &Path) -> Option<(T, Source)> {
+    generations(p).iter().find_map(|g| {
+        let value = decode::<T>(&std::fs::read(g).ok()?)?;
+        Some((value, Source::Backup(g.clone())))
+    })
+}
+
+fn hash_of(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
+}
+
+/// Before a save: the current file becomes `.bak`, and every [`GENERATION_EVERY`] (when it
+/// changed) also `.1.bak`, the old `.1.bak` moving to `.2.bak`. Only a file that reads is kept:
+/// a damaged file never replaces a good backup.
+///
+/// `disk.last` is the file as last written or read (it was good then): the file isn't read again,
+/// which some ransomware shields count as the first half of "read, then replace". Without it, the
+/// file is read and must read as a good file.
+fn keep_generations(p: &Path, disk: &mut Disk) {
+    let current: Cow<[u8]> = match &disk.last {
+        Some(bytes) => Cow::Borrowed(bytes),
+        None => {
+            let Ok(bytes) = std::fs::read(p) else {
+                return;
+            };
+            if !(disk.valid)(&bytes) {
+                return;
+            }
+            Cow::Owned(bytes)
+        }
+    };
+    let current = &*current;
+    let hash = hash_of(current);
+    let _ = std::fs::write(backup_path(p), current);
+    let (g1, g2) = (generation_path(p, 1), generation_path(p, 2));
+    let g1_age = std::fs::metadata(&g1)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok());
+    // Changed since `.1.bak` was written: by what this process wrote there, else (after a start,
+    // before it has) by reading it.
+    let changed = || match disk.first_gen {
+        Some(h) => h != hash,
+        None => std::fs::read(&g1).ok().as_deref() != Some(current),
+    };
+    let due = match g1_age {
+        None => true,
+        Some(age) => age >= GENERATION_EVERY && changed(),
+    };
+    if due {
+        if g1.exists() {
+            let _ = std::fs::rename(&g1, &g2);
+        }
+        if std::fs::write(&g1, current).is_ok() {
+            disk.first_gen = Some(hash);
+        }
+    }
+}
+
+/// Write `bytes` as the file at `p`: the earlier file kept as a backup, the new one atomically
+/// (written beside it, flushed, renamed over it). Nothing is written when the file already holds
+/// `bytes`. `Ok(true)` when the file was written.
+pub(crate) fn write(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<bool> {
+    if disk.read_only {
+        return Err(crate::read_only());
+    }
+    if disk.last.as_deref() == Some(bytes) {
+        return Ok(false);
+    }
+    if let Some(dir) = p.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    keep_generations(p, disk);
+    craft_atomic::WriteOptions::default()
+        .with_new_file_permissions(craft_atomic::NewFilePermissions::Private)
+        .atomic_write_custom(&*disk.fs, craft_atomic::RenameRetry::platform(), p, bytes)?;
+    disk.last = Some(bytes.to_vec());
+    Ok(true)
+}

@@ -1,0 +1,228 @@
+//! Mister Cleaner's settings on disk: one JSON file in the data folder (`settings.json`), as
+//! Mister Download Manager keeps its own (its `store.rs`), and the first [`Settings`].
+//!
+//! - **Written atomically** (craft-atomic): a new file is written and flushed beside the old one,
+//!   then renamed over it, so a crash or a power cut mid-write leaves the last good file.
+//! - **Backups:** `settings.json.bak` is the file before the last save; `.1.bak` and `.2.bak` are
+//!   older, rotated at most every [`GENERATION_EVERY`] and only when the file changed. Loading
+//!   takes the newest that reads.
+//! - **A damaged file is set aside**, never overwritten: renamed `settings.json.corrupt-<unix
+//!   time>.bak` (a damaged backup `….corrupt-<unix time>.gen<n>.bak`), and the newest good backup,
+//!   else the defaults, used. A file that is there but can't be read (no access, a lock) is never
+//!   saved over: the store says so and refuses to write.
+//! - **Versions:** each file says its format (`version`); an older one is brought up to date by
+//!   [`Document::migrate`] as it is read, and a newer one's number is kept.
+//! - **Unknown keys are kept** ([`Settings::extra`]): a newer Mister Cleaner's settings survive a
+//!   save by an older one.
+//! - **Writes happen on a thread of their own**, settled and coalesced: the Options pages apply
+//!   every change at once, so a change hands the new content over and returns; the thread writes
+//!   the newest once changes have settled ([`Timing`]). The bytes last written are kept in memory,
+//!   so the file isn't read again before it is replaced.
+//!
+//! The store takes the data folder as a parameter (`mcl-ipc` finds it).
+
+mod file;
+mod saver;
+mod settings;
+#[cfg(test)]
+mod tests;
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+pub use file::GENERATION_EVERY;
+pub use settings::Settings;
+
+/// A JSON object, as a file holds it before it is read into its type.
+pub type Object = serde_json::Map<String, serde_json::Value>;
+
+/// What a [`Store`] keeps: a type saved as one JSON object, with a `version` key.
+pub trait Document:
+    Serialize + DeserializeOwned + Default + Clone + PartialEq + Send + 'static
+{
+    /// The file's name in the data folder (`settings.json`).
+    const FILE: &'static str;
+    /// The format this version writes. A file that says less is brought up to date by
+    /// [`Document::migrate`]; one that says more (a newer Mister Cleaner's) keeps its number.
+    const VERSION: u32;
+
+    /// Bring the object of a file written in format `from` (lower than [`Document::VERSION`]; 0
+    /// when the file says none) up to date, before it is read into the type: rename keys, change
+    /// their shape, replace an old default nobody chose. Keys it leaves alone are read as they
+    /// are; one the type doesn't know is kept as it came (the type's `extra`).
+    fn migrate(json: &mut Object, from: u32) {
+        let _ = (json, from);
+    }
+}
+
+/// When the writer thread writes: once changes have stopped for `settle`, and at the latest
+/// `longest` after the first change not yet written (a slider dragged for a minute is still
+/// saved as it goes). [`Store::flush`] writes at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timing {
+    pub settle: Duration,
+    pub longest: Duration,
+}
+
+impl Default for Timing {
+    /// Half a second of quiet, two seconds at the most.
+    fn default() -> Self {
+        Timing {
+            settle: Duration::from_millis(500),
+            longest: Duration::from_secs(2),
+        }
+    }
+}
+
+/// Where the values a store started with came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Its own file.
+    File,
+    /// A backup (`.bak`, `.1.bak` or `.2.bak`), because the file was missing, damaged or
+    /// couldn't be read.
+    Backup(PathBuf),
+    /// The defaults: no file nor backup that reads.
+    Defaults,
+}
+
+/// How a store's file was found at start, for the app to tell the user what went wrong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoadReport {
+    pub source: Source,
+    /// Copies that didn't read and were set aside (renamed, or copied when held open), the file's
+    /// and its backups'. They are never written over.
+    pub set_aside: Vec<PathBuf>,
+    /// The file is there but couldn't be read, or was damaged and couldn't be set aside: it is
+    /// never saved over, so nothing changed in this run is kept.
+    pub read_only: bool,
+    /// Neither the file nor any backup or damaged copy was there: a first start.
+    pub first_start: bool,
+}
+
+/// A [`Document`] and its file: read once at [`Store::open`], each change handed to a writer
+/// thread.
+///
+/// Bind controls to [`Store::get_mut`] and call [`Store::commit`] once per frame (or use
+/// [`Store::edit`]): a commit with nothing changed costs one comparison, a change one encode
+/// (microseconds for settings); the file is written off the calling thread.
+pub struct Store<T: Document> {
+    path: PathBuf,
+    value: T,
+    /// The value last handed to the writer (or read at start): what a commit compares with.
+    handed: T,
+    report: LoadReport,
+    saver: saver::Saver,
+}
+
+impl<T: Document> Store<T> {
+    /// Read `T::FILE` in the data folder `dir` (its newest good backup, else the defaults) and
+    /// start its writer, with the default [`Timing`].
+    pub fn open(dir: &Path) -> Store<T> {
+        Store::open_timed(dir, Timing::default())
+    }
+
+    /// [`Store::open`] with its own [`Timing`].
+    pub fn open_timed(dir: &Path, timing: Timing) -> Store<T> {
+        Store::open_on(dir, timing, Box::new(craft_atomic::RealFs))
+    }
+
+    /// [`Store::open_timed`] writing through `fs` (tests inject faults there).
+    fn open_on(
+        dir: &Path,
+        timing: Timing,
+        fs: Box<dyn craft_atomic::AtomicFs + Send + Sync>,
+    ) -> Store<T> {
+        let path = dir.join(T::FILE);
+        let (value, loaded) = file::load::<T>(&path);
+        let saver = saver::Saver::start(
+            path.clone(),
+            file::Disk::new::<T>(loaded.remembered, loaded.report.read_only, fs),
+            timing,
+        );
+        Store {
+            path,
+            handed: value.clone(),
+            value,
+            report: loaded.report,
+            saver,
+        }
+    }
+
+    /// The file's path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The values as they are now (changed or not yet written included).
+    pub fn get(&self) -> &T {
+        &self.value
+    }
+
+    /// The values, to change; [`Store::commit`] saves them.
+    pub fn get_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+
+    /// Change the values with `f` and save them ([`Store::commit`]).
+    pub fn edit(&mut self, f: impl FnOnce(&mut T)) -> io::Result<()> {
+        f(&mut self.value);
+        self.commit()
+    }
+
+    /// Hand the values to the writer thread if they changed since the last commit; it writes
+    /// them once changes settle. Refused when the file couldn't be read at start
+    /// ([`LoadReport::read_only`]), or when the values don't encode.
+    pub fn commit(&mut self) -> io::Result<()> {
+        if self.value == self.handed {
+            return Ok(());
+        }
+        if self.report.read_only {
+            return Err(read_only());
+        }
+        let bytes = file::encode::<T>(&self.value)?;
+        self.saver.queue(bytes);
+        self.handed = self.value.clone();
+        Ok(())
+    }
+
+    /// How the file was found at start.
+    pub fn report(&self) -> &LoadReport {
+        &self.report
+    }
+
+    /// The last write's outcome, once (an error to show; `None` when nothing was written since
+    /// the last call).
+    pub fn outcome(&self) -> Option<Result<(), String>> {
+        self.saver.outcome()
+    }
+
+    /// Write what is waiting now, without waiting for changes to settle, and wait until it is
+    /// written or `deadline` passes (Windows ending the session can't wait for a disk that holds
+    /// its writes). True when everything handed over is on the disk.
+    pub fn flush(&self, deadline: Option<Instant>) -> bool {
+        self.saver.flush(deadline)
+    }
+
+    /// How many times the file was written since start (a change undone before it was written,
+    /// or content the file already holds, isn't written).
+    pub fn writes(&self) -> u64 {
+        self.saver.writes()
+    }
+}
+
+impl<T: Document> Drop for Store<T> {
+    /// What is waiting is written before the store goes (for up to 5 seconds).
+    fn drop(&mut self) {
+        let _ = self.commit();
+        self.saver.stop(Instant::now() + Duration::from_secs(5));
+    }
+}
+
+fn read_only() -> io::Error {
+    io::Error::other("the settings file could not be read at start; not overwriting it")
+}
