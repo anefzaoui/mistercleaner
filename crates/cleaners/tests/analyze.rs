@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use mcl_cleaners::sources::Source;
 use mcl_cleaners::{
-    Env, Item, Limits, MemoryRegistry, NoRegistry, Options, RegKey, Stopped, Target, analyze,
-    cleanerml, detect_all, detected, real_path, winapp2,
+    Env, Item, Limits, MemoryRegistry, NoRegistry, Options, Progress, RegKey, Stopped, Target,
+    analyze, cleanerml, detect_all, detected, real_path, winapp2,
 };
 
 struct Fixture {
@@ -382,6 +382,68 @@ fn stays_bounded_on_a_big_tree() {
     });
     assert_eq!(a.stopped, Some(Stopped::Time));
     assert_eq!(a.files(), 0);
+}
+
+#[test]
+fn reports_its_progress_and_stops_when_cancelled() {
+    let f = Fixture::new();
+    f.file(r"Local\One\a.tmp", 3);
+    f.file(r"Local\Two\b.tmp", 4);
+    let one = winapp2_item("[One *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\One|*.tmp\n");
+    let two = winapp2_item("[Two *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Two|*.tmp\n");
+    let with = |progress: &std::sync::Arc<Progress>| Options {
+        progress: Some(progress.clone()),
+        ..Options::default()
+    };
+
+    // Run through: every item started, the entries looked at counted, nothing stopped.
+    let progress = Progress::new();
+    let a = analyze(&[&one, &two], &f.env, &NoRegistry, &with(&progress));
+    assert_eq!(a.stopped, None);
+    assert_eq!(a.files(), 2);
+    assert_eq!(progress.items_started(), 2);
+    assert!(progress.entries_seen() >= 2, "{}", progress.entries_seen());
+    assert!(!progress.is_cancelled());
+
+    // Cancelled before it starts: it stops at once, says so, and lists nothing.
+    let progress = Progress::new();
+    progress.cancel();
+    let a = analyze(&[&one, &two], &f.env, &NoRegistry, &with(&progress));
+    assert_eq!(a.stopped, Some(Stopped::Cancelled));
+    assert_eq!(a.files(), 0);
+    // Every item still has its report, empty.
+    assert_eq!(a.items.len(), 2);
+}
+
+#[test]
+fn a_cancel_from_another_thread_stops_a_long_analyze() {
+    let f = Fixture::new();
+    for d in 0..40 {
+        for i in 0..100 {
+            f.file(&format!(r"Local\Big\d{d}\f{i}.tmp"), 1);
+        }
+    }
+    let item =
+        winapp2_item("[Big *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Big|*.tmp|RECURSE\n");
+    let progress = Progress::new();
+    let options = Options {
+        progress: Some(progress.clone()),
+        ..Options::default()
+    };
+    // Cancelled while it walks: the walk sees the flag at its next entry.
+    std::thread::scope(|s| {
+        let run = s.spawn(|| analyze(&[&item], &f.env, &NoRegistry, &options));
+        while progress.entries_seen() == 0 && !run.is_finished() {
+            std::thread::yield_now();
+        }
+        progress.cancel();
+        let a = run.join().unwrap();
+        if a.files() < 4000 {
+            assert_eq!(a.stopped, Some(Stopped::Cancelled));
+        }
+        // What it found before the cancel is kept, each file at most once.
+        assert!(a.files() <= 4000);
+    });
 }
 
 #[test]
