@@ -56,7 +56,7 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
         if bg != s.panel {
             px(ui, row, bg);
         }
-        part_icon(ui, pos2(o.x + 25.0, top - 1.0), i);
+        part_icon(ui, pos2(o.x + 25.0, top - 1.0), pg.id);
         text::draw(ui, pos2(o.x + 50.0, top), pg.label, VERDANA, s.heading, bg);
     }
     // Details: the reference's panel starts at (183,7); here it runs to the content's edges.
@@ -74,7 +74,7 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
     ui.set_clip_rect(details.shrink(5.0).intersect(clip));
     for i in parts {
         let pg: Page = SYSINFO[i];
-        part_icon(ui, pos2(o.x + 199.0, y - 1.0), i);
+        part_icon(ui, pos2(o.x + 199.0, y - 1.0), pg.id);
         text::draw(
             ui,
             pos2(o.x + 225.0, y),
@@ -125,8 +125,8 @@ fn values(f: &Facts, id: &str) -> Vec<(String, bool)> {
 }
 
 /// A part's 16 px icon (icons.rs).
-fn part_icon(ui: &Ui, at: Pos2, i: usize) {
-    if let Some(icon) = crate::icons::page(Section::SysInfo, i) {
+fn part_icon(ui: &Ui, at: Pos2, id: &str) {
+    if let Some(icon) = crate::icons::page(Section::SysInfo, id) {
         let r = Rect::from_min_size(at, vec2(16.0, 16.0));
         crate::icons::draw(ui, icon, r, Color32::WHITE);
     }
