@@ -368,3 +368,13 @@ fn names_lose_their_marks_and_clock() {
     );
     assert_eq!(cpu::short_name("AMD Ryzen 9 7950X 16-Core Processor"), "AMD Ryzen 9 7950X");
 }
+
+#[test]
+fn numbers_read_as_people_write_them() {
+    assert_eq!(fmt::bytes(48 << 10), "48 KB");
+    assert_eq!(fmt::bytes(1280 << 10), "1.25 MB");
+    assert_eq!(fmt::bytes(36 << 20), "36 MB");
+    assert_eq!(fmt::mhz(3600.0), "3.60 GHz");
+    assert_eq!(fmt::mhz(800.0), "800 MHz");
+    assert_eq!(fmt::ranges(vec![0, 1, 2, 3, 8, 10, 11]), "0-3, 8, 10, 11");
+}
