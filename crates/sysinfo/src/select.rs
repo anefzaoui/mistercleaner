@@ -45,3 +45,16 @@ impl Selection {
             focus: Caret::new(last, len),
         }
     }
+
+    /// The two ends in reading order.
+    pub fn ordered(&self) -> (Caret, Caret) {
+        if self.anchor <= self.focus {
+            (self.anchor, self.focus)
+        } else {
+            (self.focus, self.anchor)
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchor == self.focus
+    }
