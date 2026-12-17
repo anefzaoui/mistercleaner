@@ -171,10 +171,13 @@ pub trait System {
     /// engine uses it to take away keys a [`System::reg_set_value`] created.
     fn reg_delete_empty_key(&mut self, key: &RegKey) -> SysResult<()>;
 
-    /// The key with every value and subkey under it, and each key's security descriptor as SDDL
-    /// where it can be read (owner, group, DACL); `Ok(None)` when missing. Values are raw, as
-    /// [`System::reg_value`] reads them. A subkey that can't be opened makes the whole export
-    /// fail ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back.
+    /// The key with every value and subkey under it; `Ok(None)` when missing. Values are raw, as
+    /// [`System::reg_value`] reads them. For each key: its security descriptor as SDDL (owner,
+    /// group, DACL; `RegGetKeySecurity`), its class (`RegQueryInfoKeyW`) and whether it is
+    /// volatile (`NtQueryKey(KeyFlagsInformation)`). A subkey that can't be opened, or a
+    /// security descriptor that can't be read, makes the whole export fail
+    /// ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back
+    /// exactly.
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
     /// Removes a key and everything under it, in the key's view: a recursive delete that opens
@@ -184,8 +187,9 @@ pub trait System {
     /// engine compares what is left with the export.
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()>;
 
-    /// Writes an exported tree back at `key`: creates each key that is missing (with the tree's
-    /// security descriptor when it has one), writes each value of the tree over what is there.
+    /// Writes an exported tree back at `key`: creates each key that is missing (`RegCreateKeyExW`
+    /// with the tree's class, `REG_OPTION_VOLATILE` for a volatile one, and its security
+    /// descriptor), writes each value of the tree over what is there.
     /// Values and keys that are there but not in the tree are left. After an import of an export
     /// into a key that is missing, the key is exactly the export.
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
