@@ -19,3 +19,11 @@ pub struct Section {
     pub icon: Option<String>,
     pub items: Vec<Item>,
 }
+
+/// One fact or group of facts in a section.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Row(Row),
+    Chips(Chips),
+    Table(Table),
+}
