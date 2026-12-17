@@ -175,3 +175,10 @@ class GraphTests(unittest.TestCase):
 
 
 class Analyze(unittest.TestCase):
+    def test_docs_alone_build_nothing(self):
+        d = affected.analyze(["README.md", "docs/ARCHITECTURE.md", "changes/x.md"], chain())
+        self.assertEqual(d.mode, "scoped")
+        self.assertFalse(d.rust())
+        self.assertEqual(d.reason, "nothing to build")
+        self.assertEqual(set(d.files.values()), {"inert"})
+
