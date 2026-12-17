@@ -35,3 +35,25 @@ pub struct Pixels {
     pub h: u32,
     pub rgba: Vec<u8>,
 }
+
+/// Where one icon comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Source {
+    /// An icon in a file by its index (negative: a resource id): an Uninstall entry's
+    /// `DisplayIcon`, a program's first icon. Programs, libraries and `.ico` files.
+    File { path: PathBuf, index: i32 },
+    /// The shell's icon for a path, as Explorer shows it: a file of any kind, a folder.
+    Shell(PathBuf),
+    /// One of the shell's stock icons: the Recycle Bin, folders, drives...
+    Stock(Stock),
+    /// A device class's icon, by its class GUID.
+    DeviceClass(u128),
+    /// A device's own icon, by its instance id; its class's when it has none.
+    Device(String),
+    /// A packaged (Store) app's logo, by its family name, full name or install folder.
+    Package(String),
+    /// A browser extension's icon, from its folder's `manifest.json`.
+    Extension(PathBuf),
+    /// Our own icon for a kind of program, where the system has none of the program's own.
+    Bundled(Kind),
+}
