@@ -274,3 +274,16 @@ def changed_files(base: str, head: str) -> list[str]:
     return sorted({f for f in out.split("\0") if f})
 
 
+# ---- the decision ----------------------------------------------------------------------------
+
+
+@dataclass
+class Decision:
+    mode: str = "scoped"
+    reason: str = ""
+    files: dict[str, str] = field(default_factory=dict)  # file -> how it was classified
+    changed_crates: dict[str, list[str]] = field(default_factory=dict)  # crate -> why
+    affected: dict[str, str] = field(default_factory=dict)  # crate -> why
+    unmatched: list[str] = field(default_factory=list)
+    event: str = "pull_request"
+
