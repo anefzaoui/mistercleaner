@@ -307,3 +307,156 @@ fn ascii(words: &[u32]) -> String {
         .trim_matches(|c: char| c == '\0' || c.is_whitespace())
         .to_string()
 }
+
+impl Ident {
+    pub fn read(c: &impl Cpuid) -> Ident {
+        let mut id = Ident::default();
+        let l0 = c.cpuid(0, 0);
+        id.max_leaf = l0[0];
+        id.vendor = ascii(&[l0[1], l0[3], l0[2]]);
+        if id.max_leaf == 0 {
+            return id;
+        }
+        let ext = c.cpuid(0x8000_0000, 0);
+        id.max_ext = if ext[0] >= 0x8000_0000 { ext[0] } else { 0 };
+        let has = |leaf: u32| leaf <= id.max_leaf;
+        let has_ext = |leaf: u32| id.max_ext >= leaf;
+
+        let l1 = c.cpuid(1, 0);
+        let eax = l1[0];
+        id.signature = eax;
+        id.stepping = eax & 0xF;
+        id.base_model = (eax >> 4) & 0xF;
+        id.base_family = (eax >> 8) & 0xF;
+        id.ext_model = (eax >> 16) & 0xF;
+        id.ext_family = (eax >> 20) & 0xFF;
+        id.family = if id.base_family == 0xF {
+            id.base_family + id.ext_family
+        } else {
+            id.base_family
+        };
+        // Intel adds the extended model for families 6 and 15; AMD for family 15 (and up).
+        let intel = id.vendor == "GenuineIntel";
+        id.model = if id.base_family == 0xF || (intel && id.base_family == 6) {
+            (id.ext_model << 4) | id.base_model
+        } else {
+            id.base_model
+        };
+        id.clflush_line = Some(((l1[1] >> 8) & 0xFF) * 8).filter(|&n| n > 0);
+        id.regs[L1C as usize] = l1[2];
+        id.regs[L1D as usize] = l1[3];
+        if has(6) {
+            id.regs[L6A as usize] = c.cpuid(6, 0)[0];
+        }
+        if has(7) {
+            let l7 = c.cpuid(7, 0);
+            id.regs[L7B as usize] = l7[1];
+            id.regs[L7C as usize] = l7[2];
+            id.regs[L7D as usize] = l7[3];
+            if l7[0] >= 1 {
+                let l71 = c.cpuid(7, 1);
+                id.regs[L71A as usize] = l71[0];
+                id.regs[L71D as usize] = l71[3];
+            }
+        }
+        if has(0xD) {
+            id.regs[LD1A as usize] = c.cpuid(0xD, 1)[0];
+        }
+        if has_ext(0x8000_0001) {
+            let e1 = c.cpuid(0x8000_0001, 0);
+            id.regs[E1C as usize] = e1[2];
+            id.regs[E1D as usize] = e1[3];
+        }
+        if has_ext(0x8000_0004) {
+            let mut w = Vec::new();
+            for leaf in 0x8000_0002..=0x8000_0004 {
+                w.extend(c.cpuid(leaf, 0));
+            }
+            id.brand = ascii(&w).split_whitespace().collect::<Vec<_>>().join(" ");
+        }
+        if has_ext(0x8000_0007) {
+            id.regs[E7D as usize] = c.cpuid(0x8000_0007, 0)[3];
+        }
+        if has_ext(0x8000_0008) {
+            let e8 = c.cpuid(0x8000_0008, 0);
+            id.phys_bits = Some(e8[0] & 0xFF).filter(|&n| n > 0);
+            id.virt_bits = Some((e8[0] >> 8) & 0xFF).filter(|&n| n > 0);
+            id.regs[E8B as usize] = e8[1];
+        }
+        if has_ext(0x8000_001F) {
+            id.regs[E1FA as usize] = c.cpuid(0x8000_001F, 0)[0];
+        }
+        if has(0x16) {
+            let l16 = c.cpuid(0x16, 0);
+            let mhz = |v: u32| Some(v & 0xFFFF).filter(|&n| n > 0);
+            id.base_mhz = mhz(l16[0]);
+            id.max_mhz = mhz(l16[1]);
+            id.bus_mhz = mhz(l16[2]);
+        }
+        // Threads per core: Intel's topology leaf (0x1F, else 0xB) at its SMT level; AMD's
+        // 0x8000001E when it has topology extensions.
+        for leaf in [0x1F, 0xB] {
+            if id.threads_per_core.is_none() && has(leaf) {
+                let t = c.cpuid(leaf, 0);
+                let level_type = (t[2] >> 8) & 0xFF;
+                if level_type == 1 && t[1] & 0xFFFF > 0 {
+                    id.threads_per_core = Some(t[1] & 0xFFFF);
+                }
+            }
+        }
+        if id.threads_per_core.is_none() && id.has("Topology extensions") && has_ext(0x8000_001E)
+        {
+            id.threads_per_core = Some(((c.cpuid(0x8000_001E, 0)[1] >> 8) & 0xFF) + 1);
+        }
+        if l1[2] & (1 << 31) != 0 {
+            let h = c.cpuid(0x4000_0000, 0);
+            let vendor = ascii(&[h[1], h[2], h[3]]);
+            // Hyper-V's privileges (leaf 0x40000003, EBX): CreatePartitions only in the root.
+            let root = vendor == "Microsoft Hv"
+                && h[0] >= 0x4000_0003
+                && c.cpuid(0x4000_0003, 0)[1] & 1 != 0;
+            id.hypervisor = Some(Hypervisor { vendor, root });
+        }
+        id
+    }
+
+    /// Whether the processor reports feature `name` (one of [`FLAGS`]).
+    pub fn has(&self, name: &str) -> bool {
+        FLAGS
+            .iter()
+            .find(|f| f.name == name)
+            .is_some_and(|f| self.flag(f))
+    }
+
+    pub fn flag(&self, f: &Flag) -> bool {
+        self.regs[f.reg as usize] & (1 << f.bit) != 0
+    }
+
+    /// The flags of a group the processor has, and those it hasn't, in [`FLAGS`]' order.
+    pub fn split(&self, group: Group) -> (Vec<&'static Flag>, Vec<&'static Flag>) {
+        FLAGS
+            .iter()
+            .filter(|f| f.group == group)
+            .partition(|f| self.flag(f))
+    }
+
+    pub fn is_intel(&self) -> bool {
+        self.vendor == "GenuineIntel"
+    }
+
+    pub fn is_amd(&self) -> bool {
+        self.vendor == "AuthenticAMD"
+    }
+
+    /// The maker's name for people: "Intel", "AMD", else the vendor string.
+    pub fn maker(&self) -> String {
+        match self.vendor.as_str() {
+            "GenuineIntel" => "Intel".into(),
+            "AuthenticAMD" => "AMD".into(),
+            "HygonGenuine" => "Hygon".into(),
+            "CentaurHauls" | "  Shanghai  " => "Zhaoxin / VIA".into(),
+            "" => String::new(),
+            v => v.into(),
+        }
+    }
+}
