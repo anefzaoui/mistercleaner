@@ -147,8 +147,8 @@ licence is adapted, and it is credited.
 
 ## Screenshots
 
-From the current build at 100 % scale, with placeholder content where the features aren't built
-yet.
+From the current build at 100 % scale, in light and dark, with placeholder content where the
+features aren't built yet.
 
 <table>
   <tr>
