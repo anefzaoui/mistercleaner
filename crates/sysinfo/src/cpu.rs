@@ -234,3 +234,115 @@ pub fn short_name(brand: &str) -> String {
     }
     out
 }
+
+impl CpuFacts {
+    /// The name the processor gives itself (CPUID), else Windows' copy of it.
+    pub fn brand(&self) -> Option<String> {
+        Some(self.ident.brand.clone())
+            .filter(|b| !b.is_empty())
+            .or_else(|| self.reg_name.clone())
+    }
+
+    /// Whether Windows runs on Hyper-V (as its root partition: Hyper-V, VBS, WSL 2 on).
+    pub fn hyperv_root(&self) -> bool {
+        self.ident.hypervisor.as_ref().is_some_and(|h| h.root)
+    }
+
+    /// In a virtual machine (a hypervisor, and Windows isn't its root).
+    pub fn in_vm(&self) -> bool {
+        self.ident.hypervisor.as_ref().is_some_and(|h| !h.root)
+    }
+
+    /// The reference (bus) clock, MHz, and where it came from.
+    pub fn bus(&self) -> (f64, &'static str) {
+        if let Some(b) = self.ident.bus_mhz {
+            (b as f64, "from the processor (CPUID)")
+        } else if let Some(b) = self.sockets.iter().find_map(|s| s.external_clock) {
+            (b as f64, "as the firmware states it (SMBIOS)")
+        } else {
+            (100.0, "assumed: the usual reference clock")
+        }
+    }
+
+    /// Core types by index in the topology's cores: from the efficiency class (Windows 10 on),
+    /// else from CPUID's leaf 0x1A.
+    fn core_types(&self) -> Vec<Option<CoreType>> {
+        let Some(t) = &self.topo else {
+            return Vec::new();
+        };
+        let classes = t.classes();
+        t.cores
+            .iter()
+            .map(|c| {
+                if classes.len() > 1 {
+                    Some(if c.efficiency == classes[0] {
+                        CoreType::Performance
+                    } else {
+                        CoreType::Efficient
+                    })
+                } else {
+                    c.threads.iter().find_map(|lp| {
+                        self.threads
+                            .iter()
+                            .find(|(l, _)| l == lp)
+                            .and_then(|(_, th)| th.core_type)
+                    })
+                }
+            })
+            .collect()
+    }
+
+    fn clock_of(&self, lps: &[Lp]) -> Option<f64> {
+        let v: Vec<f64> = lps
+            .iter()
+            .filter_map(|lp| self.clocks.iter().find(|(l, _)| l == lp).map(|c| c.1))
+            .collect();
+        (!v.is_empty()).then(|| v.iter().cloned().fold(0.0, f64::max))
+    }
+
+    fn base_mhz(&self) -> Option<(f64, &'static str)> {
+        if let Some(b) = self.ident.base_mhz {
+            Some((b as f64, "from the processor (CPUID)"))
+        } else if let Some(m) = self.reg_mhz {
+            Some((m as f64, "as Windows measured it at start"))
+        } else {
+            self.nominal_mhz.map(|n| (n, "from Windows' performance counters"))
+        }
+    }
+
+    /// The x86-64 level (v1 to v4) the instruction sets reach.
+    pub fn x86_64_level(&self) -> Option<u8> {
+        let has = |names: &[&str]| names.iter().all(|n| self.ident.has(n));
+        if !has(&["x86-64", "CMOV", "CMPXCHG8B", "FPU", "FXSR", "MMX", "SSE", "SSE2"]) {
+            return None;
+        }
+        let v2 = [
+            "CMPXCHG16B",
+            "LAHF/SAHF",
+            "POPCNT",
+            "SSE3",
+            "SSE4.1",
+            "SSE4.2",
+            "SSSE3",
+        ];
+        let v3 = [
+            "AVX", "AVX2", "BMI1", "BMI2", "F16C", "FMA3", "LZCNT", "MOVBE", "OSXSAVE",
+        ];
+        let v4 = [
+            "AVX-512F",
+            "AVX-512BW",
+            "AVX-512CD",
+            "AVX-512DQ",
+            "AVX-512VL",
+        ];
+        Some(if !has(&v2) {
+            1
+        } else if !has(&v3) {
+            2
+        } else if !has(&v4) {
+            3
+        } else {
+            4
+        })
+    }
+}
