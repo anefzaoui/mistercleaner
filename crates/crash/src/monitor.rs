@@ -2,7 +2,8 @@
 //! When the app crashes, panics or freezes, it asks; the monitor writes the minidump of every
 //! thread from outside (a crashed process can't be trusted to do it), and hands the report window
 //! an event. It also watches the app itself: an app that ended without closing normally leaves a
-//! report, saved without a window (a shutdown can look the same).
+//! report, saved without a window, unless the app said Windows was ending the session (logging
+//! off or shutting down ends it the same way).
 //!
 //! Adapted from Mister Download Manager's `crates/crash/src/monitor.rs` and the monitor's start in
 //! its `crates/app/src/crashui.rs` (`monitor_main`, up to the report window).
