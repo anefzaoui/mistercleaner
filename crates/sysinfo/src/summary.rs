@@ -23,3 +23,8 @@ pub struct Basics {
     pub disks: Vec<String>,
     pub optical: Vec<String>,
 }
+
+/// What a category not built yet says in its place.
+pub const LATER: &str = "read in a later step of System Info";
+/// What the CPU's rows say while its facts are read.
+pub const READING: &str = "reading...";
