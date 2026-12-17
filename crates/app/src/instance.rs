@@ -142,6 +142,7 @@ impl Instance {
     pub fn serve(&self) -> Inbox {
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx: Arc<OnceLock<egui::Context>> = Arc::default();
+        let mut gate = None;
         if self.lock.is_some() {
             let window = ctx.clone();
             let wake = move || {
@@ -149,19 +150,23 @@ impl Instance {
                     ctx.request_repaint_of(egui::ViewportId::ROOT);
                 }
             };
-            if let Err(e) = mcl_ipc::serve(tx, wake) {
-                tracing::warn!("command channel not opened ({e}): second launches can't reach it");
+            match mcl_ipc::serve(tx, wake) {
+                Ok(g) => gate = Some(g),
+                Err(e) => tracing::warn!(
+                    "command channel not opened ({e}): second launches can't reach it"
+                ),
             }
         }
-        Inbox { rx: Some(rx), ctx }
+        Inbox { rx, gate, ctx }
     }
 }
 
 /// The commands second launches handed over, for the window.
 pub struct Inbox {
-    /// None once the window closes: a command sent then is answered `gone`, and its launch waits
-    /// for the lock to start a new copy.
-    rx: Option<Receiver<mcl_ipc::Incoming>>,
+    rx: Receiver<mcl_ipc::Incoming>,
+    /// Closed as the window closes: a command sent then is answered `gone`, and its launch waits
+    /// for the lock to start a new copy. None without a channel.
+    gate: Option<mcl_ipc::Gate>,
     ctx: Arc<OnceLock<egui::Context>>,
 }
 
@@ -173,12 +178,22 @@ impl Inbox {
 
     /// The next command handed over, if any.
     fn next(&self) -> Option<mcl_ipc::Incoming> {
-        self.rx.as_ref()?.try_recv().ok()
+        self.rx.try_recv().ok()
     }
 
-    /// No more commands: the window is closing.
-    fn close(&mut self) {
-        self.rx = None;
+    /// No more commands from now on: the window is closing. Once this returns, the commands
+    /// already handed over are all in the inbox.
+    fn close(&self) {
+        if let Some(gate) = &self.gate {
+            gate.close();
+        }
+    }
+
+    /// Commands again: the window stays open after all.
+    fn open(&self) {
+        if let Some(gate) = &self.gate {
+            gate.open();
+        }
     }
 }
 
@@ -215,21 +230,25 @@ impl Shell {
     }
 
     /// The commands handed over since the last frame, then the window closing (the user's or a
-    /// second launch's `/exit`). A launch that wants the window, whose command came as the
-    /// window was closing, keeps it open: it was told its command was taken. Once the window
-    /// closes for good, no command is taken any more (they are answered `gone`, and their launch
-    /// starts a new copy once this one has let go of the lock).
+    /// second launch's `/exit`): the channel is closed first, so no command is taken any more
+    /// (they are answered `gone`, and their launch starts a new copy once this one has let go of
+    /// the lock), then what came before is taken. A launch that wants the window, whose command
+    /// came as the window was closing, keeps it open (it was told its command was taken), and the
+    /// channel opens again.
     fn take_all(&mut self, ctx: &egui::Context) {
         let mut wanted = false;
         while let Some(inc) = self.inbox.next() {
             wanted |= self.take(inc.cmd, ctx);
         }
         if ctx.input(|i| i.viewport().close_requested()) {
+            self.inbox.close();
+            while let Some(inc) = self.inbox.next() {
+                wanted |= self.take(inc.cmd, ctx);
+            }
             if wanted {
                 tracing::info!("a second launch came as the window was closing: it stays open");
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            } else {
-                self.inbox.close();
+                self.inbox.open();
             }
         }
     }
