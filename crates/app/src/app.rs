@@ -28,14 +28,20 @@ impl App {
             logo: None,
         };
         if let Some((s, page)) = start {
-            app.section = s;
-            if let Some(id) = page
-                && let Some(i) = s.pages().iter().position(|p| p.id == id)
-            {
-                app.page[s as usize] = i;
-            }
+            app.select(s, page.as_deref());
         }
         app
+    }
+
+    /// Show section `s`, on its sub-page `page` when it has one of that id (`--section`, a second
+    /// launch's `/show`).
+    pub fn select(&mut self, s: Section, page: Option<&str>) {
+        self.section = s;
+        if let Some(id) = page
+            && let Some(i) = s.pages().iter().position(|p| p.id == id)
+        {
+            self.page[s as usize] = i;
+        }
     }
 
     fn header(&mut self, ui: &Ui, o: Pos2, w: f32) {

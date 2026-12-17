@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 /// system's temporary folder, Local application data).
 const OWN: &str = crate::FOLDER;
 
-/// Proves `dir` can be written: made when it isn't there, a small file written and removed.
-/// Why not, in the system's words, when it can't.
+/// Proves `dir` can be written: made when it isn't there ([`crate::private_dir`]: never through a
+/// link), a small file written and removed. Why not, in the system's words, when it can't.
 pub fn probe(dir: &Path) -> Result<(), String> {
     try_write(dir).map_err(|(step, e)| format!("{} {step}: {e}", dir.display()))
 }
@@ -24,7 +24,7 @@ pub fn probe(dir: &Path) -> Result<(), String> {
 /// [`probe`] with the system's error, and which step failed ("can't be made", "takes no file",
 /// "keeps its files").
 pub fn try_write(dir: &Path) -> Result<(), (&'static str, std::io::Error)> {
-    std::fs::create_dir_all(dir).map_err(|e| ("can't be made", e))?;
+    crate::private_dir(dir).map_err(|e| ("can't be made", e))?;
     let file = dir.join(format!(".mcl-write-check-{}", std::process::id()));
     write_and_remove(
         &file,
@@ -35,7 +35,8 @@ pub fn try_write(dir: &Path) -> Result<(), (&'static str, std::io::Error)> {
 }
 
 /// The test write of [`try_write`]: `write` the file, then `remove` it whatever the write did (it
-/// may have made the file and failed after).
+/// may have made the file and failed after); a write that failed and left no file has nothing to
+/// remove.
 ///
 /// The remove is tried again for a moment while the file is held (an antivirus, the indexer or a
 /// backup tool opening a new file, often on Windows 7), as craft-atomic does for the rename that
@@ -50,6 +51,9 @@ fn write_and_remove(
     retry: craft_atomic::RenameRetry,
 ) -> Result<(), (&'static str, std::io::Error)> {
     let wrote = write(file);
+    if wrote.is_err() && matches!(file.try_exists(), Ok(false)) {
+        return wrote.map_err(|e| ("takes no file", e));
+    }
     let removed = craft_atomic::retry_rename(retry, || remove(file));
     wrote.map_err(|e| ("takes no file", e))?;
     // A folder whose files can't be removed can't have them replaced either (a settings file is
@@ -374,6 +378,21 @@ mod tests {
         );
         assert_eq!(got.unwrap_err().0, "takes no file");
         assert!(!file.exists(), "removed after the failed write");
+    }
+
+    /// A write that failed and made no file: nothing to remove, so no remove is tried (and none
+    /// tried again for a second, as a held file would be).
+    #[test]
+    fn a_failed_write_with_no_file_tries_no_remove() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(".mcl-write-check-1");
+        let got = write_and_remove(
+            &file,
+            |_| Err(std::io::ErrorKind::PermissionDenied.into()),
+            |_| panic!("no remove"),
+            QUICK,
+        );
+        assert_eq!(got.unwrap_err().0, "takes no file");
     }
 
     /// A folder whose files can't be removed isn't a place to write, and the probe says so.

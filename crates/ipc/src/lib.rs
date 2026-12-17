@@ -1,12 +1,16 @@
 //! Mister Cleaner's data folder, single instance and command channel.
 //!
-//! The data folder ([`data_dir`]) is `MCL_DATA_DIR` when it is set, else a writable `data` folder
-//! beside the program (portable mode), else `%APPDATA%\MisterCleaner`. The running app holds
-//! `instance.lock` there ([`instance_lock`]) and listens on a loopback port ([`serve`]), written
-//! with a random token to `ipc.json`; a second launch sends its command line ([`parse_args`])
-//! there as one JSON line carrying the token ([`Handover`]), and ends. Only connections from
-//! 127.0.0.1 with the right token are taken.
+//! The data folder ([`data_dir`]) is `MCL_DATA_DIR` when it is set (development and test builds
+//! only), else the `data` folder beside a portable copy (one with [`PORTABLE_MARKER`] beside the
+//! program), else `%APPDATA%\MisterCleaner`, else `%LOCALAPPDATA%\MisterCleaner`. Mister Cleaner
+//! runs as administrator, so a place that is or passes through a link (junction, symbolic link,
+//! mount point) is refused ([`trust`]). The running app holds `instance.lock` there
+//! ([`instance_lock`]) and listens on a loopback port ([`serve`]), written with a random token to
+//! `ipc.json`; a second launch sends its command line ([`parse_args`]) there as one JSON line
+//! carrying the token ([`Handover`]), and ends. Only connections from 127.0.0.1 with the right
+//! token are taken.
 
+pub mod trust;
 pub mod writable;
 
 use std::io::{BufRead, BufReader, Write};
@@ -19,8 +23,22 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// Gives a copy of Mister Cleaner a data folder of its own (tests, screenshots, a second copy):
-/// its own settings, lock and channel.
+/// its own settings, lock and channel. Read in development and test builds only
+/// ([`DATA_DIR_VAR_READ`]).
 pub const DATA_DIR_VAR: &str = "MCL_DATA_DIR";
+
+/// Whether [`DATA_DIR_VAR`] is read: in debug builds (tests, `cargo run`, tools/dev/shot.ps1)
+/// and builds with the `dev` feature, never in a release. Mister Cleaner always runs as
+/// administrator, and a variable any program of the user can set must not choose where it
+/// writes (#13).
+pub const DATA_DIR_VAR_READ: bool = cfg!(any(debug_assertions, feature = "dev"));
+
+/// The file beside the program that makes a copy portable: its data goes to the `data` folder
+/// beside it (made when missing), and nothing to the profile. Only the marker counts, not a
+/// `data` folder alone: an elevated app can write a `data` folder anywhere, Program Files
+/// included, so a folder that happens to be there says nothing (#13). Whoever can put the
+/// marker beside the program can replace the program itself.
+pub const PORTABLE_MARKER: &str = "mistercleaner.portable";
 
 /// The name of Mister Cleaner's folder in the profile's application data (and in the other
 /// places [`writable::app_places`] lists).
@@ -125,41 +143,120 @@ fn full(dir: PathBuf) -> PathBuf {
     std::path::absolute(&dir).unwrap_or(dir)
 }
 
-/// The app's data folder (settings, lock, channel, crash log): `MCL_DATA_DIR` when it is set
-/// (a separate copy with its own settings and channel: tests, screenshots), else a writable
-/// `data` folder beside the program (portable mode), else `%APPDATA%\MisterCleaner`.
+/// The app's data folder (settings, lock, channel, crash log), the first of these places that
+/// can be trusted ([`trust::trusted`]: neither it nor a folder above it is a link):
+///
+/// 1. `MCL_DATA_DIR` (development and test builds only, [`DATA_DIR_VAR_READ`]): a separate copy
+///    with its own settings and channel (tests, screenshots). Refused, there is no data folder:
+///    a test copy never falls back on the installed copy's;
+/// 2. the `data` folder beside a portable copy ([`PORTABLE_MARKER`]), when it can be written;
+/// 3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+///
+/// Why a place was passed over is kept for the app's log ([`data_dir_refused`]); `None` when no
+/// place can be used (the app runs on without settings, log or single instance).
 ///
 /// Worked out once per run and kept: the window may ask for it often, and the portable check
 /// writes to the disk, which a slow disk would make the window wait for.
 pub fn data_dir() -> Option<PathBuf> {
-    static RESOLVED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    resolved().dir
+}
+
+/// Why each place before the data folder was passed over (a link on the way, a portable `data`
+/// folder that can't be written), in order: [`data_dir`] is worked out before the log starts,
+/// so the app logs these once it does. Empty when the first place was taken.
+pub fn data_dir_refused() -> Vec<String> {
+    resolved().refused
+}
+
+/// What [`data_dir`] worked out: the folder, and why the places before it were passed over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Resolved {
+    dir: Option<PathBuf>,
+    refused: Vec<String>,
+}
+
+fn resolved() -> Resolved {
+    static RESOLVED: OnceLock<Resolved> = OnceLock::new();
     once(&RESOLVED, || {
-        choose_data_dir(chosen_dir(), portable_dir, dirs::data_dir)
+        choose_data_dir(
+            chosen_dir(),
+            || portable_folder(&program_dir()?),
+            profile_places,
+            trust::trusted,
+            writable::probe,
+        )
     })
 }
 
-/// `MCL_DATA_DIR`, when it is set and not empty.
+/// `MCL_DATA_DIR`, when it is read in this build ([`DATA_DIR_VAR_READ`]), set and not empty.
 fn chosen_dir() -> Option<PathBuf> {
-    std::env::var_os(DATA_DIR_VAR)
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
+    chosen_from(std::env::var_os(DATA_DIR_VAR), DATA_DIR_VAR_READ)
 }
 
-/// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else
-/// Mister Cleaner's folder in the profile's application data. Each later one is looked for only
-/// when the earlier ones aren't there.
+/// [`chosen_dir`] for the variable's value `var`, in a build that reads it (`read`) or not.
+fn chosen_from(var: Option<std::ffi::OsString>, read: bool) -> Option<PathBuf> {
+    var.filter(|d| read && !d.is_empty()).map(PathBuf::from)
+}
+
+/// Mister Cleaner's folder in the profile's application data, Roaming then Local.
+fn profile_places() -> Vec<PathBuf> {
+    let mut places: Vec<PathBuf> = [dirs::data_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join(FOLDER))
+        .collect();
+    places.dedup();
+    places
+}
+
+/// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else the
+/// first of the profile's places, each taken only when `trust` accepts it (and, the portable one,
+/// when `probe` can write in it). Each later place is looked for only when the earlier ones
+/// aren't there or were refused.
 fn choose_data_dir(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
-    profile: impl FnOnce() -> Option<PathBuf>,
-) -> Option<PathBuf> {
+    profile: impl FnOnce() -> Vec<PathBuf>,
+    trust: impl Fn(&Path) -> Result<(), String>,
+    probe: impl Fn(&Path) -> Result<(), String>,
+) -> Resolved {
+    let mut refused = Vec::new();
     if let Some(dir) = chosen {
-        return Some(full(dir));
+        let dir = full(dir);
+        return match trust(&dir) {
+            Ok(()) => Resolved {
+                dir: Some(dir),
+                refused,
+            },
+            Err(why) => {
+                refused.push(format!("{DATA_DIR_VAR}: {why}"));
+                Resolved { dir: None, refused }
+            }
+        };
     }
     if let Some(dir) = portable() {
-        return Some(dir);
+        match trust(&dir).and_then(|()| probe(&dir)) {
+            Ok(()) => {
+                return Resolved {
+                    dir: Some(dir),
+                    refused,
+                };
+            }
+            Err(why) => refused.push(format!("portable copy: {why}")),
+        }
     }
-    Some(profile()?.join(FOLDER))
+    for dir in profile() {
+        match trust(&dir) {
+            Ok(()) => {
+                return Resolved {
+                    dir: Some(dir),
+                    refused,
+                };
+            }
+            Err(why) => refused.push(why),
+        }
+    }
+    Resolved { dir: None, refused }
 }
 
 /// `cell`'s value, worked out by `make` the first time only.
@@ -167,26 +264,53 @@ fn once<T: Clone>(cell: &OnceLock<T>, make: impl FnOnce() -> T) -> T {
     cell.get_or_init(make).clone()
 }
 
-/// Create the data folder `dir` (Windows: the profile's own access rules keep it the user's).
+/// How a folder of Mister Cleaner's own is made when it isn't there ([`set_folder_maker`]).
+type FolderMaker = fn(&Path) -> std::io::Result<()>;
+
+static MAKER: OnceLock<FolderMaker> = OnceLock::new();
+
+/// How the folders Mister Cleaner makes are made from now on (the data folder, a portable
+/// `data` folder, the places of [`writable`]): set once, by the app at its start, to make each
+/// with its own access rule (Windows, #13). Unset (tests, tools): `create_dir_all`. False when
+/// one was set already.
+pub fn set_folder_maker(make: FolderMaker) -> bool {
+    MAKER.set(make).is_ok()
+}
+
+/// Make the folder `dir` when it isn't there (as [`set_folder_maker`] says), checking before and
+/// after that neither it nor a folder above it is a link ([`trust::trusted`]): checked again
+/// here, after [`data_dir`] chose it, because a link could have been put in its place since.
+/// Refused: nothing is made.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)
+    let trusted = || {
+        trust::trusted(dir)
+            .map_err(|why| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why))
+    };
+    trusted()?;
+    if !dir.is_dir() {
+        match MAKER.get() {
+            Some(make) => make(dir)?,
+            None => std::fs::create_dir_all(dir)?,
+        }
+    }
+    trusted()
 }
 
 /// Write `bytes` to `path` atomically (a reader sees the old file or the new one, never half of
-/// one), readable by its owner only where the system has such modes (Windows: the profile's own
-/// access rules).
+/// one), readable by its owner only where the system has such modes (Windows: the folder's
+/// access rules, [`set_folder_maker`]).
 pub fn private_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     craft_atomic::WriteOptions::default()
         .with_new_file_permissions(craft_atomic::NewFilePermissions::Private)
         .atomic_write(path, bytes)
 }
 
-/// Portable mode: the `data` folder beside the program, when it exists and can be written
-/// (else the profile's folder is used). Nothing is written to the registry in this mode.
-/// Asked once per run and kept, like [`data_dir`].
+/// Portable mode: the `data` folder beside the program, when the program is a portable copy
+/// ([`PORTABLE_MARKER`]) and that folder is the data folder ([`data_dir`]: it can be trusted and
+/// written). Nothing is written to the registry in this mode.
 pub fn portable_dir() -> Option<PathBuf> {
-    static PORTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    once(&PORTABLE, || portable_in(&program_dir()?))
+    let dir = portable_folder(&program_dir()?)?;
+    (data_dir().as_ref() == Some(&dir)).then_some(dir)
 }
 
 /// The folder the program is in.
@@ -194,32 +318,18 @@ fn program_dir() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.to_owned())
 }
 
-/// The portable data folder of a program in `program_dir`: its `data` folder, when it is there
-/// and a test write in it works.
-fn portable_in(program_dir: &Path) -> Option<PathBuf> {
-    let dir = portable_folder(program_dir)?;
-    match writable::probe(&dir) {
-        Ok(()) => Some(dir),
-        Err(why) => {
-            tracing::warn!("portable copy: {why}: its data goes to the profile's folder");
-            None
-        }
-    }
-}
-
-/// The `data` folder beside the program, when it is there (written or not).
+/// The `data` folder of a portable copy in `program_dir` (one with [`PORTABLE_MARKER`] beside
+/// it), there or not yet. None for a copy without the marker.
 fn portable_folder(program_dir: &Path) -> Option<PathBuf> {
-    let dir = program_dir.join("data");
-    dir.is_dir().then_some(dir)
+    program_dir
+        .join(PORTABLE_MARKER)
+        .is_file()
+        .then(|| program_dir.join("data"))
 }
 
-/// A portable copy whose `data` folder can't be written (a write-protected USB stick, a folder
-/// such as Program Files): that folder, while the profile's is used instead ([`data_dir`]), so the
-/// app can say so. `None` for an installed copy, a working portable one, or `MCL_DATA_DIR`.
-///
-/// Program Files is write-protected only for a program that isn't elevated: Mister Cleaner runs as
-/// administrator, so there it can write a `data` folder an unelevated program could have placed
-/// (whether to trust such a folder is the app's wiring's decision, not this function's).
+/// A portable copy whose `data` folder can't be used (a write-protected USB stick, a link): that
+/// folder, while the profile's is used instead ([`data_dir`]), so the app can say so. `None` for
+/// an installed copy, a working portable one, or `MCL_DATA_DIR`.
 pub fn portable_read_only() -> Option<PathBuf> {
     if chosen_dir().is_some() || portable_dir().is_some() {
         return None;

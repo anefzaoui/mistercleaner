@@ -296,3 +296,322 @@ pub fn machine() -> Machine {
         optical,
     }
 }
+
+// ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
+// installer looks for, the window coming forward, and what the log's first line says. ----
+
+/// This process's token, opened for queries and closed when dropped.
+struct Token(windows_sys::Win32::Foundation::HANDLE);
+
+impl Token {
+    fn open() -> Option<Token> {
+        use windows_sys::Win32::Security::TOKEN_QUERY;
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let mut h = std::ptr::null_mut();
+        // SAFETY: this process's pseudo-handle; `h` receives the token's handle.
+        (unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut h) } != 0)
+            .then_some(Token(h))
+    }
+
+    /// The token's information of `class`, in a buffer aligned for the structure it holds.
+    fn info(
+        &self,
+        class: windows_sys::Win32::Security::TOKEN_INFORMATION_CLASS,
+    ) -> Option<Vec<u64>> {
+        use windows_sys::Win32::Security::GetTokenInformation;
+        let mut len = 0u32;
+        // SAFETY: asks for the size only (no buffer).
+        unsafe { GetTokenInformation(self.0, class, std::ptr::null_mut(), 0, &mut len) };
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buf` holds at least `len` bytes, 8-byte aligned, and outlives the call.
+        let ok =
+            unsafe { GetTokenInformation(self.0, class, buf.as_mut_ptr().cast(), len, &mut len) };
+        (ok != 0).then_some(buf)
+    }
+}
+
+impl Drop for Token {
+    fn drop(&mut self) {
+        // SAFETY: the token's handle, opened by `open`, closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
+    }
+}
+
+/// Whether this process runs elevated (as administrator); None when Windows doesn't say.
+pub fn is_elevated() -> Option<bool> {
+    use windows_sys::Win32::Security::{TOKEN_ELEVATION, TokenElevation};
+    let buf = Token::open()?.info(TokenElevation)?;
+    // SAFETY: GetTokenInformation wrote a TOKEN_ELEVATION at the buffer's start.
+    let e = unsafe { &*(buf.as_ptr() as *const TOKEN_ELEVATION) };
+    Some(e.TokenIsElevated != 0)
+}
+
+/// A string Windows allocated (LocalAlloc), read and freed.
+///
+/// # Safety
+/// `p` is a NUL-terminated UTF-16 string from LocalAlloc, used by nothing else afterwards.
+unsafe fn take_local_string(p: *mut u16) -> String {
+    // SAFETY: as the caller promises; the string is read up to its NUL, then freed once.
+    unsafe {
+        let mut n = 0;
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+        windows_sys::Win32::Foundation::LocalFree(p.cast());
+        s
+    }
+}
+
+/// The account this process runs as, as a SID ("S-1-5-21-..."): the owner in the access rule
+/// of the folders MCL makes. Not logged.
+fn user_sid() -> Option<String> {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    use windows_sys::Win32::Security::{TOKEN_USER, TokenUser};
+    let buf = Token::open()?.info(TokenUser)?;
+    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start; its SID points into
+    // the same buffer, alive for this call.
+    let user = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+    let mut s = std::ptr::null_mut();
+    // SAFETY: a valid SID; `s` receives a LocalAlloc'd string.
+    if unsafe { ConvertSidToStringSidW(user.User.Sid, &mut s) } == 0 {
+        return None;
+    }
+    // SAFETY: the string ConvertSidToStringSidW allocated, used only here.
+    Some(unsafe { take_local_string(s) })
+}
+
+/// The access rule (SDDL) of every folder MCL makes (#13): protected, so nothing is inherited
+/// from the folder above (a portable copy's folder may let every user write); full control for
+/// this account, the Administrators and the system, passed on to what the folder holds; no one
+/// else.
+fn private_rule(sid: &str) -> String {
+    format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+}
+
+/// mcl-ipc's folder maker (`set_folder_maker`, startup.rs): `dir` and each missing folder above it,
+/// made with [`private_rule`]. A folder that is there already, in any form, is left as it is (a
+/// link among them is mcl-ipc's to refuse, checked after).
+pub fn make_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    let sid = user_sid().ok_or_else(|| std::io::Error::other("this account's SID wasn't given"))?;
+    let rule = wide(&private_rule(&sid));
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated rule; `sd` receives a LocalAlloc'd descriptor, freed below.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            rule.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    };
+    if made == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let result = make_dirs_with(dir, sd);
+    // SAFETY: the descriptor allocated above, no longer used.
+    unsafe { windows_sys::Win32::Foundation::LocalFree(sd) };
+    result
+}
+
+/// The missing folders of `dir` (topmost first), each made with the security descriptor `sd`.
+fn make_dirs_with(
+    dir: &std::path::Path,
+    sd: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+    let missing: Vec<&std::path::Path> = dir
+        .ancestors()
+        .take_while(|p| !p.as_os_str().is_empty() && std::fs::symlink_metadata(p).is_err())
+        .collect();
+    for part in missing.into_iter().rev() {
+        let path: Vec<u16> = part.as_os_str().encode_wide().chain(Some(0)).collect();
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd,
+            bInheritHandle: 0,
+        };
+        // SAFETY: a NUL-terminated path; `sa` and its descriptor outlive the call.
+        if unsafe { CreateDirectoryW(path.as_ptr(), &sa) } == 0 {
+            let e = std::io::Error::last_os_error();
+            // Made in between (another start): left as it is.
+            if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A folder's access rule (its DACL, as SDDL), for tests.
+#[cfg(test)]
+fn folder_rule(dir: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
+        SDDL_REVISION_1, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated path; `sd` receives a LocalAlloc'd descriptor, freed below.
+    let r = unsafe {
+        GetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    let mut s = std::ptr::null_mut();
+    // SAFETY: the descriptor just read; `s` receives a LocalAlloc'd string.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut s,
+            std::ptr::null_mut(),
+        )
+    };
+    // SAFETY: the descriptor allocated by GetNamedSecurityInfoW, no longer used.
+    unsafe { windows_sys::Win32::Foundation::LocalFree(sd) };
+    // SAFETY: the string just allocated, used only here.
+    (ok != 0).then(|| unsafe { take_local_string(s) })
+}
+
+/// A named mutex held while the app runs (`MisterCleaner.Running`), so the installer can tell
+/// (Inno Setup's `AppMutex`) and wait for `/exit` before replacing or removing the program. The
+/// handle closes with the process.
+pub fn mark_running() {
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    let name = wide("MisterCleaner.Running");
+    // SAFETY: a NUL-terminated name; the handle is kept on purpose for the process's life.
+    unsafe {
+        CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+    }
+}
+
+/// Let the process `pid` (the running copy, from a second launch) come to the front: this
+/// launch's right to the foreground, if it has one (the user just started it), passed on.
+pub fn allow_foreground(pid: u32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+    // SAFETY: a plain call; it fails harmlessly when this process has no right to pass on.
+    unsafe {
+        AllowSetForegroundWindow(pid);
+    }
+}
+
+/// The main window brought forward for a second launch's `/show` (instance.rs): restored when
+/// minimized, then made the foreground window, which Windows allows with the right the second
+/// launch passed on ([`allow_foreground`]). Refused, its taskbar button flashes until it is
+/// clicked, as Windows has a program in the background ask for the user's eye; no made-up input
+/// and no joined threads. Whether it is the foreground window now.
+pub fn come_forward(h: &impl raw_window_handle::HasWindowHandle) -> bool {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow, IsIconic,
+        SW_RESTORE, SetForegroundWindow, ShowWindow,
+    };
+    let Ok(handle) = h.window_handle() else {
+        return false;
+    };
+    let RawWindowHandle::Win32(w) = handle.as_raw() else {
+        return false;
+    };
+    let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: the live main window's handle, on its own thread.
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        if SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd {
+            return true;
+        }
+        let flash = FLASHWINFO {
+            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+            hwnd,
+            dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+            uCount: 0,
+            dwTimeout: 0,
+        };
+        FlashWindowEx(&flash);
+    }
+    false
+}
+
+/// Windows' name, edition, version and build for the log's first line: "Windows 11 Pro 64-bit
+/// (24H2, build 26100)".
+pub fn windows_version() -> String {
+    let cur = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    let (os, _) = system_lines();
+    let release = reg_string(cur, "DisplayVersion").or_else(|| reg_string(cur, "ReleaseId"));
+    let build = reg_string(cur, "CurrentBuildNumber").unwrap_or_else(|| "?".into());
+    match release {
+        Some(r) => format!("{os} ({r}, build {build})"),
+        None => format!("{os} (build {build})"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The folders MCL makes have their own rule: protected (nothing inherited), full control for
+    /// this account, the Administrators and the system only; a file made inside gets the same.
+    /// A folder that was there already keeps its own.
+    #[test]
+    fn the_folders_mcl_makes_have_their_own_access_rule() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("MisterCleaner");
+        let dir = top.join("logs");
+        make_private_dir(&dir).unwrap();
+        let sid = user_sid().unwrap();
+        for made in [&top, &dir] {
+            let rule = folder_rule(made).unwrap();
+            assert!(rule.starts_with("D:P"), "protected: {rule}");
+            assert_eq!(rule.matches('(').count(), 3, "three entries: {rule}");
+            for who in [sid.as_str(), "BA", "SY"] {
+                assert!(rule.contains(&format!(";FA;;;{who})")), "{who} in {rule}");
+            }
+            assert!(!rule.contains("(D;"), "no deny: {rule}");
+        }
+        let file = dir.join("mcl.log");
+        std::fs::write(&file, b"x").unwrap();
+        let rule = folder_rule(&file).unwrap();
+        assert_eq!(rule.matches('(').count(), 3, "{rule}");
+        assert!(rule.contains(&sid), "{rule}");
+        // Already there: left alone (the temporary folder keeps what it inherits).
+        let before = folder_rule(tmp.path()).unwrap();
+        make_private_dir(tmp.path()).unwrap();
+        assert_eq!(folder_rule(tmp.path()).unwrap(), before);
+        assert!(!before.starts_with("D:P"), "{before}");
+    }
+
+    #[test]
+    fn the_start_line_facts() {
+        assert!(
+            windows_version().starts_with("Windows"),
+            "{}",
+            windows_version()
+        );
+        assert!(is_elevated().is_some());
+        assert!(user_sid().unwrap().starts_with("S-1-5-"));
+    }
+}

@@ -15,6 +15,10 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
+[features]
+# Reads MCL_DATA_DIR in a release build too (a release-built test copy); debug builds always do.
+dev = []
+
 [dev-dependencies]
 tempfile.workspace = true
 

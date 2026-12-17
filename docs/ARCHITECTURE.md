@@ -5,9 +5,38 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
-| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports. The app doesn't use it yet |
-| `crates/ipc` (`mcl-ipc`) | the data folder (`MCL_DATA_DIR`, else a writable `data` folder beside the program, else `%APPDATA%\MisterCleaner`), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`). The app doesn't use it yet |
-| `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info. The app doesn't use it yet |
+| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports |
+| `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
+| `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
+
+## The data folder
+
+Mister Cleaner always runs as administrator, while the places its data goes can be changed by any
+program of the user, unelevated. So the data folder is the first of these places that is neither
+a link (a junction, symbolic link or mount point) nor under one (`trust.rs`):
+
+1. `MCL_DATA_DIR`, read in debug builds (tests, `cargo run`, `tools/dev/shot.ps1`) and with the
+   `dev` feature only; a release ignores it. Refused, there is no data folder: a test copy never
+   falls back on the installed copy's.
+2. A portable copy's `data` folder: a copy is portable when the file `mistercleaner.portable` is
+   beside the program (a `data` folder alone is not enough: an elevated app can write one
+   anywhere, Program Files included). The folder is made when missing, and must take a test write.
+3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+
+Why a place was passed over goes to the log. The folder is checked again each time it is made or
+used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`): full control for
+the account, the Administrators and the system, nothing inherited, no one else. With no usable
+place, the app runs without a log, settings or single instance.
+
+## One running copy
+
+The first copy takes `instance.lock`, marks itself running (the named mutex
+`MisterCleaner.Running`, for the installer) and listens before its window opens. A second launch
+hands its command line over and ends: `/show <section>` (or `--section`) selects that section and
+brings the window forward, a plain launch brings it forward, `/exit` closes it. Debug test copies
+run with `MCL_NO_FOREGROUND=1` never take the foreground.
+
+## The log
 
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
@@ -20,13 +49,15 @@ The app's own files:
 |---|---|
 | `main.rs` | the program: calls `lib.rs`'s `main`, nothing else |
 | `lib.rs` | start: the command line picks the role (the app, `--measure`, the `--crash-monitor` stub); the app's options (`--section`, `MCL_POS`), fonts, window, icon |
+| `startup.rs` | the folders' access rule, the log's start (its first lines: version, Windows, elevation, the data folder) and its end |
+| `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
 | `app.rs` | the main window: header, sidebar, bottom bar, the selected section |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `metrics.rs` | every measured size, position and colour of the window's frame |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls, our own drawn icons |
-| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, DWM) |
+| `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, DWM, the folders' access rule, elevation, the running mark, the window coming forward) |
 
 The window is laid out by measured pixel positions, not by egui's flowing layout, so it can match
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which

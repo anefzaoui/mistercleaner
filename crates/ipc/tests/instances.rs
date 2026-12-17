@@ -229,8 +229,9 @@ fn another_data_folder_is_another_instance() {
     assert_eq!(same.said("LOCK", WAIT), "false");
 }
 
-/// The data folder of a copy started for real: `MCL_DATA_DIR`, else a writable `data` folder
-/// beside the program, else the profile's (only worked out here: nothing is made there).
+/// The data folder of a copy started for real: `MCL_DATA_DIR`, else the `data` folder of a
+/// portable copy (the marker file beside the program), else the profile's (only worked out here:
+/// nothing is made there).
 #[test]
 fn the_data_folder_of_a_real_copy() {
     let tmp = tempfile::tempdir().unwrap();
@@ -248,13 +249,20 @@ fn the_data_folder_of_a_real_copy() {
     assert!(!profile.starts_with(&shown(tmp.path())), "{profile}");
     assert_eq!(copy.said("READONLY", WAIT), "-");
 
-    // Portable: the `data` folder beside it.
+    // A `data` folder alone doesn't make a copy portable (an elevated app can write one in
+    // Program Files too): still the profile's folder.
     std::fs::create_dir(&portable).unwrap();
+    let copy = Copy::start(&program, "where", &[], None);
+    assert_eq!(copy.said("DATA", WAIT), profile);
+    assert_eq!(copy.said("READONLY", WAIT), "-");
+
+    // Portable: the marker beside the program, and its `data` folder is used.
+    std::fs::write(bin.join(mcl_ipc::PORTABLE_MARKER), b"").unwrap();
     let copy = Copy::start(&program, "where", &[], None);
     assert_eq!(copy.said("DATA", WAIT), shown(&portable));
     assert_eq!(copy.said("READONLY", WAIT), "-");
 
-    // `MCL_DATA_DIR` first, even with a portable folder there.
+    // `MCL_DATA_DIR` first (this test program is a debug build), even for a portable copy.
     let chosen = tmp.path().join("chosen");
     let copy = Copy::start(&program, "where", &[], Some(&chosen));
     assert_eq!(copy.said("DATA", WAIT), shown(&chosen));
@@ -268,6 +276,33 @@ fn the_data_folder_of_a_real_copy() {
         assert_eq!(copy.said("DATA", WAIT), profile);
         assert_eq!(copy.said("READONLY", WAIT), shown(&portable));
     }
+}
+
+/// A junction given as the data folder (planted, as any program of the user could): the copy has
+/// no data folder, takes no lock, and nothing is written where the junction points.
+#[cfg(windows)]
+#[test]
+fn a_junction_as_the_data_folder_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let link = tmp.path().join("link");
+    let ok = Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(&link)
+        .arg(&target)
+        .stdout(Stdio::null())
+        .status()
+        .expect("cmd runs")
+        .success();
+    assert!(ok, "the junction was made");
+    let copy = Copy::start(&me(), "where", &[], Some(&link));
+    assert_eq!(copy.said("DATA", WAIT), "-");
+    let copy = Copy::start(&me(), "lock", &[], Some(&link));
+    assert_eq!(copy.said("LOCK", WAIT), "false");
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
 }
 
 /// Writing into a folder denied to everyone (an access rule), for as long as it lives.

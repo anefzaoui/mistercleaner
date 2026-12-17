@@ -4,9 +4,11 @@
 
 mod app;
 mod icons;
+mod instance;
 mod metrics;
 mod nav;
 mod pages;
+mod startup;
 mod text;
 mod widgets;
 #[cfg(windows)]
@@ -21,12 +23,7 @@ fn start_section() -> Option<(nav::Section, Option<String>)> {
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--section" {
-            let v = args.next()?;
-            let (s, page) = match v.split_once('/') {
-                Some((s, p)) => (s.to_string(), Some(p.to_string())),
-                None => (v, None),
-            };
-            return nav::Section::from_id(&s).map(|s| (s, page));
+            return nav::target(&args.next()?);
         }
     }
     None
@@ -123,20 +120,32 @@ pub fn main() -> std::process::ExitCode {
         }
         // A stub: the crash monitor (issue #5's crash watcher) takes this role over.
         Role::CrashMonitor => std::process::ExitCode::from(CRASH_MONITOR_NOT_BUILT),
-        Role::App => match app() {
-            Ok(()) => std::process::ExitCode::SUCCESS,
-            // As `main` returning the error would.
-            Err(e) => {
-                eprintln!("Error: {e:?}");
-                std::process::ExitCode::FAILURE
-            }
-        },
+        Role::App => {
+            let code = match app() {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                // As `main` returning the error would.
+                Err(e) => {
+                    tracing::error!("the window ended with an error: {e}");
+                    eprintln!("Error: {e:?}");
+                    std::process::ExitCode::FAILURE
+                }
+            };
+            startup::end();
+            code
+        }
     }
 }
 
-/// The main window.
+/// The main window, unless another copy runs: then this launch hands it its command line
+/// (instance.rs) and ends.
 fn app() -> eframe::Result {
-    let start = start_section();
+    startup::harden();
+    let instance::Claim::Runs(instance) = instance::claim() else {
+        return Ok(());
+    };
+    startup::begin_log();
+    let inbox = instance.serve();
+    let start = start_section().or_else(|| instance.start());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Mister Cleaner")
         .with_icon(Arc::new(window_icon()))
@@ -164,7 +173,8 @@ fn app() -> eframe::Result {
             win32::light_title_bar(cc);
             cc.egui_ctx.set_fonts(fonts());
             cc.egui_ctx.set_visuals(egui::Visuals::light());
-            Ok(Box::new(app::App::new(start)))
+            inbox.window_is(&cc.egui_ctx);
+            Ok(Box::new(instance::Shell::new(app::App::new(start), inbox)))
         }),
     )
 }

@@ -12,10 +12,20 @@ publish.workspace = true
 name = "mistercleaner"
 path = "src/main.rs"
 
+[features]
+# A release build that still reads the test switches (MCL_DATA_DIR, MCL_NO_FOREGROUND), for a
+# release-built test copy; debug builds always read them.
+dev = ["mcl-ipc/dev"]
+
 [dependencies]
 eframe.workspace = true
 egui.workspace = true
 image.workspace = true
+# The data folder, single instance and second launches' commands; the log.
+mcl-crash.workspace = true
+mcl-ipc.workspace = true
+mcl-version.workspace = true
+tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
@@ -23,8 +33,11 @@ windows-sys.workspace = true
 raw-window-handle.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
-# Embeds the program's icon (build.rs).
-winresource = "0.1"
+# Embeds the program's icon and version info (build.rs).
+mcl-version = { workspace = true, features = ["winres"] }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

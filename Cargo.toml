@@ -15,6 +15,8 @@ publish = false
 mcl-ipc = { path = "crates/ipc" }
 # The version and its forms (Windows' four numbers, the tag, ordering).
 mcl-version = { path = "crates/version" }
+# The log (and later the crash reports).
+mcl-crash = { path = "crates/crash" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -35,6 +37,13 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Registry",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
+    # The data folder's access rule, elevation, the running mark, the window coming forward
+    # (win32.rs, #41).
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 raw-window-handle = "0.6"
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
