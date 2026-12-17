@@ -1,0 +1,15 @@
+//! How Windows sees the processors: packages, cores and their threads, caches, NUMA nodes and
+//! processor groups, read from `GetLogicalProcessorInformationEx(RelationAll)`'s buffer
+//! (Windows 7 and later), parsed here from its bytes as winnt.h lays the records out, so
+//! fixtures test it.
+//!
+//! Windows 7 and 8 fill fewer fields: a core's efficiency class is 0 before Windows 10 (and on
+//! every processor without two kinds of cores), dies come with Windows 10, modules with Windows
+//! 11; Windows 7's cache and NUMA records have no group count (one group mask, read as one).
+
+/// A logical processor, as Windows numbers it: its group and its number in the group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Lp {
+    pub group: u16,
+    pub number: u8,
+}
