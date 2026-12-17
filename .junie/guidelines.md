@@ -116,7 +116,13 @@ with [README.md](../README.md), [ROADMAP.md](../ROADMAP.md) and [docs/ARCHITECTU
 7. Every change updates [ROADMAP.md](../ROADMAP.md) (move its item, keep statuses true). Every request
    is an issue on GitHub (anefzaoui/mistercleaner) before the first change, in public-safe words;
    commits and PRs name it ("Refs #n").
-8. Build output, VMs, ISOs and recordings go where the maintainer's machine keeps them
+8. **Nothing on the maintainer's screen, nothing that takes his focus.** He and other agents work on
+   this PC at the same time. No program an agent starts may open a window there: no terminal, no
+   dialog, no app window, no browser. The app is a windowed program in every build (no console);
+   a test copy opens on the monitor the private notes name, never activated (`MCL_POS`, as
+   `tools/dev/shot.ps1` does); a process that would open a window anyway is a bug to fix before
+   running it. Keep the load polite: few builders at a time, limited build threads.
+9. Build output, VMs, ISOs and recordings go where the maintainer's machine keeps them
    (`tools/dev/local.ps1`, git-ignored, and the private notes), never filling the system disk.
 
 ## More commands
