@@ -280,6 +280,25 @@ class Analyze(unittest.TestCase):
             d = affected.analyze(["crates/egui/src/lib.rs"], affected.load_graph(root))
         self.assertEqual(d.cargo_args(), "-p t-app -p t-egui")
 
+    def test_patched_member_used_through_an_outside_crate_runs_every_member(self):
+        # The app names only eframe (from crates.io), which builds with the patched winit fork.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"winit": "", "app": '[dependencies]\neframe = "0.37"\n',
+                                         "lone": ""},
+                             '[patch.crates-io]\nwinit = { path = "crates/winit" }\n')
+            d = affected.analyze(["crates/winit/src/lib.rs"], affected.load_graph(root))
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-lone -p t-winit")
+        self.assertEqual(d.affected["t-app"],
+                         "may build t-winit through an outside crate ([patch] or [replace])")
+
+    def test_replaced_member_runs_every_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"fork": "", "app": "", "lone": ""},
+                             '[replace]\n"https://github.com/rust-lang/crates.io-index#winit@0.30.0"'
+                             ' = { path = "crates/fork" }\n')
+            d = affected.analyze(["crates/fork/src/lib.rs"], affected.load_graph(root))
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-fork -p t-lone")
+
     def test_base_crate_runs_its_dependents(self):
         d = affected.analyze(["crates/base/src/lib.rs"], chain())
         self.assertEqual(d.cargo_args(), "-p t-app -p t-base -p t-mid")
