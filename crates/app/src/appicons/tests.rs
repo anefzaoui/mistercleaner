@@ -404,3 +404,29 @@ fn the_number_of_entries_is_bounded_too() {
     }
     assert!(l.lock().entries.len() <= 3);
 }
+
+#[test]
+fn fitting_keeps_the_shape_and_centres_it() {
+    // A 4 x 2 opaque red bar made 8 x 8: 8 x 4, centred, transparent above and below.
+    let bar = Pixels {
+        w: 4,
+        h: 2,
+        rgba: [255, 0, 0, 255].repeat(8),
+    };
+    let f = fit(bar, 8);
+    assert_eq!((f.w, f.h), (8, 8));
+    let a = |x: u32, y: u32| f.rgba[((y * 8 + x) * 4 + 3) as usize];
+    assert_eq!(a(4, 0), 0);
+    assert_eq!(a(4, 7), 0);
+    assert!(a(4, 3) > 200 && a(4, 4) > 200);
+    // Edges keep their colour: no darkening from transparent black.
+    let i = ((3 * 8 + 4) * 4) as usize;
+    assert_eq!(&f.rgba[i..i + 3], &[255, 0, 0]);
+    // The right size already: as it is.
+    let sq = Pixels {
+        w: 2,
+        h: 2,
+        rgba: vec![9; 16],
+    };
+    assert_eq!(fit(sq.clone(), 2), sq);
+}
