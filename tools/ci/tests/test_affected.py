@@ -75,3 +75,8 @@ class Globs(unittest.TestCase):
         self.assertFalse(affected.matches("Cargo_toml", "Cargo.toml"))
         self.assertTrue(affected.matches("LICENSE-MIT", "LICENSE*"))
 
+    def test_whole_path_only(self):
+        self.assertFalse(affected.matches("x/Cargo.toml", "Cargo.toml"))
+        self.assertFalse(affected.matches("Cargo.toml.bak", "Cargo.toml"))
+
+
