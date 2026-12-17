@@ -11,13 +11,16 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 /// Before anything asks for the data folder: every folder mcl-ipc makes from now on (the data
 /// folder, a portable copy's `data` folder, the log's folder) gets the access rule of
 /// `win32::make_private_dir` (the Administrators and the system; this account, to read only when
-/// elevated), and a link on the way is passed when an administrator made it
-/// (`win32::link_kept_by_admin`: a profile moved to another disk).
+/// elevated); a link on the way is passed when an administrator made it and keeps it
+/// (`win32::link_kept_by_admin`: a profile moved to another disk); and the data folder is held
+/// for the run once taken (`win32::hold_dir`: it can't be moved away and replaced, and an
+/// elevated copy takes only a folder the user's unelevated programs neither made nor can change).
 pub fn harden() {
     #[cfg(windows)]
     {
         mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
         mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
+        mcl_ipc::set_folder_hold(crate::win32::hold_dir);
     }
 }
 
@@ -42,11 +45,15 @@ pub fn begin_log(alone: Option<&str>) {
         Ok(()) => None,
         Err(why) => {
             let fallback = fallback_dir();
-            if let Err(e) = start_in(&fallback) {
-                eprintln!("no log: {why}; {} ({e})", fallback.display());
-                return;
+            let started = mcl_ipc::take_dir(&fallback)
+                .and_then(|held| start_in(&held).map(|()| held).map_err(|e| e.to_string()));
+            match started {
+                Ok(held) => Some((why, held)),
+                Err(e) => {
+                    eprintln!("no log: {why}; {} ({e})", fallback.display());
+                    return;
+                }
             }
-            Some((why, fallback))
         }
     };
     tracing::info!("{}", start_line());
@@ -90,7 +97,7 @@ fn start_in(data: &std::path::Path) -> std::io::Result<()> {
 
 /// Where a run with no data folder logs: a new folder in the temporary folder, under a name no
 /// other program can guess beforehand (`MisterCleaner-` and 16 random hex digits), made with the
-/// access rule of the app's folders.
+/// access rule of the app's folders and held as the data folder is (`mcl_ipc::take_dir`).
 fn fallback_dir() -> std::path::PathBuf {
     let token = mcl_ipc::random_token();
     std::env::temp_dir().join(format!("{}-{}", mcl_ipc::FOLDER, &token[..16]))
