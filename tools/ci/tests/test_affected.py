@@ -226,6 +226,13 @@ class Manifests(unittest.TestCase):
                      '[patch.crates-io]\negui = { path = "../egui" }\n')
         self.assertEqual(g.deps["t-app"], set())
 
+    def test_patch_in_the_cargo_configuration_is_listed(self):
+        # `.cargo/**` runs everything, but a later change to the member itself is judged by the
+        # graph: without this, only the crates naming it by path would run.
+        g = graph_of({"winit": "", "app": ""}, config={
+            "config.toml": '[patch.crates-io]\nwinit = { path = "crates/winit" }\n'})
+        self.assertEqual(g.patched, {"t-winit"})
+
     def test_exclude(self):
         g = graph_of({"a": "", "b": ""}, 'exclude = ["crates/b"]\n'.replace("exclude", "exclude"))
         # `exclude` under [workspace]: written right after members by workspace().
