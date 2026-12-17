@@ -33,9 +33,10 @@ INCLUDE_CONCAT_DIR = re.compile(
     r'include(?:_str|_bytes)?!\(\s*concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
 INCLUDE_CONCAT = re.compile(r'include(?:_str|_bytes)?!\(\s*concat!\(\s*"([^"]+)"')
 MANIFEST_CONCAT = re.compile(r'concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
-# format!("{}/../../x", env!("CARGO_MANIFEST_DIR")): the text after the crate's folder.
-MANIFEST_FORMAT = re.compile(
-    r'format!\(\s*"\{\}([^"]*)"\s*,\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
+# format!("{}/../../x", env!("CARGO_MANIFEST_DIR")): its format string, whose first placeholder
+# (`{}`, `{0}` or `{name}`, with or without a `:spec`) may stand for the crate's folder.
+FORMAT = re.compile(r'format!\(\s*"((?:[^"\\]|\\.)*)"')
+FORMAT_HEAD = re.compile(r'\{(\w*)(?::[^{}]*)?\}')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
 UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
@@ -78,13 +79,28 @@ def macro_args(text: str, pos: int) -> list[str]:
 
 
 def manifest_formats(text: str, crate: Path) -> list[Path]:
-    """The paths `format!("{}...", env!("CARGO_MANIFEST_DIR"), ...)` builds. A further `{...}`
-    can't be known here: the folder before it stands for every file it could name."""
+    """The paths a `format!` builds on the crate's folder: `format!("{}/../../x",
+    env!("CARGO_MANIFEST_DIR"))`, or `{0}`. A further `{...}` can't be known here: the folder
+    before it stands for every file it could name."""
     out = []
-    for m in MANIFEST_FORMAT.findall(text):
-        if "{" in m:
-            m = m.split("{", 1)[0].rsplit("/", 1)[0]
-        out.append(crate / m.lstrip("/"))
+    for m in FORMAT.finditer(text):
+        fmt = m.group(1)
+        head = FORMAT_HEAD.match(fmt)
+        if head is None:
+            continue
+        args = macro_args(text, m.end())
+        key = head.group(1)
+        index = int(key) if key.isdigit() else 0 if key == "" else None
+        if index is None or index >= len(args) or not MANIFEST_DIR.fullmatch(args[index]):
+            continue
+        # `{{` and `}}` are a brace each; a single `{` starts the next placeholder.
+        rest = fmt[head.end():].replace("{{", "\0").replace("}}", "}")
+        if "{" in rest:
+            before = rest.split("{", 1)[0]
+            folder, last = before.rsplit("/", 1) if "/" in before else ("", before)
+            # A last piece of only dots is a step up, whatever follows it: keep it.
+            rest = before if last in (".", "..") else folder
+        out.append(crate / rest.replace("\0", "{").lstrip("/"))
     return out
 
 
@@ -887,6 +903,14 @@ class Reads(unittest.TestCase):
     def test_format_with_another_placeholder_names_its_folder(self):
         text = 'format!("{}/../../data/{}.txt", env!("CARGO_MANIFEST_DIR"), name)'
         self.assertIn("data", self.scan(text, ["data/x.txt"]))
+
+    def test_format_by_position(self):
+        text = 'format!("{0}/../../data/x.txt", env!("CARGO_MANIFEST_DIR"))'
+        self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
+
+    def test_format_on_another_folder_names_nothing(self):
+        text = 'format!("{}/../../data/x.txt", other)'
+        self.assertEqual(self.scan(text, ["data/x.txt"]), set())
 
     def test_chained_joins(self):
         text = ('Path::new(env!("CARGO_MANIFEST_DIR"))\n'
