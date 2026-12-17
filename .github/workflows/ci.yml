@@ -6,9 +6,14 @@
 # A root file (Cargo.lock, the toolchain, this workflow, the analyzer) or a file no rule knows runs
 # everything.
 # Main, the nightly and a manual run always run everything: what a scoped pull request skipped is
-# caught there. `ci-ok` is the one result the branch rules require: it fails when a job it needs
-# failed or was cancelled, and passes when they passed or were skipped. CI has no paths filter on
-# purpose: a required check that never starts would block the pull request.
+# caught there, and a failed run on main opens (or adds to) one issue. `ci-ok` is the one result
+# the branch rules require: it fails when a job it needs failed or was cancelled, and passes when
+# they passed or were skipped. CI has no paths filter on purpose: a required check that never
+# starts would block the pull request.
+#
+# A pull request's run uses its own copy of this file and of the planning action; only the
+# analyzer's lists come from the base branch. So a change to this file, the action or the analyzer
+# always runs everything and gets REVIEW.md's strict review.
 name: CI
 
 on:
