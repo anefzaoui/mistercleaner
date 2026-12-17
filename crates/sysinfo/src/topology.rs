@@ -93,3 +93,23 @@ impl Topology {
         self.cores.iter().position(|c| c.threads.contains(&lp))
     }
 }
+
+fn u8_at(b: &[u8], o: usize) -> Option<u8> {
+    b.get(o).copied()
+}
+
+pub(crate) fn u16_at(b: &[u8], o: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?))
+}
+
+pub(crate) fn u32_at(b: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+
+fn mask_at(b: &[u8], o: usize, ptr: usize) -> Option<u64> {
+    if ptr == 8 {
+        Some(u64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?))
+    } else {
+        u32_at(b, o).map(u64::from)
+    }
+}
