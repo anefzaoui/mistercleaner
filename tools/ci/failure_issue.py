@@ -55,3 +55,45 @@ def to_report(current: dict, failed: list[dict], named: set[int]) -> list[dict]:
         out.append(current)
     return out
 
+
+def next_link(header: str | None) -> str | None:
+    """The `rel="next"` address in a Link header."""
+    for part in (header or "").split(","):
+        m = re.match(r'\s*<([^>]+)>\s*;\s*rel="next"', part)
+        if m:
+            return m.group(1)
+    return None
+
+
+class Api:
+    """GitHub's REST API, with the job's token."""
+
+    def __init__(self, token: str, base: str = "https://api.github.com"):
+        self.token, self.base = token, base.rstrip("/")
+
+    def request(self, method: str, url: str, body: dict | None = None) -> tuple[object, str | None]:
+        req = urllib.request.Request(
+            url if url.startswith("https://") else self.base + url, method=method,
+            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            headers={"Authorization": f"Bearer {self.token}",
+                     "Accept": "application/vnd.github+json",
+                     "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ci-failure-issue"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read().decode("utf-8") or "null"), resp.headers.get("Link")
+
+    def get(self, path: str) -> dict:
+        return self.request("GET", path)[0]
+
+    def get_all(self, path: str, params: dict[str, str], key: str | None = None) -> list[dict]:
+        """Every page of a list (`key`: the list's name in an object, such as workflow_runs)."""
+        out: list[dict] = []
+        url: str | None = path + "?" + urllib.parse.urlencode(params)
+        while url:
+            data, link = self.request("GET", url)
+            out += data[key] if key else data
+            url = next_link(link)
+        return out
+
+    def post(self, path: str, body: dict) -> dict:
+        return self.request("POST", path, body)[0]
+
