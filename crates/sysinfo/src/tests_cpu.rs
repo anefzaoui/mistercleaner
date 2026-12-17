@@ -141,3 +141,16 @@ fn cpuid_names_each_feature_bit() {
     names.dedup();
     assert_eq!(names.len(), n);
 }
+
+#[test]
+fn amd_family_and_model_add_their_extended_parts() {
+    let id = Ident::read(&amd());
+    assert_eq!(id.maker(), "AMD");
+    assert_eq!((id.family, id.model, id.stepping), (0x19, 0x21, 0));
+    assert_eq!((id.base_family, id.ext_family), (0xF, 0xA));
+    assert!(id.has("AMD-V") && id.has("SSE4a") && !id.has("VT-x"));
+    assert_eq!(id.base_mhz, None);
+    // AMD's topology leaf: 2 threads per core.
+    assert_eq!(id.threads_per_core, Some(2));
+    assert_eq!(cpu::short_name(&id.brand), "AMD Ryzen 7 5800X");
+}
