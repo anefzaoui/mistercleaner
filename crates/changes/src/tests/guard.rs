@@ -301,3 +301,51 @@ fn a_dot_dot_part_cannot_leave_the_declared_root() {
     assert_eq!(report.outcome, Outcome::NothingToDo);
     assert!(exists(&env, &p(r"D:\Documents\thesis.docx")));
 }
+
+/// An undo puts things back only where they were: a folder on the way swapped for a junction
+/// since (here into the system's own folder) stops the undo, for a moved file and for a
+/// truncated file's content alike.
+#[test]
+fn an_undo_never_goes_through_a_junction_made_since() {
+    let env = Env::new();
+    let system32 = p(r"D:\Windows\System32");
+    env.fake.put_dir(&system32);
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_dir(&p(r"D:\Cache\a"));
+    env.fake.put_file(&p(r"D:\Cache\a\version.dll"), 100);
+    env.fake.put_dir(&p(r"D:\Cache\b"));
+    env.fake.put_file(&p(r"D:\Cache\b\app.log"), 100);
+    env.fake.put_file(&system32.join("app.log"), 7);
+    let mut engine = env.open();
+    let report = run(
+        &mut engine,
+        vec![
+            in_root(r"D:\Cache\a\version.dll", r"D:\Cache"),
+            Change::Truncate {
+                path: p(r"D:\Cache\b\app.log"),
+                root: Some(p(r"D:\Cache")),
+            },
+        ],
+    );
+    assert_eq!(report.done, vec![1, 2]);
+    // Another program swaps both folders for junctions into the system's folder.
+    for f in [r"D:\Cache\a", r"D:\Cache\b"] {
+        env.fake.take_away(&p(f));
+        env.fake.junction(&p(f), &system32);
+    }
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
+    assert!(undo.undone.is_empty(), "{:?}", undo.undone);
+    for (_, _, e) in &undo.failed {
+        assert_eq!(*e, crate::UndoError::Refused(Refusal::Link));
+    }
+    assert!(!exists(&env, &system32.join("version.dll")));
+    assert_eq!(
+        env.fake.file(&system32.join("app.log")).map(|f| f.size),
+        Some(7)
+    );
+    // Nothing is lost: both stay undoable once the junctions are gone.
+    assert_eq!(
+        engine.batch(1).expect("batch").steps[&1].status,
+        Status::Done
+    );
+}
