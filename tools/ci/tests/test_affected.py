@@ -105,3 +105,8 @@ class Manifests(unittest.TestCase):
             '[build-dependencies]\nt-b = { path = "../b" }\n')})
         self.assertEqual(g.deps["t-c"], {"t-a", "t-b"})
 
+    def test_target_dependencies(self):
+        g = graph_of({"a": "", "b": "[target.'cfg(windows)'.dependencies]\nt-a.workspace = true\n"},
+                     '[workspace.dependencies]\nt-a = { path = "crates/a" }\n')
+        self.assertEqual(g.deps["t-b"], {"t-a"})
+
