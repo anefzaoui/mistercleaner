@@ -471,6 +471,28 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
                 .unwrap_or(false)
         })
     }
+
+    fn clocks(&self) -> Option<(Vec<mcl_sysinfo::cpu::ClockSample>, bool)> {
+        processor_clocks()
+    }
+
+    fn code_integrity(&self) -> Option<u32> {
+        use windows_sys::Wdk::System::SystemInformation::{
+            NtQuerySystemInformation, SystemCodeIntegrityInformation,
+        };
+        // SYSTEM_CODEINTEGRITY_INFORMATION: its length, then the options.
+        let mut info = [8u32, 0];
+        // SAFETY: `info` is the 8-byte structure the class fills, and outlives the call.
+        let st = unsafe {
+            NtQuerySystemInformation(
+                SystemCodeIntegrityInformation,
+                info.as_mut_ptr().cast(),
+                8,
+                std::ptr::null_mut(),
+            )
+        };
+        (st >= 0).then_some(info[1])
+    }
 }
 
 /// Each processor's effective clock from the performance counters (`\Processor Information`),
