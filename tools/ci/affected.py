@@ -34,3 +34,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # Events that always run everything: only a pull request is scoped.
 SCOPED_EVENTS = {"pull_request"}
 
+# A change here runs everything: the whole build's inputs, the CI workflow, or this analyzer.
+ROOT_FULL = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".cargo/**",
+    ".gitattributes",
