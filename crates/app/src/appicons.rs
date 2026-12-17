@@ -338,3 +338,71 @@ pub fn main_program(exes: &[(PathBuf, u64)], name: &str) -> Option<PathBuf> {
         .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(a.1)))
         .map(|(_, p)| p.clone())
 }
+
+/// The item's icon sources, best first, in #87's order: a Windows item's or device's own icon
+/// from the system, a package's or extension's logo; then a program's own icon from its
+/// Uninstall entry's `DisplayIcon`, its detected program, its App Paths entry, its `DetectFile`
+/// and its install folder's main program (each only when its file is there); and last, always,
+/// our own icon for its kind.
+pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
+    let env = |n: &str| sys.env(n);
+    let path = |s: &str| PathBuf::from(expand(unquote(s), &env));
+    let mut out = Vec::new();
+    if let Some(s) = k.stock {
+        out.push(Source::Stock(s));
+    }
+    if let Some(d) = k.device.filter(|d| !d.trim().is_empty()) {
+        out.push(Source::Device(d.trim().to_string()));
+    }
+    if let Some(c) = k.device_class {
+        out.push(Source::DeviceClass(c));
+    }
+    if let Some(p) = k.package.filter(|p| !p.trim().is_empty()) {
+        out.push(Source::Package(p.trim().to_string()));
+    }
+    if let Some(e) = k.extension.filter(|e| sys.is_dir(e)) {
+        out.push(Source::Extension(e.to_path_buf()));
+    }
+    if let Some((p, i)) = k.display_icon.and_then(|d| parse_icon_location(d, &env))
+        && sys.is_file(&p)
+    {
+        out.push(file_source(p, i));
+    }
+    if let Some(p) = k.exe.map(path).filter(|p| sys.is_file(p)) {
+        out.push(file_source(p, 0));
+    }
+    if let Some(p) = k
+        .app_path
+        .and_then(|a| sys.app_path(a))
+        .map(|a| path(&a))
+        .filter(|p| sys.is_file(p))
+    {
+        out.push(file_source(p, 0));
+    }
+    // A DetectFile with wildcards names no one file.
+    if let Some(p) = k.detect_file.filter(|d| !d.contains(['*', '?'])).map(path) {
+        if sys.is_file(&p) {
+            out.push(file_source(p, 0));
+        } else if sys.is_dir(&p)
+            && let Some(exe) = main_program(&sys.exes_in(&p), k.name)
+        {
+            out.push(file_source(exe, 0));
+        }
+    }
+    if let Some(dir) = k.install_location.map(path).filter(|d| sys.is_dir(d))
+        && let Some(exe) = main_program(&sys.exes_in(&dir), k.name)
+    {
+        out.push(file_source(exe, 0));
+    }
+    out.push(Source::Bundled(k.kind));
+    // The same file reached two ways is read once.
+    let mut seen = Vec::new();
+    out.retain(|s| {
+        let new = !seen.contains(s);
+        if new {
+            seen.push(s.clone());
+        }
+        new
+    });
+    out
+}
