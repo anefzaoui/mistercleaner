@@ -302,3 +302,7 @@ class Summary(unittest.TestCase):
         self.assertIn("`cargo {clippy,test} -p t-app -p t-mid` on windows-latest", s)
         self.assertIn("| t-app | depends on t-mid |", s)
 
+    def test_nothing_to_build(self):
+        s = affected.summary(affected.analyze(["README.md"], chain()))
+        self.assertIn("- Rust: nothing to build", s)
+
