@@ -611,7 +611,10 @@ fn an_undo_never_moves_through_a_junction_swapped_onto_its_destination() {
     });
     let undo = engine.undo_batch(1, UndoOptions { force: true });
     assert!(undo.undone.is_empty(), "{undo:?}");
-    assert!(!exists(&env, &system32.join("version.dll")), "nothing in System32");
+    assert!(
+        !exists(&env, &system32.join("version.dll")),
+        "nothing in System32"
+    );
     assert!(exists(&env, &held), "the file is still held");
     assert!(matches!(
         engine.batch(1).map(|b| &b.steps[&1].status),
