@@ -7,15 +7,23 @@
 //! each), the CPU's on a thread of its own (pinning a thread to each processor and sampling the
 //! clocks take a few hundred milliseconds), so the window never waits.
 //!
+//! Each item's values (a drive's free space, memory in use, the cores' clocks and loads, an
+//! adapter's load and memory, a connection's rates) are read again about once a second by a
+//! thread of their own, only while System Info is on screen, and the pages are built again from
+//! each sample.
+//!
 //! Every item the pages list (a drive, an adapter, the processor) shows its own icon as Windows
 //! has it (#87), read off the UI thread at the display's pixel size and kept.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use egui::{Rect, Ui};
 use mcl_sysinfo::Page;
 use mcl_sysinfo::cpu::{self, CpuFacts};
+use mcl_sysinfo::live::Live;
 use mcl_sysinfo::summary::{self, Basics};
 
 use super::PageState;
@@ -32,6 +40,9 @@ pub struct State {
     /// arrive.
     pages: HashMap<String, Arc<Page>>,
     cpu_in_pages: bool,
+    live: Sampler,
+    /// The live sample the pages were built from.
+    live_in_pages: u64,
     icons: ItemIcons,
     pub view: facts::View,
 }
@@ -117,6 +128,91 @@ impl ItemIcons {
                 None
             }
         }
+    }
+}
+
+/// How often the live values are read, and how long after System Info was last drawn their
+/// thread stops.
+const SAMPLE_EVERY: Duration = Duration::from_secs(1);
+const STOP_AFTER: Duration = Duration::from_secs(2);
+
+/// What the live values' thread and the window share.
+struct LiveShared {
+    /// The latest sample, and its number (0: none yet).
+    latest: Mutex<(u64, Option<Live>)>,
+    /// When System Info was last drawn.
+    seen: Mutex<Instant>,
+    running: AtomicBool,
+}
+
+impl Default for LiveShared {
+    fn default() -> Self {
+        LiveShared {
+            latest: Mutex::new((0, None)),
+            seen: Mutex::new(Instant::now()),
+            running: AtomicBool::new(false),
+        }
+    }
+}
+
+/// The live values' thread: started when System Info is drawn, stopped once it is not.
+#[derive(Default)]
+struct Sampler {
+    shared: Arc<LiveShared>,
+}
+
+impl Sampler {
+    /// System Info is on screen: keeps the thread going (starts it if it stopped).
+    fn seen(&self, ctx: &egui::Context) {
+        *self.shared.seen.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        // Drawn again within a second even when nothing else asks, so a thread that stopped
+        // just before is started again.
+        ctx.request_repaint_after(SAMPLE_EVERY);
+        if self.shared.running.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        #[cfg(windows)]
+        {
+            let shared = self.shared.clone();
+            let ctx = ctx.clone();
+            let spawned = std::thread::Builder::new()
+                .name("sysinfo-live".into())
+                .spawn(move || {
+                    let mut reader = crate::win32::LiveReader::new();
+                    loop {
+                        let idle = shared
+                            .seen
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .elapsed();
+                        if idle > STOP_AFTER {
+                            shared.running.store(false, Ordering::Release);
+                            break;
+                        }
+                        let now = reader.sample();
+                        {
+                            let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+                            l.0 += 1;
+                            l.1 = Some(now);
+                        }
+                        ctx.request_repaint();
+                        std::thread::sleep(SAMPLE_EVERY);
+                    }
+                });
+            if let Err(e) = spawned {
+                self.shared.running.store(false, Ordering::Release);
+                tracing::warn!("System Info couldn't start reading its live values: {e}");
+            }
+        }
+    }
+
+    /// The latest sample and its number.
+    fn latest(&self) -> (u64, Option<Live>) {
+        self.shared
+            .latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
