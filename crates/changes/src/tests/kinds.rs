@@ -446,3 +446,47 @@ fn a_keys_class_and_volatility_come_back() {
     let mut engine = env.open();
     round_trip(&env, &mut engine, Change::DeleteKey { key });
 }
+
+/// A desktop program's id names an entry of the computer's Uninstall key and nothing else:
+/// `<name>` or `HKLM32\<name>`. Any other spelling (the account's hive however written, a
+/// space before it, a path, an empty name) is refused, never guessed at.
+#[test]
+fn a_desktop_programs_id_is_read_strictly() {
+    let env = Env::new();
+    let engine = env.open();
+    let info = PackageInfo {
+        name: "App".to_owned(),
+        publisher: String::new(),
+        version: String::new(),
+        family: None,
+    };
+    let preview_of = |id: &str| {
+        let package = PackageId {
+            kind: PackageKind::Desktop,
+            id: id.to_owned(),
+        };
+        env.fake.put_package(&package, info.clone());
+        engine.preview("Apps", vec![Change::RemovePackage { package }]).items()[0]
+            .action
+            .clone()
+    };
+    for id in [
+        r"HKEY_CURRENT_USER\App",
+        r"HKU\S-1-5-21-1-2-3-1001\App",
+        r" HKCU\App",
+        r"HKCU\App",
+        r"App\..\..\Other",
+        r"HKLM32\Vendor\App",
+        "",
+        " App",
+    ] {
+        assert_eq!(
+            preview_of(id),
+            crate::Action::Refused(crate::Refusal::UserUninstaller),
+            "{id:?}"
+        );
+    }
+    for id in ["App", r"HKLM32\App", "{1234-ABCD}"] {
+        assert_eq!(preview_of(id), crate::Action::Apply, "{id:?}");
+    }
+}
