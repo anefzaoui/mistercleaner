@@ -231,6 +231,7 @@ def load_graph(root: Path) -> Graph:
         dirs[d.relative_to(root).as_posix()] = name
         by_dir[d.resolve()] = name
         manifests[name] = (d, manifest)
+    patched = patched_names(root, top, by_dir)
     deps: dict[str, set[str]] = {n: set() for n in manifests}
     for name, (d, manifest) in manifests.items():
         for table in dep_tables(manifest):
