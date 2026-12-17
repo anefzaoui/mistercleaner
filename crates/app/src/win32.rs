@@ -1853,6 +1853,44 @@ pub mod icon {
             .flatten();
         (pixels, class)
     }
+
+    /// The instance ids of the devices of a class that are present now (System Info's lists).
+    pub fn present_devices(class: u128) -> Vec<String> {
+        let guid = GUID::from_u128(class);
+        // SAFETY: the class's present devices, no enumerator, no window.
+        let Some(list) =
+            dev_list(unsafe { SetupDiGetClassDevsW(&guid, null(), null_mut(), DIGCF_PRESENT) })
+        else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for i in 0.. {
+            let mut d = SP_DEVINFO_DATA {
+                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: d's size is set; the call fails past the last member.
+            if unsafe { SetupDiEnumDeviceInfo(list.0, i, &mut d) } == 0 {
+                break;
+            }
+            let mut buf = [0u16; 512];
+            let mut need = 0u32;
+            // SAFETY: buf's length in characters is given.
+            let ok = unsafe {
+                SetupDiGetDeviceInstanceIdW(
+                    list.0,
+                    &d,
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    &mut need,
+                )
+            };
+            if ok != 0 {
+                out.push(until_nul(&buf));
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
