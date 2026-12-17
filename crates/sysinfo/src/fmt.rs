@@ -37,3 +37,8 @@ pub fn mhz(m: f64) -> String {
 pub fn yes(b: bool) -> &'static str {
     if b { "yes" } else { "no" }
 }
+
+/// "1 core", "6 cores".
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
