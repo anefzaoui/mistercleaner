@@ -311,6 +311,21 @@ pub fn page(b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Page {
                 .collect(),
         })
         .collect();
+    // A laptop's battery: no category of its own yet.
+    if let Some(bat) = now.and_then(|l| l.battery)
+        && let Some(p) = bat.percent
+    {
+        let state = match (bat.charging, bat.on_ac) {
+            (true, _) => "charging",
+            (false, true) => "plugged in",
+            (false, false) => "on battery",
+        };
+        sections.push(
+            Section::new("Battery")
+                .row(Row::new("Charge", format!("{p} % ({state})")).bar(p as f32 / 100.0))
+                .row(Row::missing("Wear", LATER)),
+        );
+    }
     Page {
         id: "summary".into(),
         title: "Summary".into(),
