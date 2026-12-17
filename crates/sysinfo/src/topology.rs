@@ -43,3 +43,9 @@ pub struct Cache {
     /// The logical processors that share it.
     pub shared: Vec<Lp>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Numa {
+    pub node: u32,
+    pub lps: Vec<Lp>,
+}
