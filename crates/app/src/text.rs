@@ -435,4 +435,106 @@ mod tests {
             key("Analyse", UI, Color32::BLACK, Color32::WHITE, 1.0)
         );
     }
+
+    /// Every face and style the window draws with: Tahoma regular, bold, underlined (links),
+    /// the header's title, and System Info's Verdana.
+    #[cfg(windows)]
+    const STYLES: [Style; 5] = [
+        UI,
+        UI_BOLD,
+        LINK,
+        TITLE,
+        Style {
+            face: "Verdana",
+            ..UI
+        },
+    ];
+
+    /// How dark each texel is (0 = background white, 255 = black ink), row by row.
+    #[cfg(windows)]
+    fn ink(g: &crate::win32::GdiText) -> Vec<Vec<u32>> {
+        (0..g.h)
+            .map(|y| {
+                (0..g.w)
+                    .map(|x| {
+                        let i = (y * g.w + x) * 4;
+                        255 - (u32::from(g.rgba[i])
+                            + u32::from(g.rgba[i + 1])
+                            + u32::from(g.rgba[i + 2]))
+                            / 3
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn gdi_draws_each_style_at_its_physical_size() {
+        for st in STYLES {
+            let at = |ppp| render("Custom Clean", st, [0, 0, 0], [255, 255, 255], ppp);
+            let one = at(1.0);
+            assert_eq!(one.pad, 2);
+            for ppp in [1.0, 1.25, 1.5, 2.0] {
+                let g = at(ppp);
+                let what = format!("{} {}px bold {} at {ppp}", st.face, st.px, st.bold);
+                assert_eq!(g.pad, scaled_pad(ppp), "{what}");
+                assert_eq!(g.w as i32, g.advance + 2 * g.pad, "{what}");
+                assert_eq!(g.rgba.len(), g.w * g.h * 4, "{what}");
+                // The cell and the advance grow with the scale; hinting moves them a little.
+                let (h, adv) = (one.h as f32 * ppp, one.advance as f32 * ppp);
+                assert!(
+                    (g.h as f32 - h).abs() <= 2.0,
+                    "{what}: height {} for {h}",
+                    g.h
+                );
+                assert!(
+                    (g.advance as f32 - adv).abs() <= 2.0 + adv * 0.06,
+                    "{what}: advance {} for {adv}",
+                    g.advance
+                );
+                // The ink is there, and as tall as the font at that size.
+                let rows: Vec<usize> = ink(&g)
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| r.iter().any(|&v| v > 128))
+                    .map(|(y, _)| y)
+                    .collect();
+                let tall = rows.last().unwrap() - rows.first().unwrap() + 1;
+                let em = scaled_px(st.px, ppp) as usize;
+                assert!(tall * 2 >= em && tall <= g.h, "{what}: ink {tall} px tall");
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tahoma_at_8_points_is_drawn_at_windows_own_sizes() {
+        // Tahoma 8 pt's cell at 100, 125, 150 and 200 %: its 11, 14, 17 and 22 px fonts.
+        let h: Vec<usize> = [1.0, 1.25, 1.5, 2.0]
+            .map(|ppp| render("Analyze", UI, [0, 0, 0], [255, 255, 255], ppp).h)
+            .to_vec();
+        assert_eq!(h[0], 13);
+        assert!(h.windows(2).all(|p| p[0] < p[1]), "{h:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bold_and_underline_hold_at_every_scale() {
+        for ppp in [1.0, 1.25, 1.5, 2.0] {
+            let total = |st| -> u32 {
+                ink(&render("Analyze", st, [0, 0, 0], [255, 255, 255], ppp))
+                    .iter()
+                    .flatten()
+                    .sum()
+            };
+            assert!(total(UI_BOLD) > total(UI), "bold at {ppp}");
+            // An underline: one row below the baseline inked across most of the advance.
+            let g = render("Analyze", LINK, [0, 0, 0], [255, 255, 255], ppp);
+            let lined = ink(&g)[g.ascent as usize..]
+                .iter()
+                .any(|r| r.iter().filter(|&&v| v > 128).count() as i32 * 10 >= g.advance * 8);
+            assert!(lined, "underline at {ppp}");
+        }
+    }
 }
