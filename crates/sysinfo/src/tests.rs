@@ -122,3 +122,31 @@ fn select_all_copies_the_whole_page() {
     };
     assert_eq!(back.text(&p, false), WHOLE);
 }
+
+#[test]
+fn a_mouse_selection_copies_the_characters_it_covers() {
+    let p = fixture();
+    // From "8-Core" in the first value to "Seri" in the next label.
+    let sel = Selection {
+        anchor: Caret::new(3, 8),
+        focus: Caret::new(4, 4),
+    };
+    assert_eq!(sel.text(&p, false), "8-Core\nSeri");
+    // From inside the first row's label to the middle of the second value: "label: value".
+    let sel = Selection {
+        anchor: Caret::new(2, 0),
+        focus: Caret::new(5, 3),
+    };
+    assert_eq!(
+        sel.text(&p, false),
+        "Name: Example 8-Core\nSerial number: ABC"
+    );
+    // Across two sections, into the table's header.
+    let sel = Selection {
+        anchor: Caret::new(11, 0),
+        focus: Caret::new(14, 2),
+    };
+    assert_eq!(sel.text(&p, false), "VT-x (off)\n\nCores\n-----\nCore  Sp");
+    // Nothing selected copies nothing.
+    assert_eq!(Selection::at(Caret::new(3, 2)).text(&p, false), "");
+}
