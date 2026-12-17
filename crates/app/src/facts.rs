@@ -111,3 +111,24 @@ impl Demo {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    /// A row, chip list or table row: the piece under the pointer (if any), its item, and the
+    /// table row.
+    Item {
+        piece: Option<usize>,
+        s: usize,
+        i: usize,
+        row: Option<usize>,
+    },
+    Section(usize),
+    Page,
+}
+
+struct Menu {
+    pos: Pos2,
+    target: Target,
+    /// The frame it opened on: that frame's press doesn't close it.
+    frame: u64,
+}
