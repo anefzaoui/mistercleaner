@@ -1,0 +1,19 @@
+# Spelling in the docs (crate-ci/typos, run by .github/workflows/docs.yml).
+# A word it flags that is right here goes below, each with a one-line reason, so a reviewer can
+# check the reason still holds.
+
+[files]
+extend-exclude = [
+  # Vendored or generated files, kept as they came.
+  # "third_party/",
+]
+
+[default]
+extend-ignore-re = [
+  # GitHub handles, which are names, not words.
+  "@[A-Za-z0-9-]+",
+]
+
+[default.extend-words]
+# A product name or term spelled on purpose (example):
+# "teh" = "teh"

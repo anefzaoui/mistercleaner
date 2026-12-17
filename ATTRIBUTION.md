@@ -1,12 +1,16 @@
 # Attribution
 
-Third-party code, data and ideas adapted in Mister Cleaner, with their sources and licences.
+Third-party material in this repository that isn't code pulled in by a package manager: icons,
+fonts, pictures, data, vendored code and adapted documents. One row each, with its licence and
+where it lives. A pull request that adds such material adds its row.
 
-- egui / eframe (MIT or Apache-2.0), on the `anefzaoui/egui` fork shared with Mister Download
-  Manager.
+| What | Author | Licence | Where |
+|---|---|---|---|
+| The project's process files (contributing, review, governance, security, releasing, the AI assistants' rules, the issue and pull request templates, the CI workflows), adapted | Project Rulebook by Ahmed Nefzaoui, <https://github.com/anefzaoui/project-rulebook> | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | the root's Markdown files, `.github/`, `.claude/skills/verify/` |
+| egui and eframe | the egui authors, on the `anefzaoui/egui` fork | MIT or Apache-2.0 | pulled by Cargo from the fork |
+| The logo (`art/Mister Cleaner.png`) and every icon built from it | generated with Google's Nano Banana 3 at the maintainer's direction (`tools/art/gen_logo.py`) | the project's (GPL-3.0-or-later) | `art/`, `crates/app/assets/icons/app/` |
+| Contributor Covenant 2.1 | Contributor Covenant, <https://www.contributor-covenant.org> | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `CODE_OF_CONDUCT.md` |
 
-- `art/Mister Cleaner.png` (the logo, and every icon built from it): generated with Google's
-  Nano Banana 3 through OpenRouter at the maintainer's direction (`tools/art/gen_logo.py`).
+Material made for this project by its own contributors needs no row.
 
-None yet from debloater scripts. Each one adapted is listed here, with its repository, commit and
-licence, in the same change that adapts it.
+Code adapted from Windows debloater scripts gets its row (repository, commit, licence) in the same change that adapts it; only GPL-3.0-compatible licences.

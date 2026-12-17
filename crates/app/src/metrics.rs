@@ -76,8 +76,6 @@ pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xD5, 0xD5);
 pub const ACCENT: Color32 = Color32::from_rgb(0x34, 0x74, 0xD0);
 pub const BUTTON_BG: Color32 = Color32::from_rgb(0xE1, 0xE1, 0xE1);
 pub const BUTTON_BORDER: Color32 = Color32::from_rgb(0xAD, 0xAD, 0xAD);
-pub const SUBNAV_BG: Color32 = Color32::from_rgb(0xF2, 0xF2, 0xF2);
-pub const SUBNAV_SEL: Color32 = Color32::from_rgb(0xD9, 0xE6, 0xF7);
 
 // Fonts (sizes in pixels), for egui-drawn text not yet moved to GDI (text.rs).
 pub const FONT_UI: f32 = 12.0;

@@ -1,0 +1,44 @@
+# AI Rulebook's toolbox, at one pinned commit, for the workflows that run its pieces
+# (pr-description-gate, scan-for-secrets, scan-control-chars, comment-lure-scan).
+#
+# The pin lives here and nowhere else. To move it: read the toolbox's changes between the old and
+# the new commit (https://github.com/anefzaoui/ai-rulebook/commits/main/toolbox), then change
+# `ref` below in a pull request of its own. A pull request that changes this file gets the strict
+# review (REVIEW.md, "CI and the method's own files").
+#
+# The toolbox is standard-library Python 3.9 or newer and calls only git and gh. It needs no
+# language toolchain, so it runs on Linux, macOS and Windows runners, GitHub-hosted or your own.
+#
+# Sets two environment variables for the job's later steps:
+#   TOOLBOX  the toolbox folder (components/, recipes/ ...)
+#   PY       the Python command: python3, or python where only that exists (Windows)
+#
+# GitHub Enterprise Server: the toolbox comes from github.com. If your runners can't reach it,
+# mirror anefzaoui/ai-rulebook inside your instance and point `repository` and
+# `github-server-url` at the mirror.
+name: AI Rulebook toolbox
+description: Check out AI Rulebook's toolbox at a pinned commit.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      with:
+        repository: anefzaoui/ai-rulebook
+        ref: 3cf1e39c8adda5f004003af761adcd1b6af3a16b # main on 2026-12-13
+        github-server-url: https://github.com
+        path: .rulebook-toolbox
+        sparse-checkout: toolbox
+        persist-credentials: false
+
+    - name: Where the toolbox is
+      shell: bash
+      run: |
+        py=$(command -v python3 || command -v python || true)
+        if [ -z "$py" ]; then
+          echo "::error::No Python found on this runner. The toolbox needs Python 3.9 or newer: install it on the runner image."
+          exit 1
+        fi
+        echo "TOOLBOX=$GITHUB_WORKSPACE/.rulebook-toolbox/toolbox" >> "$GITHUB_ENV"
+        echo "PY=$py" >> "$GITHUB_ENV"
+        "$py" --version

@@ -1,0 +1,78 @@
+# A pull request's description against what review keeps asking for: a `Verified:` and a
+# `Not verified:` line, issues named with allowed words only (`Refs #12`, never a closing word the
+# project doesn't allow), and a screenshot when files listed in the config change. The rules are
+# in .github/pr-description.json; the check is AI Rulebook's pr-description-gate.
+#
+# It runs on `pull_request`, not `pull_request_target`. GitHub blocks `pull_request_target` by
+# default in public repositories (changelog 2026-12-02, "GitHub Actions will block
+# pull_request_target by default in affected public repositories"): every run ends in
+# `startup_failure` before its job starts, unless the owner adds an Actions event policy that
+# allows the event. `pull_request` needs no policy and no setting.
+#
+# What `pull_request` changes, and what stays:
+#   * A fork's first run waits for a maintainer's approval, as GitHub does for every
+#     `pull_request` workflow from a first-time contributor (the other checks wait the same way).
+#   * The checkout is the base commit (`github.event.pull_request.base.sha`), never the pull
+#     request's head or merge commit, so the rules in .github/pr-description.json and the toolbox
+#     checker are the base branch's. The workflow file itself comes from the pull request: a
+#     change under .github/ gets the strict review (REVIEW.md), judged by the base branch's rules.
+#   * The pull request reaches the job as data only: its description and file list come through
+#     GitHub's API and are read with regular expressions. No `${{ github.event.pull_request.* }}`
+#     text is put into a `run:` line.
+#   * No secrets, and a read-only token (`contents: read`, `pull-requests: read`).
+#   * Bots (Dependabot and the like) are skipped by the job's `if`. Skipped counts as passed.
+name: PR description
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  description:
+    name: description
+    # Bots (Dependabot and the like) write no verification lines. Skipped counts as passed.
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read # the base branch's config and the toolbox
+      pull-requests: read # the description and the changed files
+    steps:
+      # The base commit, never the pull request's head or merge commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: ./.github/actions/rulebook-toolbox
+
+      - name: Check the description
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set +e
+          "$PY" -I "$TOOLBOX/components/pr-description-gate.py" "$NUMBER" --repo "$REPO" \
+            --config .github/pr-description.json --format text > "$RUNNER_TEMP/gate.txt"
+          code=$?
+          cat "$RUNNER_TEMP/gate.txt"
+          {
+            echo "## Pull request description"
+            echo
+            cat "$RUNNER_TEMP/gate.txt"
+            if [ "$code" -ne 0 ]; then
+              echo
+              echo "Edit the description (not the code): this check runs again by itself."
+              echo "What each line means: CONTRIBUTING.md, \"Before you open a pull request\"."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
