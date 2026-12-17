@@ -767,6 +767,24 @@ impl<S: System> Engine<S> {
         if inside(&guard.excluded_ids) {
             return Err(Refusal::Excluded);
         }
+        // There without an identity: nothing above can be relied on.
+        if target.is_none() && matches!(self.sys.path_info(path), Ok(Some(_))) {
+            return Err(Refusal::NoIdentity);
+        }
+        // Into the holding area only by a rename on one volume (its own, or for an undo, the
+        // way back): never a copy across drives.
+        let volume = target.map(|t| t.volume).or(above.first().map(|a| a.0));
+        if let Some(volume) = volume {
+            match guard.holding_volume {
+                Some(h) if h == volume => {}
+                Some(_) => return Err(Refusal::OtherVolume),
+                None => {
+                    return Err(Refusal::Unchecked(
+                        "the holding area's drive couldn't be read".to_owned(),
+                    ));
+                }
+            }
+        }
         if let Some(root) = root {
             // A folder that is its own root (spelled the same) is in it, there or not: the undo
             // of a root's removal has neither to compare.
@@ -792,7 +810,14 @@ impl<S: System> Engine<S> {
 
     /// The checks of a preview or a batch: own folders' and exclusions' identities, read now.
     fn guard(&self, exclusions: &Exclusions) -> Guard {
-        let mut guard = Guard::default();
+        let mut guard = Guard {
+            holding_volume: self
+                .holding
+                .ancestors()
+                .find_map(|a| self.sys.file_id(a).ok().flatten())
+                .map(|id| id.volume),
+            ..Guard::default()
+        };
         for p in &self.protected_paths {
             guard.own.add(&self.sys, p);
         }
@@ -1853,6 +1878,8 @@ struct Checked {
 /// What a preview or a batch checks every path and key against.
 #[derive(Debug, Default)]
 struct Guard {
+    /// The volume serial of the holding area.
+    holding_volume: Option<u64>,
     own: Fence,
     excluded: Protected,
     excluded_ids: Fence,
