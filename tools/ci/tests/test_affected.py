@@ -52,3 +52,4 @@ def chain() -> affected.Graph:
     )
 
 
+class Globs(unittest.TestCase):
