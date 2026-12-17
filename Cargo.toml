@@ -64,9 +64,9 @@ percent-encoding = "2.3.2"
 thiserror = "2.0.21"
 
 # Crash and freeze reports (crates/crash), at the versions Mister Download Manager's lock has.
-# Out-of-process minidumps (Embark Studios, as Firefox and Sentry do it): the crashed process
-# only asks; the monitor process writes the dump of every thread.
-minidumper = "0.11.0"
+# Out-of-process minidumps (Embark Studios' crates, as Firefox and Sentry do it): the crashed
+# process only asks (crash-handler catches the crash); the monitor process writes the dump of
+# every thread (minidump-writer).
 crash-handler = "0.8.1"
 # Mozilla's rust-minidump: stacks from a dump, unwound with each module's own unwind tables,
 # named from Breakpad .sym files or, with `debuginfo`, from the program's own PDB.
@@ -78,9 +78,8 @@ breakpad-symbols = "0.27.0"
 async-trait = "0.1.92"
 # A release's symbols zip, unpacked into a symbol store.
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
-# Windows 7 and 8.x have no Unix domain sockets: the app and its monitor meet on 127.0.0.1
-# (crates/crash loopback.rs), its secret from the system's random numbers, its dumps written as
-# minidumper writes them.
+# The app and its monitor meet on 127.0.0.1 (crates/crash loopback.rs), proving themselves with
+# a key from the system's random numbers; the dump is written as minidumper writes it.
 getrandom = "0.3.4"
 minidump-writer = "0.13.0"
 
