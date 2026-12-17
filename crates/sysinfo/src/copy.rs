@@ -49,3 +49,37 @@ impl Piece {
         }
     }
 }
+
+/// Every piece of text on the page in reading order, with the text the page shows for it.
+pub fn pieces(page: &Page) -> Vec<(Piece, String)> {
+    let mut out = vec![(Piece::Title, page.title.clone())];
+    for (s, sec) in page.sections.iter().enumerate() {
+        out.push((Piece::Heading(s), sec.title.clone()));
+        for (i, item) in sec.items.iter().enumerate() {
+            match item {
+                Item::Row(r) => {
+                    out.push((Piece::Label(s, i), r.label.clone()));
+                    out.push((Piece::Value(s, i), r.value.clone()));
+                }
+                Item::Chips(c) => {
+                    out.push((Piece::Label(s, i), c.label.clone()));
+                    for (k, chip) in c.chips.iter().enumerate() {
+                        out.push((Piece::Chip(s, i, k), chip.text.clone()));
+                    }
+                }
+                Item::Table(t) => {
+                    for (c, col) in t.columns.iter().enumerate() {
+                        out.push((Piece::Cell(s, i, 0, c), col.title.clone()));
+                    }
+                    for (r, row) in t.rows.iter().enumerate() {
+                        for c in 0..t.columns.len() {
+                            let cell = row.get(c).cloned().unwrap_or_default();
+                            out.push((Piece::Cell(s, i, r + 1, c), cell));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
