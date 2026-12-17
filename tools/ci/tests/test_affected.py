@@ -211,6 +211,13 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.mode, "scoped")
         self.assertEqual(d.cargo_args(), "-p t-app")
 
+    def test_patched_member_runs_its_users(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"egui": "", "app": '[dependencies]\negui = "0.37"\n'},
+                             '[patch.crates-io]\negui = { path = "crates/egui" }\n')
+            d = affected.analyze(["crates/egui/src/lib.rs"], affected.load_graph(root))
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-egui")
+
     def test_base_crate_runs_its_dependents(self):
         d = affected.analyze(["crates/base/src/lib.rs"], chain())
         self.assertEqual(d.cargo_args(), "-p t-app -p t-base -p t-mid")
