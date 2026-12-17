@@ -839,16 +839,16 @@ impl<S: System> Engine<S> {
             }
         }
         if let Some(root) = root {
-            // A folder that is its own root (spelled the same) is in it, there or not: the undo
-            // of a root's removal has neither to compare.
-            let same = protect::normal(path) == protect::normal(root);
-            let in_root = same
-                || match ids.get(&self.sys, root) {
-                    Ok(Some(r)) => {
-                        target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
-                    }
-                    _ => false,
-                };
+            // By identity. Only when neither is there (the undo of a root's own removal) is a
+            // folder spelled as its root taken to be it: two spellings that read the same can
+            // name two folders (`\\?\D:\Cache.` and `D:\Cache`).
+            let in_root = match ids.get(&self.sys, root) {
+                Ok(Some(r)) => {
+                    target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
+                }
+                Ok(None) => target.is_none() && protect::normal(path) == protect::normal(root),
+                Err(_) => false,
+            };
             if !in_root {
                 return Err(Refusal::NotInRoot);
             }
