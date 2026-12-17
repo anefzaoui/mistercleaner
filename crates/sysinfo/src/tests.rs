@@ -58,3 +58,11 @@ Core     Speed  Threads
 fn a_page_copies_as_label_value_lines_under_headings_with_aligned_tables() {
     assert_eq!(copy::page_text(&fixture(), false), WHOLE);
 }
+
+#[test]
+fn hiding_identifying_details_masks_only_private_values() {
+    let text = copy::page_text(&fixture(), true);
+    assert!(text.contains("Serial number: [hidden]"), "{text}");
+    assert!(!text.contains("ABC-123"));
+    assert_eq!(text.replace("[hidden]", "ABC-123"), WHOLE);
+}
