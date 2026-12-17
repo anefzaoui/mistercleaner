@@ -271,3 +271,23 @@ fn a_newer_journal_is_left_alone() {
         Ok(_) => panic!("opened a newer journal"),
     }
 }
+
+/// A folder other accounts can write is never used: what the journal says steers an elevated
+/// program, so the engine doesn't even read it.
+#[test]
+fn a_journal_folder_others_can_write_is_refused() {
+    let env = Env::new();
+    {
+        let mut engine = env.open();
+        env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+        run(&mut engine, vec![Change::remove(p(r"D:\Junk\a.tmp"))]);
+    }
+    env.fake.make_insecure(&env.dir());
+    match Engine::open(env.fake.clone(), env.config()) {
+        Err(crate::EngineError::Insecure(e)) => {
+            assert_eq!(e.kind, crate::ErrorKind::AccessDenied)
+        }
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("the engine opened a folder others can write"),
+    }
+}
