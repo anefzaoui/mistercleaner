@@ -346,3 +346,9 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
     if not files and d.mode != "full":
         d.reason = "no changed files"
 
+    for f in files:
+        owner, rules, full, inert = classify(f, graph)
+        if full:
+            d.full(f"root file {f}")
+            d.files[f] = "full run"
+            continue
