@@ -991,10 +991,22 @@ impl NotKept {
 /// (`C:\...`, or `\\server\share\...`): `\\?\` taken off.
 fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_DOS;
+    let buf = final_path_as(h, VOLUME_NAME_DOS)?;
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &plain(&buf),
+    )))
+}
+
+/// The path of the entry open as `h`, links resolved, as Windows gives it with the volume named
+/// as `volume` says (`VOLUME_NAME_DOS`: `\\?\C:\...`; `VOLUME_NAME_NT`: `\Device\...`), without
+/// its closing NUL.
+fn final_path_as(
+    h: &std::os::windows::io::OwnedHandle,
+    volume: u32,
+) -> std::io::Result<Vec<u16>> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
-    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW};
     let mut buf = vec![0u16; 300];
     loop {
         // SAFETY: an open handle; `buf` holds `buf.len()` characters.
@@ -1003,7 +1015,7 @@ fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::pat
                 h.as_raw_handle(),
                 buf.as_mut_ptr(),
                 buf.len() as u32,
-                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+                FILE_NAME_NORMALIZED | volume,
             )
         } as usize;
         if n == 0 {
@@ -1011,14 +1023,11 @@ fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::pat
         }
         if n < buf.len() {
             buf.truncate(n);
-            break;
+            return Ok(buf);
         }
         // Too short: `n` is the length it needs, its NUL included.
         buf.resize(n, 0);
     }
-    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
-        &plain(&buf),
-    )))
 }
 
 /// `path` (UTF-16) without the `\\?\` Windows puts before a final path: `\\?\C:\x` is
