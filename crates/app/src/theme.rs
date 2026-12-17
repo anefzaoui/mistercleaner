@@ -71,6 +71,15 @@ pub fn start_choice(args: &[String], env: Option<&str>) -> Choice {
         .unwrap_or_default()
 }
 
+/// Whether the window's title bar must be set (again) to the theme in use (`dark`): when the theme
+/// changed, and whenever Windows says it draws the title bar in the other one (`drawn`). Windows
+/// redraws it in its own app theme after the app set it: when the window is first shown, and when
+/// the window is re-themed on a change of Windows' settings. Where Windows can't say how it draws
+/// it (`drawn` is `None`: Windows 7, 8 and early 10, win32.rs), only on a change.
+pub fn title_bar_stale(dark: bool, changed: bool, drawn: Option<bool>) -> bool {
+    changed || drawn.is_some_and(|d| d != dark)
+}
+
 /// The colours of the one-colour icons (white masks tinted here, icons.rs); the list icons keep
 /// their own colours.
 pub struct Icons {
