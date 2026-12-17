@@ -108,7 +108,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 
 /// One string drawn by GDI on an opaque background: RGBA pixels, `pad` px of margin on each side
 /// of the text cell (ClearType fringes may spill one pixel past it), the advance width and the
-/// cell's height and ascent.
+/// cell's height and ascent. Every size is in device pixels: the font's own.
 pub struct GdiText {
     pub w: usize,
     pub h: usize,
@@ -118,6 +118,7 @@ pub struct GdiText {
     pub ascent: i32,
 }
 
+/// The margin at 100 % scale.
 pub const GDI_PAD: i32 = 2;
 
 #[allow(clippy::too_many_arguments)]
@@ -129,6 +130,7 @@ pub fn gdi_text(
     underline: bool,
     fg: [u8; 3],
     bg: [u8; 3],
+    pad: i32,
 ) -> GdiText {
     let t: Vec<u16> = text.encode_utf16().collect();
     let facew = wide(face);
@@ -157,7 +159,7 @@ pub fn gdi_text(
         GetTextExtentPoint32W(dc, t.as_ptr(), t.len() as i32, &mut sz);
         let mut tm: TEXTMETRICW = std::mem::zeroed();
         GetTextMetricsW(dc, &mut tm);
-        let w = (sz.cx + 2 * GDI_PAD).max(1);
+        let w = (sz.cx + 2 * pad).max(1);
         let h = tm.tmHeight.max(1);
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -180,7 +182,7 @@ pub fn gdi_text(
                 dc,
                 u32::from(fg[0]) | (u32::from(fg[1]) << 8) | (u32::from(fg[2]) << 16),
             );
-            TextOutW(dc, GDI_PAD, 0, t.as_ptr(), t.len() as i32);
+            TextOutW(dc, pad, 0, t.as_ptr(), t.len() as i32);
             GdiFlush();
             for (i, v) in px32.iter().enumerate() {
                 rgba[i * 4] = (v >> 16) as u8;
@@ -198,7 +200,7 @@ pub fn gdi_text(
             w: w as usize,
             h: h as usize,
             rgba,
-            pad: GDI_PAD,
+            pad,
             advance: sz.cx,
             ascent: tm.tmAscent,
         }
