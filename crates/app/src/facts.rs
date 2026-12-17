@@ -265,6 +265,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
             l.paints
                 .push(Paint::Line(pos2(x0, y - 0.5), pos2(x1, y - 0.5), t.border));
             y += 4.0;
+            let first_paint = l.paints.len();
             for (i, item) in sec.items.iter().enumerate() {
                 match item {
                     Item::Row(r) => {
@@ -480,6 +481,22 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         }
                         y += 4.0;
                     }
+                }
+            }
+            // A section's bars start at one x, after its longest value, room allowing.
+            let bars = first_paint..l.paints.len();
+            let start = l.paints[bars.clone()]
+                .iter()
+                .filter_map(|p| match p {
+                    Paint::Bar(rc, _) => Some(rc.min.x),
+                    _ => None,
+                })
+                .fold(f32::MIN, f32::max);
+            for p in &mut l.paints[bars] {
+                if let Paint::Bar(rc, _) = p
+                    && start + BAR_W <= x1 - ROW_BUTTON
+                {
+                    *rc = Rect::from_min_size(pos2(start, rc.min.y), rc.size());
                 }
             }
             y += 6.0;
