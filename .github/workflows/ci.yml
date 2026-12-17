@@ -28,3 +28,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  # Every run starts on a fresh runner: incremental files would only make the cached `target`
+  # bigger.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
