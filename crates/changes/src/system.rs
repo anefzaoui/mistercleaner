@@ -232,17 +232,29 @@ pub trait System {
     // ---- Files and folders ----
 
     /// Makes sure the engine's own folder (the journal and the holding area) can be written only
-    /// by administrators, before the engine reads anything in it. Mister Cleaner runs elevated
-    /// and acts on what the journal says (an undo moves files, a purge deletes them), so a folder
-    /// a standard program could write would let it steer those.
+    /// by administrators, and stays where it is, before the engine reads anything in it.
+    /// Mister Cleaner runs elevated and acts on what the journal says (an undo moves files, a
+    /// purge deletes them), so a folder a standard program could write, or swap, would let it
+    /// steer those. An implementation:
     ///
-    /// A missing folder is created (with the folders above it) owned by `BUILTIN\Administrators`,
-    /// with a protected DACL (no inheritance) that grants full control to `SYSTEM` and
-    /// `Administrators` only. A folder that exists must already be so: its owner `SYSTEM` or
-    /// `Administrators`, its DACL protected, and no entry granting anyone else a right to write,
-    /// delete, change permissions or take ownership; the same for every folder and file in it
-    /// that doesn't inherit. Anything else is [`ErrorKind::AccessDenied`] and the folder is left
-    /// as it is: the engine doesn't open, and a person looks.
+    /// 1. Walks from the volume's root to `path`, opening each folder relative to the one above
+    ///    without following a link (`FILE_OPEN_REPARSE_POINT`): a reparse point anywhere on the
+    ///    way, `path` included, is [`ErrorKind::AccessDenied`].
+    /// 2. Checks every folder from `%ProgramData%` (the first that standard accounts can't
+    ///    write) down to `path`: owner `SYSTEM`, `Administrators` or `TrustedInstaller`, and no
+    ///    entry granting anyone else a right to write, add, delete, change permissions or take
+    ///    ownership (a `Mister Cleaner` folder a standard program made first under
+    ///    `ProgramData` is its owner's). A missing folder is created on that handle, owned by
+    ///    `BUILTIN\Administrators`, with a protected DACL granting full control to `SYSTEM` and
+    ///    `Administrators` only. For `path` itself, the same for every folder and file in it
+    ///    that doesn't inherit. Anything else is [`ErrorKind::AccessDenied`] and nothing is
+    ///    changed: the engine doesn't open, and a person looks.
+    /// 3. Keeps the handles of `path` and of every folder above it open, without
+    ///    `FILE_SHARE_DELETE`, for as long as the implementation lives (one per engine): none of
+    ///    them can be renamed, removed or replaced by a junction while the engine works. With
+    ///    that, and only administrators able to write inside, the engine's own reads and writes
+    ///    by path in the folder (the journal, the key exports, the batch folders) reach only
+    ///    what it made.
     fn secure_dir(&mut self, path: &Path) -> SysResult<()>;
 
     /// The file or folder at this exact path (not following a final link); `Ok(None)` when
