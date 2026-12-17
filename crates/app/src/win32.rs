@@ -578,10 +578,8 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
 /// `% of Maximum Frequency` (Windows 7), times `Processor Frequency`.
 fn processor_clocks() -> Option<(Vec<mcl_sysinfo::cpu::ClockSample>, bool)> {
     use windows_sys::Win32::System::Performance::{
-        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PdhAddEnglishCounterW, PdhCloseQuery,
-        PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhOpenQueryW,
     };
-    const PDH_MORE_DATA: u32 = 0x8000_07D2;
     struct Query(isize);
     impl Drop for Query {
         fn drop(&mut self) {
@@ -616,42 +614,7 @@ fn processor_clocks() -> Option<(Vec<mcl_sysinfo::cpu::ClockSample>, bool)> {
     if unsafe { PdhCollectQueryData(query.0 as _) } != 0 {
         return None;
     }
-    let read = |c: *mut core::ffi::c_void| -> Option<Vec<(String, f64)>> {
-        let (mut size, mut count) = (0u32, 0u32);
-        // SAFETY: asks for the size only.
-        let r = unsafe {
-            PdhGetFormattedCounterArrayW(
-                c as _,
-                PDH_FMT_DOUBLE,
-                &mut size,
-                &mut count,
-                std::ptr::null_mut(),
-            )
-        };
-        if r != PDH_MORE_DATA || size == 0 {
-            return None;
-        }
-        // Items first, their names after them, in one buffer (8-byte aligned).
-        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
-        let items = buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-        // SAFETY: `buf` holds `size` bytes, aligned for the items, and outlives the call.
-        let r = unsafe {
-            PdhGetFormattedCounterArrayW(c as _, PDH_FMT_DOUBLE, &mut size, &mut count, items)
-        };
-        if r != 0 {
-            return None;
-        }
-        let mut out = Vec::new();
-        for k in 0..count as usize {
-            // SAFETY: PDH wrote `count` items at the buffer's start; their names point into it.
-            let (name, value) = unsafe {
-                let it = &*items.add(k);
-                (take_wide(it.szName), it.FmtValue.Anonymous.doubleValue)
-            };
-            out.push((name, value));
-        }
-        Some(out)
-    };
+    let read = |c: *mut core::ffi::c_void| pdh_array(c as isize);
     let pcts = read(pct as _)?;
     let freqs = read(freq as _)?;
     let samples = pcts
