@@ -452,3 +452,15 @@ def main(argv: list[str] | None = None) -> int:
         d = Decision(event=args.event)
         d.full(f"analyzer error: {type(e).__name__}: {e}")
     print(json.dumps(d.as_json(), indent=2))
+    if args.github_output and os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+            for k, v in d.outputs().items():
+                fh.write(f"{k}={v}\n")
+    if args.summary and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
+            fh.write(summary(d))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
