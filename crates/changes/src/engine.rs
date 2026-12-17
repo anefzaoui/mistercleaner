@@ -1912,6 +1912,52 @@ impl<S: System> Engine<S> {
         Ok(report)
     }
 
+    // ---- Compaction ----
+
+    /// Rewrites the journal without the batches nothing is left to do for: ended, every change
+    /// undone, purged or failed without changing anything, and their holding folder gone (the
+    /// purge removes it once empty). The newest batch stays, so batch numbers go on. The journal
+    /// is otherwise only ever appended to; this keeps it, and what opening and undo read, the
+    /// size of what can still be undone. Returns how many batches went.
+    pub fn compact(&mut self) -> Result<usize, EngineError> {
+        if self.poisoned {
+            return Err(EngineError::Poisoned);
+        }
+        let newest = self.batches.keys().next_back().copied();
+        let gone: HashSet<u64> = self
+            .batches
+            .values()
+            .filter(|b| Some(b.id) != newest && b.end.is_some())
+            .filter(|b| {
+                b.steps.values().all(|s| {
+                    matches!(
+                        s.status,
+                        Status::Undone | Status::Purged | Status::Failed { partial: false }
+                    )
+                })
+            })
+            .filter(|b| fs::symlink_metadata(self.holding.join(format!("b{}", b.id))).is_err())
+            .map(|b| b.id)
+            .collect();
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        let path = self.holding.with_file_name(crate::journal::FILE);
+        let kept: Vec<Record> = crate::journal::read(&path)?
+            .into_iter()
+            .filter(|r| r.batch().is_none_or(|b| !gone.contains(&b)))
+            .collect();
+        if let Err(e) = self.journal.rewrite(&kept) {
+            // Where the journal stands isn't known for sure: nothing more until it opens again.
+            self.poisoned = true;
+            tracing::error!(error = %e.kind(), "change journal rewrite failed");
+            return Err(EngineError::Poisoned);
+        }
+        self.batches.retain(|id, _| !gone.contains(id));
+        tracing::info!(batches = gone.len(), "change journal compacted");
+        Ok(gone.len())
+    }
+
     /// Deletes a step's holding item; the bytes a file had.
     fn delete_holding(&mut self, at: Pos, step: &Step) -> SysResult<u64> {
         let Some(path) = self.held(at, step) else {
