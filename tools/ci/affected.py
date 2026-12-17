@@ -236,16 +236,16 @@ def load_graph(root: Path) -> Graph:
     for name, (d, manifest) in manifests.items():
         for table in dep_tables(manifest):
             for key, spec in table.items():
-                if not isinstance(spec, dict):
-                    continue
-                if spec.get("workspace") is True:
-                    path = shared.get(key, {}).get("path")
-                    base = root
+                if isinstance(spec, dict) and spec.get("workspace") is True:
+                    entry = shared.get(key, {})
+                    entry = entry if isinstance(entry, dict) else {}
+                    path, base, package = entry.get("path"), root, entry.get("package", key)
+                elif isinstance(spec, dict):
+                    path, base, package = spec.get("path"), d, spec.get("package", key)
                 else:
-                    path, base = spec.get("path"), d
-                if not path:
-                    continue
-                dep = by_dir.get((base / path).resolve())
+                    path, base, package = None, d, key
+                # A path names the member; anything else may be a member swapped in by name.
+                dep = by_dir.get((base / path).resolve()) if path else patched.get(package)
                 if dep is not None and dep != name:
                     deps[name].add(dep)
     return Graph(dirs, deps)
