@@ -269,3 +269,91 @@ impl Watch {
         Some(ran / 1000)
     }
 }
+
+/// The freeze watchdog, on a thread of its own: every [`TICK`] it reads the window thread's
+/// stretch; one running past [`FREEZE_AFTER`] is logged, told to the monitor with how much the
+/// window thread ran meanwhile (a loop runs, a deadlock waits), and dumped while still stuck.
+fn watchdog() {
+    let ui = UI_THREAD.get().copied().unwrap_or(0);
+    let cpu = || (ui != 0).then(|| crate::win32::thread_cpu_ms(ui)).flatten();
+    let mut watch = Watch::new(now_ms());
+    // The stretch this thread first saw, when, and the window thread's processor time then.
+    let mut seen: Option<(u64, u64, Option<u64>)> = None;
+    loop {
+        std::thread::sleep(TICK);
+        let now = now_ms();
+        let stretch = STRETCH.load(Ordering::Acquire);
+        if stretch != 0 && seen.is_none_or(|(s, _, _)| s != stretch) {
+            seen = Some((stretch, now, cpu()));
+        }
+        let Some(seconds) = watch.tick(now, stretch) else {
+            continue;
+        };
+        let busy = seen
+            .filter(|(s, _, _)| *s == stretch)
+            .and_then(|(_, at, before)| {
+                Some(Busy {
+                    wall_ms: now.saturating_sub(at),
+                    cpu_ms: cpu()?.saturating_sub(before?),
+                    faults: None,
+                })
+            });
+        let step = part_label();
+        tracing::error!("the window stopped responding ({seconds} s into {step})");
+        if let Some(b) = busy {
+            tracing::warn!("the window thread ran {} of {} ms meanwhile", b.cpu_ms, b.wall_ms);
+        }
+        mcl_crash::logs::flush(LOG_FOR_A_REPORT);
+        FROZEN.store(true, Ordering::Release);
+        if let Some(r) = REPORTER.get() {
+            r.freeze(&Freeze {
+                ui_thread: ui,
+                main: true,
+                seconds,
+                busy,
+                step: step.to_owned(),
+            });
+            crate::win32::dump_now();
+        }
+    }
+}
+
+/// What Mister Cleaner has open, for the report (sent when it changes): the section by its id,
+/// the windows by theirs, the display's scale. Never what a page shows.
+pub fn state(section: &str, report_open: bool, scale: f32) {
+    let Some(r) = REPORTER.get() else {
+        return;
+    };
+    let mut windows = vec!["main".to_owned()];
+    if report_open {
+        windows.push("crash-report".to_owned());
+    }
+    r.state(&AppState {
+        section: section.to_owned(),
+        task: String::new(),
+        found: 0,
+        windows,
+        scale,
+    });
+}
+
+/// Mister Cleaner is closing normally: the monitor leaves without a report.
+pub fn clean_exit() {
+    if let Some(r) = REPORTER.get() {
+        tracing::info!("closing: the crash monitor leaves");
+        r.clean();
+    }
+}
+
+/// Windows is ending the session (`true`) or called it off (`false`), from the main window's
+/// procedure (win32.rs): the app may be ended without its clean mark, which is no crash.
+fn ending(ending: bool) {
+    if let Some(r) = REPORTER.get() {
+        if ending {
+            tracing::info!("Windows is ending the session");
+        } else {
+            tracing::info!("the session goes on");
+        }
+        r.ending(ending);
+    }
+}
