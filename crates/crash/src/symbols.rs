@@ -55,15 +55,48 @@ pub fn have(data: &Path, version: &str) -> bool {
     any_sym(&store(data, version), 3)
 }
 
-/// Unzip `bytes` into `dir`, every entry's path checked to stay inside it.
+/// How much a symbols zip may unpack to. A release's `.sym` files are tens of MB each, a few of
+/// them; a zip past these is no release's (a zip bomb: a few kB that unpack to gigabytes).
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// The most one entry unpacks to.
+    pub entry: u64,
+    /// The most all entries unpack to together.
+    pub total: u64,
+    /// The most entries.
+    pub entries: usize,
+}
+
+/// The limits a release's symbols zip is unpacked within.
+pub const LIMITS: Limits = Limits {
+    entry: 1 << 30,
+    total: 4 << 30,
+    entries: 10_000,
+};
+
+/// Unzip `bytes` into `dir`, every entry's path checked to stay inside it, within [`LIMITS`].
 pub fn extract(bytes: &[u8], dir: &Path) -> Result<(), String> {
+    extract_within(bytes, dir, &LIMITS)
+}
+
+/// [`extract`] within `limits`. Each entry is counted as it unpacks, not by the size its header
+/// claims; one that passes a limit is removed and the whole zip refused.
+pub fn extract_within(bytes: &[u8], dir: &Path, limits: &Limits) -> Result<(), String> {
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    if zip.len() > limits.entries {
+        return Err(format!(
+            "{} entries in the symbols zip (at most {})",
+            zip.len(),
+            limits.entries
+        ));
+    }
+    let mut total = 0u64;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else {
             continue;
         };
-        let out = dir.join(rel);
+        let out = dir.join(&rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
             continue;
@@ -71,9 +104,26 @@ pub fn extract(bytes: &[u8], dir: &Path) -> Result<(), String> {
         if let Some(p) = out.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
         }
-        let mut buf = Vec::new();
-        entry.read_to_end(&mut buf).map_err(|e| e.to_string())?;
-        std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+        let room = limits.entry.min(limits.total - total);
+        let mut file = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+        // One byte past the room tells an entry that is too large from one that just fits.
+        let copied = std::io::copy(&mut (&mut entry).take(room + 1), &mut file);
+        drop(file);
+        let n = match copied {
+            Ok(n) if n <= room => n,
+            Ok(_) => {
+                let _ = std::fs::remove_file(&out);
+                return Err(format!(
+                    "{} unpacks past the symbols zip's limits",
+                    rel.display()
+                ));
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&out);
+                return Err(e.to_string());
+            }
+        };
+        total += n;
     }
     Ok(())
 }
