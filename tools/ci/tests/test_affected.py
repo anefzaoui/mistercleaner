@@ -66,7 +66,8 @@ def manifest_chains(text: str, crate: Path) -> list[Path]:
             elif s.group("join") is not None:
                 p = p / s.group("join")
             pos, steps = s.end(), steps + 1
-        out.append(p)
+        if p != crate:  # the folder alone (a concat!'s first piece, say): the crate's own
+            out.append(p)
     return out
 
 
@@ -565,6 +566,7 @@ def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
     found += [crate / m.lstrip("/") for m in INCLUDE_CONCAT_DIR.findall(text)]
     found += [src.parent / m for m in PATH_ATTR.findall(text)]
     bases = [crate / m.lstrip("/") for m in MANIFEST_JOIN.findall(text) + MANIFEST_CONCAT.findall(text)]
+    bases += manifest_chains(text, crate)
     found += bases
     if src.name == "build.rs":
         found += [crate / m for m in RERUN.findall(text)]
