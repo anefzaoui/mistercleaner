@@ -316,6 +316,46 @@ mod tests {
         assert!(rt.block_on(by_id.locate_symbols(&other)).is_err());
     }
 
+    /// A dump names its modules' files, and a dump is anyone's to write: only a path on a local
+    /// drive is ever opened. A share (`\\server\share`, `\\?\UNC\…`, `//server/…`) would
+    /// have Windows sign in to that server with this account's credentials; a device
+    /// (`\\.\…`, `\\?\GLOBALROOT`) is no module's file.
+    #[test]
+    fn only_local_drive_paths_are_opened() {
+        for local in [
+            r"C:\Program Files\Mister Cleaner\mistercleaner.exe",
+            r"d:\build\mcl\target\debug\mistercleaner.pdb",
+            r"\\?\C:\Windows\System32\ntdll.dll",
+            "C:/Windows/System32/kernel32.dll",
+        ] {
+            assert!(local_drive_path(local), "{local}");
+        }
+        for remote in [
+            r"\\attacker\share\x.pdb",
+            r"\\attacker@SSL\share\x.pdb",
+            "//attacker/share/x.pdb",
+            r"\\?\UNC\attacker\share\x.pdb",
+            r"\\?\unc\attacker\share\x.pdb",
+            r"\\.\pipe\x",
+            r"\\.\C:\x.pdb",
+            r"\\?\GLOBALROOT\Device\Mup\attacker\x.pdb",
+            r"\??\UNC\attacker\x.pdb",
+            r"C:relative.pdb",
+            "x.pdb",
+            "",
+        ] {
+            assert!(!local_drive_path(remote), "{remote}");
+        }
+        // A module is read only when its file and its debug file are local; a debug file named
+        // by its name alone is looked for beside the module's file.
+        assert!(readable_module(r"C:\a\app.exe", Some(r"C:\a\app.pdb")));
+        assert!(readable_module(r"C:\a\app.exe", Some("app.pdb")));
+        assert!(readable_module(r"C:\a\app.exe", None));
+        assert!(!readable_module(r"C:\a\app.exe", Some(r"\\attacker\s\app.pdb")));
+        assert!(!readable_module(r"\\attacker\s\app.exe", Some("app.pdb")));
+        assert!(!readable_module(r"C:\a\app.exe", Some(r"\\?\UNC\attacker\s\app.pdb")));
+    }
+
     #[test]
     fn file_names_from_either_kind_of_path() {
         assert_eq!(
