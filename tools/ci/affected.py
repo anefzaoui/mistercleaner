@@ -234,8 +234,8 @@ def patched_names(root: Path, top: dict, by_dir: dict[Path, str]) -> dict[str, s
     out: dict[str, str] = {}
     entries = [(k, v) for source in top.get("patch", {}).values() if isinstance(source, dict)
                for k, v in source.items()]
-    # [replace]'s keys are package ids ("name:version" or "name@version").
-    entries += [(re.split(r"[:@]", k)[0], v) for k, v in top.get("replace", {}).items()]
+    # [replace]'s keys are package ids ("name:version", "name@version" or a URL with `#name`).
+    entries += [(package_id_name(k), v) for k, v in top.get("replace", {}).items()]
     for key, spec in entries:
         if isinstance(spec, dict) and spec.get("path"):
             member = by_dir.get((root / spec["path"]).resolve())
