@@ -2,28 +2,56 @@
 //! administrator, while the places its data goes (`%APPDATA%`, a portable copy's folder) can be
 //! changed by any program of the user, unelevated. Such a program could put a link (a junction,
 //! a symbolic link, a mount point) where Mister Cleaner's folder goes, and the elevated app would
-//! then write its files wherever the link points. A folder that is, or passes through, a link is
-//! refused.
+//! then write its files wherever the link points. A folder that is, or passes through, such a
+//! link is refused.
 //!
-//! What this can't stop alone: a link put in place after the check. The folder is checked when
-//! the data folder is chosen and again each time it is made or used ([`crate::private_dir`]);
-//! what closes the gap is the access rule the elevated app gives the folders it makes (win32.rs):
-//! the user's unelevated programs may read in them, not change, empty or replace them.
+//! A link an administrator made is not such a link: a profile moved to another disk by a
+//! junction (`C:\Users\<name>`, or `C:\Users`, made elevated) and Windows' own links are
+//! owned by the Administrators, the system or TrustedInstaller, an owner an unelevated program
+//! can't give what it makes. The app tells (win32.rs, through [`set_link_check`]); without it
+//! (tests, tools) every link is refused.
+//!
+//! What the check can't stop alone: a link put in place after it. The folder is checked when the
+//! data folder is chosen and again each time it is made or used ([`crate::private_dir`]); what
+//! closes the gap is the access rule the elevated app gives the folders it makes (win32.rs): the
+//! user's unelevated programs may read in them, not change, empty or replace them.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-/// `Ok` when neither `dir` nor any folder above it is a link; else why not, in words for the log.
-/// The parts not made yet can't be links (they are checked again once made).
+/// Says whether a link was made by an administrator (its owner is the Administrators, the system
+/// or TrustedInstaller): such a link is not refused ([`set_link_check`]).
+pub type LinkCheck = fn(&Path) -> bool;
+
+static ADMIN_MADE: OnceLock<LinkCheck> = OnceLock::new();
+
+/// How a link on the way is told to be an administrator's from now on: set once, by the app at
+/// its start (Windows). Unset (tests, tools): every link is refused. False when one was set
+/// already.
+pub fn set_link_check(check: LinkCheck) -> bool {
+    ADMIN_MADE.set(check).is_ok()
+}
+
+/// `Ok` when neither `dir` nor any folder above it is a link an administrator didn't make; else
+/// why not, in words for the log. The parts not made yet can't be links (they are checked again
+/// once made).
 pub fn trusted(dir: &Path) -> Result<(), String> {
+    trusted_with(dir, |part| ADMIN_MADE.get().is_some_and(|made| made(part)))
+}
+
+/// [`trusted`], with `admin_made` telling an administrator's link.
+fn trusted_with(dir: &Path, admin_made: impl Fn(&Path) -> bool) -> Result<(), String> {
     let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
-    match link_on_the_way(&full) {
+    match link_on_the_way(&full, admin_made) {
         Ok(None) => Ok(()),
         Ok(Some(at)) if at == full => Err(format!(
-            "{} is a link (a junction, symbolic link or mount point): not used",
+            "{} is a link (a junction, symbolic link or mount point) an administrator didn't \
+             make: not used",
             full.display()
         )),
         Ok(Some(at)) => Err(format!(
-            "{} passes through a link at {} (a junction, symbolic link or mount point): not used",
+            "{} passes through a link at {} (a junction, symbolic link or mount point) an \
+             administrator didn't make: not used",
             full.display(),
             at.display()
         )),
@@ -34,12 +62,16 @@ pub fn trusted(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// The first of `dir` and the folders above it (itself first) that is a link, if any. A part
-/// that isn't there is skipped; a part that can't be looked at is an error.
-pub fn link_on_the_way(dir: &Path) -> std::io::Result<Option<PathBuf>> {
+/// The first of `dir` and the folders above it (itself first) that is a link `admin_made` doesn't
+/// accept, if any. A part that isn't there is skipped; a part that can't be looked at is an
+/// error.
+pub fn link_on_the_way(
+    dir: &Path,
+    admin_made: impl Fn(&Path) -> bool,
+) -> std::io::Result<Option<PathBuf>> {
     for part in dir.ancestors() {
         match std::fs::symlink_metadata(part) {
-            Ok(meta) if is_link(&meta) => return Ok(Some(part.to_owned())),
+            Ok(meta) if is_link(&meta) && !admin_made(part) => return Ok(Some(part.to_owned())),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
@@ -73,7 +105,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(trusted(tmp.path()), Ok(()));
         assert_eq!(trusted(&tmp.path().join("not").join("yet")), Ok(()));
-        assert_eq!(link_on_the_way(tmp.path()).unwrap(), None);
+        assert_eq!(link_on_the_way(tmp.path(), |_| false).unwrap(), None);
     }
 
     /// A junction planted where the folder goes, or above it: refused, and the log says where.
@@ -85,16 +117,50 @@ mod tests {
         std::fs::create_dir(&elsewhere).unwrap();
         let link = tmp.path().join("MisterCleaner");
         junction(&link, &elsewhere);
-        assert_eq!(link_on_the_way(&link).unwrap(), Some(link.clone()));
+        assert_eq!(
+            link_on_the_way(&link, |_| false).unwrap(),
+            Some(link.clone())
+        );
         let why = trusted(&link).unwrap_err();
         assert!(why.contains("is a link"), "{why}");
         let under = link.join("logs");
-        assert_eq!(link_on_the_way(&under).unwrap(), Some(link.clone()));
+        assert_eq!(
+            link_on_the_way(&under, |_| false).unwrap(),
+            Some(link.clone())
+        );
         let why = trusted(&under).unwrap_err();
         assert!(why.contains("passes through a link at"), "{why}");
         // The folder it points to is a plain folder.
         assert_eq!(trusted(&elsewhere), Ok(()));
         // `..` is worked out first: a path that leaves the junction again is a plain one.
         assert_eq!(trusted(&link.join("..").join("elsewhere")), Ok(()));
+    }
+
+    /// A link an administrator made (a moved profile) is passed; one it didn't make, on the
+    /// same way, is still refused, wherever it is.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_an_administrator_made_is_passed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let disk = tmp.path().join("other disk");
+        std::fs::create_dir(&disk).unwrap();
+        let profile = tmp.path().join("profile");
+        junction(&profile, &disk);
+        let data = profile.join("AppData").join("MisterCleaner");
+        let admins = |p: &Path| p == profile;
+        assert_eq!(trusted_with(&data, admins), Ok(()));
+        assert_eq!(trusted_with(&profile, admins), Ok(()));
+        assert!(trusted_with(&data, |_| false).is_err());
+        // A link of the user's under the administrator's one.
+        let user_place = disk.join("AppData");
+        std::fs::create_dir(&user_place).unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        junction(&user_place.join("MisterCleaner"), &elsewhere);
+        let why = trusted_with(&data.join("logs"), admins).unwrap_err();
+        assert!(why.contains("passes through a link at"), "{why}");
+        assert!(why.contains("MisterCleaner"), "{why}");
+        // Without the app's check (tests, tools), the profile's link is refused too.
+        assert!(trusted(&profile).is_err());
     }
 }

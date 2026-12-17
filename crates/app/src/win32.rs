@@ -497,6 +497,79 @@ fn make_dirs_with(
     Ok(())
 }
 
+/// mcl-ipc's link check (`trust::set_link_check`, startup.rs): whether the link at `path` (a
+/// junction, symbolic link or mount point; the link itself, not where it points) is owned by the
+/// Administrators, the system or TrustedInstaller. An unelevated program can't give what it makes
+/// such an owner, so such a link was made by an administrator or by Windows (a profile moved to
+/// another disk, Windows' own links). False when its owner can't be read.
+pub fn link_made_by_admin(path: &std::path::Path) -> bool {
+    link_owner(path).is_some_and(|owner| ADMIN_OWNERS.contains(&owner.as_str()))
+}
+
+/// The owners [`link_made_by_admin`] takes: the Administrators, the system, TrustedInstaller.
+const ADMIN_OWNERS: [&str; 3] = [
+    "S-1-5-32-544",
+    "S-1-5-18",
+    "S-1-5-80-956008885-3418522649-1831038044-1858292724-2181434445",
+];
+
+/// The owner of the file or folder at `path` itself (a link is not followed), as a SID.
+fn link_owner(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL,
+    };
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated path; the handle is closed below.
+    let h = unsafe {
+        CreateFileW(
+            wide_path.as_ptr(),
+            READ_CONTROL,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            std::ptr::null_mut(),
+        )
+    };
+    if h == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let mut owner = std::ptr::null_mut();
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: an open handle; `owner` points into `sd`, LocalAlloc'd, freed below.
+    let r = unsafe {
+        GetSecurityInfo(
+            h,
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    // SAFETY: the handle opened above, closed once.
+    unsafe { CloseHandle(h) };
+    if r != 0 {
+        return None;
+    }
+    let mut s = std::ptr::null_mut();
+    // SAFETY: the owner SID inside `sd`, alive until `sd` is freed after this.
+    let ok = unsafe { ConvertSidToStringSidW(owner, &mut s) };
+    // SAFETY: the descriptor GetSecurityInfo allocated, no longer used.
+    unsafe { LocalFree(sd) };
+    // SAFETY: the string just allocated, used only here.
+    (ok != 0).then(|| unsafe { take_local_string(s) })
+}
+
 /// A folder's access rule (its DACL, as SDDL), for tests.
 #[cfg(test)]
 fn folder_rule(dir: &std::path::Path) -> Option<String> {
@@ -859,6 +932,45 @@ mod tests {
         });
         assert_eq!(folder_rule(&mine).unwrap(), rule);
         assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 0);
+    }
+
+    /// The owner of a link the test makes is this account (an unelevated run), which isn't taken
+    /// as an administrator's; Windows' own links are.
+    #[test]
+    fn links_an_administrator_made() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = tmp.path().join("link");
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(&target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(made);
+        let owner = link_owner(&link).expect("the link's own owner");
+        if is_elevated() == Some(false) {
+            assert_eq!(owner, user_sid().unwrap());
+            assert!(!link_made_by_admin(&link));
+        } else {
+            // An elevated run's links are owned by the Administrators (or the account).
+            assert_eq!(
+                link_made_by_admin(&link),
+                ADMIN_OWNERS.contains(&owner.as_str())
+            );
+        }
+        // The link, not where it points: the target is a plain folder of this account's.
+        assert_eq!(link_owner(&target), link_owner(&link));
+        // Windows' own (`C:\Users\All Users`, to C:\ProgramData), the system's.
+        let windows = std::path::PathBuf::from(std::env::var("SystemDrive").unwrap() + "\\")
+            .join("Users")
+            .join("All Users");
+        assert!(link_made_by_admin(&windows), "{:?}", link_owner(&windows));
     }
 
     #[test]

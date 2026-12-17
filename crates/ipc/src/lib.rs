@@ -4,7 +4,7 @@
 //! only), else the `data` folder beside a portable copy (one with [`PORTABLE_MARKER`] beside the
 //! program), else `%APPDATA%\MisterCleaner`, else `%LOCALAPPDATA%\MisterCleaner`. Mister Cleaner
 //! runs as administrator, so a place that is or passes through a link (junction, symbolic link,
-//! mount point) is refused ([`trust`]). The running app holds `instance.lock` there
+//! mount point) an administrator didn't make is refused ([`trust`]). The running app holds `instance.lock` there
 //! ([`instance_lock`]) and listens on a loopback port ([`serve`]), written with a random token to
 //! `ipc.json`; a second launch sends its command line ([`parse_args`]) there as one JSON line
 //! carrying the token ([`Handover`]), and ends. Only connections from 127.0.0.1 with the right
@@ -144,7 +144,8 @@ fn full(dir: PathBuf) -> PathBuf {
 }
 
 /// The app's data folder (settings, lock, channel, crash log), the first of these places that
-/// can be trusted ([`trust::trusted`]: neither it nor a folder above it is a link):
+/// can be trusted ([`trust::trusted`]: neither it nor a folder above it is a link an administrator
+/// didn't make):
 ///
 /// 1. `MCL_DATA_DIR` (development and test builds only, [`DATA_DIR_VAR_READ`]): a separate copy
 ///    with its own settings and channel (tests, screenshots). Refused, there is no data folder:
@@ -278,7 +279,8 @@ pub fn set_folder_maker(make: FolderMaker) -> bool {
 }
 
 /// Make the folder `dir` when it isn't there (as [`set_folder_maker`] says), checking before and
-/// after that neither it nor a folder above it is a link ([`trust::trusted`]): checked again
+/// after that neither it nor a folder above it is a link an administrator didn't make
+/// ([`trust::trusted`]): checked again
 /// here, after [`data_dir`] chose it, because a link could have been put in its place since.
 /// Refused: nothing is made.
 pub fn private_dir(dir: &Path) -> std::io::Result<()> {
