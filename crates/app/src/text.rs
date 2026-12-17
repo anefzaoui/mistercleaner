@@ -2,6 +2,11 @@
 //! (ClearType) on its known, opaque background and shown as an image, 1 texel per pixel. egui's
 //! own text can't make ClearType's colour fringes; this stopgap goes once the egui fork can
 //! (notes/REQUESTS.md R2). Other systems fall back to egui's text.
+//!
+//! At every display scale GDI draws a string at its size in physical pixels (11 px Tahoma is
+//! 17 px at 150 %), as Windows draws a control's font at that DPI, and the image is placed one
+//! texel per physical pixel on the pixel grid: it is never stretched, so it stays sharp.
+//! Positions, widths and cells stay in points, so the layout doesn't move.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
