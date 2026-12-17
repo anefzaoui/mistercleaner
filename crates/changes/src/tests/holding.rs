@@ -444,3 +444,47 @@ fn a_key_half_put_back_keeps_its_export() {
         .expect("undone");
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// Compaction drops the batches nothing is left to do for, and only those: what can still be
+/// undone stays undoable, after a restart too, and the numbers go on.
+#[test]
+fn compaction_keeps_what_can_still_be_undone() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Junk\1.tmp"), 1);
+    env.fake.put_file(&p(r"D:\Junk\3.tmp"), 1);
+    let key = hkcu(r"Software\App");
+    let mut engine = env.open();
+    // 1: undone. 2: stands. 3: purged, but the newest.
+    run(&mut engine, vec![Change::remove(p(r"D:\Junk\1.tmp"))]);
+    engine.undo_batch(1, UndoOptions::default());
+    run(
+        &mut engine,
+        vec![Change::SetValue {
+            key: key.clone(),
+            name: "v".to_owned(),
+            value: RegValue::dword(1),
+        }],
+    );
+    run(&mut engine, vec![Change::remove(p(r"D:\Junk\3.tmp"))]);
+    env.fake.advance(DAY);
+    engine.purge(env.fake.now()).expect("purge");
+    let size = |env: &Env| {
+        std::fs::metadata(env.dir().join(crate::journal::FILE))
+            .expect("journal")
+            .len()
+    };
+    let before = size(&env);
+    assert_eq!(engine.compact().expect("compacts"), 1);
+    assert!(size(&env) < before);
+    assert!(engine.batch(1).is_none());
+    drop(engine);
+    let mut engine = env.open();
+    let ids: Vec<u64> = engine.batches().map(|b| b.id).collect();
+    assert_eq!(ids, vec![2, 3]);
+    let undo = engine.undo_batch(2, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.value(&key, "v"), None);
+    env.fake.put_file(&p(r"D:\Junk\4.tmp"), 1);
+    let report = run(&mut engine, vec![Change::remove(p(r"D:\Junk\4.tmp"))]);
+    assert_eq!(report.batch, Some(4));
+}
