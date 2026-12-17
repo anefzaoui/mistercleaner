@@ -1,5 +1,6 @@
 //! Mister Cleaner's own icons, drawn with egui shapes (clean room: no artwork from any other
-//! product). Each draws into a square `r`, in one colour.
+//! product). Each draws into a square `r`, in the colours it is given: callers take them from the
+//! theme (theme.rs), so every icon follows light and dark.
 
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
 use std::f32::consts::{PI, TAU};
@@ -144,20 +145,16 @@ pub fn chip(p: &Painter, r: Rect, c: Color32, bg: Color32) {
 }
 
 /// The size grip in a window's bottom-right corner (`corner` = the client's bottom-right): six
-/// dots in a triangle, each a light dot with a darker one up and left of it.
-pub fn size_grip(p: &Painter, corner: Pos2) {
+/// dots in a triangle, each a `light` dot with a `dark` one up and left of it.
+pub fn size_grip(p: &Painter, corner: Pos2, light: Color32, dark: Color32) {
     for (cx, cy) in [(1, 1), (2, 1), (3, 1), (2, 2), (3, 2), (3, 3)] {
         let x = corner.x - 4.0 * (4 - cx) as f32;
         let y = corner.y - 4.0 * (4 - cy) as f32;
-        p.rect_filled(
-            Rect::from_min_size(pos2(x, y), vec2(2.0, 2.0)),
-            0.0,
-            Color32::from_rgb(0x9A, 0x9A, 0x9A),
-        );
+        p.rect_filled(Rect::from_min_size(pos2(x, y), vec2(2.0, 2.0)), 0.0, light);
         p.rect_filled(
             Rect::from_min_size(pos2(x - 1.0, y - 1.0), vec2(2.0, 2.0)),
             0.0,
-            Color32::from_rgb(0x80, 0x80, 0x80),
+            dark,
         );
     }
 }

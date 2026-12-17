@@ -4,7 +4,9 @@ How Mister Cleaner's window is measured and kept exact, in our own words. The re
 and the raw measurements are private and stay outside this repository.
 
 - Everything is measured at 100 % display scale (96 DPI), in pixels from the client area's
-  top-left. The values live in `crates/app/src/metrics.rs` and in each page's file.
+  top-left. Sizes and positions live in `crates/app/src/metrics.rs` and in each page's file; colours in
+  `crates/app/src/theme.rs`, whose light table is the measured one (the dark table is our own and
+  has no reference screen).
 - The interface font is Tahoma 8 pt (11 px) with ClearType; the product name is Tahoma Bold 18 px.
   System Info uses Verdana 11 px.
 - Text positions are given as the text cell's top-left; `mistercleaner --measure <face> <px>
