@@ -209,6 +209,8 @@ pub enum PatternError {
     NotLocalAbsolute(String),
     /// A `..` or `.` name, which could climb out of the folder the item declares.
     DotName(String),
+    /// A name ending in a dot or a space, which Windows would open as another name.
+    LooseName(String),
 }
 
 impl std::fmt::Display for PatternError {
@@ -217,6 +219,7 @@ impl std::fmt::Display for PatternError {
             PatternError::Unresolved(u) => write!(f, "unknown variable %{}%", u.0),
             PatternError::NotLocalAbsolute(p) => write!(f, "not a local absolute path: {p}"),
             PatternError::DotName(p) => write!(f, "a '.' or '..' name in {p}"),
+            PatternError::LooseName(p) => write!(f, "a name ending in a dot or a space in {p}"),
         }
     }
 }
@@ -290,6 +293,9 @@ fn split(pieces: &[Piece], dialect: Dialect, raw: &str) -> Result<PathPattern, P
     for (g, text) in it {
         if text == "." || text == ".." {
             return Err(PatternError::DotName(raw.to_string()));
+        }
+        if text.ends_with(['.', ' ']) {
+            return Err(PatternError::LooseName(raw.to_string()));
         }
         out.push(g);
     }

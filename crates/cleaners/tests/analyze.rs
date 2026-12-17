@@ -8,7 +8,7 @@ use std::time::Duration;
 use mcl_cleaners::sources::Source;
 use mcl_cleaners::{
     Env, Item, Limits, MemoryRegistry, NoRegistry, Options, RegKey, Stopped, Target, analyze,
-    cleanerml, detected, winapp2,
+    cleanerml, detect_all, detected, real_path, winapp2,
 };
 
 struct Fixture {
@@ -20,7 +20,8 @@ struct Fixture {
 impl Fixture {
     fn new() -> Fixture {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
+        // Analyze lists real paths (long names); the temporary folder may be given short.
+        let root = real_path(dir.path()).unwrap();
         let env = Env::new()
             .with("UserProfile", root.display().to_string())
             .with("LocalAppData", root.join("Local").display().to_string())
@@ -526,9 +527,233 @@ fn every_vendored_item_on_an_empty_profile() {
     assert_eq!(a.plan().len(), 0);
     let unresolved: usize = a.items.iter().map(|i| i.unresolved.len()).sum();
     assert_eq!(unresolved, 3, "the three upstream typos only");
+
+    // With every registry key and value present, the whole-key deletes Analyze refuses.
+    struct Everything;
+    impl mcl_cleaners::RegistryView for Everything {
+        fn key_exists(&self, _: &RegKey) -> bool {
+            true
+        }
+        fn value_exists(&self, _: &RegKey, _: &str) -> bool {
+            true
+        }
+    }
+    let a = analyze(&items, &env, &Everything, &Options::default());
+    let refused: Vec<&String> = a
+        .items
+        .iter()
+        .flat_map(|i| &i.unresolved)
+        .filter(|u| u.contains("not deleted whole"))
+        .collect();
+    let inside = refused.iter().filter(|u| u.contains("exclusion")).count();
+    println!(
+        "whole registry keys refused: {} ({inside} with an exclusion inside, {} too broad)",
+        refused.len(),
+        refused.len() - inside
+    );
+    for r in &refused {
+        println!("  {r}");
+    }
     println!(
         "{} items analysed, {} folder entries looked at",
         a.items.len(),
         a.entries_seen
     );
+}
+
+/// The exact Winapp2 entry whose `Bags` key holds an excluded `AllFolders`: deleting `Bags` whole
+/// would delete `AllFolders` too, so it is refused and said, while `BagMRU` is still listed.
+#[test]
+fn a_registry_exclusion_inside_a_key_keeps_the_key() {
+    let f = Fixture::new();
+    let item = mcl_cleaners::definitions()
+        .get("winapp2/Windows Shell - Folder/Dialog Box View Settings")
+        .expect("the vendored entry");
+    let shell = r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell";
+    let mut reg = MemoryRegistry::default();
+    for k in [r"Bags\AllFolders\Shell", r"Bags\1\Shell", r"BagMRU\0"] {
+        reg.add_key(&RegKey::parse(&format!(r"{shell}\{k}")).unwrap());
+    }
+    let a = analyze(&[item], &f.env, &reg, &Options::default());
+    let plan = a.plan();
+    let keys: Vec<String> = plan
+        .iter()
+        .filter_map(|t| match t {
+            Target::RegistryKey { key } => Some(key.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(keys, [format!(r"{shell}\BagMRU")], "never Bags whole");
+    assert!(
+        a.items[0].unresolved.iter().any(|u| u
+            .starts_with(&format!(r"{shell}\Bags: not deleted whole"))
+            && u.contains("AllFolders")),
+        "{:?}",
+        a.items[0].unresolved
+    );
+}
+
+#[test]
+fn too_broad_registry_keys_are_never_deleted_whole() {
+    let f = Fixture::new();
+    let item = winapp2_item(
+        "[Broad *]\nLangSecRef=3021\nRegKey1=HKCU\\Software\nRegKey2=HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\nRegKey3=HKCR\\.txt\nRegKey4=HKU\\.DEFAULT\\Software\nRegKey5=HKCU\\Software\\Vendor\nRegKey6=HKCU\\Software\\Microsoft|Value\n",
+    );
+    let mut reg = MemoryRegistry::default();
+    for k in [
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion",
+        r"HKCR\.txt",
+        r"HKU\.DEFAULT\Software",
+        r"HKCU\Software\Vendor",
+    ] {
+        reg.add_key(&RegKey::parse(k).unwrap());
+    }
+    reg.add_value(&RegKey::parse(r"HKCU\Software\Microsoft").unwrap(), "Value");
+    let a = analyze(&[&item], &f.env, &reg, &Options::default());
+    let r = &a.items[0];
+    assert_eq!(
+        r.targets,
+        [
+            Target::RegistryKey {
+                key: RegKey::parse(r"HKCU\Software\Vendor").unwrap()
+            },
+            Target::RegistryValue {
+                key: RegKey::parse(r"HKCU\Software\Microsoft").unwrap(),
+                name: "Value".into()
+            },
+        ]
+    );
+    assert_eq!(r.unresolved.len(), 4, "{:?}", r.unresolved);
+}
+
+/// The short (8.3) name of an existing path, from `cmd`'s `%~s` (run without a window); the
+/// long path when the volume has no short names.
+#[cfg(windows)]
+fn short_path(path: &Path) -> PathBuf {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("cmd")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg("/C")
+        .raw_arg(format!("for %I in (\"{}\") do @echo %~sI", path.display()))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+}
+
+/// Every other spelling of a protected folder still protects it: a short 8.3 name in the item's
+/// path or in the protected list, a `\\?\` prefix, another case. A name with a trailing dot or
+/// space (which Windows opens as the name without it) is refused outright.
+#[cfg(windows)]
+#[test]
+fn protected_folders_hold_under_every_spelling() {
+    let f = Fixture::new();
+    let mcl = f.dir(r"Local\MisterCleaner");
+    f.file(r"Local\MisterCleaner\settings.json", 10);
+    f.file(r"Local\MisterCleaner\logs\mcl.log", 20);
+    let short = short_path(&mcl);
+    let short_name = short.file_name().unwrap().to_string_lossy().into_owned();
+    let has_short = short_name != "MisterCleaner";
+    if !has_short {
+        eprintln!("this volume has no 8.3 names; the short-name spellings are not tested here");
+    }
+
+    let item = |folder: &str| {
+        winapp2_item(&format!(
+            "[Spelling *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\{folder}|*|REMOVESELF\n"
+        ))
+    };
+    let listed = |item: &Item, protected: PathBuf| {
+        let a = analyze(
+            &[item],
+            &f.env,
+            &NoRegistry,
+            &Options {
+                protected: vec![protected],
+                ..Options::default()
+            },
+        );
+        (a.items[0].targets.len(), a.items[0].unresolved.clone())
+    };
+
+    // The item names it the plain way, protected given four ways.
+    let plain = item("MisterCleaner");
+    let verbatim = PathBuf::from(format!(r"\\?\{}", mcl.display()));
+    let upper = PathBuf::from(mcl.display().to_string().to_uppercase());
+    for protected in [mcl.clone(), verbatim, upper, short.clone()] {
+        assert_eq!(listed(&plain, protected.clone()).0, 0, "{protected:?}");
+    }
+    // The item names it by its short name.
+    if has_short {
+        assert_eq!(listed(&item(&short_name), mcl.clone()).0, 0);
+        assert_eq!(listed(&item(&short_name), short.clone()).0, 0);
+    }
+    // A trailing dot or space: refused, nothing listed. (A space at the very end of an INI
+    // value is trimmed by the reader, so the space case is a name inside the path.)
+    for loose in [
+        "MisterCleaner.",
+        "MisterCleaner \\logs",
+        "MisterCleaner.\\logs",
+    ] {
+        let (n, unresolved) = listed(&item(loose), mcl.clone());
+        assert_eq!(n, 0);
+        assert_eq!(unresolved.len(), 1, "{unresolved:?}");
+    }
+    // Unprotected, the same item lists the files: the checks above are not vacuous.
+    assert_eq!(listed(&plain, f.root.join("Elsewhere")).0, 4);
+    if has_short {
+        assert_eq!(listed(&item(&short_name), f.root.join("Elsewhere")).0, 4);
+    }
+}
+
+/// An exclusion whose folder comes through a short environment value still applies to the
+/// long paths the walk lists.
+#[cfg(windows)]
+#[test]
+fn exclusions_hold_when_the_environment_uses_short_names() {
+    let f = Fixture::new();
+    f.file(r"Local\Vendor Folder\keep.log", 7);
+    f.file(r"Local\Vendor Folder\drop.log", 5);
+    let short_local = short_path(&f.root.join("Local"));
+    let env = Env::new().with("LocalAppData", short_local.display().to_string());
+    let item = winapp2_item(
+        "[Short *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Vendor Folder|*.log\nExcludeKey1=FILE|%LocalAppData%\\Vendor Folder\\|keep.log\n",
+    );
+    let a = analyze(&[&item], &env, &NoRegistry, &Options::default());
+    assert_eq!(
+        files(&a.items[0].targets),
+        [(f.root.join(r"Local\Vendor Folder\drop.log"), 5)]
+    );
+}
+
+#[test]
+fn a_variable_set_to_nothing_is_missing() {
+    let f = Fixture::new();
+    f.file(r"Local\App\x.log", 1);
+    let mut env = f.env.clone();
+    env.set("LocalAppData", Vec::<String>::new());
+    let item = winapp2_item("[Empty *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\App|*\n");
+    let a = analyze(&[&item], &env, &NoRegistry, &Options::default());
+    assert!(a.items[0].targets.is_empty());
+    assert_eq!(a.items[0].unresolved, ["unknown variable %LocalAppData%"]);
+}
+
+#[test]
+fn detection_across_items_shares_one_budget() {
+    let f = Fixture::new();
+    f.dir(r"Local\Vendor\App");
+    let item = winapp2_item(
+        "[Det *]\nLangSecRef=3021\nDetectFile=%LocalAppData%\\Vendor\\App\nFileKey1=%LocalAppData%\\X|*\n",
+    );
+    let items = [&item, &item, &item];
+    assert_eq!(
+        detect_all(&items, &f.env, &NoRegistry, &Limits::default()),
+        [Some(true); 3]
+    );
+    let none = Limits {
+        max_time: Duration::ZERO,
+        ..Limits::default()
+    };
+    assert_eq!(detect_all(&items, &f.env, &NoRegistry, &none), [None; 3]);
 }

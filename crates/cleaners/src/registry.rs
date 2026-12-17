@@ -71,6 +71,55 @@ impl fmt::Display for RegKey {
     }
 }
 
+/// Keys never deleted whole, whatever a definition says: Windows' and every program's shared
+/// roots. A definition may still delete values in them, or keys below them.
+const SHARED_KEYS: &[&str] = &[
+    "Software",
+    "Software\\Classes",
+    "Software\\Classes\\Local Settings",
+    "Software\\Classes\\Local Settings\\Software",
+    "Software\\Classes\\Local Settings\\Software\\Microsoft",
+    "Software\\Classes\\Wow6432Node",
+    "Software\\Microsoft",
+    "Software\\Microsoft\\Office",
+    "Software\\Microsoft\\Windows",
+    "Software\\Microsoft\\Windows\\CurrentVersion",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+    "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+    "Software\\Microsoft\\Windows NT",
+    "Software\\Microsoft\\Windows NT\\CurrentVersion",
+    "Software\\Policies",
+    "Software\\Wow6432Node",
+    "Software\\Wow6432Node\\Microsoft",
+    "System",
+    "System\\CurrentControlSet",
+    "System\\CurrentControlSet\\Control",
+    "System\\CurrentControlSet\\Services",
+    "Control Panel",
+    "Environment",
+];
+
+/// Why deleting `key` whole is refused: fewer than two names under its root (`HKCU\Software\<vendor>`
+/// is the shallowest allowed), or one of Windows' shared roots. `None` when it may go.
+pub fn too_broad(key: &RegKey) -> Option<&'static str> {
+    let mut path = key.path.as_str();
+    // Under HKEY_USERS the first name is an account (`S-1-5-21-…`, `.DEFAULT`).
+    if key.hive == Hive::Users {
+        path = path.split_once('\\').map_or("", |(_, rest)| rest);
+    }
+    if path.split('\\').filter(|n| !n.is_empty()).count() < 2 {
+        return Some("it is too close to the registry's root");
+    }
+    if key.hive == Hive::ClassesRoot && path.split('\\').count() < 3 {
+        return Some("it is a file type or class shared by every program");
+    }
+    SHARED_KEYS
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(path))
+        .then_some("it is a root Windows and other programs share")
+}
+
 /// What Analyze asks of the registry. Names compare without regard to case.
 pub trait RegistryView {
     fn key_exists(&self, key: &RegKey) -> bool;

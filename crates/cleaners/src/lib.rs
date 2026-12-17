@@ -25,7 +25,9 @@ pub mod winapp2;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-pub use analyze::{Analysis, ItemReport, Limits, Options, Skipped, Stopped, Target, analyze};
+pub use analyze::{
+    Analysis, ItemReport, Limits, Options, Skipped, Stopped, Target, analyze, detect_all, real_path,
+};
 pub use env::Env;
 pub use model::{Detect, Exclude, FileRule, FolderPolicy, Item, Rule, WinVer, WindowsRange};
 pub use registry::{Hive, MemoryRegistry, NoRegistry, RegKey, RegistryView};
@@ -83,14 +85,8 @@ pub fn definitions() -> &'static Definitions {
 }
 
 /// Whether an item's application is there: one of its [`Detect`]s is found (an item with none
-/// always is). Looks at the folders and registry the same careful way Analyze does.
+/// always is). Looks at the folders and registry the same careful way Analyze does. For many
+/// items, [`analyze::detect_all`] checks them all within one time and size budget.
 pub fn detected(item: &Item, env: &Env, registry: &dyn RegistryView) -> bool {
-    if item.detect.is_empty() {
-        return true;
-    }
-    item.detect.iter().any(|d| match d {
-        Detect::RegistryKey(key) => registry.key_exists(key),
-        Detect::Special(_) => true,
-        Detect::Path(path) => analyze::exists(path, env),
-    })
+    analyze::detect_all(&[item], env, registry, &Limits::default())[0].unwrap_or(false)
 }

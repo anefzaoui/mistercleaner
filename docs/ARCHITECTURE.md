@@ -54,12 +54,30 @@ Values from the map are always literal; only the definition's own text has wildc
 
 Analyze lists what the selected items would clean (files and sizes, folders, registry values)
 and changes nothing. It never follows a reparse point (junction, symbolic link, mount point),
-never leaves the folders an item declares (it only goes down from them and refuses `.` and `..`),
-never lists anything in or above a protected folder (Mister Cleaner's own), and stops at its
-limits (entries looked at, targets, depth, time), saying which. The registry is asked through a
-`RegistryView` the caller passes.
+never leaves the folders an item declares (it only goes down from them and refuses `.` and `..`,
+and names ending in a dot or a space), never lists anything in or above a protected folder
+(Mister Cleaner's own), and stops at its limits (entries looked at, targets, depth, time), saying
+which. Every path it builds is the folder's real one (long names, never a short 8.3 name or a
+`\\?\` form), and protected folders and exclusions are made real the same way, so another spelling
+can't slip past them. The registry is asked through a `RegistryView` the caller passes. A whole
+key is never a target when one of the item's exclusions lies inside it, nor when it is too broad
+(fewer than two names under its root, or a root Windows and other programs share); Analyze says
+so instead.
 
 The hand-over to the change engine is `Analysis::plan()`: a list of `Target`s, each once, in
 the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
 (each removed only if empty by then), then registry values, then keys (with everything under
 them). The change engine backs each one up before it applies it.
+
+Analyze's list can go stale before it is applied: a folder may have been swapped for a junction,
+a file replaced or hard-linked meanwhile. So the change engine checks every target again at
+apply time, without trusting the list:
+
+- it opens each target and each folder above it without following links, and refuses a reparse
+  point anywhere on the way;
+- it re-checks that the target is still inside a folder its item declares and not in or above a
+  protected folder, by the opened handle's real path (and its file identity, where it has one);
+- it refuses to empty (`truncate`) a file with more than one hard link, which would empty the
+  other names too (Analyze can't see link counts: this crate is safe stable Rust);
+- for a registry key, it re-checks that no exclusion lies inside it and that it isn't one of the
+  shared roots, and it opens keys without following registry links.

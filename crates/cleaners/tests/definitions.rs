@@ -160,3 +160,65 @@ fn the_pages_items_map_onto_existing_definitions() {
             .count(),
     );
 }
+
+/// Every vendored file's SHA-256 is the one `data/SHA256SUMS` records (upstream's bytes at the
+/// pinned commit), and the manifest names every file in `data/`.
+#[test]
+fn vendored_files_match_their_manifest() {
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let manifest = std::fs::read_to_string(data.join("SHA256SUMS")).unwrap();
+    let listed: BTreeMap<&str, &str> = manifest
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| {
+            let (sum, path) = l.split_once("  ").expect("<sum>  <path>");
+            (path, sum)
+        })
+        .collect();
+    let mut on_disk = BTreeSet::new();
+    let mut stack = vec![data.clone()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap().flatten() {
+            if e.file_type().unwrap().is_dir() {
+                stack.push(e.path());
+            } else {
+                let rel = e
+                    .path()
+                    .strip_prefix(&data)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if rel != "SHA256SUMS" {
+                    on_disk.insert(rel);
+                }
+            }
+        }
+    }
+    let names: BTreeSet<String> = listed.keys().map(|k| k.to_string()).collect();
+    assert_eq!(
+        names, on_disk,
+        "the manifest names every vendored file, and only those"
+    );
+    let mut wrong = Vec::new();
+    for (path, sum) in &listed {
+        let bytes = std::fs::read(data.join(path)).unwrap();
+        let got: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if got != *sum {
+            wrong.push(format!("{path}: {got}"));
+        }
+    }
+    assert!(wrong.is_empty(), "changed since vendoring: {wrong:?}");
+    // Every data file the program builds in is one the manifest covers.
+    for f in FILES {
+        assert!(
+            listed.contains_key(f.path),
+            "{} is not in the manifest",
+            f.path
+        );
+    }
+}

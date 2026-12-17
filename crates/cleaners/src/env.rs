@@ -130,7 +130,11 @@ impl Env {
                 && is_name(&after[..end], true)
             {
                 let name = &after[..end];
-                let values = self.get(name).ok_or_else(|| Unresolved(name.to_string()))?;
+                // A variable set to no value is as missing as an unknown one.
+                let values = self
+                    .get(name)
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| Unresolved(name.to_string()))?;
                 push_var(&mut variants, values);
                 rest = &after[end + 1..];
                 continue;
@@ -152,6 +156,9 @@ impl Env {
                 if is_name(name, false)
                     && let Some(values) = self.get(name)
                 {
+                    if values.is_empty() {
+                        return Err(Unresolved(name.to_string()));
+                    }
                     push_var(&mut variants, values);
                     rest = &after[len..];
                     continue;
