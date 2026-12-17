@@ -617,8 +617,8 @@ def manifest_files(crate: Path) -> tuple[list[Path], Path | None]:
         files.append(script)
     elif build is not False and (crate / "build.rs").is_file():
         script = crate / "build.rs"
-    norm = lambda p: Path(os.path.normpath(p))  # noqa: E731
-    return [norm(f) for f in files], (norm(script) if script else None)
+    files = [Path(os.path.normpath(f)) for f in files]
+    return files, (Path(os.path.normpath(script)) if script else None)
 
 
 def tracked(root: Path) -> list[str]:
