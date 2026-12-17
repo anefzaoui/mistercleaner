@@ -81,3 +81,8 @@ class Globs(unittest.TestCase):
 
 
 class Manifests(unittest.TestCase):
+    def test_names_and_folders(self):
+        g = graph_of({"a": "", "b": ""})
+        self.assertEqual(g.dirs, {"crates/a": "t-a", "crates/b": "t-b"})
+        self.assertEqual(g.deps, {"t-a": set(), "t-b": set()})
+
