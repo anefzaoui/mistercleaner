@@ -11,13 +11,18 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// A REG_SZ value under HKEY_LOCAL_MACHINE, if present.
 fn reg_string(key: &str, value: &str) -> Option<String> {
+    reg_string_in(HKEY_LOCAL_MACHINE, key, value)
+}
+
+/// A REG_SZ value under `root`, if present.
+fn reg_string_in(root: HKEY, key: &str, value: &str) -> Option<String> {
     let (k, v) = (wide(key), wide(value));
     let mut buf = vec![0u16; 512];
     let mut len = (buf.len() * 2) as u32;
     // SAFETY: k and v are NUL-terminated; buf is `len` bytes long and outlives the call.
     let r = unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE as HKEY,
+            root,
             k.as_ptr(),
             v.as_ptr(),
             RRF_RT_REG_SZ,
