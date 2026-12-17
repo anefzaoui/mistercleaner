@@ -2272,6 +2272,29 @@ mod tests {
         assert!(dir.is_dir());
     }
 
+    /// Two copies starting at the same moment (#84): while one sets the folder aside (open to be
+    /// renamed, without sharing delete), the other's hold meets it busy, which mcl-ipc waits for;
+    /// once the set-aside is over, the place made new is held. The moment is a hook of the
+    /// set-aside's, so nothing depends on timing.
+    #[test]
+    fn a_hold_meets_a_set_aside_in_progress_as_busy() {
+        let tmp = scratch();
+        let dir = tmp.path().join("Roaming").join("MisterCleaner");
+        std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
+        as_unelevated(|| std::fs::create_dir(&dir).expect("their folder"));
+        let meanwhile = std::cell::RefCell::new(None);
+        let aside = set_aside_with(&dir, true, || {
+            *meanwhile.borrow_mut() = Some(hold(&dir, false).map(|(_, path)| path));
+        })
+        .unwrap();
+        let refused = meanwhile.take().expect("held meanwhile").unwrap_err();
+        assert!(refused.busy, "{refused}");
+        assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
+        make_private_dir(&dir).unwrap();
+        let (_, path) = hold(&dir, false).unwrap();
+        assert_eq!(path, canonical(&dir));
+    }
+
     /// A folder the Administrators own but whose rule lets the account's programs change it is
     /// set aside too; the app's own, made by an elevated copy, never. Elevated runs only (CI): a
     /// run that isn't elevated can neither give the Administrators a folder nor make the app's.
