@@ -203,6 +203,13 @@ class PackageIds(unittest.TestCase):
         for spec in ("winit", "winit:0.30.0", "winit@0.30.0"):
             self.assertEqual(affected.package_id_name(spec), "winit", spec)
 
+    def test_url_with_the_name_after_the_hash(self):
+        for spec in ("https://github.com/rust-lang/crates.io-index#winit@0.30.0",
+                     "https://github.com/rust-lang/crates.io-index#winit:0.30.0",
+                     "registry+https://github.com/rust-lang/crates.io-index#winit@0.30.0",
+                     "https://github.com/rust-lang/crates.io-index#winit"):
+            self.assertEqual(affected.package_id_name(spec), "winit", spec)
+
 
 class GraphTests(unittest.TestCase):
     def test_owner_is_the_deepest_folder(self):
