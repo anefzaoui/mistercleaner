@@ -1070,3 +1070,149 @@ fn piece_at(l: &Layout, p: Pos2) -> Option<usize> {
         })
         .map(|r| r.piece)
 }
+
+/// What a menu item copied: the text, and what it was ("the row").
+type Copied = Option<(String, &'static str)>;
+
+/// The context menu at `menu.pos`: returns it again while it stays open, and what an item
+/// copied.
+fn context_menu(
+    ui: &Ui,
+    page: &Page,
+    texts: &[&str],
+    menu: Menu,
+    v: &mut View,
+    frame: u64,
+) -> (Option<Menu>, Copied) {
+    let t = theme::get();
+    let hide = v.hide_private;
+    let has_sel = v.sel.is_some_and(|s| !s.is_empty());
+    let pieces = copy::pieces(page);
+    // (label, enabled, what it does)
+    enum Do {
+        CopySel,
+        Value(usize),
+        Row(usize, usize, Option<usize>),
+        Section(usize),
+        Page,
+        SelectAll,
+    }
+    let mut items: Vec<(&str, Option<Do>)> = Vec::new();
+    if has_sel {
+        items.push(("Copy selection", Some(Do::CopySel)));
+    }
+    let (value, row, section) = match menu.target {
+        Target::Item { piece, s, i, row } => {
+            // The value: the piece under the pointer, else the row's value.
+            let value = piece
+                .filter(|&n| !matches!(pieces[n].0, Piece::Label(..)))
+                .or_else(|| pieces.iter().position(|(p, _)| *p == Piece::Value(s, i)));
+            (value, Some((s, i, row)), Some(s))
+        }
+        Target::Section(s) => (None, None, Some(s)),
+        Target::Page => (None, None, None),
+    };
+    items.push(("Copy value", value.map(Do::Value)));
+    items.push(("Copy row", row.map(|(s, i, r)| Do::Row(s, i, r))));
+    items.push(("Copy section", section.map(Do::Section)));
+    items.push(("Copy page", Some(Do::Page)));
+    items.push(("", None));
+    items.push(("Select all", Some(Do::SelectAll)));
+
+    let (iw, ih) = (180.0, 24.0);
+    let h: f32 = items
+        .iter()
+        .map(|(l, _)| if l.is_empty() { 9.0 } else { ih })
+        .sum::<f32>()
+        + 8.0;
+    let screen = ui.ctx().content_rect();
+    let mut pos = menu.pos;
+    pos.x = pos.x.min(screen.max.x - iw - 4.0);
+    pos.y = pos.y.min(screen.max.y - h - 4.0);
+    let rect = Rect::from_min_size(pos, vec2(iw, h));
+    let mut result: Option<Copied> = None;
+    egui::Area::new(Id::unique("facts-menu"))
+        .order(Order::Foreground)
+        .fixed_pos(pos)
+        .show(ui.ctx(), |ui| {
+            let p = ui.painter();
+            p.rect_filled(
+                rect.translate(vec2(2.0, 2.0)),
+                0.0,
+                Color32::from_black_alpha(40),
+            );
+            p.rect_filled(rect, 0.0, t.content_bg);
+            p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
+            let mut y = rect.min.y + 4.0;
+            for (n, (label, act)) in items.iter().enumerate() {
+                if label.is_empty() {
+                    p.line_segment(
+                        [
+                            pos2(rect.min.x + 8.0, y + 4.5),
+                            pos2(rect.max.x - 8.0, y + 4.5),
+                        ],
+                        Stroke::new(1.0, t.border),
+                    );
+                    y += 9.0;
+                    continue;
+                }
+                let ir = Rect::from_min_size(pos2(rect.min.x + 1.0, y), vec2(iw - 2.0, ih));
+                let resp = ui.interact(ir, Id::unique(("facts-menu-item", n)), Sense::click());
+                let on = act.is_some();
+                let hot = on && resp.hovered();
+                if hot {
+                    p.rect_filled(ir, 0.0, t.select);
+                }
+                let fg = if hot {
+                    t.select_text
+                } else if on {
+                    t.text
+                } else {
+                    t.text_dim
+                };
+                p.text(
+                    pos2(ir.min.x + 12.0, ir.center().y),
+                    Align2::LEFT_CENTER,
+                    *label,
+                    font(TEXT_PX),
+                    fg,
+                );
+                if let Some(act) = act
+                    && resp.clicked()
+                {
+                    result = Some(match act {
+                        Do::CopySel => v.sel.map(|s| (s.text(page, hide), "the selection")),
+                        Do::Value(n) => {
+                            Some((copy::piece_text(page, pieces[*n].0, hide), "the value"))
+                        }
+                        Do::Row(s, i, None) => {
+                            Some((copy::item_text(page, *s, *i, hide), "the line"))
+                        }
+                        Do::Row(s, i, Some(r)) => {
+                            Some((copy::table_row_text(page, *s, *i, *r, hide), "the line"))
+                        }
+                        Do::Section(s) => Some((copy::section_text(page, *s, hide), "the section")),
+                        Do::Page => Some((copy::page_text(page, hide), "the page")),
+                        Do::SelectAll => {
+                            v.sel = Some(Selection::all(texts));
+                            None
+                        }
+                    });
+                }
+                y += ih;
+            }
+        });
+    if let Some(copied) = result {
+        // An item was chosen: the menu closes.
+        return (None, copied);
+    }
+    // A press anywhere else closes it (not the press that opened it).
+    let pressed = ui.input(|i| i.pointer.any_pressed());
+    let inside = ui
+        .input(|i| i.pointer.interact_pos())
+        .is_some_and(|p| rect.contains(p));
+    if pressed && !inside && frame != menu.frame {
+        return (None, None);
+    }
+    (Some(menu), None)
+}
