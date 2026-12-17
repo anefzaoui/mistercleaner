@@ -736,13 +736,9 @@ impl<S: System> Engine<S> {
 
     /// Why a change may not be made, whatever the system's state: Mister Cleaner's own files and
     /// keys, the exclusions, and for a path, a link anywhere on it, a declared root it isn't in,
-    /// a file with other hard links to empty. Checked in the preview and again right before the
-    /// change is made (a folder swapped for a junction since is caught then).
-    fn refusal(&self, change: &Change, guard: &Guard, ids: &mut IdCache) -> Option<Refusal> {
-        self.check(change, guard, ids).err()
-    }
-
-    /// [`Engine::refusal`], and for a path that passes, the identities it checked.
+    /// a file with other hard links to empty; for a path that passes, the identities it read.
+    /// Checked in the preview and again right before the change and its undo are made (a folder
+    /// swapped for a junction since is caught then).
     fn check(&self, change: &Change, guard: &Guard, ids: &mut IdCache) -> Result<Checked, Refusal> {
         if let Some((path, root)) = change.path() {
             return self.check_path(change, path, root, guard, ids);
@@ -833,9 +829,13 @@ impl<S: System> Engine<S> {
             Err(e) => return Err(Refusal::Unchecked(e.to_string())),
         };
         let mut above = Vec::new();
+        let mut parent = None;
         for a in path.ancestors().skip(1) {
             match ids.get(&self.sys, a) {
-                Ok(Some(id)) => above.push(id.key()),
+                Ok(Some(id)) => {
+                    parent.get_or_insert(id);
+                    above.push(id.key());
+                }
                 Ok(None) => {}
                 Err(e) => return Err(Refusal::Unchecked(e.to_string())),
             }
@@ -889,7 +889,11 @@ impl<S: System> Engine<S> {
         {
             return Err(Refusal::HardLinks);
         }
-        Ok(Checked { target, above })
+        Ok(Checked {
+            target,
+            above,
+            parent,
+        })
     }
 
     /// The checks of a preview or a batch: own folders' and exclusions' identities, read now.
@@ -1300,9 +1304,10 @@ impl<S: System> Engine<S> {
                 return Ok(false);
             }
             let to = self.held_or_err(at, step)?;
+            let into = self.nearest_folder(&to)?;
             return self
                 .sys
-                .move_path(path, &to, expect_id(target)?)
+                .move_path(path, &to, expect_id(target)?, into)
                 .map(|()| true);
         }
         let made = match &step.change {
@@ -1322,7 +1327,8 @@ impl<S: System> Engine<S> {
             Change::DeleteKey { key } => self.sys.reg_delete_key(&real(&self.hives, key)?),
             Change::Remove { path, .. } => {
                 let to = self.held_or_err(at, step)?;
-                self.sys.move_path(path, &to, expect_id(target)?)
+                let into = self.nearest_folder(&to)?;
+                self.sys.move_path(path, &to, expect_id(target)?, into)
             }
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
             Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
@@ -1330,6 +1336,17 @@ impl<S: System> Engine<S> {
             Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => Ok(()),
         };
         made.map(|()| true)
+    }
+
+    /// The identity of the nearest folder above `path` that is there: where a move into the
+    /// holding area goes into.
+    fn nearest_folder(&self, path: &Path) -> SysResult<FileId> {
+        for a in path.ancestors().skip(1) {
+            if let Some(id) = self.sys.file_id(a)? {
+                return Ok(id);
+            }
+        }
+        Err(SysError::new(ErrorKind::NotFound, "no folder above it"))
     }
 
     /// Where the system stands for a step: as before it, as after, or neither.
@@ -1643,10 +1660,10 @@ impl<S: System> Engine<S> {
                         // Right before it: the same checks as before the change itself, so an
                         // undo never writes through a link made since, outside its root, or
                         // into Mister Cleaner's own or the batch's excluded files.
-                        match self.refusal(&step.change, guard, &mut IdCache::default()) {
-                            Some(r) => Err(UndoError::Refused(r)),
-                            None => {
-                                let r = self.revert((batch, seq), &step, tree.as_ref());
+                        match self.check(&step.change, guard, &mut IdCache::default()) {
+                            Err(r) => Err(UndoError::Refused(r)),
+                            Ok(checked) => {
+                                let r = self.revert((batch, seq), &step, tree.as_ref(), &checked);
                                 // Did it put part back before failing?
                                 partial = r.is_err()
                                     && !matches!(self.seen((batch, seq), &step), Ok(Seen::New));
@@ -1699,8 +1716,15 @@ impl<S: System> Engine<S> {
         );
     }
 
-    /// Writes a step's old state back.
-    fn revert(&mut self, at: Pos, step: &Step, tree: Option<&RegTree>) -> SysResult<()> {
+    /// Writes a step's old state back. `checked` is what the check right before it read: a
+    /// file or folder goes back only into the folder it saw.
+    fn revert(
+        &mut self,
+        at: Pos,
+        step: &Step,
+        tree: Option<&RegTree>,
+        checked: &Checked,
+    ) -> SysResult<()> {
         let old_value = match &step.old {
             State::Value(v) => v.clone(),
             _ => None,
@@ -1719,8 +1743,9 @@ impl<S: System> Engine<S> {
             },
             Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
                 let from = self.held_or_err(at, step)?;
-                let id = expect_id(self.sys.file_id(&from)?)?;
-                self.sys.move_path(&from, path, id)
+                // The holding item is the file the change moved (a rename keeps its identity).
+                self.sys
+                    .move_path(&from, path, expect_id(step.id)?, expect_id(checked.parent)?)
             }
             Change::Truncate { path, .. } => {
                 let copy = self.held_or_err(at, step)?;
@@ -2082,12 +2107,13 @@ impl Fence {
     }
 }
 
-/// What a path's check read: its file id (none when missing), and those of the folders above it
-/// that exist.
+/// What a path's check read: its file id (none when missing), those of the folders above it
+/// that exist, and the nearest of them (where an undo moves it back into).
 #[derive(Debug, Default)]
 struct Checked {
     target: Option<FileId>,
     above: Vec<(u64, u128)>,
+    parent: Option<FileId>,
 }
 
 /// The file ids of a preview's changes so far, and of the folders above them.

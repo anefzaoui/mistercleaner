@@ -268,25 +268,40 @@ pub trait System {
     /// [`ErrorKind::NotFound`], a file [`ErrorKind::Invalid`].
     fn folder_is_empty(&self, path: &Path) -> SysResult<bool>;
 
-    /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist;
-    /// creates the folders above `to`. It must be the one the engine checked:
+    /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist,
+    /// creating the folders between `to` and the folder `into` names. Both ends must be the
+    /// ones the engine checked:
     ///
     /// 1. `from` is opened by handle without following a link (`CreateFileW` with
     ///    `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`, `DELETE` access). A
-    ///    junction in the middle of a path is still followed by Windows, so then:
-    /// 2. the handle's file id and volume are compared with `expected`, and its final path
-    ///    (`GetFinalPathNameByHandleW`) with `from`'s normal form: a difference (a part swapped
-    ///    for a junction, another file) is [`ErrorKind::Changed`], nothing done;
-    /// 3. the rename is made on that handle (`SetFileInformationByHandle(FileRenameInfoEx)`)
-    ///    into `to`'s folder, itself opened by handle the same way, never by a second lookup
-    ///    of `from`'s path (`MoveFileExW` would follow a junction swapped in between).
+    ///    junction in the middle of a path is still followed by Windows, so then the handle's
+    ///    file id and volume are compared with `expected`, and its final path
+    ///    (`GetFinalPathNameByHandleW`) with `from`'s normal form.
+    /// 2. `into` is the identity of the nearest folder above `to` that was there when the
+    ///    engine checked. That folder is opened without following a link and its id, volume
+    ///    and final path compared the same way; then each folder from it down to `to`'s is
+    ///    opened, or created, one part at a time relative to the handle above (`NtCreateFile`
+    ///    with `RootDirectory` and `FILE_OPEN_REPARSE_POINT`), and one that is a reparse point
+    ///    is refused; the last one's final path is compared with `to`'s folder's normal form.
+    /// 3. The rename is made on `from`'s handle into the last folder's handle
+    ///    (`SetFileInformationByHandle(FileRenameInfoEx)` with that `RootDirectory`, never
+    ///    `FILE_RENAME_FLAG_REPLACE_IF_EXISTS`), never by a second lookup of either path
+    ///    (`MoveFileExW` would follow a junction swapped in between).
     ///
-    /// Only within one volume: the engine never asks to move across volumes, and an
-    /// implementation that is asked says [`ErrorKind::Unsupported`]. A rename keeps everything
-    /// the file or folder has (rights, owner, attributes, times, alternate streams, sparse and
-    /// encrypted data, hard links). Links and junctions inside a moved folder move as links:
-    /// their targets are never entered.
-    fn move_path(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()>;
+    /// Any difference (a part swapped for a junction, another file, another folder) is
+    /// [`ErrorKind::Changed`], nothing moved. Only within one volume: the engine never asks to
+    /// move across volumes, and an implementation that is asked says
+    /// [`ErrorKind::Unsupported`]. A rename keeps everything the file or folder has (rights,
+    /// owner, attributes, times, alternate streams, sparse and encrypted data, hard links).
+    /// Links and junctions inside a moved folder move as links: their targets are never
+    /// entered.
+    fn move_path(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        into: FileId,
+    ) -> SysResult<()>;
 
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
     /// in its own holding area. Never follows a link or junction inside the folder: the link is

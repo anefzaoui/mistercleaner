@@ -1121,19 +1121,33 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn move_path(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+    fn move_path(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        into: FileId,
+    ) -> SysResult<()> {
         if let Some(e) = invalid_path(from).or_else(|| invalid_path(to)) {
             return Err(e);
         }
         self.check(Op::Move).map_err(|f| f.error)?;
         verify(self, from, expected, false)?;
-        // A rename within one volume only, as the contract says.
-        let dest_volume = to
+        // The destination, as the real system checks it on the handles it opens: no link on
+        // its way, and the folder it goes into the one the engine checked.
+        let changed = |why: &str| Err(SysError::new(ErrorKind::Changed, why.to_owned()));
+        if self.link_on_path(to)?.is_some() {
+            return changed("a link is on the destination's way");
+        }
+        let nearest = to
             .ancestors()
             .skip(1)
-            .find_map(|a| self.file_id(a).ok().flatten())
-            .map(|id| id.volume);
-        if dest_volume.is_some_and(|v| v != expected.volume) {
+            .find_map(|a| self.file_id(a).ok().flatten());
+        if !nearest.is_some_and(|n| n.volume == into.volume && n.id == into.id) {
+            return changed("the destination's folder isn't the one checked");
+        }
+        // A rename within one volume only, as the contract says.
+        if into.volume != expected.volume {
             return Err(SysError::new(
                 ErrorKind::Unsupported,
                 "a move across volumes",
