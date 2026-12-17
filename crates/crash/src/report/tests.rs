@@ -583,10 +583,7 @@ fn an_exit_report_is_written_whole_with_the_log_tail() {
     };
     let made = make(None, Kind::Exit, notes, data.path(), &[]);
     assert_eq!(made.signature, "exit in unknown");
-    assert!(
-        made.path
-            .starts_with(crashes_dir(data.path()))
-    );
+    assert!(made.path.starts_with(crashes_dir(data.path())));
     assert!(made.path.to_string_lossy().ends_with("-exit.txt"));
     let written = std::fs::read_to_string(&made.path).unwrap();
     assert_eq!(written, made.text);
