@@ -3,8 +3,13 @@
 //!
 //! - [`catalog`]: the rows of the Windows and Applications tabs;
 //! - [`account`]: the folders, registry and Windows version Detect and Analyze look at;
-//! - [`task`]: finding the installed applications, and Analyze, each on a thread of its own.
+//! - [`task`]: finding the installed applications, and Analyze, each on a thread of its own;
+//! - [`state`]: the page's state across frames (ticks, the applications found, Analyze).
 
 pub mod account;
 pub mod catalog;
+pub mod state;
 pub mod task;
+
+pub use catalog::{Kind, Row};
+pub use state::{Custom, Run, Tab, Wake};
