@@ -55,8 +55,11 @@ automatic undo that failed in turn would leave a state nobody chose.
 write: Mister Cleaner runs elevated and acts on what its journal says (an undo moves files, a
 purge deletes them), so a folder any program could write would let it steer those.
 `System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
-Administrators only) and refuses one that others can write; the engine doesn't open then
-(`EngineError::Insecure`). The export hash catches damage, not forgery: the DACL does that.
+Administrators only) and refuses one that others can write, or that has a folder others can
+write, or a junction, anywhere between it and `%ProgramData%`; the engine doesn't open then
+(`EngineError::Insecure`). It keeps the folder and its parents open while the engine lives, so
+none can be swapped while it works. The export hash catches damage, not forgery: the DACL does
+that.
 
 **The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
 (`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
