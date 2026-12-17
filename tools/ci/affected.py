@@ -372,3 +372,11 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
             continue
         d.files[f] = ", ".join(dict.fromkeys(notes))
 
+    reached = graph.dependents(set(d.changed_crates))
+    for c, via in reached.items():
+        d.affected[c] = "; ".join(d.changed_crates[c]) if via is None else f"depends on {via}"
+    if d.mode != "full" and not d.reason:
+        d.reason = "scoped to the changed files" if d.affected else "nothing to build"
+    return d
+
+
