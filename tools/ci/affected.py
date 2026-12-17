@@ -93,3 +93,12 @@ INERT = [
     ".roo/**",
     ".trae/**",
     ".windsurf/**",
+    ".github/ISSUE_TEMPLATE/**",
+    ".github/CODEOWNERS",
+    ".github/dependabot.yml",
+    ".github/pr-description.json",
+    ".github/codeql/**",
+    ".github/rulebook/**",
+    ".github/actions/rulebook-toolbox/**",
+    # Every other workflow: each runs and checks itself (ci.yml is a root file, matched first).
+    ".github/workflows/*.yml",
