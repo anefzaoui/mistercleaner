@@ -171,6 +171,7 @@ fn the_engine_never_touches_its_own_folders() {
     changes.push(Change::DeleteKey {
         key: hklm(r"software\mister cleaner"),
     });
+    // A hive holding its keys: refused as a hive before anything else.
     changes.push(Change::DeleteKey {
         key: hklm("SOFTWARE"),
     });
@@ -181,7 +182,9 @@ fn the_engine_never_touches_its_own_folders() {
         assert!(
             matches!(
                 item.action,
-                Action::Refused(Refusal::OwnFiles | Refusal::Link | Refusal::DotPart)
+                Action::Refused(
+                    Refusal::OwnFiles | Refusal::Link | Refusal::DotPart | Refusal::SystemKey
+                )
             ),
             "{:?}: {:?}",
             item.change,
