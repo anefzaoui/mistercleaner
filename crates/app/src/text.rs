@@ -537,4 +537,115 @@ mod tests {
             assert!(lined, "underline at {ppp}");
         }
     }
+
+    /// What main did: the string drawn at 100 % and stretched by the scale, one texel to the
+    /// physical pixels its centre falls on (egui's nearest sampling).
+    #[cfg(windows)]
+    fn stretched(g: &crate::win32::GdiText, ppp: f32) -> image::RgbaImage {
+        let (w, h) = (
+            (g.w as f32 * ppp).round() as u32,
+            (g.h as f32 * ppp).round() as u32,
+        );
+        image::RgbaImage::from_fn(w, h, |x, y| {
+            let sx = (((x as f32 + 0.5) / ppp) as usize).min(g.w - 1);
+            let sy = (((y as f32 + 0.5) / ppp) as usize).min(g.h - 1);
+            let i = (sy * g.w + sx) * 4;
+            image::Rgba([g.rgba[i], g.rgba[i + 1], g.rgba[i + 2], 255])
+        })
+    }
+
+    #[cfg(windows)]
+    fn sharp(g: &crate::win32::GdiText) -> image::RgbaImage {
+        image::RgbaImage::from_raw(g.w as u32, g.h as u32, g.rgba.clone()).unwrap()
+    }
+
+    /// A sheet of the window's kinds of text at `ppp`, light and dark, drawn as main drew it
+    /// (`before`) or as this module draws it now.
+    #[cfg(windows)]
+    fn sheet(ppp: f32, before: bool) -> image::RgbaImage {
+        let rows: [(&str, Style, [u8; 3], [u8; 3]); 7] = [
+            ("Mister Cleaner", TITLE, [255, 255, 255], [64, 64, 64]),
+            (
+                "Health Check  Custom Clean  Registry",
+                UI,
+                [0, 0, 0],
+                [255, 255, 255],
+            ),
+            ("Microsoft Edge", UI_BOLD, [255, 255, 255], [51, 153, 255]),
+            ("Check for updates", LINK, [0, 102, 204], [255, 255, 255]),
+            (
+                "Internet Cache  Cookies  Download History",
+                UI,
+                [230, 230, 230],
+                [43, 43, 43],
+            ),
+            ("Windows Explorer", UI_BOLD, [230, 230, 230], [43, 43, 43]),
+            (
+                "Operating System  CPU  RAM  Motherboard",
+                STYLES[4],
+                [30, 60, 140],
+                [245, 245, 245],
+            ),
+        ];
+        let pitch = (26.0 * ppp).round() as i64;
+        let (w, h) = (
+            (360.0 * ppp).round() as u32,
+            (pitch * rows.len() as i64) as u32,
+        );
+        let mut out = image::RgbaImage::new(w, h);
+        for (i, (s, st, fg, bg)) in rows.into_iter().enumerate() {
+            let y0 = i as i64 * pitch;
+            for y in 0..pitch {
+                for x in 0..w {
+                    out.put_pixel(x, (y0 + y) as u32, image::Rgba([bg[0], bg[1], bg[2], 255]));
+                }
+            }
+            let img = if before {
+                stretched(&render(s, st, fg, bg, 1.0), ppp)
+            } else {
+                sharp(&render(s, st, fg, bg, ppp))
+            };
+            image::imageops::overlay(
+                &mut out,
+                &img,
+                (6.0 * ppp).round() as i64,
+                y0 + (4.0 * ppp).round() as i64,
+            );
+        }
+        out
+    }
+
+    /// Writes the sheets at 100, 125, 150, 200 and 250 %, before and after, and close-ups
+    /// (before above after, 3 x), into the folder `MCL_TEXT_RENDERS` names. Run by hand:
+    /// `MCL_TEXT_RENDERS=<folder> cargo test -p mcl-app renders -- --ignored`. No window opens.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes images for a person to look at"]
+    fn renders() {
+        let Some(dir) = std::env::var_os("MCL_TEXT_RENDERS") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for ppp in [1.0f32, 1.25, 1.5, 2.0, 2.5] {
+            let pct = (ppp * 100.0).round() as u32;
+            let (b, a) = (sheet(ppp, true), sheet(ppp, false));
+            b.save(dir.join(format!("text-{pct}-before.png"))).unwrap();
+            a.save(dir.join(format!("text-{pct}-after.png"))).unwrap();
+            // The close-up: the first 180 x 3 rows' points of each, 3 x, before above after.
+            let (cw, ch) = ((180.0 * ppp).round() as u32, (78.0 * ppp).round() as u32);
+            let crop = |im: &image::RgbaImage| {
+                let c = image::imageops::crop_imm(im, 0, 0, cw, ch).to_image();
+                image::imageops::resize(&c, cw * 3, ch * 3, image::imageops::FilterType::Nearest)
+            };
+            let mut close =
+                image::RgbaImage::from_pixel(cw * 3, ch * 6 + 6, image::Rgba([255, 0, 128, 255]));
+            image::imageops::overlay(&mut close, &crop(&b), 0, 0);
+            image::imageops::overlay(&mut close, &crop(&a), 0, i64::from(ch * 3 + 6));
+            close.save(dir.join(format!("closeup-{pct}.png"))).unwrap();
+            if ppp == 1.0 {
+                assert_eq!(a, b, "100 % draws exactly as before");
+            }
+        }
+    }
 }
