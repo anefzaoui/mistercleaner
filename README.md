@@ -88,7 +88,8 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
   bar in light mode on a dark Windows comes next
   ([#39](https://github.com/anefzaoui/mistercleaner/issues/39),
   [#67](https://github.com/anefzaoui/mistercleaner/issues/67)).
-- 📋 New icons for every section, list and tool, our own artwork
+- 🔄 New icons, our own artwork, sharp at any display scale: the sidebar, Custom Clean's lists,
+  System Info and the Tools and Options lists have theirs; the rest follow
   ([#38](https://github.com/anefzaoui/mistercleaner/issues/38)).
 - 📋 ClearType text drawn by the interface library itself
   ([#2](https://github.com/anefzaoui/mistercleaner/issues/2)).
