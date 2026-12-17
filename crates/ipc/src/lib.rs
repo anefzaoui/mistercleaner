@@ -4,7 +4,8 @@
 //! only), else the `data` folder beside a portable copy (one with [`PORTABLE_MARKER`] beside the
 //! program), else `%APPDATA%\MisterCleaner`, else `%LOCALAPPDATA%\MisterCleaner`. Mister Cleaner
 //! runs as administrator, so a place that is or passes through a link (junction, symbolic link,
-//! mount point) an administrator didn't make is refused ([`trust`]). The running app holds `instance.lock` there
+//! mount point) an administrator doesn't keep is refused ([`trust`]), and the app holds the
+//! folder it takes for the run ([`take_dir`]). The running app holds `instance.lock` there
 //! ([`instance_lock`]) and listens on a loopback port ([`serve`]), written with a random token to
 //! `ipc.json`; a second launch sends its command line ([`parse_args`]) there as one JSON line
 //! carrying the token ([`Handover`]), and ends. Only connections from 127.0.0.1 with the right
@@ -148,8 +149,8 @@ fn full(dir: PathBuf) -> PathBuf {
 }
 
 /// The app's data folder (settings, lock, channel, crash log), the first of these places that
-/// can be trusted ([`trust::trusted`]: neither it nor a folder above it is a link an administrator
-/// didn't make):
+/// can be taken ([`take_dir`]: neither it nor a folder above it is a link an administrator
+/// doesn't keep, and, in the app, it is held for the run as a folder of its own):
 ///
 /// 1. `MCL_DATA_DIR` (development and test builds only, [`DATA_DIR_VAR_READ`]): a separate copy
 ///    with its own settings and channel (tests, screenshots). Refused, there is no data folder:
@@ -178,6 +179,9 @@ pub fn data_dir_refused() -> Vec<String> {
 struct Resolved {
     dir: Option<PathBuf>,
     refused: Vec<String>,
+    /// The folder is a portable copy's `data` folder (its path may be written otherwise than
+    /// the program's: the path the hold gives, links resolved).
+    portable: bool,
 }
 
 fn resolved() -> Resolved {
@@ -187,7 +191,7 @@ fn resolved() -> Resolved {
             chosen_dir(),
             || portable_folder(&program_dir()?),
             profile_places,
-            trust::trusted,
+            take_dir,
             writable::probe,
         )
     })
@@ -215,53 +219,50 @@ fn profile_places() -> Vec<PathBuf> {
 }
 
 /// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else the
-/// first of the profile's places, each taken only when `trust` accepts it (and, the portable one,
-/// when `probe` can write in it). Each later place is looked for only when the earlier ones
-/// aren't there or were refused.
+/// first of the profile's places, each used only when `take` accepts it (and, the portable one,
+/// when `probe` can write in it), by the path `take` gives. Each later place is looked for only
+/// when the earlier ones aren't there or were refused.
 fn choose_data_dir(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
     profile: impl FnOnce() -> Vec<PathBuf>,
-    trust: impl Fn(&Path) -> Result<(), String>,
+    take: impl Fn(&Path) -> Result<PathBuf, String>,
     probe: impl Fn(&Path) -> Result<(), String>,
 ) -> Resolved {
     let mut refused = Vec::new();
+    let found = |dir, refused, portable| Resolved {
+        dir: Some(dir),
+        refused,
+        portable,
+    };
     if let Some(dir) = chosen {
-        let dir = full(dir);
-        return match trust(&dir) {
-            Ok(()) => Resolved {
-                dir: Some(dir),
-                refused,
-            },
+        return match take(&full(dir)) {
+            Ok(dir) => found(dir, refused, false),
             Err(why) => {
                 refused.push(format!("{DATA_DIR_VAR}: {why}"));
-                Resolved { dir: None, refused }
+                Resolved {
+                    refused,
+                    ..Resolved::default()
+                }
             }
         };
     }
     if let Some(dir) = portable() {
-        match trust(&dir).and_then(|()| probe(&dir)) {
-            Ok(()) => {
-                return Resolved {
-                    dir: Some(dir),
-                    refused,
-                };
-            }
+        match take(&dir).and_then(|dir| probe(&dir).map(|()| dir)) {
+            Ok(dir) => return found(dir, refused, true),
             Err(why) => refused.push(format!("portable copy: {why}")),
         }
     }
     for dir in profile() {
-        match trust(&dir) {
-            Ok(()) => {
-                return Resolved {
-                    dir: Some(dir),
-                    refused,
-                };
-            }
+        match take(&dir) {
+            Ok(dir) => return found(dir, refused, false),
             Err(why) => refused.push(why),
         }
     }
-    Resolved { dir: None, refused }
+    Resolved {
+        refused,
+        ..Resolved::default()
+    }
 }
 
 /// `cell`'s value, worked out by `make` the first time only.
@@ -280,6 +281,35 @@ static MAKER: OnceLock<FolderMaker> = OnceLock::new();
 /// one was set already.
 pub fn set_folder_maker(make: FolderMaker) -> bool {
     MAKER.set(make).is_ok()
+}
+
+/// How a folder of Mister Cleaner's own is held for the run once made ([`set_folder_hold`]):
+/// checked and kept from being moved, its path to use from then on given back, or why it is
+/// refused.
+type FolderHold = fn(&Path) -> Result<PathBuf, String>;
+
+static HOLD: OnceLock<FolderHold> = OnceLock::new();
+
+/// How the data folder is held from now on ([`take_dir`]): set once, by the app at its start
+/// (Windows: opened so that it can't be renamed, removed or replaced while the app runs, and
+/// checked through that handle: a folder, not a link and, when elevated, one the user's
+/// unelevated programs neither made nor can change). Unset (tests, tools): a folder is taken as
+/// it is, and not made. False when one was set already.
+pub fn set_folder_hold(hold: FolderHold) -> bool {
+    HOLD.set(hold).is_ok()
+}
+
+/// The folder `dir` taken as a data folder: `Ok` with the path to use for it, or why not (in
+/// words for the log). It must be trusted ([`trust::trusted`]); in the app ([`set_folder_hold`])
+/// it is then made ([`private_dir`]) and held for the rest of the run, and the path the hold
+/// gives is the one to use (links resolved). Without a hold, `dir` is given back as it is.
+pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
+    trust::trusted(dir)?;
+    let Some(hold) = HOLD.get() else {
+        return Ok(dir.to_owned());
+    };
+    private_dir(dir).map_err(|e| format!("{} can't be made ({e}): not used", dir.display()))?;
+    hold(dir)
 }
 
 /// Make the folder `dir` when it isn't there (as [`set_folder_maker`] says), checking before and
@@ -329,8 +359,8 @@ pub fn private_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// ([`PORTABLE_MARKER`]) and that folder is the data folder ([`data_dir`]: it can be trusted and
 /// written). Nothing is written to the registry in this mode.
 pub fn portable_dir() -> Option<PathBuf> {
-    let dir = portable_folder(&program_dir()?)?;
-    (data_dir().as_ref() == Some(&dir)).then_some(dir)
+    let resolved = resolved();
+    resolved.dir.filter(|_| resolved.portable)
 }
 
 /// The folder the program is in.
