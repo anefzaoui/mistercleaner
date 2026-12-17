@@ -685,6 +685,7 @@ pub fn page(f: &CpuFacts) -> Page {
         let groups =
             t.groups.len() > 1 || t.cores.iter().flat_map(|c| &c.threads).any(|l| l.group > 0);
         let hybrid = types.iter().any(Option::is_some);
+        let live = !f.loads.is_empty();
         let mut cols = vec![Column::new("Core").right()];
         if hybrid {
             cols.push(Column::new("Type"));
@@ -699,6 +700,13 @@ pub fn page(f: &CpuFacts) -> Page {
                 .right()
                 .hint("The clock divided by the bus clock."),
         );
+        if live {
+            cols.push(
+                Column::new("Load")
+                    .right()
+                    .hint("How busy the core's threads are, on average, over the last second."),
+            );
+        }
         cols.push(
             Column::new("Threads (APIC id)")
                 .hint("Each thread's APIC id: its number in the processor's own numbering."),
@@ -733,6 +741,12 @@ pub fn page(f: &CpuFacts) -> Page {
                     r.push("not read".into());
                     r.push("not read".into());
                 }
+            }
+            if live {
+                r.push(
+                    f.load_of(&core.threads)
+                        .map_or("not read".into(), |l| format!("{l:.0} %")),
+                );
             }
             let apics: Vec<String> = core
                 .threads
