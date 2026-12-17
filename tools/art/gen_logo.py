@@ -2,6 +2,7 @@
 
     python -I tools/art/gen_logo.py <out-folder> --refs idm.jpg mdm.png ccleaner.png [-n 4]
         [--add "extra directions, appended to the prompt"]
+    python -I tools/art/gen_logo.py <out-folder> --batch variants.json [--workers 8] [--model ...]
 
 The method that made Mister Download Manager's logo: show the model the original logo (1), what
 Mister Download Manager made of it (2), and the logo to transform the same way (3), and ask for
@@ -58,16 +59,18 @@ def data_url(path: str) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-def generate(key, model, refs, prompt, n, out: Path, results):
+def generate(key, model, refs, prompt, n, out: Path, results, name=None):
     body = {
         "model": model,
         "prompt": prompt,
-        "size": "1024x1024",
-        "quality": "high",
-        "output_format": "png",
         "background": "transparent",
         "input_references": [{"type": "image_url", "image_url": {"url": u}} for u in refs],
     }
+    if model.startswith("google/"):
+        # Gemini image models size by tier and aspect ratio; they have no quality knob.
+        body.update({"resolution": "1K", "aspect_ratio": "1:1"})
+    else:
+        body.update({"size": "1024x1024", "quality": "high", "output_format": "png"})
     req = urllib.request.Request(URL, data=json.dumps(body).encode(), headers={
         "Authorization": f"Bearer {key}", "Content-Type": "application/json",
         "X-Title": "Mister Cleaner logo",
@@ -86,17 +89,47 @@ def generate(key, model, refs, prompt, n, out: Path, results):
         results[n] = "no image returned: " + json.dumps(data)[:300]
         return
     im = Image.open(io.BytesIO(base64.b64decode(items[0]["b64_json"])))
-    path = out / f"mcl-logo-{n}.png"
+    path = out / (name or f"mcl-logo-{n}.png")
     im.save(path)
     lo = im.getchannel("A").getextrema()[0] if im.mode == "RGBA" else 255
     cost = (data.get("usage") or {}).get("cost")
     results[n] = f"{path.name} {im.size} transparent={'yes' if lo < 255 else 'NO'} cost={cost}"
 
 
+def run_batch(key, model, batch_file: Path, out: Path, workers: int):
+    """Runs every variant of a batch file (JSON: [{"name", "refs": [...], "add", "count"}]) with at
+    most `workers` requests at once; each variant's prompt goes beside its images."""
+    variants = json.loads(batch_file.read_text(encoding="utf-8"))
+    cache = {}
+    jobs = []
+    for v in variants:
+        refs = [cache.setdefault(p, data_url(p)) for p in v["refs"]]
+        prompt = PROMPT + (" " + v["add"].strip() if v.get("add", "").strip() else "")
+        (out / f"{v['name']}.prompt.txt").write_text(prompt + "\n", encoding="utf-8")
+        for k in range(1, v.get("count", 2) + 1):
+            jobs.append((f"{v['name']}-{k}.png", refs, prompt))
+    results = {}
+    gate = threading.Semaphore(workers)
+
+    def one(name, refs, prompt):
+        with gate:
+            generate(key, model, refs, prompt, name, out, results, name=name)
+
+    threads = [threading.Thread(target=one, args=j) for j in jobs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for name, _, _ in jobs:
+        print(name, results.get(name))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--refs", nargs="+", required=True, help="original, its Mister version, logo to transform")
+    ap.add_argument("--refs", nargs="+", help="original, its Mister version, logo to transform")
+    ap.add_argument("--batch", help="JSON file of variants; runs them all, --workers at a time")
+    ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("-n", type=int, default=4)
     ap.add_argument("--add", default="", help="extra directions appended to the prompt")
     ap.add_argument("--model", default="openai/gpt-image-2.6-sunburst")
@@ -104,6 +137,11 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     key = api_key()
+    if a.batch:
+        run_batch(key, a.model, Path(a.batch), out, a.workers)
+        return
+    if not a.refs:
+        sys.exit("--refs or --batch is required")
     refs = [data_url(p) for p in a.refs]
     prompt = PROMPT + (" " + a.add.strip() if a.add.strip() else "")
     (out / "prompt.txt").write_text(prompt + "\n", encoding="utf-8")
