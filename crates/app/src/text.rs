@@ -55,6 +55,38 @@ fn snap(p: Pos2, ppp: f32) -> Pos2 {
     pos2((p.x * ppp).round(), (p.y * ppp).round()) / ppp
 }
 
+/// Where a drawn string goes on the screen, in points: the image's rectangle, the part of the
+/// texture shown in it, and the text cell (the pen's advance by the cell's height).
+#[derive(Debug, PartialEq)]
+struct Placed {
+    image: Rect,
+    uv: Rect,
+    cell: Rect,
+}
+
+/// Places a texture of `w` x `h` texels whose pen is `pad` texels in from its left edge, with the
+/// pen at `pos` snapped to the physical pixel grid: one texel on each physical pixel. `clipped`
+/// cuts off the texels left of the pen, as a control sized to its text clips them.
+fn place(pos: Pos2, ppp: f32, w: f32, h: f32, pad: f32, advance: f32, clipped: bool) -> Placed {
+    let pen = snap(pos, ppp);
+    let (image, uv) = if clipped {
+        (
+            Rect::from_min_size(pen, vec2(w - pad, h) / ppp),
+            Rect::from_min_max(pos2(pad / w, 0.0), pos2(1.0, 1.0)),
+        )
+    } else {
+        (
+            Rect::from_min_size(pen - vec2(pad / ppp, 0.0), vec2(w, h) / ppp),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+        )
+    };
+    Placed {
+        image,
+        uv,
+        cell: Rect::from_min_size(pen, vec2(advance, h) / ppp),
+    }
+}
+
 struct Drawn {
     tex: egui::TextureHandle,
     size: egui::Vec2,
@@ -294,5 +326,40 @@ mod tests {
         assert_eq!(snap(pos2(-0.5, 7.0), 1.0), pos2(-1.0, 7.0));
         // At 150 %, 10 pt is 15 px exactly; 10.5 pt is 15.75 px, so 16 px.
         assert_eq!(snap(pos2(10.0, 10.5), 1.5), pos2(10.0, 16.0 / 1.5));
+    }
+
+    #[test]
+    fn a_texture_lands_one_texel_on_each_physical_pixel() {
+        // A 51 px advance in a 57 x 17 texture with 3 px of margin.
+        let (w, h, pad, advance) = (57.0, 17.0, 3.0, 51.0);
+        for ppp in SCALES {
+            for clipped in [true, false] {
+                let p = place(pos2(20.3, 7.6), ppp, w, h, pad, advance, clipped);
+                let shown = if clipped { w - pad } else { w };
+                // Every edge on the grid, and as many pixels as texels shown.
+                for v in [p.image.min.x, p.image.min.y, p.image.max.x, p.image.max.y] {
+                    assert!(on_grid(v, ppp), "{v} at {ppp}");
+                }
+                assert!((p.image.width() * ppp - shown).abs() < 1e-3);
+                assert!((p.image.height() * ppp - h).abs() < 1e-3);
+                assert!(((p.uv.max.x - p.uv.min.x) * w - shown).abs() < 1e-3);
+                // The pen is where the cell starts; the cell is the advance wide.
+                let pen_x = if clipped {
+                    p.image.min.x
+                } else {
+                    p.image.min.x + pad / ppp
+                };
+                assert!((pen_x - p.cell.min.x).abs() < 1e-4);
+                assert!((p.cell.width() * ppp - advance).abs() < 1e-3);
+                assert_eq!(p.cell.min, snap(pos2(20.3, 7.6), ppp));
+            }
+        }
+        // At 100 %, the rectangles main drew: the pen rounded, the texture's own size.
+        let p = place(pos2(20.3, 7.6), 1.0, 55.0, 13.0, 2.0, 51.0, true);
+        assert_eq!(p.image, Rect::from_min_size(pos2(20.0, 8.0), vec2(53.0, 13.0)));
+        assert_eq!(p.uv, Rect::from_min_max(pos2(2.0 / 55.0, 0.0), pos2(1.0, 1.0)));
+        assert_eq!(p.cell, Rect::from_min_size(pos2(20.0, 8.0), vec2(51.0, 13.0)));
+        let p = place(pos2(20.3, 7.6), 1.0, 55.0, 13.0, 2.0, 51.0, false);
+        assert_eq!(p.image, Rect::from_min_size(pos2(18.0, 8.0), vec2(55.0, 13.0)));
     }
 }
