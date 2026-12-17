@@ -902,22 +902,38 @@ impl<S: System> Engine<S> {
                 // Right before it, with nothing remembered from the changes before it: a folder
                 // swapped for a junction, a target moved out of its root or a hard link made
                 // since (by another program, during this very chunk) leaves it untouched.
-                if let Some(r) = self.refusal(&step.change, &guard, &mut IdCache::default()) {
-                    tracing::warn!(batch, seq, "change refused when it was to be made");
-                    let reason = format!("{r}: left untouched");
-                    report.skipped.push((seq, reason.clone()));
-                    after.push(Record::Skipped {
-                        batch,
-                        seq,
-                        time,
-                        reason,
-                    });
-                    continue;
-                }
-                match self.apply((batch, seq), &step) {
+                let checked = match self.check(&step.change, &guard, &mut IdCache::default()) {
+                    Ok(checked) => checked,
+                    Err(r) => {
+                        tracing::warn!(batch, seq, "change refused when it was to be made");
+                        let reason = format!("{r}: left untouched");
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
+                        continue;
+                    }
+                };
+                match self.apply((batch, seq), &step, checked.target) {
                     Ok(true) => {
                         after.push(Record::Done { batch, seq, time });
                         report.done.push(seq);
+                    }
+                    // Swapped between its check and the call (the system saw another file on the
+                    // handle it opened): nothing was done.
+                    Err(e) if e.kind == ErrorKind::Changed => {
+                        tracing::warn!(batch, seq, "change target swapped as it was made");
+                        let reason = format!("changed as it was to be made ({e}): left untouched");
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
                     }
                     Ok(false) => {
                         let reason = "not empty: left as it is".to_owned();
@@ -1056,18 +1072,23 @@ impl<S: System> Engine<S> {
     /// Makes a change.
     /// Makes a change: whether it was made (an empty folder's removal leaves a folder that isn't
     /// empty).
-    fn apply(&mut self, at: Pos, step: &Step) -> SysResult<bool> {
+    /// `target` is the file id its check read right before: the system acts only on that file.
+    fn apply(&mut self, at: Pos, step: &Step, target: Option<FileId>) -> SysResult<bool> {
         if let Change::Truncate { path, .. } = &step.change {
+            let id = expect_id(target)?;
             let copy = self.held_or_err(at, step)?;
-            self.sys.copy_file(path, &copy)?;
-            return self.sys.truncate_file(path).map(|()| true);
+            self.sys.copy_file(path, &copy, id)?;
+            return self.sys.truncate_file(path, id).map(|()| true);
         }
         if let Change::RemoveEmptyFolder { path, .. } = &step.change {
             if !self.sys.folder_is_empty(path)? {
                 return Ok(false);
             }
             let to = self.held_or_err(at, step)?;
-            return self.sys.move_path(path, &to).map(|()| true);
+            return self
+                .sys
+                .move_path(path, &to, expect_id(target)?)
+                .map(|()| true);
         }
         let made = match &step.change {
             Change::SetValue { key, name, value } => self.sys.reg_set_value(key, name, value),
@@ -1079,7 +1100,7 @@ impl<S: System> Engine<S> {
             Change::DeleteKey { key } => self.sys.reg_delete_key(key),
             Change::Remove { path, .. } => {
                 let to = self.held_or_err(at, step)?;
-                self.sys.move_path(path, &to)
+                self.sys.move_path(path, &to, expect_id(target)?)
             }
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
             Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
@@ -1461,11 +1482,13 @@ impl<S: System> Engine<S> {
             },
             Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
                 let from = self.held_or_err(at, step)?;
-                self.sys.move_path(&from, path)
+                let id = expect_id(self.sys.file_id(&from)?)?;
+                self.sys.move_path(&from, path, id)
             }
             Change::Truncate { path, .. } => {
                 let copy = self.held_or_err(at, step)?;
-                self.sys.write_back(&copy, path)?;
+                let id = expect_id(self.sys.file_id(path)?)?;
+                self.sys.write_back(&copy, path, id)?;
                 // The copy isn't needed any more; a purge removes it if this fails.
                 let _ = self.sys.delete_tree(&copy);
                 Ok(())
@@ -1880,6 +1903,12 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
         format!("{{{};{}}}", values.join(","), subs.join(","))
     }
     norm(a) == norm(b)
+}
+
+/// The identity a file operation is to check, or [`ErrorKind::Changed`] when there was none to
+/// read (the target is gone, or its file system gives none).
+fn expect_id(id: Option<FileId>) -> SysResult<FileId> {
+    id.ok_or_else(|| SysError::new(ErrorKind::Changed, "no file identity to check"))
 }
 
 /// A step's holding item, relative to the holding folder: `b<batch>/<seq>` for a moved file or

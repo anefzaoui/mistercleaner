@@ -497,6 +497,23 @@ fn resolve(st: &FakeState, path: &Path) -> String {
     n
 }
 
+/// What the real system checks on the handle it opened: no link on the way, the file the engine
+/// checked (by id), and for a file to empty or write back, its only name.
+fn verify(fake: &FakeSystem, path: &Path, expected: FileId, single: bool) -> SysResult<()> {
+    let changed = |why: &str| SysError::new(ErrorKind::Changed, why.to_owned());
+    if fake.link_on_path(path)?.is_some() {
+        return Err(changed("a link is on the path"));
+    }
+    match fake.file_id(path)? {
+        None => Err(not_found("path")),
+        Some(id) if id.volume != expected.volume || id.id != expected.id => {
+            Err(changed("another file"))
+        }
+        Some(id) if single && id.links > 1 => Err(changed("the file has other hard links")),
+        Some(_) => Ok(()),
+    }
+}
+
 fn package_id(id: &PackageId) -> String {
     format!("{:?}|{}", id.kind, fold(&id.id))
 }
@@ -722,8 +739,9 @@ impl System for FakeSystem {
         Ok(None)
     }
 
-    fn copy_file(&mut self, from: &Path, to: &Path) -> SysResult<()> {
+    fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
         self.check(Op::Copy).map_err(|f| f.error)?;
+        verify(self, from, expected, false)?;
         let (f, t) = (self.key(from), self.key(to));
         {
             let mut st = self.state.borrow_mut();
@@ -754,8 +772,9 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn truncate_file(&mut self, path: &Path) -> SysResult<()> {
+    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         self.check(Op::Truncate).map_err(|f| f.error)?;
+        verify(self, path, expected, true)?;
         let key = self.key(path);
         {
             let mut st = self.state.borrow_mut();
@@ -776,8 +795,9 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn write_back(&mut self, from: &Path, to: &Path) -> SysResult<()> {
+    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
         self.check(Op::WriteBack).map_err(|f| f.error)?;
+        verify(self, to, expected, true)?;
         let (f, t) = (self.key(from), self.key(to));
         {
             let mut st = self.state.borrow_mut();
@@ -800,11 +820,12 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn move_path(&mut self, from: &Path, to: &Path) -> SysResult<()> {
+    fn move_path(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
         if let Some(e) = invalid_path(from).or_else(|| invalid_path(to)) {
             return Err(e);
         }
         self.check(Op::Move).map_err(|f| f.error)?;
+        verify(self, from, expected, false)?;
         {
             let mut st = self.state.borrow_mut();
             let (f, t) = (resolve(&st, from), resolve(&st, to));

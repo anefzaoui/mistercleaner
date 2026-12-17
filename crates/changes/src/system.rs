@@ -221,13 +221,25 @@ pub trait System {
     /// [`ErrorKind::NotFound`], a file [`ErrorKind::Invalid`].
     fn folder_is_empty(&self, path: &Path) -> SysResult<bool>;
 
-    /// Moves a file or folder (with everything in it) to `to`, which must not exist; creates the
-    /// folders above `to`. On the same volume a rename (`MoveFileExW` without
-    /// `MOVEFILE_COPY_ALLOWED`). Across volumes: copies everything, checks the copy, then deletes
-    /// the source; on an error before the source is deleted, removes the partial copy and leaves
-    /// the source as it was. Links and junctions inside a moved folder move as links: their
-    /// targets are never entered.
-    fn move_path(&mut self, from: &Path, to: &Path) -> SysResult<()>;
+    /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist;
+    /// creates the folders above `to`. It must be the one the engine checked:
+    ///
+    /// 1. `from` is opened by handle without following a link (`CreateFileW` with
+    ///    `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`, `DELETE` access). A
+    ///    junction in the middle of a path is still followed by Windows, so then:
+    /// 2. the handle's file id and volume are compared with `expected`, and its final path
+    ///    (`GetFinalPathNameByHandleW`) with `from`'s normal form: a difference (a part swapped
+    ///    for a junction, another file) is [`ErrorKind::Changed`], nothing done;
+    /// 3. the rename is made on that handle (`SetFileInformationByHandle(FileRenameInfoEx)`)
+    ///    into `to`'s folder, itself opened by handle the same way, never by a second lookup
+    ///    of `from`'s path (`MoveFileExW` would follow a junction swapped in between).
+    ///
+    /// Only within one volume: the engine never asks to move across volumes, and an
+    /// implementation that is asked says [`ErrorKind::Unsupported`]. A rename keeps everything
+    /// the file or folder has (rights, owner, attributes, times, alternate streams, sparse and
+    /// encrypted data, hard links). Links and junctions inside a moved folder move as links:
+    /// their targets are never entered.
+    fn move_path(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()>;
 
     /// Deletes a file or folder and everything in it, for good. The engine calls it only on items
     /// in its own holding area. Never follows a link or junction inside the folder: the link is
@@ -235,18 +247,22 @@ pub trait System {
     fn delete_tree(&mut self, path: &Path) -> SysResult<()>;
 
     /// Copies a file's content, attributes and times to `to`, which must not exist (folders
-    /// above it are created): the copy a truncation keeps. All or nothing: on an error no copy
-    /// is left.
-    fn copy_file(&mut self, from: &Path, to: &Path) -> SysResult<()>;
+    /// above it are created): the copy a truncation keeps. `from` is opened by handle and
+    /// checked against `expected` as [`System::move_path`] says, and read from that handle. All
+    /// or nothing: on an error no copy is left.
+    fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()>;
 
-    /// Sets a file's length to 0 (`SetFileInformationByHandle(FileEndOfFileInfo)` on a handle
-    /// opened without following a link); the file, its identity, rights and attributes stay.
-    fn truncate_file(&mut self, path: &Path) -> SysResult<()>;
+    /// Sets a file's length to 0 (`SetFileInformationByHandle(FileEndOfFileInfo)`) on a handle
+    /// opened and checked against `expected` as [`System::move_path`] says, its link count read
+    /// from the same handle: more than one is [`ErrorKind::Changed`] (emptying it would empty
+    /// the others). The file, its identity, rights and attributes stay.
+    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
 
     /// Writes a copy's content back into the file at `to` (the same file: identity, rights and
     /// links stay), then sets its length and last write time to the copy's: the undo of a
-    /// truncation.
-    fn write_back(&mut self, from: &Path, to: &Path) -> SysResult<()>;
+    /// truncation. `to` is opened and checked against `expected` as [`System::move_path`]
+    /// says, its link count too, and written through that handle.
+    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()>;
 
     // ---- Services ----
 
