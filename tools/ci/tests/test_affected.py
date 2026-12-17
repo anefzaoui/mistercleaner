@@ -174,3 +174,4 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(set(g.dependents({"b"})), {"b", "l", "r", "top"})
 
 
+class Analyze(unittest.TestCase):
