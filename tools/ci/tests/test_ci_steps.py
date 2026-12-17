@@ -1,0 +1,67 @@
+"""Tests of the CI workflow's own shell steps (.github/workflows/ci.yml and the planning action),
+standard library only:
+
+    python3 -m unittest discover -s tools/ci/tests
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[3]
+CI_FILES = [".github/workflows/ci.yml", ".github/actions/affected/action.yml"]
+
+# How a step finds Python. A name on the PATH may be the Microsoft Store's stand-in for Python on
+# a self-hosted Windows runner, which runs nothing: each candidate is run, and none is a failure.
+PROBE = "\n".join([
+    "py=",
+    "for c in python3 python; do",
+    "  \"$c\" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break",
+    "done",
+    "[ -n \"$py\" ] || { echo \"::error::No Python 3.11 or later on this runner (tried python3, "
+    "python).\"; exit 1; }",
+])
+
+
+def run_blocks(text: str) -> list[str]:
+    """The `run: |` blocks of a workflow or action file, each dedented."""
+    lines = text.splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        m = re.match(r"^(\s*(?:- )?)run: \|\s*$", lines[i])
+        i += 1
+        if m is None:
+            continue
+        key = len(m.group(1))
+        block = []
+        while i < len(lines) and (not lines[i].strip()
+                                  or len(lines[i]) - len(lines[i].lstrip()) > key):
+            block.append(lines[i])
+            i += 1
+        out.append(textwrap.dedent("\n".join(block)).strip("\n"))
+    return out
+
+
+def ci_blocks() -> list[tuple[str, str]]:
+    """(file, block) for every run block of the CI files."""
+    return [(f, b) for f in CI_FILES
+            for b in run_blocks((REPO / f).read_text(encoding="utf-8"))]
+
+
+class RunBlocks(unittest.TestCase):
+    def test_blocks_end_where_the_indent_does(self):
+        text = ("steps:\n  - name: a\n    run: |\n      one\n\n      two\n  - run: |\n"
+                "      three\n    shell: bash\n")
+        self.assertEqual(run_blocks(text), ["one\n\ntwo", "three"])
+
+
+if __name__ == "__main__":
+    unittest.main()
