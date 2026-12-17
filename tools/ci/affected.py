@@ -202,3 +202,14 @@ def dep_tables(manifest: dict) -> list[dict]:
     return [t for t in tables if isinstance(t, dict)]
 
 
+def members(root: Path, workspace: dict) -> list[Path]:
+    """The workspace's crate folders: its `members` globs, without its `exclude`."""
+    out: list[Path] = []
+    excluded = {(root / e).resolve() for e in workspace.get("exclude", [])}
+    for pattern in workspace.get("members", []):
+        for d in sorted(root.glob(pattern)):
+            if (d / "Cargo.toml").is_file() and d.resolve() not in excluded and d not in out:
+                out.append(d)
+    return out
+
+
