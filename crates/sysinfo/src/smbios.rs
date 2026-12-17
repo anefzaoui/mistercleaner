@@ -116,3 +116,30 @@ impl Smbios {
         format!("{}.{}", self.major, self.minor)
     }
 }
+
+/// A processor socket as the firmware describes it (type 4).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Socket {
+    /// The board's label for the socket ("CPU 1", "LGA1700", "U3E1").
+    pub designation: Option<String>,
+    /// The socket type, from the "processor upgrade" field.
+    pub upgrade: Option<&'static str>,
+    pub maker: Option<String>,
+    pub version: Option<String>,
+    /// Volts, as the firmware states them (not measured).
+    pub voltage: Option<f32>,
+    pub external_clock: Option<u16>,
+    pub max_speed: Option<u16>,
+    pub current_speed: Option<u16>,
+    pub populated: bool,
+    pub status: Option<&'static str>,
+    pub serial: Option<String>,
+    pub asset_tag: Option<String>,
+    pub part_number: Option<String>,
+    pub cores: Option<u16>,
+    pub cores_enabled: Option<u16>,
+    pub threads: Option<u16>,
+    pub threads_enabled: Option<u16>,
+    /// What the firmware says the processor can do ("64-bit", "multi-core"...).
+    pub characteristics: Vec<&'static str>,
+}
