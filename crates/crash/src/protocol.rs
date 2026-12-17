@@ -20,6 +20,10 @@ pub mod kind {
     /// The last lines the app logged (a JSON list of them), kept in its memory: sent with a
     /// panic or a freeze, for a report made while the disk holds the log file's end.
     pub const LOG: u32 = 7;
+    /// Windows is ending the session (logging off, shutting down: the app's window heard
+    /// WM_QUERYENDSESSION): `true`; it was called off after all (WM_ENDSESSION said no): `false`.
+    /// The app may be ended without its clean mark meanwhile; that is no unexplained exit.
+    pub const ENDING: u32 = 8;
 }
 
 /// The app and the system it runs on, sent when the session starts.
@@ -145,6 +149,9 @@ pub struct Notes {
     /// sent none; the log file stands for them then).
     #[serde(default)]
     pub log: Vec<String>,
+    /// Windows is ending the session: the app leaving now is no unexplained exit.
+    #[serde(default)]
+    pub ending: bool,
 }
 
 impl Notes {
@@ -170,6 +177,7 @@ impl Notes {
             kind::CLEAN => self.clean = true,
             kind::STATE => keep(&mut self.state, body),
             kind::LOG => keep(&mut self.log, body),
+            kind::ENDING => keep(&mut self.ending, body),
             _ => {}
         }
     }
