@@ -58,3 +58,14 @@ impl Selection {
     pub fn is_empty(&self) -> bool {
         self.anchor == self.focus
     }
+
+    /// The selected characters of piece `piece`, `len` characters long; None when none are.
+    pub fn range(&self, piece: usize, len: usize) -> Option<Range<usize>> {
+        let (a, b) = self.ordered();
+        if piece < a.piece || piece > b.piece {
+            return None;
+        }
+        let start = if piece == a.piece { a.char.min(len) } else { 0 };
+        let end = if piece == b.piece { b.char.min(len) } else { len };
+        (start < end).then_some(start..end)
+    }
