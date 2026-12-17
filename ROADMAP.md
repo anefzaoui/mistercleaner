@@ -70,5 +70,10 @@ Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from th
 - 📋 Security hardening ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
 - 📋 UI tweaks: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
 
+Phase G, the rest of the suite, once the cleaner is stable (each section a module, its design learned from open-source projects first):
+- 📋 Every section a module: the shell knows no section, each section its own crate ([#58](https://github.com/anefzaoui/mistercleaner/issues/58))
+- 📋 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
+- 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
+
 Across the app:
 - 📋 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))
