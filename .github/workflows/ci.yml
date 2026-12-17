@@ -1,18 +1,19 @@
-# Build, lint and test, for any language. The project's own commands live in .github/ci-areas.json,
-# not here: one entry per area of the repository (one for a small project; one per service,
-# package or app in a monorepo), each with the paths it owns, the systems it runs on and four
-# commands (setup, build, lint, test). This file only decides what runs, and reports one result.
+# Format, lint and test main and every pull request, on Windows (Mister Cleaner's one system).
 #
-# - `plan` reads the pull request's changed files and picks the areas they touch. Files that
-#   match `skip` (docs, changelog fragments) run nothing. A push to the default branch, the
-#   nightly and a manual run take every area: what a pull request skipped is caught there.
-# - `build` runs each picked area on each of its systems.
-# - `ci-ok` is the one check to require in the branch rules. It fails when a job it needs failed
-#   or was cancelled, and passes when they passed or had nothing to do. CI has no paths filter on
-#   purpose: a required check that never starts would block the pull request.
+# A pull request runs what it affects (the `plan` job, tools/ci/affected.py, whose decision and
+# reasons are in the run's summary): clippy and the tests run for every crate the change reaches
+# through the crate graph, and nothing builds for docs, notes, art or the other workflows' files.
+# A root file (Cargo.lock, the toolchain, this workflow, the analyzer) or a file no rule knows runs
+# everything.
+# Main, the nightly and a manual run always run everything: what a scoped pull request skipped is
+# caught there, and a failed run on main opens (or adds to) one issue. `ci-ok` is the one result
+# the branch rules require: it fails when a job it needs failed or was cancelled, and passes when
+# they passed or were skipped. CI has no paths filter on purpose: a required check that never
+# starts would block the pull request.
 #
-# Paths are shell-style patterns (fnmatch): `*` matches any characters, slashes included, so
-# `services/api/*` is everything under services/api.
+# A pull request's run uses its own copy of this file and of the planning action; only the
+# analyzer's lists come from the base branch. So a change to this file, the action or the analyzer
+# always runs everything and gets REVIEW.md's strict review.
 name: CI
 
 on:
@@ -23,6 +24,8 @@ on:
   schedule:
     - cron: "23 1 * * *"
 
+# A newer commit on a pull request makes its older run moot: cancel it (main runs to the end). The
+# nightly has a group of its own, so a push to main never replaces it while it waits.
 concurrency:
   group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -30,104 +33,168 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+  # Every run starts on a fresh runner: incremental files would only make the cached `target`
+  # bigger.
+  CARGO_INCREMENTAL: "0"
+
 jobs:
+  # What this run needs (.github/actions/affected, tools/ci/affected.py): on a pull request, the
+  # crates its files reach; on anything else, everything. Python only: no Rust toolchain needed.
   plan:
     name: what to run
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read # the pull request's changed files
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      any: ${{ steps.plan.outputs.any }}
+      rust: ${{ steps.affected.outputs.rust }}
+      cargo_args: ${{ steps.affected.outputs.cargo_args }}
+      matrix: ${{ steps.affected.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github
+          # A pull request's merge commit and its first parent, the base it is compared with.
+          fetch-depth: 2
+      - id: affected
+        uses: ./.github/actions/affected
 
-      - name: Changed files
-        if: github.event_name == 'pull_request'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          NUMBER: ${{ github.event.pull_request.number }}
-        run: gh api --paginate "repos/$REPO/pulls/$NUMBER/files" --jq '.[].filename' > "$RUNNER_TEMP/changed.txt"
-
-      - id: plan
-        name: Areas to run
-        shell: bash
-        run: |
-          py=$(command -v python3 || command -v python)
-          "$py" -I - .github/ci-areas.json "$RUNNER_TEMP/changed.txt" "$GITHUB_EVENT_NAME" <<'PY'
-          import fnmatch, json, os, sys
-          config_path, changed_path, event = sys.argv[1:4]
-          config = json.load(open(config_path, encoding="utf-8"))
-          def hits(path, patterns):
-              return any(fnmatch.fnmatchcase(path, p) for p in patterns)
-          if event == "pull_request":
-              changed = [l.strip() for l in open(changed_path, encoding="utf-8") if l.strip()]
-              changed = [p for p in changed if not hits(p, config.get("skip", []))]
-              picked = [a for a in config["areas"] if any(hits(p, a["paths"]) for p in changed)]
-              print(f"{len(changed)} changed file(s) to build for")
-          else:
-              picked = config["areas"]
-          include = [dict(area=a["name"], os=o, setup=a.get("setup", ""), build=a.get("build", ""),
-                          lint=a.get("lint", ""), test=a.get("test", ""))
-                     for a in picked for o in a.get("os", ["ubuntu-latest"])]
-          summary = ", ".join(sorted({a["name"] for a in picked})) or "none"
-          print(f"areas: {summary}")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"matrix={json.dumps({'include': include})}\n")
-              out.write(f"any={'true' if include else 'false'}\n")
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-              out.write(f"Areas this run builds and tests: {summary}\n")
-          PY
+  # The analyzer's own tests (tools/ci/tests), a few seconds: on every run, so a pull request that
+  # changes the analyzer proves its copy before the base branch's judges the next ones.
+  analyzer:
+    name: the analyzer's tests
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: tools/ci/tests
+        run: python3 -I -m unittest discover -s tools/ci/tests
 
   build:
-    name: ${{ matrix.area }} (${{ matrix.os }})
+    name: rust (${{ matrix.os }})
     needs: plan
-    if: needs.plan.outputs.any == 'true'
+    # Anything but an explicit "false" builds: a missing answer is never a skip.
+    if: needs.plan.outputs.rust != 'false'
     runs-on: ${{ matrix.os }}
+    # A cold build takes about 7 minutes; a hung runner is cut off instead of running for hours.
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # The commands come from .github/ci-areas.json. Each runs in bash, on every system
-      # (Windows runners have it too), from the repository's root.
-      - name: Setup
+      # rust-toolchain.toml picks stable with rustfmt and clippy.
+      - name: Toolchain
         shell: bash
-        run: ${{ matrix.setup || 'true' }}
-      - name: Build
+        run: rustup show active-toolchain || rustup toolchain install
+
+      # The compiler's version in the cache's name: a new compiler rebuilds everything anyway, and
+      # main then saves a copy for it instead of pull requests restoring a stale one for months.
+      - name: The compiler's version
+        id: rustc
         shell: bash
-        run: ${{ matrix.build || 'true' }}
-      - name: Lint
+        run: echo "version=$(rustc -V | tr -c 'A-Za-z0-9.\n' '-')" >> "$GITHUB_OUTPUT"
+
+      # Restored everywhere, saved from main only (the step after the tests): a pull request's own
+      # copy would count against the repository's 10 GB as well. Keyed by Cargo.lock: a pull
+      # request that changes it starts from main's newest copy (restore-keys).
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-cargo-
+
+      # The whole workspace's format: a second at most, nothing to build.
+      - name: Format
         shell: bash
-        run: ${{ matrix.lint || 'true' }}
-      - name: Test
+        run: cargo fmt --all -- --check
+
+      # `--workspace`, or `-p <crate>` for each crate the pull request affects (crate names only:
+      # the analyzer checks them).
+      - name: Clippy
         shell: bash
-        run: ${{ matrix.test || 'true' }}
+        run: cargo clippy --locked ${{ needs.plan.outputs.cargo_args }} --all-targets -- -D warnings
+
+      - name: Tests
+        shell: bash
+        run: cargo test --locked ${{ needs.plan.outputs.cargo_args }}
+
+      # The programs themselves (the window program's subsystem, its icon resource, its link
+      # arguments): the tests build the libraries, not these. A crate without one: nothing to do.
+      - name: Programs
+        shell: bash
+        run: cargo build --locked ${{ needs.plan.outputs.cargo_args }} --bins
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'pull_request' && steps.cargo-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-cargo-${{ hashFiles('Cargo.lock') }}
 
   ci-ok:
     name: ci-ok
-    needs: [plan, build]
+    needs: [plan, analyzer, build]
     if: always()
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
+      # Every job in `needs`, so a job added there can't be forgotten here. The plan and the
+      # analyzer's tests always run, so for them a skip is as bad as a failure.
       - name: Every job passed or had nothing to do
         shell: bash
         env:
-          PLAN: ${{ needs.plan.result }}
-          BUILD: ${{ needs.build.result }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "plan: $PLAN, build: $BUILD"
-          [ "$PLAN" = success ] || exit 1
-          case "$BUILD" in success|skipped) ;; *) exit 1 ;; esac
+          python3 -I -c '
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          ok = {"plan": ("success",), "analyzer": ("success",)}
+          bad = []
+          for job, v in sorted(needs.items()):
+              print(job + ": " + v["result"])
+              if v["result"] not in ok.get(job, ("success", "skipped")):
+                  bad.append(job)
+          sys.exit(1 if bad else 0)
+          '
+
+  # A failed run on main (a push, the nightly) opens one issue, or adds the run to it while it is
+  # open: a scoped pull request stays green while main is red, so someone has to hear about it.
+  main-issue:
+    name: failure issue
+    needs: [ci-ok]
+    if: always() && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && needs.ci-ok.result != 'success'
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          title="CI failed on main"
+          body="The full run ($EVENT) failed on main at $SHA: $RUN_URL"
+          n=$(gh issue list --state open --search "in:title $title" --json number,title \
+                --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
