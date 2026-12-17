@@ -66,25 +66,7 @@ fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) ->
             Some(f) => cpu::summary(f),
             None => vec![Row::missing("Processor", READING)],
         },
-        "ram" => {
-            let mut v = vec![match b.ram_total {
-                Some(t) => Row::new("Installed", fmt::bytes(round_gb(t))),
-                None => Row::missing("Installed", "not read"),
-            }];
-            if let (Some(t), Some(free)) = (b.ram_total, b.ram_free) {
-                let used = t.saturating_sub(free);
-                v.push(Row::new(
-                    "In use",
-                    format!(
-                        "{:.1} GB ({}%)",
-                        used as f64 / (1u64 << 30) as f64,
-                        used * 100 / t.max(1)
-                    ),
-                ));
-            }
-            v.push(Row::missing("Modules and speed", LATER));
-            v
-        }
+        "ram" => ram_rows(b, cpu, now),
         "motherboard" => vec![
             or("Board", &b.board, "the firmware doesn't say"),
             or("System", &b.system, "the firmware doesn't say"),
@@ -110,6 +92,76 @@ fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) ->
             .collect(),
         _ => vec![Row::missing("Details", LATER)],
     }
+}
+
+/// Memory: how much, how much in use now, and the modules.
+fn ram_rows(b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Vec<Row> {
+    let mut v = vec![match b.ram_total {
+        Some(t) => Row::new("Installed", fmt::bytes(round_gb(t))),
+        None => Row::missing("Installed", "not read"),
+    }];
+    match now.and_then(|l| l.memory) {
+        Some(m) => {
+            let (text, f) = live::share(m.total.saturating_sub(m.available), m.total);
+            v.push(Row::new("In use", text).bar(f).hint(
+                "Memory programs and Windows use now, of what Windows can use (some is kept by the hardware).",
+            ));
+            v.push(Row::new(
+                "Available",
+                fmt::bytes(live::round_tenth(m.available)),
+            ));
+            let (text, f) = live::share(m.committed, m.commit_limit);
+            v.push(Row::new("Committed", text).bar(f).hint(
+                "Memory promised to programs, of the most Windows can promise: memory plus the page file.",
+            ));
+        }
+        None => {
+            if let (Some(t), Some(free)) = (b.ram_total, b.ram_free) {
+                let (text, f) = live::share(t.saturating_sub(free), t);
+                v.push(Row::new("In use", text).bar(f));
+            }
+        }
+    }
+    v.push(match cpu {
+        None => Row::missing("Modules and speed", READING),
+        Some(c) => modules_row(&c.modules),
+    });
+    v
+}
+
+/// "2 x 32 GB DDR5, 4800 MT/s (rated 5600 MT/s)", from the firmware's modules.
+pub fn modules_row(modules: &[crate::smbios::Module]) -> Row {
+    let filled: Vec<_> = modules.iter().filter(|m| m.size.is_some()).collect();
+    if filled.is_empty() {
+        return Row::missing("Modules and speed", "the firmware doesn't say");
+    }
+    let mut sizes: Vec<(u64, Option<&str>, usize)> = Vec::new();
+    for m in &filled {
+        let size = m.size.unwrap_or(0);
+        match sizes
+            .iter_mut()
+            .find(|(s, k, _)| *s == size && *k == m.kind)
+        {
+            Some(e) => e.2 += 1,
+            None => sizes.push((size, m.kind, 1)),
+        }
+    }
+    let mut parts: Vec<String> = sizes
+        .iter()
+        .map(|(s, k, n)| {
+            let k = k.map_or(String::new(), |k| format!(" {k}"));
+            format!("{n} x {}{k}", fmt::bytes(*s))
+        })
+        .collect();
+    let speed = filled.iter().filter_map(|m| m.configured_speed).max();
+    let rated = filled.iter().filter_map(|m| m.speed).max();
+    match (speed, rated) {
+        (Some(s), Some(r)) if r > s => parts.push(format!("{s} MT/s (rated {r} MT/s)")),
+        (Some(s), _) | (None, Some(s)) => parts.push(format!("{s} MT/s")),
+        (None, None) => {}
+    }
+    Row::new("Modules and speed", parts.join(", "))
+        .hint("From the firmware's table of memory slots (SMBIOS). MT/s: transfers per second.")
 }
 
 /// A device's row, with its own icon, else its class's.
