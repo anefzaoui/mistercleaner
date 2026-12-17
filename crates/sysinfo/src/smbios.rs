@@ -12,3 +12,21 @@ pub struct Structure {
     pub data: Vec<u8>,
     pub strings: Vec<String>,
 }
+
+impl Structure {
+    pub fn byte(&self, o: usize) -> Option<u8> {
+        self.data.get(o).copied()
+    }
+
+    pub fn word(&self, o: usize) -> Option<u16> {
+        u16_at(&self.data, o)
+    }
+
+    /// The string a byte at `o` points to (1-based; 0 is none). Firmware placeholders ("To Be
+    /// Filled By O.E.M.", "Default string"...) read as none.
+    pub fn string(&self, o: usize) -> Option<String> {
+        let n = self.byte(o)? as usize;
+        let s = self.strings.get(n.checked_sub(1)?)?.trim();
+        (!placeholder(s)).then(|| s.to_string())
+    }
+}
