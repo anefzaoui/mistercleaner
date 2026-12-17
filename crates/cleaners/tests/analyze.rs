@@ -280,6 +280,29 @@ fn never_follows_a_junction_planted_inside_a_root() {
     assert!(secret.exists());
 }
 
+/// One link two keys of an item meet (Windows Temporary Files lists `%Temp%|*` and
+/// `%Temp%\*|*|REMOVESELF`) is one place left out, not two; another item meeting it counts it
+/// for itself.
+#[cfg(windows)]
+#[test]
+fn a_place_two_keys_meet_is_left_out_once_per_item() {
+    let f = Fixture::new();
+    f.file(r"Local\Temp\setup.log", 5);
+    let outside = f.dir(r"Outside");
+    junction(&f.root.join(r"Local\Temp\linked"), &outside);
+    let text = "[Temp *]\nLangSecRef=3025\nFileKey1=%LocalAppData%\\Temp|*\n\
+                FileKey2=%LocalAppData%\\Temp\\*|*|REMOVESELF\n";
+    let item = winapp2_item(text);
+    let again = winapp2_item(&text.replace("[Temp *]", "[Temp again *]"));
+    let a = analyze(&[&item, &again], &f.env, &NoRegistry, &Options::default());
+    assert_eq!(
+        files(&a.items[0].targets),
+        [(f.root.join(r"Local\Temp\setup.log"), 5)]
+    );
+    assert_eq!(a.items[0].skipped.reparse_points, 1);
+    assert_eq!(a.items[1].skipped.reparse_points, 1);
+}
+
 /// A symbolic link needs a privilege (or Developer Mode) to create; where it can't be made, the
 /// test says so and checks the junction case only.
 #[cfg(windows)]
