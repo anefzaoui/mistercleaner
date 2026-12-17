@@ -83,3 +83,117 @@ pub fn pieces(page: &Page) -> Vec<(Piece, String)> {
     }
     out
 }
+
+/// What a copy shows in place of an identifying value when the user hides them.
+pub const HIDDEN: &str = "[hidden]";
+
+/// The page as text with only the picked pieces: `pick(index, piece, text)` gives the range of
+/// characters (not bytes) of piece `index` (in [`pieces`]' order) to keep, or None. With
+/// `hide_private`, an identifying value that is picked at all reads [`HIDDEN`].
+pub fn render(
+    page: &Page,
+    hide_private: bool,
+    pick: impl Fn(usize, Piece, &str) -> Option<Range<usize>>,
+) -> String {
+    let all = pieces(page);
+    // The picked part of each piece: (text, whole piece?).
+    let picked: Vec<Option<(String, bool)>> = all
+        .iter()
+        .enumerate()
+        .map(|(n, (piece, text))| {
+            let len = text.chars().count();
+            let r = pick(n, *piece, text)?;
+            let r = r.start.min(len)..r.end.min(len);
+            if r.is_empty() && len > 0 {
+                return None;
+            }
+            let part: String = text.chars().skip(r.start).take(r.len()).collect();
+            Some((part, r.len() == len))
+        })
+        .collect();
+    let index = |p: Piece| all.iter().position(|(q, _)| *q == p);
+    let get = |p: Piece| index(p).and_then(|n| picked[n].clone());
+
+    let mut blocks: Vec<Vec<String>> = Vec::new();
+    if let Some((t, whole)) = get(Piece::Title) {
+        let mut b = vec![t.clone()];
+        if whole {
+            b.push(underline(&t, '='));
+        }
+        blocks.push(b);
+    }
+    for (s, sec) in page.sections.iter().enumerate() {
+        let mut lines = Vec::new();
+        if let Some((h, whole)) = get(Piece::Heading(s)) {
+            lines.push(h.clone());
+            if whole {
+                lines.push(underline(&h, '-'));
+            }
+        }
+        for (i, item) in sec.items.iter().enumerate() {
+            match item {
+                Item::Row(row) => {
+                    let label = get(Piece::Label(s, i));
+                    let value = get(Piece::Value(s, i)).map(|(v, whole)| {
+                        if hide_private && row.private {
+                            (HIDDEN.to_string(), true)
+                        } else {
+                            (v, whole)
+                        }
+                    });
+                    match (label, value) {
+                        (Some((l, _)), Some((v, _))) => lines.push(format!("{l}: {v}")),
+                        (Some((l, _)), None) => lines.push(l),
+                        (None, Some((v, _))) => lines.push(v),
+                        (None, None) => {}
+                    }
+                }
+                Item::Chips(list) => {
+                    let label = get(Piece::Label(s, i));
+                    let chips: Vec<String> = list
+                        .chips
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, chip)| {
+                            let (part, whole) = get(Piece::Chip(s, i, k))?;
+                            Some(if whole { chip.copy_text() } else { part })
+                        })
+                        .collect();
+                    match (label, chips.is_empty()) {
+                        (Some((l, _)), false) => lines.push(format!("{l}: {}", chips.join(", "))),
+                        (Some((l, _)), true) => lines.push(l),
+                        (None, false) => lines.push(chips.join(", ")),
+                        (None, true) => {}
+                    }
+                }
+                Item::Table(t) => {
+                    let ncols = t.columns.len();
+                    let rows: Vec<Vec<Option<String>>> = (0..=t.rows.len())
+                        .map(|r| {
+                            (0..ncols)
+                                .map(|c| get(Piece::Cell(s, i, r, c)).map(|(p, _)| p))
+                                .collect::<Vec<_>>()
+                        })
+                        .filter(|cells: &Vec<Option<String>>| cells.iter().any(Option::is_some))
+                        .collect();
+                    let cols: Vec<usize> = (0..ncols)
+                        .filter(|&c| rows.iter().any(|r| r[c].is_some()))
+                        .collect();
+                    lines.extend(table_lines(
+                        &rows,
+                        &cols,
+                        &t.columns.iter().map(|c| c.right).collect::<Vec<_>>(),
+                    ));
+                }
+            }
+        }
+        if !lines.is_empty() {
+            blocks.push(lines);
+        }
+    }
+    blocks
+        .iter()
+        .map(|b| b.join("\n"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
