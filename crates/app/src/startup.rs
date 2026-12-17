@@ -277,4 +277,21 @@ mod tests {
         }
         assert_eq!(made_now(false, data, &[aside(r"E:\x\MisterCleaner")]), "");
     }
+
+    /// The data folder as it was taken (its final path, `\\?\` and all) is told to be the place
+    /// set aside however that place was written.
+    #[test]
+    fn a_set_aside_place_is_known_by_its_held_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let was = tmp.path().join("MisterCleaner");
+        std::fs::create_dir(&was).unwrap();
+        let held = std::fs::canonicalize(&was).unwrap();
+        assert_ne!(held, was);
+        let set_aside = [mcl_ipc::SetAside {
+            was,
+            now: tmp.path().join("MisterCleaner.refused-1"),
+        }];
+        let made = made_now(true, &held, &set_aside);
+        assert!(made.contains("the old one was set aside"), "{made}");
+    }
 }
