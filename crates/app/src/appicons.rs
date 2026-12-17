@@ -655,3 +655,43 @@ fn package_folder(name: &str) -> Option<PathBuf> {
 fn package_folder(_: &str) -> Option<PathBuf> {
     None
 }
+
+/// The sources only Windows itself can read. A file gives only the icons it holds (never the
+/// shell's generic program icon for one without), so the next source still gets its turn.
+#[cfg(windows)]
+fn system_icon(source: &Source, px: u32) -> Option<Pixels> {
+    use crate::win32::icon as w;
+    let located = |loc: Option<(PathBuf, i32)>| loc.and_then(|(f, i)| w::from_file(&f, i, px));
+    match source {
+        Source::File { path, index } => w::from_file(path, *index, px),
+        Source::Shell(path) => w::shell_image(path, px)
+            .or_else(|| located(w::shell_icon_location(path)))
+            .or_else(|| w::shell_large_icon(path)),
+        Source::Stock(s) => {
+            located(w::stock_location(s.siid())).or_else(|| w::stock_large_icon(s.siid()))
+        }
+        Source::DeviceClass(c) => class_icon(*c, px),
+        Source::Device(id) => {
+            let (own, class) = w::device_icon(id, px);
+            own.or_else(|| class.and_then(|c| class_icon(c, px)))
+        }
+        Source::Package(_) | Source::Extension(_) | Source::Bundled(_) => None,
+    }
+}
+
+/// A device class's icon: its IconPath entries at the size asked, else SetupAPI's.
+#[cfg(windows)]
+fn class_icon(class: u128, px: u32) -> Option<Pixels> {
+    use crate::win32::icon as w;
+    let env = |n: &str| std::env::var(n).ok();
+    w::device_class_icon_paths(class)
+        .iter()
+        .filter_map(|p| parse_icon_location(p, &env))
+        .find_map(|(f, i)| w::from_file(&f, i, px))
+        .or_else(|| w::device_class_icon(class))
+}
+
+#[cfg(not(windows))]
+fn system_icon(_: &Source, _: u32) -> Option<Pixels> {
+    None
+}
