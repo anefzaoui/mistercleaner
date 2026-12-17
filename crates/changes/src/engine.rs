@@ -1530,6 +1530,17 @@ impl<S: System> Engine<S> {
                     (Ok(Seen::Neither(why)), _) => Found::Unknown(why),
                 },
             };
+            // A move into the holding area the crash cut before its lockdown: locked now.
+            if found == Found::Applied
+                && matches!(
+                    step.change,
+                    Change::Remove { .. } | Change::RemoveEmptyFolder { .. }
+                )
+                && let (Some(held), Some(id)) = (self.held((batch, seq), &step), step.id)
+                && let Err(e) = self.sys.set_file_security(&held, id, HELD_SECURITY)
+            {
+                tracing::warn!(batch, seq, error = %e.log_form(), "held item not locked down");
+            }
             let time = self.now();
             self.append(Record::Recovered {
                 batch,
