@@ -16,8 +16,8 @@
 //! crash reports. Log counts, sizes and categories ("Edge cache: 312 files, 48 MB"), never the
 //! paths, file names, URLs or registry values of the items found or cleaned. As a second line,
 //! every line is scrubbed as it is logged ([`Homes`]): this account's home folder shows as `~`,
-//! in its long or short (8.3) form, and another account's folder name as `<user>`, in the file
-//! and in memory alike.
+//! in its long or short (8.3) form and by its real path (links resolved: a moved profile), and
+//! another account's folder name as `<user>`, in the file and in memory alike.
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};

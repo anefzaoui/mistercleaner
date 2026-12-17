@@ -15,20 +15,26 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 /// (`win32::link_kept_by_admin`: a profile moved to another disk); and the data folder is held
 /// for the run once taken (`win32::hold_dir`: it can't be moved away and replaced, and an
 /// elevated copy takes only a folder the user's unelevated programs neither made nor can change).
+/// An elevated copy sets aside a profile's folder refused only for that
+/// (`win32::set_aside_dir`), and makes the place new.
 pub fn harden() {
     #[cfg(windows)]
     {
         mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
         mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
         mcl_ipc::set_folder_hold(crate::win32::hold_dir);
+        if crate::win32::is_elevated() == Some(true) {
+            mcl_ipc::set_folder_set_aside(crate::win32::set_aside_dir);
+        }
     }
 }
 
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
 /// command over writes none). Its folder is made and checked as the data folder is, never through
 /// a link. Then the first lines: the version, Windows, elevation; why places were passed over for
-/// the data folder; where it is (the home folder shows as `~`); why this copy runs without single
-/// instance (`alone`), if it does.
+/// the data folder, and a folder set aside (then also a note for the window in the new one);
+/// where it is (the home folder shows as `~`, by its real path too) and whether it was made now;
+/// why this copy runs without single instance (`alone`), if it does.
 ///
 /// With no data folder, or none the log can go in, this run's log goes to a folder of its own in
 /// the temporary folder ([`fallback_dir`]), and its first lines say why: a windowed program has no
@@ -60,6 +66,16 @@ pub fn begin_log(alone: Option<&str>) {
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
     }
+    let set_aside = mcl_ipc::data_dir_set_aside();
+    for s in &set_aside {
+        tracing::warn!(
+            "data folder: {} set aside as {}: it wasn't Mister Cleaner's own (made, or open to \
+             change, by a program that wasn't elevated); a new one is made in its place, and \
+             nothing of the old one is used",
+            s.was.display(),
+            s.now.display()
+        );
+    }
     if let Some((why, fallback)) = &without {
         tracing::warn!("{why}: this run's log is in {} instead", fallback.display());
     }
@@ -81,7 +97,51 @@ pub fn begin_log(alone: Option<&str>) {
     } else {
         "this copy's"
     };
-    tracing::info!("data folder ({kind}): {}", data.display());
+    let made = made_now(mcl_ipc::data_dir_made(), &data, &set_aside);
+    tracing::info!("data folder ({kind}): {}{made}", data.display());
+    if !set_aside.is_empty()
+        && let Err(e) = leave_note(&data, &set_aside)
+    {
+        tracing::warn!("the note for the window can't be written ({e})");
+    }
+}
+
+/// The note a set-aside leaves in the new data folder for the window to show (#73), as text.
+const NOTE: &str = "set-aside.txt";
+
+/// What the person is told when profile folders were set aside (`set_aside`): where each is now,
+/// that a new one took its place, and that nothing was taken from it.
+fn set_aside_note(set_aside: &[mcl_ipc::SetAside]) -> String {
+    let mut note = String::new();
+    for s in set_aside {
+        note.push_str(&format!(
+            "Mister Cleaner's folder {} wasn't made by Mister Cleaner running as administrator, \
+             or other programs could change it, so it isn't used: it is now {}, and a new folder \
+             took its place. Nothing was taken from the old one: its settings, if it had any, \
+             aren't used. Remove it once you no longer need it.\r\n",
+            s.was.display(),
+            s.now.display()
+        ));
+    }
+    note
+}
+
+/// [`set_aside_note`] left in the data folder `data` ([`NOTE`]), for the window to show.
+fn leave_note(data: &std::path::Path, set_aside: &[mcl_ipc::SetAside]) -> std::io::Result<()> {
+    mcl_ipc::private_write(&data.join(NOTE), set_aside_note(set_aside).as_bytes())
+}
+
+/// The note a set-aside left in the data folder for the window, if one waits.
+///
+/// TODO(#16): the window shows it (a bar above the section, as Options' messages will be) once
+/// settings land, then removes the file; until then it waits there, and the log said it.
+pub fn note_to_show() -> Option<String> {
+    note_in(&mcl_ipc::data_dir()?)
+}
+
+/// [`note_to_show`] in the data folder `data`.
+fn note_in(data: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(data.join(NOTE)).ok()
 }
 
 /// The log started in `data`'s `logs` folder, both made and checked as the data folder is.
@@ -156,4 +216,86 @@ pub fn launch_gave_up(why: &str) {
 pub fn end() {
     tracing::info!("Mister Cleaner ends");
     mcl_crash::logs::flush(LOG_AT_THE_END);
+}
+
+/// What the log adds to the data folder's line when this run made it (`made`): why there was
+/// none before, the old one set aside when it stood at `data` (the folder as it was taken: its
+/// final path, while the place may be written another way). Nothing when it was there.
+fn made_now(made: bool, data: &std::path::Path, set_aside: &[mcl_ipc::SetAside]) -> &'static str {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).ok();
+    let here =
+        |was: &std::path::Path| was == data || real(was).is_some_and(|w| Some(w) == real(data));
+    if !made {
+        ""
+    } else if set_aside.iter().any(|s| here(&s.was)) {
+        ", made new now: the old one was set aside (see above)"
+    } else {
+        ", made now (there was none: a first start, or it was renamed or removed since the last run)"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A set-aside leaves the window a note in the new data folder: where the old folder is now,
+    /// and that nothing was taken from it; none waits when nothing was set aside.
+    #[test]
+    fn a_set_aside_leaves_a_note_for_the_window() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(note_in(tmp.path()), None);
+        let was = tmp.path().join("MisterCleaner");
+        let now = tmp.path().join("MisterCleaner.refused-1");
+        leave_note(
+            tmp.path(),
+            &[mcl_ipc::SetAside {
+                was: was.clone(),
+                now: now.clone(),
+            }],
+        )
+        .unwrap();
+        let note = note_in(tmp.path()).unwrap();
+        assert!(note.contains(&was.display().to_string()), "{note}");
+        assert!(note.contains(&now.display().to_string()), "{note}");
+        assert!(
+            note.contains("Nothing was taken from the old one"),
+            "{note}"
+        );
+    }
+
+    /// A data folder made in place of one set aside says so, not that there was none; one made
+    /// with nothing set aside (or set aside elsewhere) says there was none; one found says nothing.
+    #[test]
+    fn a_folder_made_after_a_set_aside_says_why() {
+        let data = std::path::Path::new(r"E:\x\MisterCleaner");
+        let aside = |was: &str| mcl_ipc::SetAside {
+            was: was.into(),
+            now: r"E:\x\MisterCleaner.refused-1".into(),
+        };
+        let here = made_now(true, data, &[aside(r"E:\x\MisterCleaner")]);
+        assert!(here.contains("the old one was set aside"), "{here}");
+        assert!(!here.contains("there was none"), "{here}");
+        for set_aside in [vec![], vec![aside(r"E:\y\MisterCleaner")]] {
+            let none = made_now(true, data, &set_aside);
+            assert!(none.contains("there was none"), "{none}");
+        }
+        assert_eq!(made_now(false, data, &[aside(r"E:\x\MisterCleaner")]), "");
+    }
+
+    /// The data folder as it was taken (its final path, `\\?\` and all) is told to be the place
+    /// set aside however that place was written.
+    #[test]
+    fn a_set_aside_place_is_known_by_its_held_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let was = tmp.path().join("MisterCleaner");
+        std::fs::create_dir(&was).unwrap();
+        let held = std::fs::canonicalize(&was).unwrap();
+        assert_ne!(held, was);
+        let set_aside = [mcl_ipc::SetAside {
+            was,
+            now: tmp.path().join("MisterCleaner.refused-1"),
+        }];
+        let made = made_now(true, &held, &set_aside);
+        assert!(made.contains("the old one was set aside"), "{made}");
+    }
 }

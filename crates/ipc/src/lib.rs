@@ -5,7 +5,9 @@
 //! program), else `%APPDATA%\MisterCleaner`, else `%LOCALAPPDATA%\MisterCleaner`. Mister Cleaner
 //! runs as administrator, so a place that is or passes through a link (junction, symbolic link,
 //! mount point) an administrator doesn't keep is refused ([`trust`]), and the app holds the
-//! folder it takes for the run ([`take_dir`]). The running app holds `instance.lock` there
+//! folder it takes for the run ([`take_dir`]); a profile's folder an elevated copy refuses only
+//! for who made it or who can change it is set aside and made new ([`set_folder_set_aside`]),
+//! rather than lost for good. The running app holds `instance.lock` there
 //! ([`instance_lock`]) and listens on a loopback port ([`serve`]), written with a random token to
 //! `ipc.json`; a second launch sends its command line ([`parse_args`]) there as one JSON line
 //! carrying the token ([`Handover`]), and ends. Only connections from 127.0.0.1 with the right
@@ -156,10 +158,15 @@ fn full(dir: PathBuf) -> PathBuf {
 ///    with its own settings and channel (tests, screenshots). Refused, there is no data folder:
 ///    a test copy never falls back on the installed copy's;
 /// 2. the `data` folder beside a portable copy ([`PORTABLE_MARKER`]), when it can be written;
-/// 3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+/// 3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`. One an elevated copy
+///    refuses only for who made it or who can change it is set aside (renamed
+///    `MisterCleaner.refused-<n>`) and made new, with nothing of the old one's, rather than passed
+///    over for the next: settings never split between the two ([`set_folder_set_aside`]).
 ///
-/// Why a place was passed over is kept for the app's log ([`data_dir_refused`]); `None` when no
-/// place can be used (the app runs on without settings, log or single instance).
+/// Why a place was passed over is kept for the app's log ([`data_dir_refused`]), and so is what
+/// was set aside ([`data_dir_set_aside`]) and whether the folder was made now
+/// ([`data_dir_made`]); `None` when no place can be used (the app runs on without settings, log or
+/// single instance).
 ///
 /// Worked out once per run and kept: the window may ask for it often, and the portable check
 /// writes to the disk, which a slow disk would make the window wait for.
@@ -182,6 +189,32 @@ struct Resolved {
     /// The folder is a portable copy's `data` folder (its path may be written otherwise than
     /// the program's: the path the hold gives, links resolved).
     portable: bool,
+    /// The profile's folders set aside on the way ([`SetAside`]).
+    set_aside: Vec<SetAside>,
+    /// The folder wasn't there before it was taken: made now.
+    made: bool,
+}
+
+/// A profile's data folder an elevated copy refused for who made it or who can change it, and
+/// renamed aside so that a new one could be made in its place ([`set_folder_set_aside`]): where it
+/// was, and its path now. Nothing was taken from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    pub was: PathBuf,
+    pub now: PathBuf,
+}
+
+/// The profile's data folders this run set aside, in order ([`SetAside`]): the app tells the
+/// person (the log, and a note for the window).
+pub fn data_dir_set_aside() -> Vec<SetAside> {
+    resolved().set_aside
+}
+
+/// Whether the data folder wasn't there before this run took it, and was made now: a first start,
+/// a folder set aside ([`data_dir_set_aside`]), or one renamed or removed since the last run (by
+/// one of the account's own programs, as likely as by the person), which the log says.
+pub fn data_dir_made() -> bool {
+    resolved().made
 }
 
 fn resolved() -> Resolved {
@@ -193,6 +226,7 @@ fn resolved() -> Resolved {
             profile_places,
             take_dir,
             writable::probe,
+            set_aside,
         )
     })
 }
@@ -228,16 +262,25 @@ fn choose_data_dir(
     profile: impl FnOnce() -> Vec<PathBuf>,
     take: impl Fn(&Path) -> Result<PathBuf, String>,
     probe: impl Fn(&Path) -> Result<(), String>,
+    set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
 ) -> Resolved {
     let mut refused = Vec::new();
-    let found = |dir, refused, portable| Resolved {
+    let mut aside = Vec::new();
+    let found = |(dir, made), refused, portable, set_aside| Resolved {
         dir: Some(dir),
         refused,
         portable,
+        set_aside,
+        made,
+    };
+    // Taken, and whether it was made now (it wasn't there before).
+    let take = |dir: &Path| {
+        let there = std::fs::symlink_metadata(dir).is_ok();
+        take(dir).map(|held| (held, !there))
     };
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
-            Ok(dir) => found(dir, refused, false),
+            Ok(dir) => found(dir, refused, false, aside),
             Err(why) => {
                 refused.push(format!("{DATA_DIR_VAR}: {why}"));
                 Resolved {
@@ -248,19 +291,41 @@ fn choose_data_dir(
         };
     }
     if let Some(dir) = portable() {
-        match take(&dir).and_then(|dir| probe(&dir).map(|()| dir)) {
-            Ok(dir) => return found(dir, refused, true),
+        match take(&dir).and_then(|dir| probe(&dir.0).map(|()| dir)) {
+            Ok(dir) => return found(dir, refused, true, aside),
             Err(why) => refused.push(format!("portable copy: {why}")),
         }
     }
     for dir in profile() {
         match take(&dir) {
-            Ok(dir) => return found(dir, refused, false),
+            Ok(dir) => return found(dir, refused, false, aside),
             Err(why) => refused.push(why),
+        }
+        // Refused: set aside when it was only for who made it or who can change it (an elevated
+        // copy's), so that the place is made new rather than the next one used, and settings
+        // don't split between two folders. Once: a folder made there again meanwhile is passed.
+        let Some(set) = set_aside(&dir) else {
+            continue;
+        };
+        let was_set = set.is_ok();
+        match set {
+            Ok(now) => aside.push(SetAside {
+                was: dir.clone(),
+                now,
+            }),
+            Err(why) => refused.push(why),
+        }
+        // Taken again: made new once set aside, or, when it wasn't, the new folder another copy
+        // starting at the same time made in its place.
+        match take(&dir) {
+            Ok(dir) => return found(dir, refused, false, aside),
+            Err(why) if was_set => refused.push(why),
+            Err(_) => {}
         }
     }
     Resolved {
         refused,
+        set_aside: aside,
         ..Resolved::default()
     }
 }
@@ -297,6 +362,28 @@ static HOLD: OnceLock<FolderHold> = OnceLock::new();
 /// it is, and not made. False when one was set already.
 pub fn set_folder_hold(hold: FolderHold) -> bool {
     HOLD.set(hold).is_ok()
+}
+
+/// How a profile's data folder the hold refused is set aside ([`set_folder_set_aside`]): its path
+/// now, or why it was left as it is.
+type FolderSetAside = fn(&Path) -> Result<PathBuf, String>;
+
+static SET_ASIDE: OnceLock<FolderSetAside> = OnceLock::new();
+
+/// How a profile's data folder ([`data_dir`]'s third place) that the hold refused is set aside
+/// from now on: set once, by an elevated app at its start (Windows: renamed
+/// `MisterCleaner.refused-<n>` beside it when it was refused only for who made it or who can
+/// change it, checked through the handle it is renamed by; anything else left as it is). The
+/// place is then made new and taken, with nothing of the old folder's. Unset (tests, tools, a
+/// copy that isn't elevated): nothing is set aside. False when one was set already.
+pub fn set_folder_set_aside(set_aside: FolderSetAside) -> bool {
+    SET_ASIDE.set(set_aside).is_ok()
+}
+
+/// The profile's data folder `dir` set aside as [`set_folder_set_aside`] says; `None` when nothing
+/// is set aside in this copy.
+fn set_aside(dir: &Path) -> Option<Result<PathBuf, String>> {
+    SET_ASIDE.get().map(|set_aside| set_aside(dir))
 }
 
 /// The folder `dir` taken as a data folder: `Ok` with the path to use for it, or why not (in
