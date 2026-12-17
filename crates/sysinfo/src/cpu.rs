@@ -41,3 +41,25 @@ pub struct ClockSample {
     /// `Processor Frequency`: the nominal clock, MHz.
     pub nominal_mhz: f64,
 }
+
+/// What the CPU page asks Windows. Every method only reads.
+pub trait CpuSystem {
+    /// Windows' build number: 7601 is Windows 7 SP1, 9200 is 8, 9600 is 8.1, 10240 and up 10,
+    /// 22000 and up 11.
+    fn build(&self) -> u32;
+    /// `GetLogicalProcessorInformationEx(RelationAll)`'s buffer.
+    fn processor_info(&self) -> Option<Vec<u8>>;
+    /// A value under HKEY_LOCAL_MACHINE.
+    fn reg(&self, key: &str, value: &str) -> Option<RegValue>;
+    /// `IsProcessorFeaturePresent(pf)`.
+    fn feature(&self, pf: u32) -> bool;
+    /// `GetSystemFirmwareTable('RSMB', 0)`'s buffer.
+    fn smbios(&self) -> Option<Vec<u8>>;
+    /// Runs `f` on a thread pinned to logical processor `lp`; false if it couldn't be pinned.
+    fn on_processor(&self, lp: Lp, f: &mut (dyn FnMut() + Send)) -> bool;
+    /// Each processor's clock, sampled over a short time; and whether the counter includes
+    /// boost (`% Processor Performance`) or stops at the nominal clock.
+    fn clocks(&self) -> Option<(Vec<ClockSample>, bool)>;
+    /// `NtQuerySystemInformation(SystemCodeIntegrityInformation)`'s options.
+    fn code_integrity(&self) -> Option<u32>;
+}
