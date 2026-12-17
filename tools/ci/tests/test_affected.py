@@ -745,6 +745,17 @@ class Reads(unittest.TestCase):
             found = names_in(text, crate / "build.rs", crate, root)
         self.assertIn(Path(os.path.normpath(root / "art" / "logo.png")), found)
 
+    def test_build_script_by_another_name(self):
+        # `build = "tools/gen.rs"`: its rerun-if-changed paths are still the crate folder's.
+        text = 'println!("cargo:rerun-if-changed=../../art/logo.png");'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            crate = root / "crates" / "a"
+            found = names_in(text, crate / "tools" / "gen.rs", crate, root, build_script=True)
+            plain = names_in(text, crate / "tools" / "gen.rs", crate, root)
+        self.assertIn(Path(os.path.normpath(root / "art" / "logo.png")), found)
+        self.assertEqual(plain, [])
+
 
 class ThisRepository(unittest.TestCase):
     def test_graph_reads_every_crate(self):
