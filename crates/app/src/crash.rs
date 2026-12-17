@@ -56,3 +56,80 @@ static UI_THREAD: OnceLock<u32> = OnceLock::new();
 fn now_ms() -> u64 {
     EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
+
+/// Start the monitor and catch crashes, panics and freezes. Called on the window thread, once
+/// this process is the running copy and its log has started; `data` is the data folder, whose
+/// `crashes` folder the monitor writes in. `dark`: the theme the window starts with, for the
+/// report. False when crash reports are off for this run (the log says why).
+pub fn start(data: &Path, dark: bool) -> bool {
+    let _ = EPOCH.set(Instant::now());
+    let _ = UI_THREAD.set(crate::win32::thread_id());
+    // A crash test opens no error box of Windows' own; the monitor inherits the mode.
+    if test().is_some() {
+        crate::win32::quiet_errors();
+    }
+    // The monitor's place, made now with the data folder's own rule (it only checks it).
+    let crashes = mcl_crash::report::crashes_dir(data);
+    if let Err(e) = mcl_ipc::private_dir(&crashes) {
+        tracing::warn!("crash reports are off: their folder can't be made ({e})");
+        return false;
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            tracing::warn!("crash reports are off: the program's path isn't known ({e})");
+            return false;
+        }
+    };
+    let Some(reporter) = Reporter::start(&exe, data) else {
+        return false;
+    };
+    reporter.session(&session(dark));
+    if !crate::win32::attach_crash_handler(reporter.clone()) {
+        tracing::warn!("crash reports: native crashes won't be caught");
+    }
+    let pid = reporter.monitor_pid().unwrap_or_default();
+    let _ = REPORTER.set(reporter);
+    std::panic::set_hook(hook(std::panic::take_hook(), report_panic));
+    let watching = std::thread::Builder::new()
+        .name("freeze watchdog".into())
+        .spawn(watchdog);
+    if let Err(e) = watching {
+        tracing::warn!("crash reports: freezes won't be caught ({e})");
+    }
+    crate::win32::on_session_end(ending);
+    tracing::info!("crash reports on: monitor {pid}");
+    true
+}
+
+/// The session's description for the report.
+fn session(dark: bool) -> Session {
+    let install = if mcl_ipc::portable_dir().is_some() {
+        "A portable copy"
+    } else if cfg!(debug_assertions) {
+        "Built from source (debug)"
+    } else {
+        "Installed"
+    };
+    Session {
+        version: mcl_version::Version::current().display(),
+        commit: option_env!("MCL_COMMIT")
+            .unwrap_or("not recorded")
+            .to_owned(),
+        install: install.to_owned(),
+        os: "Windows".to_owned(),
+        os_version: crate::win32::windows_version(),
+        arch: std::env::consts::ARCH.to_owned(),
+        // Mister Cleaner speaks English only for now.
+        language: "English".to_owned(),
+        dark,
+        pid: std::process::id(),
+        exe: std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        started: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64),
+        renderer: "OpenGL (glow)".to_owned(),
+    }
+}
