@@ -1656,6 +1656,50 @@ pub mod icon {
         }
         hicon_pixels(icon.0)
     }
+
+    /// IShellItemImageFactory (Vista and later): an item's image at the size asked.
+    const IID_IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
+
+    #[repr(C)]
+    struct ImageFactoryVtbl {
+        _query_interface: usize,
+        _add_ref: usize,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        get_image: unsafe extern "system" fn(*mut c_void, SIZE, i32, *mut HBITMAP) -> HRESULT,
+    }
+
+    /// The shell's own icon for `path` (a program, a file, a folder) as Explorer shows it, at
+    /// `px` x `px`: the item's image factory, icons only (never a thumbnail of its contents).
+    pub fn shell_image(path: &Path, px: u32) -> Option<Pixels> {
+        let px = px.clamp(1, MAX) as i32;
+        let _com = Com::init();
+        let p = wide(path.as_os_str());
+        let mut obj: *mut c_void = null_mut();
+        // SAFETY: p is NUL-terminated; on success obj is an IShellItemImageFactory we release.
+        let hr = unsafe {
+            SHCreateItemFromParsingName(p.as_ptr(), null_mut(), &IID_IMAGE_FACTORY, &mut obj)
+        };
+        if hr < 0 || obj.is_null() {
+            return None;
+        }
+        let mut bm: HBITMAP = null_mut();
+        // SAFETY: obj is a live COM object whose first field is its vtable; GetImage's bitmap
+        // is ours to delete; the object is released once.
+        let hr = unsafe {
+            let vtbl = &**(obj as *mut *const ImageFactoryVtbl);
+            let hr = (vtbl.get_image)(obj, SIZE { cx: px, cy: px }, SIIGBF_ICONONLY, &mut bm);
+            (vtbl.release)(obj);
+            hr
+        };
+        let bm = Gdi(bm);
+        if hr < 0 || bm.0.is_null() {
+            return None;
+        }
+        let (w, h) = bitmap_size(bm.0)?;
+        let dc = Dc::new()?;
+        let bgra = bgra_bits(&dc, bm.0, w, h)?;
+        Some(bitmap_pixels(w, h, &bgra))
+    }
 }
 
 #[cfg(test)]
