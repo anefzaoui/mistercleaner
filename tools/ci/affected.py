@@ -182,3 +182,12 @@ class Graph:
         return seen
 
 
+# ---- the manifests ---------------------------------------------------------------------------
+
+
+def read_toml(path: Path) -> dict:
+    import tomllib
+
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
