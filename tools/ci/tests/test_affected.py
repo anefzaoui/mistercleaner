@@ -1185,6 +1185,13 @@ class Reads(unittest.TestCase):
         self.assertIn(("t-a", "tools/helper.rs", "tools/helper/inner.rs"), found)
         self.assertIn(("t-a", "tools/helper/inner.rs", "art/logo.png"), found)
 
+    def test_module_a_path_attribute_names(self):
+        found = self.outside_bin({
+            "tools/main.rs": '#[path = "imp/windows.rs"]\nmod imp;',
+            "tools/imp/windows.rs": "mod detail;",
+            "tools/imp/detail.rs": 'include_str!("../words.txt");', "tools/words.txt": "w"})
+        self.assertIn(("t-a", "tools/imp/detail.rs", "tools/words.txt"), found)
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
