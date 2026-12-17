@@ -191,11 +191,15 @@ pub enum Record {
         seq: u32,
         time: u64,
     },
+    /// The undo failed; `partial` when it put part back before failing (the target is then
+    /// neither as before nor as after).
     UndoFailed {
         batch: u64,
         seq: u32,
         time: u64,
         error: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        partial: bool,
     },
     /// The holding item is about to be deleted for good: from here on the change can't be
     /// undone.
@@ -541,10 +545,19 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             set(batches, *batch, *seq, |s| s.status = Status::Undone)
         }
         Record::UndoFailed {
-            batch, seq, error, ..
+            batch,
+            seq,
+            error,
+            partial,
+            ..
         } => set(batches, *batch, *seq, |s| {
-            // The change stands (or partly: the next undo looks at the system again first).
-            s.status = Status::Done;
+            // The change stands; or, partly undone, neither stands nor is undone: what the undo
+            // needs is kept, and the next undo needs `force`.
+            s.status = if *partial {
+                Status::Unknown(format!("partly undone: {error}"))
+            } else {
+                Status::Done
+            };
             s.last_error = Some(error.clone());
         }),
         Record::PurgeIntent { batch, seq, .. } => {

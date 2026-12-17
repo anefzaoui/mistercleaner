@@ -1539,6 +1539,7 @@ impl<S: System> Engine<S> {
             let mut guards: HashMap<u64, Guard> = HashMap::new();
             for (i, plan) in plans {
                 let (batch, seq) = chunk[i];
+                let mut partial = false;
                 let result = match plan {
                     UndoPlan::AlreadyBefore => Ok(()),
                     UndoPlan::Revert(step, tree) => {
@@ -1555,9 +1556,13 @@ impl<S: System> Engine<S> {
                         // into Mister Cleaner's own or the batch's excluded files.
                         match self.refusal(&step.change, guard, &mut IdCache::default()) {
                             Some(r) => Err(UndoError::Refused(r)),
-                            None => self
-                                .revert((batch, seq), &step, tree.as_ref())
-                                .map_err(UndoError::System),
+                            None => {
+                                let r = self.revert((batch, seq), &step, tree.as_ref());
+                                // Did it put part back before failing?
+                                partial = r.is_err()
+                                    && !matches!(self.seen((batch, seq), &step), Ok(Seen::New));
+                                r.map_err(UndoError::System)
+                            }
                         }
                     }
                 };
@@ -1575,6 +1580,7 @@ impl<S: System> Engine<S> {
                             seq,
                             time,
                             error: e.to_string(),
+                            partial,
                         });
                         results[i] = Some(e);
                     }
