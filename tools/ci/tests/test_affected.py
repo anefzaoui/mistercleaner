@@ -420,3 +420,15 @@ class ThisRepository(unittest.TestCase):
                    for p in (REPO / "crates").glob("*/Cargo.toml")}
         self.assertEqual(set(g.dirs), folders)
 
+    def test_every_tracked_file_is_judged(self):
+        """A file no rule knows makes every pull request that touches it a full run: give it a
+        rule (INERT, RULES or ROOT_FULL) instead."""
+        g = affected.load_graph(REPO)
+        files = git(REPO, "ls-files", "-z").split("\0")
+        unknown = []
+        for f in filter(None, files):
+            owner, rules, full, inert = affected.classify(f, g)
+            if not (owner or rules or full or inert):
+                unknown.append(f)
+        self.assertEqual(unknown, [])
+
