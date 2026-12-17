@@ -55,7 +55,13 @@ fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) ->
         }
     };
     match id {
-        "os" => vec![or("Windows", &b.os, "not read")],
+        "os" => {
+            let mut v = vec![or("Windows", &b.os, "not read")];
+            if let Some(up) = now.and_then(|l| l.uptime_s) {
+                v.push(Row::new("Running for", live::uptime(up)));
+            }
+            v
+        }
         "cpu" => match cpu {
             Some(f) => cpu::summary(f),
             None => vec![Row::missing("Processor", READING)],
