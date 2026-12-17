@@ -118,3 +118,26 @@ fn cpuid_decodes_the_name_family_model_stepping_and_clocks() {
     assert_eq!(id.clflush_line, Some(64));
     assert_eq!(id.hypervisor, None);
 }
+
+#[test]
+fn cpuid_names_each_feature_bit() {
+    let id = Ident::read(&intel());
+    for has in [
+        "SSE4.2", "AVX", "AVX2", "AES", "SHA", "FMA3", "VT-x", "x86-64", "NX", "POPCNT",
+        "AVX-VNNI", "Hybrid", "Turbo Boost", "Invariant TSC", "SMEP", "SMAP", "LZCNT",
+    ] {
+        assert!(id.has(has), "{has}");
+    }
+    for hasnt in ["AVX-512F", "AMD-V", "SSE4a", "SGX", "3DNow!", "FMA4"] {
+        assert!(!id.has(hasnt), "{hasnt}");
+    }
+    let (yes, no) = id.split(crate::cpuid::Group::Instructions);
+    assert!(yes.iter().any(|f| f.name == "AVX2"));
+    assert!(no.iter().any(|f| f.name == "AVX-512F"));
+    // Every flag's name is unique, so a copy names each once.
+    let mut names: Vec<&str> = crate::cpuid::FLAGS.iter().map(|f| f.name).collect();
+    names.sort_unstable();
+    let n = names.len();
+    names.dedup();
+    assert_eq!(names.len(), n);
+}
