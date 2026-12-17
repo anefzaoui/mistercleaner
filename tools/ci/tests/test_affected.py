@@ -43,3 +43,12 @@ def graph_of(crates: dict[str, str], top_extra: str = "") -> affected.Graph:
         return affected.load_graph(workspace(Path(tmp), crates, top_extra))
 
 
+def chain() -> affected.Graph:
+    """t-base <- t-mid <- t-app, and t-lone on its own."""
+    return affected.Graph(
+        dirs={"crates/base": "t-base", "crates/mid": "t-mid", "crates/app": "t-app",
+              "crates/lone": "t-lone"},
+        deps={"t-base": set(), "t-mid": {"t-base"}, "t-app": {"t-mid"}, "t-lone": set()},
+    )
+
+
