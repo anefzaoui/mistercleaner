@@ -113,3 +113,23 @@ fn mask_at(b: &[u8], o: usize, ptr: usize) -> Option<u64> {
         u32_at(b, o).map(u64::from)
     }
 }
+
+/// `count` GROUP_AFFINITY records from `o` (KAFFINITY, then the group, then 3 reserved words).
+fn affinities(b: &[u8], o: usize, count: usize, ptr: usize) -> Option<Vec<Lp>> {
+    let size = ptr + 8;
+    let mut out = Vec::new();
+    for k in 0..count {
+        let at = o + k * size;
+        let mask = mask_at(b, at, ptr)?;
+        let group = u16_at(b, at + ptr)?;
+        for bit in 0..(ptr * 8) {
+            if mask & (1u64 << bit) != 0 {
+                out.push(Lp {
+                    group,
+                    number: bit as u8,
+                });
+            }
+        }
+    }
+    Some(out)
+}
