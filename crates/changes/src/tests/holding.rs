@@ -557,3 +557,53 @@ fn a_forged_created_key_in_the_journal_is_never_removed() {
     );
     assert!(env.fake.key_exists(&precious), "the forged key stays");
 }
+
+/// A purge deletes what is in a held folder without following a link: a folder inside swapped
+/// for a junction while the purge runs is removed as a link, and what it leads to stays.
+#[test]
+fn a_junction_swapped_in_during_a_purge_is_never_entered() {
+    let env = Env::new();
+    let precious = p(r"D:\Precious");
+    for f in ["a.txt", "b.txt"] {
+        env.fake.put_file(&precious.join(f), 100);
+    }
+    env.fake.put_dir(&p(r"D:\Cache\dir"));
+    env.fake.put_dir(&p(r"D:\Cache\dir\sub"));
+    for f in [r"sub\a.txt", r"sub\b.txt", "c.tmp"] {
+        env.fake.put_file(&p(r"D:\Cache\dir").join(f), 1);
+    }
+    let mut engine = env.open();
+    let report = run(&mut engine, vec![Change::remove(p(r"D:\Cache\dir"))]);
+    assert_eq!(report.done, vec![1]);
+    let held = engine.holding_dir().join("b1").join("1");
+    let sub = held.join("sub");
+    env.fake.during_delete(0, move |f| {
+        f.take_away(&sub);
+        f.junction(&sub, &p(r"D:\Precious"));
+    });
+    let purge = engine.purge(env.fake.now() + DAY).expect("purge");
+    assert_eq!(purge.purged, vec![(1, 1)]);
+    for f in ["a.txt", "b.txt"] {
+        assert!(exists(&env, &precious.join(f)), "{f}");
+    }
+    assert!(!exists(&env, &held));
+}
+
+/// The item a purge deletes is checked on its handle against the identity it was held with: a
+/// folder on its way swapped for a junction since leads nowhere the purge goes.
+#[test]
+fn a_purge_never_deletes_through_a_junction_on_the_held_items_way() {
+    let env = Env::new();
+    let precious = p(r"D:\Precious");
+    env.fake.put_file(&precious.join("1"), 100);
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    let mut engine = env.open();
+    run(&mut engine, vec![Change::remove(p(r"D:\Junk\a.tmp"))]);
+    let batch_folder = engine.holding_dir().join("b1");
+    env.fake.before_op(Op::DeleteTree, 0, move |f| {
+        f.junction(&batch_folder, &p(r"D:\Precious"));
+    });
+    let purge = engine.purge(env.fake.now() + DAY).expect("purge");
+    assert!(purge.purged.is_empty(), "{purge:?}");
+    assert!(exists(&env, &precious.join("1")));
+}
