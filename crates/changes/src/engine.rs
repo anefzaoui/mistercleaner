@@ -682,7 +682,7 @@ impl<S: System> Engine<S> {
             {
                 item.action = Action::Refused(Refusal::Overlaps(earlier));
             } else {
-                match read_state(&self.sys, &item.change) {
+                match read_state(&self.sys, &self.hives, &item.change) {
                     Err(e) => item.action = Action::Unreadable(e.to_string()),
                     Ok(old) => {
                         item.action = if !old.exists()
@@ -1000,7 +1000,7 @@ impl<S: System> Engine<S> {
             let mut steps = Vec::new();
             for item in chunk {
                 let seq = item.seq;
-                let now = match read_state(&self.sys, &item.change) {
+                let now = match read_state(&self.sys, &self.hives, &item.change) {
                     Ok(s) => s,
                     Err(e) => {
                         halted = Some((seq, e.to_string()));
@@ -1173,13 +1173,16 @@ impl<S: System> Engine<S> {
         };
         match &item.change {
             Change::SetValue { key, .. } => {
-                step.created_keys = self.missing_keys(key).map_err(Prep::halt)?;
+                let key = real(&self.hives, key).map_err(Prep::halt)?;
+                step.created_keys = self.missing_keys(&key).map_err(Prep::halt)?;
             }
             Change::HideMenuEntry { hide, .. } => {
                 let (key, _, _) = hide.value();
+                let key = real(&self.hives, &key).map_err(Prep::halt)?;
                 step.created_keys = self.missing_keys(&key).map_err(Prep::halt)?;
             }
             Change::DeleteKey { key } => {
+                let key = &real(&self.hives, key).map_err(Prep::halt)?;
                 // A key that can't come back exactly (a subkey or a security descriptor that
                 // can't be read) isn't removed.
                 let tree = match self.sys.reg_export_key(key) {
@@ -1215,7 +1218,7 @@ impl<S: System> Engine<S> {
         Ok(step)
     }
 
-    /// The keys above and at `key` that don't exist, top one first.
+    /// The keys above and at `key` (a real key) that don't exist, top one first.
     fn missing_keys(&self, key: &RegKey) -> SysResult<Vec<RegKey>> {
         let mut missing = Vec::new();
         let mut k = Some(key.clone());
@@ -1276,13 +1279,20 @@ impl<S: System> Engine<S> {
                 .map(|()| true);
         }
         let made = match &step.change {
-            Change::SetValue { key, name, value } => self.sys.reg_set_value(key, name, value),
+            Change::SetValue { key, name, value } => {
+                let key = real(&self.hives, key)?;
+                self.sys.reg_set_value(&key, name, value)
+            }
             Change::HideMenuEntry { hide, .. } => {
                 let (key, name, value) = hide.value();
+                let key = real(&self.hives, &key)?;
                 self.sys.reg_set_value(&key, &name, &value)
             }
-            Change::DeleteValue { key, name } => self.sys.reg_delete_value(key, name),
-            Change::DeleteKey { key } => self.sys.reg_delete_key(key),
+            Change::DeleteValue { key, name } => {
+                let key = real(&self.hives, key)?;
+                self.sys.reg_delete_value(&key, name)
+            }
+            Change::DeleteKey { key } => self.sys.reg_delete_key(&real(&self.hives, key)?),
             Change::Remove { path, .. } => {
                 let to = self.held_or_err(at, step)?;
                 self.sys.move_path(path, &to, expect_id(target)?)
@@ -1318,7 +1328,7 @@ impl<S: System> Engine<S> {
         }
         match &step.change {
             Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
-                let here = match read_state(&self.sys, &step.change)? {
+                let here = match read_state(&self.sys, &self.hives, &step.change)? {
                     State::Path(p) => p,
                     _ => None,
                 };
@@ -1342,7 +1352,7 @@ impl<S: System> Engine<S> {
                     (Some(_), None) => Seen::Neither("changed at its place".to_owned()),
                 })
             }
-            Change::DeleteKey { key } => match self.sys.reg_export_key(key)? {
+            Change::DeleteKey { key } => match self.sys.reg_export_key(&real(&self.hives, key)?)? {
                 None => Ok(Seen::New),
                 Some(now) => match self.export(at, step) {
                     Ok(saved) if trees_equal(&saved, &now) => Ok(Seen::Old),
@@ -1353,7 +1363,7 @@ impl<S: System> Engine<S> {
                 },
             },
             Change::RemovePackage { .. } => {
-                let now = read_state(&self.sys, &step.change)?;
+                let now = read_state(&self.sys, &self.hives, &step.change)?;
                 Ok(if now.exists() == step.old.exists() {
                     Seen::Old
                 } else {
@@ -1361,7 +1371,7 @@ impl<S: System> Engine<S> {
                 })
             }
             change => {
-                let now = read_state(&self.sys, change)?;
+                let now = read_state(&self.sys, &self.hives, change)?;
                 Ok(if now == step.new {
                     Seen::New
                 } else if now == step.old {
@@ -1668,7 +1678,7 @@ impl<S: System> Engine<S> {
                 self.revert_value(&key, &name, old_value.as_ref(), &step.created_keys)
             }
             Change::DeleteKey { key } => match tree {
-                Some(tree) => self.sys.reg_import_key(key, tree),
+                Some(tree) => self.sys.reg_import_key(&real(&self.hives, key)?, tree),
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
             Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
@@ -2122,6 +2132,14 @@ enum UndoPlan {
     Revert(Box<Step>, Option<RegTree>),
 }
 
+/// The real key the system is handed ([`Hives::real`]); a merged view has none (and was
+/// refused before it got here).
+fn real(hives: &Hives, key: &RegKey) -> SysResult<RegKey> {
+    hives
+        .real(key)
+        .ok_or_else(|| SysError::new(ErrorKind::Invalid, "HKCR and HKCC are views of other keys"))
+}
+
 /// The state a change leaves its target in.
 fn new_state(change: &Change) -> State {
     match change {
@@ -2142,16 +2160,16 @@ fn new_state(change: &Change) -> State {
 }
 
 /// A change's target as the system shows it now.
-fn read_state<S: System>(sys: &S, change: &Change) -> SysResult<State> {
+fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<State> {
     Ok(match change {
         Change::SetValue { key, name, .. } | Change::DeleteValue { key, name } => {
-            State::Value(sys.reg_value(key, name)?)
+            State::Value(sys.reg_value(&real(hives, key)?, name)?)
         }
         Change::HideMenuEntry { hide, .. } => {
             let (key, name, _) = hide.value();
-            State::Value(sys.reg_value(&key, &name)?)
+            State::Value(sys.reg_value(&real(hives, &key)?, &name)?)
         }
-        Change::DeleteKey { key } => State::Key(sys.reg_key(key)?.is_some()),
+        Change::DeleteKey { key } => State::Key(sys.reg_key(&real(hives, key)?)?.is_some()),
         Change::Remove { path, .. } | Change::Truncate { path, .. } => {
             State::Path(sys.path_info(path)?)
         }
