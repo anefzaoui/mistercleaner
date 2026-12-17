@@ -291,3 +291,32 @@ fn a_journal_folder_others_can_write_is_refused() {
         Ok(_) => panic!("the engine opened a folder others can write"),
     }
 }
+
+/// A journal lost (deleted, or set aside when damaged) doesn't start the batch numbers again:
+/// what the earlier batches left in the holding area keeps its place, and a new batch never
+/// writes over it.
+#[test]
+fn batch_numbers_go_on_after_the_journal_is_lost() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Old");
+    env.fake.put_value(&key, "v", crate::RegValue::dword(1));
+    {
+        let mut engine = env.open();
+        let report = run(&mut engine, vec![Change::DeleteKey { key: key.clone() }]);
+        assert_eq!(report.batch, Some(1));
+    }
+    let export = env.dir().join(crate::HOLDING).join("b1").join("1.key.json");
+    let saved = std::fs::read(&export).expect("export");
+    std::fs::remove_file(env.dir().join(crate::journal::FILE)).expect("journal deleted");
+    let other = hkcu(r"Software\Other");
+    env.fake.put_value(&other, "w", crate::RegValue::dword(2));
+    let mut engine = env.open();
+    let report = run(&mut engine, vec![Change::DeleteKey { key: other }]);
+    assert_eq!(report.outcome, crate::Outcome::Complete);
+    assert_eq!(report.batch, Some(2));
+    assert_eq!(
+        std::fs::read(&export).expect("export"),
+        saved,
+        "left as it was"
+    );
+}
