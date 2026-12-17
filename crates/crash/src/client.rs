@@ -2,13 +2,20 @@
 //! dumps. (Catching native crashes is the app's Windows layer, win32.rs: it hands
 //! [`Reporter::dump`] to crash-handler.) Adapted from Mister Download Manager's
 //! `crates/crash/src/client.rs`.
+//!
+//! The app makes the key the two prove themselves with and hands it over the monitor's standard
+//! input; the monitor says its port over its standard output. Both pipes are the app's own, so
+//! nothing another program put in place (a file, a socket) is ever taken for the monitor
+//! (`loopback`).
 
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::loopback::{self, Key};
 use crate::protocol::{AppState, Freeze, Panic, Session, kind};
 
 /// How long the window thread tries the connection itself. The first moments are the riskiest
@@ -24,10 +31,10 @@ const CONNECT_FOR: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_millis(25);
 const RETRY_MAX: Duration = Duration::from_millis(1000);
 /// The most of the log's last lines sent with a panic or a freeze, about the size of a panic's
-/// backtrace (one message over the socket).
+/// backtrace (one message to the monitor).
 const LOG_BYTES: usize = 24 * 1024;
 /// The same refusal this many times in a row (about twenty seconds with the back-off) is the
-/// system's answer about this socket, not a slow monitor: the try is given up instead of ending
+/// system's answer about this connection, not a slow monitor: the try is given up instead of ending
 /// the same way a minute later.
 const SAME_REFUSALS: u32 = 20;
 
@@ -37,7 +44,12 @@ const SAME_REFUSALS: u32 = 20;
 pub struct Reporter {
     /// The connection, published once it is made. Read without a lock, so a crash handler can
     /// ask for its dump while any other thread holds any other lock.
-    client: OnceLock<Link>,
+    client: OnceLock<loopback::Client>,
+    /// The key the monitor and the app prove themselves with: the app's, handed to the monitor
+    /// over its standard input.
+    key: Key,
+    /// The monitor's port, once it has said it over its standard output.
+    port: Arc<OnceLock<u16>>,
     monitor: Mutex<Option<Child>>,
     /// What was sent before the connection, and whether the app has quit normally. This lock
     /// keeps the order of what reaches the monitor: the connection's first sends go out under
@@ -82,67 +94,100 @@ impl Tries {
 }
 
 impl Reporter {
-    /// Start `exe --crash-monitor <socket> --data <dir> --parent <pid>` and connect to it: the
-    /// window thread tries for a moment, then a thread of its own takes the try over. None when
-    /// it can't start: Mister Cleaner runs on without crash reports.
+    /// Start `exe --crash-monitor --data <dir> --parent <pid>` and connect to it: the window
+    /// thread tries for a moment, then a thread of its own takes the try over. None when it
+    /// can't start: Mister Cleaner runs on without crash reports.
     ///
     /// The monitor's standard input is a pipe whose other end only this process holds (kept in
-    /// the reporter, never written): Windows closes it when this process ends, however it ends,
-    /// which is how the monitor sees it gone.
+    /// the reporter): the key goes over it first, and nothing after; Windows closes it when this
+    /// process ends, however it ends, which is how the monitor sees it gone. Its standard output
+    /// is the other way: the monitor's port.
     pub fn start(exe: &Path, data: &Path) -> Option<Arc<Reporter>> {
-        let socket = crate::monitor::socket_path(std::process::id());
+        let key = match loopback::new_key() {
+            Ok(k) => k,
+            Err(e) => {
+                tracing::warn!("crash monitor not started: {e}");
+                return None;
+            }
+        };
         let mut cmd = Command::new(exe);
         cmd.arg(crate::MONITOR_ARG)
-            .arg(&socket)
             .arg("--data")
             .arg(data)
             .arg("--parent")
             .arg(std::process::id().to_string())
-            .stdin(Stdio::piped());
-        let child = match cmd.spawn() {
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!("crash monitor didn't start: {e}");
                 return None;
             }
         };
+        let handed = child
+            .stdin
+            .as_mut()
+            .map(|pipe| pipe.write_all(loopback::key_line(&key).as_bytes()));
+        let out = child.stdout.take();
         let reporter = Arc::new(Reporter {
             client: OnceLock::new(),
+            key,
+            port: Arc::new(OnceLock::new()),
             monitor: Mutex::new(Some(child)),
             kept: Mutex::new(Kept::default()),
             off: AtomicBool::new(false),
         });
-        Self::connect(&reporter, socket);
+        match (handed, out) {
+            (Some(Ok(())), Some(out)) => reporter.listen_for_port(out),
+            _ => {
+                reporter.give_up("the monitor's pipes didn't open");
+                return Some(reporter);
+            }
+        }
+        Self::connect(&reporter);
         Some(reporter)
+    }
+
+    /// Read the monitor's port from its standard output, on a thread of its own: the monitor
+    /// says it once it listens. A monitor that ends first closes it, and the connector sees it
+    /// gone.
+    fn listen_for_port(&self, mut out: ChildStdout) {
+        let port = Arc::clone(&self.port);
+        let spawned = std::thread::Builder::new()
+            .name("monitor port".into())
+            .spawn(move || match loopback::read_port_line(&mut out) {
+                Ok(p) => {
+                    let _ = port.set(p);
+                }
+                Err(e) => tracing::warn!("crash monitor didn't say its port: {e}"),
+            });
+        if let Err(e) = spawned {
+            self.give_up(&format!("no thread to hear the monitor's port ({e})"));
+        }
     }
 
     /// Connect to the monitor: on the caller's thread for [`FIRST_TRY`], then, if it hasn't
     /// answered yet, from a thread of its own until [`CONNECT_FOR`] is up. The first try's end
     /// only hands the try over: a monitor that listens past it (a slow start) is still reached.
-    fn connect(reporter: &Arc<Self>, socket: PathBuf) {
+    fn connect(reporter: &Arc<Self>) {
         let mut tries = Tries::new();
         let deadline = tries.started + CONNECT_FOR;
-        if reporter.connect_until(&socket, tries.started + FIRST_TRY, &mut tries) {
-            Self::connect_in_background(reporter, socket, deadline, tries);
+        if reporter.connect_until(tries.started + FIRST_TRY, &mut tries) {
+            Self::connect_in_background(reporter, deadline, tries);
         }
     }
 
     /// Connect to the monitor from a thread of its own. It listens a moment after it starts,
-    /// and a slow start (or a socket the system refuses for a while: a Windows Server was seen
-    /// refusing Mister Download Manager's for five seconds with os error 10022) must neither hold the window
+    /// and a slow start (a cold disk at log-on, a busy computer) must neither hold the window
     /// back nor take the monitor away: it may answer later, and what was sent meanwhile goes
     /// over then. Past `deadline` it is given up.
-    fn connect_in_background(
-        reporter: &Arc<Self>,
-        socket: PathBuf,
-        deadline: Instant,
-        mut tries: Tries,
-    ) {
+    fn connect_in_background(reporter: &Arc<Self>, deadline: Instant, mut tries: Tries) {
         let connector = Arc::clone(reporter);
         let spawned = std::thread::Builder::new()
             .name("monitor connector".into())
             .spawn(move || {
-                if connector.connect_until(&socket, deadline, &mut tries) {
+                if connector.connect_until(deadline, &mut tries) {
                     connector.give_up(&format!("crash monitor didn't answer: {}", tries.error));
                 }
             });
@@ -155,12 +200,12 @@ impl Reporter {
     /// system refuses the same way once too often: false then. True when `deadline` came first,
     /// the monitor still not answering: the caller hands the try over or gives up. Never waits
     /// past `deadline`.
-    fn connect_until(&self, socket: &Path, deadline: Instant, tries: &mut Tries) -> bool {
+    fn connect_until(&self, deadline: Instant, tries: &mut Tries) -> bool {
         loop {
             if self.off() || self.is_clean() {
                 return false;
             }
-            match Link::connect(socket) {
+            match self.link() {
                 Ok(client) => {
                     // What was sent before the connection goes again, under the kept lock and
                     // before the client is published: a `session` or `state` arriving while this
@@ -188,16 +233,22 @@ impl Reporter {
                     return false;
                 }
                 Err(e) => {
-                    // A monitor that couldn't open its socket has already said why in its own
-                    // log and gone: don't try for a process that is already gone.
+                    // A monitor that couldn't listen has already said why in its own log and
+                    // gone: don't try for a process that is already gone.
                     if self.monitor_exited() {
                         self.give_up("crash monitor exited before it listened");
                         return false;
                     }
-                    // The same refusal over and over is the system's answer about this socket:
-                    // trying the whole minute would only end the same way. The socket simply
-                    // not being there yet (the monitor starting) is not a refusal, and doesn't
-                    // count: that is what the minute is for.
+                    // A listener on the monitor's port that didn't prove itself is no monitor:
+                    // nothing more is said to it.
+                    if e.kind() == std::io::ErrorKind::PermissionDenied {
+                        self.give_up(&format!("crash monitor didn't prove itself: {e}"));
+                        return false;
+                    }
+                    // The same refusal over and over is the system's answer about this
+                    // connection: trying the whole minute would only end the same way. The
+                    // monitor simply not being there yet (starting) is not a refusal, and
+                    // doesn't count: that is what the minute is for.
                     let refusal = refusal_of(&e);
                     tries.same_refusals =
                         refusals_after(tries.same_refusals, &tries.last_refusal, &refusal);
@@ -294,7 +345,7 @@ impl Reporter {
 
     /// The last lines logged, from memory, for the report (the disk may still hold the file's):
     /// the newest that fit in [`LOG_BYTES`].
-    fn send_log(client: &Link) {
+    fn send_log(client: &loopback::Client) {
         let mut lines = crate::logs::recent();
         let mut bytes = 0;
         let keep = lines
@@ -326,7 +377,7 @@ impl Reporter {
             .is_some_and(|client| client.request_dump(context).is_ok())
     }
 
-    fn send_json(client: &Link, kind: u32, body: &impl serde::Serialize) {
+    fn send_json(client: &loopback::Client, kind: u32, body: &impl serde::Serialize) {
         if let Ok(b) = serde_json::to_vec(body) {
             let _ = client.send_message(kind, b);
         }
@@ -348,7 +399,18 @@ impl Reporter {
         self.off.load(Ordering::Acquire)
     }
 
-    /// The monitor is gone on its own (it couldn't open its socket, or the computer took it).
+    /// One try at the connection: the monitor's port once it has said it (`NotFound` before:
+    /// it is starting), then the hello.
+    fn link(&self) -> std::io::Result<loopback::Client> {
+        let port = self
+            .port
+            .get()
+            .copied()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        loopback::Client::connect(port, &self.key)
+    }
+
+    /// The monitor is gone on its own (it couldn't listen, or the computer took it).
     fn monitor_exited(&self) -> bool {
         self.lock_monitor()
             .as_mut()
@@ -356,71 +418,20 @@ impl Reporter {
     }
 }
 
-/// The connection to the monitor: minidumper's Unix domain socket, or 127.0.0.1 where Windows has
-/// none (Windows 7 and 8.x, Windows 10 before 1803: `loopback`). The same calls either way.
-enum Link {
-    Socket(minidumper::Client),
-    #[cfg(windows)]
-    Loopback(crate::loopback::Client),
-}
-
-impl Link {
-    /// Connect to the monitor of `socket`: on 127.0.0.1 when this build always does (Windows 7's)
-    /// or the monitor said so (its port file is there: it found no Unix domain sockets), else on
-    /// the socket.
-    fn connect(socket: &Path) -> Result<Link, minidumper::Error> {
-        #[cfg(windows)]
-        if crate::loopback::forced() || crate::loopback::port_file(socket).is_file() {
-            return crate::loopback::Client::connect(socket).map(Link::Loopback);
-        }
-        minidumper::Client::with_name(minidumper::SocketName::Path(socket)).map(Link::Socket)
-    }
-
-    fn send_message(&self, kind: u32, buf: impl AsRef<[u8]>) -> Result<(), minidumper::Error> {
-        match self {
-            Link::Socket(c) => c.send_message(kind, buf),
-            #[cfg(windows)]
-            Link::Loopback(c) => c.send_message(kind, buf),
-        }
-    }
-
-    fn ping(&self) -> Result<(), minidumper::Error> {
-        match self {
-            Link::Socket(c) => c.ping(),
-            #[cfg(windows)]
-            Link::Loopback(c) => c.ping(),
-        }
-    }
-
-    fn request_dump(&self, context: &crash_handler::CrashContext) -> Result<(), minidumper::Error> {
-        match self {
-            Link::Socket(c) => c.request_dump(context),
-            #[cfg(windows)]
-            Link::Loopback(c) => c.request_dump(context),
-        }
-    }
-}
-
-/// What a failed try means for [`SAME_REFUSALS`]: `None` when the socket simply isn't there yet
-/// (the monitor is starting: nothing at its path, or a path nobody accepts — what the minute is
-/// for), or the system's refusal of the socket, by kind, to tell one kind from another.
-fn refusal_of(e: &minidumper::Error) -> Option<std::io::ErrorKind> {
-    match e {
-        // A Windows without Unix domain sockets (os error 10047): its monitor listens on
-        // 127.0.0.1 instead, and says so in its port file, which the next try finds.
-        #[cfg(windows)]
-        e if crate::loopback::unsupported(e) => None,
-        minidumper::Error::Io(io) => match io.kind() {
-            std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => None,
-            kind => Some(kind),
-        },
-        _ => Some(std::io::ErrorKind::Other),
+/// What a failed try means for [`SAME_REFUSALS`]: `None` when the monitor simply isn't there yet
+/// (it is starting: its port not said yet, or nothing listening on it yet — what the minute is
+/// for), or a refusal, by kind, to tell one kind from another (a listener that doesn't prove
+/// itself is `PermissionDenied`).
+fn refusal_of(e: &std::io::Error) -> Option<std::io::ErrorKind> {
+    match e.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => None,
+        kind => Some(kind),
     }
 }
 
 /// The count of refusals in a row, after one more: the same refusal as last time counts up
 /// ([`SAME_REFUSALS`] of them and the try is given up), another kind starts over, and the
-/// socket not being there yet was never one.
+/// monitor not being there yet was never one.
 fn refusals_after(
     count: u32,
     last: &Option<std::io::ErrorKind>,
@@ -434,379 +445,4 @@ fn refusals_after(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
-
-    /// A long-lived program in the monitor's place, so a test can end it (a real one exits only
-    /// with the app).
-    fn slow_program() -> &'static str {
-        if cfg!(windows) { "ping.exe" } else { "sleep" }
-    }
-
-    fn slow_program_args() -> &'static [&'static str] {
-        if cfg!(windows) {
-            &["-n", "30", "127.0.0.1"]
-        } else {
-            &["30"]
-        }
-    }
-
-    /// A monitor starting is not the system refusing the socket: the missing file and the file
-    /// nobody accepts yet don't count, the real refusals do, and the count runs to the give-up.
-    #[test]
-    fn a_slow_start_is_not_a_refusal() {
-        fn by_kind(kind: std::io::ErrorKind) -> minidumper::Error {
-            minidumper::Error::Io(std::io::Error::from(kind))
-        }
-        fn by_raw(raw: i32) -> minidumper::Error {
-            minidumper::Error::Io(std::io::Error::from_raw_os_error(raw))
-        }
-        let refused = std::io::ErrorKind::InvalidInput;
-        // The monitor starting: no file at its path yet (os error 2), or one nobody accepts yet.
-        assert_eq!(refusal_of(&by_raw(2)), None);
-        assert_eq!(refusal_of(&by_kind(std::io::ErrorKind::NotFound)), None);
-        assert_eq!(
-            refusal_of(&by_kind(std::io::ErrorKind::ConnectionRefused)),
-            None
-        );
-        // The system refusing the socket (a Windows Server seen by Mister Download Manager: os
-        // error 10022, an invalid argument).
-        assert_eq!(refusal_of(&by_kind(refused)), Some(refused));
-        assert!(refusal_of(&by_raw(10022)).is_some());
-        // None of the starts above count toward the give-up…
-        assert_eq!(refusals_after(0, &None, &None), 0);
-        // …a first refusal does…
-        assert_eq!(refusals_after(0, &None, &Some(refused)), 1);
-        // …the same one counts up to it…
-        assert_eq!(
-            refusals_after(SAME_REFUSALS - 1, &Some(refused), &Some(refused)),
-            SAME_REFUSALS
-        );
-        // …another kind starts over, and a start that comes back resets it.
-        assert_eq!(
-            refusals_after(
-                SAME_REFUSALS - 1,
-                &Some(refused),
-                &Some(std::io::ErrorKind::TimedOut)
-            ),
-            1
-        );
-        assert_eq!(refusals_after(SAME_REFUSALS - 1, &Some(refused), &None), 0);
-    }
-
-    /// A monitor that couldn't open its socket exits at once: `start` answers within its first
-    /// try on the window thread (the window is not held for the old five seconds), and nothing
-    /// ever connects.
-    #[test]
-    fn a_monitor_that_exits_before_listening_is_not_waited_for() {
-        let dir = tempfile::tempdir().unwrap();
-        // A system program that starts and exits at once; the monitor's arguments mean nothing
-        // to it.
-        let exe = if cfg!(windows) { "whoami.exe" } else { "true" };
-        let started = Instant::now();
-        let reporter =
-            Reporter::start(Path::new(exe), dir.path()).expect("the monitor program starts");
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "waited {:?} to start the monitor",
-            started.elapsed()
-        );
-        assert!(!reporter.connected());
-        assert!(
-            reporter.off(),
-            "a gone monitor is not kept being waited for"
-        );
-    }
-
-    /// What is sent before the connection is made is kept for it: a monitor that listens late
-    /// (a slow start at log-on, or a socket the system refuses for a while) misses nothing, and
-    /// what arrives keeps its order.
-    #[test]
-    fn what_is_sent_before_the_connection_is_kept_for_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("late.sock");
-        /// What the monitor's side has received, as (kind, body).
-        type Received = Vec<(u32, Vec<u8>)>;
-        // The monitor's side, beside the test: it records what arrives.
-        struct Record(Arc<std::sync::Mutex<Received>>);
-        impl minidumper::ServerHandler for Record {
-            fn create_minidump_file(
-                &self,
-            ) -> Result<(std::fs::File, std::path::PathBuf), std::io::Error> {
-                Err(std::io::Error::other("no dumps are asked for here"))
-            }
-            fn on_minidump_created(
-                &self,
-                _: Result<minidumper::MinidumpBinary, minidumper::Error>,
-            ) -> minidumper::LoopAction {
-                minidumper::LoopAction::Continue
-            }
-            fn on_message(&self, kind: u32, buffer: Vec<u8>) {
-                self.0.lock().unwrap().push((kind, buffer));
-            }
-        }
-        let seen: Arc<std::sync::Mutex<Received>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let shutdown = Arc::new(AtomicBool::new(false));
-        // A reporter with no monitor process of its own: only its connection is tested. The
-        // session and the state are sent while nothing is listening, the way they are when the
-        // monitor is slow.
-        let reporter = Arc::new(Reporter {
-            client: OnceLock::new(),
-            monitor: Mutex::new(None),
-            kept: Mutex::new(Kept::default()),
-            off: AtomicBool::new(false),
-        });
-        let session = Session {
-            version: "test".into(),
-            ..Default::default()
-        };
-        reporter.session(&session);
-        let state = AppState {
-            section: "custom".into(),
-            found: 2,
-            ..Default::default()
-        };
-        reporter.state(&state);
-        assert!(!reporter.connected());
-        Reporter::connect_in_background(
-            &reporter,
-            socket.clone(),
-            Instant::now() + CONNECT_FOR,
-            Tries::new(),
-        );
-        // The monitor comes up late, past the first refusals the connector has already met.
-        std::thread::sleep(Duration::from_millis(200));
-        let mut server =
-            minidumper::Server::with_name(minidumper::SocketName::Path(&socket)).unwrap();
-        {
-            let seen = Arc::clone(&seen);
-            let shutdown = Arc::clone(&shutdown);
-            std::thread::spawn(move || {
-                let _ = server.run(Box::new(Record(seen)), &shutdown, None);
-            });
-        }
-        let limit = Instant::now() + Duration::from_secs(5);
-        while !reporter.connected() && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(reporter.connected(), "the connection never came");
-        let arrived = |wanted: u32| seen.lock().unwrap().iter().any(|(k, _)| *k == wanted);
-        // The messages reach the monitor once it has read them (a moment after the connect).
-        let limit = Instant::now() + Duration::from_secs(5);
-        while !arrived(kind::SESSION) && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            arrived(kind::SESSION),
-            "the session didn't reach the monitor"
-        );
-        let limit = Instant::now() + Duration::from_secs(5);
-        while !arrived(kind::STATE) && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(arrived(kind::STATE), "the state didn't reach the monitor");
-        // And what is sent once connected goes once, not again with the kept ones.
-        reporter.clean();
-        let count = |wanted: u32| {
-            seen.lock()
-                .unwrap()
-                .iter()
-                .filter(|(k, _)| *k == wanted)
-                .count()
-        };
-        assert_eq!(count(kind::SESSION), 1);
-        assert_eq!(count(kind::STATE), 1);
-        shutdown.store(true, AtomicOrdering::Relaxed);
-    }
-
-    /// A monitor that never answers is ended when the time is up, and nothing is left behind.
-    #[test]
-    fn a_monitor_that_never_answers_is_ended_when_the_time_is_up() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("stuck.sock");
-        // A program that stays alive and never listens, in the monitor's place.
-        let child = std::process::Command::new(slow_program())
-            .args(slow_program_args())
-            .spawn()
-            .expect("the stand-in monitor starts");
-        let reporter = Arc::new(Reporter {
-            client: OnceLock::new(),
-            monitor: Mutex::new(Some(child)),
-            kept: Mutex::new(Kept::default()),
-            off: AtomicBool::new(false),
-        });
-        let started = Instant::now();
-        Reporter::connect_in_background(
-            &reporter,
-            socket,
-            started + Duration::from_millis(300),
-            Tries::new(),
-        );
-        while !reporter.off() && started.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(reporter.off(), "the give-up is not remembered");
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "waited {:?} past the deadline",
-            started.elapsed()
-        );
-        assert!(!reporter.connected());
-        assert!(
-            reporter.monitor_pid().is_none(),
-            "the monitor was not ended"
-        );
-    }
-
-    /// A monitor that listens only after the window thread's first try is still connected to,
-    /// from the connector thread: the first try's end hands the try over, it gives nothing up.
-    /// (It did give up, and ended the monitor: a monitor slower than half a second to start, a
-    /// cold start or a busy computer, left the whole session without crash reports.)
-    #[test]
-    fn a_monitor_slower_than_the_first_try_is_still_connected_to() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("slow.sock");
-        // The monitor's process, alive and not listening yet.
-        let child = std::process::Command::new(slow_program())
-            .args(slow_program_args())
-            .spawn()
-            .expect("the stand-in monitor starts");
-        let reporter = Arc::new(Reporter {
-            client: OnceLock::new(),
-            monitor: Mutex::new(Some(child)),
-            kept: Mutex::new(Kept::default()),
-            off: AtomicBool::new(false),
-        });
-        let started = Instant::now();
-        Reporter::connect(&reporter, socket.clone());
-        // The window thread is held for its first try only, then goes on.
-        let held = started.elapsed();
-        assert!(
-            held >= FIRST_TRY && held < FIRST_TRY + Duration::from_millis(1500),
-            "the window thread was held {held:?}"
-        );
-        assert!(!reporter.connected());
-        assert!(!reporter.off(), "the first try's end gave the monitor up");
-        assert!(
-            reporter.monitor_pid().is_some(),
-            "the slow monitor was ended"
-        );
-        // The monitor listens a second after the first try ended.
-        std::thread::sleep(Duration::from_secs(1));
-        let mut server =
-            minidumper::Server::with_name(minidumper::SocketName::Path(&socket)).unwrap();
-        let shutdown = Arc::new(AtomicBool::new(false));
-        {
-            let shutdown = Arc::clone(&shutdown);
-            std::thread::spawn(move || {
-                let _ = server.run(Box::new(Ignore), &shutdown, None);
-            });
-        }
-        let limit = Instant::now() + Duration::from_secs(10);
-        while !reporter.connected() && Instant::now() < limit {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            reporter.connected(),
-            "the slow monitor was never connected to"
-        );
-        assert!(!reporter.off());
-        shutdown.store(true, AtomicOrdering::Relaxed);
-        if let Some(mut child) = reporter.lock_monitor().take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-
-    /// A monitor's side that only answers (pings, connections).
-    struct Ignore;
-    impl minidumper::ServerHandler for Ignore {
-        fn create_minidump_file(
-            &self,
-        ) -> Result<(std::fs::File, std::path::PathBuf), std::io::Error> {
-            Err(std::io::Error::other("no dumps are asked for here"))
-        }
-        fn on_minidump_created(
-            &self,
-            _: Result<minidumper::MinidumpBinary, minidumper::Error>,
-        ) -> minidumper::LoopAction {
-            minidumper::LoopAction::Continue
-        }
-        fn on_message(&self, _: u32, _: Vec<u8>) {}
-    }
-
-    /// A clean exit ends a monitor that never connected, and nothing is sent after it: a
-    /// connection made then would look to the monitor like a fresh app about to die.
-    #[test]
-    fn a_clean_exit_ends_a_monitor_that_never_connected_and_sends_no_more() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("clean.sock");
-        /// What the monitor's side has received, as (kind, body).
-        type Received = Vec<(u32, Vec<u8>)>;
-        struct Record(Arc<std::sync::Mutex<Received>>);
-        impl minidumper::ServerHandler for Record {
-            fn create_minidump_file(
-                &self,
-            ) -> Result<(std::fs::File, std::path::PathBuf), std::io::Error> {
-                Err(std::io::Error::other("no dumps are asked for here"))
-            }
-            fn on_minidump_created(
-                &self,
-                _: Result<minidumper::MinidumpBinary, minidumper::Error>,
-            ) -> minidumper::LoopAction {
-                minidumper::LoopAction::Continue
-            }
-            fn on_message(&self, kind: u32, buffer: Vec<u8>) {
-                self.0.lock().unwrap().push((kind, buffer));
-            }
-        }
-        let seen: Arc<std::sync::Mutex<Received>> = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut server =
-            minidumper::Server::with_name(minidumper::SocketName::Path(&socket)).unwrap();
-        let shutdown = Arc::new(AtomicBool::new(false));
-        {
-            let seen = Arc::clone(&seen);
-            let shutdown = Arc::clone(&shutdown);
-            std::thread::spawn(move || {
-                let _ = server.run(Box::new(Record(seen)), &shutdown, None);
-            });
-        }
-        // A monitor in the monitor's place, alive and never listening, and a session sent while
-        // nothing is connected.
-        let child = std::process::Command::new(slow_program())
-            .args(slow_program_args())
-            .spawn()
-            .expect("the stand-in monitor starts");
-        let reporter = Arc::new(Reporter {
-            client: OnceLock::new(),
-            monitor: Mutex::new(Some(child)),
-            kept: Mutex::new(Kept::default()),
-            off: AtomicBool::new(false),
-        });
-        let session = Session {
-            version: "test".into(),
-            ..Default::default()
-        };
-        reporter.session(&session);
-        // The app quits normally: the never-connected monitor is ended at once.
-        reporter.clean();
-        assert!(
-            reporter.monitor_pid().is_none(),
-            "the never-connected monitor was left behind"
-        );
-        // The connector that was on its way stops without connecting or sending.
-        let timed_out = reporter.connect_until(
-            &socket,
-            Instant::now() + Duration::from_secs(1),
-            &mut Tries::new(),
-        );
-        assert!(!timed_out, "the connector kept trying after a clean exit");
-        assert!(!reporter.connected(), "connected after a clean exit");
-        assert!(
-            seen.lock().unwrap().is_empty(),
-            "something was sent after the clean exit"
-        );
-        shutdown.store(true, AtomicOrdering::Relaxed);
-    }
-}
+mod tests;
