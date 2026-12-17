@@ -349,6 +349,65 @@ mod tests {
         assert!(remembered.is_empty());
     }
 
+    /// The folder used, and the one remembered, is the path proving gave (the hold's, links
+    /// resolved), not the one asked for.
+    #[test]
+    fn the_folder_used_is_the_one_proving_gave() {
+        let held = |p: &Path| -> Result<PathBuf, String> {
+            if p == Path::new("orig") {
+                Err("orig is read-only".into())
+            } else {
+                Ok(Path::new("held").join(p))
+            }
+        };
+        let mut remembered = Vec::new();
+        let s = settle(
+            "backups",
+            Path::new("orig"),
+            &paths(&["x"]),
+            &mut remembered,
+            held,
+        );
+        assert_eq!(s.dir(), Some(Path::new("held").join("x").as_path()));
+        assert_eq!(remembered[0].used, Path::new("held").join("x"));
+        let s = settle("backups", Path::new("x"), &[], &mut Vec::new(), held);
+        assert_eq!(
+            s,
+            Settled::Original {
+                dir: Path::new("held").join("x"),
+                forgot: None
+            }
+        );
+    }
+
+    /// A place is taken first (as the data folder is: never through a link, held, and refused by
+    /// an elevated copy when the account's programs made it), then written in where it was
+    /// taken; a place refused isn't written in at all.
+    #[test]
+    fn a_place_is_taken_before_it_is_written_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let asked = tmp.path().join("asked");
+        let held = tmp.path().join("held");
+        let took = RefCell::new(Vec::new());
+        let take = |p: &Path| {
+            took.borrow_mut().push(p.to_owned());
+            Ok(held.clone())
+        };
+        assert_eq!(take_writable_with(&asked, take), Ok(held.clone()));
+        assert_eq!(*took.borrow(), [asked.clone()]);
+        assert!(held.is_dir(), "written in where it was taken");
+        assert!(!asked.exists(), "not where it was asked for");
+        let refuse = |p: &Path| {
+            Err(format!(
+                "{} was made by a program that wasn't elevated",
+                p.display()
+            ))
+        };
+        let why = take_writable_with(&asked, refuse).unwrap_err();
+        assert!(why.contains("wasn't elevated"), "{why}");
+        assert!(!asked.exists(), "nothing made or written");
+    }
+
     #[test]
     fn nowhere_lists_the_original_first_and_remembers_nothing() {
         let mut remembered = Vec::new();
