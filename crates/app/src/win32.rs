@@ -939,6 +939,126 @@ fn live_battery() -> Option<mcl_sysinfo::live::Battery> {
     })
 }
 
+/// A graphics adapter as the kernel's graphics interface describes it.
+struct Adapter {
+    name: String,
+    /// "luid_0x00000000_0x0000d1b4", as the GPU counters name it.
+    luid: String,
+    dedicated: Option<u64>,
+    shared: Option<u64>,
+    temperature: Option<f64>,
+}
+
+/// The graphics adapters (D3DKMTEnumAdapters2, Windows 8 on, looked up at run time so the
+/// program still starts on Windows 7): names, memory sizes, and the temperature where the
+/// driver reports it (Windows 10 1803 on).
+fn adapters() -> Vec<Adapter> {
+    use windows_sys::Wdk::Graphics::Direct3D::{
+        D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERREGISTRYINFO,
+        D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO, D3DKMT_SEGMENTSIZEINFO,
+        D3DKMTCloseAdapter, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
+        KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_GETSEGMENTSIZE,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Enum2 = unsafe extern "system" fn(*mut D3DKMT_ENUMADAPTERS2) -> i32;
+    let gdi = wide("gdi32.dll");
+    // SAFETY: gdi32 is loaded in every GUI process; the name is NUL-terminated.
+    let module = unsafe { GetModuleHandleW(gdi.as_ptr()) };
+    if module.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: a loaded module and a NUL-terminated ASCII name.
+    let Some(f) = (unsafe { GetProcAddress(module, c"D3DKMTEnumAdapters2".as_ptr().cast()) })
+    else {
+        return Vec::new();
+    };
+    // SAFETY: D3DKMTEnumAdapters2's documented signature.
+    let enum2: Enum2 = unsafe { std::mem::transmute(f) };
+    let mut e = D3DKMT_ENUMADAPTERS2::default();
+    // SAFETY: a null list asks for the count.
+    if unsafe { enum2(&mut e) } < 0 || e.NumAdapters == 0 {
+        return Vec::new();
+    }
+    // SAFETY: D3DKMT_ADAPTERINFO is plain data; all-zero is a valid value.
+    let mut list =
+        vec![unsafe { std::mem::zeroed::<D3DKMT_ADAPTERINFO>() }; e.NumAdapters as usize];
+    e.pAdapters = list.as_mut_ptr();
+    // SAFETY: `list` holds `NumAdapters` entries and outlives the call.
+    if unsafe { enum2(&mut e) } < 0 {
+        return Vec::new();
+    }
+    list.truncate(e.NumAdapters as usize);
+    let query = |h: u32, kind, data: *mut core::ffi::c_void, size: usize| {
+        let mut q = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: h,
+            Type: kind,
+            pPrivateDriverData: data,
+            PrivateDriverDataSize: size as u32,
+        };
+        // SAFETY: `data` points at `size` bytes of the structure `kind` asks for.
+        unsafe { D3DKMTQueryAdapterInfo(&mut q) >= 0 }
+    };
+    let mut out = Vec::new();
+    for a in &list {
+        let mut reg = D3DKMT_ADAPTERREGISTRYINFO::default();
+        let name = if query(
+            a.hAdapter,
+            KMTQAITYPE_ADAPTERREGISTRYINFO,
+            (&mut reg as *mut D3DKMT_ADAPTERREGISTRYINFO).cast(),
+            std::mem::size_of_val(&reg),
+        ) {
+            let end = reg
+                .AdapterString
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(260);
+            String::from_utf16_lossy(&reg.AdapterString[..end])
+        } else {
+            String::new()
+        };
+        let mut seg = D3DKMT_SEGMENTSIZEINFO::default();
+        let sizes = query(
+            a.hAdapter,
+            KMTQAITYPE_GETSEGMENTSIZE,
+            (&mut seg as *mut D3DKMT_SEGMENTSIZEINFO).cast(),
+            std::mem::size_of_val(&seg),
+        );
+        // SAFETY: plain data; all-zero is a valid value.
+        let mut perf: D3DKMT_ADAPTER_PERFDATA = unsafe { std::mem::zeroed() };
+        let temperature = query(
+            a.hAdapter,
+            KMTQAITYPE_ADAPTERPERFDATA,
+            (&mut perf as *mut D3DKMT_ADAPTER_PERFDATA).cast(),
+            std::mem::size_of_val(&perf),
+        )
+        .then_some(perf.Temperature)
+        .filter(|&t| t > 0)
+        .map(|t| t as f64 / 10.0);
+        let close = D3DKMT_CLOSEADAPTER {
+            hAdapter: a.hAdapter,
+        };
+        // SAFETY: the handle the enumeration opened.
+        unsafe { D3DKMTCloseAdapter(&close) };
+        // Windows' software renderer has no hardware to show.
+        if name.is_empty()
+            || (sizes && seg.DedicatedVideoMemorySize == 0 && name.contains("Microsoft"))
+        {
+            continue;
+        }
+        out.push(Adapter {
+            name,
+            luid: format!(
+                "luid_0x{:08x}_0x{:08x}",
+                a.AdapterLuid.HighPart as u32, a.AdapterLuid.LowPart
+            ),
+            dedicated: sizes.then_some(seg.DedicatedVideoMemorySize),
+            shared: sizes.then_some(seg.SharedSystemMemorySize),
+            temperature,
+        });
+    }
+    out
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
