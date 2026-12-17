@@ -148,3 +148,7 @@ pub struct Socket {
 pub fn sockets(t: &Smbios) -> Vec<Socket> {
     t.of_kind(4).map(socket).collect()
 }
+
+fn nonzero(v: Option<u16>) -> Option<u16> {
+    v.filter(|&n| n != 0 && n != 0xFFFF)
+}
