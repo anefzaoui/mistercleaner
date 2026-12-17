@@ -2140,6 +2140,19 @@ pub mod icon {
                 ]
             );
         }
+
+        #[test]
+        fn a_premultiplied_bitmap_is_made_straight() {
+            // BGRA, premultiplied: half-transparent white is (128,128,128,128).
+            let p = bitmap_pixels(2, 1, &[128, 128, 128, 128, 0, 0, 0, 0]);
+            assert_eq!(p.rgba, vec![255, 255, 255, 128, 0, 0, 0, 0]);
+            // A pixel brighter than its alpha: straight already, kept.
+            let p = bitmap_pixels(1, 1, &[200, 100, 50, 60]);
+            assert_eq!(p.rgba, vec![50, 100, 200, 60]);
+            // No alpha anywhere: opaque.
+            let p = bitmap_pixels(1, 1, &[1, 2, 3, 0]);
+            assert_eq!(p.rgba, vec![3, 2, 1, 255]);
+        }
     }
 }
 
