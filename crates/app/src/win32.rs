@@ -496,6 +496,55 @@ fn folder_rule(dir: &std::path::Path) -> Option<String> {
     (ok != 0).then(|| unsafe { take_local_string(s) })
 }
 
+/// `sddl` as Windows writes it back (string, descriptor, string): an account that has an alias
+/// shows by it (the built-in Administrator as `LA`), for tests to compare rules.
+#[cfg(test)]
+fn canonical_rule(sddl: &str) -> Option<String> {
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+    let rule = wide(sddl);
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated rule; `sd` receives a LocalAlloc'd descriptor, freed below.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            rule.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    };
+    if made == 0 {
+        return None;
+    }
+    let mut s = std::ptr::null_mut();
+    // SAFETY: the descriptor just made; `s` receives a LocalAlloc'd string.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &mut s,
+            std::ptr::null_mut(),
+        )
+    };
+    // SAFETY: the descriptor allocated above, no longer used.
+    unsafe { windows_sys::Win32::Foundation::LocalFree(sd) };
+    // SAFETY: the string just allocated, used only here.
+    (ok != 0).then(|| unsafe { take_local_string(s) })
+}
+
+/// The entries of a rule (SDDL), each `(...)`, in order.
+#[cfg(test)]
+fn rule_entries(sddl: &str) -> Vec<String> {
+    sddl.split('(')
+        .skip(1)
+        .map(|e| format!("({}", e.trim_end_matches(|c| c != ')')))
+        .collect()
+}
+
 /// A named mutex held while the app runs (`MisterCleaner.Running`), so the installer can tell
 /// (Inno Setup's `AppMutex`) and wait for `/exit` before replacing or removing the program. The
 /// handle closes with the process.
@@ -582,25 +631,34 @@ mod tests {
         let top = tmp.path().join("MisterCleaner");
         let dir = top.join("logs");
         make_private_dir(&dir).unwrap();
-        let sid = user_sid().unwrap();
+        // This account, the Administrators and the system, each with full control passed on, as
+        // Windows writes them (an account with an alias, such as the built-in Administrator CI
+        // runs as, shows by it).
+        let wanted = canonical_rule(&private_rule(&user_sid().unwrap())).unwrap();
+        let entries = rule_entries(&wanted);
+        assert_eq!(entries.len(), 3, "{wanted}");
+        assert!(
+            entries[1].ends_with(";;;BA)") && entries[2].ends_with(";;;SY)"),
+            "{wanted}"
+        );
+        assert!(
+            entries.iter().all(|e| e.starts_with("(A;OICI;FA;;;")),
+            "{wanted}"
+        );
         for made in [&top, &dir] {
             let rule = folder_rule(made).unwrap();
             assert!(rule.starts_with("D:P"), "protected: {rule}");
-            assert_eq!(rule.matches('(').count(), 3, "three entries: {rule}");
-            for entry in [
-                format!(";FA;;;{sid})"),
-                ";FA;;;BA)".into(),
-                ";FA;;;SY)".into(),
-            ] {
-                assert!(rule.contains(&entry), "{entry} in {rule}");
-            }
-            assert!(!rule.contains("(D;"), "no deny: {rule}");
+            assert_eq!(rule_entries(&rule), entries, "only these: {rule}");
         }
+        // A file inside: the same accounts, inherited.
         let file = dir.join("mcl.log");
         std::fs::write(&file, b"x").unwrap();
         let rule = folder_rule(&file).unwrap();
-        assert_eq!(rule.matches('(').count(), 3, "{rule}");
-        assert!(rule.contains(&sid), "{rule}");
+        let inherited: Vec<String> = entries
+            .iter()
+            .map(|e| e.replace("(A;OICI;", "(A;ID;"))
+            .collect();
+        assert_eq!(rule_entries(&rule), inherited, "{rule}");
         // Already there: left alone (the temporary folder keeps what it inherits).
         let before = folder_rule(tmp.path()).unwrap();
         make_private_dir(tmp.path()).unwrap();
