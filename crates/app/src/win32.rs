@@ -355,7 +355,8 @@ pub fn basics() -> mcl_sysinfo::summary::Basics {
         let p = p.split('\\').next()?.replace('_', " ");
         Some(p.trim().to_string())
     };
-    let list = |service: &str, max: u32| -> Vec<String> {
+    // Each with its own icon, by its device id (#87).
+    let list = |service: &str, max: u32| -> Vec<Device> {
         (0..max)
             .filter_map(|i| {
                 reg_string(
@@ -363,7 +364,13 @@ pub fn basics() -> mcl_sysinfo::summary::Basics {
                     &i.to_string(),
                 )
             })
-            .filter_map(|id| model(&id))
+            .filter_map(|id| {
+                let name = model(&id)?;
+                Some(Device::new(
+                    name,
+                    Some(mcl_sysinfo::model::icon::device(&id)),
+                ))
+            })
             .collect()
     };
     mcl_sysinfo::summary::Basics {
