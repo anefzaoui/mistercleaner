@@ -296,3 +296,6 @@ class Decision:
         if why not in self.changed_crates[name]:
             self.changed_crates[name].append(why)
 
+    def rust(self) -> bool:
+        return self.mode == "full" or bool(self.affected)
+
