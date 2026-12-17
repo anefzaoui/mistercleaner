@@ -247,6 +247,23 @@ fn a_damaged_line_with_good_lines_after_it_refuses_to_open() {
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("opened a damaged journal"),
     }
+    // The way on: the damaged journal is set aside for a person to look at, untouched, and a
+    // new one starts, its batch numbers after the old ones.
+    let aside = crate::journal::set_aside(&env.dir()).expect("set aside");
+    assert_eq!(
+        fs::read_to_string(&aside).expect("kept"),
+        lines.join("\n") + "\n"
+    );
+    let mut engine = env.open();
+    env.fake.put_task(r"\U", true);
+    let report = run(
+        &mut engine,
+        vec![Change::Task {
+            task: r"\U".to_owned(),
+            enabled: false,
+        }],
+    );
+    assert_eq!(report.batch, Some(2));
 }
 
 #[test]
