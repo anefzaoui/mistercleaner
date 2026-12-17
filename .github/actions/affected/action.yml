@@ -1,0 +1,5 @@
+name: What to run
+description: >-
+  tools/ci/affected.py's decision for this run (the crates a change affects, and whether anything
+  builds), as outputs and in the job's summary. Needs a checkout with fetch-depth 2: a pull
+  request's merge commit is compared with its first parent, the base it merges into.
