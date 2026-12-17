@@ -102,8 +102,16 @@ fn key(s: &str, st: Style, fg: Color32, bg: Color32, ppp: f32) -> Key {
     (s.to_string(), st, rgb(fg), rgb(bg), ppp.to_bits())
 }
 
+/// The strings drawn so far, for one display scale: at a new scale (the window moved to a
+/// monitor with another scale, or the display's scale changed) the old scale's textures go.
+#[derive(Default)]
+struct Cache {
+    ppp: u32,
+    drawn: HashMap<Key, Drawn>,
+}
+
 thread_local! {
-    static CACHE: RefCell<HashMap<Key, Drawn>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<Cache> = RefCell::new(Cache::default());
 }
 
 fn rgb(c: Color32) -> [u8; 3] {
@@ -119,10 +127,14 @@ fn with_drawn<R>(
     bg: Color32,
     f: impl FnOnce(&Drawn) -> R,
 ) -> R {
-    let key = key(s, st, fg, bg, ctx.pixels_per_point());
+    let ppp = ctx.pixels_per_point();
     CACHE.with(|c| {
-        let mut map = c.borrow_mut();
-        let d = map.entry(key).or_insert_with(|| {
+        let mut c = c.borrow_mut();
+        if c.ppp != ppp.to_bits() {
+            c.ppp = ppp.to_bits();
+            c.drawn.clear();
+        }
+        let d = c.drawn.entry(key(s, st, fg, bg, ppp)).or_insert_with(|| {
             let g = crate::win32::gdi_text(
                 s,
                 st.face,
