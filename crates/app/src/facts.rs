@@ -132,3 +132,56 @@ struct Menu {
     /// The frame it opened on: that frame's press doesn't close it.
     frame: u64,
 }
+
+/// A piece of text placed on the page (content coordinates: from the scrolled area's top-left).
+struct Run {
+    piece: usize,
+    pos: Pos2,
+    galley: Arc<Galley>,
+}
+
+enum HotKind {
+    Header,
+    Row {
+        i: usize,
+        label: Rect,
+        hint: Option<String>,
+        link: Option<String>,
+    },
+    Chip {
+        i: usize,
+        hint: Option<String>,
+    },
+    TableRow {
+        i: usize,
+        r: usize,
+    },
+    Column {
+        hint: Option<String>,
+    },
+}
+
+struct Hot {
+    s: usize,
+    rect: Rect,
+    kind: HotKind,
+}
+
+enum Paint {
+    Fill(Rect, Color32),
+    Border(Rect, Color32),
+    Line(Pos2, Pos2, Color32),
+    Chip(Rect, ChipState),
+    Arrow(Pos2, bool),
+    Icon(Rect, String),
+    HintMark(Pos2),
+}
+
+struct Layout {
+    runs: Vec<Run>,
+    hots: Vec<Hot>,
+    paints: Vec<Paint>,
+    /// Each section's card and its header.
+    cards: Vec<(usize, Rect, Rect)>,
+    height: f32,
+}
