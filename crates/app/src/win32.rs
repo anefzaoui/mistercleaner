@@ -2321,6 +2321,20 @@ pub mod icon {
             assert!(device_icon(r"NO\SUCH\DEVICE", 32).0.is_none());
             assert!(package_folder("No.Such.Package_0000000000000").is_none());
         }
+
+        #[test]
+        fn the_disk_drive_class_has_an_icon() {
+            const DISK_DRIVES: u128 = 0x4d36e967_e325_11ce_bfc1_08002be10318;
+            let paths = device_class_icon_paths(DISK_DRIVES);
+            let class = device_class_icon(DISK_DRIVES);
+            assert!(
+                !paths.is_empty() || class.is_some(),
+                "no icon for the disk drives"
+            );
+            if let Some(p) = class {
+                looks_like_an_icon(&p, 32);
+            }
+        }
     }
 }
 
