@@ -562,7 +562,7 @@ fn a_target_swapped_for_its_look_alike_after_the_preview_is_left_alone() {
         ],
     );
     assert!(preview.items().iter().all(|i| i.action == Action::Apply));
-    // Another program puts look-alikes in their places: same size, same time.
+    // Another program puts others in their places: same size, same time.
     for (path, dir) in [
         (r"D:\Cache\a.tmp", false),
         (r"D:\Cache\old", true),
