@@ -68,3 +68,18 @@ pub enum ChipState {
     On,
     Off,
 }
+
+/// Rows of cells under column headings (one row per core, per module...).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Table {
+    pub columns: Vec<Column>,
+    pub rows: Vec<Vec<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Column {
+    pub title: String,
+    pub hint: Option<String>,
+    /// Numbers line up on the right.
+    pub right: bool,
+}
