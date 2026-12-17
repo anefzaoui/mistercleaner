@@ -29,6 +29,9 @@ changelog says.
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
 - 🔄 Dark mode for the whole app (follow Windows, light, dark) ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+- 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
+  - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
+  - 📋 Each program's own icon in Custom Clean's lists, the generic icons as the fallback
 
 ## Later
 
@@ -68,5 +71,4 @@ Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from th
 - 📋 UI tweaks: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
 
 Across the app:
-- 📋 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
 - 📋 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))

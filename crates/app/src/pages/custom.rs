@@ -14,14 +14,18 @@ pub enum Row {
     Item(&'static str, bool),
 }
 
+/// A group's icon: generic drawings (icons.rs), never a program's logo.
 #[derive(Clone, Copy)]
 pub enum GroupIcon {
     Registry,
     Browser,
-    Folder,
+    Explorer,
     System,
-    Gear,
-    App,
+    Advanced,
+    Applications,
+    Internet,
+    Utilities,
+    Windows,
 }
 
 use GroupIcon::*;
@@ -47,7 +51,7 @@ pub const CUSTOM_WINDOWS: &[Row] = &[
     I("Last Download Location", true),
     I("Autocomplete Form History", false),
     I("Saved Passwords", false),
-    G("Windows Explorer", Folder),
+    G("Windows Explorer", Explorer),
     I("Recent Documents", false),
     I("Run (in Start Menu)", true),
     I("Other Explorer MRUs", false),
@@ -66,7 +70,7 @@ pub const CUSTOM_WINDOWS: &[Row] = &[
     I("Font Cache", false),
     I("Start Menu Shortcuts", false),
     I("Desktop Shortcuts", false),
-    G("Advanced", Gear),
+    G("Advanced", Advanced),
     I("Windows Event Logs", false),
     I("Old Prefetch data", false),
     I("Menu Order Cache", false),
@@ -100,14 +104,14 @@ pub const CUSTOM_APPS: &[Row] = &[
     I("Saved Form Information", false),
     I("Saved Passwords", false),
     I("Compact Databases", false),
-    G("Applications", App),
+    G("Applications", Applications),
     I("Office", true),
     I("Media players", true),
-    G("Internet", Browser),
+    G("Internet", Internet),
     I("Downloaders", true),
-    G("Utilities", App),
+    G("Utilities", Utilities),
     I("Archivers", true),
-    G("Windows", System),
+    G("Windows", Windows),
     I("Paint", true),
     I("WordPad", true),
 ];
@@ -275,7 +279,13 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::Stroke::new(1.0, t.panel_border),
         egui::StrokeKind::Inside,
     );
-    bulb(ui, at(663.0, 306.0));
+    // The reference's bulb ink is at (657, 295), 14 x 21; ours sits 5 px and 1 px into its box.
+    crate::icons::draw(
+        ui,
+        &crate::icons::BULB,
+        Rect::from_min_size(at(652.0, 294.0), vec2(24.0, 24.0)),
+        t.icons.bulb,
+    );
     text::draw_centered(
         ui,
         o.x + 664.0,
@@ -364,77 +374,20 @@ fn chevron(ui: &Ui, c: Pos2, up: bool) {
     }
 }
 
-/// A light bulb outline (our own), centred on `c`.
-fn bulb(ui: &Ui, c: Pos2) {
-    let p = ui.painter();
-    let s = egui::Stroke::new(1.5, theme::get().action);
-    p.circle_stroke(c + vec2(0.0, -2.0), 6.0, s);
-    p.line_segment([c + vec2(-3.0, 4.0), c + vec2(-3.0, 8.0)], s);
-    p.line_segment([c + vec2(3.0, 4.0), c + vec2(3.0, 8.0)], s);
-    p.line_segment([c + vec2(-3.0, 8.0), c + vec2(3.0, 8.0)], s);
-    p.line_segment([c + vec2(-2.0, 10.5), c + vec2(2.0, 10.5)], s);
-}
-
-/// A group's 16 x 16 icon (our own drawings, not the programs' logos).
+/// A group's 16 x 16 icon.
 pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
-    let t = theme::get();
-    let ic = &t.icons;
-    let p = ui.painter();
+    use crate::icons::groups as g;
+    let icon = match icon {
+        Registry => &g::REGISTRY,
+        Browser => &g::BROWSER,
+        Explorer => &g::EXPLORER,
+        System => &g::SYSTEM,
+        Advanced => &g::ADVANCED,
+        Applications => &g::APPLICATIONS,
+        Internet => &g::INTERNET,
+        Utilities => &g::UTILITIES,
+        Windows => &g::WINDOWS,
+    };
     let r = Rect::from_min_size(at, vec2(16.0, 16.0));
-    let c = r.center();
-    match icon {
-        Browser => {
-            p.circle_filled(c, 7.5, ic.browser);
-            let s = egui::Stroke::new(1.0, ic.browser_lines);
-            p.line_segment([c - vec2(7.0, 0.0), c + vec2(7.0, 0.0)], s);
-            p.line_segment([c - vec2(0.0, 7.0), c + vec2(0.0, 7.0)], s);
-            p.circle_stroke(c, 3.5, s);
-        }
-        Folder => {
-            p.rect_filled(
-                Rect::from_min_size(at + vec2(1.0, 3.0), vec2(6.0, 3.0)),
-                1.0,
-                ic.folder_tab,
-            );
-            p.rect_filled(
-                Rect::from_min_size(at + vec2(1.0, 5.0), vec2(14.0, 9.0)),
-                1.0,
-                ic.folder,
-            );
-        }
-        System => {
-            p.rect_filled(
-                Rect::from_min_size(at + vec2(1.0, 2.0), vec2(14.0, 10.0)),
-                1.0,
-                ic.system,
-            );
-            p.rect_filled(
-                Rect::from_min_size(at + vec2(2.0, 3.0), vec2(12.0, 8.0)),
-                0.0,
-                ic.system_screen,
-            );
-            p.rect_filled(
-                Rect::from_min_size(at + vec2(5.0, 13.0), vec2(6.0, 2.0)),
-                0.0,
-                ic.system_stand,
-            );
-        }
-        Gear => crate::icons::gear(p, r.shrink(1.0), ic.gear, t.left_bg, 8),
-        Registry => {
-            // a 4 x 4 grid of small blue squares (our own)
-            for j in 0..4 {
-                for i in 0..4 {
-                    let q = Rect::from_min_size(
-                        at + vec2(i as f32 * 4.0, j as f32 * 4.0),
-                        vec2(3.0, 3.0),
-                    );
-                    crate::widgets::fill_px(ui, q, ic.registry);
-                }
-            }
-        }
-        App => {
-            p.rect_filled(r.shrink(1.5), 2.0, ic.app);
-            p.rect_filled(Rect::from_center_size(c, vec2(6.0, 6.0)), 1.0, ic.app_mark);
-        }
-    }
+    crate::icons::draw(ui, icon, r, Color32::WHITE);
 }
