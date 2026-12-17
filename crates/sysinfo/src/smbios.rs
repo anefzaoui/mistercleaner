@@ -106,3 +106,13 @@ pub fn parse(raw: &[u8]) -> Option<Smbios> {
     }
     Some(s)
 }
+
+impl Smbios {
+    pub fn of_kind(&self, kind: u8) -> impl Iterator<Item = &Structure> {
+        self.structures.iter().filter(move |s| s.kind == kind)
+    }
+
+    pub fn version(&self) -> String {
+        format!("{}.{}", self.major, self.minor)
+    }
+}
