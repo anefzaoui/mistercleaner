@@ -143,7 +143,15 @@ fn the_port_line_reads_back_and_nothing_else_does() {
         read_port_line(&mut io::Cursor::new(port_line(51234))).unwrap(),
         51234
     );
-    for bad in ["", "\n", "MCLPORT\n", "MCLPORT 0\n", "MCLPORT x\n", "51234\n", "PORT 1\n"] {
+    for bad in [
+        "",
+        "\n",
+        "MCLPORT\n",
+        "MCLPORT 0\n",
+        "MCLPORT x\n",
+        "51234\n",
+        "PORT 1\n",
+    ] {
         assert!(
             read_port_line(&mut io::Cursor::new(bad.as_bytes())).is_err(),
             "{bad:?}"
@@ -200,7 +208,9 @@ fn a_client_without_the_key_is_closed_unheard() {
     // With a wrong key, the monitor's proof doesn't check out: the client says nothing more.
     let mut wrong = m.key;
     wrong[0] ^= 1;
-    let e = Client::connect(m.port, &wrong).err().expect("a wrong key connected");
+    let e = Client::connect(m.port, &wrong)
+        .err()
+        .expect("a wrong key connected");
     assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
     // One that answers the monitor's challenge with anything is closed before a message.
     let mut stranger = TcpStream::connect((Ipv4Addr::LOCALHOST, m.port)).unwrap();
@@ -255,7 +265,9 @@ fn a_listener_without_the_key_is_told_nothing() {
         rest
     });
     let key = new_key().unwrap();
-    let e = Client::connect(port, &key).err().expect("connected to an impostor");
+    let e = Client::connect(port, &key)
+        .err()
+        .expect("connected to an impostor");
     assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
     assert!(
         heard.join().unwrap().is_empty(),
