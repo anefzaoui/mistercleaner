@@ -652,11 +652,11 @@ class ThisRepository(unittest.TestCase):
         changes, or the crate's tests would skip a change that breaks them: give it a rule in
         RULES (a full run counts too)."""
         g = affected.load_graph(REPO)
-        tracked = [f for f in git(REPO, "ls-files", "-z").split("\0") if f]
+        files_here = tracked(REPO)
         missing = []
         for crate, src, target in reads(REPO.resolve(), g):
-            files = [target] if target in tracked else [f for f in tracked
-                                                         if f.startswith(target.rstrip("/") + "/")]
+            files = [target] if target in files_here else [
+                f for f in files_here if f.startswith(target.rstrip("/") + "/")]
             for f in files:
                 d = affected.analyze([f], g)
                 if d.mode != "full" and crate not in d.affected:
