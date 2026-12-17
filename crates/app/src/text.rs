@@ -226,7 +226,8 @@ pub fn draw_unclipped(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: C
     }
 }
 
-/// Centred horizontally on `cx` (by the pen's advance, as DrawText's DT_CENTER).
+/// Centred horizontally on `cx` (by the pen's advance, as DrawText's DT_CENTER), a half pixel
+/// left over going left, on the physical pixel grid.
 pub fn draw_centered(
     ui: &Ui,
     cx: f32,
@@ -236,8 +237,10 @@ pub fn draw_centered(
     fg: Color32,
     bg: Color32,
 ) -> Rect {
+    let ppp = ui.ctx().pixels_per_point();
     let w = width(ui, s, st);
-    draw(ui, pos2((cx - w / 2.0).floor(), top), s, st, fg, bg)
+    let left = ((cx - w / 2.0) * ppp).floor() / ppp;
+    draw(ui, pos2(left, top), s, st, fg, bg)
 }
 
 /// Right-aligned: the pen ends at `right`.
