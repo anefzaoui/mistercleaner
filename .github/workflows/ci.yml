@@ -11,3 +11,11 @@
 # purpose: a required check that never starts would block the pull request.
 name: CI
 
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 1 * * *"
+
