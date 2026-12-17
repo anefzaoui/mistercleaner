@@ -56,6 +56,9 @@ pub enum ErrorKind {
     Unsupported,
     /// An argument the method can't take: a relative path, a name that isn't Unicode.
     Invalid,
+    /// The target isn't the one the engine checked: another file id, a link on its path, a
+    /// final path that differs (it was swapped since). Nothing was done.
+    Changed,
     /// Anything else, with its code.
     Other,
 }
