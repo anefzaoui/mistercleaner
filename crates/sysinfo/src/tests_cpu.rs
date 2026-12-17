@@ -597,3 +597,9 @@ fn the_summary_links_each_line_to_its_category() {
     let p = crate::summary::page(&b, None);
     assert!(copy::page_text(&p, false).contains("Processor: reading..."));
 }
+
+/// The fixture reader answers like one processor whatever thread runs it.
+#[test]
+fn leaves_not_recorded_read_as_zero() {
+    assert_eq!(intel().cpuid(0x99, 0), [0; 4]);
+}
