@@ -2312,6 +2312,15 @@ pub mod icon {
             assert_eq!(Stock::DriveFixed.siid(), SIID_DRIVEFIXED);
             assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
         }
+
+        #[test]
+        fn a_missing_file_gives_no_icon_and_no_crash() {
+            let none = Path::new(r"C:\no such folder\no such file.exe");
+            assert!(from_file(none, 0, 32).is_none());
+            assert!(from_file(&notepad(), 9999, 32).is_none());
+            assert!(device_icon(r"NO\SUCH\DEVICE", 32).0.is_none());
+            assert!(package_folder("No.Such.Package_0000000000000").is_none());
+        }
     }
 }
 
