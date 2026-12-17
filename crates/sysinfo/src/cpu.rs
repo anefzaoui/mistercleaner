@@ -30,3 +30,14 @@ pub enum RegValue {
     Dword(u32),
     Binary(Vec<u8>),
 }
+
+/// One processor's clock sample from the performance counters (`\Processor Information(g,n)`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClockSample {
+    /// The counter's instance: "0,5" (group 0, processor 5).
+    pub instance: String,
+    /// `% Processor Performance` (with boost, Windows 8 on) or `% of Maximum Frequency`.
+    pub percent: f64,
+    /// `Processor Frequency`: the nominal clock, MHz.
+    pub nominal_mhz: f64,
+}
