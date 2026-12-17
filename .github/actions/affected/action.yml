@@ -6,3 +6,19 @@ description: >-
   A pull request is judged by the base branch's analyzer (the pull request's own only while the
   base has none), so a pull request can't loosen the rules that judge it. Anything but a pull
   request runs everything.
+outputs:
+  mode:
+    description: "scoped or full"
+    value: ${{ steps.decide.outputs.mode }}
+  reason:
+    description: "why, in one line"
+    value: ${{ steps.decide.outputs.reason }}
+  rust:
+    description: "true when a crate is affected"
+    value: ${{ steps.decide.outputs.rust }}
+  cargo_args:
+    description: "--workspace, or -p <crate> for each affected crate"
+    value: ${{ steps.decide.outputs.cargo_args }}
+  matrix:
+    description: "the build job's legs, as a JSON include list"
+    value: ${{ steps.decide.outputs.matrix }}
