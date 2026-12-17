@@ -68,7 +68,9 @@ Read it fresh from its main branch at the start of every task, never from an old
 | Test | `cargo test --workspace --locked` |
 | Run | `cargo run -p mcl-app` |
 
-CI runs the same commands, from [.github/ci-areas.json](../.github/ci-areas.json).
+CI runs the same commands ([.github/workflows/ci.yml](../.github/workflows/ci.yml)), for the crates a
+pull request affects ([tools/ci/affected.py](../tools/ci/affected.py); its tests:
+`python3 -m unittest discover -s tools/ci/tests`).
 
 ## About Mister Cleaner
 
