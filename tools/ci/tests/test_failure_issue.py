@@ -99,5 +99,65 @@ class NextLink(unittest.TestCase):
         self.assertIsNone(fi.next_link(None))
 
 
+class Report(unittest.TestCase):
+    def test_three_close_failures_all_reach_the_issue(self):
+        # Run 1's job opened the issue; run 2's waiting job was replaced by run 3's, so run 2
+        # finished without one. Run 3's job reports both.
+        api = FakeApi([run(1), run(2), run(3, conclusion=None)],
+                      [issue(10, fi.line(run(1)))])
+        self.assertEqual(fi.report(api, REPO, "3", NOW), "added 2 run(s) to #10")
+        self.assertEqual(api.posted, [(f"/repos/{REPO}/issues/10/comments",
+                                       {"body": fi.line(run(2)) + "\n\n" + fi.line(run(3))})])
+
+    def test_runs_named_in_comments_are_not_repeated(self):
+        api = FakeApi([run(1), run(2), run(3, conclusion=None)], [issue(10, fi.line(run(1)))],
+                      {10: [fi.line(run(2))]})
+        fi.report(api, REPO, "3", NOW)
+        self.assertEqual(api.posted[0][1]["body"], fi.line(run(3)))
+
+    def test_no_open_issue_opens_one(self):
+        api = FakeApi([run(4), run(5, conclusion=None)])
+        self.assertEqual(fi.report(api, REPO, "5", NOW), "opened #99 with 2 run(s)")
+        self.assertEqual(api.posted, [(f"/repos/{REPO}/issues", {
+            "title": fi.TITLE, "body": fi.line(run(4)) + "\n\n" + fi.line(run(5))})])
+
+    def test_runs_reported_on_a_closed_issue_are_not_reported_again(self):
+        # Main was fixed and the issue closed; a new failure opens a new one, for itself only.
+        api = FakeApi([run(1), run(2, conclusion=None)],
+                      [issue(10, fi.line(run(1)), state="closed")])
+        fi.report(api, REPO, "2", NOW)
+        self.assertEqual(api.posted, [(f"/repos/{REPO}/issues",
+                                       {"title": fi.TITLE, "body": fi.line(run(2))})])
+
+    def test_a_second_attempt_of_a_reported_run_adds_nothing(self):
+        api = FakeApi([run(1, conclusion=None)], [issue(10, fi.line(run(1)))])
+        self.assertEqual(fi.report(api, REPO, "1", NOW), "run 1 is already reported: nothing to add")
+        self.assertEqual(api.posted, [])
+
+    def test_other_titles_and_pull_requests_are_not_the_issue(self):
+        other = issue(11, title="Something else")
+        pr = {**issue(12), "pull_request": {}}
+        api = FakeApi([run(1, conclusion=None)], [other, pr])
+        fi.report(api, REPO, "1", NOW)
+        self.assertEqual(api.posted[0][0], f"/repos/{REPO}/issues")
+
+    def test_the_newest_open_issue_gets_the_comment(self):
+        api = FakeApi([run(1, conclusion=None)], [issue(10), issue(14)])
+        self.assertEqual(fi.report(api, REPO, "1", NOW), "added 1 run(s) to #14")
+
+    def test_the_window_and_the_filters_asked_for(self):
+        api = FakeApi([run(1, conclusion=None)])
+        fi.report(api, REPO, "1", NOW)
+        runs_query = dict(api.queries)[f"/repos/{REPO}/actions/workflows/7/runs"]
+        self.assertEqual(runs_query["branch"], "main")
+        self.assertEqual(runs_query["status"], "failure")
+        self.assertEqual(runs_query["created"], ">=2026-12-10T12:00:00Z")
+        states = [p["state"] for path, p in api.queries if path == f"/repos/{REPO}/issues"]
+        # The open issue whatever its age, and every one changed in the window.
+        self.assertEqual(sorted(states), ["all", "open"])
+        self.assertNotIn("since", [p for path, p in api.queries
+                                   if path == f"/repos/{REPO}/issues" and p["state"] == "open"][0])
+
+
 if __name__ == "__main__":
     unittest.main()
