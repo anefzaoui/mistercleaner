@@ -383,6 +383,43 @@ fn reg_any(key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
     }
 }
 
+/// What the CPU page asks Windows (mcl-sysinfo's cpu.rs). Every call exists on Windows 7 SP1.
+pub struct CpuWin;
+
+impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
+    fn build(&self) -> u32 {
+        reg_string(
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            "CurrentBuildNumber",
+        )
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(0)
+    }
+
+    fn processor_info(&self) -> Option<Vec<u8>> {
+        use windows_sys::Win32::System::SystemInformation::{
+            GetLogicalProcessorInformationEx, RelationAll,
+        };
+        let mut len = 0u32;
+        // SAFETY: asks for the size only (no buffer).
+        unsafe { GetLogicalProcessorInformationEx(RelationAll, std::ptr::null_mut(), &mut len) };
+        if len == 0 {
+            return None;
+        }
+        // 8-byte aligned, as the records' affinity masks need.
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buf` holds at least `len` bytes, aligned, and outlives the call.
+        let ok = unsafe {
+            GetLogicalProcessorInformationEx(RelationAll, buf.as_mut_ptr().cast(), &mut len)
+        };
+        if ok == 0 {
+            return None;
+        }
+        let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+        Some(bytes[..len as usize].to_vec())
+    }
+}
+
 /// Each processor's effective clock from the performance counters (`\Processor Information`),
 /// sampled twice 250 ms apart: `% Processor Performance` (Windows 8 on: includes boost), else
 /// `% of Maximum Frequency` (Windows 7), times `Processor Frequency`.
