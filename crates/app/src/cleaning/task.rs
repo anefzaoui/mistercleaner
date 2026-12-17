@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS};
+use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
 use mcl_cleaners::{Item, Limits, Options, Progress, Stopped, Target};
 
 use super::account::Account;
@@ -43,7 +43,14 @@ impl Detecting {
                 // An entry the limits left unchecked is not shown.
                 .map(|f| f.unwrap_or(false))
                 .collect();
-                let rows = catalog::app_rows(PAGE_ITEMS, APP_GROUPS, defs, &found, account.windows);
+                let rows = catalog::app_rows(
+                    PAGE_ITEMS,
+                    APP_GROUPS,
+                    WINDOWS_TAB_HEADINGS,
+                    defs,
+                    &found,
+                    account.windows,
+                );
                 tracing::info!(
                     "Custom Clean: {} of {} definitions' applications found, {} rows, in {} ms",
                     found.iter().filter(|f| **f).count(),
