@@ -645,6 +645,10 @@ class Reads(unittest.TestCase):
                 '    .expect("the root").join("docs/spec/one.json")')
         self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
 
+    def test_ancestors_nth_then_join(self):
+        text = 'PathBuf::from(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("data/x.txt")'
+        self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
+
     def test_untracked_files_are_not_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": ""}, {
