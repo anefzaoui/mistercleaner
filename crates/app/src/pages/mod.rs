@@ -101,7 +101,7 @@ pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<us
         if on {
             crate::widgets::fill_px(ui, Rect::from_min_size(item.min, vec2(3.0, 34.0)), t.accent);
         }
-        if let Some(icon) = crate::icons::page(s, i) {
+        if let Some(icon) = crate::icons::page(s, pg.id) {
             let at = Rect::from_min_size(item.min + vec2(12.0, 9.0), vec2(16.0, 16.0));
             crate::icons::draw(ui, icon, at, egui::Color32::WHITE);
         }

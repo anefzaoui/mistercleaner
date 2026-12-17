@@ -71,6 +71,15 @@ pub fn start_choice(args: &[String], env: Option<&str>) -> Choice {
         .unwrap_or_default()
 }
 
+/// Whether the window's title bar must be set (again) to the theme in use (`dark`): when the theme
+/// changed, and whenever Windows says it draws the title bar in the other one (`drawn`). Windows
+/// redraws it in its own app theme after the app set it: when the window is first shown, and when
+/// the window is re-themed on a change of Windows' settings. Where Windows can't say how it draws
+/// it (`drawn` is `None`: Windows 7, 8 and early 10, win32.rs), only on a change.
+pub fn title_bar_stale(dark: bool, changed: bool, drawn: Option<bool>) -> bool {
+    changed || drawn.is_some_and(|d| d != dark)
+}
+
 /// The colours of the one-colour icons (white masks tinted here, icons.rs); the list icons keep
 /// their own colours.
 pub struct Icons {
@@ -328,6 +337,21 @@ mod tests {
         assert!(!Choice::System.dark(false));
         assert!(Choice::Dark.dark(false));
         assert!(!Choice::Light.dark(true));
+    }
+
+    #[test]
+    fn the_title_bar_is_set_again_when_windows_drew_it_in_the_other_theme() {
+        // A light app on a dark Windows: Windows drew the title bar dark after the app set it.
+        assert!(title_bar_stale(false, false, Some(true)));
+        assert!(title_bar_stale(true, false, Some(false)));
+        // Drawn as the app wants: nothing to do, until the theme changes.
+        assert!(!title_bar_stale(false, false, Some(false)));
+        assert!(!title_bar_stale(true, false, Some(true)));
+        assert!(title_bar_stale(true, true, Some(true)));
+        // Windows 7 and 8 can't say: set on a change only, never on every frame.
+        assert!(title_bar_stale(false, true, None));
+        assert!(!title_bar_stale(false, false, None));
+        assert!(!title_bar_stale(true, false, None));
     }
 
     /// WCAG's relative luminance and contrast ratio.
