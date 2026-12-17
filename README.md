@@ -99,9 +99,10 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 - 📋 **The change engine**: a preview of exactly what will change, a restore point before each
   batch, a journal of every old value, and an exact undo for each change and each batch
   ([#18](https://github.com/anefzaoui/mistercleaner/issues/18)). Everything below goes through it.
-- 📋 **Custom Clean**: **Analyze** lists what each item would remove, files and sizes, before
+- 🔄 **Custom Clean**: **Analyze** lists what each item would remove, files and sizes, before
   anything is deleted; the items come from open cleaner definitions (BleachBit's CleanerML,
-  Winapp2) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19)).
+  Winapp2) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19)). The definitions and a
+  read-only Analyze are built; the page, the registry side and Run Cleaner come next.
 - 📋 **Registry**: low-risk issue checks, with a backup before every fix
   ([#20](https://github.com/anefzaoui/mistercleaner/issues/20)).
 - 📋 **Health Check**: a guided check, with repairs for protections that were switched off
