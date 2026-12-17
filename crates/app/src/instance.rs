@@ -62,6 +62,10 @@ pub fn claim() -> Claim {
     };
     match settle(exit, send, mcl_ipc::instance_lock, HANDOVER_WAIT) {
         Settled::Ends => Claim::Ends,
+        Settled::GaveUp(why) => {
+            crate::startup::launch_gave_up(&why);
+            Claim::Ends
+        }
         Settled::Runs(lock) => {
             #[cfg(windows)]
             crate::win32::mark_running();
@@ -82,8 +86,11 @@ pub fn claim() -> Claim {
 /// What [`settle`] found.
 #[derive(Debug)]
 enum Settled<L> {
-    /// The command was handed over, or `/exit` found no copy running, or none answered in time.
+    /// The command was handed over, or `/exit` found no copy running.
     Ends,
+    /// A copy holds the lock but didn't take the command in time (in words, why): this launch
+    /// ends without it.
+    GaveUp(String),
     /// This launch holds the lock: it is the running copy.
     Runs(L),
     /// There is no lock to take (in words, why): this launch runs on its own.
@@ -99,7 +106,9 @@ enum Settled<L> {
 /// - the lock held: a copy is starting (its channel not open yet) or ending (it answers `gone`
 ///   while it lets go of the lock): tried again;
 /// - no lock to take (no data folder, the lock file can't be made): no other copy can hold it
-///   either, so this one runs on its own at once, never waiting for one that isn't there.
+///   either, so this one runs on its own at once, never waiting for one that isn't there;
+/// - still held when `wait` has passed: the copy that holds it doesn't take commands (hung, or
+///   not Mister Cleaner's channel): this launch gives up, saying why.
 fn settle<L>(
     exit: bool,
     mut send: impl FnMut() -> Result<(), mcl_ipc::SendError>,
@@ -108,9 +117,10 @@ fn settle<L>(
 ) -> Settled<L> {
     let start = Instant::now();
     loop {
-        if send().is_ok() {
-            return Settled::Ends;
-        }
+        let answer = match send() {
+            Ok(()) => return Settled::Ends,
+            Err(e) => e,
+        };
         match lock() {
             Ok(_) if exit => return Settled::Ends,
             Ok(lock) => return Settled::Runs(lock),
@@ -119,7 +129,11 @@ fn settle<L>(
             Err(mcl_ipc::LockError::Held) => {}
         }
         if start.elapsed() >= wait {
-            return Settled::Ends;
+            return Settled::GaveUp(format!(
+                "another copy holds the lock but didn't take this launch's command in {} s (its \
+                 channel's last answer: {answer})",
+                wait.as_secs_f32()
+            ));
         }
         std::thread::sleep(RETRY);
     }
@@ -433,15 +447,19 @@ mod tests {
         assert_eq!(tries.get(), 5);
     }
 
-    /// A copy that holds the lock and never answers: this launch gives up after the wait.
+    /// A copy that holds the lock and never answers: this launch gives up after the wait, and
+    /// says why (for the launch's own log).
     #[test]
     fn a_copy_that_never_answers_is_given_up_on() {
         let started = Instant::now();
         let held = || Err::<(), _>(LockError::Held);
-        assert!(matches!(
-            settle(false, not_running, held, Duration::from_millis(300)),
-            Settled::Ends
-        ));
+        match settle(false, not_running, held, Duration::from_millis(300)) {
+            Settled::GaveUp(why) => {
+                assert!(why.contains("holds the lock"), "{why}");
+                assert!(why.contains("not running: refused"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
         assert!(started.elapsed() >= Duration::from_millis(300));
     }
 }

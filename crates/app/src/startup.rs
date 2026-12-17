@@ -123,6 +123,27 @@ fn start_line() -> String {
     )
 }
 
+/// The log of second launches, `<data>\logs\launch.log`: the running copy's own, `mcl.log`, is
+/// written by it alone.
+const LAUNCH_LOG: &str = "launch";
+
+/// A second launch that gave up handing its command over (`why`): says so in the launch log,
+/// where a person can find it (a windowed program has no console), with the start line. Nothing
+/// when there is no data folder or its log can't be written.
+pub fn launch_gave_up(why: &str) {
+    let Some(data) = mcl_ipc::data_dir() else {
+        return;
+    };
+    if mcl_ipc::private_dir(&mcl_crash::logs::dir(&data)).is_err()
+        || !mcl_crash::logs::init(&data, LAUNCH_LOG)
+    {
+        return;
+    }
+    tracing::info!("{}", start_line());
+    tracing::warn!("this launch ends without its command handed over: {why}");
+    mcl_crash::logs::flush(LOG_AT_THE_END);
+}
+
 /// The end of the run: its last line, and every line on its way written (for at most
 /// [`LOG_AT_THE_END`]). Nothing to do when no log started.
 pub fn end() {
