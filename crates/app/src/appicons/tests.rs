@@ -212,3 +212,28 @@ fn the_resolver_keeps_87s_order() {
         ]
     );
 }
+
+#[test]
+fn the_resolver_falls_back_to_our_icon_for_the_kind_and_only_last() {
+    // Nothing on the system: only ours.
+    let k = Known {
+        name: "Ghost",
+        kind: Kind::GameLauncher,
+        display_icon: Some(r"C:\Gone\ghost.exe"),
+        install_location: Some(r"C:\Gone"),
+        app_path: Some("ghost.exe"),
+        detect_file: Some(r"C:\Gone\*.exe"),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve(&k, &Fake::default()),
+        [Source::Bundled(Kind::GameLauncher)]
+    );
+    // Whatever is known, exactly one bundled icon, at the end.
+    for k in [k, Known::default()] {
+        let s = resolve(&k, &everything());
+        assert!(matches!(s.last(), Some(Source::Bundled(_))));
+        let n = s.iter().filter(|s| matches!(s, Source::Bundled(_))).count();
+        assert_eq!(n, 1, "{s:?}");
+    }
+}
