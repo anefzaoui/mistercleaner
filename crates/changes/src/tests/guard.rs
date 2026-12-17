@@ -543,3 +543,45 @@ fn a_path_that_names_a_stream_is_refused() {
         );
     }
 }
+
+/// What the preview showed is pinned by identity: a file swapped for another of the same size
+/// and time, or a folder for another folder, between the preview and the batch, is left alone.
+#[test]
+fn a_target_swapped_for_its_look_alike_after_the_preview_is_left_alone() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Cache\a.tmp"), 10);
+    env.fake.put_dir(&p(r"D:\Cache\old"));
+    env.fake.put_dir(&p(r"D:\Cache\empty"));
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::remove(p(r"D:\Cache\a.tmp")),
+            Change::remove(p(r"D:\Cache\old")),
+            Change::remove_empty_folder(p(r"D:\Cache\empty")),
+        ],
+    );
+    assert!(preview.items().iter().all(|i| i.action == Action::Apply));
+    // Another program puts look-alikes in their places: same size, same time.
+    for (path, dir) in [
+        (r"D:\Cache\a.tmp", false),
+        (r"D:\Cache\old", true),
+        (r"D:\Cache\empty", true),
+    ] {
+        env.fake.take_away(&p(path));
+        if dir {
+            env.fake.put_dir(&p(path));
+        } else {
+            env.fake.put_file(&p(path), 10);
+        }
+    }
+    assert_eq!(
+        env.fake.file(&p(r"D:\Cache\a.tmp")),
+        preview.items()[0].old_path()
+    );
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert!(report.done.is_empty(), "{report:?}");
+    for path in [r"D:\Cache\a.tmp", r"D:\Cache\old", r"D:\Cache\empty"] {
+        assert!(exists(&env, &p(path)), "{path}");
+    }
+}
