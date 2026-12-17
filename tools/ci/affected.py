@@ -18,3 +18,14 @@ Standard library only, as it runs before anything is installed: the manifests ar
 in tools/ci/tests.
 """
 
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
