@@ -22,3 +22,12 @@ outputs:
   matrix:
     description: "the build job's legs, as a JSON include list"
     value: ${{ steps.decide.outputs.matrix }}
+runs:
+  using: composite
+  steps:
+    - id: decide
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        analyzer=tools/ci/affected.py
