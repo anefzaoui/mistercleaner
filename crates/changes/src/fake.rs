@@ -382,6 +382,17 @@ impl FakeSystem {
         });
     }
 
+    /// The next key import writes the key and its first subkey, then fails.
+    pub fn fail_import_partway(&self) {
+        self.state.borrow_mut().failures.push(Failure {
+            op: Op::ImportKey,
+            after: 0,
+            error: SysError::new(ErrorKind::AccessDenied, "access denied").with_code(5),
+            partway: true,
+            crash: false,
+        });
+    }
+
     /// After `n` more mutating calls take effect, the next one panics after taking effect: the
     /// process "dies" between a change and its journal record.
     pub fn crash_after(&self, n: usize) {
@@ -673,7 +684,15 @@ impl System for FakeSystem {
     }
 
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
-        self.check(Op::ImportKey).map_err(|f| f.error)?;
+        if let Err(f) = self.check(Op::ImportKey) {
+            if f.partway {
+                self.ensure_key(key);
+                if let Some(sub) = tree.subkeys.first() {
+                    self.ensure_key(&key.child(&sub.name));
+                }
+            }
+            return Err(f.error);
+        }
         fn put(fake: &FakeSystem, key: &RegKey, tree: &RegTree) {
             fake.ensure_key(key);
             if let Some(sddl) = &tree.security {
