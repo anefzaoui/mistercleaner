@@ -608,3 +608,42 @@ fn an_extensions_icon_loads_at_the_size_asked() {
     let p = load(&Source::Extension(tmp.path().into()), 40).unwrap();
     assert_eq!((p.w, p.h), (40, 40));
 }
+
+// ---- The system's own icons, read for real (Windows). ----
+
+/// A fifth of the square or more is drawn, and what is drawn is mostly opaque (a glass
+/// Recycle Bin is partly see-through, so "opaque" is at least half).
+#[cfg(windows)]
+fn looks_like_an_icon(p: &Pixels, px: u32) {
+    assert_eq!((p.w, p.h), (px, px));
+    let ink = p.rgba.chunks(4).filter(|c| c[3] > 0).count();
+    let solid = p.rgba.chunks(4).filter(|c| c[3] >= 128).count();
+    let all = (px * px) as usize;
+    assert!(ink * 5 >= all, "{ink} of {all} drawn");
+    assert!(ink < all, "no transparent pixel: the alpha was lost");
+    assert!(solid * 10 >= ink * 6, "{solid} of {ink} solid");
+}
+
+#[cfg(windows)]
+#[test]
+fn notepad_and_the_recycle_bin_load_at_32_and_64_px() {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let notepad = Source::File {
+        path: PathBuf::from(format!(r"{root}\notepad.exe")),
+        index: 0,
+    };
+    for px in [32, 64] {
+        looks_like_an_icon(&load(&notepad, px).expect("notepad's icon"), px);
+        let bin = load(&Source::Stock(Stock::RecycleBin), px).expect("the Recycle Bin's icon");
+        looks_like_an_icon(&bin, px);
+    }
+    // Through the loader's thread too.
+    let l = Loader::default();
+    let key = Key {
+        source: Source::Stock(Stock::RecycleBin),
+        px: 32,
+    };
+    l.status(&key);
+    assert!(l.settle(WAIT));
+    looks_like_an_icon(&l.pixels(&key).unwrap(), 32);
+}
