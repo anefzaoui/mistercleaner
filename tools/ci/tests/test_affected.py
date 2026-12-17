@@ -287,3 +287,11 @@ class Outputs(unittest.TestCase):
         for k, v in d.outputs().items():
             self.assertNotIn("\n", v, k)
 
+    def test_as_json(self):
+        j = affected.analyze(["crates/mid/src/lib.rs", "README.md"], chain()).as_json()
+        self.assertEqual(sorted(j["affected_crates"]), ["t-app", "t-mid"])
+        self.assertEqual(j["files"]["README.md"], "inert")
+        self.assertEqual(j["cargo_args"], "-p t-app -p t-mid")
+        json.dumps(j)
+
+
