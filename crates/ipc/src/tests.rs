@@ -19,53 +19,289 @@ fn a_kept_value_is_worked_out_once() {
     assert_eq!(calls.get(), 1);
 }
 
-/// `MCL_DATA_DIR` first, then the portable folder, then the profile's; a later one isn't even
-/// looked for (the portable check writes to the disk).
+/// A junction at `link` to `target` (Windows: `mklink /J`, which needs no administrator), as an
+/// unelevated program could plant one.
+#[cfg(windows)]
+pub(crate) fn junction(link: &Path, target: &Path) {
+    let ok = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .expect("cmd runs")
+        .success();
+    assert!(ok, "the junction was made");
+}
+
+/// Takes any folder as it is (the order's own test).
+fn anywhere(dir: &Path) -> Result<PathBuf, String> {
+    Ok(dir.to_owned())
+}
+
+/// Writes anywhere (the order's own test).
+fn writes(_: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+/// `MCL_DATA_DIR` first, then the portable folder, then the profile's places in order; a later
+/// one isn't even looked for (the portable check writes to the disk).
 #[test]
 fn the_data_folder_is_chosen_in_order() {
     let tmp = tempfile::tempdir().unwrap();
     let chosen = tmp.path().join("chosen");
     let portable = tmp.path().join("bin").join("data");
-    let profile = tmp.path().join("Roaming");
+    let roaming = tmp.path().join("Roaming").join(FOLDER);
+    let local = tmp.path().join("Local").join(FOLDER);
     let never = || -> Option<PathBuf> { panic!("not asked") };
+    let no_places = || -> Vec<PathBuf> { panic!("not asked") };
+    let dir = |r: Resolved| r.dir;
     assert_eq!(
-        choose_data_dir(Some(chosen.clone()), never, never),
+        dir(choose_data_dir(
+            Some(chosen.clone()),
+            never,
+            no_places,
+            anywhere,
+            writes
+        )),
         Some(chosen)
     );
     assert_eq!(
-        choose_data_dir(None, || Some(portable.clone()), never),
+        dir(choose_data_dir(
+            None,
+            || Some(portable.clone()),
+            no_places,
+            anywhere,
+            writes
+        )),
         Some(portable)
     );
+    let places = || vec![roaming.clone(), local.clone()];
+    let got = choose_data_dir(None, || None, places, anywhere, writes);
+    assert_eq!(got.dir, Some(roaming.clone()));
+    assert!(got.refused.is_empty());
     assert_eq!(
-        choose_data_dir(None, || None, || Some(profile.clone())),
-        Some(profile.join("MisterCleaner"))
+        choose_data_dir(None, || None, Vec::new, anywhere, writes),
+        Resolved::default()
     );
-    assert_eq!(choose_data_dir(None, || None, || None), None);
     // A relative folder is made full.
     assert!(
-        choose_data_dir(Some("rel".into()), never, never)
+        choose_data_dir(Some("rel".into()), never, no_places, anywhere, writes)
+            .dir
             .unwrap()
             .is_absolute()
     );
 }
 
-/// A `data` folder beside the program is used when it is there and can be written; without one,
-/// or with a file of that name, the copy isn't portable.
+/// A place that isn't trusted is passed over for the next, and why is kept for the log; a
+/// portable folder that can't be written too. A refused `MCL_DATA_DIR` gives no folder at all:
+/// a test copy never takes the installed copy's.
 #[test]
-fn portable_mode_needs_a_data_folder() {
-    let tmp = tempfile::tempdir().unwrap();
-    assert_eq!(portable_in(tmp.path()), None);
-    assert_eq!(portable_folder(tmp.path()), None);
-    std::fs::write(tmp.path().join("data"), b"").unwrap();
-    assert_eq!(portable_in(tmp.path()), None, "a file named data");
-    std::fs::remove_file(tmp.path().join("data")).unwrap();
-    std::fs::create_dir(tmp.path().join("data")).unwrap();
-    assert_eq!(portable_in(tmp.path()), Some(tmp.path().join("data")));
-    // The test write leaves nothing behind.
-    assert_eq!(
-        std::fs::read_dir(tmp.path().join("data")).unwrap().count(),
-        0
+fn a_refused_place_falls_back_to_the_next_and_says_why() {
+    let roaming = PathBuf::from("roaming");
+    let local = PathBuf::from("local");
+    let portable = PathBuf::from("portable");
+    let not = |bad: &'static str| {
+        move |p: &Path| {
+            if p.ends_with(bad) {
+                Err(format!("{} is a link", p.display()))
+            } else {
+                Ok(p.to_owned())
+            }
+        }
+    };
+    let places = || vec![roaming.clone(), local.clone()];
+    let got = choose_data_dir(None, || None, places, not("roaming"), writes);
+    assert_eq!(got.dir, Some(local.clone()));
+    assert_eq!(got.refused, ["roaming is a link"]);
+
+    let got = choose_data_dir(
+        None,
+        || Some(portable.clone()),
+        places,
+        not("portable"),
+        writes,
     );
+    assert_eq!(got.dir, Some(roaming.clone()));
+    assert_eq!(got.refused, ["portable copy: portable is a link"]);
+
+    let read_only = |_: &Path| Err("portable takes no file".to_string());
+    let got = choose_data_dir(None, || Some(portable.clone()), places, anywhere, read_only);
+    assert_eq!(got.dir, Some(roaming.clone()));
+    assert_eq!(got.refused, ["portable copy: portable takes no file"]);
+
+    let both = |p: &Path| not("roaming")(p).and_then(|_| not("local")(p));
+    let got = choose_data_dir(None, || None, places, both, writes);
+    assert_eq!(got.dir, None);
+    assert_eq!(got.refused.len(), 2);
+
+    let never = || -> Vec<PathBuf> { panic!("not asked") };
+    let got = choose_data_dir(Some("chosen".into()), || None, never, not("chosen"), writes);
+    assert_eq!(got.dir, None, "no fallback for a test copy's own folder");
+    assert!(
+        got.refused[0].starts_with("MCL_DATA_DIR: "),
+        "{:?}",
+        got.refused
+    );
+}
+
+/// The data folder is the path the place was taken by (the hold's: links resolved), and whether
+/// it is a portable copy's is kept as such, not told from how its path is written.
+#[test]
+fn the_data_folder_is_the_path_it_was_taken_by() {
+    let held = |p: &Path| Ok(PathBuf::from("held").join(p));
+    let got = choose_data_dir(
+        None,
+        || Some(PathBuf::from("portable")),
+        Vec::new,
+        held,
+        writes,
+    );
+    assert_eq!(got.dir, Some(PathBuf::from("held").join("portable")));
+    assert!(got.portable);
+    let got = choose_data_dir(
+        None,
+        || None,
+        || vec![PathBuf::from("roaming")],
+        held,
+        writes,
+    );
+    assert_eq!(got.dir, Some(PathBuf::from("held").join("roaming")));
+    assert!(!got.portable);
+    // The portable folder is probed where it was taken.
+    let probed = std::cell::RefCell::new(Vec::new());
+    let probe = |p: &Path| {
+        probed.borrow_mut().push(p.to_owned());
+        Ok(())
+    };
+    choose_data_dir(
+        None,
+        || Some(PathBuf::from("portable")),
+        Vec::new,
+        held,
+        probe,
+    );
+    assert_eq!(*probed.borrow(), [PathBuf::from("held").join("portable")]);
+}
+
+/// Without a hold (tests, tools), a trusted folder is taken as it is and nothing is made; one
+/// that isn't trusted is refused.
+#[test]
+fn without_a_hold_a_folder_is_taken_as_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("not").join("made");
+    assert_eq!(take_dir(&dir), Ok(dir.clone()));
+    assert!(!tmp.path().join("not").exists());
+}
+
+/// For real: a junction planted where the profile's folder goes is refused (with the real link
+/// check), and the next place is used.
+#[cfg(windows)]
+#[test]
+fn a_planted_junction_as_the_data_folder_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let target = tmp.path().join("system");
+    std::fs::create_dir(&target).unwrap();
+    let roaming = tmp.path().join("Roaming");
+    std::fs::create_dir(&roaming).unwrap();
+    let planted = roaming.join(FOLDER);
+    junction(&planted, &target);
+    let local = tmp.path().join("Local").join(FOLDER);
+    let places = || vec![planted.clone(), local.clone()];
+    let got = choose_data_dir(None, || None, places, take_dir, writable::probe);
+    assert_eq!(got.dir, Some(local.clone()));
+    assert!(got.refused[0].contains("is a link"), "{:?}", got.refused);
+    // The same junction as `MCL_DATA_DIR`, or above it: no data folder.
+    for chosen in [planted.clone(), planted.join("sub")] {
+        let got = choose_data_dir(Some(chosen), || None, Vec::new, take_dir, writable::probe);
+        assert_eq!(got.dir, None, "{:?}", got.refused);
+    }
+    // Made or used through `private_dir`: refused too, and nothing written where it points.
+    let err = private_dir(&planted.join("logs")).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+    assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
+}
+
+/// `MCL_DATA_DIR` is read only in a build that reads it: a release ignores it, set or not.
+#[test]
+fn a_release_build_ignores_the_data_dir_variable() {
+    let set = Some(std::ffi::OsString::from("C:\\elsewhere"));
+    assert_eq!(chosen_from(set.clone(), false), None, "a release");
+    assert_eq!(
+        chosen_from(set, true),
+        Some(PathBuf::from("C:\\elsewhere")),
+        "a debug build or the dev feature"
+    );
+    assert_eq!(chosen_from(Some("".into()), true), None, "empty: unset");
+    assert_eq!(chosen_from(None, true), None);
+    // This build's switch follows its configuration.
+    assert_eq!(
+        DATA_DIR_VAR_READ,
+        cfg!(debug_assertions) || cfg!(feature = "dev")
+    );
+}
+
+/// Portable mode takes the marker file beside the program: a `data` folder alone isn't enough
+/// (an elevated app can write one anywhere). With the marker, the `data` folder is the data
+/// folder, made when missing.
+#[test]
+fn portable_mode_needs_the_marker() {
+    let tmp = tempfile::tempdir().unwrap();
+    assert_eq!(portable_folder(tmp.path()), None);
+    std::fs::create_dir(tmp.path().join("data")).unwrap();
+    assert_eq!(portable_folder(tmp.path()), None, "a data folder alone");
+    std::fs::create_dir(tmp.path().join(PORTABLE_MARKER)).unwrap();
+    assert_eq!(
+        portable_folder(tmp.path()),
+        None,
+        "a folder named as the marker"
+    );
+    std::fs::remove_dir(tmp.path().join(PORTABLE_MARKER)).unwrap();
+    std::fs::write(tmp.path().join(PORTABLE_MARKER), b"").unwrap();
+    let data = tmp.path().join("data");
+    assert_eq!(portable_folder(tmp.path()), Some(data.clone()));
+    std::fs::remove_dir(&data).unwrap();
+    // Missing: made by the test write, which leaves nothing behind.
+    let got = choose_data_dir(
+        None,
+        || portable_folder(tmp.path()),
+        Vec::new,
+        take_dir,
+        writable::probe,
+    );
+    assert_eq!(got.dir, Some(data.clone()));
+    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+}
+
+/// The lock held by another instance is told apart from a lock nobody can take: a file where the
+/// data folder should be, or a lock file that can't be opened, fails with why, at once.
+#[test]
+fn a_held_lock_is_told_apart_from_one_that_cant_be_taken() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let first = lock_in(&data).expect("the first takes it");
+    assert_eq!(lock_in(&data).unwrap_err(), LockError::Held);
+    drop(first);
+    let again = lock_in(&data).expect("free again");
+    drop(again);
+    // A file in the data folder's place.
+    let file = tmp.path().join("a file");
+    std::fs::write(&file, b"").unwrap();
+    let started = std::time::Instant::now();
+    match lock_in(&file) {
+        Err(LockError::Failed(why)) => assert!(why.contains("is not a folder"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    // A folder in the lock file's place.
+    let odd = tmp.path().join("odd");
+    std::fs::create_dir_all(odd.join("instance.lock")).unwrap();
+    match lock_in(&odd) {
+        Err(LockError::Failed(why)) => assert!(why.contains("can't be opened"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 #[test]
@@ -131,12 +367,23 @@ fn test_server_waking(
     token: &str,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> (u16, std::sync::mpsc::Receiver<Incoming>) {
+    let (port, rx, _) = test_server_gated(token, wake);
+    (port, rx)
+}
+
+/// [`test_server_waking`] with the app's [`Gate`].
+fn test_server_gated(
+    token: &str,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> (u16, std::sync::mpsc::Receiver<Incoming>, Gate) {
     let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = l.local_addr().unwrap().port();
     let (tx, rx) = std::sync::mpsc::channel();
     let token = token.to_owned();
-    std::thread::spawn(move || accept_loop(l, token, tx, wake));
-    (port, rx)
+    let delivered = std::sync::Arc::new(std::sync::Mutex::new(Delivered::default()));
+    let gate = Gate(delivered.clone());
+    std::thread::spawn(move || accept_loop(l, token, tx, delivered, wake));
+    (port, rx, gate)
 }
 
 fn exchange(port: u16, data: &[u8]) -> String {
@@ -177,6 +424,22 @@ fn too_large_and_quitting_are_said() {
     drop(rx);
     let line = b"{\"token\":\"secret\",\"exit\":true}\n";
     assert_eq!(exchange(port, line), "gone\n", "the app is quitting");
+}
+
+/// The app's gate closed (its window closing): a command is answered `gone` and never reaches
+/// the receiver, though the receiver lives; what came before is all there. Opened again (the
+/// window stayed open), commands are taken again.
+#[test]
+fn a_closed_gate_takes_nothing_more() {
+    let (port, rx, gate) = test_server_gated("secret", || {});
+    let line = b"{\"token\":\"secret\",\"show\":\"custom\"}\n";
+    assert_eq!(exchange(port, line), "ok\n");
+    gate.close();
+    assert_eq!(exchange(port, line), "gone\n");
+    assert_eq!(given(&rx), [show("custom")], "only the one taken before");
+    gate.open();
+    assert_eq!(exchange(port, line), "ok\n");
+    assert_eq!(given(&rx), [show("custom")]);
 }
 
 #[test]

@@ -2,6 +2,9 @@
 # test copy opens on the top-left monitor (MCL_POS), not activated, with its own data folder, renders
 # itself (PrintWindow, client area only) and is closed by its process id.
 #   tools\dev\shot.ps1 -Section custom -Out shots\custom.png
+# -Release takes a release build made with `--features dev` (`cargo build --release -p mcl-app
+# --features dev`): a release reads MCL_DATA_DIR only with it, and without its own data folder
+# the copy would use the installed copy's.
 param([Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)][string]$Out,
   [int]$WaitMs = 2500, [switch]$Release)
 $ErrorActionPreference = "Stop"

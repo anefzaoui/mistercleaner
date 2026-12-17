@@ -1830,9 +1830,13 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "mcl-crash",
+ "mcl-ipc",
+ "mcl-version",
  "raw-window-handle",
+ "tempfile",
+ "tracing",
  "windows-sys 0.61.2",
- "winresource",
 ]
 
 [[package]]
