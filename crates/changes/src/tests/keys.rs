@@ -241,3 +241,60 @@ fn a_slash_is_part_of_a_keys_name() {
     );
     assert_eq!(preview.items()[1].action, Action::Apply);
 }
+
+/// The trunks of the 32-bit view and the other keys of that rank: what every program's class
+/// ids, interfaces, app ids, startup entries and uninstall entries hang from.
+#[test]
+fn the_32_bit_trunks_and_their_kin_are_never_removed_whole() {
+    let env = Env::new();
+    let engine = env.open();
+    let bits32 = |key: RegKey| key.in_view(RegView::Bits32);
+    let trunks = [
+        bits32(hklm(r"SOFTWARE\Classes\CLSID")),
+        bits32(hklm(r"SOFTWARE\Classes\Interface")),
+        hklm(r"SOFTWARE\Classes\Wow6432Node\CLSID"),
+        hklm(r"SOFTWARE\Classes\Wow6432Node\Interface"),
+        hklm(r"SOFTWARE\WOW6432Node\Classes\CLSID"),
+        hklm(r"SOFTWARE\WOW6432Node\Classes\Interface"),
+        hku(&format!(r"{SID}_Classes\Wow6432Node\CLSID")),
+        bits32(hkcu(r"Software\Classes\CLSID")),
+        hklm(r"SOFTWARE\Classes\AppID"),
+        hkcu(r"Software\Classes\AppID"),
+        hklm(r"SOFTWARE\Classes\*"),
+        hklm(r"SOFTWARE\Classes\Directory"),
+        hklm(r"SOFTWARE\Classes\Folder"),
+        hklm(r"SOFTWARE\Microsoft\Windows"),
+        hklm(r"SOFTWARE\Microsoft\Windows\CurrentVersion"),
+        bits32(hklm(r"SOFTWARE\Microsoft\Windows\CurrentVersion")),
+        hklm(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        bits32(hklm(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")),
+        hklm(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"),
+        hklm(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer"),
+        hklm(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"),
+        hklm(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"),
+        hkcu(r"Software\Microsoft\Windows\CurrentVersion"),
+        hkcu(r"Software\Microsoft\Windows\CurrentVersion\Run"),
+        hkcu("Environment"),
+        hkcu("Control Panel"),
+        hklm(r"SYSTEM\CurrentControlSet\Control\Class"),
+        hklm(r"SYSTEM\ControlSet001\Control\Class"),
+        hklm(r"SYSTEM\CurrentControlSet\Control\SafeBoot"),
+        hklm(r"SYSTEM\CurrentControlSet\Control\Session Manager"),
+        hklm(r"SYSTEM\MountedDevices"),
+        hklm(r"SYSTEM\Setup"),
+    ];
+    let preview = engine.preview(
+        "Test",
+        trunks
+            .iter()
+            .map(|key| Change::DeleteKey { key: key.clone() })
+            .collect(),
+    );
+    let wrong: Vec<String> = preview
+        .items()
+        .iter()
+        .filter(|i| i.action != Action::Refused(Refusal::SystemKey))
+        .map(|i| format!("{:?}: {:?}", i.change, i.action))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
