@@ -75,6 +75,11 @@ read the log but can't add, change or remove anything in the folder, nor rewrite
 folder above it is theirs, so the hold is what keeps the folder itself where it is), full control
 in a development copy that isn't elevated. No one else.
 
+The places for Mister Cleaner's other folders of its own (backups, tools: `writable.rs`, when
+the data folder's can't be written) are taken the same way before anything is written in them:
+never through a link, held for the run, and, by an elevated copy, refused when the user's
+unelevated programs made them or can change them. The path used is the one the hold gives.
+
 With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
 folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
 first lines say why; it runs without settings or single instance.
