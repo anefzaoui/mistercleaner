@@ -384,3 +384,36 @@ fn a_held_item_left_open_by_a_crash_is_locked_down_on_opening() {
         Some(crate::HELD_SECURITY)
     );
 }
+
+/// The engine's folder is used only when nothing on its way can lead elsewhere: a junction on
+/// it, or a folder above it others can write (a `Mister Cleaner` folder a standard program made
+/// first under `ProgramData`), keeps the engine closed.
+#[test]
+fn the_engines_folder_is_used_only_when_its_whole_way_is_safe() {
+    let refused = |env: &Env| match Engine::open(env.fake.clone(), env.config()) {
+        Err(crate::EngineError::Insecure(_)) => {}
+        Err(e) => panic!("another error: {e}"),
+        Ok(_) => panic!("the engine opened"),
+    };
+    // A junction where the engine's folder is.
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Elsewhere"));
+    env.fake.junction(&env.dir(), &p(r"D:\Elsewhere"));
+    refused(&env);
+    // A folder above it that others can write.
+    let env = Env::new();
+    env.fake.make_insecure(env.tmp.path());
+    refused(&env);
+}
+
+/// While the engine is open, its folder and the folders above it are held open: no other
+/// program can take them away or put a junction in their place.
+#[test]
+fn the_engines_folder_cant_be_swapped_while_it_is_open() {
+    let env = Env::new();
+    env.fake.put_dir(&env.dir());
+    let _engine = env.open();
+    assert!(!env.fake.take_away(&env.dir()));
+    assert!(!env.fake.take_away(env.tmp.path()));
+    assert!(!env.fake.junction(&env.dir(), &p(r"D:\Elsewhere")));
+}
