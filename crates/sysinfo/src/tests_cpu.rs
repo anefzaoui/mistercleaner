@@ -527,3 +527,30 @@ fn the_cpu_page_shows_every_part_of_the_processor() {
     let text = copy::page_text(&p, true);
     assert!(text.contains("Asset tag: [hidden]") && !text.contains("Asset-1234"), "{text}");
 }
+
+#[test]
+fn under_hyper_v_virtualization_reads_enabled_and_in_use() {
+    let mut sys = fake(26100);
+    sys.leaves = hyperv(intel());
+    sys.virt = false;
+    sys.ci = 0x2400;
+    let p = cpu::page(&cpu::read(&sys, &sys.leaves));
+    assert_eq!(
+        value(&p, "Hardware virtualization"),
+        "VT-x (VMX): enabled, in use by Hyper-V"
+    );
+    assert_eq!(value(&p, "SLAT"), "not reported while Hyper-V runs");
+    assert_eq!(value(&p, "Virtualization-based security"), "running");
+    assert_eq!(value(&p, "Memory integrity"), "on");
+    assert!(value(&p, "Hypervisor").starts_with("Microsoft Hyper-V (Windows runs on it"));
+    // The VT-x chip is with what the processor has, not hidden among what it hasn't.
+    let virt = p
+        .sections
+        .iter()
+        .find(|s| s.title == "Virtualization features")
+        .unwrap();
+    let Item::Chips(yes) = &virt.items[0] else {
+        panic!()
+    };
+    assert!(yes.chips.iter().any(|c| c.text == "VT-x"));
+}
