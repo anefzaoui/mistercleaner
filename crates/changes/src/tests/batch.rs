@@ -446,3 +446,42 @@ fn each_change_is_journalled_before_and_after() {
     assert_eq!(step.old, State::Value(Some(RegValue::dword(3))));
     assert_eq!(step.new, State::Value(None));
 }
+
+/// Two spellings of one place (a short 8.3 name and the long one) overlap like one spelling:
+/// compared by file identity, not by text.
+#[test]
+fn two_spellings_of_one_place_overlap() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\LongFolder"));
+    env.fake.put_file(&p(r"D:\LongFolder\x.tmp"), 1);
+    env.fake.put_file(&p(r"D:\LongFolder\y.tmp"), 1);
+    env.fake.put_dir(&p(r"D:\Other"));
+    env.fake.put_file(&p(r"D:\Other\z.tmp"), 1);
+    env.fake
+        .short_name(&p(r"D:\LONGFO~1"), &p(r"D:\LongFolder"));
+    let engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::remove(p(r"D:\LongFolder\x.tmp")),
+            // The same file by its short folder name.
+            Change::remove(p(r"D:\LONGFO~1\x.tmp")),
+            // The folder that holds change 1, by its short name.
+            Change::remove(p(r"D:\LONGFO~1")),
+            Change::remove(p(r"D:\Other\z.tmp")),
+            // An empty folder's removal may follow the removal of what is inside it.
+            Change::remove_empty_folder(p(r"D:\Other")),
+        ],
+    );
+    let actions: Vec<Action> = preview.items().iter().map(|i| i.action.clone()).collect();
+    assert_eq!(
+        actions,
+        vec![
+            Action::Apply,
+            Action::Refused(Refusal::Overlaps(1)),
+            Action::Refused(Refusal::Overlaps(1)),
+            Action::Apply,
+            Action::Apply,
+        ]
+    );
+}
