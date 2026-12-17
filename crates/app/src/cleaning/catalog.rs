@@ -169,3 +169,167 @@ pub fn defaults(rows: &[Row]) -> Vec<bool> {
         .map(|r| matches!(r, Row::Item { default_on: true, .. }))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcl_cleaners::page::PageItem;
+
+    /// Fixture definitions: Winapp2 entries under several headings.
+    fn fixture() -> Vec<Item> {
+        let ini = "\
+[Firefox Thing *]\nSection=Mozilla Firefox Web Browser\nDetectFile=%AppData%\\Mozilla\nFileKey1=%AppData%\\Mozilla|*.tmp\n\
+[Zeta Player *]\nLangSecRef=3023\nDetectFile=%ProgramFiles%\\Zeta\nFileKey1=%AppData%\\Zeta|*.log\n\
+[alpha Player *]\nLangSecRef=3023\nDetectFile=%ProgramFiles%\\Alpha\nFileKey1=%AppData%\\Alpha|*.log\n\
+[Seven Zip *]\nLangSecRef=3024\nDefault=True\nDetectFile=%ProgramFiles%\\7z\nFileKey1=%AppData%\\7z|*.log\n\
+[Risky Tool *]\nLangSecRef=3024\nDefault=True\nWarning=It removes settings.\nDetectFile=%ProgramFiles%\\Risky\nFileKey1=%AppData%\\Risky|*.ini\n\
+[Old Game *]\nSection=Games\nDetectFile=%ProgramFiles%\\Old\nFileKey1=%AppData%\\Old|*.log\n\
+[Some Web Browser Cache *]\nSection=Some Web Browser\nDetectFile=%LocalAppData%\\Some\nFileKey1=%LocalAppData%\\Some|*.tmp\n\
+[Win8 Only *]\nLangSecRef=3025\nDetectOS=6.2|6.3\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\X|*.log\n\
+[Not Installed *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Nope\nFileKey1=%AppData%\\Nope|*.log\n";
+        let p = mcl_cleaners::winapp2::parse("fixture.ini", ini);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        p.items
+    }
+
+    const PAGE: &[PageItem] = &[
+        PageItem {
+            tab: Tab::Applications,
+            group: "Firefox",
+            label: "Cookies",
+            default_on: true,
+            definitions: &["bleachbit/firefox/cookies"],
+        },
+        PageItem {
+            tab: Tab::Applications,
+            group: "Google Chrome",
+            label: "Cookies",
+            default_on: true,
+            definitions: &["bleachbit/google_chrome/cookies"],
+        },
+    ];
+    const GROUPS: &[(&str, &str)] = &[
+        ("Firefox", "Mozilla Firefox Web Browser"),
+        ("Google Chrome", "Google Chrome Web Browser"),
+    ];
+
+    fn names(rows: &[Row]) -> Vec<String> {
+        rows.iter()
+            .map(|r| match r {
+                Row::Group { name, .. } => format!("[{name}]"),
+                Row::Item {
+                    label, default_on, ..
+                } => format!("{label}{}", if *default_on { " +" } else { "" }),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_applications_tab_groups_what_was_found() {
+        let defs = fixture();
+        // Everything found but "Not Installed".
+        let found: Vec<bool> = defs.iter().map(|d| d.name != "Not Installed").collect();
+        let rows = app_rows(PAGE, GROUPS, &defs, &found, WinVer(10, 0));
+        assert_eq!(
+            names(&rows),
+            [
+                // The page's own Firefox group, found through its heading's entry, whose own
+                // entry isn't listed again; Chrome isn't found.
+                "[Firefox]",
+                "Cookies +",
+                // Other browsers, then the five headings in order, then the rest by name.
+                "[Some Web Browser]",
+                "Some Web Browser Cache",
+                "[Multimedia]",
+                "alpha Player",
+                "Zeta Player",
+                "[Utilities]",
+                // Its warning keeps it unticked, whatever its default.
+                "Risky Tool",
+                "Seven Zip +",
+                "[Games]",
+                "Old Game",
+            ]
+        );
+        // "Win8 Only" applies to Windows 8 and 8.1 only.
+        let rows = app_rows(PAGE, GROUPS, &defs, &found, WinVer(6, 2));
+        assert!(names(&rows).contains(&"Win8 Only".to_string()));
+        assert_eq!(
+            rows.iter()
+                .find_map(|r| match r {
+                    Row::Group { name, kind } if name == "Some Web Browser" => Some(*kind),
+                    _ => None,
+                })
+                .unwrap(),
+            Kind::Browser
+        );
+    }
+
+    #[test]
+    fn nothing_found_lists_nothing() {
+        let defs = fixture();
+        let found = vec![false; defs.len()];
+        assert!(app_rows(PAGE, GROUPS, &defs, &found, WinVer(10, 0)).is_empty());
+        // A short `found` (detection cut short) counts the rest as not found.
+        assert!(app_rows(PAGE, GROUPS, &defs, &[], WinVer(10, 0)).is_empty());
+    }
+
+    #[test]
+    fn each_winapp2_row_names_its_one_definition() {
+        let defs = fixture();
+        let found = vec![true; defs.len()];
+        for r in app_rows(PAGE, GROUPS, &defs, &found, WinVer(10, 0)) {
+            if let Row::Item { group, defs: ids, .. } = r
+                && group != "Firefox"
+            {
+                assert_eq!(ids.len(), 1);
+                assert!(ids[0].starts_with("winapp2/"), "{ids:?}");
+            }
+        }
+    }
+
+    /// The Windows tab shows the same rows, in the same order and with the same ticks, as the
+    /// page did before its items came from the definitions: its look is measured against the
+    /// reference screen.
+    #[test]
+    fn the_windows_tab_keeps_its_rows() {
+        let rows = windows_rows();
+        let n = names(&rows);
+        assert_eq!(rows.len(), 50);
+        assert_eq!(
+            n[..11],
+            [
+                "[Microsoft Edge]",
+                "Internet Cache +",
+                "Cookies +",
+                "Internet History +",
+                "Download History +",
+                "Last Download Location +",
+                "Session",
+                "Saved Form Information",
+                "Saved Passwords",
+                "Compact Databases",
+                "[Internet Explorer]",
+            ]
+        );
+        let groups: Vec<(&str, Kind)> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Group { name, kind } => Some((name.as_str(), *kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("Microsoft Edge", Kind::Browser),
+                ("Internet Explorer", Kind::Browser),
+                ("Windows Explorer", Kind::Explorer),
+                ("System", Kind::System),
+                ("Advanced", Kind::Advanced),
+            ]
+        );
+        assert_eq!(n.last().unwrap(), "Wipe Free Space");
+        assert_eq!(defaults(&rows).iter().filter(|on| **on).count(), 21);
+    }
+}
