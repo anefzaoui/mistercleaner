@@ -720,13 +720,17 @@ def tracked(root: Path) -> list[str]:
 
 def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
     """(reading crate, source file or manifest, path it names) for each existing file or folder
-    outside its crate that a crate's code or manifest names. A crate's code is its tracked .rs
-    files and the tracked source files its manifest names, wherever they lie."""
+    outside its crate that a crate's code or manifest names, and for a chain's end point that
+    doesn't exist, the deepest existing folder on its way (the root excepted). A crate's code is
+    its tracked .rs files and the tracked source files its manifest names, wherever they lie."""
     out = []
     files = tracked(root)
     known = set(files)
 
-    def note(name: str, folder: str, by: str, p: Path) -> None:
+    def note(name: str, folder: str, by: str, p: Path, end: bool = False) -> None:
+        if end and not p.exists():
+            # A chain's end that doesn't exist (yet): the deepest existing folder on its way.
+            p = deepest_existing(p, root) or p
         try:
             rel = p.relative_to(root).as_posix()
         except ValueError:
@@ -754,8 +758,12 @@ def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
         for src in sources:
             text = src.read_text(encoding="utf-8", errors="replace")
             is_script = True if script is not None and src == script else None
-            for p in names_in(text, src, crate, root, build_script=is_script):
-                note(name, folder, src.relative_to(root).as_posix(), p)
+            named = named_in(text, src, crate, root, build_script=is_script)
+            by = src.relative_to(root).as_posix()
+            for p in named.found:
+                note(name, folder, by, p)
+            for p in named.ends:
+                note(name, folder, by, p, end=True)
     return sorted(set(out))
 
 
