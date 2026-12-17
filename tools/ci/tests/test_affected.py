@@ -42,6 +42,9 @@ NAMED_ARG = re.compile(r'(\w+)\s*=(?!=)(.*)', re.S)  # `d = env!(...)`, not `a =
 MANIFEST_NAME = re.compile(
     r'\b(?:let(?:\s+mut)?|const|static)\s+(\w+)\s*(?::[^=;]*)?=\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+# `mod x;` with its attributes (a #[path] among them, say), `pub` or not; not `mod x { ... }`.
+MOD_DECL = re.compile(
+    r'^[ \t]*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?(\w+)\s*;', re.M)
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
 UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
 JOIN = re.compile(r'\.join\(\s*"([^"]+)"')
@@ -753,6 +756,22 @@ def names_in(text: str, src: Path, crate: Path, root: Path,
              build_script: bool | None = None) -> list[Path]:
     """named_in()'s paths, all together."""
     return named_in(text, src, crate, root, build_script).all()
+
+
+def module_files(src: Path, text: str, owns_dir: bool) -> list[tuple[Path, bool]]:
+    """The files that may hold the modules `src` declares (`mod x;`), each with whether its own
+    modules sit next to it. `owns_dir`: those of `src` do (a crate's root, a mod.rs, a file a
+    #[path] names), so x.rs or x/mod.rs is in its folder; another file's are in a folder named
+    after it (a.rs: a/x.rs). A #[path] is relative to `src`'s folder."""
+    base = src.parent if owns_dir else src.parent / src.stem
+    out = []
+    for m in MOD_DECL.finditer(text):
+        path = PATH_ATTR.search(m.group(1))
+        if path:
+            out.append((src.parent / path.group(1), True))
+        else:
+            out += [(base / f"{m.group(2)}.rs", False), (base / m.group(2) / "mod.rs", True)]
+    return [(Path(os.path.normpath(p)), owns) for p, owns in out]
 
 
 def manifest_files(crate: Path) -> tuple[list[Path], Path | None]:
