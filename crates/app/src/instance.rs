@@ -151,13 +151,15 @@ impl Instance {
                 tracing::warn!("command channel not opened ({e}): second launches can't reach it");
             }
         }
-        Inbox { rx, ctx }
+        Inbox { rx: Some(rx), ctx }
     }
 }
 
 /// The commands second launches handed over, for the window.
 pub struct Inbox {
-    rx: Receiver<mcl_ipc::Incoming>,
+    /// None once the window closes: a command sent then is answered `gone`, and its launch waits
+    /// for the lock to start a new copy.
+    rx: Option<Receiver<mcl_ipc::Incoming>>,
     ctx: Arc<OnceLock<egui::Context>>,
 }
 
@@ -165,6 +167,16 @@ impl Inbox {
     /// The window exists: each command from now on wakes it.
     pub fn window_is(&self, ctx: &egui::Context) {
         let _ = self.ctx.set(ctx.clone());
+    }
+
+    /// The next command handed over, if any.
+    fn next(&self) -> Option<mcl_ipc::Incoming> {
+        self.rx.as_ref()?.try_recv().ok()
+    }
+
+    /// No more commands: the window is closing.
+    fn close(&mut self) {
+        self.rx = None;
     }
 }
 
@@ -189,13 +201,34 @@ impl Shell {
         Shell { app, inbox }
     }
 
-    fn take(&mut self, cmd: mcl_ipc::Command, ctx: &egui::Context, frame: &eframe::Frame) {
+    /// The commands handed over since the last frame, then the window closing (the user's or a
+    /// second launch's `/exit`). A launch that wants the window, whose command came as the
+    /// window was closing, keeps it open: it was told its command was taken. Once the window
+    /// closes for good, no command is taken any more (they are answered `gone`, and their launch
+    /// starts a new copy once this one has let go of the lock).
+    fn take_all(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let mut wanted = false;
+        while let Some(inc) = self.inbox.next() {
+            wanted |= self.take(inc.cmd, ctx, frame);
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if wanted {
+                tracing::info!("a second launch came as the window was closing: it stays open");
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            } else {
+                self.inbox.close();
+            }
+        }
+    }
+
+    /// One command; whether it wants the window (anything but `/exit`).
+    fn take(&mut self, cmd: mcl_ipc::Command, ctx: &egui::Context, frame: &eframe::Frame) -> bool {
         if cmd.exit {
             // Nothing of the window's needs saving yet; the settings store saves here once it
             // exists (#5).
             tracing::info!("a second launch asked to exit: closing");
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
+            return false;
         }
         match cmd.show.as_deref() {
             Some(asked) => match nav::target(asked) {
@@ -213,7 +246,7 @@ impl Shell {
         }
         if !foreground_allowed() {
             tracing::info!("coming forward left out (MCL_NO_FOREGROUND, a test copy)");
-            return;
+            return true;
         }
         #[cfg(windows)]
         if !crate::win32::come_forward(frame) {
@@ -221,14 +254,13 @@ impl Shell {
         }
         #[cfg(not(windows))]
         let _ = frame;
+        true
     }
 }
 
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        while let Ok(inc) = self.inbox.rx.try_recv() {
-            self.take(inc.cmd, ctx, frame);
-        }
+        self.take_all(ctx, frame);
         self.app.logic(ctx, frame);
     }
 
@@ -243,6 +275,7 @@ impl eframe::App for Shell {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.inbox.close();
         self.app.on_exit(gl);
     }
 
