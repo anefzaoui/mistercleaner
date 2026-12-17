@@ -93,7 +93,9 @@ getrandom = "0.3.4"
 minidump-writer = "0.13.0"
 
 [workspace.lints.rust]
-# Denied everywhere; only crates/app/src/win32.rs (Windows FFI) opts in.
+# Denied everywhere; only crates/app/src/win32.rs (Windows FFI) opts in. Test programs that have
+# to crash or attach on purpose (crates/crash/examples/crashy.rs) allow it in the functions that
+# do it, each with #[allow(unsafe_code)] and a comment saying why.
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
