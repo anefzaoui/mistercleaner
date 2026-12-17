@@ -910,7 +910,7 @@ mod tests {
     /// anything, nor rewrite the rule. The same programs can write in a folder with the rule of a
     /// copy that isn't elevated (the test's own check).
     #[test]
-    fn an_elevated_copys_folders_are_read_only_to_the_users_other_programs() {
+    fn folders_of_an_elevated_copy_are_read_only_to_the_users_other_programs() {
         let tmp = tempfile::tempdir().unwrap();
         let theirs = tmp.path().join("not elevated");
         make_private_dir_as(&theirs, false).unwrap();
