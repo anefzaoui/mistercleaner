@@ -128,3 +128,10 @@ class Manifests(unittest.TestCase):
             (root / "crates" / "notes").mkdir()
             self.assertEqual(affected.load_graph(root).dirs, {"crates/a": "t-a"})
 
+    def test_duplicate_names_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": "", "b": ""})
+            (root / "crates" / "b" / "Cargo.toml").write_text('[package]\nname = "t-a"\n')
+            with self.assertRaises(ValueError):
+                affected.load_graph(root)
+
