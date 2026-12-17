@@ -233,3 +233,87 @@ pub fn memory_registry(text: &str) -> MemoryRegistry {
     }
     reg
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_profile_keeps_every_variable_inside_it() {
+        let root = Path::new(r"E:\fixtures\profile");
+        let env = test_env(root);
+        for (name, _) in mcl_cleaners::env::VARIABLES {
+            let values = env
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} has no value"));
+            for v in values {
+                if *name == "UserName" {
+                    assert_eq!(v, "tester");
+                } else {
+                    assert!(v.starts_with(r"E:\fixtures\profile"), "{name} = {v}");
+                }
+            }
+        }
+        assert_eq!(
+            env.get("LocalLowAppData").unwrap(),
+            [r"E:\fixtures\profile\Users\tester\AppData\LocalLow"]
+        );
+        assert_eq!(
+            env.get("Documents").unwrap(),
+            [r"E:\fixtures\profile\Users\tester\Documents"]
+        );
+        assert_eq!(
+            env.get("ProgramFiles").unwrap(),
+            [
+                r"E:\fixtures\profile\Program Files",
+                r"E:\fixtures\profile\Program Files (x86)"
+            ]
+        );
+    }
+
+    #[test]
+    fn variables_from_an_environment() {
+        let vars = [
+            ("USERPROFILE", r"C:\Home\a"),
+            ("LOCALAPPDATA", r"C:\Home\a\AppData\Local"),
+            ("SYSTEMROOT", r"C:\Windows"),
+            ("PROGRAMFILES", r"C:\Program Files"),
+        ];
+        let get = |n: &str| {
+            vars.iter()
+                .find(|(k, _)| *k == n)
+                .map(|(_, v)| v.to_string())
+        };
+        let env = env_from(get, |name| {
+            (name == "Personal").then(|| r"D:\Moved\Documents".to_string())
+        });
+        // Explorer's own place for a moved folder wins; the profile's folder otherwise.
+        assert_eq!(env.get("Documents").unwrap(), [r"D:\Moved\Documents"]);
+        assert_eq!(env.get("Music").unwrap(), [r"C:\Home\a\Music"]);
+        // A 32-bit system: one Program Files, so one value.
+        assert_eq!(env.get("ProgramFiles").unwrap(), [r"C:\Program Files"]);
+        assert_eq!(env.get("ProgramFiles(x86)").unwrap(), [r"C:\Program Files"]);
+        assert_eq!(
+            env.get("WindowsSystem").unwrap(),
+            [r"C:\Windows\System32", r"C:\Windows\SysWOW64"]
+        );
+        // Not in the environment: left out, never guessed.
+        assert!(env.get("AppData").is_none());
+        assert!(env.get("UserName").is_none());
+    }
+
+    #[test]
+    fn a_test_profiles_registry_list() {
+        let reg = memory_registry(
+            "; keys the test profile has\n\
+             HKCU\\Software\\Vendor\\App\n\
+             HKLM\\SOFTWARE\\Other|InstallPath\n\
+             not a key\n",
+        );
+        let key = |s: &str| RegKey::parse(s).unwrap();
+        assert!(reg.key_exists(&key(r"HKCU\Software\Vendor\App")));
+        assert!(reg.key_exists(&key(r"HKCU\Software\Vendor")));
+        assert!(reg.value_exists(&key(r"HKLM\SOFTWARE\Other"), "installpath"));
+        assert!(!reg.key_exists(&key(r"HKCU\Software\Elsewhere")));
+    }
+}
