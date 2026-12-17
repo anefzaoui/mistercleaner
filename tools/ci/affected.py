@@ -362,3 +362,13 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
                     d.full(f"rule for {r.pattern} names an unknown crate {c}")
                 d.crate(c, f"reads {f} ({r.why})")
                 notes.append(c)
+        if owner is None and not rules:
+            if inert:
+                d.files[f] = "inert"
+                continue
+            d.unmatched.append(f)
+            d.full(f"no rule for {f}")
+            d.files[f] = "unknown: full run"
+            continue
+        d.files[f] = ", ".join(dict.fromkeys(notes))
+
