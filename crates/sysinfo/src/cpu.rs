@@ -1309,8 +1309,21 @@ pub fn summary(f: &CpuFacts) -> Vec<Row> {
     if let Some(m) = f.ident.max_mhz {
         clock.push(format!("{} max", fmt::mhz(m as f64)));
     }
+    let now: Vec<f64> = f.clocks.iter().map(|c| c.1).collect();
+    if !now.is_empty() && !f.loads.is_empty() {
+        // Live: the clock now, then the processor's own figures.
+        let avg = now.iter().sum::<f64>() / now.len() as f64;
+        let max = now.iter().cloned().fold(0.0, f64::max);
+        clock.insert(
+            0,
+            format!("{} average, {} fastest core", fmt::mhz(avg), fmt::mhz(max)),
+        );
+    }
     if !clock.is_empty() {
         rows.push(Row::new("Clock", clock.join(", ")));
+    }
+    if let Some(l) = f.load {
+        rows.push(Row::new("Load", format!("{l:.0} %")).bar(l as f32 / 100.0));
     }
     if let Some(t) = &f.topo {
         let l3: u64 = t
