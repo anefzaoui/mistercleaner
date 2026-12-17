@@ -193,3 +193,7 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.affected["t-app"], "depends on t-mid")
         self.assertNotIn("t-lone", d.affected)
 
+    def test_crate_manifest_is_the_crate(self):
+        d = affected.analyze(["crates/lone/Cargo.toml"], chain())
+        self.assertEqual(d.cargo_args(), "-p t-lone")
+
