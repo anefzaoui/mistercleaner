@@ -319,26 +319,31 @@ fn dedup(list: &mut Vec<String>) {
 }
 
 /// Where the folder `p` found at `t[at..]` ends, or None when it isn't there: as written, or as
-/// `Debug` writes it (each `\` doubled).
-fn prefix_at(t: &[u8], at: usize, p: &[u8]) -> Option<usize> {
-    prefix_written(t, at, p, false).or_else(|| prefix_written(t, at, p, true))
-}
-
-/// [`prefix_at`], with each `\` of the text doubled (`debug`) or not. Told apart rather than
-/// guessed at each separator: a share's path starts with two (`\\server\share`), which a guess
-/// would take for one doubled.
-fn prefix_written(t: &[u8], mut at: usize, p: &[u8], debug: bool) -> Option<usize> {
-    for &want in p {
+/// `Debug` writes it (each `\` doubled), or a mix of both (a line made of pieces written each way).
+/// Each run of separators is told apart as a whole rather than guessed at one by one: a share's
+/// path starts with two (`\\server\share`), which a guess would take for one doubled.
+fn prefix_at(t: &[u8], mut at: usize, p: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while let Some(&want) = p.get(i) {
+        if is_separator(want) {
+            let run = p[i..].iter().take_while(|&&b| is_separator(b)).count();
+            let got = t.get(at..)?.iter().take_while(|&&b| is_separator(b));
+            let doubled = got.clone().take(2 * run).filter(|&&b| b == b'\\').count() == 2 * run;
+            if doubled {
+                at += 2 * run;
+            } else if got.count() >= run {
+                at += run;
+            } else {
+                return None;
+            }
+            i += run;
+            continue;
+        }
         let &got = t.get(at)?;
-        if is_separator(want) && is_separator(got) {
-            at += match (debug, got) {
-                (true, b'\\') if t.get(at + 1) == Some(&b'\\') => 2,
-                (true, b'\\') => return None,
-                _ => 1,
-            };
-        } else if got.eq_ignore_ascii_case(&want) || (want == b':' && got == b'$') {
+        if got.eq_ignore_ascii_case(&want) || (want == b':' && got == b'$') {
             // `C$` is drive C: in a share's path (`\\host\C$\Users\…`).
             at += 1;
+            i += 1;
         } else {
             return None;
         }
