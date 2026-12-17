@@ -217,3 +217,9 @@ class Analyze(unittest.TestCase):
                   ".github/actions/affected/action.yml"):
             self.assertEqual(affected.analyze([f], chain()).mode, "full", f)
 
+    def test_unknown_file_runs_everything(self):
+        d = affected.analyze(["crates/app/src/lib.rs", "build/new-thing.sh"], chain())
+        self.assertEqual(d.mode, "full")
+        self.assertEqual(d.unmatched, ["build/new-thing.sh"])
+        self.assertEqual(d.files["build/new-thing.sh"], "unknown: full run")
+
