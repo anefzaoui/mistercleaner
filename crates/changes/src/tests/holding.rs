@@ -539,14 +539,21 @@ fn a_forged_created_key_in_the_journal_is_never_removed() {
     forge(&env, |lines| {
         for l in lines.iter_mut() {
             if l["t"] == "intent" {
-                let keys = l["step"]["created_keys"].as_array_mut().expect("created keys");
-                keys.push(serde_json::json!({"root": "HKLM", "path": r"SOFTWARE\Policies\Precious"}));
+                let keys = l["step"]["created_keys"]
+                    .as_array_mut()
+                    .expect("created keys");
+                keys.push(
+                    serde_json::json!({"root": "HKLM", "path": r"SOFTWARE\Policies\Precious"}),
+                );
             }
         }
     });
     let (mut engine, _) = env.reopen();
     let undo = engine.undo_batch(1, UndoOptions::default());
     assert_eq!(undo.undone, vec![(1, 1)], "{:?}", undo.failed);
-    assert!(!env.fake.key_exists(&hklm(r"SOFTWARE\Vendor")), "what the write made goes");
+    assert!(
+        !env.fake.key_exists(&hklm(r"SOFTWARE\Vendor")),
+        "what the write made goes"
+    );
     assert!(env.fake.key_exists(&precious), "the forged key stays");
 }
