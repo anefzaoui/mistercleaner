@@ -71,6 +71,7 @@
 mod engine;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+mod hives;
 pub mod journal;
 mod model;
 mod protect;
