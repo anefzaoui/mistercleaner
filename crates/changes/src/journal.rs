@@ -316,6 +316,33 @@ impl Journal {
     }
 }
 
+/// Sets a journal that can't be opened (damaged, [`JournalError::Corrupt`]) aside, untouched, as
+/// `journal.damaged-<n>.jsonl` in the same folder, so a new one can start; returns where it went.
+/// The holding area stays as it is: its items keep their batch folders, and new batches are
+/// numbered after them. Refused while an engine holds the journal ([`JournalError::Busy`]).
+pub fn set_aside(dir: &Path) -> Result<std::path::PathBuf, JournalError> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(JournalError::Busy),
+        Err(TryLockError::Error(e)) => return Err(e.into()),
+    }
+    let mut n = 1;
+    let to = loop {
+        let to = dir.join(format!("journal.damaged-{n}.jsonl"));
+        if fs::symlink_metadata(&to).is_err() {
+            break to;
+        }
+        n += 1;
+    };
+    fs::rename(dir.join(FILE), &to)?;
+    Ok(to)
+}
+
 /// Reads a journal without opening it for writing (a support tool, a test): its records, a cut
 /// last line left out.
 pub fn read(path: &Path) -> Result<Vec<Record>, JournalError> {
