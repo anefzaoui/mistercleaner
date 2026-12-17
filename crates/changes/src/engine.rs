@@ -782,6 +782,9 @@ impl<S: System> Engine<S> {
         if protect::has_dot_part(path) || root.is_some_and(protect::has_dot_part) {
             return Err(Refusal::DotPart);
         }
+        if protect::names_stream(path) || root.is_some_and(protect::names_stream) {
+            return Err(Refusal::Stream);
+        }
         // By spelling first (cheap, and what the identity can't see when the path is missing).
         let mut forms = vec![protect::normal(path)];
         if let Ok(real) = self.sys.canonical_path(path) {
