@@ -46,7 +46,8 @@ fn icon_of(kind: Kind) -> GroupIcon {
 /// A development switch, read in debug builds and with the `dev` feature only (as
 /// `MCL_DATA_DIR`): `MCL_CUSTOM_TAB=applications` opens the Applications tab,
 /// `MCL_CUSTOM_SCROLL=<row>` scrolls its list to that row, `MCL_ANALYZE=1` starts Analyze, so a
-/// test copy shows those states without any click.
+/// test copy shows those states without any click. The two that start work (the tab looks for
+/// the installed applications) do so only on a test profile (`MCL_TEST_PROFILE`).
 fn dev_switch(name: &str) -> Option<String> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
         return None;
@@ -91,13 +92,30 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     };
     if !st.custom_started {
         st.custom_started = true;
-        if dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications")) {
+        let apps_tab =
+            dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications"));
+        let analyze = dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1");
+        // Without a click, nothing reads the real profile: these run on a test profile only.
+        let allowed = if apps_tab || analyze {
+            crate::cleaning::account::switches_allowed()
+                .map_err(|why| {
+                    tracing::warn!(
+                        "Custom Clean: MCL_CUSTOM_TAB and MCL_ANALYZE refused: {why}; they run \
+                         on a test profile only"
+                    );
+                })
+                .is_ok()
+        } else {
+            false
+        };
+        if allowed && apps_tab {
             st.custom_tab = 1;
+            st.custom.find_apps(&wake);
         }
         if let Some(row) = dev_switch("MCL_CUSTOM_SCROLL").and_then(|v| v.parse().ok()) {
             st.custom_scroll = row;
         }
-        if dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1") {
+        if allowed && analyze {
             st.custom.analyze(&wake);
         }
     }
@@ -114,10 +132,16 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         if ui
             .interact(tab, ui.scope_id().with(("ctab", i)), Sense::click())
             .clicked()
-            && st.custom_tab != i
         {
-            st.custom_tab = i;
-            st.custom_scroll = 0;
+            // The Applications tab looks for the installed applications once, in the
+            // background; a click on it after a failed search tries again.
+            if i == 1 {
+                st.custom.find_apps(&wake);
+            }
+            if st.custom_tab != i {
+                st.custom_tab = i;
+                st.custom_scroll = 0;
+            }
         }
         let on = st.custom_tab == i;
         let bg = if on { t.left_bg } else { t.tab_off };
@@ -132,7 +156,6 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let tab = if st.custom_tab == 0 {
         Tab::Windows
     } else {
-        st.custom.find_apps(&wake);
         Tab::Applications
     };
     let (rows, states) = st.custom.rows(tab);
@@ -219,6 +242,24 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             t.item_off,
             t.left_bg,
         );
+    } else if tab == Tab::Applications && rows.is_empty() && st.custom.apps_failed() {
+        // The search failed inside Mister Cleaner; the log says why.
+        for (n, line) in [
+            "The applications couldn't be listed.",
+            "Click the tab to try again.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            text::draw(
+                ui,
+                at(135.0, TREE_TOP + 2.0 + ROW_H * n as f32),
+                line,
+                UI,
+                t.item_off,
+                t.left_bg,
+            );
+        }
     }
     ui.set_clip_rect(clip);
     let total_rows = rows.len();
@@ -275,6 +316,22 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             }
             let seen = format!("{} files and folders looked at", count_text(a.entries()));
             panel_line(ui, o, 2, &seen, false);
+        }
+        Run::Failed => {
+            panel_line(
+                ui,
+                o,
+                0,
+                "Analyze couldn't finish: something went wrong inside Mister Cleaner.",
+                true,
+            );
+            panel_line(
+                ui,
+                o,
+                1,
+                "Nothing was changed. Click Analyze to try again; the log has the details.",
+                false,
+            );
         }
         Run::Done(report) => {
             progress_bar(ui, o, 1.0);
@@ -466,7 +523,19 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
             Rect::from_min_max(o + vec2(331.0, y), o + vec2(COL_SIZE - 80.0, y + ROW_H))
                 .intersect(clip),
         );
-        text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, t.content_bg);
+        let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, t.content_bg);
+        // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
+        // be short, and a "0 bytes" may not mean empty.
+        if f.skipped > 0 {
+            text::draw(
+                ui,
+                pos2(cell.max.x + 6.0, o.y + y + 2.0),
+                &format!("({} skipped)", count_text(f.skipped)),
+                UI,
+                t.panel_dim,
+                t.content_bg,
+            );
+        }
         ui.set_clip_rect(clip);
         if f.not_yet {
             text::draw_right(
