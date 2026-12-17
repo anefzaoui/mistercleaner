@@ -7,6 +7,7 @@ use crate::metrics as m;
 use crate::nav::Section;
 use crate::pages;
 use crate::text::{self, LINK, TITLE, UI};
+use crate::theme;
 
 pub struct App {
     pub section: Section,
@@ -16,17 +17,27 @@ pub struct App {
     pub state: pages::PageState,
     /// The header's logo, uploaded on the first frame.
     logo: Option<egui::TextureHandle>,
+    /// Whether Windows' apps are dark, read at start and again when Windows' theme changes.
+    system_dark: bool,
+    /// Windows' theme as the window last reported it (it reports a change of the app theme).
+    seen_system: Option<egui::Theme>,
+    /// The theme the window and its title bar were last set to.
+    applied: Option<bool>,
 }
 
 impl App {
-    pub fn new(start: Option<(Section, Option<String>)>) -> App {
+    pub fn new(start: Option<(Section, Option<String>)>, choice: theme::Choice) -> App {
         let mut app = App {
             section: Section::Health,
             page: [0; Section::ALL.len()],
             sys: system_lines(),
             state: pages::PageState::default(),
             logo: None,
+            system_dark: system_dark(),
+            seen_system: None,
+            applied: None,
         };
+        app.state.theme = choice;
         if let Some((s, page)) = start {
             app.section = s;
             if let Some(id) = page
@@ -38,9 +49,42 @@ impl App {
         app
     }
 
+    /// Picks the theme for this frame: the user's choice, or Windows' app theme (read again when
+    /// the window reports that Windows' theme changed). On a change, the window's title bar follows.
+    fn apply_theme(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let seen = ctx.system_theme();
+        if seen != self.seen_system {
+            self.seen_system = seen;
+            self.system_dark = system_dark();
+            // Windows' change may have redrawn the title bar in its own theme: set ours again.
+            self.applied = None;
+        }
+        let dark = self.state.theme.dark(self.system_dark);
+        if self.applied == Some(dark) {
+            return;
+        }
+        self.applied = Some(dark);
+        // egui's own visuals stay light (lib.rs): the app draws every pixel from theme.rs, and
+        // egui's dark visuals would change how it shades the edges of small circles.
+        theme::set(dark);
+        // The title bar: winit's window theme (it themes the window as Windows' app mode at
+        // start and at every change of it, and would win over the DWM attribute alone), then
+        // the DWM attribute. Neither activates the window.
+        ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(if dark {
+            egui::SystemTheme::Dark
+        } else {
+            egui::SystemTheme::Light
+        }));
+        #[cfg(windows)]
+        crate::win32::title_bar(frame, dark);
+        #[cfg(not(windows))]
+        let _ = frame;
+    }
+
     fn header(&mut self, ui: &Ui, o: Pos2, w: f32) {
+        let t = theme::get();
         let r = Rect::from_min_size(o, vec2(w, m::HEADER_H));
-        ui.painter().rect_filled(r, 0.0, m::HEADER_BG);
+        ui.painter().rect_filled(r, 0.0, t.header_bg);
         // The logo, drawn 1:1 (a 50 px image built for this spot by tools/icon/build_icon.py).
         let logo = self.logo.get_or_insert_with(|| {
             let im = image::load_from_memory(include_bytes!("../assets/icons/app/header-50.png"))
@@ -54,13 +98,13 @@ impl App {
         let at = Rect::from_min_size(o + vec2(m::LOGO.0, m::LOGO.1), vec2(m::LOGO.2, m::LOGO.2));
         let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         ui.painter().image(logo.id(), at, uv, egui::Color32::WHITE);
-        let bg = m::HEADER_BG;
+        let bg = t.header_bg;
         text::draw(
             ui,
             o + vec2(m::TITLE_POS.0, m::TITLE_POS.1),
             "Mister Cleaner",
             TITLE,
-            m::HEADER_TITLE,
+            t.header_title,
             bg,
         );
         let bits = if cfg!(target_pointer_width = "64") {
@@ -74,7 +118,7 @@ impl App {
             o + vec2(m::VERSION_POS.0, m::VERSION_POS.1),
             &version,
             UI,
-            m::HEADER_SUB,
+            t.header_sub,
             bg,
         );
         let right = o.x + w - m::SYS_RIGHT_MARGIN;
@@ -84,7 +128,7 @@ impl App {
             o.y + m::SYS_TOP.0,
             &self.sys.0,
             UI,
-            m::HEADER_SUB,
+            t.header_sub,
             bg,
         );
         text::draw_right(
@@ -93,7 +137,7 @@ impl App {
             o.y + m::SYS_TOP.1,
             &self.sys.1,
             UI,
-            m::HEADER_SUB,
+            t.header_sub,
             bg,
         );
     }
@@ -103,7 +147,8 @@ impl App {
             o + vec2(0.0, m::HEADER_H),
             vec2(m::SIDEBAR_W, h - m::HEADER_H),
         );
-        ui.painter().rect_filled(side, 0.0, m::SIDEBAR_BG);
+        let t = theme::get();
+        ui.painter().rect_filled(side, 0.0, t.sidebar_bg);
         let n = Section::ALL.len();
         let sel_i = Section::ALL.iter().position(|s| *s == self.section);
         for (i, s) in Section::ALL.into_iter().enumerate() {
@@ -118,17 +163,17 @@ impl App {
             }
             let sel = self.section == s;
             let bg = if sel {
-                m::SIDEBAR_SEL
+                t.sidebar_sel
             } else if resp.hovered() {
-                m::SIDEBAR_HOVER
+                t.sidebar_hover
             } else {
-                m::SIDEBAR_BG
+                t.sidebar_bg
             };
             let p = ui.painter();
             if sel {
                 p.rect_filled(item.with_max_y(item.max.y + 1.0), 0.0, bg);
             } else {
-                if bg != m::SIDEBAR_BG {
+                if bg != t.sidebar_bg {
                     p.rect_filled(item, 0.0, bg);
                 }
                 // Its separator, unless the item above is selected and covers it.
@@ -136,14 +181,14 @@ impl App {
                     p.rect_filled(
                         Rect::from_min_size(item.min, vec2(item.width(), 1.0)),
                         0.0,
-                        m::SIDEBAR_SEP,
+                        t.sidebar_sep,
                     );
                 }
                 if i == n - 1 {
                     p.rect_filled(
                         Rect::from_min_size(item.left_bottom(), vec2(item.width(), 1.0)),
                         0.0,
-                        m::SIDEBAR_SEP,
+                        t.sidebar_sep,
                     );
                 }
             }
@@ -153,36 +198,38 @@ impl App {
                 o + vec2(m::SIDEBAR_ICON_CX + d, top + icon_cy + d),
                 vec2(32.0, 32.0),
             );
-            crate::icons::section(p, s, icon, m::SIDEBAR_LABEL, bg);
+            crate::icons::section(p, s, icon, t.sidebar_label, bg);
             text::draw_centered(
                 ui,
                 o.x + m::SIDEBAR_CX + d,
                 o.y + top + label_top + d,
                 s.label(),
                 UI,
-                m::SIDEBAR_LABEL,
+                t.sidebar_label,
                 bg,
             );
         }
     }
 
     fn bottom_bar(&self, ui: &Ui, r: Rect) {
-        ui.painter().rect_filled(r, 0.0, m::HEADER_BG);
+        let t = theme::get();
+        ui.painter().rect_filled(r, 0.0, t.header_bg);
         text::draw_right(
             ui,
             r.max.x - m::LINK_RIGHT_MARGIN,
             r.min.y + m::LINK_TOP,
             "Check for updates",
             LINK,
-            egui::Color32::WHITE,
-            m::HEADER_BG,
+            t.link,
+            t.header_bg,
         );
-        crate::icons::size_grip(ui.painter(), r.max);
+        crate::icons::size_grip(ui.painter(), r.max, t.grip_light, t.grip_dark);
     }
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        self.apply_theme(ui.ctx(), frame);
         let full = ui.max_rect();
         let o = full.min;
         let content = Rect::from_min_max(
@@ -190,7 +237,8 @@ impl eframe::App for App {
             pos2(full.max.x, full.max.y - m::BOTTOM_H),
         );
         let bottom = Rect::from_min_max(pos2(content.min.x, content.max.y), full.max);
-        ui.painter().rect_filled(content, 0.0, m::CONTENT_BG);
+        ui.painter()
+            .rect_filled(content, 0.0, theme::get().content_bg);
         self.header(ui, o, full.width());
         self.sidebar(ui, o, full.height());
         self.bottom_bar(ui, bottom);
@@ -200,6 +248,17 @@ impl eframe::App for App {
             self.page[s as usize] = new;
         }
     }
+}
+
+/// Whether Windows' apps are dark (light where Windows has no such setting).
+#[cfg(windows)]
+pub fn system_dark() -> bool {
+    crate::win32::apps_use_dark_theme()
+}
+
+#[cfg(not(windows))]
+pub fn system_dark() -> bool {
+    false
 }
 
 #[cfg(windows)]
