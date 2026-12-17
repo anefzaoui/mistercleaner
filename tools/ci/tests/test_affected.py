@@ -32,6 +32,9 @@ INCLUDE_CONCAT_DIR = re.compile(
     r'include(?:_str|_bytes)?!\(\s*concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
 INCLUDE_CONCAT = re.compile(r'include(?:_str|_bytes)?!\(\s*concat!\(\s*"([^"]+)"')
 MANIFEST_CONCAT = re.compile(r'concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
+# format!("{}/../../x", env!("CARGO_MANIFEST_DIR")): the text after the crate's folder.
+MANIFEST_FORMAT = re.compile(
+    r'format!\(\s*"\{\}([^"]*)"\s*,\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
 UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
@@ -46,6 +49,17 @@ STEP = re.compile(
     r'|\.ancestors\(\)\s*\.nth\(\s*(?P<nth>\d+)\s*\)'
     r'|\.join\(\s*"(?P<join>[^"]+)"\s*\)'
     r'|\.unwrap\(\)|\.expect\(\s*"[^"]*"\s*\)|\?|\.to_path_buf\(\)|\.to_owned\(\))')
+
+
+def manifest_formats(text: str, crate: Path) -> list[Path]:
+    """The paths `format!("{}...", env!("CARGO_MANIFEST_DIR"), ...)` builds. A further `{...}`
+    can't be known here: the folder before it stands for every file it could name."""
+    out = []
+    for m in MANIFEST_FORMAT.findall(text):
+        if "{" in m:
+            m = m.split("{", 1)[0].rsplit("/", 1)[0]
+        out.append(crate / m.lstrip("/"))
+    return out
 
 
 def manifest_chains(text: str, crate: Path) -> list[Path]:
