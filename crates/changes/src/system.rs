@@ -127,15 +127,31 @@ pub struct KeyInfo {
 }
 
 /// A file or folder's identity: what two spellings of one path share (a short name, a trailing
-/// dot, `\\?\`), and what two hard links of one file share.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// dot, `\\?\`), and what two hard links of one file share. The journal keeps the one the
+/// preview read, so a change is made, and undone, only on that file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FileId {
     /// The volume's serial number.
     pub volume: u64,
     /// The file's id on it (`FILE_ID_INFO`, 128 bits; the 64-bit index on FAT and Windows 7).
+    #[serde(with = "hex128")]
     pub id: u128,
     /// Its hard links (`nNumberOfLinks`); 1 for a folder.
     pub links: u32,
+}
+
+/// A 128-bit number as hex text in the journal (JSON numbers don't hold it exactly).
+mod hex128 {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(n: &u128, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("{n:032x}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u128, D::Error> {
+        let text = String::deserialize(d)?;
+        u128::from_str_radix(&text, 16).map_err(serde::de::Error::custom)
+    }
 }
 
 /// A restore point Windows made.
