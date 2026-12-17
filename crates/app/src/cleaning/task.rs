@@ -249,3 +249,188 @@ fn run(
         elapsed: started.elapsed(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cleaning::account::{memory_registry, test_env};
+    use std::path::Path;
+
+    /// Fixture definitions, leaked to live as long as the vendored ones do.
+    fn defs(ini: &str) -> &'static [Item] {
+        let p = mcl_cleaners::winapp2::parse("fixture.ini", ini);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        Box::leak(p.items.into_boxed_slice())
+    }
+
+    fn loader(defs: &'static [Item]) -> Loader {
+        Box::new(move || defs)
+    }
+
+    /// A test profile in a temporary folder, with `registry` as its registry list.
+    fn account(root: &Path, registry: &str) -> Arc<Account> {
+        let root = mcl_cleaners::real_path(root).unwrap();
+        Arc::new(Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry(registry)),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            test_profile: Some(root),
+        })
+    }
+
+    fn file(root: &Path, rel: &str, size: usize) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, vec![b'x'; size]).unwrap();
+    }
+
+    /// Waits for a result, a few seconds at most; the thread ends on its own.
+    fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(t) = poll() {
+                return t;
+            }
+            assert!(Instant::now() < until, "no result in time");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    const INI: &str = "\
+[Alpha Logs *]\nLangSecRef=3024\nDetectFile=%ProgramFiles%\\Alpha\nFileKey1=%LocalAppData%\\Alpha|*.log\n\
+[Beta Cache *]\nLangSecRef=3023\nDetect=HKCU\\Software\\Beta\nFileKey1=%AppData%\\Beta|*.tmp|RECURSE\nRegKey1=HKCU\\Software\\Beta|MRU\n\
+[Gamma *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Gamma\nFileKey1=%LocalAppData%\\Gamma|*\n";
+
+    #[test]
+    fn detection_lists_the_found_applications() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Alpha by its folder, Beta by its registry key; Gamma isn't installed.
+        std::fs::create_dir_all(tmp.path().join(r"Program Files\Alpha")).unwrap();
+        let acc = account(tmp.path(), "HKCU\\Software\\Beta\n");
+        let (tx, woken) = mpsc::channel();
+        let d = Detecting::start(loader(defs(INI)), acc, move || {
+            let _ = tx.send(());
+        });
+        let rows = wait(|| d.poll());
+        woken.recv_timeout(Duration::from_secs(5)).unwrap();
+        let labels: Vec<String> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Group { name, .. } => format!("[{name}]"),
+                Row::Item { label, .. } => label.clone(),
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            ["[Multimedia]", "Beta Cache", "[Utilities]", "Alpha Logs"]
+        );
+        // Taken once.
+        assert!(d.poll().is_none());
+    }
+
+    #[test]
+    fn analyze_reports_files_sizes_and_registry_per_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let local = r"Users\tester\AppData\Local";
+        let roaming = r"Users\tester\AppData\Roaming";
+        file(root, &format!(r"{local}\Alpha\a.log"), 100);
+        file(root, &format!(r"{local}\Alpha\b.log"), 20);
+        file(root, &format!(r"{local}\Alpha\keep.txt"), 7);
+        file(root, &format!(r"{roaming}\Beta\x.tmp"), 3);
+        file(root, &format!(r"{roaming}\Beta\sub\y.tmp"), 4);
+        let acc = account(root, "HKCU\\Software\\Beta|MRU\n");
+        let selected = vec![
+            Selected {
+                label: "Utilities - Alpha Logs".into(),
+                defs: vec!["winapp2/Alpha Logs".into()],
+            },
+            Selected {
+                label: "Multimedia - Beta Cache".into(),
+                defs: vec!["winapp2/Beta Cache".into()],
+            },
+            // A second row naming the same definition: counted once, for the first row.
+            Selected {
+                label: "Again - Alpha".into(),
+                defs: vec!["winapp2/Alpha Logs".into()],
+            },
+            Selected {
+                label: "System - Clipboard".into(),
+                defs: vec![],
+            },
+        ];
+        let a = Analyzing::start(selected, loader(defs(INI)), acc, || {});
+        let report = wait(|| a.poll());
+        assert_eq!(report.stopped, None);
+        let f = &report.findings;
+        assert_eq!(f.len(), 4);
+        assert_eq!((f[0].files, f[0].bytes, f[0].registry), (2, 120, 0));
+        assert_eq!((f[1].files, f[1].bytes, f[1].registry), (2, 7, 1));
+        assert_eq!((f[2].files, f[2].bytes), (0, 0));
+        assert!(f[3].not_yet && !f[0].not_yet);
+        assert_eq!((report.files(), report.bytes()), (4, 127));
+        // Nothing changed on the disk.
+        assert!(root.join(local).join(r"Alpha\a.log").exists());
+        assert!(root.join(roaming).join(r"Beta\sub\y.tmp").exists());
+    }
+
+    #[test]
+    fn analyze_shows_its_progress_and_stops_when_cancelled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for i in 0..50 {
+            file(root, &format!(r"Users\tester\AppData\Local\Gamma\f{i}"), 1);
+        }
+        let acc = account(root, "");
+        let selected = vec![Selected {
+            label: "Applications - Gamma".into(),
+            defs: vec!["winapp2/Gamma".into()],
+        }];
+        // The definitions are handed over only once the test says so: the cancel comes first.
+        let (open, gate) = mpsc::channel::<()>();
+        let fixture = defs(INI);
+        let a = Analyzing::start(
+            selected,
+            Box::new(move || {
+                gate.recv().unwrap();
+                fixture
+            }),
+            acc,
+            || {},
+        );
+        assert_eq!(a.fraction(), 0.0);
+        assert_eq!(a.current(), None);
+        assert!(a.poll().is_none());
+        a.cancel();
+        assert!(a.is_cancelled());
+        open.send(()).unwrap();
+        let report = wait(|| a.poll());
+        assert_eq!(report.stopped, Some(Stopped::Cancelled));
+        assert_eq!(report.files(), 0);
+        // Once its items were handed over, the row it was on is known.
+        assert_eq!(a.current(), Some("Applications - Gamma"));
+    }
+
+    #[test]
+    fn analyze_without_cancel_finishes_the_same_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for i in 0..50 {
+            file(root, &format!(r"Users\tester\AppData\Local\Gamma\f{i}"), 2);
+        }
+        let a = Analyzing::start(
+            vec![Selected {
+                label: "Applications - Gamma".into(),
+                defs: vec!["winapp2/Gamma".into()],
+            }],
+            loader(defs(INI)),
+            account(root, ""),
+            || {},
+        );
+        let report = wait(|| a.poll());
+        assert_eq!(report.stopped, None);
+        assert_eq!((report.files(), report.bytes()), (50, 100));
+        assert!(a.entries() >= 50, "{}", a.entries());
+    }
+}
