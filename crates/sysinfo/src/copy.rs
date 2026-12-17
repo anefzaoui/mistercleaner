@@ -248,3 +248,13 @@ pub fn item_text(page: &Page, s: usize, i: usize, hide_private: bool) -> String 
         (p.item() == Some((s, i))).then(|| 0..t.chars().count())
     })
 }
+
+/// A table's row `r` (1 and on; 0 is the header) under the header.
+pub fn table_row_text(page: &Page, s: usize, i: usize, r: usize, hide_private: bool) -> String {
+    render(page, hide_private, |_, p, t| match p {
+        Piece::Cell(ps, pi, pr, _) if (ps, pi) == (s, i) && (pr == 0 || pr == r) => {
+            Some(0..t.chars().count())
+        }
+        _ => None,
+    })
+}
