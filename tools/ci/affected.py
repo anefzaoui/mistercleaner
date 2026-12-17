@@ -213,6 +213,21 @@ def members(root: Path, workspace: dict) -> list[Path]:
     return out
 
 
+def package_id_name(spec: str) -> str:
+    """The crate name in a package id ([replace]'s keys): "name", "name:version", "name@version",
+    or a URL with the name after `#` ("https://github.com/rust-lang/crates.io-index#winit@0.30.0").
+    A URL whose `#` holds only a version, or that has no `#`, is named by its last folder."""
+    url, hash_, frag = spec.partition("#")
+    if not hash_:
+        if "://" not in url:
+            return re.split(r"[:@]", spec)[0]
+        frag = ""
+    name = re.split(r"[:@]", frag)[0]
+    if name and not name[0].isdigit():
+        return name
+    return url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+
+
 def patched_names(root: Path, top: dict, by_dir: dict[Path, str]) -> dict[str, str]:
     """Outside crates a member replaces ([patch.<source>] or [replace] with a path): the crate's
     name -> the member. A crate that depends on that name by version builds with the member."""
