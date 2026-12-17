@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn a_drive_inside_a_path_is_refused() {
         let env = Env::new()
-            .with("LocalAppData", r"C:\Users\a\AppData\Local")
+            .with("LocalAppData", r"C:\Data\a\Local")
             .with("SystemDrive", "C:");
         for raw in [
             r"%LocalAppData%\%SystemDrive%\Windows",
