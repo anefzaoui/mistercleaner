@@ -95,3 +95,7 @@ class Manifests(unittest.TestCase):
                      '[workspace.dependencies]\nt-a = { path = "crates/a" }\n')
         self.assertEqual(g.deps["t-b"], {"t-a"})
 
+    def test_renamed_dependency(self):
+        g = graph_of({"a": "", "b": '[dependencies]\nother = { path = "../a", package = "t-a" }\n'})
+        self.assertEqual(g.deps["t-b"], {"t-a"})
+
