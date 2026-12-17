@@ -67,3 +67,19 @@ jobs:
       - name: tools/ci/tests
         run: python3 -I -m unittest discover -s tools/ci/tests
 
+  build:
+    name: rust (${{ matrix.os }})
+    needs: plan
+    if: needs.plan.outputs.rust == 'true'
+    runs-on: ${{ matrix.os }}
+    # A cold build takes about 7 minutes; a hung runner is cut off instead of running for hours.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
