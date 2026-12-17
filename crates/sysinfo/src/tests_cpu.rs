@@ -185,3 +185,67 @@ fn each_thread_reads_its_apic_id_and_core_type() {
     let t = Thread::read(&Leaves(v));
     assert_eq!((t.apic, t.core_type), (6, None));
 }
+
+// ---- GetLogicalProcessorInformationEx's buffer, built as a 64-bit process gets it ----
+
+fn record(rel: u32, body: &[u8]) -> Vec<u8> {
+    let mut r = rel.to_le_bytes().to_vec();
+    r.extend(((body.len() + 8) as u32).to_le_bytes());
+    r.extend(body);
+    r
+}
+
+fn affinity(mask: u64, group: u16) -> Vec<u8> {
+    let mut a = mask.to_le_bytes().to_vec();
+    a.extend(group.to_le_bytes());
+    a.extend([0u8; 6]);
+    a
+}
+
+fn processor(rel: u32, smt: bool, class: u8, mask: u64) -> Vec<u8> {
+    let mut b = vec![smt as u8, class];
+    b.extend([0u8; 20]);
+    b.extend(1u16.to_le_bytes());
+    b.extend(affinity(mask, 0));
+    record(rel, &b)
+}
+
+fn cache(level: u8, kind: u32, size: u32, ways: u8, mask: u64) -> Vec<u8> {
+    let mut b = vec![level, ways];
+    b.extend(64u16.to_le_bytes());
+    b.extend(size.to_le_bytes());
+    b.extend(kind.to_le_bytes());
+    b.extend([0u8; 18]);
+    b.extend(1u16.to_le_bytes());
+    b.extend(affinity(mask, 0));
+    record(2, &b)
+}
+
+/// A small hybrid: core 0 a performance core with two threads (0, 1), cores 1 and 2 efficient
+/// (2, 3); per-core L1 data and L2, one L3; one NUMA node, one group of 4.
+fn glpi() -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(processor(0, true, 1, 0b0011));
+    b.extend(processor(0, false, 0, 0b0100));
+    b.extend(processor(0, false, 0, 0b1000));
+    b.extend(processor(3, false, 0, 0b1111));
+    b.extend(cache(1, 2, 48 << 10, 12, 0b0011));
+    b.extend(cache(1, 2, 32 << 10, 8, 0b0100));
+    b.extend(cache(1, 2, 32 << 10, 8, 0b1000));
+    b.extend(cache(2, 0, 2 << 20, 16, 0b0011));
+    b.extend(cache(2, 0, 4 << 20, 16, 0b1100));
+    b.extend(cache(3, 0, 36 << 20, 12, 0b1111));
+    let mut numa = 0u32.to_le_bytes().to_vec();
+    numa.extend([0u8; 18]);
+    numa.extend(1u16.to_le_bytes());
+    numa.extend(affinity(0b1111, 0));
+    b.extend(record(1, &numa));
+    let mut group = 1u16.to_le_bytes().to_vec();
+    group.extend(1u16.to_le_bytes());
+    group.extend([0u8; 20]);
+    group.extend([4u8, 4]);
+    group.extend([0u8; 38]);
+    group.extend(0b1111u64.to_le_bytes());
+    b.extend(record(4, &group));
+    b
+}
