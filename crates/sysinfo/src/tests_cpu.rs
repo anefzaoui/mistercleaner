@@ -355,3 +355,16 @@ fn the_microcode_revision_reads_from_four_or_eight_bytes() {
     assert_eq!(cpu::microcode(&b(&[0; 8])), None);
     assert_eq!(cpu::microcode(&RegValue::Dword(5)), None);
 }
+
+#[test]
+fn names_lose_their_marks_and_clock() {
+    assert_eq!(
+        cpu::short_name("Intel(R) Core(TM) i7-4790K CPU @ 4.00GHz"),
+        "Intel Core i7-4790K"
+    );
+    assert_eq!(
+        cpu::short_name("13th Gen Intel(R) Core(TM) i9-13900K"),
+        "13th Gen Intel Core i9-13900K"
+    );
+    assert_eq!(cpu::short_name("AMD Ryzen 9 7950X 16-Core Processor"), "AMD Ryzen 9 7950X");
+}
