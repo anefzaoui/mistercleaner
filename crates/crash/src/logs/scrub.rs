@@ -8,6 +8,12 @@
 //! `TEMP` holds; any other account's name shows as `<user>`, its root kept, so a line still says
 //! it was another account's folder. The folders that are no one's (`Public`, `Default`, `All
 //! Users`) stay as they are.
+//!
+//! A folder may be written by another path than its variable's: a folder held open gives its
+//! real path, links resolved (the data folder's, on a profile moved to another disk by a
+//! junction: `D:\Ann\...` for `C:\Users\Ann\...`), and a share's path may come as
+//! `\\?\UNC\server\share\...`. This account's folders are found by those too
+//! ([`Homes::of_this_account`] asks the disk once, when the log starts).
 
 use std::ffi::OsString;
 
