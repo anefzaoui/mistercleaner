@@ -37,6 +37,7 @@ PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
 UP_LITERAL = re.compile(r'"((?:\.\./)+[\w.][^"\\]*)"')
 JOIN = re.compile(r'\.join\(\s*"([^"]+)"')
+JOIN_CHAIN = re.compile(r'(?:\.join\(\s*"[^"]+"\s*\)\s*){2,}')
 # The crate's folder and the steps a path takes from it: `Path::new(...)`'s closing bracket (first
 # only), `.parent()`, `.ancestors().nth(n)`, `.join("...")`, and what unwraps or copies them.
 MANIFEST_DIR = re.compile(r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)')
@@ -577,6 +578,8 @@ def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
         b = Path(os.path.normpath(b))
         if crate not in b.parents and b != crate and b.is_dir():
             found += [b / m for m in JOIN.findall(text)]
+            # Chained joins, whole (`root.join("docs").join("x.json")`); each piece above too.
+            found += [b.joinpath(*JOIN.findall(c)) for c in JOIN_CHAIN.findall(text)]
     return [Path(os.path.normpath(p)) for p in found]
 
 
