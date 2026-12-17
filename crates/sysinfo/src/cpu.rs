@@ -535,7 +535,16 @@ pub fn page(f: &CpuFacts) -> Page {
         None => Row::missing("Microcode", "Windows didn't record it"),
     });
     s = s
-        .row(Row::new("Architecture", format!("{} (this copy of Mister Cleaner runs as {})", if id.has("x86-64") { "x86-64 (64-bit)" } else if id.vendor.is_empty() { "unknown" } else { "x86 (32-bit only)" }, f.arch)))
+        .row(Row::new("Architecture", {
+            let isa = if id.has("x86-64") {
+                "x86-64 (64-bit)"
+            } else if id.vendor.is_empty() {
+                "unknown"
+            } else {
+                "x86 (32-bit only)"
+            };
+            format!("{isa}; this copy of Mister Cleaner runs as {}", f.arch)
+        }))
         .row(Row::missing("Temperature", NEEDS_DRIVER).hint(
             "The processor's sensors are read through a kernel driver; Mister Cleaner installs none.",
         ));
