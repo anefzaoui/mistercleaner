@@ -327,8 +327,10 @@ fn run_key(env: &Env) -> String {
 #[test]
 fn a_link_key_on_the_way_is_never_written_through() {
     let env = Env::new();
-    env.fake.put_value(&hklm(RUN), "Existing", RegValue::sz("ok.exe"));
-    env.fake.put_value(&hkcu(r"Software\App"), "v", RegValue::dword(7));
+    env.fake
+        .put_value(&hklm(RUN), "Existing", RegValue::sz("ok.exe"));
+    env.fake
+        .put_value(&hkcu(r"Software\App"), "v", RegValue::dword(7));
     env.fake
         .put_value(&hkcu(r"Software\App2\Sub"), "w", RegValue::dword(8));
     let run_before = run_key(&env);
@@ -342,11 +344,7 @@ fn a_link_key_on_the_way_is_never_written_through() {
     // 1. There at the preview.
     env.fake.link_key(&hkcu(r"Software\Linked"), &hklm(RUN));
     let preview = engine.preview("Test", vec![set(r"Software\Linked")]);
-    assert!(
-        matches!(preview.items()[0].action, Action::Refused(_)),
-        "{:?}",
-        preview.items()[0].action
-    );
+    assert_eq!(preview.items()[0].action, Action::Refused(Refusal::KeyLink));
 
     // 2. Made between the preview and the change.
     let preview = engine.preview("Test", vec![set(r"Software\Later")]);
@@ -376,6 +374,9 @@ fn a_link_key_on_the_way_is_never_written_through() {
     env.fake.link_key(&hkcu(r"Software\App2"), &hklm(RUN));
     let undo = engine.undo_batch(batch, crate::UndoOptions { force: true });
     assert!(undo.undone.is_empty(), "{undo:?}");
+    for (_, _, e) in &undo.failed {
+        assert_eq!(*e, crate::UndoError::Refused(Refusal::KeyLink));
+    }
 
     assert_eq!(run_key(&env), run_before, "the Run key is as it was");
 }
