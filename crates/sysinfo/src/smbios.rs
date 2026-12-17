@@ -51,3 +51,11 @@ pub fn placeholder(s: &str) -> bool {
         ]
         .contains(&l.as_str())
 }
+
+/// The table: its SMBIOS version and structures.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Smbios {
+    pub major: u8,
+    pub minor: u8,
+    pub structures: Vec<Structure>,
+}
