@@ -163,7 +163,8 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          python3 -I -c '
+          py=$(command -v python3 || command -v python)
+          "$py" -I -c '
           import json, os, sys
           needs = json.loads(os.environ["NEEDS"])
           ok = {"plan": ("success",), "analyzer": ("success",)}
