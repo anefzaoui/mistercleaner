@@ -82,18 +82,6 @@ pub struct Icons {
     pub bulb: Color32,
 }
 
-/// System Info's look: inset panels in Speccy's style.
-pub struct SysInfo {
-    pub bg: Color32,
-    pub panel: Color32,
-    /// The inset border, outside in: one highlight line, then four steps to the panel's colour.
-    pub rings: [Color32; 5],
-    pub heading: Color32,
-    pub value: Color32,
-    pub dim: Color32,
-    pub hover: Color32,
-}
-
 /// One theme: every colour the window draws with.
 pub struct Theme {
     // Header band and bottom bar.
@@ -231,22 +219,6 @@ pub static LIGHT: Theme = Theme {
         hero: rgb(0x3474D0),
         // The reference's bulb.
         bulb: rgb(0x4F80DA),
-    },
-    // Our own light variant of System Info's panels (the reference has only the dark one).
-    sysinfo: SysInfo {
-        bg: rgb(0xE8E8E8),
-        panel: rgb(0xFBFBFB),
-        rings: [
-            rgb(0xF8F8F8),
-            rgb(0xC4C4C4),
-            rgb(0xD4D4D4),
-            rgb(0xE4E4E4),
-            rgb(0xF2F2F2),
-        ],
-        heading: rgb(0x1760B8),
-        value: rgb(0x1E1E1E),
-        dim: rgb(0x6E6E6E),
-        hover: rgb(0xE3E3E3),
     },
 };
 
@@ -395,7 +367,6 @@ mod tests {
     #[test]
     fn dark_text_is_readable_on_what_it_is_drawn_on() {
         let t = &DARK;
-        let s = &t.sysinfo;
         // Text people read: at least 4.5:1 (WCAG AA).
         let text = [
             ("header title", t.header_title, t.header_bg),
@@ -425,7 +396,7 @@ mod tests {
             let r = contrast(fg, bg);
             assert!(r >= 4.5, "{what}: {r:.2}:1");
         }
-        // Hints, disabled controls, headings on Speccy's panels and the marks of controls: 3:1.
+        // Hints, disabled controls, missing values and the marks of controls: 3:1.
         let marks = [
             ("hint", t.text_dim, t.content_bg),
             ("disabled button", t.action_off_text, t.action_off_bg),
