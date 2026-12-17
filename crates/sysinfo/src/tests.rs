@@ -150,3 +150,23 @@ fn a_mouse_selection_copies_the_characters_it_covers() {
     // Nothing selected copies nothing.
     assert_eq!(Selection::at(Caret::new(3, 2)).text(&p, false), "");
 }
+
+#[test]
+fn a_selection_tells_each_piece_its_range() {
+    let sel = Selection {
+        anchor: Caret::new(5, 2),
+        focus: Caret::new(2, 3),
+    };
+    assert_eq!(sel.range(1, 10), None);
+    assert_eq!(sel.range(2, 10), Some(3..10));
+    assert_eq!(sel.range(3, 4), Some(0..4));
+    assert!(sel.covers(3, 4));
+    assert_eq!(sel.range(5, 10), Some(0..2));
+    assert_eq!(sel.range(6, 10), None);
+    // A caret past a piece's end stops at it.
+    let sel = Selection {
+        anchor: Caret::new(1, 0),
+        focus: Caret::new(1, 99),
+    };
+    assert_eq!(sel.range(1, 4), Some(0..4));
+}
