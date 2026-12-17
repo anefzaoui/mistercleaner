@@ -10,12 +10,12 @@
 //! It opens no window: Windows' error boxes are off for it and its monitor (`SetErrorMode`), and
 //! both run in the console of whoever started them (never a console of their own).
 //!
-//! Test code, and the only `unsafe` in this crate: a test program has to attach the crash handler
-//! (crash-handler's `make_crash_event`), crash for real (a write through a null pointer), name
-//! its window thread (`GetCurrentThreadId`) and keep Windows' error boxes off (`SetErrorMode`).
-//! Mister Cleaner's own code keeps those calls in the app's win32.rs. Adapted from Mister
-//! Download Manager's `crates/crash/examples/crashy.rs`.
-#![allow(unsafe_code)]
+//! Test code, and the only `unsafe` in this crate, allowed function by function where nothing
+//! else can do it: attaching the crash handler (crash-handler's `make_crash_event` is an unsafe
+//! fn: its closure runs inside a crash), crashing for real (a write through a null pointer: the
+//! crash the reports are about), and keeping Windows' error boxes off (`SetErrorMode`: no window
+//! on anyone's screen). Mister Cleaner's own code keeps those calls in the app's win32.rs.
+//! Adapted from Mister Download Manager's `crates/crash/examples/crashy.rs`.
 
 #[cfg(windows)]
 fn main() {
@@ -68,13 +68,7 @@ mod windows {
                 .map_or(0, |d| d.as_secs() as i64),
             ..Default::default()
         });
-        let r = reporter.clone();
-        let handler = Arc::new(
-            CrashHandler::attach(unsafe {
-                make_crash_event(move |cc| CrashEventResult::Handled(r.dump(cc)))
-            })
-            .unwrap(),
-        );
+        let handler = Arc::new(attach(reporter.clone()));
         // The monitor answers on a thread of its own once the first half second has passed: a
         // crash before then has no one to dump it, as in the app. The tests are about the
         // reports, so they wait for the connection first (a slow CI runner can take seconds to
@@ -90,7 +84,6 @@ mod windows {
         match mode.as_str() {
             "freeze" => {
                 let lock = Arc::new(Mutex::new(()));
-                let ui = os_thread_id();
                 let (l, h, rep) = (lock.clone(), handler.clone(), reporter.clone());
                 let (held, frozen) = (std::sync::mpsc::channel(), std::sync::mpsc::channel());
                 let (held_tx, held_rx) = held;
@@ -103,8 +96,9 @@ mod windows {
                         // The window thread is inside its frozen function: whenever the dump
                         // catches it, that function is on its stack.
                         frozen_rx.recv().unwrap();
+                        // The window thread is the main one: the dump's first.
                         rep.freeze(&Freeze {
-                            ui_thread: ui,
+                            ui_thread: 0,
                             main: true,
                             seconds: 1,
                             busy: None,
@@ -164,6 +158,7 @@ mod windows {
     }
 
     #[inline(never)]
+    #[allow(unsafe_code)]
     fn crashy_crashes_here() {
         // A write through a null pointer: an access violation, caught natively.
         unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u32>(), 1) };
@@ -176,6 +171,7 @@ mod windows {
     /// No window of Windows' own for what crashy does on purpose: no Windows Error Reporting box
     /// for its crash (whatever the crash handler misses), no box for a missing drive. Its
     /// monitor inherits the same.
+    #[allow(unsafe_code)]
     fn quiet_errors() {
         use windows_sys::Win32::System::Diagnostics::Debug::{
             SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode,
@@ -185,8 +181,15 @@ mod windows {
         };
     }
 
-    fn os_thread_id() -> u32 {
-        unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
+    /// The crash handler, as Mister Cleaner will attach it: a crash asks the monitor for its
+    /// dump. crash-handler's event is an unsafe fn because its closure runs inside a crash; this
+    /// one only asks the reporter, which takes no lock and allocates nothing.
+    #[allow(unsafe_code)]
+    fn attach(reporter: Arc<Reporter>) -> CrashHandler {
+        CrashHandler::attach(unsafe {
+            make_crash_event(move |cc| CrashEventResult::Handled(reporter.dump(cc)))
+        })
+        .unwrap()
     }
 
     /// What crashy logs as: the app's own target, which the log keeps at its default filter.
