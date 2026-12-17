@@ -33,6 +33,9 @@ EVENTS = {"push", "schedule"}
 # after the run, so the same window finds it there.
 DAYS = 7
 RUN_ADDRESS = re.compile(r"/actions/runs/(\d+)")
+# ci.yml's job names: the one result every run has, and the job that runs this script.
+CI_OK = "ci-ok"
+ISSUE_JOB = "failure issue"
 
 
 def line(run: dict) -> str:
@@ -44,12 +47,20 @@ def named_runs(texts: list[str]) -> set[int]:
     return {int(n) for t in texts for n in RUN_ADDRESS.findall(t or "")}
 
 
+def replaced(jobs: list[dict]) -> bool:
+    """Whether a run that ended as cancelled failed first and had its issue job replaced in the
+    queue: its ci-ok failed and its issue job was cancelled. A run a maintainer cancels has its
+    issue job skipped instead (`!cancelled()`), and is no failure."""
+    result = {j.get("name"): j.get("conclusion") for j in jobs}
+    return result.get(CI_OK) == "failure" and result.get(ISSUE_JOB) == "cancelled"
+
+
 def to_report(current: dict, failed: list[dict], named: set[int]) -> list[dict]:
     """The failed runs on main that no issue names yet, oldest first, this run last. `failed`
     are the workflow's finished runs on main that failed; this run hasn't finished."""
     out = [r for r in failed
            if r["id"] != current["id"] and r["id"] not in named and r.get("event") in EVENTS
-           and r.get("conclusion") == "failure" and r.get("head_branch") == "main"]
+           and r.get("head_branch") == "main"]
     out.sort(key=lambda r: (r.get("created_at", ""), r["id"]))
     if current["id"] not in named:  # a second attempt of a reported run: not again
         out.append(current)
@@ -102,10 +113,20 @@ def report(api: Api, repo: str, run_id: str, now: datetime) -> str:
     """Report this run and the failed runs not yet named; what was done, in one line."""
     current = api.get(f"/repos/{repo}/actions/runs/{run_id}")
     since = (now - timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    failed = api.get_all(f"/repos/{repo}/actions/workflows/{current['workflow_id']}/runs",
-                         {"branch": "main", "status": "failure", "created": f">={since}",
-                          "exclude_pull_requests": "true", "per_page": "100"},
-                         key="workflow_runs")
+    def runs(conclusion: str) -> list[dict]:
+        return api.get_all(f"/repos/{repo}/actions/workflows/{current['workflow_id']}/runs",
+                           {"branch": "main", "status": conclusion, "created": f">={since}",
+                            "exclude_pull_requests": "true", "per_page": "100"},
+                           key="workflow_runs")
+
+    # A run whose issue job was replaced in the queue may end as cancelled rather than failed
+    # (its ci-ok failed either way): its jobs tell.
+    failed = runs("failure")
+    for r in runs("cancelled"):
+        if r.get("event") in EVENTS and replaced(
+                api.get_all(f"/repos/{repo}/actions/runs/{r['id']}/jobs",
+                            {"filter": "latest", "per_page": "100"}, key="jobs")):
+            failed.append(r)
 
     def ours(issues: list[dict]) -> dict[int, dict]:
         return {i["number"]: i for i in issues

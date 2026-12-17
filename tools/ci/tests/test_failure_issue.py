@@ -30,10 +30,12 @@ class FakeApi:
     answers by path; the query is checked where a test cares."""
 
     def __init__(self, runs: list[dict], issues: list[dict] | None = None,
-                 comments: dict[int, list[str]] | None = None):
+                 comments: dict[int, list[str]] | None = None,
+                 jobs: dict[int, dict[str, str]] | None = None):
         self.runs = {r["id"]: r for r in runs}
         self.issues = issues or []
         self.comments = comments or {}
+        self.jobs = jobs or {}  # run id -> job name -> its conclusion
         self.posted: list[tuple[str, dict]] = []
         self.queries: list[tuple[str, dict]] = []
 
@@ -46,6 +48,10 @@ class FakeApi:
             assert key == "workflow_runs"
             # Finished runs only, as GitHub filters them (status=failure is a conclusion).
             return [r for r in self.runs.values() if r["conclusion"] == params["status"]]
+        if path.endswith("/jobs"):
+            assert key == "jobs"
+            n = int(path.split("/runs/")[1].split("/")[0])
+            return [{"name": k, "conclusion": v} for k, v in self.jobs.get(n, {}).items()]
         if path.endswith("/issues"):
             return [i for i in self.issues if params["state"] in ("all", i["state"])]
         n = int(path.split("/issues/")[1].split("/")[0])
@@ -72,11 +78,23 @@ class ToReport(unittest.TestCase):
     def test_a_named_run_is_not_reported_again(self):
         self.assertEqual(fi.to_report(run(5), [run(5)], {5}), [])
 
-    def test_other_events_branches_and_results_are_left(self):
+    def test_other_events_and_branches_are_left(self):
         failed = [run(1, event="workflow_dispatch"), run(2, event="pull_request"),
-                  run(3, branch="other"), run(4, conclusion="cancelled"), run(6, event="schedule")]
+                  run(3, branch="other"), run(6, event="schedule")]
         got = fi.to_report(run(9, conclusion=None), failed, set())
         self.assertEqual([r["id"] for r in got], [6, 9])
+
+
+class Replaced(unittest.TestCase):
+    def test_failed_then_its_issue_job_replaced(self):
+        self.assertTrue(fi.replaced([{"name": "ci-ok", "conclusion": "failure"},
+                                     {"name": "failure issue", "conclusion": "cancelled"}]))
+
+    def test_cancelled_by_a_maintainer(self):
+        # The run's cancel skips the issue job (`!cancelled()`), whatever ci-ok did.
+        self.assertFalse(fi.replaced([{"name": "ci-ok", "conclusion": "failure"},
+                                      {"name": "failure issue", "conclusion": "skipped"}]))
+        self.assertFalse(fi.replaced([{"name": "ci-ok", "conclusion": "cancelled"}]))
 
 
 class NamedRuns(unittest.TestCase):
@@ -141,6 +159,13 @@ class Report(unittest.TestCase):
         fi.report(api, REPO, "1", NOW)
         self.assertEqual(api.posted[0][0], f"/repos/{REPO}/issues")
 
+    def test_a_run_ended_as_cancelled_after_its_job_was_replaced_is_reported(self):
+        api = FakeApi([run(1), run(2, conclusion="cancelled"), run(3, conclusion=None)],
+                      [issue(10, fi.line(run(1)))],
+                      jobs={2: {"ci-ok": "failure", "failure issue": "cancelled"}})
+        fi.report(api, REPO, "3", NOW)
+        self.assertEqual(api.posted[0][1]["body"], fi.line(run(2)) + "\n\n" + fi.line(run(3)))
+
     def test_the_newest_open_issue_gets_the_comment(self):
         api = FakeApi([run(1, conclusion=None)], [issue(10), issue(14)])
         self.assertEqual(fi.report(api, REPO, "1", NOW), "added 1 run(s) to #14")
@@ -148,10 +173,11 @@ class Report(unittest.TestCase):
     def test_the_window_and_the_filters_asked_for(self):
         api = FakeApi([run(1, conclusion=None)])
         fi.report(api, REPO, "1", NOW)
-        runs_query = dict(api.queries)[f"/repos/{REPO}/actions/workflows/7/runs"]
-        self.assertEqual(runs_query["branch"], "main")
-        self.assertEqual(runs_query["status"], "failure")
-        self.assertEqual(runs_query["created"], ">=2026-12-10T12:00:00Z")
+        runs_queries = [q for path, q in api.queries
+                        if path == f"/repos/{REPO}/actions/workflows/7/runs"]
+        self.assertEqual(sorted(q["status"] for q in runs_queries), ["cancelled", "failure"])
+        for q in runs_queries:
+            self.assertEqual((q["branch"], q["created"]), ("main", ">=2026-12-10T12:00:00Z"))
         states = [p["state"] for path, p in api.queries if path == f"/repos/{REPO}/issues"]
         # The open issue whatever its age, and every one changed in the window.
         self.assertEqual(sorted(states), ["all", "open"])
