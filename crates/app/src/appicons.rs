@@ -777,3 +777,9 @@ pub struct Loader {
 
 /// 32 MiB: about 500 icons at 128 px (64 px at 200 %), thousands at list sizes.
 pub const BUDGET: usize = 32 << 20;
+
+impl Default for Loader {
+    fn default() -> Self {
+        Loader::new(load, BUDGET, 8192)
+    }
+}
