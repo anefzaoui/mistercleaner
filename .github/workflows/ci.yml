@@ -1,2 +1,7 @@
 # Format, lint and test main and every pull request, on Windows (Mister Cleaner's one system).
 #
+# A pull request runs what it affects (the `plan` job, tools/ci/affected.py, whose decision and
+# reasons are in the run's summary): clippy and the tests run for every crate the change reaches
+# through the crate graph, and nothing builds for docs, notes, art or the other workflows' files.
+# A root file (Cargo.lock, the toolchain, this workflow, the analyzer) or a file no rule knows runs
+# everything.
