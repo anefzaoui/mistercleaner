@@ -315,3 +315,17 @@ class Decision:
             "matrix": json.dumps(LEGS, separators=(",", ":")),
         }
 
+    def as_json(self) -> dict:
+        return {
+            "mode": self.mode,
+            "reason": self.reason,
+            "event": self.event,
+            "changed_crates": {k: v for k, v in sorted(self.changed_crates.items())},
+            "affected_crates": {k: v for k, v in sorted(self.affected.items())},
+            "cargo_args": self.cargo_args() if self.rust() else "",
+            "outputs": self.outputs(),
+            "unmatched_files": self.unmatched,
+            "files": self.files,
+        }
+
+
