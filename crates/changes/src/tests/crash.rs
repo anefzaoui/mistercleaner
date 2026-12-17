@@ -360,3 +360,27 @@ fn a_cut_compaction_leaves_the_journal_whole() {
     assert!(!new.exists());
     assert_eq!(engine.batches().count(), 1);
 }
+
+/// A crash between a move into the holding area and the held item's lockdown: the engine,
+/// opening again, finds the move made and locks the item down then.
+#[test]
+fn a_held_item_left_open_by_a_crash_is_locked_down_on_opening() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    let engine = env.open();
+    let preview = engine.preview("Test", vec![Change::remove(p(r"D:\Junk\a.tmp"))]);
+    // The restore point, then the move: the process dies right after it.
+    env.fake.crash_after(1);
+    run_crashing(engine, &preview);
+    let held = env.dir().join(crate::HOLDING).join("b1").join("1");
+    assert_eq!(
+        env.fake.security(&held).as_deref(),
+        Some(crate::fake::PLAIN_SDDL)
+    );
+    let (_engine, recovery) = env.reopen();
+    assert_eq!(recovery.found.len(), 1, "{recovery:?}");
+    assert_eq!(
+        env.fake.security(&held).as_deref(),
+        Some(crate::HELD_SECURITY)
+    );
+}
