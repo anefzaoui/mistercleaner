@@ -4,6 +4,7 @@
 
 mod app;
 mod appicons;
+mod cleaning;
 mod icons;
 mod instance;
 mod metrics;

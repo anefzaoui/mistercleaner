@@ -57,7 +57,8 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
 
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
-  - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; the page and Run Cleaner next)
+  - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
+  - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze

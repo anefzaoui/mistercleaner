@@ -1,0 +1,401 @@
+//! What Custom Clean's two lists show: groups and the check boxes under them, built from the
+//! page's own items (`mcl_cleaners::page`) and, on the Applications tab, from the definitions
+//! whose application was found on this PC.
+
+use std::collections::{BTreeMap, HashSet};
+
+use mcl_cleaners::page::{PageItem, Tab};
+use mcl_cleaners::{Item, Source, WinVer};
+
+/// What kind of group a heading is, for its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Browser,
+    Explorer,
+    System,
+    Advanced,
+    Applications,
+    Internet,
+    Multimedia,
+    Utilities,
+    Windows,
+}
+
+/// One row of a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    Group {
+        name: String,
+        kind: Kind,
+    },
+    Item {
+        /// The group it shows under, for the results ("Firefox - Cookies").
+        group: String,
+        label: String,
+        default_on: bool,
+        /// The definition items that do its job, by id; empty when it needs Mister Cleaner's
+        /// own code, which isn't written yet.
+        defs: Vec<String>,
+    },
+}
+
+/// The applications' headings in the order the tab shows them, after the browsers.
+const HEADINGS: &[&str] = &[
+    "Applications",
+    "Internet",
+    "Multimedia",
+    "Utilities",
+    "Windows",
+];
+
+/// A heading's kind: the page's own groups, Winapp2's headings, and its named sections (a web
+/// browser's, a game's).
+pub fn kind_of(heading: &str) -> Kind {
+    match heading {
+        "Windows Explorer" => Kind::Explorer,
+        "System" => Kind::System,
+        "Advanced" => Kind::Advanced,
+        "Applications" => Kind::Applications,
+        "Internet" | "Thunderbird" => Kind::Internet,
+        "Multimedia" => Kind::Multimedia,
+        "Utilities" => Kind::Utilities,
+        "Windows" | "Windows Store" => Kind::Windows,
+        "Microsoft Edge" | "Internet Explorer" | "Firefox" | "Google Chrome" | "Opera"
+        | "Safari" => Kind::Browser,
+        h if h.to_ascii_lowercase().contains("browser") => Kind::Browser,
+        _ => Kind::Applications,
+    }
+}
+
+/// The page's own items of one tab (and, when given, of one group only), under their groups.
+pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let mut last: Option<&str> = None;
+    for p in page
+        .iter()
+        .filter(|p| p.tab == tab && only_group.is_none_or(|g| g == p.group))
+    {
+        if last != Some(p.group) {
+            rows.push(Row::Group {
+                name: p.group.to_string(),
+                kind: kind_of(p.group),
+            });
+            last = Some(p.group);
+        }
+        rows.push(Row::Item {
+            group: p.group.to_string(),
+            label: p.label.to_string(),
+            default_on: p.default_on,
+            defs: p.definitions.iter().map(|d| d.to_string()).collect(),
+        });
+    }
+    rows
+}
+
+/// The Windows tab: the page's own items, the same on every PC.
+pub fn windows_rows() -> Vec<Row> {
+    page_rows(mcl_cleaners::page::PAGE_ITEMS, Tab::Windows, None)
+}
+
+/// The Applications tab, for the definitions `defs` of which `found[i]` says whether `defs[i]`'s
+/// application is on this PC, on Windows `windows`:
+/// - first the page's own browser groups (`groups`: group, detecting heading), each shown when
+///   one of its heading's entries is found (the headings in `windows_tab` have their group on the
+///   Windows tab: their entries aren't listed either);
+/// - then every other Winapp2 entry that is found and applies to this Windows, one check box
+///   each, under its heading: other browsers first, then Applications, Internet, Multimedia,
+///   Utilities and Windows, then the other headings (Games, a publisher's) in name order.
+///
+/// Only Winapp2's entries carry a detection; the other definitions are reached through the
+/// page's own items, and an entry a page item already names isn't listed again.
+pub fn app_rows(
+    page: &[PageItem],
+    groups: &[(&str, &str)],
+    windows_tab: &[&str],
+    defs: &[Item],
+    found: &[bool],
+    windows: WinVer,
+) -> Vec<Row> {
+    let is_found = |i: usize| found.get(i).copied().unwrap_or(false);
+    let mut rows = Vec::new();
+    for (group, heading) in groups {
+        let present = defs
+            .iter()
+            .enumerate()
+            .any(|(i, d)| d.application == *heading && is_found(i));
+        if present {
+            rows.extend(page_rows(page, Tab::Applications, Some(group)));
+        }
+    }
+
+    let covered: HashSet<&str> = groups
+        .iter()
+        .map(|(_, h)| *h)
+        .chain(windows_tab.iter().copied())
+        .collect();
+    // An entry one of the page's own items already does (Windows' temporary files) isn't
+    // listed a second time.
+    let on_page: HashSet<&str> = page
+        .iter()
+        .flat_map(|p| p.definitions.iter().copied())
+        .collect();
+    let mut by_heading: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
+    for (i, d) in defs.iter().enumerate() {
+        if d.source == Source::Winapp2
+            && is_found(i)
+            && d.windows.contains(windows)
+            && !covered.contains(d.application.as_str())
+            && !on_page.contains(d.id.as_str())
+        {
+            by_heading
+                .entry(d.application.as_str())
+                .or_default()
+                .push(d);
+        }
+    }
+    let rank = |h: &str| -> (u8, usize) {
+        if let Some(n) = HEADINGS.iter().position(|x| *x == h) {
+            (1, n)
+        } else if kind_of(h) == Kind::Browser {
+            (0, 0)
+        } else {
+            (2, 0)
+        }
+    };
+    let mut headings: Vec<&str> = by_heading.keys().copied().collect();
+    // BTreeMap's order is by name; a stable sort by rank keeps it within each rank.
+    headings.sort_by_key(|h| rank(h));
+    for h in headings {
+        let mut items = by_heading.remove(h).unwrap_or_default();
+        items.sort_by_key(|d| d.name.to_lowercase());
+        rows.push(Row::Group {
+            name: h.to_string(),
+            kind: kind_of(h),
+        });
+        for d in items {
+            rows.push(Row::Item {
+                group: h.to_string(),
+                label: d.name.clone(),
+                // An entry that warns starts unticked whatever it says.
+                default_on: d.default_on && d.warning.is_none(),
+                defs: vec![d.id.clone()],
+            });
+        }
+    }
+    rows
+}
+
+/// Each row's starting tick: the item's default, never a group's.
+pub fn defaults(rows: &[Row]) -> Vec<bool> {
+    rows.iter()
+        .map(|r| {
+            matches!(
+                r,
+                Row::Item {
+                    default_on: true,
+                    ..
+                }
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcl_cleaners::page::PageItem;
+
+    /// Fixture definitions: Winapp2 entries under several headings.
+    fn fixture() -> Vec<Item> {
+        let ini = "\
+[Firefox Thing *]\nSection=Mozilla Firefox Web Browser\nDetectFile=%AppData%\\Mozilla\nFileKey1=%AppData%\\Mozilla|*.tmp\n\
+[Zeta Player *]\nLangSecRef=3023\nDetectFile=%ProgramFiles%\\Zeta\nFileKey1=%AppData%\\Zeta|*.log\n\
+[alpha Player *]\nLangSecRef=3023\nDetectFile=%ProgramFiles%\\Alpha\nFileKey1=%AppData%\\Alpha|*.log\n\
+[Seven Zip *]\nLangSecRef=3024\nDefault=True\nDetectFile=%ProgramFiles%\\7z\nFileKey1=%AppData%\\7z|*.log\n\
+[Risky Tool *]\nLangSecRef=3024\nDefault=True\nWarning=It removes settings.\nDetectFile=%ProgramFiles%\\Risky\nFileKey1=%AppData%\\Risky|*.ini\n\
+[Old Game *]\nSection=Games\nDetectFile=%ProgramFiles%\\Old\nFileKey1=%AppData%\\Old|*.log\n\
+[Some Web Browser Cache *]\nSection=Some Web Browser\nDetectFile=%LocalAppData%\\Some\nFileKey1=%LocalAppData%\\Some|*.tmp\n\
+[Win8 Only *]\nLangSecRef=3025\nDetectOS=6.2|6.3\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\X|*.log\n\
+[Not Installed *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Nope\nFileKey1=%AppData%\\Nope|*.log\n\
+[Not Listed Twice *]\nLangSecRef=3025\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\Temp|*\n\
+[Edge Thing *]\nSection=Edge Heading\nDetectFile=%LocalAppData%\\Edge\nFileKey1=%LocalAppData%\\Edge|*.tmp\n";
+        let p = mcl_cleaners::winapp2::parse("fixture.ini", ini);
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        p.items
+    }
+
+    const PAGE: &[PageItem] = &[
+        PageItem {
+            tab: Tab::Applications,
+            group: "Firefox",
+            label: "Cookies",
+            default_on: true,
+            definitions: &["bleachbit/firefox/cookies"],
+        },
+        PageItem {
+            tab: Tab::Applications,
+            group: "Google Chrome",
+            label: "Cookies",
+            default_on: true,
+            definitions: &["bleachbit/google_chrome/cookies"],
+        },
+        // A Windows tab item naming a Winapp2 entry: the entry isn't listed again.
+        PageItem {
+            tab: Tab::Windows,
+            group: "System",
+            label: "Windows' own",
+            default_on: true,
+            definitions: &["winapp2/Not Listed Twice"],
+        },
+    ];
+    const GROUPS: &[(&str, &str)] = &[
+        ("Firefox", "Mozilla Firefox Web Browser"),
+        ("Google Chrome", "Google Chrome Web Browser"),
+    ];
+
+    fn names(rows: &[Row]) -> Vec<String> {
+        rows.iter()
+            .map(|r| match r {
+                Row::Group { name, .. } => format!("[{name}]"),
+                Row::Item {
+                    label, default_on, ..
+                } => format!("{label}{}", if *default_on { " +" } else { "" }),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_applications_tab_groups_what_was_found() {
+        let defs = fixture();
+        // Everything found but "Not Installed".
+        let found: Vec<bool> = defs.iter().map(|d| d.name != "Not Installed").collect();
+        let rows = app_rows(
+            PAGE,
+            GROUPS,
+            &["Edge Heading"],
+            &defs,
+            &found,
+            WinVer(10, 0),
+        );
+        assert_eq!(
+            names(&rows),
+            [
+                // The page's own Firefox group, found through its heading's entry, whose own
+                // entry isn't listed again; Chrome isn't found.
+                "[Firefox]",
+                "Cookies +",
+                // Other browsers, then the five headings in order, then the rest by name.
+                "[Some Web Browser]",
+                "Some Web Browser Cache",
+                "[Multimedia]",
+                "alpha Player",
+                "Zeta Player",
+                "[Utilities]",
+                // Its warning keeps it unticked, whatever its default.
+                "Risky Tool",
+                "Seven Zip +",
+                "[Games]",
+                "Old Game",
+            ]
+        );
+        // "Win8 Only" applies to Windows 8 and 8.1 only.
+        let rows = app_rows(PAGE, GROUPS, &["Edge Heading"], &defs, &found, WinVer(6, 2));
+        assert!(names(&rows).contains(&"Win8 Only".to_string()));
+        assert_eq!(
+            rows.iter()
+                .find_map(|r| match r {
+                    Row::Group { name, kind } if name == "Some Web Browser" => Some(*kind),
+                    _ => None,
+                })
+                .unwrap(),
+            Kind::Browser
+        );
+    }
+
+    #[test]
+    fn nothing_found_lists_nothing() {
+        let defs = fixture();
+        let found = vec![false; defs.len()];
+        assert!(
+            app_rows(
+                PAGE,
+                GROUPS,
+                &["Edge Heading"],
+                &defs,
+                &found,
+                WinVer(10, 0)
+            )
+            .is_empty()
+        );
+        // A short `found` (detection cut short) counts the rest as not found.
+        assert!(app_rows(PAGE, GROUPS, &["Edge Heading"], &defs, &[], WinVer(10, 0)).is_empty());
+    }
+
+    #[test]
+    fn each_winapp2_row_names_its_one_definition() {
+        let defs = fixture();
+        let found = vec![true; defs.len()];
+        for r in app_rows(
+            PAGE,
+            GROUPS,
+            &["Edge Heading"],
+            &defs,
+            &found,
+            WinVer(10, 0),
+        ) {
+            if let Row::Item {
+                group, defs: ids, ..
+            } = r
+                && group != "Firefox"
+            {
+                assert_eq!(ids.len(), 1);
+                assert!(ids[0].starts_with("winapp2/"), "{ids:?}");
+            }
+        }
+    }
+
+    /// The Windows tab shows the same rows, in the same order and with the same ticks, as the
+    /// page did before its items came from the definitions: its look is measured against the
+    /// reference screen.
+    #[test]
+    fn the_windows_tab_keeps_its_rows() {
+        let rows = windows_rows();
+        let n = names(&rows);
+        assert_eq!(rows.len(), 50);
+        assert_eq!(
+            n[..11],
+            [
+                "[Microsoft Edge]",
+                "Internet Cache +",
+                "Cookies +",
+                "Internet History +",
+                "Download History +",
+                "Last Download Location +",
+                "Session",
+                "Saved Form Information",
+                "Saved Passwords",
+                "Compact Databases",
+                "[Internet Explorer]",
+            ]
+        );
+        let groups: Vec<(&str, Kind)> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Group { name, kind } => Some((name.as_str(), *kind)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("Microsoft Edge", Kind::Browser),
+                ("Internet Explorer", Kind::Browser),
+                ("Windows Explorer", Kind::Explorer),
+                ("System", Kind::System),
+                ("Advanced", Kind::Advanced),
+            ]
+        );
+        assert_eq!(n.last().unwrap(), "Wipe Free Space");
+        assert_eq!(defaults(&rows).iter().filter(|on| **on).count(), 21);
+    }
+}
