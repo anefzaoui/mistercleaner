@@ -4,3 +4,5 @@
 //! win32.rs answers, so they run on fixtures in tests.
 
 pub mod model;
+
+pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, Section, Table};
