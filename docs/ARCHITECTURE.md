@@ -175,7 +175,9 @@ nothing where possible, "missing" as `Ok(None)`, Windows error codes, no elevati
 Unicode only, a moved folder's links moved as links, no restore point reported that Windows
 didn't make (it makes at most one a day), file operations on a handle checked against the
 engine's file id, moves only within one volume, no file id where the file system has no stable
-one, an admin-only engine folder. Tests use `FakeSystem` (feature `fake`), an in-memory Windows
+one, an admin-only engine folder. Its module documentation ends with the checklist the
+implementation is reviewed against, point by point, each with a VM test. Tests use `FakeSystem`
+(feature `fake`), an in-memory Windows
 with failures, crashes and other programs' steps (`before_op`, `after_op`) on demand.
 
 Still to do on the Windows side, by that contract: the `win32.rs` implementation itself; a
