@@ -545,3 +545,53 @@ fn a_package_folder_gives_its_logo_through_its_manifest() {
     // No manifest: nothing.
     assert!(package_logo(&tmp.path().join("Assets"), 32).is_none());
 }
+
+// ---- Browser extensions' icons. ----
+
+#[test]
+fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let v = tmp.path().join("1.9.2_0");
+    std::fs::create_dir_all(&v).unwrap();
+    std::fs::write(
+        v.join("manifest.json"),
+        "\u{feff}{\"name\": \"x\", \"icons\": {\"16\": \"i/16.png\", \"48\": \"/i/48.png\", \
+         \"128\": \"i/128.png\"}}",
+    )
+    .unwrap();
+    for s in [16, 48, 128] {
+        png(&v.join("i").join(format!("{s}.png")), s);
+    }
+    let name = |d: &Path, px| {
+        extension_icon(d, px)
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    assert_eq!(name(&v, 16), "16.png");
+    assert_eq!(name(&v, 20), "48.png");
+    assert_eq!(name(&v, 48), "48.png");
+    assert_eq!(name(&v, 200), "128.png");
+    // From the extension's id folder: the newest version folder.
+    let old = tmp.path().join("1.10.0_0");
+    std::fs::create_dir_all(old.join("i")).unwrap();
+    std::fs::write(
+        old.join("manifest.json"),
+        r#"{"action": {"default_icon": {"32": "i/a32.png"}}}"#,
+    )
+    .unwrap();
+    png(&old.join("i").join("a32.png"), 32);
+    // 1.10.0 is newer than 1.9.2: its action's icon, as it has no `icons`.
+    assert_eq!(name(tmp.path(), 16), "a32.png");
+    // A manifest naming a file that isn't there, or none at all: nothing.
+    std::fs::write(
+        old.join("manifest.json"),
+        r#"{"icons": {"16": "gone.png"}}"#,
+    )
+    .unwrap();
+    assert!(extension_icon(&old, 16).is_none());
+    std::fs::write(old.join("manifest.json"), "not json").unwrap();
+    assert!(extension_icon(&old, 16).is_none());
+}
