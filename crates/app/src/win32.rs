@@ -1732,6 +1732,29 @@ pub mod icon {
         let icon = Icon(fi.hIcon);
         (!icon.0.is_null()).then(|| hicon_pixels(icon.0)).flatten()
     }
+
+    fn stock_info(siid: i32, flags: u32) -> Option<SHSTOCKICONINFO> {
+        // SAFETY: SHSTOCKICONINFO is plain data, its size set as the call asks.
+        let mut s: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
+        s.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
+        let hr = unsafe { SHGetStockIconInfo(siid, flags, &mut s) };
+        (hr >= 0).then_some(s)
+    }
+
+    /// Where one of the shell's stock icons (the Recycle Bin, a folder, a drive...; `siid` is
+    /// its SIID number) lives: a file and an index, for `from_file` at any size.
+    pub fn stock_location(siid: i32) -> Option<(PathBuf, i32)> {
+        let s = stock_info(siid, SHGSI_ICONLOCATION)?;
+        let file = until_nul(&s.szPath);
+        (!file.is_empty()).then(|| (PathBuf::from(file), s.iIcon))
+    }
+
+    /// A stock icon at the system's large size, when its location can't be read.
+    pub fn stock_large_icon(siid: i32) -> Option<Pixels> {
+        let s = stock_info(siid, SHGSI_ICON | SHGSI_LARGEICON)?;
+        let icon = Icon(s.hIcon);
+        (!icon.0.is_null()).then(|| hicon_pixels(icon.0)).flatten()
+    }
 }
 
 #[cfg(test)]
