@@ -69,3 +69,27 @@ pub struct Topology {
     pub dies: Option<usize>,
     pub modules: Option<usize>,
 }
+
+impl Topology {
+    pub fn threads(&self) -> usize {
+        self.cores.iter().map(|c| c.threads.len()).sum()
+    }
+
+    /// The efficiency classes the cores have, highest (fastest) first.
+    pub fn classes(&self) -> Vec<u8> {
+        let mut v: Vec<u8> = self.cores.iter().map(|c| c.efficiency).collect();
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        v.dedup();
+        v
+    }
+
+    /// Whether the processor has cores of more than one kind (performance and efficient).
+    pub fn hybrid(&self) -> bool {
+        self.classes().len() > 1
+    }
+
+    /// The core logical processor `lp` belongs to.
+    pub fn core_of(&self, lp: Lp) -> Option<usize> {
+        self.cores.iter().position(|c| c.threads.contains(&lp))
+    }
+}
