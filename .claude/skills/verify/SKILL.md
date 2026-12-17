@@ -17,6 +17,11 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   `tools/dev/shot.ps1` starts it; check a new kind of test process for windows before running it.
 - Anything that deletes, cleans, fixes, uninstalls or tweaks runs **only in a VM** (under
   the maintainer's VM folder), never on the maintainer's PC. The UI with placeholder content may run on the PC.
+- Custom Clean's Analyze, and its search for installed applications, look only at a test
+  profile on the maintainer's PC, never at his own folders or registry:
+  `MCL_TEST_PROFILE=<folder of fixture files>` (its `registry.txt` lists the registry keys it
+  has). Its states are shown by switches, never by clicks: `MCL_CUSTOM_TAB=applications`,
+  `MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1` (debug builds and the `dev` feature only).
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 
 ## 1. Cheap checks
