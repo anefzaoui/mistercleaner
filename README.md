@@ -232,6 +232,8 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | [`mcl-cleaners`](crates/cleaners) | Custom Clean's items, read from BleachBit's CleanerML and Winapp2, and a read-only Analyze of what each would remove (not used by the app yet) |
 | [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports (not used by the app yet) |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy (not used by the app yet) |
+| [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread (not used by the app yet) |
+| [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (not used by the app yet) |
 | [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer (not used by the app yet) |
 
 ## Contributing
