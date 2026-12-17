@@ -75,7 +75,8 @@ jobs:
   build:
     name: rust (${{ matrix.os }})
     needs: plan
-    if: needs.plan.outputs.rust == 'true'
+    # Anything but an explicit "false" builds: a missing answer is never a skip.
+    if: needs.plan.outputs.rust != 'false'
     runs-on: ${{ matrix.os }}
     # A cold build takes about 7 minutes; a hung runner is cut off instead of running for hours.
     timeout-minutes: 60
