@@ -40,6 +40,40 @@
 //!    never entered ([`ErrorKind::Changed`]).
 //! 7. **Unicode only.** A name or path that isn't valid UTF-16 (an unpaired surrogate) is
 //!    [`ErrorKind::Invalid`]; the engine never records what it couldn't write back.
+//!
+//! # The checklist `win32.rs` is reviewed against
+//!
+//! The fake keeps the contract in this crate's tests; the real implementation can only be
+//! checked by reading it and by running it in a VM. Its review goes through these, one by one,
+//! each with a VM test that shows it:
+//!
+//! 1. [`System::secure_dir`]: the folder and every folder above it up to `%ProgramData%`
+//!    checked (owner and DACL), no reparse point anywhere on the path, the held-items policy
+//!    (an item moved to the holding area gets [`HELD_SECURITY`], its own descriptor kept in
+//!    the step for the undo), and the folder and its parents held open for the engine's life.
+//! 2. [`System::file_id`] is `Ok(None)` where ids aren't stable (FAT, exFAT, a network share,
+//!    an all-zero `FILE_ID_INFO`), gives a file's 8.3 spelling the same id as its long name,
+//!    and never reads a stream's spelling (`name:stream`, `name::$DATA`) as the file.
+//! 3. [`System::link_on_path`] and [`System::reg_link_on_path`] open each part without
+//!    following it and stop at the first part that doesn't exist.
+//! 4. [`System::move_path`], [`System::copy_file`], [`System::truncate_file`] and
+//!    [`System::write_back`] open with `FILE_FLAG_OPEN_REPARSE_POINT`; compare id, volume,
+//!    final path and the link count, all read from that one handle; and act through it.
+//!    [`System::move_path`] also checks the destination's chain without following a link,
+//!    renames by handle without replacing, on one volume only, and lists an empty folder on
+//!    its own handle ([`System::folder_is_empty`]).
+//! 5. [`System::delete_tree`] goes parent-relative, follows no link, deletes by handle, and
+//!    checks the top against the id it is given.
+//! 6. The registry: each part of a key opened with `REG_OPTION_OPEN_LINK` and a link refused;
+//!    [`System::reg_export_key`] fails whole on anything it can't read and records class,
+//!    volatile flag and SDDL; [`System::reg_delete_key`] is recursive, deepest first, never
+//!    `RegDeleteTreeW`; [`System::reg_import_key`] restores class, volatile flag and SDDL.
+//! 7. [`System::remove_package`] runs only an `HKLM` `QuietUninstallString`, split by
+//!    `CommandLineToArgvW`, whose program is an absolute path that exists, never through a
+//!    shell.
+//! 8. [`System::create_restore_point`] never reports a point it didn't make.
+//! 9. [`System::user_sid`] is the token's user; [`System::canonical_path`] gives
+//!    `GetFinalPathNameByHandleW`'s answer without its `\\?\`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
