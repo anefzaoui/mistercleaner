@@ -100,6 +100,14 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         art made for this project and listed in ATTRIBUTION.md), texts are ours beyond short functional labels, values come from our measured
         spec (docs/spec/), and no screenshot of a reference product is in the diff.
 
+### Icons of what a list names
+
+- **Triggered by:** a list that names programs, browsers, devices or Windows items (Custom
+  Clean's applications, Uninstall, Startup, System Info's devices and the others).
+  - [ ] A list that names programs, browsers, devices or Windows items shows each one's own
+        icon; a generic icon only as a listed, tested fallback (`appicons.rs`'s
+        `GENERIC_USES`, which only shrinks).
+
 ### The UI
 
 - **Triggered by:** a window, section, sub-page, control size, colour or font.
