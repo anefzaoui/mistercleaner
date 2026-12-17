@@ -890,13 +890,29 @@ fn hold(
     };
     let refused = |why: &str| format!("{} {why}: not used", dir.display());
     let h = open_entry_for(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .map_err(|e| refused(&format!("can't be held open ({e})")))?;
+        .map_err(|e| refused(&not_opened(&e)))?;
     plain_folder(&h).map_err(|why| refused(&why))?;
     if elevated {
         kept_from_user_programs(&h).map_err(|n| refused(n.why()))?;
     }
     let path = final_path(&h).unwrap_or_else(|_| dir.to_owned());
     Ok((h, path))
+}
+
+/// Why a folder couldn't be opened to be held, in words for the log. Open in another program
+/// that doesn't share it (Windows' sharing violation): said as such, as it is no fault of the
+/// folder's and passes once that program lets go (one of the account's own programs can do it,
+/// while Mister Cleaner isn't running, to keep it from its folder).
+fn not_opened(e: &std::io::Error) -> String {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+        format!(
+            "is open in another program that doesn't let it be shared ({e}), so it can't be held \
+             for this run; once that program lets go of it, it is used again"
+        )
+    } else {
+        format!("can't be held open ({e})")
+    }
 }
 
 /// Whether the entry open as `h` is a plain folder: not a link (a junction, symbolic link or
