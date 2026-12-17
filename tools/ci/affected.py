@@ -299,3 +299,10 @@ class Decision:
     def rust(self) -> bool:
         return self.mode == "full" or bool(self.affected)
 
+    def cargo_args(self) -> str:
+        if self.mode == "full" or not self.affected:
+            return "--workspace"
+        names = sorted(self.affected)
+        assert all(CRATE_NAME.match(n) for n in names), names
+        return " ".join(f"-p {n}" for n in names)
+
