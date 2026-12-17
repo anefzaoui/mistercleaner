@@ -14,11 +14,6 @@ use super::catalog::{self, Row};
 /// Gives the definitions, on the background thread: reading them all takes a moment.
 pub type Loader = Box<dyn FnOnce() -> &'static [Item] + Send>;
 
-/// The vendored definitions, read once.
-pub fn vendored() -> Loader {
-    Box::new(|| &mcl_cleaners::definitions().items[..])
-}
-
 /// Finding which applications are installed: the Applications tab's rows, once done.
 pub struct Detecting {
     rx: mpsc::Receiver<Vec<Row>>,
@@ -275,7 +270,6 @@ mod tests {
             registry: Arc::new(memory_registry(registry)),
             windows: mcl_cleaners::WinVer(10, 0),
             protected: Vec::new(),
-            test_profile: Some(root),
         })
     }
 

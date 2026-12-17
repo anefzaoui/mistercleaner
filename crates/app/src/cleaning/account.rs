@@ -19,8 +19,6 @@ pub struct Account {
     pub windows: WinVer,
     /// Folders never listed: Mister Cleaner's own (its data folder, its program's folder).
     pub protected: Vec<PathBuf>,
-    /// The test profile, when this copy looks at one.
-    pub test_profile: Option<PathBuf>,
 }
 
 /// The test profile a development copy was pointed at, if any.
@@ -48,13 +46,14 @@ impl Account {
         let windows = windows_version();
         match test_profile() {
             Some(root) => {
+                // The log never names a folder: it says only that this copy looks at a test profile.
+                tracing::info!("Custom Clean looks at a test profile (MCL_TEST_PROFILE)");
                 let text = std::fs::read_to_string(root.join("registry.txt")).unwrap_or_default();
                 Account {
                     env: test_env(&root),
                     registry: Arc::new(memory_registry(&text)),
                     windows,
                     protected,
-                    test_profile: Some(root),
                 }
             }
             None => Account {
@@ -62,7 +61,6 @@ impl Account {
                 registry: own_registry(),
                 windows,
                 protected,
-                test_profile: None,
             },
         }
     }
