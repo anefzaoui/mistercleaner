@@ -730,6 +730,28 @@ class Reads(unittest.TestCase):
                 'fs::read(root.join("docs").join("spec/one.json"))')
         self.assertIn("docs/spec/one.json", self.scan(text, ["docs/spec/one.json"]))
 
+    def test_manifest_paths_outside_the_crate(self):
+        manifest = ('build = "../../tools/gen.rs"\n'
+                    '[lib]\npath = "../../shared/lib.rs"\n'
+                    '[[bin]]\nname = "a"\npath = "../../tools/main.rs"\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": manifest}, {
+                "shared/lib.rs": 'pub const W: &str = include_str!("words.txt");',
+                "shared/words.txt": "words",
+                "tools/main.rs": "fn main() {}",
+                "tools/gen.rs": 'fn main() { println!("cargo:rerun-if-changed=../../art/logo.png"); }',
+                "art/logo.png": "png"})
+            found = reads(root, affected.load_graph(root))
+        self.assertEqual(found, [
+            ("t-a", "crates/a/Cargo.toml", "shared/lib.rs"),
+            ("t-a", "crates/a/Cargo.toml", "tools/gen.rs"),
+            ("t-a", "crates/a/Cargo.toml", "tools/main.rs"),
+            # The outside sources are the crate's code: their own reads count, and the build
+            # script's rerun-if-changed paths are the crate folder's.
+            ("t-a", "shared/lib.rs", "shared/words.txt"),
+            ("t-a", "tools/gen.rs", "art/logo.png"),
+        ])
+
     def test_untracked_files_are_not_scanned(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": ""}, {
