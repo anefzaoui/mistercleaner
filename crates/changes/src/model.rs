@@ -410,10 +410,18 @@ pub enum Change {
 /// What a batch must leave alone besides Mister Cleaner's own files: the person's exclusions
 /// (Options, Exclude). A change to an excluded file, folder or key, to anything inside one, or to
 /// a folder or key that holds one, is refused, in the preview and again when it is made.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exclusions {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<RegKey>,
+}
+
+impl Exclusions {
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.keys.is_empty()
+    }
 }
 
 /// How a change can be taken back.
