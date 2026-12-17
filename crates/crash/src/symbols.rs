@@ -169,7 +169,10 @@ mod tests {
         assert!(one.len() < 4096, "the bomb is small: {}", one.len());
         let dir = tmp.path().join("one");
         assert!(extract_within(&one, &dir, &limits).is_err());
-        assert!(!dir.join("app.pdb/A/app.sym").exists(), "a cut entry was left");
+        assert!(
+            !dir.join("app.pdb/A/app.sym").exists(),
+            "a cut entry was left"
+        );
         // Each entry within its limit, all of them together past the total.
         let small = vec![0u8; 12 * 1024];
         let many: Vec<(String, &[u8])> = (0..100)

@@ -473,7 +473,9 @@ fn own_code_named_like_a_wait_is_not_a_wait() {
     }
     // A system-sounding name in Mister Cleaner's own module is still its own code.
     let mut a = stopped_in_own_code();
-    a.threads[0].frames.insert(0, system("WaitForWork", "mistercleaner.exe"));
+    a.threads[0]
+        .frames
+        .insert(0, system("WaitForWork", "mistercleaner.exe"));
     assert_eq!(
         verdict_of(Kind::Freeze, &freeze_with(&a, 400)),
         Verdict::Starved
