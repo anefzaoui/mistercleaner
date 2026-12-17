@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "GPL-3.0-or-later"
+authors = ["Ahmed Nefzaoui"]
+publish = false
+
+[workspace.dependencies]
+# UI: egui 0.37 on the anefzaoui/egui fork, the same commits Mister Download Manager uses (see
+# [patch]); OpenGL (glow) only, which Windows 7 can draw with too.
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+egui = "0.37.0"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Registry",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+] }
+raw-window-handle = "0.6"
+
+[workspace.lints.rust]
+# Denied everywhere; only crates/app/src/win32.rs (Windows FFI) opts in.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+[patch.crates-io]
+ecolor = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+emath = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+epaint = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+epaint_default_fonts = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+egui = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
+winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }

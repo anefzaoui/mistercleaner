@@ -1,0 +1,66 @@
+---
+name: verify
+description: How to verify a change to Mister Cleaner for real before it's called done - build, tests, run the app in isolation, compare its window side by side with the reference screen, VMs for anything that changes the system, and cleaning up. Use before every commit you call finished, and in every agent brief ("follow the verify skill").
+---
+
+# Verify a change to Mister Cleaner
+
+Unit tests aren't proof that a feature works. A change is verified when it ran the way a user
+runs it, and the evidence (screenshots, numbers, logs) is written down. Check what the diff
+touches against [REVIEW.md](../../../REVIEW.md) as well.
+
+## 0. Isolation first
+
+- A test copy of MCL gets its own data folder: `MCL_DATA_DIR=<empty folder>`.
+- Anything that deletes, cleans, fixes, uninstalls or tweaks runs **only in a VM** (under
+  the maintainer's VM folder), never on the maintainer's PC. The UI with placeholder content may run on the PC.
+- Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
+
+## 1. Cheap checks
+
+```
+. tools/dev/env.ps1
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+cargo test --workspace
+```
+
+A test that fails now and then is a bug: never rerun it until it passes. Find why, or delete it
+and say why.
+
+## 2. Run it for real
+
+`cargo run -p mcl-app -- --section <id>` opens the app on the section a change touches. Click
+through it; check every state the change adds.
+
+## 3. Side by side with the reference (every visible change)
+
+The reference screens and the measured spec are private, outside the repository
+(`SPEC-SUMMARY.md`, per-screen PNGs). Our written spec in our own words is `docs/spec/`.
+
+1. `tools/dev/shot.ps1 -Section <id> -Out <png>` starts a test copy of MCL off every screen, not
+   activated, captures its client area (PrintWindow) and closes it: nothing shows on the desktop.
+2. `python -I tools/dev/compare.py <ours.png> <reference.png> -o <diff.png>` writes a diff image
+   and the share of differing pixels; look at the diff, not only the number. Expected
+   differences (our own icons and logo, the real system line, placeholder data) are listed, the
+   rest is fixed.
+3. Never send real mouse or keyboard input on the maintainer's desktop, and never scan or
+   analyse with a reference app there: other people and agents work on it. Reference screens are
+   captured passively (the maintainer clicks) or in a VM.
+
+## 4. Say what was and wasn't verified
+
+```
+Verified: <how: real window side by side / VM (which Windows) / tests only>
+Not verified: <what wasn't: an OS, a scale, a screen reader> (or "nothing left")
+```
+
+## 5. Three strikes
+
+If the same check fails three rounds in a row, stop: report what you tried, what you saw and what
+you think is wrong, and ask. No fourth blind attempt.
+
+## 6. Clean up
+
+Quit every MCL you started (by its process id), close windows you opened, move reference apps'
+windows back where they were, and leave VMs as you found them.

@@ -1,0 +1,57 @@
+﻿# Screenshots Mister Cleaner's client area on one section, without disturbing the desktop: a
+# test copy opens off every screen (MCL_POS), not activated, with its own data folder, renders
+# itself (PrintWindow, client area only) and is closed by its process id.
+#   tools\dev\shot.ps1 -Section custom -Out shots\custom.png
+param([Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)][string]$Out,
+  [int]$WaitMs = 2500, [switch]$Release)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $PSScriptRoot "env.ps1")
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
+$exe = Join-Path $target ($(if ($Release) { "release" } else { "debug" }) + "\mistercleaner.exe")
+if (-not (Test-Path $exe)) { throw "build first: $exe not found" }
+Add-Type -AssemblyName System.Drawing
+if (-not ("MclShot" -as [type])) {
+Add-Type @"
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class MclShot {
+  public delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(P f, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint f);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  public static IntPtr Find(uint pid, string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p);
+      var sb = new StringBuilder(256); GetWindowText(h, sb, 256);
+      if (p == pid && IsWindowVisible(h) && sb.ToString() == title) { found = h; return false; }
+      return true; }, IntPtr.Zero);
+    return found;
+  }
+}
+"@
+}
+$data = Join-Path ([IO.Path]::GetTempPath()) ("mcl-shot-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory $data | Out-Null
+$env:MCL_DATA_DIR = $data
+$env:MCL_POS = "-8000,-8000"
+$p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru
+try {
+  Start-Sleep -Milliseconds $WaitMs
+  $h = [MclShot]::Find([uint32]$p.Id, "Mister Cleaner")
+  if ($h -eq [IntPtr]::Zero) { throw "no 'Mister Cleaner' window of process $($p.Id)" }
+  $r = New-Object MclShot+RECT; [MclShot]::GetClientRect($h, [ref]$r) | Out-Null
+  $bmp = New-Object System.Drawing.Bitmap ($r.R - $r.L), ($r.B - $r.T)
+  $g = [System.Drawing.Graphics]::FromImage($bmp); $hdc = $g.GetHdc()
+  [MclShot]::PrintWindow($h, $hdc, 3) | Out-Null   # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+  $g.ReleaseHdc($hdc); $g.Dispose()
+  $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+  "client $($r.R - $r.L)x$($r.B - $r.T) -> $Out"
+} finally {
+  if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(3000)) { Stop-Process -Id $p.Id } }
+  Remove-Item -LiteralPath $data -Recurse -Force
+  Remove-Item Env:MCL_POS, Env:MCL_DATA_DIR
+}

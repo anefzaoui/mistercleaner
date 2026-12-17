@@ -1,0 +1,80 @@
+//! Tools: Uninstall, Software Updater, Startup and the other tools, one page each.
+
+use egui::{Rect, Ui, pos2, vec2};
+
+use super::{bottom_bar, heading};
+use crate::nav::Page;
+use crate::widgets::{self as w};
+
+pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page) {
+    heading(ui, r, pg.label, "");
+    let cols: &[(&str, f32)] = match pg.id {
+        "uninstall" => &[
+            ("Programs to Remove", 260.0),
+            ("Publisher", 160.0),
+            ("Install Date", 90.0),
+            ("Size", 70.0),
+            ("Version", 80.0),
+        ],
+        "updater" => &[
+            ("Software Name", 260.0),
+            ("Installed Version", 130.0),
+            ("Latest Version", 130.0),
+            ("Publisher", 150.0),
+        ],
+        "startup" => &[
+            ("Enabled", 70.0),
+            ("Key", 110.0),
+            ("Program", 200.0),
+            ("Publisher", 150.0),
+            ("File", 230.0),
+        ],
+        "plugins" => &[
+            ("Enabled", 70.0),
+            ("File", 260.0),
+            ("Name", 200.0),
+            ("Publisher", 200.0),
+        ],
+        "restore" => &[("Description", 420.0), ("Date", 200.0)],
+        _ => &[],
+    };
+    let list = Rect::from_min_max(
+        r.min + vec2(16.0, 48.0),
+        pos2(r.max.x - 16.0, r.max.y - 56.0),
+    );
+    if !cols.is_empty() {
+        w::frame(ui, list);
+        let hdr = Rect::from_min_size(list.min + vec2(1.0, 1.0), vec2(list.width() - 2.0, 24.0));
+        w::list_header(ui, hdr, cols);
+        w::list_body(
+            ui,
+            Rect::from_min_max(pos2(list.min.x + 1.0, hdr.max.y), list.max - vec2(1.0, 1.0)),
+            "Placeholder: nothing listed yet.",
+        );
+    } else {
+        w::frame(ui, list);
+        w::list_body(
+            ui,
+            list.shrink(1.0),
+            "Placeholder: this tool's options come here.",
+        );
+    }
+    let bb = bottom_bar(ui, r);
+    let label = match pg.id {
+        "uninstall" => "Uninstall",
+        "updater" => "Update",
+        "startup" => "Disable",
+        "plugins" => "Disable",
+        "analyzer" | "duplicates" => "Search",
+        "restore" => "Remove",
+        "wiper" => "Wipe",
+        _ => "Run",
+    };
+    w::button(
+        ui,
+        Rect::from_min_size(pos2(bb.max.x - 136.0, bb.min.y + 6.0), vec2(120.0, 30.0)),
+        label,
+        true,
+        false,
+    );
+}
