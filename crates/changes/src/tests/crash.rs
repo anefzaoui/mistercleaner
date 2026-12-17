@@ -417,3 +417,38 @@ fn the_engines_folder_cant_be_swapped_while_it_is_open() {
     assert!(!env.fake.take_away(env.tmp.path()));
     assert!(!env.fake.junction(&env.dir(), &p(r"D:\Elsewhere")));
 }
+
+/// What the batches of a journal set aside left in the holding area isn't stuck there: the
+/// engine lists it, and deletes it when a person says so.
+#[test]
+fn what_a_journal_set_aside_left_in_the_holding_area_can_go() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    let key = hkcu(r"Software\Old");
+    env.fake.put_value(&key, "v", crate::RegValue::dword(1));
+    {
+        let mut engine = env.open();
+        let report = run(
+            &mut engine,
+            vec![
+                Change::remove(p(r"D:\Junk\a.tmp")),
+                Change::DeleteKey { key: key.clone() },
+            ],
+        );
+        assert_eq!(report.done, vec![1, 2]);
+    }
+    crate::journal::set_aside(&env.dir()).expect("set aside");
+    let held = env.dir().join(crate::HOLDING).join("b1");
+    // (The fake's view of the folder the engine made on the disk.)
+    env.fake.put_dir(&held);
+    let mut engine = env.open();
+    assert_eq!(engine.orphaned(), vec![1]);
+    engine.purge_orphaned(1).expect("purged");
+    assert!(engine.orphaned().is_empty());
+    assert!(!exists(&env, &held.join("1")), "the held file is gone");
+    assert!(!held.exists(), "the key's export too");
+    assert!(
+        engine.purge_orphaned(7).is_ok(),
+        "nothing there: nothing to do"
+    );
+}
