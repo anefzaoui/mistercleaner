@@ -143,3 +143,8 @@ pub struct Socket {
     /// What the firmware says the processor can do ("64-bit", "multi-core"...).
     pub characteristics: Vec<&'static str>,
 }
+
+/// Every processor socket's record.
+pub fn sockets(t: &Smbios) -> Vec<Socket> {
+    t.of_kind(4).map(socket).collect()
+}
