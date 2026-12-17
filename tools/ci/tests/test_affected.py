@@ -313,3 +313,4 @@ class Summary(unittest.TestCase):
         self.assertIn("| ... | 100 more |", s)
 
 
+class Decide(unittest.TestCase):
