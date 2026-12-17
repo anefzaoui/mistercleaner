@@ -35,3 +35,13 @@ impl Selection {
             focus: at,
         }
     }
+
+    /// Everything on a page whose pieces are `pieces` (their texts, in order).
+    pub fn all<S: AsRef<str>>(pieces: &[S]) -> Selection {
+        let last = pieces.len().saturating_sub(1);
+        let len = pieces.last().map_or(0, |s| s.as_ref().chars().count());
+        Selection {
+            anchor: Caret::new(0, 0),
+            focus: Caret::new(last, len),
+        }
+    }
