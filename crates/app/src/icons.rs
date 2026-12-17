@@ -323,6 +323,28 @@ mod tests {
     }
 
     #[test]
+    fn the_heart_is_made_from_a_larger_master_up_to_300_percent() {
+        // 96 px at 100 %: 240 px at 250 %, 288 px at 300 %; none of them stretches the master.
+        let master = image::load_from_memory(HERO_HEART.png).unwrap();
+        assert!(master.width() >= 288, "{}", master.width());
+        for px in [96, 120, 144, 192, 240, 288] {
+            let im = resample(&HERO_HEART, px);
+            assert_eq!(im.size, [px as usize, px as usize]);
+            // Still a white mask with firm edges at every size.
+            for c in &im.pixels {
+                assert_eq!([c.r(), c.g(), c.b()], [c.a(); 3], "at {px}");
+            }
+            let solid = im.pixels.iter().filter(|c| c.a() == 255).count();
+            let edge = im
+                .pixels
+                .iter()
+                .filter(|c| c.a() > 0 && c.a() < 255)
+                .count();
+            assert!(solid > 3 * edge, "at {px}: {solid} solid, {edge} edge");
+        }
+    }
+
+    #[test]
     fn a_mask_stays_white_with_firm_edges() {
         let im = resample(&sidebar::HEALTH, 32);
         for c in &im.pixels {
