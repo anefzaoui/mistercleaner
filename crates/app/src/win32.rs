@@ -1772,6 +1772,71 @@ pub fn windows_version() -> String {
     }
 }
 
+// ---- Crash reports (crash.rs, mcl-crash) -------------------------------------------------------
+
+static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
+    std::sync::OnceLock::new();
+
+/// Catch native crashes (access violations, stack overflows: Windows' structured exceptions) and
+/// have `reporter`'s monitor dump this process when one comes. False when it can't attach.
+pub fn attach_crash_handler(reporter: std::sync::Arc<mcl_crash::client::Reporter>) -> bool {
+    use mcl_crash::crash_handler::{CrashEventResult, CrashHandler, make_crash_event};
+    // SAFETY: the closure runs in the exception's context; it only asks the monitor for the dump
+    // over the connection already open (no lock, no allocation: `Reporter::dump`); before the
+    // connection is made the dump is refused and the process ends Windows' way.
+    let event = unsafe { make_crash_event(move |cc| CrashEventResult::Handled(reporter.dump(cc))) };
+    match CrashHandler::attach(event) {
+        Ok(h) => CRASH_HANDLER.set(h).is_ok(),
+        Err(e) => {
+            tracing::warn!("crash handler not attached: {e}");
+            false
+        }
+    }
+}
+
+/// Have the monitor dump this process now (a panic, a freeze): every thread, this one asking.
+/// The process goes on. False when no dump was written.
+pub fn dump_now() -> bool {
+    CRASH_HANDLER.get().is_some_and(|h| {
+        matches!(
+            h.simulate_exception(None),
+            mcl_crash::crash_handler::CrashEventResult::Handled(true)
+        )
+    })
+}
+
+/// This thread's id as Windows (and so the dump) knows it.
+pub fn thread_id() -> u32 {
+    // SAFETY: a plain query.
+    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
+}
+
+/// The processor time thread `tid` has had so far (user and kernel), in ms: the freeze
+/// watchdog's measure of a loop against a wait. None when Windows doesn't say.
+pub fn thread_cpu_ms(tid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetThreadTimes, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+    };
+    // 100 ns units to ms.
+    let ms = |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) / 10_000;
+    // SAFETY: the handle is checked and closed; the out-parameters are locals of the right type.
+    unsafe {
+        let h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid);
+        if h.is_null() {
+            return None;
+        }
+        let z = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut created, mut exited, mut kernel, mut user) = (z, z, z, z);
+        let ok = GetThreadTimes(h, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+        CloseHandle(h);
+        ok.then(|| ms(kernel) + ms(user))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
