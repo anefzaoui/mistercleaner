@@ -442,6 +442,35 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
         let got = unsafe { GetSystemFirmwareTable(rsmb, 0, buf.as_mut_ptr(), len) };
         (got == len).then_some(buf)
     }
+
+    fn on_processor(&self, lp: mcl_sysinfo::topology::Lp, f: &mut (dyn FnMut() + Send)) -> bool {
+        use windows_sys::Win32::System::SystemInformation::GROUP_AFFINITY;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadGroupAffinity};
+        // A short-lived thread of its own, so the caller's affinity is never changed.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let ga = GROUP_AFFINITY {
+                        Mask: 1usize << lp.number,
+                        Group: lp.group,
+                        Reserved: [0; 3],
+                    };
+                    // SAFETY: this thread's pseudo-handle and a valid GROUP_AFFINITY.
+                    let ok = unsafe {
+                        SetThreadGroupAffinity(GetCurrentThread(), &ga, std::ptr::null_mut())
+                    };
+                    if ok == 0 {
+                        return false;
+                    }
+                    // Let the scheduler move the thread before it reads.
+                    std::thread::yield_now();
+                    f();
+                    true
+                })
+                .join()
+                .unwrap_or(false)
+        })
+    }
 }
 
 /// Each processor's effective clock from the performance counters (`\Processor Information`),
