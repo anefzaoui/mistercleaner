@@ -6,6 +6,8 @@ are libraries:
 | Crate | What it holds |
 |---|---|
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports. The app doesn't use it yet |
+| `crates/ipc` (`mcl-ipc`) | the data folder (`MCL_DATA_DIR`, else a writable `data` folder beside the program, else `%APPDATA%\MisterCleaner`), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`). The app doesn't use it yet |
+| `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info. The app doesn't use it yet |
 
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
