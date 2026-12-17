@@ -66,3 +66,29 @@ fn hiding_identifying_details_masks_only_private_values() {
     assert!(!text.contains("ABC-123"));
     assert_eq!(text.replace("[hidden]", "ABC-123"), WHOLE);
 }
+
+#[test]
+fn a_section_a_row_a_value_and_a_table_row_copy_alone() {
+    let p = fixture();
+    assert_eq!(
+        copy::section_text(&p, 1, false),
+        "Cores\n-----\nCore     Speed  Threads\n0     3600 MHz  0, 1\n1      800 MHz  2, 3"
+    );
+    assert_eq!(copy::item_text(&p, 0, 0, false), "Name: Example 8-Core");
+    assert_eq!(
+        copy::item_text(&p, 0, 3, false),
+        "Instruction sets: SSE4.2, AVX2, VT-x (off)"
+    );
+    assert_eq!(
+        copy::piece_text(&p, Piece::Value(0, 0), false),
+        "Example 8-Core"
+    );
+    assert_eq!(
+        copy::piece_text(&p, Piece::Value(0, 1), true),
+        copy::HIDDEN
+    );
+    assert_eq!(
+        copy::table_row_text(&p, 1, 0, 2, false),
+        "Core    Speed  Threads\n1     800 MHz  2, 3"
+    );
+}
