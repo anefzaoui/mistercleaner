@@ -39,3 +39,39 @@ const TEXT_PX: f32 = 12.0;
 const TITLE_PX: f32 = 16.0;
 /// The room a row keeps on its right for its copy button.
 const ROW_BUTTON: f32 = 36.0;
+
+/// What the view keeps between frames.
+pub struct View {
+    page: String,
+    /// How many pieces of text the page had last frame.
+    pieces: usize,
+    scroll: f32,
+    folded: HashSet<(String, usize)>,
+    sel: Option<Selection>,
+    dragging: bool,
+    menu: Option<Menu>,
+    /// "Copied" and when it was said (seconds of egui's clock).
+    flash: Option<(String, f64)>,
+    /// Copies mask identifying details (serial numbers, addresses).
+    pub hide_private: bool,
+    thumb_grab: Option<f32>,
+    demo: Demo,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View {
+            page: String::new(),
+            pieces: 0,
+            scroll: 0.0,
+            folded: HashSet::new(),
+            sel: None,
+            dragging: false,
+            menu: None,
+            flash: None,
+            hide_private: true,
+            thumb_grab: None,
+            demo: Demo::from_env(),
+        }
+    }
+}
