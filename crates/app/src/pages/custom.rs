@@ -2,17 +2,14 @@
 //! Positions are client-area pixels (the content area starts at x 106, y 60), measured from the
 //! reference screen (docs/spec/).
 
+use std::sync::Arc;
+
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
+use crate::cleaning::{Kind, Row, Tab, Wake};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
-
-/// One row of a list: a group header (with its icon) or a check box item with its default.
-pub enum Row {
-    Group(&'static str, GroupIcon),
-    Item(&'static str, bool),
-}
 
 /// A group's icon: generic drawings (icons.rs), never a program's logo.
 #[derive(Clone, Copy)]
@@ -29,95 +26,29 @@ pub enum GroupIcon {
 }
 
 use GroupIcon::*;
-use Row::{Group as G, Item as I};
 
-pub const CUSTOM_WINDOWS: &[Row] = &[
-    G("Microsoft Edge", Browser),
-    I("Internet Cache", true),
-    I("Cookies", true),
-    I("Internet History", true),
-    I("Download History", true),
-    I("Last Download Location", true),
-    I("Session", false),
-    I("Saved Form Information", false),
-    I("Saved Passwords", false),
-    I("Compact Databases", false),
-    G("Internet Explorer", Browser),
-    I("Temporary Internet Files", true),
-    I("History", true),
-    I("Cookies", true),
-    I("Recently Typed URLs", true),
-    I("Index.dat files", true),
-    I("Last Download Location", true),
-    I("Autocomplete Form History", false),
-    I("Saved Passwords", false),
-    G("Windows Explorer", Explorer),
-    I("Recent Documents", false),
-    I("Run (in Start Menu)", true),
-    I("Other Explorer MRUs", false),
-    I("Thumbnail Cache", true),
-    I("Taskbar Jump Lists", true),
-    I("Network Passwords", false),
-    G("System", System),
-    I("Empty Recycle Bin", true),
-    I("Temporary Files", true),
-    I("Clipboard", true),
-    I("Memory Dumps", true),
-    I("Chkdsk File Fragments", true),
-    I("Windows Log Files", true),
-    I("Windows Error Reporting", false),
-    I("DNS Cache", true),
-    I("Font Cache", false),
-    I("Start Menu Shortcuts", false),
-    I("Desktop Shortcuts", false),
-    G("Advanced", Advanced),
-    I("Windows Event Logs", false),
-    I("Old Prefetch data", false),
-    I("Menu Order Cache", false),
-    I("Tray Notifications Cache", false),
-    I("Window Size/Location Cache", false),
-    I("Environment Path", false),
-    I("User Assist History", false),
-    I("IIS Log Files", false),
-    I("Old Windows Installation", false),
-    I("Custom Files and Folders", false),
-    I("Wipe Free Space", false),
-];
+/// A group's icon by its kind. Multimedia has no drawing of its own yet: it shows Applications'.
+fn icon_of(kind: Kind) -> GroupIcon {
+    match kind {
+        Kind::Browser => Browser,
+        Kind::Explorer => Explorer,
+        Kind::System => System,
+        Kind::Advanced => Advanced,
+        Kind::Applications | Kind::Multimedia => Applications,
+        Kind::Internet => Internet,
+        Kind::Utilities => Utilities,
+        Kind::Windows => Windows,
+    }
+}
 
-pub const CUSTOM_APPS: &[Row] = &[
-    G("Firefox", Browser),
-    I("Internet Cache", true),
-    I("Internet History", true),
-    I("Cookies", true),
-    I("Download History", true),
-    I("Session", false),
-    I("Saved Form Information", false),
-    I("Saved Passwords", false),
-    I("Compact Databases", false),
-    G("Google Chrome", Browser),
-    I("Internet Cache", true),
-    I("Internet History", true),
-    I("Cookies", true),
-    I("Download History", true),
-    I("Last Download Location", true),
-    I("Session", false),
-    I("Saved Form Information", false),
-    I("Saved Passwords", false),
-    I("Compact Databases", false),
-    G("Applications", Applications),
-    I("Office", true),
-    I("Media players", true),
-    G("Internet", Internet),
-    I("Downloaders", true),
-    G("Utilities", Utilities),
-    I("Archivers", true),
-    G("Windows", Windows),
-    I("Paint", true),
-    I("WordPad", true),
-];
-
-pub fn defaults(rows: &[Row]) -> Vec<bool> {
-    rows.iter().map(|r| matches!(r, I(_, true))).collect()
+/// A development switch, read in debug builds and with the `dev` feature only (as
+/// `MCL_DATA_DIR`): `MCL_CUSTOM_TAB=applications` opens the Applications tab, `MCL_ANALYZE=1`
+/// starts Analyze, so a test copy shows those states without any click.
+fn dev_switch(name: &str) -> Option<String> {
+    if !cfg!(any(debug_assertions, feature = "dev")) {
+        return None;
+    }
+    std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
 // Geometry (client pixels).
@@ -149,6 +80,26 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let o = r.min - vec2(106.0, 60.0);
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
 
+    // The background work wakes the window when it is done, and while it runs the window draws
+    // again a few times a second for the progress.
+    let wake: Wake = {
+        let ctx = ui.ctx().clone();
+        Arc::new(move || ctx.request_repaint())
+    };
+    if !st.custom_started {
+        st.custom_started = true;
+        if dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications")) {
+            st.custom_tab = 1;
+        }
+        if dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1") {
+            st.custom.analyze(&wake);
+        }
+    }
+    if st.custom.tick(&wake) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
     // Left column background and the two tabs.
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
     for (i, label) in ["Windows", "Applications"].into_iter().enumerate() {
@@ -171,12 +122,15 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         text::draw_centered(ui, tab.center().x, o.y + 71.0, label, UI, t.tab_text, bg);
     }
 
-    // The tree.
-    let (rows, states) = if st.custom_tab == 0 {
-        (CUSTOM_WINDOWS, &mut st.custom_win)
+    // The tree. The Applications tab lists what is installed, found once in the background.
+    let tab = if st.custom_tab == 0 {
+        Tab::Windows
     } else {
-        (CUSTOM_APPS, &mut st.custom_app)
+        st.custom.find_apps(&wake);
+        Tab::Applications
     };
+    let (rows, states) = st.custom.rows(tab);
+    let mut toggled = None;
     let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H).ceil() as usize;
     let max_scroll = rows.len().saturating_sub(visible - 1);
     let tree = Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM));
@@ -204,14 +158,12 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         );
         if click.clicked() {
             st.custom_sel = Some(i);
-            if let I(..) = row {
-                states[i] = !states[i];
-            }
+            toggled = Some(i);
         }
         let selected = st.custom_sel == Some(i);
         match row {
-            G(name, icon) => {
-                group_icon(ui, at(113.0, y), *icon);
+            Row::Group { name, kind } => {
+                group_icon(ui, at(113.0, y), icon_of(*kind));
                 let w = text::width(ui, name, UI_BOLD);
                 let (fg, bg) = if selected {
                     (t.select_text, t.select)
@@ -223,8 +175,8 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 }
                 text::draw(ui, at(135.0, y + 2.0), name, UI_BOLD, fg, bg);
             }
-            I(name, _) => {
-                let on = states[i];
+            Row::Item { label: name, .. } => {
+                let on = states.get(i).copied().unwrap_or(false);
                 px(ui, o.x + 135.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
                 px(ui, o.x + 136.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
                 if on {
@@ -247,7 +199,21 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             }
         }
     }
+    if rows.is_empty() && st.custom.finding_apps() {
+        text::draw(
+            ui,
+            at(135.0, TREE_TOP + 2.0),
+            "Looking for installed applications...",
+            UI,
+            t.item_off,
+            t.left_bg,
+        );
+    }
     ui.set_clip_rect(clip);
+    let total_rows = rows.len();
+    if let Some(i) = toggled {
+        st.custom.toggle(tab, i);
+    }
 
     // Scroll bar: arrows at both ends, thumb in between.
     px(
@@ -265,7 +231,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let (track_top, track_bottom) = (TREE_TOP + SB_W, TREE_BOTTOM - SB_W);
     let span = track_bottom - track_top;
     let page = ((TREE_BOTTOM - TREE_TOP) / ROW_H).floor();
-    let total = rows.len().max(1) as f32;
+    let total = total_rows.max(1) as f32;
     let thumb_h = (span * page / total).floor().clamp(8.0, span);
     let thumb_y =
         track_top + ((span - thumb_h) * st.custom_scroll as f32 / max_scroll.max(1) as f32).round();
