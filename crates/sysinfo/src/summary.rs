@@ -129,3 +129,21 @@ pub fn page(b: &Basics, cpu: Option<&CpuFacts>) -> Page {
         sections,
     }
 }
+
+/// A category not built yet: its Summary lines, and what comes next.
+pub fn interim_page(id: &str, b: &Basics) -> Page {
+    let title = CATEGORIES
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map_or(id, |(_, t)| t);
+    let mut s = Section::new("Overview");
+    for r in rows_for(id, b, None) {
+        s = s.row(r);
+    }
+    s = s.row(Row::missing("Every detail", LATER));
+    Page {
+        id: id.into(),
+        title: title.to_string(),
+        sections: vec![s],
+    }
+}
