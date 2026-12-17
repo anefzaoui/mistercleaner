@@ -152,3 +152,70 @@ pub fn sockets(t: &Smbios) -> Vec<Socket> {
 fn nonzero(v: Option<u16>) -> Option<u16> {
     v.filter(|&n| n != 0 && n != 0xFFFF)
 }
+
+fn socket(s: &Structure) -> Socket {
+    let voltage = s.byte(0x11).and_then(|v| {
+        if v & 0x80 != 0 {
+            Some((v & 0x7F) as f32 / 10.0)
+        } else if v & 1 != 0 {
+            Some(5.0)
+        } else if v & 2 != 0 {
+            Some(3.3)
+        } else if v & 4 != 0 {
+            Some(2.9)
+        } else {
+            None
+        }
+    });
+    let status_byte = s.byte(0x18).unwrap_or(0);
+    let status = match status_byte & 7 {
+        1 => Some("enabled"),
+        2 => Some("disabled by the user in the firmware"),
+        3 => Some("disabled by the firmware (POST error)"),
+        4 => Some("idle, waiting to be enabled"),
+        _ => None,
+    };
+    // Counts above 255 move to the 3.0 fields (byte 0xFF says "look there").
+    let count = |small: usize, big: usize| {
+        let b = s.byte(small)?;
+        if b == 0xFF {
+            nonzero(s.word(big))
+        } else {
+            nonzero(Some(b as u16))
+        }
+    };
+    let ch = s.word(0x26).unwrap_or(0);
+    let characteristics = [
+        (2, "64-bit"),
+        (3, "multi-core"),
+        (4, "hardware threads"),
+        (5, "execute protection"),
+        (6, "enhanced virtualization"),
+        (7, "power and performance control"),
+        (8, "128-bit"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| ch & (1 << bit) != 0)
+    .map(|(_, name)| name)
+    .collect();
+    Socket {
+        designation: s.string(0x04),
+        upgrade: s.byte(0x19).and_then(upgrade_name),
+        maker: s.string(0x07),
+        version: s.string(0x10),
+        voltage,
+        external_clock: nonzero(s.word(0x12)),
+        max_speed: nonzero(s.word(0x14)),
+        current_speed: nonzero(s.word(0x16)),
+        populated: status_byte & 0x40 != 0,
+        status,
+        serial: s.string(0x20),
+        asset_tag: s.string(0x21),
+        part_number: s.string(0x22),
+        cores: count(0x23, 0x2A),
+        cores_enabled: count(0x24, 0x2C),
+        threads: count(0x25, 0x2E),
+        threads_enabled: nonzero(s.word(0x30)),
+        characteristics,
+    }
+}
