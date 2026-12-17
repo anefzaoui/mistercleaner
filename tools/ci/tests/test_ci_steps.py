@@ -81,5 +81,58 @@ class PythonSteps(unittest.TestCase):
         self.assertGreaterEqual(users, 3)
 
 
+def git_bash() -> str | None:
+    """bash as `shell: bash` runs it: on Windows Git for Windows' own, never the launcher of the
+    Windows Subsystem for Linux in the Windows folder."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    for up in Path(git).resolve().parents[:3] if git else []:
+        for cand in (up / "bin" / "bash.exe", up / "usr" / "bin" / "bash.exe"):
+            if cand.is_file():
+                return str(cand)
+    return None
+
+
+@unittest.skipIf(git_bash() is None, "no bash here (CI's runners have it)")
+class Probe(unittest.TestCase):
+    """The probe run in bash, with stand-ins for python3 and python on an otherwise empty PATH."""
+
+    STAND_IN = ("#!/bin/sh\n"
+                "echo 'Python was not found; run without arguments to install it' >&2\n"
+                "exit 9009\n")
+    REAL = f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n'
+
+    def probe(self, **programs: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in programs.items():
+                p = Path(tmp) / name
+                p.write_bytes(text.encode("utf-8"))
+                p.chmod(0o755)
+            env = dict(os.environ, PATH=tmp)
+            return subprocess.run(
+                [git_bash(), "--noprofile", "--norc", "-c", PROBE + '\necho "found=$py"'],
+                env=env, capture_output=True, text=True, timeout=60,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def test_a_stand_in_python3_is_passed_over(self):
+        r = self.probe(python3=self.STAND_IN, python=self.REAL)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "found=python"), r.stderr)
+
+    def test_python3_first_when_it_runs(self):
+        r = self.probe(python3=self.REAL, python=self.REAL)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "found=python3"), r.stderr)
+
+    def test_only_python(self):
+        r = self.probe(python=self.REAL)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "found=python"), r.stderr)
+
+    def test_none_that_runs_fails_the_step(self):
+        r = self.probe(python3=self.STAND_IN)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("::error::No Python 3.11 or later", r.stdout)
+        self.assertNotIn("found=", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
