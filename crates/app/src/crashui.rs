@@ -195,3 +195,78 @@ pub fn new_issue_url(report: &Report) -> (String, bool) {
     }
     (head + &enc(&fenced(kept.trim_end())), true)
 }
+
+/// The report window's state.
+#[derive(Debug)]
+pub struct Offer {
+    pub report: Report,
+    /// Other reports not offered before, left in the folder.
+    pub more: usize,
+    /// The issue's address, and whether the report had to be cut for it.
+    url: String,
+    pub cut: bool,
+    /// The report was copied (the button says so).
+    pub copied: bool,
+    /// Report on GitHub was clicked (the window then says to attach the file when it was cut).
+    pub reported: bool,
+}
+
+/// What the person does in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Report,
+    Copy,
+    OpenFolder,
+    Close,
+}
+
+/// What the app does for it (`App` runs it: the browser, the clipboard, Explorer).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    /// Open the new issue in the browser.
+    OpenUrl(String),
+    /// Put the report on the clipboard.
+    Copy(String),
+    /// Open the crashes folder.
+    OpenFolder(PathBuf),
+    /// Close the window.
+    Close,
+}
+
+impl Offer {
+    pub fn new(report: Report, more: usize) -> Offer {
+        let (url, cut) = new_issue_url(&report);
+        Offer {
+            report,
+            more,
+            url,
+            cut,
+            copied: false,
+            reported: false,
+        }
+    }
+
+    /// The folder the report is in.
+    pub fn folder(&self) -> PathBuf {
+        self.report
+            .path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
+    pub fn act(&mut self, a: Action) -> Effect {
+        match a {
+            Action::Report => {
+                self.reported = true;
+                Effect::OpenUrl(self.url.clone())
+            }
+            Action::Copy => {
+                self.copied = true;
+                Effect::Copy(self.report.text.clone())
+            }
+            Action::OpenFolder => Effect::OpenFolder(self.folder()),
+            Action::Close => Effect::Close,
+        }
+    }
+}
