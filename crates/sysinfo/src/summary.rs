@@ -87,22 +87,27 @@ fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>) -> Vec<Row> {
         "graphics" => b
             .gpus
             .iter()
-            .map(|g| Row::new("Adapter", g.clone()))
+            .map(|g| device_row("Adapter", g, icon::DISPLAY))
             .collect(),
         "storage" if b.disks.is_empty() => vec![Row::missing("Drive", "none found")],
         "storage" => b
             .disks
             .iter()
-            .map(|d| Row::new("Drive", d.clone()))
+            .map(|d| device_row("Drive", d, icon::DISK))
             .collect(),
         "optical" if b.optical.is_empty() => vec![Row::new("Drives", "none")],
         "optical" => b
             .optical
             .iter()
-            .map(|d| Row::new("Drive", d.clone()))
+            .map(|d| device_row("Drive", d, icon::CDROM))
             .collect(),
         _ => vec![Row::missing("Details", LATER)],
     }
+}
+
+/// A device's row, with its own icon, else its class's.
+fn device_row(label: &str, d: &Device, class: &str) -> Row {
+    Row::new(label, d.name.clone()).icon(d.icon.clone().unwrap_or_else(|| class.to_string()))
 }
 
 /// Bytes Windows reports as installed memory, rounded to the GB the modules add up to
