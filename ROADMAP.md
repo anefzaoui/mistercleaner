@@ -17,6 +17,8 @@ changelog says.
   - ✅ System Info, with this PC's facts
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
+- 🔄 The app's foundations, as Mister Download Manager's: one instance, a data folder, crash reports, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
+  - 🔄 Version, data folder and single-instance libraries, not used by the app yet ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
 
 ## Later
 

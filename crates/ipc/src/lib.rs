@@ -1,0 +1,621 @@
+//! Mister Cleaner's data folder, single instance and command channel.
+//!
+//! The data folder ([`data_dir`]) is `MCL_DATA_DIR` when it is set, else a writable `data` folder
+//! beside the program (portable mode), else `%APPDATA%\MisterCleaner`. The running app holds
+//! `instance.lock` there ([`instance_lock`]) and listens on a loopback port ([`serve`]), written
+//! with a random token to `ipc.json`; a second launch sends its command line ([`parse_args`])
+//! there as one JSON line carrying the token ([`Handover`]), and ends. Only connections from
+//! 127.0.0.1 with the right token are taken.
+
+pub mod writable;
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+/// Gives a copy of Mister Cleaner a data folder of its own (tests, screenshots, a second copy):
+/// its own settings, lock and channel.
+pub const DATA_DIR_VAR: &str = "MCL_DATA_DIR";
+
+/// The name of Mister Cleaner's folder in the profile's application data (and in the other
+/// places [`writable::app_places`] lists).
+pub const FOLDER: &str = "MisterCleaner";
+
+/// A command for the running app, from a second launch's command line ([`parse_args`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Command {
+    /// `/show <section>` (or the app's own `--section <section>`): the running app comes forward
+    /// on this section (`health`, `custom`, `registry`, `tools`, `tools/startup`, `sysinfo`,
+    /// `options`), named in lowercase; for scripted checks and screenshots too.
+    pub show: Option<String>,
+    /// `/exit`: the running app saves and quits (the installer, before an upgrade or an
+    /// uninstall). Starts nothing when no app runs.
+    pub exit: bool,
+}
+
+/// A command as the app receives it.
+#[derive(Debug)]
+pub struct Incoming {
+    pub cmd: Command,
+}
+
+/// What `ipc.json` holds: where the running app listens.
+#[derive(Serialize, Deserialize)]
+struct Endpoint {
+    port: u16,
+    token: String,
+    /// The app's process id, so a second launch, which may bring windows to the front, can let
+    /// the app do it (`AllowSetForegroundWindow`).
+    #[serde(default)]
+    pid: u32,
+}
+
+/// The running app's process id, as its ipc.json says (None: not running).
+pub fn app_pid() -> Option<u32> {
+    let ep: Endpoint = serde_json::from_slice(&std::fs::read(endpoint_path()?).ok()?).ok()?;
+    (ep.pid != 0).then_some(ep.pid)
+}
+
+/// One request line: the token from ipc.json and the command's fields.
+#[derive(Serialize, Deserialize)]
+struct Envelope {
+    /// The `token` from ipc.json (it changes at every start of the app).
+    token: String,
+    /// The hand-over's own id, random, made by the one sending it: a command sent again with the
+    /// same id, because its answer never came (lost on the way, or later than the sender
+    /// waited), is answered `ok` and not given to the app twice. Letters, digits and `-`, at most
+    /// 64; none: taken as it comes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(flatten)]
+    cmd: Command,
+}
+
+/// A command for the running app, sent until it is known to have it (a second launch's): every
+/// attempt carries the same id (in its request line), so the app takes it once however many attempts
+/// reach it, and an attempt whose answer was lost can be made again safely.
+pub struct Handover {
+    cmd: Command,
+    id: String,
+}
+
+impl Handover {
+    pub fn new(cmd: Command) -> Handover {
+        Handover {
+            cmd,
+            id: random_token(),
+        }
+    }
+
+    /// One attempt (see [`send`]).
+    pub fn send(&self) -> Result<(), SendError> {
+        ack(exchange(&self.cmd, Some(&self.id), ANSWER_WAIT))
+    }
+
+    /// Attempts until the app has it or `wait` passes: an app that is starting opens its
+    /// channel within it, and one whose answer didn't come is asked again (it takes the
+    /// command once: the same id).
+    pub fn send_waiting(&self, wait: Duration) -> Result<(), String> {
+        self.send_while(wait, || true)
+    }
+
+    /// [`Handover::send_waiting`], given up as soon as `running` says no app is there any more
+    /// (asked after each failed attempt): `/exit`'s, whose app may quit before its answer comes.
+    pub fn send_while(&self, wait: Duration, running: impl Fn() -> bool) -> Result<(), String> {
+        let start = std::time::Instant::now();
+        loop {
+            match self.send() {
+                Ok(()) => return Ok(()),
+                Err(e) if start.elapsed() >= wait || !running() => return Err(e.to_string()),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+}
+
+/// `dir` as a full path: the app may change its working folder, and others are given paths in
+/// the data folder.
+fn full(dir: PathBuf) -> PathBuf {
+    std::path::absolute(&dir).unwrap_or(dir)
+}
+
+/// The app's data folder (settings, lock, channel, crash log): `MCL_DATA_DIR` when it is set
+/// (a separate copy with its own settings and channel: tests, screenshots), else a writable
+/// `data` folder beside the program (portable mode), else `%APPDATA%\MisterCleaner`.
+///
+/// Worked out once per run and kept: the window may ask for it often, and the portable check
+/// writes to the disk, which a slow disk would make the window wait for.
+pub fn data_dir() -> Option<PathBuf> {
+    static RESOLVED: OnceLock<Option<PathBuf>> = OnceLock::new();
+    once(&RESOLVED, || {
+        choose_data_dir(chosen_dir(), portable_dir, dirs::data_dir)
+    })
+}
+
+/// `MCL_DATA_DIR`, when it is set and not empty.
+fn chosen_dir() -> Option<PathBuf> {
+    std::env::var_os(DATA_DIR_VAR)
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+}
+
+/// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else
+/// Mister Cleaner's folder in the profile's application data. Each later one is looked for only
+/// when the earlier ones aren't there.
+fn choose_data_dir(
+    chosen: Option<PathBuf>,
+    portable: impl FnOnce() -> Option<PathBuf>,
+    profile: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = chosen {
+        return Some(full(dir));
+    }
+    if let Some(dir) = portable() {
+        return Some(dir);
+    }
+    Some(profile()?.join(FOLDER))
+}
+
+/// `cell`'s value, worked out by `make` the first time only.
+fn once<T: Clone>(cell: &OnceLock<T>, make: impl FnOnce() -> T) -> T {
+    cell.get_or_init(make).clone()
+}
+
+/// Create the data folder `dir` (Windows: the profile's own access rules keep it the user's).
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
+/// Write `bytes` to `path` atomically (a reader sees the old file or the new one, never half of
+/// one), readable by its owner only where the system has such modes (Windows: the profile's own
+/// access rules).
+pub fn private_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    craft_atomic::WriteOptions::default()
+        .with_new_file_permissions(craft_atomic::NewFilePermissions::Private)
+        .atomic_write(path, bytes)
+}
+
+/// Portable mode: the `data` folder beside the program, when it exists and can be written
+/// (else the profile's folder is used). Nothing is written to the registry in this mode.
+/// Asked once per run and kept, like [`data_dir`].
+pub fn portable_dir() -> Option<PathBuf> {
+    static PORTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    once(&PORTABLE, || portable_in(&program_dir()?))
+}
+
+/// The folder the program is in.
+fn program_dir() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.to_owned())
+}
+
+/// The portable data folder of a program in `program_dir`: its `data` folder, when it is there
+/// and a test write in it works.
+fn portable_in(program_dir: &Path) -> Option<PathBuf> {
+    let dir = portable_folder(program_dir)?;
+    match writable::probe(&dir) {
+        Ok(()) => Some(dir),
+        Err(why) => {
+            tracing::warn!("portable copy: {why}: its data goes to the profile's folder");
+            None
+        }
+    }
+}
+
+/// The `data` folder beside the program, when it is there (written or not).
+fn portable_folder(program_dir: &Path) -> Option<PathBuf> {
+    let dir = program_dir.join("data");
+    dir.is_dir().then_some(dir)
+}
+
+/// A portable copy whose `data` folder can't be written (a write-protected USB stick, a folder
+/// such as Program Files): that folder, while the profile's is used instead ([`data_dir`]), so the
+/// app can say so. `None` for an installed copy, a working portable one, or `MCL_DATA_DIR`.
+pub fn portable_read_only() -> Option<PathBuf> {
+    if chosen_dir().is_some() || portable_dir().is_some() {
+        return None;
+    }
+    portable_folder(&program_dir()?)
+}
+
+/// Become the one running instance: an OS lock on `instance.lock` in the data folder, held for
+/// as long as the returned file lives. `None` when another instance holds it (or is starting).
+pub fn instance_lock() -> Option<std::fs::File> {
+    let dir = data_dir()?;
+    private_dir(&dir).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("instance.lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+/// Where the running app says it listens: `ipc.json` in the data folder.
+pub fn endpoint_path() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("ipc.json"))
+}
+
+/// How long a sender reads for the app's answer.
+const ANSWER_WAIT: Duration = Duration::from_secs(2);
+
+/// Why a command didn't reach the app.
+#[derive(Debug)]
+pub enum SendError {
+    /// No app listens (no channel file, or nothing at its port): starting one may help.
+    NotRunning(String),
+    /// An app answered but didn't take it (`too-large`, `busy`, `gone` while it quits, …), or
+    /// stopped answering: starting another can't help.
+    Refused(String),
+}
+
+impl std::fmt::Display for SendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SendError::NotRunning(e) => write!(f, "not running: {e}"),
+            SendError::Refused(e) => write!(f, "refused: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SendError {}
+
+/// Send `cmd` to a running Mister Cleaner, once (its own id: a [`Handover`] sent once).
+pub fn send(cmd: &Command) -> Result<(), SendError> {
+    Handover::new(cmd.clone()).send()
+}
+
+/// A command's answer: `ok`, or why it wasn't taken.
+fn ack(answer: Result<String, SendError>) -> Result<(), SendError> {
+    let ack = answer?;
+    if ack.trim() == "ok" {
+        Ok(())
+    } else {
+        Err(SendError::Refused(if ack.is_empty() {
+            "no answer".into()
+        } else {
+            ack
+        }))
+    }
+}
+
+/// One request line out, one answer line back (read for up to `wait`), to the app ipc.json names.
+fn exchange(cmd: &Command, id: Option<&str>, wait: Duration) -> Result<String, SendError> {
+    let not_running = |e: String| SendError::NotRunning(e);
+    let path = endpoint_path().ok_or_else(|| not_running("no data folder".into()))?;
+    let ep: Endpoint =
+        serde_json::from_slice(&std::fs::read(&path).map_err(|e| not_running(e.to_string()))?)
+            .map_err(|e| not_running(e.to_string()))?;
+    exchange_at(ep.port, ep.token, cmd, id, wait)
+}
+
+/// [`exchange`] with the app listening on `port`.
+fn exchange_at(
+    port: u16,
+    token: String,
+    cmd: &Command,
+    id: Option<&str>,
+    wait: Duration,
+) -> Result<String, SendError> {
+    let not_running = |e: String| SendError::NotRunning(e);
+    let refused = |e: std::io::Error| SendError::Refused(e.to_string());
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500))
+        .map_err(|e| not_running(e.to_string()))?;
+    s.set_read_timeout(Some(wait)).ok();
+    let line = serde_json::to_string(&Envelope {
+        token,
+        id: id.map(str::to_owned),
+        cmd: cmd.clone(),
+    })
+    .map_err(|e| SendError::Refused(e.to_string()))?;
+    s.write_all(format!("{line}\n").as_bytes())
+        .map_err(refused)?;
+    let mut ack = String::new();
+    BufReader::new(s).read_line(&mut ack).map_err(refused)?;
+    Ok(ack.trim_end().to_owned())
+}
+
+/// Start listening on 127.0.0.1 (a port the system picks; `ipc.json` says which, with a new
+/// token); commands arrive on `tx` and `wake` is called for each (to repaint the window, which
+/// reads them).
+pub fn serve(tx: Sender<Incoming>, wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let port = listener.local_addr()?.port();
+    let token = random_token();
+    if let Some(path) = endpoint_path() {
+        if let Some(dir) = path.parent() {
+            private_dir(dir)?;
+        }
+        let json = serde_json::to_vec(&Endpoint {
+            port,
+            token: token.clone(),
+            pid: std::process::id(),
+        })
+        .map_err(std::io::Error::other)?;
+        private_write(&path, &json)?;
+    }
+    std::thread::Builder::new()
+        .name("mcl-ipc".into())
+        .spawn(move || accept_loop(listener, token, tx, wake))?;
+    Ok(())
+}
+
+/// Connections handled at once; more are answered `busy` (nothing taken: sent again, it goes
+/// through once one is done).
+const MAX_IN_FLIGHT: usize = 8;
+
+/// The ids of the hand-overs the app was given lately ([`Envelope::id`]), the oldest forgotten
+/// first: one sent again (its `ok` lost, or later than its sender waited) isn't given twice.
+#[derive(Default)]
+struct Delivered {
+    order: std::collections::VecDeque<String>,
+    ids: std::collections::HashSet<String>,
+}
+
+/// Hand-over ids remembered: far more than are sent again within a sender's wait (10 s).
+const REMEMBERED: usize = 4096;
+
+impl Delivered {
+    fn has(&self, id: &str) -> bool {
+        self.ids.contains(id)
+    }
+
+    fn add(&mut self, id: String) {
+        if self.ids.insert(id.clone()) {
+            self.order.push_back(id);
+        }
+        while self.order.len() > REMEMBERED {
+            if let Some(old) = self.order.pop_front() {
+                self.ids.remove(&old);
+            }
+        }
+    }
+}
+
+/// An id [`Envelope::id`] may be.
+fn valid_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Each loopback connection on its own thread (a slow or hostile client can't hold up a real
+/// command), at most `MAX_IN_FLIGHT` at a time.
+fn accept_loop(
+    listener: TcpListener,
+    token: String,
+    tx: Sender<Incoming>,
+    wake: impl Fn() + Send + Sync + 'static,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    let (token, wake) = (Arc::new(token), Arc::new(wake));
+    let delivered = Arc::new(Mutex::new(Delivered::default()));
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    for conn in listener.incoming().flatten() {
+        if !conn.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
+            continue;
+        }
+        if in_flight.fetch_add(1, Ordering::SeqCst) >= MAX_IN_FLIGHT {
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            // Said, not just closed: a closed line looks like an app that took the command and
+            // gave no answer, and a second launch's `/exit` would be dropped then.
+            let _ = (&conn).write_all(b"busy\n");
+            let _ = conn.shutdown(std::net::Shutdown::Write);
+            continue;
+        }
+        let (token, wake, tx, slot) = (token.clone(), wake.clone(), tx.clone(), in_flight.clone());
+        let delivered = delivered.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mcl-ipc-conn".into())
+            .spawn(move || {
+                handle(&conn, &token, &tx, &delivered, &*wake);
+                slot.fetch_sub(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+fn handle(
+    conn: &TcpStream,
+    token: &str,
+    tx: &Sender<Incoming>,
+    delivered: &std::sync::Mutex<Delivered>,
+    wake: &dyn Fn(),
+) {
+    let line = match read_request(conn) {
+        Ok(line) => line,
+        // Said so, so the sender doesn't take silence for an app that isn't there.
+        Err(Some(TooLarge)) => {
+            let _ = (&*conn).write_all(b"too-large\n");
+            linger_close(conn);
+            return;
+        }
+        Err(None) => return,
+    };
+    // A web page reaching the port (fetch / form post): no answer at all.
+    if looks_like_http(&line) {
+        return;
+    }
+    let env = match serde_json::from_str::<Envelope>(&line) {
+        Ok(env) if same_secret(&env.token, token) => env,
+        _ => {
+            let _ = (&*conn).write_all(b"denied\n");
+            return;
+        }
+    };
+    let id = env.id.filter(|id| valid_id(id));
+    // Taken or not, under the lock: two attempts of one hand-over arriving together (the first
+    // slow to answer) give it to the app once.
+    let given = {
+        let mut delivered = delivered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if id.as_deref().is_some_and(|id| delivered.has(id)) {
+            Given::Before
+        } else if tx.send(Incoming { cmd: env.cmd }).is_err() {
+            // The app is quitting (its receiver gone): the command would be lost.
+            Given::Gone
+        } else {
+            if let Some(id) = id {
+                delivered.add(id);
+            }
+            Given::Now
+        }
+    };
+    // Answered first, then the app woken: the answer doesn't wait on the window.
+    let answer: &[u8] = if given == Given::Gone {
+        b"gone\n"
+    } else {
+        b"ok\n"
+    };
+    let _ = (&*conn).write_all(answer);
+    if given == Given::Now {
+        wake();
+    }
+}
+
+/// What became of a command.
+#[derive(PartialEq)]
+enum Given {
+    /// Given to the app now.
+    Now,
+    /// An attempt of the same hand-over had given it already.
+    Before,
+    /// The app is quitting.
+    Gone,
+}
+
+/// Close after an answer given before the request was read to its end: no more writing, then
+/// what the client still sends is read and dropped (up to a limit, for a second at most).
+/// Closing with it unread makes the system reset the connection, and a reset can lose the answer
+/// before the client reads it.
+fn linger_close(conn: &TcpStream) {
+    use std::io::Read;
+    let _ = conn.shutdown(std::net::Shutdown::Write);
+    let _ = conn.set_read_timeout(Some(Duration::from_millis(250)));
+    let start = std::time::Instant::now();
+    let mut drained = 0;
+    let mut chunk = vec![0u8; 64 << 10];
+    while drained < 4 * MAX_REQUEST && start.elapsed() < Duration::from_secs(1) {
+        match (&*conn).read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => drained += n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => break,
+        }
+    }
+}
+
+/// An HTTP request line (`POST / HTTP/1.1`) instead of our JSON.
+fn looks_like_http(line: &str) -> bool {
+    let line = line.trim_end_matches('\r');
+    line.rsplit(' ')
+        .next()
+        .is_some_and(|v| v.starts_with("HTTP/"))
+}
+
+/// Token comparison in time independent of where the first difference is.
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// Largest request line accepted (a command is a section's name or a switch: far less), and the
+/// time a client gets to send it.
+const MAX_REQUEST: usize = 64 << 10;
+const REQUEST_DEADLINE: Duration = Duration::from_secs(3);
+
+/// A request line over `MAX_REQUEST`.
+struct TooLarge;
+
+/// One request line, read with a size cap checked as bytes arrive and an overall deadline, so a
+/// client trickling bytes (or a web page probing the port) can't hold the listener. `Err(None)`:
+/// nothing usable (closed, too slow, not UTF-8).
+fn read_request(conn: &TcpStream) -> Result<String, Option<TooLarge>> {
+    use std::io::Read;
+    let start = std::time::Instant::now();
+    conn.set_read_timeout(Some(Duration::from_millis(250)))
+        .map_err(|_| None)?;
+    let mut buf = Vec::new();
+    let mut chunk = vec![0u8; 64 << 10];
+    loop {
+        if buf.len() > MAX_REQUEST {
+            return Err(Some(TooLarge));
+        }
+        if start.elapsed() > REQUEST_DEADLINE {
+            return Err(None);
+        }
+        match (&*conn).read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(i) = buf.iter().position(|&b| b == b'\n') {
+                    buf.truncate(i);
+                    break;
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(_) => return Err(None),
+        }
+    }
+    if buf.len() > MAX_REQUEST {
+        return Err(Some(TooLarge));
+    }
+    String::from_utf8(buf).map_err(|_| None)
+}
+
+/// 128 random bits from the OS, as hex (no extra crate: the std hasher's per-process keys). The
+/// channel's token, and each hand-over's id.
+pub fn random_token() -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    (0..4)
+        .map(|i| {
+            let mut h = RandomState::new().build_hasher();
+            h.write_u64(i ^ std::process::id() as u64);
+            format!("{:016x}", h.finish())
+        })
+        .collect()
+}
+
+/// Read the command line: `/show <section>` (also `--section <section>`) and `/exit`,
+/// case-insensitive, with `/`, `-` or `--`. Returns None when there is nothing for a running app
+/// (other switches are the app's own, read elsewhere).
+pub fn parse_args(args: &[String]) -> Option<Command> {
+    let mut cmd = Command::default();
+    let mut it = args.iter();
+    let mut any = false;
+    while let Some(a) = it.next() {
+        let flag = a.trim_start_matches(['/', '-']).to_ascii_lowercase();
+        match flag.as_str() {
+            "exit" => cmd.exit = true,
+            "show" | "section" => cmd.show = it.next().map(|w| w.to_ascii_lowercase()),
+            _ => continue,
+        }
+        any = true;
+    }
+    any.then_some(cmd)
+}
+
+#[cfg(test)]
+mod tests;
