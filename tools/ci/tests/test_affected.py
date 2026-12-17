@@ -206,3 +206,9 @@ class Analyze(unittest.TestCase):
     def test_toolchain_runs_everything(self):
         self.assertEqual(affected.analyze(["rust-toolchain.toml"], chain()).mode, "full")
 
+    def test_ci_workflow_runs_everything_other_workflows_nothing(self):
+        self.assertEqual(affected.analyze([".github/workflows/ci.yml"], chain()).mode, "full")
+        d = affected.analyze([".github/workflows/docs.yml"], chain())
+        self.assertEqual(d.mode, "scoped")
+        self.assertFalse(d.rust())
+
