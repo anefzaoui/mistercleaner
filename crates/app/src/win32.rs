@@ -1706,6 +1706,118 @@ mod tests {
         assert!(!tmp.path().join("second").exists() && !tmp.path().join("..").join("out").exists());
     }
 
+    /// Only a judged refusal (who made it, who can change it) lets a folder be set aside, never
+    /// one whose owner or rule can't be read.
+    #[test]
+    fn only_a_judged_refusal_sets_a_folder_aside() {
+        assert!(NotKept::Owner.judged());
+        assert!(NotKept::Rights.judged());
+        assert!(!NotKept::Unknown("has an access rule that can't be checked").judged());
+    }
+
+    /// An elevated copy sets aside a data folder the account's unelevated programs made (left
+    /// by a copy that wasn't elevated, a profile copied back): renamed `<name>.refused-<n>`
+    /// beside it, with all it holds, the first free `n`. Never a link, a file, a folder through a
+    /// link, or one a copy that isn't elevated judged; never over what waits under the new name.
+    #[test]
+    fn an_elevated_copy_sets_aside_a_folder_the_users_programs_made() {
+        let tmp = tempfile::tempdir().unwrap();
+        let roaming = tmp.path().join("Roaming");
+        std::fs::create_dir(&roaming).unwrap();
+        let dir = roaming.join("MisterCleaner");
+        let theirs = || {
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).expect("their folder");
+                std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
+            })
+        };
+        theirs();
+        assert_eq!(link_owner(&dir), user_sid());
+        // Judged only by an elevated copy.
+        let why = set_aside(&dir, false).unwrap_err();
+        assert!(why.contains("only by an elevated copy"), "{why}");
+        assert!(dir.is_dir());
+        let aside = set_aside(&dir, true).unwrap();
+        assert_eq!(aside, canonical(&roaming.join("MisterCleaner.refused-1")));
+        assert!(!dir.exists());
+        assert_eq!(std::fs::read(aside.join("settings.json")).unwrap(), b"{}");
+        // Again: the next free name. A link waiting under a name is passed, and left as it is.
+        theirs();
+        let target = tmp.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("x"), b"x").unwrap();
+        junction(&roaming.join("MisterCleaner.refused-2"), &target);
+        let aside = set_aside(&dir, true).unwrap();
+        assert_eq!(aside, canonical(&roaming.join("MisterCleaner.refused-3")));
+        assert!(!dir.exists());
+        assert_eq!(
+            link_owner(&roaming.join("MisterCleaner.refused-2")),
+            link_owner(&target)
+        );
+        let names: Vec<_> = std::fs::read_dir(&target)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["x"], "nothing moved into the link's target");
+        // A link where the folder goes: left as it is, and what it leads to.
+        junction(&dir, &target);
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("is a link"), "{why}");
+        std::fs::remove_dir(&dir).unwrap();
+        // A file.
+        std::fs::write(&dir, b"x").unwrap();
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("is not a folder"), "{why}");
+        std::fs::remove_file(&dir).unwrap();
+        // Their folder, reached through a link on the way (the app's link check isn't set in
+        // tests: every link is refused): left as it is.
+        theirs();
+        let linked = tmp.path().join("linked");
+        junction(&linked, &roaming);
+        let why = set_aside(&linked.join("MisterCleaner"), true).unwrap_err();
+        assert!(why.contains("passes through a link"), "{why}");
+        assert!(dir.is_dir());
+        // Open in one of their programs that doesn't share it: left as it is.
+        let held = as_unelevated(|| {
+            open_entry_for(
+                &dir,
+                windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY,
+                0,
+            )
+            .expect("opened by their program")
+        });
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("can't be opened"), "{why}");
+        drop(held);
+        assert!(dir.is_dir());
+    }
+
+    /// A folder the Administrators own but whose rule lets the account's programs change it is
+    /// set aside too; the app's own, made by an elevated copy, never. Elevated runs only (CI): a
+    /// run that isn't elevated can neither give the Administrators a folder nor make the app's.
+    #[test]
+    fn an_elevated_copy_sets_aside_a_folder_they_can_change_but_never_its_own() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let open = tmp.path().join("open").join("MisterCleaner");
+        let sid = user_sid().unwrap();
+        make_dirs_ruled(
+            &open,
+            &format!("O:BAD:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
+        )
+        .unwrap();
+        assert_eq!(link_owner(&open).as_deref(), Some("S-1-5-32-544"));
+        let aside = set_aside(&open, true).unwrap();
+        assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
+        let mine = tmp.path().join("mine").join("MisterCleaner");
+        make_private_dir(&mine).unwrap();
+        let why = set_aside(&mine, true).unwrap_err();
+        assert!(why.contains("is kept from the account's programs"), "{why}");
+        assert!(mine.is_dir());
+    }
+
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
     #[test]
     fn final_paths_lose_their_prefix() {
