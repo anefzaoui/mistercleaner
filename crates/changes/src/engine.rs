@@ -715,12 +715,16 @@ impl<S: System> Engine<S> {
             return Some(Refusal::Excluded);
         }
         if let Some(root) = root {
-            let in_root = match ids.get(&self.sys, root) {
-                Ok(Some(r)) => {
-                    target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
-                }
-                _ => false,
-            };
+            // A folder that is its own root (spelled the same) is in it, there or not: the undo
+            // of a root's removal has neither to compare.
+            let same = protect::normal(path) == protect::normal(root);
+            let in_root = same
+                || match ids.get(&self.sys, root) {
+                    Ok(Some(r)) => {
+                        target.is_some_and(|t| t.key() == r.key()) || above.contains(&r.key())
+                    }
+                    _ => false,
+                };
             if !in_root {
                 return Some(Refusal::NotInRoot);
             }
