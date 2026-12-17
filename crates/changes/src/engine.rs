@@ -93,6 +93,11 @@ pub enum Refusal {
     NotInRoot,
     /// A file with more than one hard link: emptying it would empty the others.
     HardLinks,
+    /// It isn't on the holding area's volume: moving it there would copy it across drives.
+    OtherVolume,
+    /// It is there but its file system gives no stable identity (FAT, exFAT, a network share),
+    /// so none of the identity checks can be made.
+    NoIdentity,
     /// `HKCR` or `HKCC`: views of other keys, where a write can land in another hive than the
     /// one read. A change names the key itself (`HKLM\SOFTWARE\Classes\…`,
     /// `HKCU\Software\Classes\…`).
@@ -117,6 +122,10 @@ impl fmt::Display for Refusal {
             Refusal::Link => f.write_str("a link (junction or symbolic link) is on its path"),
             Refusal::NotInRoot => f.write_str("it isn't inside the folder it was found in"),
             Refusal::HardLinks => f.write_str("the file has other hard links"),
+            Refusal::OtherVolume => {
+                f.write_str("it is on another drive than Mister Cleaner's holding area")
+            }
+            Refusal::NoIdentity => f.write_str("its drive can't tell one file from another"),
             Refusal::MergedView => {
                 f.write_str("HKCR and HKCC are views of other keys: the key itself must be named")
             }
