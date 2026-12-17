@@ -1819,7 +1819,8 @@ pub fn thread_cpu_ms(tid: u32) -> Option<u64> {
         GetThreadTimes, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
     };
     // 100 ns units to ms.
-    let ms = |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) / 10_000;
+    let ms =
+        |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) / 10_000;
     // SAFETY: the handle is checked and closed; the out-parameters are locals of the right type.
     unsafe {
         let h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid);
@@ -1861,11 +1862,13 @@ pub fn crash_now() {
 /// Put `s` on the clipboard as text, owned by the main window. False when the clipboard was
 /// busy (another program holds it open) or refused it.
 pub fn copy_text(s: &str) -> bool {
+    use windows_sys::Win32::Foundation::GlobalFree;
     use windows_sys::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
     };
-    use windows_sys::Win32::Foundation::GlobalFree;
-    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    };
     /// Windows' standard format for UTF-16 text.
     const CF_UNICODETEXT: u32 = 13;
     let text = wide(s);
@@ -1913,8 +1916,8 @@ fn system_windows_dir() -> Option<std::path::PathBuf> {
 /// be elevated too; Explorer started from it hands the target to the desktop's own Explorer,
 /// which runs as the user, unelevated.
 pub fn open_in_shell(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    let windows = system_windows_dir()
-        .ok_or_else(|| std::io::Error::other("Windows' folder isn't known"))?;
+    let windows =
+        system_windows_dir().ok_or_else(|| std::io::Error::other("Windows' folder isn't known"))?;
     std::process::Command::new(windows.join("explorer.exe"))
         .arg(target)
         .spawn()

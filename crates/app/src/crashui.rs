@@ -403,7 +403,14 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
     } else {
         offer.report.description.as_str()
     };
-    text::draw(ui, at(PAD, 12.0), title, HEADING, t.header_title, t.header_bg);
+    text::draw(
+        ui,
+        at(PAD, 12.0),
+        title,
+        HEADING,
+        t.header_title,
+        t.header_bg,
+    );
     text::draw_right(
         ui,
         r.max.x - PAD,
@@ -454,12 +461,23 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         } else {
             t.text_dim
         };
-        text::draw(ui, pos2(r.min.x + PAD, notes_top + 18.0 * i as f32), n, UI, fg, bg);
+        text::draw(
+            ui,
+            pos2(r.min.x + PAD, notes_top + 18.0 * i as f32),
+            n,
+            UI,
+            fg,
+            bg,
+        );
     }
     // The buttons: the folder and a copy on the left, Close and Report on GitHub on the right.
     let button_at = |x: f32| Rect::from_min_size(pos2(x, bottom), vec2(BUTTON.0, BUTTON.1));
     let right = r.max.x - PAD - BUTTON.0;
-    let copy = if offer.copied { "Copied" } else { "Copy report" };
+    let copy = if offer.copied {
+        "Copied"
+    } else {
+        "Copy report"
+    };
     let mut action = None;
     if button(ui, button_at(r.min.x + PAD), "Open folder", false) {
         action = Some(Action::OpenFolder);
@@ -526,7 +544,11 @@ fn report_box(ui: &mut Ui, r: Rect, text: &str) {
 /// clicked.
 fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
     let t = theme::get();
-    let resp = ui.interact(r, ui.scope_id().with(("crash-button", label)), Sense::click());
+    let resp = ui.interact(
+        r,
+        ui.scope_id().with(("crash-button", label)),
+        Sense::click(),
+    );
     let hover = resp.hovered();
     let (bg, fg, border, style) = match (primary, hover) {
         (true, false) => (t.action, t.action_text, t.action, UI_BOLD),
@@ -590,7 +612,10 @@ mod tests {
         assert_eq!(r.description, "The window stopped responding");
         assert_eq!(r.signature, "freeze in mcl_app::pages::show");
         assert_eq!(r.version, "0.1.0 (abc123)");
-        assert_eq!(r.system, "Windows 7 Professional 64-bit (build 7601) (x86_64)");
+        assert_eq!(
+            r.system,
+            "Windows 7 Professional 64-bit (build 7601) (x86_64)"
+        );
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");
         assert_eq!(r.file_name(), "2026-12-17_09-41-07-freeze.txt");
         // A report without those lines still opens, with nothing filled in.
@@ -651,7 +676,9 @@ mod tests {
         for line in body.lines() {
             assert!(r.text.lines().any(|l| l == line), "{line:?}");
         }
-        assert!(field(&url, "what").contains("the whole of 2026-12-17_09-41-07-freeze.txt is attached"));
+        assert!(
+            field(&url, "what").contains("the whole of 2026-12-17_09-41-07-freeze.txt is attached")
+        );
         let mut offer = Offer::new(r, 0);
         assert!(offer.cut);
         assert_eq!(offer.act(Action::Report), Effect::OpenUrl(url));
@@ -686,7 +713,10 @@ mod tests {
     fn each_report_is_offered_once_newest_first() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        assert!(take_offer(dir).is_none(), "an empty folder offered something");
+        assert!(
+            take_offer(dir).is_none(),
+            "an empty folder offered something"
+        );
         let write = |name: &str, desc: &str| {
             std::fs::write(
                 dir.join(name),
@@ -720,7 +750,10 @@ mod tests {
         let r = &offer.report;
         assert!(!r.description.is_empty() && !r.signature.is_empty());
         assert_eq!(r.when(), "2026-12-17 09:41 UTC");
-        assert!(r.version.starts_with(&mcl_version::Version::current().display()));
+        assert!(
+            r.version
+                .starts_with(&mcl_version::Version::current().display())
+        );
         assert!(!r.text.contains("{version}"));
         assert_eq!(offer.more, 2);
     }

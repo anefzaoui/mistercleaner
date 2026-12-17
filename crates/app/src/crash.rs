@@ -301,7 +301,11 @@ fn watchdog() {
         let step = part_label();
         tracing::error!("the window stopped responding ({seconds} s into {step})");
         if let Some(b) = busy {
-            tracing::warn!("the window thread ran {} of {} ms meanwhile", b.cpu_ms, b.wall_ms);
+            tracing::warn!(
+                "the window thread ran {} of {} ms meanwhile",
+                b.cpu_ms,
+                b.wall_ms
+            );
         }
         mcl_crash::logs::flush(LOG_FOR_A_REPORT);
         FROZEN.store(true, Ordering::Release);
@@ -626,12 +630,19 @@ mod tests {
             .join();
         let _ = std::panic::take_hook();
         assert!(ended.is_err(), "the panic didn't go on");
-        assert!(PREVIOUS.load(Ordering::SeqCst), "Rust's own hook didn't run");
+        assert!(
+            PREVIOUS.load(Ordering::SeqCst),
+            "Rust's own hook didn't run"
+        );
         let seen = SEEN.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].message, "hook test 7d1f: on purpose");
         assert_eq!(seen[0].thread, "hook-test");
-        assert!(seen[0].location.contains("crash.rs"), "{}", seen[0].location);
+        assert!(
+            seen[0].location.contains("crash.rs"),
+            "{}",
+            seen[0].location
+        );
         assert!(!seen[0].backtrace.is_empty());
     }
 
@@ -724,7 +735,10 @@ mod tests {
             notes: notes(false, false),
         };
         assert_eq!(
-            follows(Kind::Freeze, vec![Event::Recovered, crash, gone(false, false)]),
+            follows(
+                Kind::Freeze,
+                vec![Event::Recovered, crash, gone(false, false)]
+            ),
             vec![Kind::Crash]
         );
         // Nothing after the app is gone.
