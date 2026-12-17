@@ -52,6 +52,8 @@ windows-sys = { version = "0.61.2", features = [
     # the code integrity state (memory integrity, virtualization-based security).
     "Win32_System_Performance",
     "Wdk_System_SystemInformation",
+    # The own icon of each device System Info lists (#87): SetupAPI's device and class icons.
+    "Win32_Devices_DeviceAndDriverInstallation",
 ] }
 raw-window-handle = "0.6"
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
