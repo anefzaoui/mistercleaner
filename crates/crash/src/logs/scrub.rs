@@ -279,16 +279,23 @@ fn dedup(list: &mut Vec<String>) {
     });
 }
 
-/// Where the folder `p` found at `t[at..]` ends, or None when it isn't there.
-fn prefix_at(t: &[u8], mut at: usize, p: &[u8]) -> Option<usize> {
+/// Where the folder `p` found at `t[at..]` ends, or None when it isn't there: as written, or as
+/// `Debug` writes it (each `\` doubled).
+fn prefix_at(t: &[u8], at: usize, p: &[u8]) -> Option<usize> {
+    prefix_written(t, at, p, false).or_else(|| prefix_written(t, at, p, true))
+}
+
+/// [`prefix_at`], with each `\` of the text doubled (`debug`) or not. Told apart rather than
+/// guessed at each separator: a share's path starts with two (`\\server\share`), which a guess
+/// would take for one doubled.
+fn prefix_written(t: &[u8], mut at: usize, p: &[u8], debug: bool) -> Option<usize> {
     for &want in p {
         let &got = t.get(at)?;
         if is_separator(want) && is_separator(got) {
-            // `Debug` writes `\` as `\\`.
-            at += if got == b'\\' && t.get(at + 1) == Some(&b'\\') {
-                2
-            } else {
-                1
+            at += match (debug, got) {
+                (true, b'\\') if t.get(at + 1) == Some(&b'\\') => 2,
+                (true, b'\\') => return None,
+                _ => 1,
             };
         } else if got.eq_ignore_ascii_case(&want) || (want == b':' && got == b'$') {
             // `C$` is drive C: in a share's path (`\\host\C$\Users\…`).
