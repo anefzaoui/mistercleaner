@@ -114,3 +114,7 @@ INERT = [
 
 CRATE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
+# Mister Cleaner runs on Windows only: every run builds there.
+LEGS = [{"os": "windows-latest"}]
+
+
