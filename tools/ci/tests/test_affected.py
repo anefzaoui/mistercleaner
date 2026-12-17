@@ -1069,6 +1069,13 @@ class Reads(unittest.TestCase):
             self.assertEqual(self.reads_of(text, {"data/x.txt": "x"}),
                              [("crates/a/src/lib.rs", ".")], fmt)
 
+    def test_format_ending_on_the_root_is_a_base_not_a_read(self):
+        # The root itself, later joined: its joins are the reads.
+        text = ('let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));\n'
+                'let p = Path::new(&root).join("data/x.txt");')
+        self.assertEqual(self.reads_of(text, {"data/x.txt": "x"}),
+                         [("crates/a/src/lib.rs", "data/x.txt")])
+
     def test_missing_literal_is_still_nothing(self):
         # A literal path's base is a guess (the crate's folder or the source's): only an existing
         # file is taken as read.
