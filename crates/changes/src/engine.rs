@@ -1114,7 +1114,7 @@ impl<S: System> Engine<S> {
                         continue;
                     }
                 };
-                match self.apply((batch, seq), &step, checked.target) {
+                match self.apply((batch, seq), &step, &checked) {
                     Ok(true) => {
                         after.push(Record::Done { batch, seq, time });
                         report.done.push(seq);
@@ -1298,9 +1298,10 @@ impl<S: System> Engine<S> {
     }
 
     /// Makes a change: whether it was made (an empty folder's removal leaves a folder that isn't
-    /// empty).
-    /// `target` is the file id its check read right before: the system acts only on that file.
-    fn apply(&mut self, at: Pos, step: &Step, target: Option<FileId>) -> SysResult<bool> {
+    /// empty). `checked` is what its check read right before: the system acts only on that
+    /// file, and an empty folder found not empty goes back into the folder it saw.
+    fn apply(&mut self, at: Pos, step: &Step, checked: &Checked) -> SysResult<bool> {
+        let target = checked.target;
         if let Change::Truncate { path, .. } = &step.change {
             let id = expect_id(target)?;
             let copy = self.held_or_err(at, step)?;
@@ -1320,10 +1321,19 @@ impl<S: System> Engine<S> {
             }
             let to = self.held_or_err(at, step)?;
             let into = self.nearest_folder(&to)?;
-            return self
-                .sys
-                .move_path(path, &to, expect_id(target)?, into)
-                .map(|()| true);
+            self.sys.move_path(path, &to, id, into)?;
+            self.sys.set_file_security(&to, id, HELD_SECURITY)?;
+            // Asked again now that only administrators can add to it: something made in it
+            // since the first answer goes back with it.
+            if !self.sys.folder_is_empty(&to, id)? {
+                if let Some(sddl) = &step.security {
+                    self.sys.set_file_security(&to, id, sddl)?;
+                }
+                self.sys
+                    .move_path(&to, path, id, expect_id(checked.parent)?)?;
+                return Ok(false);
+            }
+            return Ok(true);
         }
         let made = match &step.change {
             Change::SetValue { key, name, value } => {
