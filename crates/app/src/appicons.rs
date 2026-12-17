@@ -1,0 +1,29 @@
+//! The own icons of what MCL lists that isn't MCL's: programs, browsers, Windows items, devices,
+//! packaged apps and browser extensions (#87). Anything that needs an icon has its own.
+//!
+//! - A [`Source`] says where one icon comes from. [`resolve`] turns what a page knows about an
+//!   item (an Uninstall entry's `DisplayIcon` and `InstallLocation`, a detected program, its App
+//!   Paths entry, a Winapp2 `DetectFile`, a package, a device...) into the item's sources, best
+//!   first, in #87's order; the last is always our own icon for its [`Kind`].
+//! - [`load`] reads one source at one size in physical pixels (win32.rs `icon` makes the
+//!   Windows calls), on the loader's own thread: never on the window's.
+//! - [`draw`] shows the first source that has an icon, from a cache keyed by source and size, so
+//!   a change of display scale loads the new size; one texel per physical pixel, snapped to the
+//!   grid, as `icons::draw` draws ours.
+//!
+//! A generic icon is the last resort: [`GENERIC_USES`] lists where one is still used.
+
+// The pages call this layer as they get real items (#87's order of work: Custom Clean after #81,
+// then Uninstall, Startup and System Info); until the first one does, only the dump and the tests
+// use it. Taken out with the first page's wiring.
+#![allow(dead_code)]
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::time::Duration;
+
+use egui::{Color32, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
+use image::{ImageBuffer, Rgba, imageops};
+
+use crate::icons;
