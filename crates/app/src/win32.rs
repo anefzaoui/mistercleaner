@@ -845,6 +845,24 @@ fn pdh_array(counter: isize) -> Option<Vec<(String, f64)>> {
     Some(out)
 }
 
+/// Memory now: in use, available, committed and the commit limit.
+fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: MEMORYSTATUSEX is plain data; all-zero is a valid value.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: m is a valid, sized MEMORYSTATUSEX.
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 {
+        return None;
+    }
+    Some(mcl_sysinfo::live::Memory {
+        total: m.ullTotalPhys,
+        available: m.ullAvailPhys,
+        committed: m.ullTotalPageFile.saturating_sub(m.ullAvailPageFile),
+        commit_limit: m.ullTotalPageFile,
+    })
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
