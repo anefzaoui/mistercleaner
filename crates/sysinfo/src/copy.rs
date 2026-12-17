@@ -197,3 +197,7 @@ pub fn render(
         .collect::<Vec<_>>()
         .join("\n\n")
 }
+
+fn underline(s: &str, c: char) -> String {
+    std::iter::repeat_n(c, s.chars().count()).collect()
+}
