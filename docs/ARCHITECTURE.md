@@ -51,6 +51,13 @@ changes before it stay made; the rest of its chunk is journalled as not made; th
 `undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
 automatic undo that failed in turn would leave a state nobody chose.
 
+**The engine's folder** is `%ProgramData%\Mister Cleaner\changes`, which only administrators can
+write: Mister Cleaner runs elevated and acts on what its journal says (an undo moves files, a
+purge deletes them), so a folder any program could write would let it steer those.
+`System::secure_dir` creates it owned by Administrators with a protected DACL (SYSTEM and
+Administrators only) and refuses one that others can write; the engine doesn't open then
+(`EngineError::Insecure`). The export hash catches damage, not forgery: the DACL does that.
+
 **The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
 (`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
 `{"t":"header","format":1}`, then per batch: `batch` (id, time, title, count), `restore_point`
@@ -59,7 +66,10 @@ the change, old and new state, created keys, holding item, export hash) and its 
 `failed` with `partial`, or `skipped`), and `end` (complete, halted, cancelled, interrupted). Undo
 and purge are journalled the same way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` /
 `purged`). Times are milliseconds since 1970. A last line cut by a crash is dropped on opening; a
-damaged line with good ones after it stops the journal from opening rather than guessing.
+damaged line with good ones after it stops the journal from opening rather than guessing, and
+`journal::set_aside` moves it aside, untouched, so a new one can start. `Engine::compact`
+rewrites the journal (beside it, flushed, then one rename) without the batches nothing is left
+to do for, so it grows with what can still be undone, not with history.
 
 **After a crash**, opening replays the journal and looks at the system for each change with an
 intent and no outcome: as after → applied; as before → not applied; a key partly removed →
