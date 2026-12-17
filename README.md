@@ -1,10 +1,10 @@
 # Mister Cleaner
 
 <p align="center">
-  <img src="docs/images/logo.png" alt="Mister Cleaner's logo: a broom in a top hat and moustache, sweeping red and yellow blocks" width="160">
+  <img src="docs/images/logo.png" alt="Mister Cleaner's logo: a big red letter C whose lower end breaks up into small red cubes, crossed by a blue broom with a black moustache on its handle and yellow cube bristles, under a black top hat with a red band" width="160">
 </p>
 
-<h3 align="center">The PC cleaner layout you know, with a whole Windows toolkit on top. Free and open source.</h3>
+<h3 align="center">The PC cleaner layout you know, and a whole Windows toolkit to come. Free and open source.</h3>
 
 <p align="center"><b>Early days:</b> the window is laid out, nothing cleans yet. Every feature below says whether it is done, being built or planned.</p>
 
@@ -68,7 +68,7 @@ the buttons are there, the engine behind them comes next ([ROADMAP.md](ROADMAP.m
 ## Features
 
 ✅ done · 🔄 being built · 📋 planned. Each line links to its issue, where the design is
-discussed.
+discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 
 **The window**
 
@@ -76,11 +76,12 @@ discussed.
   for pixel from measured screens, with placeholder content
   ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
 - ✅ **System Info** reads this PC's operating system, processor, memory, motherboard, graphics,
-  storage and optical drives, and changes nothing. Audio, peripherals and network come later.
+  storage and optical drives, and changes nothing. Audio, peripherals and network come later
+  ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
 - 📋 **Health Check**, every **Tools** page and every **Options** page laid out exactly: they
   show a first form today, and wait on measured reference screens
   ([#3](https://github.com/anefzaoui/mistercleaner/issues/3)).
-- 🔄 **Dark mode** for the whole app: follow Windows, light or dark
+- 📋 **Dark mode** for the whole app: follow Windows, light or dark
   ([#39](https://github.com/anefzaoui/mistercleaner/issues/39)).
 - 📋 New icons for every section, list and tool, our own artwork
   ([#38](https://github.com/anefzaoui/mistercleaner/issues/38)).
@@ -131,12 +132,15 @@ licence is adapted, and it is credited.
 - 🔄 Foundations from [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager),
   the same maintainer's download manager
   ([#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
+  - ✅ the version, the data folder, a single instance, and `/show` and `/exit` handed to the running copy (crates only, not wired into the app yet) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ the log: rotated, written on its own thread, every account's folder name hidden (not wired into the app yet) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
+  - 📋 wiring the version, the data folder, the single instance and the log into the app ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
   - 📋 a crash watcher, minidumps and crash reports ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
   - 📋 settings ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
   - 📋 a signed update check and download ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
-- 📋 Translations: every visible text through one catalogue.
-- 📋 An installer and a portable zip.
+- 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
+- 📋 An installer and zips, one build for Windows 7 SP1 to 11 (64-bit and 32-bit), signed releases
+  ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
 
 ## Screenshots
 
@@ -157,9 +161,10 @@ yet.
 ## Windows versions
 
 Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. Today it builds for 64-bit Windows
-and has been tried on Windows 11. The Windows 7 SP1 build (Rust's Windows 7 targets, drawn with
-OpenGL) is planned, to be tested in virtual machines. It is a Windows program only: there is no
-macOS or Linux version.
+and has been tried on Windows 11. One build for all of them, Windows 7 SP1 to 11, 64-bit and
+32-bit (Rust's Windows 7 targets, drawn with OpenGL), is planned with the first releases, tested
+in virtual machines ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)). It is a
+Windows program only: there is no macOS or Linux version.
 
 ## Not a reverse-engineering project
 
@@ -167,7 +172,8 @@ Mister Cleaner is an independent, clean-room program: a new implementation of a 
 working, not a copy of anyone's software.
 
 - **No one else's code or assets.** It contains no code, binaries, artwork, icons, sounds or
-  text from CCleaner, Speccy or any other Piriform or Gen Digital product. The logo was
+  text beyond short functional labels (such as "Custom Clean" or "Run Cleaner") from CCleaner,
+  Speccy or any other Piriform or Gen Digital product. The logo was
   generated for Mister Cleaner with Google's Nano Banana 3, and every icon is drawn for it
   ([ATTRIBUTION.md](ATTRIBUTION.md)).
 - **Nothing taken apart.** Their programs are never disassembled, decompiled, debugged or
@@ -200,7 +206,7 @@ system yet: every page shows placeholder or read-only content.
 | `cargo run -p mcl-app -- --section <id>` | Opens straight on a section: `health`, `custom`, `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup` |
 | `cargo test --workspace --locked` | The tests |
 | `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings` | The lint CI runs |
-| `MCL_DATA_DIR=<empty folder>` | Gives a test copy its own data folder |
+| `MCL_DATA_DIR=<empty folder>` | Gives a test copy its own data folder, once the app reads it ([#41](https://github.com/anefzaoui/mistercleaner/issues/41)) |
 | `tools\dev\shot.ps1 -Section <id> -Out <png>` | A screenshot of one section, from a copy opened off the screen and not activated, then closed: how these pictures were made |
 
 ### Layout
@@ -210,7 +216,9 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | Crate | What it is |
 | --- | --- |
 | [`mcl-app`](crates/app) | The desktop app (`mistercleaner.exe`), on [egui](https://github.com/emilk/egui) |
-| [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports |
+| [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports (not used by the app yet) |
+| [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy (not used by the app yet) |
+| [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer (not used by the app yet) |
 
 ## Contributing
 
