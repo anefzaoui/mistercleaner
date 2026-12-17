@@ -16,8 +16,10 @@
 //!
 //! What the check can't stop alone: a link put in place after it. The folder is checked when the
 //! data folder is chosen and again each time it is made or used ([`crate::private_dir`]); what
-//! closes the gap is the app's hold ([`crate::take_dir`]): the folder taken is held open so that
-//! it can't be renamed or removed, nor a folder above it moved, until the app ends, and is checked
+//! closes the gap is the app's hold ([`crate::take_dir`]): the folder is reached from its drive
+//! through held handles, each folder on the way judged through its own handle (a link is followed
+//! only when an administrator keeps it, whenever it was put there, #83), then held open so that it
+//! can't be renamed or removed, nor a folder above it moved, until the app ends, and is checked
 //! through that handle. Inside it, the access rule the elevated app gives the folders it makes
 //! (win32.rs) lets the user's unelevated programs read, not add, change or remove anything; the
 //! rule alone doesn't keep the folder itself in place, as the folder above it is theirs.

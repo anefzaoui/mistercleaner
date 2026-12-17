@@ -496,18 +496,20 @@ impl std::fmt::Display for Refused {
     }
 }
 
-/// How a folder of Mister Cleaner's own is held for the run once made ([`set_folder_hold`]):
-/// checked and kept from being moved, its path to use from then on given back, or why it is
-/// refused.
+/// How a folder of Mister Cleaner's own is made and held for the run ([`set_folder_hold`]):
+/// reached and checked through handles, kept from being moved, its path to use from then on given
+/// back, or why it is refused.
 type FolderHold = fn(&Path) -> Result<PathBuf, Refused>;
 
 static HOLD: OnceLock<FolderHold> = OnceLock::new();
 
-/// How the data folder is held from now on ([`take_dir`]): set once, by the app at its start
-/// (Windows: opened so that it can't be renamed, removed or replaced while the app runs, and
-/// checked through that handle: a folder, not a link and, when elevated, one the user's
-/// unelevated programs neither made nor can change). Unset (tests, tools): a folder is taken as
-/// it is, and not made. False when one was set already.
+/// How the data folder is made and held from now on ([`take_dir`]): set once, by the app at its
+/// start (Windows: reached from its drive through held handles, each folder on the way judged
+/// through its own handle, never through a link an administrator doesn't keep, whenever it was put
+/// there, and made where it is missing, #83; then opened so that it can't be renamed, removed or
+/// replaced while the app runs, and checked through that handle: a folder, not a link and, when
+/// elevated, one the user's unelevated programs neither made nor can change). Unset (tests,
+/// tools): a folder is taken as it is, and not made. False when one was set already.
 pub fn set_folder_hold(hold: FolderHold) -> bool {
     HOLD.set(hold).is_ok()
 }
@@ -535,9 +537,10 @@ fn set_aside(dir: &Path) -> Option<Result<PathBuf, String>> {
 }
 
 /// The folder `dir` taken as a data folder: `Ok` with the path to use for it, or why not (in
-/// words for the log). It must be trusted ([`trust::trusted`]); in the app ([`set_folder_hold`])
-/// it is then made ([`private_dir`]) and held for the rest of the run, and the path the hold
-/// gives is the one to use (links resolved). Without a hold, `dir` is given back as it is.
+/// words for the log). It must be trusted ([`trust::trusted`]: the path's text, a first look);
+/// in the app ([`set_folder_hold`]) it is then made and held for the rest of the run by the hold,
+/// which judges what it really opens, and the path the hold gives is the one to use (links
+/// resolved). Without a hold, `dir` is given back as it is.
 pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
     take(dir).map_err(|refused| refused.why)
 }
@@ -548,7 +551,6 @@ fn take(dir: &Path) -> Result<PathBuf, Refused> {
     let Some(hold) = HOLD.get() else {
         return Ok(dir.to_owned());
     };
-    private_dir(dir).map_err(|e| format!("{} can't be made ({e}): not used", dir.display()))?;
     hold(dir)
 }
 
