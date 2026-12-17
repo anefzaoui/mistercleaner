@@ -255,4 +255,23 @@ mod tests {
             "{note}"
         );
     }
+
+    /// A data folder made in place of one set aside says so, not that there was none; one made
+    /// with nothing set aside (or set aside elsewhere) says there was none; one found says nothing.
+    #[test]
+    fn a_folder_made_after_a_set_aside_says_why() {
+        let data = std::path::Path::new(r"E:\x\MisterCleaner");
+        let aside = |was: &str| mcl_ipc::SetAside {
+            was: was.into(),
+            now: r"E:\x\MisterCleaner.refused-1".into(),
+        };
+        let here = made_now(true, data, &[aside(r"E:\x\MisterCleaner")]);
+        assert!(here.contains("the old one was set aside"), "{here}");
+        assert!(!here.contains("there was none"), "{here}");
+        for set_aside in [vec![], vec![aside(r"E:\y\MisterCleaner")]] {
+            let none = made_now(true, data, &set_aside);
+            assert!(none.contains("there was none"), "{none}");
+        }
+        assert_eq!(made_now(false, data, &[aside(r"E:\x\MisterCleaner")]), "");
+    }
 }
