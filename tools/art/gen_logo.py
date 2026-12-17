@@ -6,7 +6,8 @@ POST https://openrouter.ai/api/v1/images with `background: transparent` and png 
 OpenAI's GPT Image 2.5 and 2.6 models accept (their endpoint listing:
 https://openrouter.ai/api/v1/images/models/<model>/endpoints). Mister Download Manager's logo (the
 maintainer's own artwork, art/Mister Download Manager.png in the sibling repository) goes with
-every request as the style reference (`input_references`); no other product's artwork is sent.
+every request as the style reference (`input_references`); no other product's artwork is sent: the
+reference product's colours and composition are described in words (PALETTE, PROMPTS).
 The key: OPENROUTER_API_KEY, else k/openrouter.key (git-ignored); it is never printed.
 """
 
@@ -27,41 +28,58 @@ ROOT = Path(__file__).resolve().parents[2]
 URL = "https://openrouter.ai/api/v1/images"
 STYLE_REF = ROOT.parent / "misterdownloadmanager" / "art" / "Mister Download Manager.png"
 
+# The reference logo's own palette (sampled from it): the logo keeps these colours; only the
+# rendering style and the "Mister" touches come from Mister Download Manager's logo.
+PALETTE = (
+    "Colours, and only these: the C is a red gradient, light coral (#E77056) at its top and right "
+    "end deepening to a strong red (#CC2E2A) at its left and bottom, with a darker red (#AE211F) "
+    "in its inner shadows; the broom's handle and ferrule are glossy blue (#2091CD highlights to "
+    "#045FA2 shade); the broom's bristles go from cream (#F7E2C2) to warm gold (#EBB86A) and tan "
+    "(#CB9657). The hat is black with a band in the C's red; the moustache is black. No green."
+)
+
 STYLE = (
-    "Match the reference image (the Mister Download Manager logo) exactly in style: glossy, "
-    "modern vector illustration, smooth gradients with soft highlights, saturated greens and "
-    "blues, a black top hat with a bright green band, a curly black handlebar moustache, crisp "
-    "edges. No text, no letters other than the one described, no frame, no backdrop, no ground "
-    "shadow, centred, on a transparent background. It must read clearly as a small app icon."
+    "Take ONLY the rendering style from the reference image (the Mister Download Manager logo): "
+    "glossy modern vector illustration, smooth gradients with soft highlights, crisp edges, and "
+    "its 'Mister' touches, a black top hat, a curly black handlebar moustache and a trail of small "
+    "square pixels. Do NOT take its colours, its globe or its arrow. No text, no letters other "
+    "than the C, no frame, no backdrop, no ground shadow, centred, on a transparent background. "
+    "It must read clearly as a small app icon. " + PALETTE
 )
 
 PROMPTS = {
-    1: "App logo for 'Mister Cleaner', a PC cleaner. A thick, bold letter C ring, open on the "
-       "right, in a vivid green gradient (the green of the reference logo's arrow), sits at the "
-       "centre. A broom with a glossy blue handle and golden straw bristles crosses the lower left "
-       "of the C, mid-sweep. The black top hat with the green band sits tilted on top of the C, "
-       "and the curly black moustache is placed in the C's opening as if the C were a face. From "
-       "the broom's bristles, a trail of small square pixels in green and teal is swept away to "
-       "the left, dissolving, like the reference's pixel trail. " + STYLE,
-    2: "App logo for 'Mister Cleaner', a PC cleaner. A bold letter C made of a glossy blue "
-       "(globe-blue, like the reference's globe) ring with a green inner swoosh, open on the right. "
-       "A green-handled broom with golden bristles leans across the C from upper right to lower "
-       "left, sweeping. A black top hat with a green band rests on the top of the C; a curly black "
-       "moustache sits on the C's lower curve. Small green and teal square pixels scatter from the "
-       "bristles toward the lower left. " + STYLE,
-    3: "App logo for 'Mister Cleaner', a PC cleaner, as a character: the letter C is the head of "
-       "a gentleman mascot, a thick C ring in green-to-blue gradient wearing a black top hat with "
-       "a green band, with a curly black moustache in front of the C's opening. He holds a broom "
-       "(blue handle, golden bristles) diagonally across the C, the bristles at the lower left "
-       "sweeping out a trail of green and teal pixels that fade to the left. Cheerful, iconic, "
-       "simple silhouette. " + STYLE,
-    4: "App logo for 'Mister Cleaner', a PC cleaner. A large green arrow-like swoosh curves "
-       "around into the shape of a bold letter C (like the reference's arrow wrapping the globe, "
-       "but forming a C), its tail breaking into small green and teal square pixels on the left. "
-       "In the middle of the C, a broom with a blue handle and golden bristles sweeps "
-       "diagonally. A black top hat with a green band sits on top of the C and a curly black "
-       "moustache crosses the broom's handle where a face would be. " + STYLE,
+    1: "App logo for 'Mister Cleaner', a PC cleaner. A large, thick letter C ring, open on the "
+       "right, its two ends cut cleanly at an angle. A broom leans diagonally across the C, its "
+       "handle rising toward the upper middle and its fan of bristles sweeping out over the lower "
+       "left of the C. A black top hat with a red band sits tilted on top of the C, and a curly "
+       "black moustache sits in the C's opening as if the C were a face. A trail of small square "
+       "pixels in coral, red and cream is swept away from the bristles to the left, dissolving. ",
+    2: "App logo for 'Mister Cleaner', a PC cleaner. A bold, glossy letter C ring, open on the "
+       "right. A broom crosses it diagonally from upper right to lower left, its bristles fanning "
+       "wide at the lower left. A black top hat with a red band rests on the C's top, a curly "
+       "black moustache crosses the broom's blue ferrule, and small coral and cream square "
+       "pixels scatter from the bristles toward the lower left. ",
+    3: "App logo for 'Mister Cleaner', a PC cleaner, as a gentleman character: the letter C ring "
+       "is his head, wearing a black top hat with a red band tilted on top, with a curly black "
+       "moustache across the C's opening. A broom is tucked diagonally across the C, its bristles "
+       "at the lower left mid-sweep, throwing off a trail of small coral, red and cream square "
+       "pixels that fade to the left. Simple, iconic silhouette, no hands. ",
+    4: "App logo for 'Mister Cleaner', a PC cleaner, simplified for small sizes: a chunky letter "
+       "C ring with few, bold shapes, open on the right; a short broom across its lower left with "
+       "a big fan of bristles; a small black top hat with a red band on top of the C; a bold curly "
+       "black moustache in the C's opening; three or four small coral and cream square pixels "
+       "flying off the bristles to the left. ",
 }
+# Familiarity first: people who know the classic cleaner's logo must recognise this one at a
+# glance, so its layout is described too, and the Mister touches stay small additions to it.
+LAYOUT = (
+    "Layout, as familiar as possible to people who know the classic cleaner logo: the big C ring "
+    "fills most of the frame and opens to the right; the broom's handle rises from the C's upper "
+    "middle, the blue ferrule sits over the C's left side, and the fan of bristles spills out "
+    "past the C's lower-left edge. The top hat, moustache and pixels are light additions that "
+    "must not hide or change this layout. "
+)
+PROMPTS = {n: p + LAYOUT + STYLE for n, p in PROMPTS.items()}
 
 
 def api_key():
