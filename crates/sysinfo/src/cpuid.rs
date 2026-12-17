@@ -7,3 +7,28 @@
 pub trait Cpuid {
     fn cpuid(&self, leaf: u32, sub: u32) -> [u32; 4];
 }
+
+/// The processor this code runs on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Native;
+
+impl Cpuid for Native {
+    fn cpuid(&self, leaf: u32, sub: u32) -> [u32; 4] {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let r = std::arch::x86_64::__cpuid_count(leaf, sub);
+            [r.eax, r.ebx, r.ecx, r.edx]
+        }
+        #[cfg(target_arch = "x86")]
+        {
+            let r = std::arch::x86::__cpuid_count(leaf, sub);
+            [r.eax, r.ebx, r.ecx, r.edx]
+        }
+        // Windows on ARM has no CPUID: every leaf reads as empty, and the page says so.
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+        {
+            let _ = (leaf, sub);
+            [0; 4]
+        }
+    }
+}
