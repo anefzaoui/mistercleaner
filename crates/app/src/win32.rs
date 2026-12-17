@@ -792,42 +792,54 @@ pub fn allow_foreground(pid: u32) {
     }
 }
 
-/// The main window brought forward for a second launch's `/show` (instance.rs): restored when
-/// minimized, then made the foreground window, which Windows allows with the right the second
-/// launch passed on ([`allow_foreground`]). Refused, its taskbar button flashes until it is
-/// clicked, as Windows has a program in the background ask for the user's eye; no made-up input
-/// and no joined threads. Whether it is the foreground window now.
+/// The main window's handle.
+fn hwnd_of(
+    h: &impl raw_window_handle::HasWindowHandle,
+) -> Option<windows_sys::Win32::Foundation::HWND> {
+    let raw_window_handle::RawWindowHandle::Win32(w) = h.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    Some(w.hwnd.get() as windows_sys::Win32::Foundation::HWND)
+}
+
+/// The main window brought forward for a second launch (instance.rs): restored when minimized,
+/// then made the foreground window, which Windows allows with the right the second launch passed
+/// on ([`allow_foreground`]). Whether it is the foreground window now; no made-up input and no
+/// joined threads.
 pub fn come_forward(h: &impl raw_window_handle::HasWindowHandle) -> bool {
-    use raw_window_handle::RawWindowHandle;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, GetForegroundWindow, IsIconic,
-        SW_RESTORE, SetForegroundWindow, ShowWindow,
+        GetForegroundWindow, IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
-    let Ok(handle) = h.window_handle() else {
+    let Some(hwnd) = hwnd_of(h) else {
         return false;
     };
-    let RawWindowHandle::Win32(w) = handle.as_raw() else {
-        return false;
-    };
-    let hwnd = w.hwnd.get() as windows_sys::Win32::Foundation::HWND;
     // SAFETY: the live main window's handle, on its own thread.
     unsafe {
         if IsIconic(hwnd) != 0 {
             ShowWindow(hwnd, SW_RESTORE);
         }
-        if SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd {
-            return true;
-        }
-        let flash = FLASHWINFO {
-            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-            hwnd,
-            dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
-            uCount: 0,
-            dwTimeout: 0,
-        };
-        FlashWindowEx(&flash);
+        SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd
     }
-    false
+}
+
+/// The main window's taskbar button flashes until it is clicked, as Windows has a program in the
+/// background ask for the user's eye: for a second launch whose window Windows kept back.
+pub fn flash(h: &impl raw_window_handle::HasWindowHandle) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx,
+    };
+    let Some(hwnd) = hwnd_of(h) else {
+        return;
+    };
+    let flash = FLASHWINFO {
+        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+        uCount: 0,
+        dwTimeout: 0,
+    };
+    // SAFETY: the live main window's handle; `flash` outlives the call.
+    unsafe { FlashWindowEx(&flash) };
 }
 
 /// Windows' name, edition, version and build for the log's first line: "Windows 11 Pro 64-bit

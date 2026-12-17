@@ -69,15 +69,18 @@ struct Endpoint {
     port: u16,
     token: String,
     /// The app's process id, so a second launch, which may bring windows to the front, can let
-    /// the app do it (`AllowSetForegroundWindow`).
+    /// the app do it (`AllowSetForegroundWindow`) once the app took its command ([`Taken`]).
     #[serde(default)]
     pid: u32,
 }
 
-/// The running app's process id, as its ipc.json says (None: not running).
-pub fn app_pid() -> Option<u32> {
-    let ep: Endpoint = serde_json::from_slice(&std::fs::read(endpoint_path()?).ok()?).ok()?;
-    (ep.pid != 0).then_some(ep.pid)
+/// A command the running app took: who took it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taken {
+    /// The app's process id, as the `ipc.json` the command went by says (read with its port and
+    /// token, in one read). Known only once an app with that file's token answered `ok`: a stale
+    /// file names no app that answers.
+    pub pid: Option<u32>,
 }
 
 /// One request line: the token from ipc.json and the command's fields.
@@ -112,24 +115,25 @@ impl Handover {
     }
 
     /// One attempt (see [`send`]).
-    pub fn send(&self) -> Result<(), SendError> {
-        ack(exchange(&self.cmd, Some(&self.id), ANSWER_WAIT))
+    pub fn send(&self) -> Result<Taken, SendError> {
+        let (answer, pid) = exchange(&self.cmd, Some(&self.id), ANSWER_WAIT)?;
+        ack(Ok(answer)).map(|()| Taken { pid })
     }
 
     /// Attempts until the app has it or `wait` passes: an app that is starting opens its
     /// channel within it, and one whose answer didn't come is asked again (it takes the
     /// command once: the same id).
-    pub fn send_waiting(&self, wait: Duration) -> Result<(), String> {
+    pub fn send_waiting(&self, wait: Duration) -> Result<Taken, String> {
         self.send_while(wait, || true)
     }
 
     /// [`Handover::send_waiting`], given up as soon as `running` says no app is there any more
     /// (asked after each failed attempt): `/exit`'s, whose app may quit before its answer comes.
-    pub fn send_while(&self, wait: Duration, running: impl Fn() -> bool) -> Result<(), String> {
+    pub fn send_while(&self, wait: Duration, running: impl Fn() -> bool) -> Result<Taken, String> {
         let start = std::time::Instant::now();
         loop {
             match self.send() {
-                Ok(()) => return Ok(()),
+                Ok(taken) => return Ok(taken),
                 Err(e) if start.elapsed() >= wait || !running() => return Err(e.to_string()),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)),
             }
@@ -420,7 +424,7 @@ impl std::error::Error for SendError {}
 
 /// Send `cmd` to a running Mister Cleaner, once (its own id: a [`Handover`] sent once).
 pub fn send(cmd: &Command) -> Result<(), SendError> {
-    Handover::new(cmd.clone()).send()
+    Handover::new(cmd.clone()).send().map(|_| ())
 }
 
 /// A command's answer: `ok`, or why it wasn't taken.
@@ -437,14 +441,20 @@ fn ack(answer: Result<String, SendError>) -> Result<(), SendError> {
     }
 }
 
-/// One request line out, one answer line back (read for up to `wait`), to the app ipc.json names.
-fn exchange(cmd: &Command, id: Option<&str>, wait: Duration) -> Result<String, SendError> {
+/// One request line out, one answer line back (read for up to `wait`), to the app ipc.json names;
+/// with the process id the same file gives.
+fn exchange(
+    cmd: &Command,
+    id: Option<&str>,
+    wait: Duration,
+) -> Result<(String, Option<u32>), SendError> {
     let not_running = |e: String| SendError::NotRunning(e);
     let path = endpoint_path().ok_or_else(|| not_running("no data folder".into()))?;
     let ep: Endpoint =
         serde_json::from_slice(&std::fs::read(&path).map_err(|e| not_running(e.to_string()))?)
             .map_err(|e| not_running(e.to_string()))?;
-    exchange_at(ep.port, ep.token, cmd, id, wait)
+    let pid = (ep.pid != 0).then_some(ep.pid);
+    Ok((exchange_at(ep.port, ep.token, cmd, id, wait)?, pid))
 }
 
 /// [`exchange`] with the app listening on `port`.

@@ -89,16 +89,16 @@ fn second() {
         "the lock is the first's"
     );
     println!("@@LOCKED-OUT:");
-    println!("@@PID:{}", mcl_ipc::app_pid().unwrap_or(0));
     let args: Vec<String> = std::env::var(ARGS)
         .unwrap()
         .split('|')
         .map(String::from)
         .collect();
     let cmd = mcl_ipc::parse_args(&args).expect("a command for the running app");
-    mcl_ipc::Handover::new(cmd)
+    let taken = mcl_ipc::Handover::new(cmd)
         .send_waiting(Duration::from_secs(10))
         .expect("handed over");
+    println!("@@PID:{}", taken.pid.unwrap_or(0));
     println!("@@SENT:");
 }
 
@@ -197,7 +197,11 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
     // A second launch with `/show Registry`.
     let mut second = Copy::start(&me(), "second", &[(ARGS, "/show|Registry")], Some(&data));
     second.said("LOCKED-OUT", WAIT);
-    assert_eq!(second.said("PID", WAIT), pid, "it knows the app's process");
+    assert_eq!(
+        second.said("PID", WAIT),
+        pid,
+        "the app that took it is known by its process"
+    );
     second.said("SENT", WAIT);
     assert!(second.ended_well(WAIT), "the second launch ends");
     assert_eq!(first.said("GOT", WAIT), "show=registry exit=false");

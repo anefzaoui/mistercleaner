@@ -41,24 +41,26 @@ pub struct Instance {
 pub fn claim() -> Claim {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = mcl_ipc::parse_args(&args);
-    // A second launch, just started by the user, passes its right to the foreground on to the
-    // running copy, so Windows lets that window come forward with no trick.
-    #[cfg(windows)]
-    if foreground_allowed()
-        && let Some(pid) = mcl_ipc::app_pid()
-    {
-        crate::win32::allow_foreground(pid);
-    }
     // Every attempt carries one id: the running copy takes the command once, however many
     // attempts reach it.
     let handover = mcl_ipc::Handover::new(cmd.clone().unwrap_or_default());
     let exit = cmd.as_ref().is_some_and(|c| c.exit);
-    match settle(
-        exit,
-        || handover.send(),
-        mcl_ipc::instance_lock,
-        HANDOVER_WAIT,
-    ) {
+    let send = || {
+        let taken = handover.send()?;
+        // The copy that took it may come forward: this launch, just started by the user, passes
+        // its right to the foreground on to it, so Windows lets its window come forward with no
+        // trick. Only now, to the process that answered: ipc.json alone may be an old one.
+        #[cfg(windows)]
+        if foreground_allowed()
+            && let Some(pid) = taken.pid
+        {
+            crate::win32::allow_foreground(pid);
+        }
+        #[cfg(not(windows))]
+        let _ = taken;
+        Ok(())
+    };
+    match settle(exit, send, mcl_ipc::instance_lock, HANDOVER_WAIT) {
         Settled::Ends => Claim::Ends,
         Settled::Runs(lock) => {
             #[cfg(windows)]
@@ -189,16 +191,27 @@ fn foreground_allowed() -> bool {
     !test_switch
 }
 
+/// How long the window keeps trying to come forward for a second launch: the launch passes its
+/// right to the foreground on once its command was taken, which may be just after the window
+/// first tries.
+const FORWARD_TRIES: Duration = Duration::from_secs(1);
+
 /// The main window with the commands second launches hand over: drained at each frame, before
 /// the window is drawn. Everything else is the window's own ([`crate::app::App`]).
 pub struct Shell {
     app: crate::app::App,
     inbox: Inbox,
+    /// Until when the window tries to come forward, after a second launch asked.
+    forward_until: Option<Instant>,
 }
 
 impl Shell {
     pub fn new(app: crate::app::App, inbox: Inbox) -> Shell {
-        Shell { app, inbox }
+        Shell {
+            app,
+            inbox,
+            forward_until: None,
+        }
     }
 
     /// The commands handed over since the last frame, then the window closing (the user's or a
@@ -206,10 +219,10 @@ impl Shell {
     /// window was closing, keeps it open: it was told its command was taken. Once the window
     /// closes for good, no command is taken any more (they are answered `gone`, and their launch
     /// starts a new copy once this one has let go of the lock).
-    fn take_all(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    fn take_all(&mut self, ctx: &egui::Context) {
         let mut wanted = false;
         while let Some(inc) = self.inbox.next() {
-            wanted |= self.take(inc.cmd, ctx, frame);
+            wanted |= self.take(inc.cmd, ctx);
         }
         if ctx.input(|i| i.viewport().close_requested()) {
             if wanted {
@@ -222,7 +235,7 @@ impl Shell {
     }
 
     /// One command; whether it wants the window (anything but `/exit`).
-    fn take(&mut self, cmd: mcl_ipc::Command, ctx: &egui::Context, frame: &eframe::Frame) -> bool {
+    fn take(&mut self, cmd: mcl_ipc::Command, ctx: &egui::Context) -> bool {
         if cmd.exit {
             // Nothing of the window's needs saving yet; the settings store saves here once it
             // exists (#5).
@@ -244,23 +257,46 @@ impl Shell {
             },
             None => tracing::info!("a second launch: the window comes forward"),
         }
-        if !foreground_allowed() {
+        if foreground_allowed() {
+            self.forward_until = Some(Instant::now() + FORWARD_TRIES);
+        } else {
             tracing::info!("coming forward left out (MCL_NO_FOREGROUND, a test copy)");
-            return true;
         }
+        true
+    }
+
+    /// The window brought forward, tried at each frame until Windows lets it (the second
+    /// launch's right arrives) or [`FORWARD_TRIES`] passes; then its taskbar button flashes.
+    fn come_forward(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let Some(until) = self.forward_until else {
+            return;
+        };
         #[cfg(windows)]
-        if !crate::win32::come_forward(frame) {
-            tracing::info!("Windows kept the window in the background: its taskbar button flashes");
+        {
+            if crate::win32::come_forward(frame) {
+                self.forward_until = None;
+            } else if Instant::now() >= until {
+                self.forward_until = None;
+                tracing::info!(
+                    "Windows kept the window in the background: its taskbar button flashes"
+                );
+                crate::win32::flash(frame);
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
         }
         #[cfg(not(windows))]
-        let _ = frame;
-        true
+        {
+            let _ = (until, ctx, frame);
+            self.forward_until = None;
+        }
     }
 }
 
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.take_all(ctx, frame);
+        self.take_all(ctx);
+        self.come_forward(ctx, frame);
         self.app.logic(ctx, frame);
     }
 
