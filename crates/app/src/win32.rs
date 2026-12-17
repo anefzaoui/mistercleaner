@@ -1254,6 +1254,72 @@ fn reg_dword(key: &str, value: &str) -> Option<u32> {
     (r == 0).then_some(out)
 }
 
+/// The registry as the account Mister Cleaner runs as sees it, for Custom Clean's detection and
+/// Analyze: whether a key or a value is there, nothing else. Every key is opened for reading its
+/// values only (`KEY_QUERY_VALUE`) and closed at once; nothing is written. 64-bit Windows' native
+/// view: the definitions name the 32-bit keys (`WOW6432Node`) themselves.
+pub struct LiveRegistry;
+
+impl LiveRegistry {
+    fn open(key: &mcl_cleaners::RegKey) -> Option<RegKeyHandle> {
+        use mcl_cleaners::Hive;
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CLASSES_ROOT, HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_USERS, KEY_QUERY_VALUE,
+            RegOpenKeyExW,
+        };
+        let root = match key.hive {
+            Hive::CurrentUser => HKEY_CURRENT_USER,
+            Hive::LocalMachine => HKEY_LOCAL_MACHINE,
+            Hive::Users => HKEY_USERS,
+            Hive::ClassesRoot => HKEY_CLASSES_ROOT,
+            Hive::CurrentConfig => HKEY_CURRENT_CONFIG,
+        };
+        let path = wide(&key.path);
+        let mut h: HKEY = std::ptr::null_mut();
+        // SAFETY: `path` is NUL-terminated and outlives the call; `h` receives the opened key,
+        // which RegKeyHandle closes.
+        let r = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_QUERY_VALUE, &mut h) };
+        (r == 0).then_some(RegKeyHandle(h))
+    }
+}
+
+/// An opened registry key, closed when dropped.
+struct RegKeyHandle(HKEY);
+
+impl Drop for RegKeyHandle {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Registry::RegCloseKey;
+        // SAFETY: a key RegOpenKeyExW opened, closed once.
+        unsafe { RegCloseKey(self.0) };
+    }
+}
+
+impl mcl_cleaners::RegistryView for LiveRegistry {
+    fn key_exists(&self, key: &mcl_cleaners::RegKey) -> bool {
+        LiveRegistry::open(key).is_some()
+    }
+
+    fn value_exists(&self, key: &mcl_cleaners::RegKey, name: &str) -> bool {
+        use windows_sys::Win32::System::Registry::RegQueryValueExW;
+        let Some(h) = LiveRegistry::open(key) else {
+            return false;
+        };
+        let name = wide(name);
+        // SAFETY: an open key and a NUL-terminated name; no data is asked for (null buffers).
+        let r = unsafe {
+            RegQueryValueExW(
+                h.0,
+                name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        r == 0
+    }
+}
+
 /// Windows' name, edition, version and build for the log's first line: "Windows 11 Pro 64-bit
 /// (24H2, build 26100)".
 pub fn windows_version() -> String {
