@@ -174,3 +174,122 @@ impl Custom {
         self.detecting.is_some() || matches!(self.run, Run::Running(_) | Run::Finding)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cleaning::account::{memory_registry, test_env};
+    use std::path::Path;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    fn fixture() -> &'static [Item] {
+        static DEFS: OnceLock<Vec<Item>> = OnceLock::new();
+        DEFS.get_or_init(|| {
+            mcl_cleaners::winapp2::parse(
+                "fixture.ini",
+                "[Delta Logs *]\nLangSecRef=3024\nDefault=True\nDetectFile=%ProgramFiles%\\Delta\n\
+                 FileKey1=%LocalAppData%\\Delta|*.log\n\
+                 [Epsilon *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Epsilon\n\
+                 FileKey1=%LocalAppData%\\Epsilon|*.log\n",
+            )
+            .items
+        })
+    }
+
+    fn custom(root: &Path) -> Custom {
+        let root = mcl_cleaners::real_path(root).unwrap();
+        let account = Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            test_profile: Some(root),
+        };
+        Custom::new(fixture, Some(Arc::new(account)))
+    }
+
+    fn settle(c: &mut Custom, wake: &Wake) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while c.tick(wake) {
+            assert!(Instant::now() < until, "still busy");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn wake() -> Wake {
+        Arc::new(|| {})
+    }
+
+    #[test]
+    fn analyze_finds_the_applications_first_then_runs_on_both_tabs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(r"Program Files\Delta")).unwrap();
+        let log = root.join(r"Users\tester\AppData\Local\Delta\a.log");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, [0u8; 10]).unwrap();
+
+        let mut c = custom(root);
+        let w = wake();
+        assert!(c.rows(Tab::Applications).0.is_empty());
+        c.analyze(&w);
+        assert!(matches!(c.run, Run::Finding));
+        assert!(c.finding_apps());
+        settle(&mut c, &w);
+        let Run::Done(report) = &c.run else {
+            panic!("Analyze didn't finish");
+        };
+        // The Windows tab's ticked rows, then the found application, ticked by its default.
+        let labels: Vec<&str> = report.findings.iter().map(|f| f.label.as_str()).collect();
+        assert_eq!(labels[0], "Microsoft Edge - Internet Cache");
+        assert_eq!(*labels.last().unwrap(), "Utilities - Delta Logs");
+        assert_eq!(labels.len(), 21 + 1);
+        let delta = report.findings.last().unwrap();
+        assert_eq!((delta.files, delta.bytes), (1, 10));
+        // Epsilon isn't installed: not listed.
+        let (apps, on) = c.rows(Tab::Applications);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(on, [false, true]);
+    }
+
+    #[test]
+    fn ticks_follow_clicks_on_items_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = custom(tmp.path());
+        let before = c.rows(Tab::Windows).1.to_vec();
+        // Row 0 is a group: nothing to tick.
+        c.toggle(Tab::Windows, 0);
+        assert_eq!(c.rows(Tab::Windows).1, before);
+        c.toggle(Tab::Windows, 1);
+        assert_eq!(c.rows(Tab::Windows).1[1], !before[1]);
+        // Past the end, or on a tab with no rows yet: nothing.
+        c.toggle(Tab::Windows, 10_000);
+        c.toggle(Tab::Applications, 0);
+        assert_eq!(c.selected().len(), 20);
+    }
+
+    #[test]
+    fn the_button_cancels_a_running_analyze() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = custom(tmp.path());
+        let w = wake();
+        c.find_apps(&w);
+        settle(&mut c, &w);
+        c.analyze(&w);
+        assert!(matches!(c.run, Run::Running(_)));
+        c.analyze(&w);
+        if let Run::Running(a) = &c.run {
+            assert!(a.is_cancelled());
+        }
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Done(_)));
+        // Asked while the applications are still being found: asked again, it is called off.
+        let mut c = custom(tmp.path());
+        c.analyze(&w);
+        c.analyze(&w);
+        assert!(matches!(c.run, Run::Idle));
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Idle));
+    }
+}
