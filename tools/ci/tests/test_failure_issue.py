@@ -87,5 +87,17 @@ class NamedRuns(unittest.TestCase):
         self.assertEqual(fi.named_runs(texts), {123, 45})
 
 
+class NextLink(unittest.TestCase):
+    def test_next_page(self):
+        header = ('<https://api.github.com/x?page=1>; rel="prev", '
+                  '<https://api.github.com/x?page=3>; rel="next", '
+                  '<https://api.github.com/x?page=9>; rel="last"')
+        self.assertEqual(fi.next_link(header), "https://api.github.com/x?page=3")
+
+    def test_last_page(self):
+        self.assertIsNone(fi.next_link('<https://api.github.com/x?page=1>; rel="first"'))
+        self.assertIsNone(fi.next_link(None))
+
+
 if __name__ == "__main__":
     unittest.main()
