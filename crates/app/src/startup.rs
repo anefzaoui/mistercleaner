@@ -219,12 +219,15 @@ pub fn end() {
 }
 
 /// What the log adds to the data folder's line when this run made it (`made`): why there was
-/// none before. Nothing when it was there.
-fn made_now(made: bool, _data: &std::path::Path, _set_aside: &[mcl_ipc::SetAside]) -> &'static str {
+/// none before, the old one set aside when it stood at `data`. Nothing when it was there.
+fn made_now(made: bool, data: &std::path::Path, set_aside: &[mcl_ipc::SetAside]) -> &'static str {
     if !made {
-        return "";
+        ""
+    } else if set_aside.iter().any(|s| s.was == data) {
+        ", made new now: the old one was set aside (see above)"
+    } else {
+        ", made now (there was none: a first start, or it was renamed or removed since the last run)"
     }
-    ", made now (there was none: a first start, or it was renamed or removed since the last run)"
 }
 
 #[cfg(test)]
