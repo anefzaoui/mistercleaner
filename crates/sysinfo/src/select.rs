@@ -19,3 +19,10 @@ impl Caret {
         Caret { piece, char }
     }
 }
+
+/// From where the selection started (`anchor`) to where it is now (`focus`), in either order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Selection {
+    pub anchor: Caret,
+    pub focus: Caret,
+}
