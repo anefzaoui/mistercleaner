@@ -602,3 +602,49 @@ pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
     let r = Rect::from_min_size(at, vec2(16.0, 16.0));
     crate::icons::draw(ui, icon, r, Color32::WHITE);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_as_people_read_them() {
+        assert_eq!(size_text(0), "0 bytes");
+        assert_eq!(size_text(1), "1 byte");
+        assert_eq!(size_text(1023), "1,023 bytes");
+        assert_eq!(size_text(1024), "1.0 KB");
+        assert_eq!(size_text(4300), "4.1 KB");
+        // Rounded down: a size is never shown larger than it is.
+        assert_eq!(size_text(10 * 1024 - 1), "9.9 KB");
+        assert_eq!(size_text(35 * 1024 * 1024 + 900_000), "35 MB");
+        assert_eq!(size_text(1_395_864_371), "1.2 GB");
+        assert!(size_text(u64::MAX).ends_with(" TB"));
+    }
+
+    #[test]
+    fn counts_have_their_thousands_separated() {
+        assert_eq!(count_text(0), "0");
+        assert_eq!(count_text(999), "999");
+        assert_eq!(count_text(1000), "1,000");
+        assert_eq!(count_text(1_234_567), "1,234,567");
+        assert_eq!(plural(1, "file", "files"), "1 file");
+        assert_eq!(plural(2_000, "file", "files"), "2,000 files");
+    }
+
+    #[test]
+    fn every_kind_of_group_has_an_icon() {
+        for kind in [
+            Kind::Browser,
+            Kind::Explorer,
+            Kind::System,
+            Kind::Advanced,
+            Kind::Applications,
+            Kind::Internet,
+            Kind::Multimedia,
+            Kind::Utilities,
+            Kind::Windows,
+        ] {
+            let _ = icon_of(kind);
+        }
+    }
+}
