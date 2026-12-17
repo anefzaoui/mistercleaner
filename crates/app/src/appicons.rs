@@ -611,3 +611,47 @@ pub fn fit(p: Pixels, px: u32) -> Pixels {
     }
     Pixels { w: px, h: px, rgba }
 }
+
+/// One source's icon at `px` x `px` physical pixels, read from the system; None when it has
+/// none. Slow (files, the shell, SetupAPI): only on the loader's thread or in a test. Bundled
+/// icons aren't read here: [`draw`] draws them as `icons::draw` does.
+pub fn load(source: &Source, px: u32) -> Option<Pixels> {
+    let px = px.clamp(1, 256);
+    let p = match source {
+        Source::Bundled(_) => None,
+        Source::Package(name) => {
+            let folder = if name.contains(['\\', '/']) {
+                Some(PathBuf::from(name))
+            } else {
+                package_folder(name)
+            };
+            folder
+                .and_then(|f| package_logo(&f, px))
+                .and_then(|f| png_file(&f))
+        }
+        Source::Extension(dir) => extension_icon(dir, px).and_then(|f| png_file(&f)),
+        _ => system_icon(source, px),
+    };
+    p.filter(|p| p.w > 0 && p.h > 0 && p.rgba.iter().skip(3).step_by(4).any(|&a| a > 0))
+        .map(|p| fit(p, px))
+}
+
+#[cfg(windows)]
+fn app_path(exe: &str) -> Option<String> {
+    crate::win32::icon::app_path(exe)
+}
+
+#[cfg(not(windows))]
+fn app_path(_: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn package_folder(name: &str) -> Option<PathBuf> {
+    crate::win32::icon::package_folder(name)
+}
+
+#[cfg(not(windows))]
+fn package_folder(_: &str) -> Option<PathBuf> {
+    None
+}
