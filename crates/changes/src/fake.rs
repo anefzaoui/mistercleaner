@@ -16,6 +16,9 @@ use crate::model::{
 use crate::protect::{absolute, normal, within};
 use crate::system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};
 
+/// The SID of the fake's current account: `HKCU` is `HKU\` this.
+pub const SID: &str = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+
 /// A mutating call, to make it fail or count it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -525,6 +528,10 @@ fn invalid_path(path: &Path) -> Option<SysError> {
 impl System for FakeSystem {
     fn now(&self) -> SystemTime {
         UNIX_EPOCH + Duration::from_millis(self.state.borrow().now_ms)
+    }
+
+    fn user_sid(&self) -> SysResult<String> {
+        Ok(SID.to_owned())
     }
 
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {

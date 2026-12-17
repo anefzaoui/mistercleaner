@@ -147,6 +147,11 @@ pub trait System {
 
     // ---- Registry ----
 
+    /// The SID of the account whose hive `HKEY_CURRENT_USER` opens in this process (the token's
+    /// user, `GetTokenInformation(TokenUser)`), as text (`S-1-5-21-…`). The engine compares
+    /// `HKCU\…` with `HKU\<SID>\…` by it: one key, two spellings.
+    fn user_sid(&self) -> SysResult<String>;
+
     /// A value; `Ok(None)` when the value or its key is missing. Raw type and bytes exactly
     /// (`RegQueryValueExW`), with no expansion of `REG_EXPAND_SZ`.
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>>;
