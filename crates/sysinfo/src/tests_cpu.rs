@@ -249,3 +249,29 @@ fn glpi() -> Vec<u8> {
     b.extend(record(4, &group));
     b
 }
+
+#[test]
+fn windows_processor_records_give_cores_threads_caches_and_groups() {
+    let t = topology::parse(&glpi(), 8).unwrap();
+    assert_eq!(t.cores.len(), 3);
+    assert_eq!(t.threads(), 4);
+    assert!(t.cores[0].smt && !t.cores[1].smt);
+    assert_eq!(
+        t.cores[0].threads,
+        vec![Lp { group: 0, number: 0 }, Lp { group: 0, number: 1 }]
+    );
+    assert_eq!(t.classes(), vec![1, 0]);
+    assert!(t.hybrid());
+    assert_eq!(t.packages.len(), 1);
+    assert_eq!(t.caches.len(), 6);
+    assert_eq!(t.caches[0].kind, CacheKind::Data);
+    assert_eq!((t.caches[5].level, t.caches[5].size, t.caches[5].ways), (3, 36 << 20, 12));
+    assert_eq!(t.numa.len(), 1);
+    assert_eq!(t.numa[0].lps.len(), 4);
+    assert_eq!(t.groups, vec![topology::Group { max: 4, active: 4 }]);
+    assert_eq!(t.max_groups, 1);
+    assert_eq!((t.dies, t.modules), (None, None));
+    // A record cut short is refused, not read past its end.
+    let b = glpi();
+    assert_eq!(topology::parse(&b[..b.len() - 3], 8), None);
+}
