@@ -122,7 +122,10 @@ pub fn main() -> std::process::ExitCode {
         // A stub: the crash monitor (issue #5's crash watcher) takes this role over.
         Role::CrashMonitor => std::process::ExitCode::from(CRASH_MONITOR_NOT_BUILT),
         Role::App => {
-            let code = match app() {
+            // The running copy's lock is let go of last, after the log's last line: the next
+            // copy, which takes the lock, never writes to the log while this one still does.
+            let (result, instance) = app();
+            let code = match result {
                 Ok(()) => std::process::ExitCode::SUCCESS,
                 // As `main` returning the error would.
                 Err(e) => {
@@ -132,6 +135,7 @@ pub fn main() -> std::process::ExitCode {
                 }
             };
             startup::end();
+            drop(instance);
             code
         }
     }
@@ -152,11 +156,11 @@ fn zoom() -> f32 {
 }
 
 /// The main window, unless another copy runs: then this launch hands it its command line
-/// (instance.rs) and ends.
-fn app() -> eframe::Result {
+/// (instance.rs) and ends. With the running copy's lock, for the caller to let go of.
+fn app() -> (eframe::Result, Option<instance::Instance>) {
     startup::harden();
     let instance::Claim::Runs(instance) = instance::claim() else {
-        return Ok(());
+        return (Ok(()), None);
     };
     startup::begin_log(instance.alone());
     let inbox = instance.serve();
@@ -185,7 +189,7 @@ fn app() -> eframe::Result {
         dithering: false,
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Mister Cleaner",
         options,
         Box::new(move |cc| {
@@ -200,7 +204,8 @@ fn app() -> eframe::Result {
                 inbox,
             )))
         }),
-    )
+    );
+    (result, Some(instance))
 }
 
 #[cfg(test)]
