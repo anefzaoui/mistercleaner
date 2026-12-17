@@ -1,45 +1,46 @@
-//! The app and its monitor over a TCP connection on 127.0.0.1, where Windows has no Unix domain
-//! sockets. minidumper meets on an `AF_UNIX` socket, which Windows has only from Windows 10 1803:
-//! on Windows 7 and 8.x and on Windows 10 before 1803 its monitor can't listen ("os error 10047",
-//! an address family the system doesn't support), and the session would go without crash
-//! reports. There the monitor listens on 127.0.0.1 instead, with
-//! minidumper's own messages and dump requests, so everything above the connection (the app's
-//! [`crate::client::Reporter`], the monitor's handler) is the same.
+//! The app and its monitor over a TCP connection on 127.0.0.1, each proving itself to the other
+//! with a key only the two of them hold.
 //!
+//! - **The key:** 32 random bytes the app makes and hands its monitor over the monitor's standard
+//!   input, a pipe whose other end only the app holds ([`key_line`], [`read_key_line`]). It is
+//!   never written to a file, a command line or the connection.
 //! - **Where:** the monitor listens on 127.0.0.1 (never another address: nothing outside the
 //!   computer can reach it, and Windows' firewall never asks) on a port the system picks, and
-//!   writes `<port> <secret>` to the port file beside the socket's path (in the user's own temp
-//!   folder, [`port_file`]); the app reads it there.
-//! - **Who:** the secret is 32 random bytes the monitor made, which only the user's own programs
-//!   can read from their temp folder. A connection must send it first, within
-//!   [`HELLO_WITHIN`], or it is closed unheard: another user's program on the same computer (any
-//!   program can connect to 127.0.0.1) can't send it messages or ask for dumps.
+//!   tells the app which over its standard output, the other pipe only the two hold
+//!   ([`port_line`], [`read_port_line`]). Nothing is read from a file anyone could put in place.
+//! - **Who:** each connection starts with a challenge both ways ([`hello`]): the monitor answers
+//!   the app's random challenge with an HMAC-SHA256 of it under the key before the app says
+//!   anything, and the app answers the monitor's the same way before the monitor hears a
+//!   message. A program that isn't the monitor can't make the app talk to it; one that isn't the
+//!   app (any program can connect to 127.0.0.1, an unelevated one beside an elevated monitor
+//!   too) is closed unheard, and the key never crosses the connection.
 //! - **What:** a dump is written only of the app the monitor watches (`--parent`): a request
-//!   naming another process is answered, and nothing is written.
+//!   naming another process is answered, and nothing is opened or written.
+//! - **How much:** a few connections at a time may be proving themselves ([`MAX_PENDING`]; more
+//!   are closed at once), each within [`HELLO_WITHIN`]; a message is at most [`MAX_MESSAGE`],
+//!   checked before anything is allocated for it; the app waits for an answer at most
+//!   [`PING_WITHIN`], or [`DUMP_WITHIN`] for a dump.
 //!
-//! Where Windows has Unix domain sockets (Windows 10 1803 and later) the monitor uses minidumper's
-//! socket: this is only taken where that socket can't be opened, or where the build is made for
-//! Windows 7 (Rust's `*-win7-windows-msvc` targets), or `MCL_TEST_CRASH_LOOPBACK=1` asks for it
-//! (tests).
+//! This is the only way the two meet, on every Windows from 7 on. (Mister Download Manager, which
+//! this is adapted from, uses minidumper's Unix domain socket where Windows has one; a socket's
+//! client can't be told from another program of the same account, and a socket path can be too
+//! long to open.) Adapted from Mister Download Manager's `crates/crash/src/loopback.rs` (its
+//! #2649).
 //!
-//! Adapted from Mister Download Manager's `crates/crash/src/loopback.rs` (its #2649).
-//!
-//! The messages are minidumper's (its `Header`: a kind and a length, then the body; a dump
+//! The messages after the hello are minidumper's (a kind and a length, then the body; a dump
 //! request is the crashed thread's `EXCEPTION_POINTERS` address, process, thread and exception
-//! code, and the monitor writes the dump with minidump-writer as minidumper's server does), so
-//! the two connections behave alike: a connection that asked for a dump is closed after it.
+//! code, and the monitor writes the dump with minidump-writer as minidumper's server does): a
+//! connection that asked for a dump is closed after it.
 
-use std::io::{IoSlice, Read, Write};
+use std::fs::File;
+use std::io::{self, IoSlice, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use minidumper::{Error, LoopAction, ServerHandler};
-
-/// The testing variable that takes this connection where Unix domain sockets work too.
-pub const TEST_VAR: &str = "MCL_TEST_CRASH_LOOPBACK";
+use sha2::Digest;
 
 /// minidumper's message kinds (its `ipc.rs`): the same numbers, so the messages read the same.
 const CRASH: u32 = 0;
@@ -49,39 +50,127 @@ const PONG: u32 = 3;
 /// The app's own kinds (`send_message`) come after minidumper's.
 const USER: u32 = 4;
 
-/// What a connection sends first: this, then the secret.
-const MAGIC: &[u8; 8] = b"MCLCRSH1";
-const SECRET: usize = 32;
-/// The monitor's answer to a right secret.
+/// What a connection sends first: this, then its challenge.
+const MAGIC: &[u8; 8] = b"MCLCRSH2";
+/// The key's length, and a challenge's, and a proof's (an HMAC-SHA256).
+pub const KEY: usize = 32;
+/// The key the app and its monitor share.
+pub type Key = [u8; KEY];
+/// The monitor's answer once the app has proved itself.
 const WELCOME: u8 = 1;
-/// How long a connection may take to send its secret, and the app to hear the answer.
-const HELLO_WITHIN: Duration = Duration::from_secs(3);
-/// The largest message read: the app's are a few kB (its log's last lines, 24 kB); more is no
-/// message of the app's.
-const MAX_MESSAGE: u32 = 4 << 20;
+/// What each side's proof is made of, besides the two challenges: never the same for both.
+const MONITOR_PROOF: &[u8] = b"Mister Cleaner crash monitor";
+const APP_PROOF: &[u8] = b"Mister Cleaner app";
+/// How long a connection may take to prove itself, and the app to hear the monitor's proof.
+pub const HELLO_WITHIN: Duration = Duration::from_secs(3);
+/// The most connections proving themselves at once. The app makes one at a time; more are
+/// another program's, closed at once rather than given a thread each.
+pub const MAX_PENDING: usize = 4;
+/// The largest message read: the app's are a few kB (its log's last lines, 24 kB; a panic's
+/// backtrace); more is no message of the app's.
+pub const MAX_MESSAGE: u32 = 1 << 20;
+/// How long the app waits for the monitor to answer a ping.
+pub const PING_WITHIN: Duration = Duration::from_secs(10);
+/// How long the app waits for its dump to be written. A dump of every thread takes a second or
+/// two; a monitor that takes longer is stuck, and the crashed app ends without its report
+/// rather than hanging.
+pub const DUMP_WITHIN: Duration = Duration::from_secs(60);
 /// A dump request: `EXCEPTION_POINTERS` (as 64 bits on both processors), process, thread, code.
 const DUMP_REQUEST: usize = 8 + 4 + 4 + 4;
+/// What the monitor's port line starts with.
+const PORT_WORD: &str = "MCLPORT";
 
-/// Windows' WSAEAFNOSUPPORT: the system has no such address family (no `AF_UNIX`).
-const NO_UNIX_SOCKETS: i32 = 10047;
-
-/// Is this connection the one to use from the start: a build for Windows 7 (Windows 7 and 8.x
-/// have no Unix domain sockets at all), or a test asking for it. Elsewhere it is taken only
-/// when the socket can't be opened ([`unsupported`]). (This crate's own unit tests check the
-/// socket in a build for Windows 7 too, on the newer Windows CI runs them on.)
-pub fn forced() -> bool {
-    (cfg!(target_vendor = "win7") && !cfg!(test))
-        || std::env::var_os(TEST_VAR).is_some_and(|v| v == "1")
+/// A new key, from the system's random numbers.
+pub fn new_key() -> io::Result<Key> {
+    let mut key = [0u8; KEY];
+    getrandom::fill(&mut key).map_err(|e| io::Error::other(format!("no random key: {e}")))?;
+    Ok(key)
 }
 
-/// Did minidumper's socket fail because this Windows has no Unix domain sockets?
-pub fn unsupported(e: &Error) -> bool {
-    matches!(e, Error::Io(io) if io.raw_os_error() == Some(NO_UNIX_SOCKETS))
+/// The key as the app writes it to its monitor's standard input: hex, one line.
+pub fn key_line(key: &Key) -> String {
+    let mut s: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    s.push('\n');
+    s
 }
 
-/// The port file for the socket at `socket`: beside it, in the user's own temp folder.
-pub fn port_file(socket: &Path) -> PathBuf {
-    socket.with_extension("port")
+/// Read the key line from the monitor's standard input, a byte at a time so nothing after it is
+/// taken (the pipe's end is watched after it). Anything but a key's line is refused.
+pub fn read_key_line(from: &mut impl Read) -> io::Result<Key> {
+    let line = read_line(from, KEY * 2 + 1)?;
+    let hex = line.trim_end_matches('\r').as_bytes();
+    if hex.len() != KEY * 2 {
+        return Err(bad("the app's key"));
+    }
+    let mut key = [0u8; KEY];
+    for (i, pair) in hex.chunks(2).enumerate() {
+        let s = std::str::from_utf8(pair).map_err(|_| bad("the app's key"))?;
+        key[i] = u8::from_str_radix(s, 16).map_err(|_| bad("the app's key"))?;
+    }
+    Ok(key)
+}
+
+/// The port as the monitor writes it to its standard output: one line.
+pub fn port_line(port: u16) -> String {
+    format!("{PORT_WORD} {port}\n")
+}
+
+/// Read the monitor's port line from its standard output.
+pub fn read_port_line(from: &mut impl Read) -> io::Result<u16> {
+    let line = read_line(from, 32)?;
+    line.trim_end_matches('\r')
+        .strip_prefix(PORT_WORD)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| *p != 0)
+        .ok_or_else(|| bad("the monitor's port"))
+}
+
+/// One line of at most `max` bytes before its `\n`, read a byte at a time. An end before the
+/// line's end is `UnexpectedEof`: the other side went before it said it.
+fn read_line(from: &mut impl Read, max: usize) -> io::Result<String> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match from.read(&mut byte) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) if byte[0] == b'\n' => break,
+            Ok(_) if line.len() >= max => return Err(bad("a line too long")),
+            Ok(_) => line.push(byte[0]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    String::from_utf8(line).map_err(|_| bad("a line that isn't text"))
+}
+
+fn bad(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("unexpected {what}"))
+}
+
+/// HMAC-SHA256 (RFC 2104) of `parts`, one after the other, under `key` (at most a block long).
+fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    debug_assert!(key.len() <= BLOCK);
+    let mut padded = [0u8; BLOCK];
+    padded[..key.len()].copy_from_slice(key);
+    let pad = |with: u8| padded.map(|b| b ^ with);
+    let mut inner = sha2::Sha256::new();
+    inner.update(pad(0x36));
+    for p in parts {
+        inner.update(p);
+    }
+    let mut outer = sha2::Sha256::new();
+    outer.update(pad(0x5c));
+    outer.update(inner.finalize());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer.finalize());
+    out
+}
+
+/// Compared without stopping at the first difference.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 fn header(kind: u32, size: u32) -> [u8; 8] {
@@ -91,81 +180,97 @@ fn header(kind: u32, size: u32) -> [u8; 8] {
     h
 }
 
-fn read_header(stream: &mut impl Read) -> std::io::Result<(u32, u32)> {
+fn read_header(stream: &mut impl Read) -> io::Result<(u32, u32)> {
     let mut h = [0u8; 8];
     stream.read_exact(&mut h)?;
     let word = |i: usize| u32::from_ne_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
     Ok((word(0), word(4)))
 }
 
-fn protocol(what: &'static str) -> Error {
-    Error::ProtocolError(what)
-}
-
-/// The port file's text: the port, and the secret in hex.
-fn port_text(port: u16, secret: &[u8; SECRET]) -> String {
-    let hex: String = secret.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{port} {hex}\n")
-}
-
-/// The port file's port and secret; None for anything else (a file being replaced, another
-/// program's).
-fn parse_port_text(text: &str) -> Option<(u16, [u8; SECRET])> {
-    let mut words = text.split_whitespace();
-    let port = words.next()?.parse::<u16>().ok().filter(|p| *p != 0)?;
-    let hex = words.next()?.as_bytes();
-    if hex.len() != SECRET * 2 || words.next().is_some() {
-        return None;
+/// What the monitor does with what the app sends: minidumper's `ServerHandler`, the parts this
+/// connection uses.
+pub trait Handler: Send + Sync {
+    /// A new file for a dump, and its path.
+    fn create_minidump_file(&self) -> io::Result<(File, PathBuf)>;
+    /// The dump asked for was written to the file (or failed: why).
+    fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction;
+    /// One of the app's messages.
+    fn on_message(&self, kind: u32, buffer: Vec<u8>);
+    /// A connection proved itself; `clients` are open now.
+    fn on_client_connected(&self, _clients: usize) -> LoopAction {
+        LoopAction::Continue
     }
-    let mut secret = [0u8; SECRET];
-    for (i, pair) in hex.chunks(2).enumerate() {
-        let s = std::str::from_utf8(pair).ok()?;
-        secret[i] = u8::from_str_radix(s, 16).ok()?;
+    /// A proved connection closed; `clients` are still open.
+    fn on_client_disconnected(&self, _clients: usize) -> LoopAction {
+        LoopAction::Continue
     }
-    Some((port, secret))
 }
 
-/// Compared without stopping at the first difference.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+/// Whether the monitor goes on serving after an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopAction {
+    Continue,
+    Exit,
 }
 
-/// The app's side of the connection: minidumper's `Client` calls, over TCP.
+/// The app's side of the connection.
 pub struct Client {
     stream: TcpStream,
+    /// How long a dump's answer is waited for ([`DUMP_WITHIN`]; shorter in tests).
+    dump_within: Duration,
 }
 
 impl Client {
-    /// Connect to the monitor whose socket would be `socket`, by its port file. The file not
-    /// there yet, or nothing listening yet, is the monitor starting (`NotFound`,
-    /// `ConnectionRefused`: the app tries again); a monitor that doesn't take the secret
-    /// closes the connection.
-    pub fn connect(socket: &Path) -> Result<Client, Error> {
-        let not_yet = || std::io::Error::from(std::io::ErrorKind::NotFound);
-        let text = std::fs::read_to_string(port_file(socket))?;
-        let (port, secret) = parse_port_text(&text).ok_or_else(not_yet)?;
-        let mut stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))?;
+    /// Connect to the monitor on `port` and prove it is the one holding `key`, and this the
+    /// app. Nothing listening yet is the monitor starting (`ConnectionRefused`: the app tries
+    /// again). A listener that can't prove itself is `PermissionDenied`, and is told nothing.
+    pub fn connect(port: u16, key: &Key) -> io::Result<Client> {
+        let mut stream = TcpStream::connect_timeout(
+            &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            HELLO_WITHIN,
+        )?;
         let _ = stream.set_nodelay(true);
-        let mut hello = [0u8; MAGIC.len() + SECRET];
-        hello[..MAGIC.len()].copy_from_slice(MAGIC);
-        hello[MAGIC.len()..].copy_from_slice(&secret);
-        stream.write_all(&hello)?;
         stream.set_read_timeout(Some(HELLO_WITHIN))?;
-        let mut answer = [0u8; 1];
+        stream.set_write_timeout(Some(HELLO_WITHIN))?;
+        let ours = new_key()?;
+        let mut hello = [0u8; MAGIC.len() + KEY];
+        hello[..MAGIC.len()].copy_from_slice(MAGIC);
+        hello[MAGIC.len()..].copy_from_slice(&ours);
+        stream.write_all(&hello)?;
+        // The monitor's challenge and its proof.
+        let mut answer = [0u8; KEY * 2];
         stream.read_exact(&mut answer)?;
-        if answer[0] != WELCOME {
-            return Err(protocol("the monitor didn't take the connection"));
+        let (theirs, proof) = answer.split_at(KEY);
+        if !same(proof, &hmac(key, &[MONITOR_PROOF, &ours, theirs])) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the listener on the monitor's port didn't prove it is the monitor",
+            ));
         }
-        // A dump takes the time it takes; the answers after it are waited for as minidumper
-        // waits for its own.
-        stream.set_read_timeout(None)?;
-        Ok(Client { stream })
+        stream.write_all(&hmac(key, &[APP_PROOF, &ours, theirs]))?;
+        let mut welcome = [0u8; 1];
+        stream.read_exact(&mut welcome)?;
+        if welcome[0] != WELCOME {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the monitor didn't take the connection",
+            ));
+        }
+        // A send that can't go out in this long is a monitor that stopped reading.
+        stream.set_write_timeout(Some(PING_WITHIN))?;
+        Ok(Client {
+            stream,
+            dump_within: DUMP_WITHIN,
+        })
     }
 
     /// One message: its header and body in one send, as minidumper sends its own (messages
     /// from several threads don't mix).
-    fn send(&self, kind: u32, body: &[u8]) -> Result<(), Error> {
-        let size = u32::try_from(body.len()).map_err(|_| protocol("message too large"))?;
+    fn send(&self, kind: u32, body: &[u8]) -> io::Result<()> {
+        let size = u32::try_from(body.len())
+            .ok()
+            .filter(|s| *s <= MAX_MESSAGE)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "message too large"))?;
         let h = header(kind, size);
         let mut bufs = [IoSlice::new(&h), IoSlice::new(body)];
         let mut bufs = &mut bufs[..];
@@ -173,47 +278,51 @@ impl Client {
         while !bufs.is_empty() {
             let n = stream.write_vectored(bufs)?;
             if n == 0 {
-                return Err(Error::Io(std::io::ErrorKind::WriteZero.into()));
+                return Err(io::ErrorKind::WriteZero.into());
             }
             IoSlice::advance_slices(&mut bufs, n);
         }
         Ok(())
     }
 
-    fn answer(&self, want: u32, what: &'static str) -> Result<(), Error> {
+    /// The monitor's answer `want`, within `within`.
+    fn answer(&self, want: u32, within: Duration) -> io::Result<()> {
+        self.stream.set_read_timeout(Some(within))?;
         let mut stream = &self.stream;
         let (kind, _) = read_header(&mut stream)?;
         if kind == want {
             Ok(())
         } else {
-            Err(protocol(what))
+            Err(bad("answer from the monitor"))
         }
     }
 
     /// minidumper's `send_message`.
-    pub fn send_message(&self, kind: u32, buf: impl AsRef<[u8]>) -> Result<(), Error> {
+    pub fn send_message(&self, kind: u32, buf: impl AsRef<[u8]>) -> io::Result<()> {
         let kind = kind
             .checked_add(USER)
-            .ok_or_else(|| protocol("message kind"))?;
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "message kind"))?;
         self.send(kind, buf.as_ref())
     }
 
-    /// minidumper's `ping`: answered once the monitor has read everything sent before it.
-    pub fn ping(&self) -> Result<(), Error> {
+    /// minidumper's `ping`: answered once the monitor has read everything sent before it, within
+    /// [`PING_WITHIN`].
+    pub fn ping(&self) -> io::Result<()> {
         self.send(PING, &[])?;
-        self.answer(PONG, "received invalid response to ping")
+        self.answer(PONG, PING_WITHIN)
     }
 
     /// minidumper's `request_dump`: the monitor writes this process's dump at `context`, and
-    /// answers when it is done. Nothing allocated: a crash handler calls it.
-    pub fn request_dump(&self, context: &crash_handler::CrashContext) -> Result<(), Error> {
+    /// answers when it is done (an error past [`DUMP_WITHIN`]). Nothing allocated: a crash
+    /// handler calls it.
+    pub fn request_dump(&self, context: &crash_handler::CrashContext) -> io::Result<()> {
         let mut req = [0u8; DUMP_REQUEST];
         req[..8].copy_from_slice(&(context.exception_pointers as usize as u64).to_le_bytes());
         req[8..12].copy_from_slice(&context.process_id.to_le_bytes());
         req[12..16].copy_from_slice(&context.thread_id.to_le_bytes());
         req[16..20].copy_from_slice(&context.exception_code.to_le_bytes());
         self.send(CRASH, &req)?;
-        self.answer(CRASH_ACK, "received invalid response to crash")
+        self.answer(CRASH_ACK, self.dump_within)
     }
 }
 
@@ -243,13 +352,14 @@ impl DumpRequest {
 
 /// What the connections share.
 struct Shared {
-    handler: Box<dyn ServerHandler>,
-    secret: [u8; SECRET],
+    handler: Box<dyn Handler>,
+    key: Key,
     /// The app's process: the only one whose dump is written.
-    parent: Option<u32>,
-    /// The port file: gone once the app has left (the handler may end the process at once).
-    file: PathBuf,
+    parent: u32,
+    /// Proved connections open.
     clients: AtomicUsize,
+    /// Connections still proving themselves.
+    pending: AtomicUsize,
     done: AtomicBool,
     exit: mpsc::Sender<()>,
 }
@@ -261,37 +371,36 @@ impl Shared {
     }
 }
 
-/// Listen on 127.0.0.1 for the app of the socket `socket` (its port file beside it) and serve
-/// it with `handler` until the handler says to stop, as minidumper's `Server::run` does. Only
-/// `parent`'s dumps are written (None: any process's, for tests of this module alone).
+/// One connection proving itself, counted until it is dropped.
+struct Pending(Arc<Shared>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Listen on 127.0.0.1 for the app holding `key`, tell it the port through `ready` (the
+/// monitor's standard output), and serve it with `handler` until the handler says to stop, as
+/// minidumper's `Server::run` does. Only `parent`'s dumps are written.
 pub fn serve(
-    socket: &Path,
-    parent: Option<u32>,
-    handler: Box<dyn ServerHandler>,
+    key: Key,
+    parent: u32,
+    handler: Box<dyn Handler>,
+    ready: impl FnOnce(u16) -> io::Result<()>,
 ) -> Result<(), String> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .map_err(|e| format!("no port on 127.0.0.1: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let mut secret = [0u8; SECRET];
-    getrandom::fill(&mut secret).map_err(|e| format!("no random secret: {e}"))?;
-    // Written whole, then put in place: the app never reads half of it.
-    let file = port_file(socket);
-    sweep_old_port_files(&file);
-    let staging = file.with_extension(format!("port-{}", std::process::id()));
-    std::fs::write(&staging, port_text(port, &secret))
-        .and_then(|()| std::fs::rename(&staging, &file))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&staging);
-            format!("the port file {}: {e}", file.display())
-        })?;
+    ready(port).map_err(|e| format!("the app wasn't told the port: {e}"))?;
     tracing::info!("crash monitor: listening on 127.0.0.1");
     let (exit, exited) = mpsc::channel();
     let shared = Arc::new(Shared {
         handler,
-        secret,
+        key,
         parent,
-        file: file.clone(),
         clients: AtomicUsize::new(0),
+        pending: AtomicUsize::new(0),
         done: AtomicBool::new(false),
         exit,
     });
@@ -305,22 +414,14 @@ pub fn serve(
                         return;
                     }
                     match conn {
-                        Ok(stream) => {
-                            let shared = shared.clone();
-                            let spawned = std::thread::Builder::new()
-                                .name("crash monitor connection".into())
-                                .spawn(move || connection(stream, &shared));
-                            if let Err(e) = spawned {
-                                tracing::error!("crash monitor: no thread for a connection: {e}");
-                            }
-                        }
+                        Ok(stream) => accept(stream, &shared),
                         Err(e) => tracing::warn!("crash monitor: a connection failed: {e}"),
                     }
                 }
             })
             .map_err(|e| e.to_string())
     };
-    let result = match accepting {
+    match accepting {
         Ok(_) => {
             let _ = exited.recv();
             // The accepting thread waits for a connection: one wakes it, and it ends.
@@ -331,55 +432,62 @@ pub fn serve(
             Ok(())
         }
         Err(e) => Err(e),
-    };
-    let _ = std::fs::remove_file(&file);
-    result
-}
-
-/// How old a port file is when it can only be a monitor's that was ended before it could take
-/// it away (the computer shutting down, a monitor killed): the app reads its port file within
-/// its first minute only.
-const STALE_PORT_FILE: Duration = Duration::from_secs(24 * 3600);
-
-/// Remove other monitors' port files beside `file` older than [`STALE_PORT_FILE`].
-fn sweep_old_port_files(file: &Path) {
-    let Some(dir) = file.parent() else {
-        return;
-    };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for e in entries.flatten() {
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        let ours = name.starts_with("mcl-crash-") && name.ends_with(".port");
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > STALE_PORT_FILE);
-        if ours && old {
-            let _ = std::fs::remove_file(e.path());
-        }
     }
 }
 
-/// Serve one connection: its secret first, then its messages until it closes.
-fn connection(mut stream: TcpStream, shared: &Shared) {
+/// Take a new connection: a thread of its own, unless [`MAX_PENDING`] are already proving
+/// themselves (then it is closed at once, unheard).
+fn accept(stream: TcpStream, shared: &Arc<Shared>) {
+    if shared.pending.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING {
+        shared.pending.fetch_sub(1, Ordering::AcqRel);
+        tracing::warn!("crash monitor: too many connections proving themselves; one was closed");
+        return;
+    }
+    let pending = Pending(shared.clone());
+    let spawned = std::thread::Builder::new()
+        .name("crash monitor connection".into())
+        .spawn(move || connection(stream, pending));
+    // A thread that couldn't start dropped its closure, and the count with it.
+    if let Err(e) = spawned {
+        tracing::error!("crash monitor: no thread for a connection: {e}");
+    }
+}
+
+/// The monitor's side of the hello: the app's challenge, the monitor's challenge and proof, the
+/// app's proof. True when the app proved itself.
+fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
+    stream.set_read_timeout(Some(HELLO_WITHIN))?;
+    stream.set_write_timeout(Some(HELLO_WITHIN))?;
+    let mut first = [0u8; MAGIC.len() + KEY];
+    stream.read_exact(&mut first)?;
+    if !same(&first[..MAGIC.len()], MAGIC) {
+        return Ok(false);
+    }
+    let theirs = &first[MAGIC.len()..];
+    let ours = new_key()?;
+    let mut answer = [0u8; KEY * 2];
+    answer[..KEY].copy_from_slice(&ours);
+    answer[KEY..].copy_from_slice(&hmac(key, &[MONITOR_PROOF, theirs, &ours]));
+    stream.write_all(&answer)?;
+    let mut proof = [0u8; KEY];
+    stream.read_exact(&mut proof)?;
+    Ok(same(&proof, &hmac(key, &[APP_PROOF, theirs, &ours])))
+}
+
+/// Serve one connection: its hello first, then its messages until it closes.
+fn connection(mut stream: TcpStream, pending: Pending) {
+    let shared = pending.0.clone();
     let _ = stream.set_nodelay(true);
-    let mut hello = [0u8; MAGIC.len() + SECRET];
-    let heard = stream
-        .set_read_timeout(Some(HELLO_WITHIN))
-        .and_then(|()| stream.read_exact(&mut hello));
-    let welcome = heard.is_ok()
-        && same(&hello[..MAGIC.len()], MAGIC)
-        && same(&hello[MAGIC.len()..], &shared.secret);
-    if !welcome {
-        tracing::warn!("crash monitor: a connection without the secret was closed");
+    let proved = matches!(hello(&mut stream, &shared.key), Ok(true));
+    drop(pending);
+    if !proved {
+        tracing::warn!("crash monitor: a connection that didn't prove itself was closed");
         return;
     }
-    if stream.write_all(&[WELCOME]).is_err() || stream.set_read_timeout(None).is_err() {
+    if stream.write_all(&[WELCOME]).is_err()
+        || stream.set_read_timeout(None).is_err()
+        || stream.set_write_timeout(None).is_err()
+    {
         return;
     }
     let handler = shared.handler.as_ref();
@@ -388,22 +496,19 @@ fn connection(mut stream: TcpStream, shared: &Shared) {
         shared.exit();
         return;
     }
-    // This connection said something: it is the app's, not a try caught halfway.
-    let mut spoke = false;
     while let Ok((kind, size)) = read_header(&mut stream) {
+        // Checked before anything is allocated for it.
         if size > MAX_MESSAGE {
             tracing::warn!("crash monitor: a message of {size} bytes: the connection is closed");
             break;
         }
-        let mut body = handler.message_alloc();
-        body.resize(size as usize, 0);
+        let mut body = vec![0u8; size as usize];
         if stream.read_exact(&mut body).is_err() {
             break;
         }
         match kind {
             CRASH => {
-                spoke = true;
-                let action = dump(&body, shared);
+                let action = dump(&body, &shared);
                 if stream.write_all(&header(CRASH_ACK, 0)).is_err() {
                     tracing::error!("crash monitor: the dump's answer wasn't sent");
                 }
@@ -420,32 +525,25 @@ fn connection(mut stream: TcpStream, shared: &Shared) {
                 }
             }
             PONG => {}
-            k if k >= USER => {
-                spoke = true;
-                handler.on_message(k - USER, body);
-            }
+            k if k >= USER => handler.on_message(k - USER, body),
             _ => {}
         }
     }
     drop(stream);
     let clients = shared.clients.fetch_sub(1, Ordering::AcqRel) - 1;
-    // The app has left (it said something, and no other connection is open): its port file goes
-    // now, before the handler hears it (the monitor's window may end the process right after).
-    if spoke && clients == 0 {
-        let _ = std::fs::remove_file(&shared.file);
-    }
     if handler.on_client_disconnected(clients) == LoopAction::Exit {
         shared.exit();
     }
 }
 
-/// Write the dump a request asks for, as minidumper's server does, and tell the handler.
+/// Write the dump a request asks for, as minidumper's server does, and tell the handler. A
+/// request for any other process than the app's is refused before anything is opened.
 fn dump(body: &[u8], shared: &Shared) -> LoopAction {
     let Some(req) = DumpRequest::read(body) else {
         tracing::error!("crash monitor: a dump request of {} bytes", body.len());
         return LoopAction::Continue;
     };
-    if shared.parent.is_some_and(|p| p != req.process_id) {
+    if req.process_id != shared.parent {
         tracing::error!(
             "crash monitor: a dump of process {} was asked for, not of the app's: refused",
             req.process_id
@@ -453,296 +551,38 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
         return LoopAction::Continue;
     }
     let handler = shared.handler.as_ref();
-    let (mut file, path) = match handler.create_minidump_file() {
+    let (file, path) = match handler.create_minidump_file() {
         Ok(f) => f,
         Err(e) => {
             tracing::error!("crash monitor: no file for the dump: {e}");
             return LoopAction::Continue;
         }
     };
-    // The pointers are the app's, read by MiniDumpWriteDump from its memory (the app waits for
-    // the answer, so they stay valid meanwhile), as with minidumper's own requests.
+    handler.on_minidump_created(write_dump(&req, file).map(|file| (file, path)))
+}
+
+/// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
+/// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
+/// (minidump-writer opens the app's process for it and doesn't close that handle: one handle
+/// per dump stays open in the monitor, which ends soon after.)
+#[cfg(windows)]
+fn write_dump(req: &DumpRequest, mut file: File) -> Result<File, String> {
     let context = crash_handler::CrashContext {
         exception_pointers: req.exception_pointers as usize as *const _,
         process_id: req.process_id,
         thread_id: req.thread_id,
         exception_code: req.exception_code,
     };
-    let result = minidump_writer::minidump_writer::MinidumpWriter::dump_crash_context(
-        &context, None, &mut file,
-    );
-    handler.on_minidump_created(
-        result
-            .map(|()| minidumper::MinidumpBinary {
-                file,
-                path,
-                contents: None,
-            })
-            .map_err(Error::from),
-    )
+    minidump_writer::minidump_writer::MinidumpWriter::dump_crash_context(&context, None, &mut file)
+        .map(|()| file)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Mister Cleaner's dumps are Windows' (minidump-writer's Windows calls).
+#[cfg(not(windows))]
+fn write_dump(_: &DumpRequest, _: File) -> Result<File, String> {
+    Err("dumps are written on Windows only".into())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
-    use std::time::Instant;
-
-    /// What the handler heard, for the tests.
-    #[derive(Default)]
-    struct Heard {
-        messages: Vec<(u32, Vec<u8>)>,
-        connected: usize,
-        disconnected: usize,
-        dumps: usize,
-    }
-
-    struct Record(Arc<Mutex<Heard>>, PathBuf);
-
-    impl ServerHandler for Record {
-        fn create_minidump_file(&self) -> Result<(std::fs::File, PathBuf), std::io::Error> {
-            let path = self.1.join("test.dmp");
-            Ok((std::fs::File::create(&path)?, path))
-        }
-        fn on_minidump_created(
-            &self,
-            result: Result<minidumper::MinidumpBinary, Error>,
-        ) -> LoopAction {
-            if result.is_ok() {
-                self.0.lock().unwrap().dumps += 1;
-            }
-            LoopAction::Continue
-        }
-        fn on_message(&self, kind: u32, buffer: Vec<u8>) {
-            self.0.lock().unwrap().messages.push((kind, buffer));
-        }
-        fn on_client_connected(&self, _: usize) -> LoopAction {
-            self.0.lock().unwrap().connected += 1;
-            LoopAction::Continue
-        }
-        fn on_client_disconnected(&self, n: usize) -> LoopAction {
-            self.0.lock().unwrap().disconnected += 1;
-            if n == 0 {
-                LoopAction::Exit
-            } else {
-                LoopAction::Continue
-            }
-        }
-    }
-
-    /// A monitor on a thread of its own, and a client once it listens.
-    fn monitor(
-        dir: &Path,
-        parent: Option<u32>,
-    ) -> (
-        Arc<Mutex<Heard>>,
-        PathBuf,
-        std::thread::JoinHandle<Result<(), String>>,
-    ) {
-        let heard = Arc::new(Mutex::new(Heard::default()));
-        let socket = dir.join("mcl-crash-1.sock");
-        let served = {
-            let (socket, handler) = (
-                socket.clone(),
-                Box::new(Record(heard.clone(), dir.to_path_buf())),
-            );
-            std::thread::spawn(move || serve(&socket, parent, handler))
-        };
-        (heard, socket, served)
-    }
-
-    fn client(socket: &Path) -> Client {
-        let limit = Instant::now() + Duration::from_secs(10);
-        loop {
-            match Client::connect(socket) {
-                Ok(c) => return c,
-                Err(e) if Instant::now() > limit => panic!("the monitor never listened: {e}"),
-                Err(_) => std::thread::sleep(Duration::from_millis(10)),
-            }
-        }
-    }
-
-    #[test]
-    fn the_port_file_says_the_port_and_the_secret() {
-        let secret: [u8; SECRET] = std::array::from_fn(|i| i as u8 * 7);
-        let text = port_text(51234, &secret);
-        assert_eq!(parse_port_text(&text), Some((51234, secret)));
-        // Anything else is the monitor not there yet.
-        assert_eq!(parse_port_text(""), None);
-        assert_eq!(parse_port_text("51234"), None);
-        assert_eq!(parse_port_text("0 00"), None);
-        assert_eq!(parse_port_text(&text.replace(' ', " x")), None);
-        assert_eq!(parse_port_text(&format!("{} extra", text.trim())), None);
-    }
-
-    /// Port files of monitors ended before they could take them away go once a day old; others'
-    /// files, and fresh ones, stay.
-    #[test]
-    fn old_port_files_are_swept() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = |name: &str, age: Duration| {
-            let p = dir.path().join(name);
-            std::fs::write(&p, "1 2").unwrap();
-            let when = std::time::SystemTime::now() - age;
-            std::fs::File::options()
-                .write(true)
-                .open(&p)
-                .unwrap()
-                .set_modified(when)
-                .unwrap();
-            p
-        };
-        let day = Duration::from_secs(24 * 3600);
-        let stale = file("mcl-crash-11.port", day * 2);
-        let fresh = file("mcl-crash-12.port", Duration::from_secs(60));
-        let other = file("someone-else.port", day * 2);
-        sweep_old_port_files(&dir.path().join("mcl-crash-13.port"));
-        assert!(!stale.exists());
-        assert!(fresh.exists());
-        assert!(other.exists());
-    }
-
-    #[test]
-    fn only_windows_without_unix_sockets_is_unsupported() {
-        let raw = |n| Error::Io(std::io::Error::from_raw_os_error(n));
-        assert!(unsupported(&raw(10047)));
-        // A refusal of an invalid argument is the system refusing a socket it has.
-        assert!(!unsupported(&raw(10022)));
-        assert!(!unsupported(&raw(2)));
-    }
-
-    #[test]
-    fn a_dump_request_reads_back() {
-        let req = DumpRequest {
-            exception_pointers: 0x1234_5678_9abc,
-            process_id: 42,
-            thread_id: 7,
-            exception_code: 0xC000_0005_u32 as i32,
-        };
-        let mut b = [0u8; DUMP_REQUEST];
-        b[..8].copy_from_slice(&req.exception_pointers.to_le_bytes());
-        b[8..12].copy_from_slice(&req.process_id.to_le_bytes());
-        b[12..16].copy_from_slice(&req.thread_id.to_le_bytes());
-        b[16..20].copy_from_slice(&req.exception_code.to_le_bytes());
-        assert_eq!(DumpRequest::read(&b), Some(req));
-        assert_eq!(DumpRequest::read(&b[..19]), None);
-    }
-
-    /// The app's messages reach the handler in order, a ping waits for them, and the app's
-    /// leaving ends the monitor and takes its port file away.
-    #[test]
-    fn messages_and_leaving_go_through() {
-        let dir = tempfile::tempdir().unwrap();
-        let (heard, socket, served) = monitor(dir.path(), None);
-        let app = client(&socket);
-        app.send_message(1, b"{\"a\":1}").unwrap();
-        app.send_message(7, vec![b'x'; 30_000]).unwrap();
-        app.ping().unwrap();
-        {
-            let h = heard.lock().unwrap();
-            assert_eq!(h.connected, 1);
-            assert_eq!(h.messages.len(), 2);
-            assert_eq!(h.messages[0], (1, b"{\"a\":1}".to_vec()));
-            assert_eq!(h.messages[1].0, 7);
-            assert_eq!(h.messages[1].1.len(), 30_000);
-        }
-        assert!(port_file(&socket).is_file());
-        drop(app);
-        served.join().unwrap().unwrap();
-        assert_eq!(heard.lock().unwrap().disconnected, 1);
-        assert!(!port_file(&socket).exists(), "the port file stayed behind");
-    }
-
-    /// A connection without the secret (any program can connect to 127.0.0.1) is closed
-    /// unheard; the app's own is served after it.
-    #[test]
-    fn a_connection_without_the_secret_is_closed_unheard() {
-        let dir = tempfile::tempdir().unwrap();
-        let (heard, socket, served) = monitor(dir.path(), None);
-        // Once it listens.
-        drop(client_until_listening(&socket));
-        let text = std::fs::read_to_string(port_file(&socket)).unwrap();
-        let (port, mut secret) = parse_port_text(&text).unwrap();
-        secret[0] ^= 1;
-        let mut stranger = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        stranger.write_all(MAGIC).unwrap();
-        stranger.write_all(&secret).unwrap();
-        // A message as if welcomed; the monitor closes the connection instead.
-        let _ = stranger.write_all(&header(USER + 1, 2));
-        let _ = stranger.write_all(b"{}");
-        let mut answer = [0u8; 1];
-        stranger
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        assert!(
-            !matches!(stranger.read(&mut answer), Ok(1)),
-            "the monitor welcomed a wrong secret"
-        );
-        let app = client(&socket);
-        app.ping().unwrap();
-        assert!(
-            heard.lock().unwrap().messages.is_empty(),
-            "the stranger's message was heard"
-        );
-        drop(app);
-        served.join().unwrap().unwrap();
-    }
-
-    /// A plain connection, once the monitor listens: it sends no secret (the monitor closes it
-    /// after [`HELLO_WITHIN`], never counting it as the app's).
-    fn client_until_listening(socket: &Path) -> TcpStream {
-        let limit = Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Some((port, _)) = std::fs::read_to_string(port_file(socket))
-                .ok()
-                .and_then(|t| parse_port_text(&t))
-                && let Ok(s) = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
-            {
-                return s;
-            }
-            assert!(Instant::now() < limit, "the monitor never listened");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    /// A dump asked for another process than the app's is refused: no dump, and the answer
-    /// still comes (the asking thread doesn't hang).
-    #[test]
-    fn a_dump_of_another_process_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let (heard, socket, served) = monitor(dir.path(), Some(std::process::id()));
-        let app = client(&socket);
-        let context = crash_handler::CrashContext {
-            exception_pointers: std::ptr::null(),
-            process_id: std::process::id().wrapping_add(4),
-            thread_id: 1,
-            exception_code: 0,
-        };
-        app.request_dump(&context).unwrap();
-        assert_eq!(heard.lock().unwrap().dumps, 0);
-        drop(app);
-        served.join().unwrap().unwrap();
-    }
-
-    /// A dump of the app itself (here: this test's process, with no exception) is written.
-    #[test]
-    fn a_dump_of_the_app_is_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let (heard, socket, served) = monitor(dir.path(), Some(std::process::id()));
-        let app = client(&socket);
-        let context = crash_handler::CrashContext {
-            exception_pointers: std::ptr::null(),
-            process_id: std::process::id(),
-            thread_id: 0,
-            exception_code: 0,
-        };
-        app.request_dump(&context).unwrap();
-        assert_eq!(heard.lock().unwrap().dumps, 1);
-        let size = std::fs::metadata(dir.path().join("test.dmp"))
-            .unwrap()
-            .len();
-        assert!(size > 1000, "a dump of {size} bytes");
-        drop(app);
-        served.join().unwrap().unwrap();
-    }
-}
+mod tests;
