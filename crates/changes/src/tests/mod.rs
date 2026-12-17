@@ -16,6 +16,7 @@ mod batch;
 mod crash;
 mod guard;
 mod holding;
+mod keys;
 mod kinds;
 
 /// A test's world: a fake system, and a real temporary folder for the engine's own files.

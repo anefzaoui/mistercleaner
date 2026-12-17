@@ -1,0 +1,180 @@
+//! Registry keys are compared in one spelling: Mister Cleaner's own keys, the person's
+//! exclusions and a batch's overlaps hold whatever name a change gives a key, the merged views
+//! are refused, and a hive or a key Windows can't do without is never removed whole.
+
+use super::*;
+use crate::fake::SID;
+use crate::{Action, Exclusions, Refusal, RegValue, RegView};
+
+fn hku(path: &str) -> RegKey {
+    RegKey::new(RegRoot::Users, path)
+}
+
+/// An engine whose own keys are spelled one way, on a system whose `CurrentControlSet` is
+/// `ControlSet002`.
+fn engine_with_own_keys(env: &Env) -> Engine<FakeSystem> {
+    env.fake
+        .put_value(&hklm(r"SYSTEM\Select"), "Current", RegValue::dword(2));
+    let mut config = env.config();
+    config.protected_keys = vec![
+        hkcu(r"Software\Mister Cleaner"),
+        hklm(r"SOFTWARE\Mister Cleaner").in_view(RegView::Bits32),
+        hklm(r"SYSTEM\CurrentControlSet\Services\MisterCleaner"),
+        hkcu(r"Software\Classes\MisterCleaner.Report"),
+    ];
+    let (engine, _) = Engine::open(env.fake.clone(), config).expect("opens");
+    engine
+}
+
+#[test]
+fn its_own_keys_are_found_under_every_name() {
+    let env = Env::new();
+    let engine = engine_with_own_keys(&env);
+    let set = |key: RegKey| Change::SetValue {
+        key,
+        name: "x".to_owned(),
+        value: RegValue::dword(1),
+    };
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::DeleteKey {
+                key: hku(&format!(r"{SID}\Software\Mister Cleaner")),
+            },
+            // HKCU\Software is the same key in the 32-bit view.
+            set(hkcu(r"Software\Mister Cleaner").in_view(RegView::Bits32)),
+            // The 32-bit view's key, spelled with WOW6432Node in the 64-bit view.
+            Change::DeleteKey {
+                key: hklm(r"SOFTWARE\WOW6432Node\Mister Cleaner"),
+            },
+            Change::DeleteValue {
+                key: hklm(r"SYSTEM\ControlSet002\Services\MisterCleaner"),
+                name: "Start".to_owned(),
+            },
+            Change::DeleteKey {
+                key: hku(&format!(r"{SID}_Classes\MisterCleaner.Report")),
+            },
+        ],
+    );
+    for item in &preview.items {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::OwnFiles),
+            "{:?}",
+            item.change
+        );
+    }
+}
+
+#[test]
+fn exclusions_hold_under_every_name() {
+    let env = Env::new();
+    let keep = hkcu(r"Software\Keep");
+    env.fake.put_value(&keep, "v", RegValue::dword(1));
+    let engine = env.open();
+    let preview = engine.preview_excluding(
+        "Test",
+        vec![Change::DeleteKey {
+            key: hku(&format!(r"{SID}\Software\Keep")),
+        }],
+        Exclusions {
+            paths: Vec::new(),
+            keys: vec![keep],
+        },
+    );
+    assert_eq!(preview.items[0].action, Action::Refused(Refusal::Excluded));
+}
+
+#[test]
+fn two_names_of_one_key_overlap_in_a_batch() {
+    let env = Env::new();
+    let engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::SetValue {
+                key: hkcu(r"Software\App"),
+                name: "v".to_owned(),
+                value: RegValue::dword(1),
+            },
+            Change::SetValue {
+                key: hku(&format!(r"{SID}\Software\App")),
+                name: "V".to_owned(),
+                value: RegValue::dword(2),
+            },
+        ],
+    );
+    assert_eq!(
+        preview.items[1].action,
+        Action::Refused(Refusal::Overlaps(1))
+    );
+}
+
+#[test]
+fn the_merged_views_are_refused() {
+    let env = Env::new();
+    let engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::DeleteKey {
+                key: RegKey::new(RegRoot::ClassesRoot, r".oldext"),
+            },
+            Change::SetValue {
+                key: RegKey::new(RegRoot::CurrentConfig, r"Software\X"),
+                name: "v".to_owned(),
+                value: RegValue::dword(1),
+            },
+        ],
+    );
+    for item in &preview.items {
+        assert_eq!(item.action, Action::Refused(Refusal::MergedView));
+    }
+}
+
+/// Not only an empty path: every hive, control set and trunk is refused, under any name.
+#[test]
+fn hives_and_trunks_are_never_removed_whole() {
+    let env = Env::new();
+    let engine = env.open();
+    let trunks = [
+        hklm(""),
+        hklm("SYSTEM"),
+        hklm("SAM"),
+        hklm("SECURITY"),
+        hklm("HARDWARE"),
+        hklm("BCD00000000"),
+        hklm("COMPONENTS"),
+        hklm(r"SYSTEM\CurrentControlSet"),
+        hklm(r"SYSTEM\ControlSet001"),
+        hklm(r"SYSTEM\CurrentControlSet\Services"),
+        hklm(r"SOFTWARE\Microsoft"),
+        hklm(r"SOFTWARE\Classes"),
+        hklm(r"SOFTWARE\WOW6432Node"),
+        hklm("SOFTWARE").in_view(RegView::Bits32),
+        hku(SID),
+        hku(&format!("{SID}_Classes")),
+        hku(".DEFAULT"),
+        hkcu(""),
+        hkcu("Software"),
+        hkcu(r"Software\Classes"),
+    ];
+    let preview = engine.preview(
+        "Test",
+        trunks
+            .iter()
+            .map(|key| Change::DeleteKey { key: key.clone() })
+            .collect(),
+    );
+    for item in &preview.items {
+        assert!(
+            matches!(
+                item.action,
+                Action::Refused(Refusal::SystemKey | Refusal::OwnFiles)
+            ),
+            "{:?}: {:?}",
+            item.change,
+            item.action
+        );
+    }
+}
