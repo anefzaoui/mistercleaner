@@ -26,9 +26,22 @@ pub fn probe(dir: &Path) -> Result<(), String> {
 pub fn try_write(dir: &Path) -> Result<(), (&'static str, std::io::Error)> {
     std::fs::create_dir_all(dir).map_err(|e| ("can't be made", e))?;
     let file = dir.join(format!(".mcl-write-check-{}", std::process::id()));
-    let wrote = std::fs::write(&file, b"MCL");
-    // Removed whatever the write did: it may have made the file and failed after.
-    let removed = std::fs::remove_file(&file);
+    write_and_remove(
+        &file,
+        |f| std::fs::write(f, b"MCL"),
+        |f| std::fs::remove_file(f),
+    )
+}
+
+/// The test write of [`try_write`]: `write` the file, then `remove` it whatever the write did (it
+/// may have made the file and failed after).
+fn write_and_remove(
+    file: &Path,
+    write: impl FnOnce(&Path) -> std::io::Result<()>,
+    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> Result<(), (&'static str, std::io::Error)> {
+    let wrote = write(file);
+    let removed = remove(file);
     wrote.map_err(|e| ("takes no file", e))?;
     // A folder whose files can't be removed can't have them replaced either (a settings file is
     // written beside itself and moved over the old one): not a place to write.
@@ -335,33 +348,36 @@ mod tests {
         assert_eq!(installed.last(), chosen.last());
     }
 
+    /// A write that made the file and failed after: the file is removed all the same, and the
+    /// folder is refused for the write.
+    #[test]
+    fn a_failed_write_leaves_no_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(".mcl-write-check-1");
+        let got = write_and_remove(
+            &file,
+            |f| {
+                std::fs::write(f, b"MCL")?;
+                Err(std::io::Error::other("the disk is full"))
+            },
+            |f| std::fs::remove_file(f),
+        );
+        assert_eq!(got.unwrap_err().0, "takes no file");
+        assert!(!file.exists(), "removed after the failed write");
+    }
+
     /// A folder whose files can't be removed isn't a place to write, and the probe says so.
-    #[cfg(windows)]
     #[test]
     fn a_folder_that_keeps_its_files_is_refused() {
-        use std::process::{Command, Stdio};
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().join("keeps");
-        std::fs::create_dir(&dir).unwrap();
-        let icacls = |args: &[&str]| {
-            Command::new("icacls")
-                .arg(&dir)
-                .args(args)
-                .stdout(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
-        };
-        // Everyone (S-1-1-0) may not remove what is in it: neither the folder's right to
-        // remove its files nor the files' own right to be removed.
-        assert!(icacls(&["/deny", "*S-1-1-0:(DC)"]));
-        assert!(icacls(&["/deny", "*S-1-1-0:(OI)(IO)(DE)"]));
-        let got = try_write(&dir);
-        // Undone before anything is asserted, so the folder can always be cleaned up.
-        assert!(icacls(&["/remove:d", "*S-1-1-0", "/T"]));
-        let (step, _) = got.expect_err("refused");
-        assert_eq!(step, "keeps its files");
-        // Once removing works again, the probe takes its file away (the same name).
-        assert_eq!(probe(&dir), Ok(()));
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let file = tmp.path().join(".mcl-write-check-1");
+        let got = write_and_remove(
+            &file,
+            |f| std::fs::write(f, b"MCL"),
+            |_| Err(std::io::ErrorKind::PermissionDenied.into()),
+        );
+        assert_eq!(got.unwrap_err().0, "keeps its files");
+        // Not the write's fault: it was made.
+        assert!(file.is_file());
     }
 }
