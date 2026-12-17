@@ -352,3 +352,7 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
             d.full(f"root file {f}")
             d.files[f] = "full run"
             continue
+        notes = []
+        if owner:
+            d.crate(owner, f"changed: {f}")
+            notes.append(owner)
