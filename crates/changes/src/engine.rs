@@ -366,6 +366,10 @@ pub enum UndoError {
         batch: u64,
         seq: u32,
     },
+    /// Its target's place fails a check made right before the undo (a link on the way, outside
+    /// its declared root, Mister Cleaner's own or the batch's excluded files): nothing was done,
+    /// `force` or not.
+    Refused(Refusal),
     /// Changed since by something else (what the system shows now); undo with `force`.
     Drifted(String),
     /// Its undo is in progress or its outcome unknown until the engine opens again.
@@ -390,6 +394,7 @@ impl fmt::Display for UndoError {
                     "change {seq} of batch {batch} touches the same thing: undo it first"
                 )
             }
+            UndoError::Refused(r) => write!(f, "not put back: {r}"),
             UndoError::Drifted(now) => write!(f, "it was changed since (now {now})"),
             UndoError::Pending => f.write_str("its outcome is known only after a restart"),
             UndoError::HoldingMissing(what) => write!(f, "its saved copy is gone: {what}"),
