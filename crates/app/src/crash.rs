@@ -175,3 +175,97 @@ fn report_panic(p: Panic) {
         crate::win32::dump_now();
     }
 }
+
+/// The window thread starts a timed stretch (`part`).
+fn stretch_begin(part: u8) {
+    PART.store(part, Ordering::Relaxed);
+    STRETCH.store(now_ms() + 1, Ordering::Release);
+}
+
+/// The stretch ended: no freeze (or no more of one); a slow one is logged.
+fn stretch_end() {
+    let start = STRETCH.swap(0, Ordering::AcqRel);
+    let took = now_ms().saturating_sub(start.saturating_sub(1));
+    if start != 0 && took >= SLOW.as_millis() as u64 {
+        tracing::info!("a slow frame: {} took {took} ms", part_label());
+    }
+    if FROZEN.swap(false, Ordering::AcqRel) {
+        tracing::warn!("the window answers again");
+        if let Some(r) = REPORTER.get() {
+            r.recovered();
+        }
+    }
+}
+
+/// What the window thread's stretch is, for the log and the report.
+fn part_label() -> &'static str {
+    if PART.load(Ordering::Relaxed) == LOGIC {
+        "the frame's logic (commands from other launches, the theme)"
+    } else {
+        "drawing the window"
+    }
+}
+
+/// The frame's logic begins (top of `Shell::logic`).
+pub fn logic_begin() {
+    stretch_begin(LOGIC);
+}
+
+/// The frame's logic is done.
+pub fn logic_end() {
+    stretch_end();
+}
+
+/// The window starts drawing a frame (top of `Shell::ui`).
+pub fn frame_begin() {
+    stretch_begin(DRAWING);
+}
+
+/// The window finished drawing a frame.
+pub fn frame_end() {
+    stretch_end();
+}
+
+/// The watchdog's reading of the window thread, tick by tick (ms since [`EPOCH`]).
+#[derive(Debug)]
+struct Watch {
+    /// The last tick.
+    last: u64,
+    /// The stretch already reported (its start, as [`STRETCH`] holds it), never twice.
+    reported: u64,
+    /// The stretch being timed and where its time counts from (its start, or a wake in it).
+    from: Option<(u64, u64)>,
+}
+
+impl Watch {
+    fn new(now: u64) -> Watch {
+        Watch {
+            last: now,
+            reported: 0,
+            from: None,
+        }
+    }
+
+    /// A tick at `now`, the window thread's stretch being `stretch` (0: none runs). Some(seconds)
+    /// when that stretch has run [`FREEZE_AFTER`] or more: a freeze, reported once.
+    fn tick(&mut self, now: u64, stretch: u64) -> Option<u64> {
+        let late = now.saturating_sub(self.last);
+        self.last = now;
+        let slept = late >= (TICK + SLEPT).as_millis() as u64;
+        if stretch == 0 || stretch == self.reported {
+            return None;
+        }
+        let from = match self.from {
+            _ if slept => now,
+            Some((s, from)) if s == stretch => from,
+            _ => stretch - 1,
+        };
+        self.from = Some((stretch, from));
+        let ran = now.saturating_sub(from);
+        if ran < FREEZE_AFTER.as_millis() as u64 {
+            return None;
+        }
+        self.reported = stretch;
+        Some(ran / 1000)
+    }
+}
