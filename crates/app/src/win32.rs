@@ -2517,6 +2517,96 @@ mod tests {
         );
     }
 
+    /// While the walk goes, each folder it has reached stays where it is (#83): the account's
+    /// programs can't rename a folder on the way, to put a link in its place, once the walk holds
+    /// it; the folder held at the end is the one the path led to.
+    #[test]
+    fn the_folders_on_the_way_stay_put_while_they_are_walked() {
+        let tmp = scratch();
+        let roaming = tmp.path().join("Roaming");
+        let dir = roaming.join("MisterCleaner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tried = Vec::new();
+        let (_, path) = hold_with(&dir, false, None, &mut |at| {
+            if at.ends_with("Roaming") {
+                tried.push(as_unelevated(|| {
+                    std::fs::rename(&roaming, tmp.path().join("Roaming.old"))
+                }));
+            }
+        })
+        .unwrap();
+        assert_eq!(tried.len(), 1, "the walk passed Roaming once");
+        assert!(tried[0].is_err(), "Roaming renamed while it was walked");
+        assert_eq!(path, canonical(&dir));
+        assert!(roaming.is_dir());
+    }
+
+    /// A missing data folder is made by the walk, in the folder it holds before it, with the
+    /// rule it is given (the folders above it too); one waiting behind a junction the account's
+    /// programs made is never made: the link is refused, and nothing is made where it leads.
+    #[test]
+    fn a_missing_folder_is_made_where_the_walk_holds_never_through_a_link() {
+        let tmp = scratch();
+        let rule = private_rule(&user_sid().unwrap(), false);
+        let roaming = tmp.path().join("Roaming");
+        let dir = roaming.join("MisterCleaner");
+        let (_, path) = hold_with(&dir, false, Some(&rule), &mut |_| {}).unwrap();
+        assert_eq!(path, canonical(&dir));
+        for made in [&roaming, &dir] {
+            let got = folder_rule(made).unwrap();
+            assert!(got.starts_with("D:P"), "{}: {got}", made.display());
+        }
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let local = tmp.path().join("Local");
+        junction(&local, &elsewhere);
+        let refused = hold_with(
+            &local.join("MisterCleaner"),
+            false,
+            Some(&rule),
+            &mut |_| {},
+        )
+        .map(|(_, path)| path)
+        .unwrap_err();
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing made where the link leads"
+        );
+    }
+
+    /// A link an administrator made and keeps on the way (a profile moved to another disk) is
+    /// followed, and the held folder's own path given. Elevated runs only (CI): a run that isn't
+    /// elevated can't make a link the account's programs can't change.
+    #[test]
+    fn a_link_an_administrator_keeps_on_the_way_is_followed() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = scratch();
+        let sid = user_sid().unwrap();
+        // The folder of accounts' folders: the account's programs may only read it.
+        let users = tmp.path().join("Users");
+        make_dirs_ruled(
+            &users,
+            &format!("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;{sid})"),
+        )
+        .unwrap();
+        let disk = tmp.path().join("disk").join("Ann");
+        std::fs::create_dir_all(disk.join("AppData")).unwrap();
+        let moved = users.join("Ann");
+        junction(&moved, &disk);
+        assert!(link_kept_by_admin(&moved), "{:?}", link_owner(&moved));
+        let dir = moved.join("AppData").join("MisterCleaner");
+        let rule = private_rule(&sid, false);
+        let (_, path) = hold_with(&dir, false, Some(&rule), &mut |_| {}).unwrap();
+        assert_eq!(path, canonical(&disk.join("AppData").join("MisterCleaner")));
+    }
+
     /// One of the account's own programs holding the folder open, sharing nothing (while the app
     /// isn't running): the hold fails, as busy (it passes), and the log says so in words, not by a
     /// number alone; once it lets go, the folder is held again.
