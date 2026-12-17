@@ -1011,3 +1011,33 @@ fn the_pause_for_a_busy_place_ends() {
     assert!(!pause());
     assert!(!pause());
 }
+
+/// The profile's application data folders (#83): fixed places in the profile when the app knows
+/// it, whatever the account's settings say (those are never asked then); none when the profile
+/// can't be found (never the account's settings in its place); the system's own answer only in a
+/// copy that doesn't know the profile (tests, tools).
+#[test]
+fn the_profiles_places_are_fixed_places_in_it() {
+    let profile = PathBuf::from(r"C:\Users\Ann");
+    let elsewhere = || -> Vec<PathBuf> { panic!("the account's settings asked") };
+    assert_eq!(
+        app_data(&Profile::In(profile.clone()), elsewhere),
+        [
+            profile.join("AppData").join("Roaming"),
+            profile.join("AppData").join("Local")
+        ]
+    );
+    assert_eq!(
+        profile_places(&Profile::In(profile.clone())),
+        [
+            profile.join("AppData").join("Roaming").join(FOLDER),
+            profile.join("AppData").join("Local").join(FOLDER)
+        ]
+    );
+    assert!(app_data(&Profile::Unknown("no list".into()), elsewhere).is_empty());
+    let known = || vec![PathBuf::from(r"D:\Elsewhere")];
+    assert_eq!(
+        app_data(&Profile::Known, known),
+        [PathBuf::from(r"D:\Elsewhere")]
+    );
+}

@@ -122,6 +122,7 @@ impl Copy {
         cmd.args(["child", "--exact", "--nocapture", "--test-threads=1"])
             .env(ROLE, role)
             .env_remove(mcl_ipc::DATA_DIR_VAR)
+            .env_remove(mcl_ipc::PROFILE_DIR_VAR)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
         if let Some(data) = data {
@@ -424,7 +425,7 @@ fn a_redirected_appdata_outside_the_profile_is_not_used() {
         "where",
         &[
             ("USERPROFILE", &shown(&outside)),
-            ("MCL_PROFILE_DIR", &shown(&profile)),
+            (mcl_ipc::PROFILE_DIR_VAR, &shown(&profile)),
         ],
         None,
     );

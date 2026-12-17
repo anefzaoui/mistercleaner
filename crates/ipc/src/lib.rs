@@ -220,15 +220,29 @@ pub fn data_dir_made() -> bool {
 fn resolved() -> Resolved {
     static RESOLVED: OnceLock<Resolved> = OnceLock::new();
     once(&RESOLVED, || {
-        choose_waiting(
+        let profile = profile();
+        // The profile's places were looked for, and there was no profile to look in.
+        let lost = std::cell::Cell::new(None);
+        let mut resolved = choose_waiting(
             chosen_dir(),
             || portable_folder(&program_dir()?),
-            profile_places,
+            || {
+                if let Profile::Unknown(why) = &profile {
+                    lost.set(Some(why.clone()));
+                }
+                profile_places(&profile)
+            },
             take,
             writable::probe,
             set_aside,
             pause_while_busy(BUSY_WAIT),
-        )
+        );
+        if let Some(why) = lost.take() {
+            resolved.refused.push(format!(
+                "the account's profile folder can't be found ({why}): its places aren't used"
+            ));
+        }
+        resolved
     })
 }
 
@@ -261,11 +275,76 @@ fn chosen_from(var: Option<std::ffi::OsString>, read: bool) -> Option<PathBuf> {
     var.filter(|d| read && !d.is_empty()).map(PathBuf::from)
 }
 
-/// Mister Cleaner's folder in the profile's application data, Roaming then Local.
-fn profile_places() -> Vec<PathBuf> {
-    let mut places: Vec<PathBuf> = [dirs::data_dir(), dirs::data_local_dir()]
+/// Read like [`DATA_DIR_VAR`] (development and test builds only): a folder that stands for the
+/// account's profile in a test copy, so the profile's places (`<it>\AppData\Roaming\MisterCleaner`
+/// and the others) can be checked without touching the account's own.
+pub const PROFILE_DIR_VAR: &str = "MCL_PROFILE_DIR";
+
+/// How the account's profile folder is found ([`set_profile_folder`]): the folder, or why not.
+type ProfileFolder = fn() -> Result<PathBuf, String>;
+
+static PROFILE: OnceLock<ProfileFolder> = OnceLock::new();
+
+/// How the account's profile folder is found from now on: set once, by the app at its start
+/// (Windows: from the machine's list of profiles, which only administrators can change). The
+/// profile's places ([`data_dir`]'s and [`writable::app_places`]'s) are then fixed folders in it
+/// (`AppData\Roaming`, `AppData\Local`), whatever the account's own settings say: those can be
+/// pointed anywhere by any of its programs, unelevated, and Mister Cleaner runs as administrator
+/// (#83). Unset (tests, tools): the folders the system gives for the account. False when one was
+/// set already.
+pub fn set_profile_folder(find: ProfileFolder) -> bool {
+    PROFILE.set(find).is_ok()
+}
+
+/// Where the profile's places are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Profile {
+    /// In this profile folder, at fixed places.
+    In(PathBuf),
+    /// Nowhere: the profile folder can't be found (why, for the log).
+    Unknown(String),
+    /// Where the system says for the account (tests, tools).
+    Known,
+}
+
+/// Where the profile's places are in this copy: [`PROFILE_DIR_VAR`] when read and set, else the
+/// app's way of finding the profile ([`set_profile_folder`]), else the system's folders.
+fn profile() -> Profile {
+    if let Some(dir) = chosen_from(std::env::var_os(PROFILE_DIR_VAR), DATA_DIR_VAR_READ) {
+        return Profile::In(full(dir));
+    }
+    match PROFILE.get() {
+        Some(find) => find().map_or_else(Profile::Unknown, Profile::In),
+        None => Profile::Known,
+    }
+}
+
+/// The profile's application data folders, Roaming then Local: under `profile`'s folder at the
+/// places Windows makes them (`AppData\Roaming`, `AppData\Local`), none when it is unknown, or
+/// `known()` (the system's, tests and tools).
+fn app_data(profile: &Profile, known: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+    match profile {
+        Profile::In(dir) => vec![
+            dir.join("AppData").join("Roaming"),
+            dir.join("AppData").join("Local"),
+        ],
+        Profile::Unknown(_) => Vec::new(),
+        Profile::Known => known(),
+    }
+}
+
+/// The account's application data folders as the system gives them, Roaming then Local.
+fn known_app_data() -> Vec<PathBuf> {
+    [dirs::data_dir(), dirs::data_local_dir()]
         .into_iter()
         .flatten()
+        .collect()
+}
+
+/// Mister Cleaner's folder in the profile's application data, Roaming then Local ([`app_data`]).
+fn profile_places(profile: &Profile) -> Vec<PathBuf> {
+    let mut places: Vec<PathBuf> = app_data(profile, known_app_data)
+        .into_iter()
         .map(|d| d.join(FOLDER))
         .collect();
     places.dedup();
