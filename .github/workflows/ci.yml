@@ -125,3 +125,10 @@ jobs:
             target
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock') }}
 
+  ci-ok:
+    name: ci-ok
+    needs: [plan, analyzer, build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
