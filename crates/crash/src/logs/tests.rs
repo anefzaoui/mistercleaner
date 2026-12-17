@@ -126,11 +126,6 @@ impl Held {
 
     /// A log writing into this disk, with `queue` lines waiting at most.
     fn log(&self, queue: usize) -> Rolling {
-        self.log_hiding(queue, None)
-    }
-
-    /// The same, hiding `home` in its lines.
-    fn log_hiding(&self, queue: usize, home: Option<PathBuf>) -> Rolling {
         Rolling::over(
             Inner {
                 // Never written to: `file` is this disk, and nothing here rolls over.
@@ -140,7 +135,7 @@ impl Held {
                 size: 0,
             },
             queue,
-            home,
+            Homes::default(),
         )
         .unwrap()
     }
@@ -224,7 +219,7 @@ fn a_slow_disk_slows_only_the_logs_thread() {
             size: 0,
         },
         QUEUE,
-        None,
+        Homes::default(),
     )
     .unwrap();
     // 40 lines are 2 s of writing; logging them takes a fraction of one write.
@@ -395,7 +390,7 @@ fn a_report_has_the_last_lines_while_the_disk_holds_them() {
             size: 0,
         },
         QUEUE,
-        None,
+        Homes::default(),
     )
     .unwrap();
     let mut w = log.clone();
@@ -431,68 +426,30 @@ fn a_report_has_the_last_lines_while_the_disk_holds_them() {
     assert_eq!(file.last().map(String::as_str), Some("recovered"));
 }
 
-// The home folder.
+// Account folders (the rule itself is tested in scrub.rs).
 
-/// A home folder for the tests: a temporary folder's, so no real account's name is written here.
-fn a_home() -> (tempfile::TempDir, PathBuf) {
+/// An account whose home folder is `<tmp>\Ann Example`, beside another's, `<tmp>\Bob Example`:
+/// temporary folders, so no real account's name is written here.
+fn accounts() -> (tempfile::TempDir, PathBuf, PathBuf, Homes) {
     let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("Ann Example");
-    (tmp, home)
-}
-
-#[test]
-fn scrub_hides_the_home_folder_however_it_is_written() {
-    let home = Path::new(r"C:\Homes\Ann");
-    let some = Some(home);
-    for (text, want) in [
-        (r"C:\Homes\Ann\AppData\x.tmp", r"~\AppData\x.tmp"),
-        ("C:/Homes/Ann/AppData/x.tmp", "~/AppData/x.tmp"),
-        // Windows' paths ignore the letter case.
-        (r"c:\homes\ann\Desktop", r"~\Desktop"),
-        // As `{:?}` or tracing's `?path` writes it.
-        (r#""C:\\Homes\\Ann\\Desktop""#, r#""~\\Desktop""#),
-        (r"C:\Homes\Ann", "~"),
-        (r"C:\Homes\Ann.", "~."),
-        (
-            r#"from "C:\Homes\Ann" and C:\Homes\Ann\b"#,
-            r#"from "~" and ~\b"#,
-        ),
-        // Another folder whose name starts the same way is not the home folder.
-        (r"C:\Homes\Anna\x", r"C:\Homes\Anna\x"),
-        (r"C:\Homes\Ann_2\x", r"C:\Homes\Ann_2\x"),
-        (r"D:\Homes\Ann\x", r"D:\Homes\Ann\x"),
-        ("nothing here", "nothing here"),
-        ("", ""),
-    ] {
-        assert_eq!(scrub(text, some), want, "{text}");
-    }
-    // With a separator at its end, the same.
-    assert_eq!(
-        scrub(r"C:\Homes\Ann\x", Some(Path::new(r"C:\Homes\Ann\"))),
-        r"~\x"
+    let (mine, other) = (
+        tmp.path().join("Ann Example"),
+        tmp.path().join("Bob Example"),
     );
-    // No home folder, or one too short to be safe to replace: nothing changes.
-    assert_eq!(scrub(r"C:\x", None), r"C:\x");
-    assert_eq!(scrub(r"C:\x", Some(Path::new(r"C:\"))), r"C:\x");
+    let var = mine.clone().into_os_string();
+    let homes = Homes::from_vars(|k| (k == "USERPROFILE").then(|| var.clone()));
+    (tmp, mine, other, homes)
 }
 
-#[test]
-fn scrub_keeps_text_that_is_not_ascii_whole() {
-    let home = Path::new("/data/Zoë");
-    assert_eq!(scrub("é /data/Zoë/ü é", Some(home)), "é ~/ü é");
-    assert_eq!(scrub("/data/zoë/x", Some(home)), "~/x");
-    assert_eq!(scrub("/data/Zoëy/x", Some(home)), "/data/Zoëy/x");
-    assert_eq!(scrub("/data/Zoë€/x", Some(home)), "/data/Zoë€/x");
-}
-
-/// A path under the home folder that reaches the log comes out as `~`: in the file, in the
-/// lines kept in memory for a report, and in a report's tail.
+/// A path under the home folder that reaches the log comes out as `~`, and one under another
+/// account's as `<user>`: in the file, in the lines kept in memory for a report, and in a
+/// report's tail.
 #[test]
 fn a_logged_path_under_the_home_folder_comes_out_scrubbed() {
-    let (_home_tmp, home) = a_home();
+    let (_accounts, home, other, homes) = accounts();
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path();
-    let mut log = Rolling::with_home(dir(data), APP, Some(home.clone())).unwrap();
+    let mut log = Rolling::with_homes(dir(data), APP, homes).unwrap();
     let item = home
         .join("AppData")
         .join("Local")
@@ -501,38 +458,77 @@ fn a_logged_path_under_the_home_folder_comes_out_scrubbed() {
     writeln!(log, "INFO mcl_app: skipped {}", item.display()).unwrap();
     // `Debug` writes a path in many pieces (each escape apart): still one line, scrubbed whole.
     writeln!(log, "INFO mcl_app: skipped {item:?}").unwrap();
+    writeln!(log, "INFO mcl_app: and {}", other.join("x.tmp").display()).unwrap();
     log.flush().unwrap();
 
-    let home_text = home.display().to_string();
-    let home_debug = format!("{home:?}").trim_matches('"').to_owned();
     let file = fs::read_to_string(current(&dir(data), APP)).unwrap();
-    assert!(!file.contains(&home_text), "{file}");
-    assert!(!file.contains(&home_debug), "{file}");
+    for name in ["Ann Example", "Bob Example"] {
+        assert!(!file.contains(name), "{file}");
+    }
     let sep = std::path::MAIN_SEPARATOR;
     let shown = format!("skipped ~{sep}AppData{sep}Local{sep}Temp{sep}a.tmp");
     assert!(file.contains(&shown), "{file}");
-    assert_eq!(file.lines().count(), 2, "{file}");
-    for line in log.recent().iter().chain(&tail(data, RECENT)) {
-        assert!(!line.contains(&home_text), "{line}");
+    assert!(file.contains(&format!("{sep}<user>{sep}x.tmp")), "{file}");
+    assert_eq!(file.lines().count(), 3, "{file}");
+    let lines: Vec<String> = log.recent().into_iter().chain(tail(data, RECENT)).collect();
+    assert_eq!(lines.len(), 6);
+    for line in lines {
         assert!(
-            line.contains("skipped \"~") || line.contains(&shown),
+            !line.contains("Ann Example") && !line.contains("Bob Example"),
+            "{line}"
+        );
+        assert!(
+            line.contains("skipped \"~") || line.contains(&shown) || line.contains("<user>"),
             "{line}"
         );
     }
 }
 
-/// The log of this account hides this account's home folder.
+/// The log of this account hides this account's home folder, and its temporary folder as its
+/// own variable writes it (on Windows often the home's short, 8.3, form): a cleaner's first
+/// target.
 #[test]
-fn the_log_hides_this_accounts_home_folder() {
-    let Some(home) = home_folder() else {
+fn the_log_hides_this_accounts_home_and_temp_folders() {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
     let mut log = Rolling::new(dir(tmp.path()), APP).unwrap();
-    writeln!(log, "{}", home.join("Documents").display()).unwrap();
+    writeln!(log, "{}", PathBuf::from(home).join("Documents").display()).unwrap();
+    let temp = std::env::temp_dir().join("x.tmp");
+    writeln!(log, "{}", temp.display()).unwrap();
     log.flush().unwrap();
     let sep = std::path::MAIN_SEPARATOR;
-    assert_eq!(tail(tmp.path(), 1), [format!("~{sep}Documents")]);
+    let tail = tail(tmp.path(), 2);
+    assert_eq!(tail[0], format!("~{sep}Documents"));
+    let temp = temp.display().to_string();
+    if temp
+        .to_ascii_lowercase()
+        .contains(&format!("{sep}appdata{sep}"))
+    {
+        assert!(
+            tail[1].starts_with(&format!("~{sep}")),
+            "{temp} became {}",
+            tail[1]
+        );
+    }
+}
+
+/// A writer that never ends its line: past [`PIECE`] its piece is written as a line, so memory
+/// doesn't grow without end.
+#[test]
+fn a_line_that_never_ends_is_written_in_pieces_of_a_bounded_size() {
+    let disk = Held::new(true);
+    let mut log = disk.log(QUEUE);
+    let chunk = [b'x'; 1000];
+    for _ in 0..(PIECE / 1000) * 3 {
+        log.write_all(&chunk).unwrap();
+        assert!(log.hand().partial.len() < PIECE + chunk.len());
+    }
+    assert!(log.flush_within(Duration::from_secs(5)));
+    assert_eq!(disk.text().len(), (PIECE / 1000) * 3 * 1000, "nothing lost");
+    assert!(log.hand().partial.is_empty());
+    assert!(log.recent().len() >= 3, "written as lines of their own");
 }
 
 /// `MCL_LOG` sets the filter when it parses; the default otherwise.

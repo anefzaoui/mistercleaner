@@ -15,8 +15,9 @@
 //! private (browser history, cookies, recent documents, registry lists), and the log goes into
 //! crash reports. Log counts, sizes and categories ("Edge cache: 312 files, 48 MB"), never the
 //! paths, file names, URLs or registry values of the items found or cleaned. As a second line,
-//! every line is [`scrub`]bed as it is logged: the home folder shows as `~`, in the file and in
-//! memory alike.
+//! every line is scrubbed as it is logged ([`Homes`]): this account's home folder shows as `~`,
+//! in its long or short (8.3) form, and another account's folder name as `<user>`, in the file
+//! and in memory alike.
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -26,12 +27,18 @@ use std::sync::mpsc::{self, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+mod scrub;
+pub use scrub::{Homes, OTHER};
+
 /// A log file grows to this, then rolls over.
 pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// Rolled-over files kept (`mcl.1.log` newest).
 pub const KEEP: usize = 3;
 /// Lines waiting for the log's thread at most; a line logged while this many wait is dropped.
 pub const QUEUE: usize = 10_000;
+/// A piece of a line waits for its end up to this size; past it, it is written as a line of its
+/// own (a writer that never ends its line doesn't fill the memory).
+pub const PIECE: usize = 64 * 1024;
 /// The last lines kept in memory, for a report made while the disk holds the file's.
 pub const RECENT: usize = 150;
 
@@ -59,70 +66,6 @@ fn rolled(dir: &Path, name: &str, n: usize) -> PathBuf {
     dir.join(format!("{name}.{n}.log"))
 }
 
-/// The home folder of the account MCL runs as (`USERPROFILE` on Windows), whose paths [`scrub`]
-/// hides.
-pub fn home_folder() -> Option<PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
-}
-
-/// The home folder as `~`, in paths of either kind of separator, in any letter case (Windows'
-/// paths ignore it), and as `Debug` writes a path too (each `\` doubled). Only a whole folder
-/// name: the home folder `…\ann` doesn't turn `…\anna` into `~a`.
-pub fn scrub(text: &str, home: Option<&Path>) -> String {
-    let Some(home) = home.map(|h| h.display().to_string()) else {
-        return text.to_owned();
-    };
-    let home = home.trim_end_matches(['\\', '/']);
-    if home.len() < 3 {
-        return text.to_owned();
-    }
-    let (t, h) = (text.as_bytes(), home.as_bytes());
-    let mut out = String::with_capacity(text.len());
-    let (mut at, mut from) = (0, 0);
-    while at < t.len() {
-        match home_at(t, at, h) {
-            // A match starts on the first byte of a character (the home folder's first byte is
-            // one) and ends after its last, so both ends are character boundaries.
-            Some(end) => {
-                out.push_str(&text[from..at]);
-                out.push('~');
-                (at, from) = (end, end);
-            }
-            None => at += 1,
-        }
-    }
-    out.push_str(&text[from..]);
-    out
-}
-
-fn is_separator(b: u8) -> bool {
-    b == b'\\' || b == b'/'
-}
-
-/// Where the home folder `h` found at `t[at..]` ends, or None when it isn't there.
-fn home_at(t: &[u8], mut at: usize, h: &[u8]) -> Option<usize> {
-    for &want in h {
-        let &got = t.get(at)?;
-        if is_separator(want) && is_separator(got) {
-            // `Debug` writes `\` as `\\`.
-            at += if got == b'\\' && t.get(at + 1) == Some(&b'\\') {
-                2
-            } else {
-                1
-            };
-        } else if got.eq_ignore_ascii_case(&want) {
-            at += 1;
-        } else {
-            return None;
-        }
-    }
-    // The folder's name ends here (not a longer name that starts the same way).
-    match t.get(at) {
-        Some(&b) if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || !b.is_ascii() => None,
-        _ => Some(at),
-    }
-}
-
 /// What the log's thread is handed.
 enum Msg {
     /// A line, logged after `dropped` lines that found the queue full.
@@ -143,8 +86,8 @@ struct Shared {
     /// the queue's order is the order the lines were logged in, and `queued` counts it exactly.
     hand: Mutex<Hand>,
     done: Arc<Done>,
-    /// The home folder, hidden in every line ([`scrub`]).
-    home: Option<PathBuf>,
+    /// The account folders hidden in every line.
+    homes: Homes,
 }
 
 struct Hand {
@@ -200,14 +143,14 @@ struct Inner {
 }
 
 impl Rolling {
-    /// The log `<dir>/<name>.log` ([`APP`] or [`MONITOR`]), its lines scrubbed of this
-    /// account's home folder.
+    /// The log `<dir>/<name>.log` ([`APP`] or [`MONITOR`]), its lines scrubbed of the account
+    /// folders of this process's account ([`Homes::of_this_account`]).
     pub fn new(dir: PathBuf, name: &'static str) -> io::Result<Rolling> {
-        Rolling::with_home(dir, name, home_folder())
+        Rolling::with_homes(dir, name, Homes::of_this_account())
     }
 
-    /// The same, hiding `home` instead.
-    fn with_home(dir: PathBuf, name: &'static str, home: Option<PathBuf>) -> io::Result<Rolling> {
+    /// The same, hiding `homes` instead.
+    fn with_homes(dir: PathBuf, name: &'static str, homes: Homes) -> io::Result<Rolling> {
         fs::create_dir_all(&dir)?;
         let path = current(&dir, name);
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
@@ -220,12 +163,12 @@ impl Rolling {
                 size,
             },
             QUEUE,
-            home,
+            homes,
         )
     }
 
     /// The log's thread, writing into `inner`, with up to `queue` lines waiting for it.
-    fn over(mut inner: Inner, queue: usize, home: Option<PathBuf>) -> io::Result<Rolling> {
+    fn over(mut inner: Inner, queue: usize, homes: Homes) -> io::Result<Rolling> {
         let name = inner.name;
         let (tx, rx) = mpsc::sync_channel(queue);
         let done = Arc::new(Done::default());
@@ -258,7 +201,7 @@ impl Rolling {
                     partial: Vec::new(),
                 }),
                 done,
-                home,
+                homes,
             }),
         })
     }
@@ -305,12 +248,14 @@ impl Rolling {
         self.hand().recent.iter().cloned().collect()
     }
 
-    /// Scrub `lines` ([`scrub`]), keep them among the recent ones, and hand them to the log's
-    /// thread, or count them dropped when its queue is full.
+    /// Scrub `lines` ([`Homes::scrub`]), keep them among the recent ones, and hand them to the
+    /// log's thread, or count them dropped when its queue is full.
     fn hand_over(&self, h: &mut Hand, lines: Vec<u8>) -> io::Result<()> {
-        let line = match self.shared.home.as_deref() {
-            Some(home) => scrub(&String::from_utf8_lossy(&lines), Some(home)).into_bytes(),
-            None => lines,
+        let homes = &self.shared.homes;
+        let line = if homes.is_empty() {
+            lines
+        } else {
+            homes.scrub(&String::from_utf8_lossy(&lines)).into_bytes()
         };
         h.remember(&line);
         let dropped = h.dropped;
@@ -400,15 +345,22 @@ impl Inner {
 }
 
 impl Write for Rolling {
-    /// Hands the lines `buf` ends over, scrubbed of the home folder; a piece of a line waits for
-    /// the rest of it. tracing's formatter writes an event at once, so a line is handed over
-    /// with its own write, and a line dropped is a whole one.
+    /// Hands the lines `buf` ends over, scrubbed of account folders; a piece of a line waits for
+    /// the rest of it (up to [`PIECE`]). tracing's formatter writes an event at once, so a line
+    /// is handed over with its own write, and a line dropped is a whole one.
+    ///
+    /// A `write!` whose formatting panics half way leaves the pieces it wrote waiting: they start
+    /// the next line, or a flush writes them. tracing formats an event before it writes it, so
+    /// its lines are never cut that way.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let mut h = self.hand();
         h.partial.extend_from_slice(buf);
         if let Some(end) = h.partial.iter().rposition(|&b| b == b'\n') {
             let lines: Vec<u8> = h.partial.drain(..=end).collect();
             self.hand_over(&mut h, lines)?;
+        } else if h.partial.len() >= PIECE {
+            let piece = std::mem::take(&mut h.partial);
+            self.hand_over(&mut h, piece)?;
         }
         Ok(buf.len())
     }

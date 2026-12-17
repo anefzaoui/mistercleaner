@@ -19,7 +19,8 @@ fn child() {
         return;
     };
     assert!(logs::init(Path::new(&data), logs::APP));
-    let home = logs::home_folder().expect("the parent set one");
+    let home =
+        std::path::PathBuf::from(std::env::var_os("USERPROFILE").expect("the parent set it"));
     let item = home.join("AppData").join("cookies.sqlite");
     tracing::info!(target: "mcl_app", "found {}", item.display());
     tracing::info!(target: "mcl_app", path = ?item, "and as a field");
