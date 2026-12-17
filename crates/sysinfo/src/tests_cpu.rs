@@ -15,3 +15,7 @@ fn words(s: &str) -> Vec<u32> {
         .map(|c| u32::from_le_bytes(c.try_into().unwrap()))
         .collect()
 }
+
+fn bits(list: &[u8]) -> u32 {
+    list.iter().fold(0, |a, b| a | (1 << b))
+}
