@@ -62,3 +62,7 @@ class Globs(unittest.TestCase):
         self.assertTrue(affected.matches("crates/app/Cargo.toml", "crates/*/Cargo.toml"))
         self.assertFalse(affected.matches("crates/app/x/Cargo.toml", "crates/*/Cargo.toml"))
 
+    def test_trailing_double_star_is_everything_below(self):
+        self.assertTrue(affected.matches("tools/ci/tests/x.py", "tools/ci/**"))
+        self.assertFalse(affected.matches("tools/cix/a.py", "tools/ci/**"))
+
