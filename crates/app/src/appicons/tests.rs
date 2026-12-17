@@ -461,3 +461,34 @@ fn the_generic_icons_uses_only_shrink() {
         assert!(!place.is_empty() && !why.is_empty());
     }
 }
+
+// ---- Packaged apps' logos. ----
+
+fn png(path: &Path, size: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    image::RgbaImage::from_pixel(size, size, image::Rgba([0, 120, 215, 255]))
+        .save(path)
+        .unwrap();
+}
+
+#[test]
+fn a_manifest_names_its_list_logo() {
+    let w10 = r#"<Package><Properties><Logo>Assets\StoreLogo.png</Logo></Properties>
+        <Applications><Application Id="App"><uap:VisualElements DisplayName="Calc"
+        Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\AppList.png"
+        BackgroundColor="transparent"/></Application></Applications></Package>"#;
+    assert_eq!(manifest_logo(w10).as_deref(), Some(r"Assets\AppList.png"));
+    let w81 =
+        r#"<m2:VisualElements Square150x150Logo="a.png" Square30x30Logo="Assets\Small.png"/>"#;
+    assert_eq!(manifest_logo(w81).as_deref(), Some(r"Assets\Small.png"));
+    let w8 = r#"<VisualElements Logo="Assets\Logo.png" SmallLogo="Assets\SmallLogo.png"/>"#;
+    assert_eq!(manifest_logo(w8).as_deref(), Some(r"Assets\SmallLogo.png"));
+    // Only the package's logo.
+    let bare = "<Properties><Logo> Assets\\StoreLogo.png </Logo></Properties>";
+    assert_eq!(
+        manifest_logo(bare).as_deref(),
+        Some(r"Assets\StoreLogo.png")
+    );
+    // An attribute ending with a known name isn't that name.
+    assert_eq!(manifest_logo(r#"<x WideLogo="w.png"/>"#), None);
+}
