@@ -105,3 +105,10 @@ INERT = [
     ".gitignore",
     ".typos.toml",
     ".lychee.toml",
+    # Tools run by hand: the screenshots and pixel comparisons, the logo and the program icon
+    # (whose output lies inside crates/app, which is what builds).
+    "tools/dev/**",
+    "tools/art/**",
+    "tools/icon/**",
+]
+
