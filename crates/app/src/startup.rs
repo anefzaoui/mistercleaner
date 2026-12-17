@@ -53,13 +53,14 @@ pub fn begin_log(alone: Option<&str>) {
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
     }
-    if let Some((why, fallback)) = without {
+    if let Some((why, fallback)) = &without {
         tracing::warn!("{why}: this run's log is in {} instead", fallback.display());
     }
     if let Some(why) = alone {
         tracing::warn!("single instance is off for this run: {why}");
     }
-    let Some(data) = data else {
+    // Where the data folder is, when it is one.
+    let (Some(data), None) = (data, without) else {
         return;
     };
     if let Some(dir) = mcl_ipc::portable_read_only() {
