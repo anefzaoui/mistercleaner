@@ -1515,6 +1515,53 @@ pub mod icon {
         rows.get(y as usize * stride + x as usize / 8)
             .is_some_and(|b| b & (0x80 >> (x % 8)) != 0)
     }
+
+    /// The straight-alpha RGBA of an icon made of `color` (32-bit BGRA rows, top first; None for
+    /// a two-colour icon) and its 1-bit AND mask (set: transparent), and, for a two-colour icon,
+    /// its XOR mask (set: white). A colour icon with any alpha keeps it, as Windows draws it (the
+    /// mask is ignored then); one without takes its transparency from the mask.
+    pub fn icon_pixels(
+        w: u32,
+        h: u32,
+        color: Option<&[u8]>,
+        and: Option<&[u8]>,
+        xor: Option<&[u8]>,
+    ) -> Pixels {
+        let stride = mask_stride(w);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        let has_alpha = color.is_some_and(|c| c.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let masked = and.is_some_and(|m| bit(m, stride, x, y));
+                match color {
+                    Some(c) => {
+                        let p = c.get(i..i + 4).unwrap_or(&[0; 4]);
+                        let a = if has_alpha {
+                            p[3]
+                        } else if masked {
+                            0
+                        } else {
+                            255
+                        };
+                        rgba.extend_from_slice(&[p[2], p[1], p[0], a]);
+                    }
+                    None => {
+                        let white = xor.is_some_and(|m| bit(m, stride, x, y));
+                        // AND set and XOR clear shows what is behind: transparent. AND set and
+                        // XOR set inverts what is behind: drawn black, as on a light list.
+                        let px = match (masked, white) {
+                            (true, false) => [0, 0, 0, 0],
+                            (false, true) => [255, 255, 255, 255],
+                            _ => [0, 0, 0, 255],
+                        };
+                        rgba.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+        Pixels { w, h, rgba }
+    }
 }
 
 #[cfg(test)]
