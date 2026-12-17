@@ -117,6 +117,30 @@ class Manifests(unittest.TestCase):
             '[workspace.dependencies]\nz = "2"\n')
         self.assertEqual(g.deps["t-a"], set())
 
+    def test_patch_links_the_crates_that_use_it(self):
+        g = graph_of({"egui": "", "app": "[dependencies]\negui.workspace = true\n",
+                      "other": '[dependencies]\negui = "0.37"\n'},
+                     '[workspace.dependencies]\negui = "0.37"\n'
+                     '[patch.crates-io]\negui = { path = "crates/egui" }\n')
+        self.assertEqual(g.deps["t-app"], {"t-egui"})
+        self.assertEqual(g.deps["t-other"], {"t-egui"})
+
+    def test_patch_of_a_git_source_by_package_name(self):
+        g = graph_of({"fork": "", "app": '[dependencies]\nwinit = { version = "0.30" }\n'},
+                     '[patch."https://example.invalid/winit"]\n'
+                     'w = { path = "crates/fork", package = "winit" }\n')
+        self.assertEqual(g.deps["t-app"], {"t-fork"})
+
+    def test_replace(self):
+        g = graph_of({"x": "", "app": '[dependencies]\nx = "1"\n'},
+                     '[replace]\n"x:1.0.0" = { path = "crates/x" }\n')
+        self.assertEqual(g.deps["t-app"], {"t-x"})
+
+    def test_patch_to_an_outside_folder_is_no_link(self):
+        g = graph_of({"app": '[dependencies]\negui = "0.37"\n'},
+                     '[patch.crates-io]\negui = { path = "../egui" }\n')
+        self.assertEqual(g.deps["t-app"], set())
+
     def test_exclude(self):
         g = graph_of({"a": "", "b": ""}, 'exclude = ["crates/b"]\n'.replace("exclude", "exclude"))
         # `exclude` under [workspace]: written right after members by workspace().
