@@ -69,3 +69,8 @@ impl Selection {
         let end = if piece == b.piece { b.char.min(len) } else { len };
         (start < end).then_some(start..end)
     }
+
+    /// Whether the selection covers piece `piece` entirely.
+    pub fn covers(&self, piece: usize, len: usize) -> bool {
+        self.range(piece, len) == Some(0..len)
+    }
