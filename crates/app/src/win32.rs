@@ -2335,6 +2335,15 @@ pub mod icon {
                 looks_like_an_icon(&p, 32);
             }
         }
+
+        #[test]
+        fn app_paths_and_uninstall_entries_are_read() {
+            // PowerShell's App Paths entry is part of Windows itself (7 and later).
+            let a = app_path("PowerShell.exe").expect("PowerShell's App Paths entry");
+            assert!(a.to_ascii_lowercase().contains("powershell.exe"), "{a}");
+            // Reading the entries never fails, whatever is installed (CI has a few).
+            let _ = uninstall_icons();
+        }
     }
 }
 
