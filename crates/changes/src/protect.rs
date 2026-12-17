@@ -4,9 +4,11 @@
 //! the data folder would take the journal with it).
 //!
 //! Paths are compared in a normal form: `/` as `\`, no `\\?\`, `.` and `..` resolved by their
-//! text, no trailing `\`, lower case. The engine checks a target's text and, when the system can
-//! resolve it, its final path ([`crate::System::canonical_path`]: links, junctions, short names),
-//! against both forms of each protected folder.
+//! text, no trailing dots or spaces in a part, no trailing `\`, lower case. The engine checks a
+//! target's text and, when the system can resolve it, its final path
+//! ([`crate::System::canonical_path`]) against both forms of each protected folder. Short (8.3)
+//! names and links can't be seen in the text: the engine also compares by file identity
+//! ([`crate::System::file_id`]) and refuses any path with a link on it.
 
 use std::path::Path;
 
@@ -46,7 +48,13 @@ pub(crate) fn normal(path: &Path) -> String {
             ".." => {
                 parts.pop();
             }
-            p => parts.push(p),
+            // Windows drops a part's trailing dots and spaces ("data." is "data").
+            p => {
+                let p = p.trim_end_matches(['.', ' ']);
+                if !p.is_empty() {
+                    parts.push(p);
+                }
+            }
         }
     }
     let joined = parts.join("\\");
@@ -117,6 +125,7 @@ mod tests {
         assert_eq!(n(r"\\?\C:\Data\A"), r"c:\data\a");
         assert_eq!(n("C:/Data/A/./x/../y"), r"c:\data\a\y");
         assert_eq!(n(r"C:\..\..\Windows"), r"c:\windows");
+        assert_eq!(n(r"C:\Data. \A..\x"), r"c:\data\a\x");
         assert_eq!(n(r"\\?\UNC\srv\share\x"), r"\\srv\share\x");
         assert_eq!(n(r"C:\"), "c:");
         assert!(within(r"c:\a\b", "c:"));
