@@ -82,6 +82,10 @@ struct FakeState {
     restore_points: Vec<String>,
     /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
     insecure: Vec<String>,
+    /// Folders (normal form) on another volume than their drive letter says, and its serial.
+    volumes: Vec<(String, u64)>,
+    /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
+    no_ids: Vec<String>,
     now_ms: u64,
     failures: Vec<Failure>,
     /// Panic after this many more mutating calls have taken effect.
@@ -306,6 +310,26 @@ impl FakeSystem {
         if let Some(h) = due {
             (h.run)(self);
         }
+    }
+
+    /// What is at and under `folder` is on the volume with this serial (by default a path's
+    /// volume is its drive letter): a folder mounted from another disk, or the test's
+    /// temporary folder placed on the same volume as its `D:` paths.
+    pub fn set_volume(&self, folder: &Path, serial: u64) {
+        self.state
+            .borrow_mut()
+            .volumes
+            .push((normal(folder), serial));
+    }
+
+    /// The volume serial a drive letter stands for.
+    pub fn drive(letter: char) -> u64 {
+        u64::from(letter.to_ascii_lowercase() as u8)
+    }
+
+    /// What is at and under `folder` has no stable file id ([`System::file_id`] says none).
+    pub fn without_ids(&self, folder: &Path) {
+        self.state.borrow_mut().no_ids.push(normal(folder));
     }
 
     /// Moves the clock.
@@ -717,8 +741,17 @@ impl System for FakeSystem {
         }
         let key = self.key(path);
         let st = self.state.borrow();
+        if st.no_ids.iter().any(|f| within(&key, f)) {
+            return Ok(None);
+        }
+        let volume = st
+            .volumes
+            .iter()
+            .filter(|(f, _)| within(&key, f))
+            .max_by_key(|(f, _)| f.len())
+            .map_or(u64::from(key.as_bytes()[0]), |(_, serial)| *serial);
         Ok(st.files.get(&key).map(|e| FileId {
-            volume: u64::from(key.as_bytes()[0]),
+            volume,
             id: e.id,
             links: st.files.values().filter(|o| o.id == e.id).count() as u32,
         }))
