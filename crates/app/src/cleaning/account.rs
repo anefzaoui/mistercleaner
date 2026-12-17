@@ -3,9 +3,10 @@
 //!
 //! For now this is the account Mister Cleaner runs as. Development and test builds can point it
 //! at a test profile instead (`MCL_TEST_PROFILE=<folder>`, read in debug builds and with the `dev`
-//! feature only, like `MCL_DATA_DIR`): every variable then names a folder inside it, and the
-//! registry is the list in its `registry.txt` (one key per line, or `key|value`). A test copy
-//! then never looks at the real profile, the real system folders, or the real registry.
+//! feature only, like `MCL_DATA_DIR`): every variable then names a folder inside it, the
+//! registry is the list in its `registry.txt` (one key per line, or `key|value`), and the Windows
+//! version is the one its `windows.txt` names (10.0 without it). A test copy then never looks at
+//! the real profile, the real system folders, the real registry or the real Windows version.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -31,6 +32,23 @@ fn test_profile() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Whether a development copy's switches (`MCL_ANALYZE`, `MCL_CUSTOM_TAB`) may start Custom
+/// Clean's work without a click: only on a test profile that is an existing folder, never on the
+/// account this copy runs as. `Err` says why not, for the log. A click is the person's own
+/// choice and needs no test profile.
+pub fn switches_allowed() -> Result<PathBuf, &'static str> {
+    check_test_profile(test_profile().as_deref())
+}
+
+/// [`switches_allowed`] for a given `MCL_TEST_PROFILE` (`None`: unset or empty).
+pub fn check_test_profile(profile: Option<&Path>) -> Result<PathBuf, &'static str> {
+    match profile {
+        None => Err("MCL_TEST_PROFILE isn't set"),
+        Some(p) if p.is_dir() => Ok(p.to_path_buf()),
+        Some(_) => Err("MCL_TEST_PROFILE isn't an existing folder"),
+    }
+}
+
 impl Account {
     /// The account this copy cleans: the test profile when one is set, else its own.
     pub fn current() -> Account {
@@ -43,27 +61,44 @@ impl Account {
         .into_iter()
         .flatten()
         .collect();
-        let windows = windows_version();
         match test_profile() {
             Some(root) => {
                 // The log never names a folder: it says only that this copy looks at a test profile.
                 tracing::info!("Custom Clean looks at a test profile (MCL_TEST_PROFILE)");
-                let text = std::fs::read_to_string(root.join("registry.txt")).unwrap_or_default();
+                let read =
+                    |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
                 Account {
                     env: test_env(&root),
-                    registry: Arc::new(memory_registry(&text)),
-                    windows,
+                    registry: Arc::new(memory_registry(&read("registry.txt"))),
+                    // The profile's own Windows version, not this PC's: nothing real is read.
+                    windows: test_windows(&read("windows.txt")),
                     protected,
                 }
             }
             None => Account {
                 env: own_env(),
                 registry: own_registry(),
-                windows,
+                windows: windows_version(),
                 protected,
             },
         }
     }
+}
+
+/// A test profile's Windows version, from its `windows.txt` (`6.1` for Windows 7, `10.0` for
+/// Windows 10 and 11); 10.0 when the file is missing or unreadable.
+pub fn test_windows(text: &str) -> WinVer {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with(';'))
+        .and_then(|l| {
+            let (major, minor) = l.split_once('.')?;
+            Some(WinVer(
+                major.trim().parse().ok()?,
+                minor.trim().parse().ok()?,
+            ))
+        })
+        .unwrap_or(WinVer(10, 0))
 }
 
 #[cfg(windows)]
@@ -321,5 +356,27 @@ mod tests {
         assert!(reg.key_exists(&key(r"HKCU\Software\Vendor")));
         assert!(reg.value_exists(&key(r"HKLM\SOFTWARE\Other"), "installpath"));
         assert!(!reg.key_exists(&key(r"HKCU\Software\Elsewhere")));
+    }
+
+    #[test]
+    fn switches_start_work_on_an_existing_test_profile_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            check_test_profile(Some(tmp.path())),
+            Ok(tmp.path().to_path_buf())
+        );
+        assert!(check_test_profile(None).is_err());
+        assert!(check_test_profile(Some(&tmp.path().join("misspelt"))).is_err());
+        let file = tmp.path().join("a-file");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(check_test_profile(Some(&file)).is_err());
+    }
+
+    #[test]
+    fn a_test_profiles_windows_version() {
+        assert_eq!(test_windows(""), WinVer(10, 0));
+        assert_eq!(test_windows("6.1\n"), WinVer(6, 1));
+        assert_eq!(test_windows("; Windows 8.1\n 6.3 "), WinVer(6, 3));
+        assert_eq!(test_windows("eleven"), WinVer(10, 0));
     }
 }
