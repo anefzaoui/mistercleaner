@@ -19,9 +19,25 @@ pub struct Basics {
     pub system: String,
     /// The firmware's vendor, version and date.
     pub bios: String,
-    pub gpus: Vec<String>,
-    pub disks: Vec<String>,
-    pub optical: Vec<String>,
+    pub gpus: Vec<Device>,
+    pub disks: Vec<Device>,
+    pub optical: Vec<Device>,
+}
+
+/// A device the Summary lists, with its own icon's key ([`crate::model::icon`]).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Device {
+    pub name: String,
+    pub icon: Option<String>,
+}
+
+impl Device {
+    pub fn new(name: impl Into<String>, icon: Option<String>) -> Device {
+        Device {
+            name: name.into(),
+            icon,
+        }
+    }
 }
 
 /// What a category not built yet says in its place.
