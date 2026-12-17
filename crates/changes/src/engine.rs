@@ -915,7 +915,16 @@ impl<S: System> Engine<S> {
         if items.is_empty() {
             return Ok(report);
         }
-        let batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
+        let mut batch = self.batches.keys().next_back().map_or(1, |b| b + 1);
+        // The batch's folder in the holding area, made now: a number whose folder is already
+        // there (left by batches of a journal lost since) is taken, and nothing is written over.
+        loop {
+            match fs::create_dir(self.holding.join(format!("b{batch}"))) {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => batch += 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
         report.batch = Some(batch);
         let time = self.now();
         self.append(Record::Batch {
@@ -2110,10 +2119,17 @@ fn digest(bytes: &[u8]) -> String {
     format!("{h:016x}")
 }
 
-/// Writes a file whole or not at all: a temporary file, flushed, then renamed over.
+/// Writes a new file whole or not at all: a temporary file, flushed, then renamed. A file that
+/// is already there is never written over.
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
+    }
+    if fs::symlink_metadata(path).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "a file of that name is already in the holding area",
+        ));
     }
     let tmp = path.with_extension("tmp");
     {
