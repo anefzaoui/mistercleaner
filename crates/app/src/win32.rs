@@ -523,9 +523,9 @@ const ADMIN_OWNERS: [&str; 3] = [
 ];
 
 /// The account's unelevated programs, as a token: a copy of this process's token in which the
-/// Administrators only deny, with no privilege and no more than medium integrity, as Windows
-/// gives the programs a user starts. `level`: identification to check access with it,
-/// impersonation to act as it (tests).
+/// Administrators only deny, with no privilege, no more than medium integrity and the account as
+/// the owner of what it makes, as Windows gives the programs a user starts. `level`:
+/// identification to check access with it, impersonation to act as it (tests).
 fn user_programs_token(
     level: windows_sys::Win32::Security::SECURITY_IMPERSONATION_LEVEL,
 ) -> Option<std::os::windows::io::OwnedHandle> {
@@ -622,6 +622,26 @@ fn user_programs_token(
             TokenIntegrityLevel,
             (&label as *const TOKEN_MANDATORY_LABEL).cast(),
             len,
+        )
+    };
+    if set == 0 {
+        return None;
+    }
+    let user = Token::open()?.info(windows_sys::Win32::Security::TokenUser)?;
+    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start; its SID points into
+    // the same buffer, alive until the end.
+    let owner = windows_sys::Win32::Security::TOKEN_OWNER {
+        Owner: unsafe { &*(user.as_ptr() as *const windows_sys::Win32::Security::TOKEN_USER) }
+            .User
+            .Sid,
+    };
+    // SAFETY: the copy, opened to adjust; `owner` and its SID outlive the call.
+    let set = unsafe {
+        SetTokenInformation(
+            std::os::windows::io::AsRawHandle::as_raw_handle(&token),
+            windows_sys::Win32::Security::TokenOwner,
+            (&owner as *const windows_sys::Win32::Security::TOKEN_OWNER).cast(),
+            std::mem::size_of::<windows_sys::Win32::Security::TOKEN_OWNER>() as u32,
         )
     };
     (set != 0).then_some(token)
