@@ -66,3 +66,12 @@ class Rule:
 # None today: every file a crate reads lies inside its own folder.
 RULES: list[Rule] = []
 
+# Read by nothing CI builds or tests here. The other workflows check their own files when they
+# run (the docs' spelling and links, the pull request's description and files, CodeQL).
+INERT = [
+    "**/*.md",
+    "docs/**",
+    "changes/**",
+    "notes/**",
+    "art/**",
+    "LICENSE*",
