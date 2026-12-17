@@ -46,6 +46,8 @@ pub struct Row {
     /// The item's own icon, as Windows shows it (#87): an [`icon`] key the app turns into a
     /// picture. Never part of a copy.
     pub icon: Option<String>,
+    /// A share to show as a bar beside the value (0 to 1): memory in use, space used, load.
+    pub bar: Option<f32>,
 }
 
 /// Keys for an item's own icon, read from Windows at run time: a device by its instance id, or
@@ -137,6 +139,11 @@ impl Row {
 
     pub fn private(mut self) -> Row {
         self.private = true;
+        self
+    }
+
+    pub fn bar(mut self, share: f32) -> Row {
+        self.bar = Some(share.clamp(0.0, 1.0));
         self
     }
 
