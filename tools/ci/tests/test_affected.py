@@ -26,3 +26,15 @@ import affected  # noqa: E402
 REPO = Path(__file__).resolve().parents[3]
 
 
+def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "") -> Path:
+    """A workspace under `tmp`: `crates` maps a folder under crates/ to its manifest's text after
+    the [package] name, which is the folder's name prefixed with `t-`."""
+    (tmp / "Cargo.toml").write_text(
+        '[workspace]\nmembers = ["crates/*"]\n' + top_extra, encoding="utf-8")
+    for folder, rest in crates.items():
+        d = tmp / "crates" / folder
+        d.mkdir(parents=True)
+        (d / "Cargo.toml").write_text(f'[package]\nname = "t-{folder}"\n{rest}', encoding="utf-8")
+    return tmp
+
+
