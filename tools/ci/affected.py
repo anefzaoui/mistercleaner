@@ -287,3 +287,7 @@ class Decision:
     unmatched: list[str] = field(default_factory=list)
     event: str = "pull_request"
 
+    def full(self, reason: str) -> None:
+        if self.mode != "full":
+            self.mode, self.reason = "full", reason
+
