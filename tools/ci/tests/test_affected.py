@@ -229,3 +229,7 @@ class Analyze(unittest.TestCase):
             self.assertEqual(d.mode, "full", event)
             self.assertTrue(d.rust())
 
+    def test_no_files(self):
+        d = affected.analyze([], chain())
+        self.assertEqual((d.mode, d.reason, d.rust()), ("scoped", "no changed files", False))
+
