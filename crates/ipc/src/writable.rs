@@ -21,13 +21,18 @@ pub fn probe(dir: &Path) -> Result<(), String> {
     try_write(dir).map_err(|(step, e)| format!("{} {step}: {e}", dir.display()))
 }
 
-/// [`probe`] with the system's error, and which step failed ("can't be made", "takes no file").
+/// [`probe`] with the system's error, and which step failed ("can't be made", "takes no file",
+/// "keeps its files").
 pub fn try_write(dir: &Path) -> Result<(), (&'static str, std::io::Error)> {
     std::fs::create_dir_all(dir).map_err(|e| ("can't be made", e))?;
     let file = dir.join(format!(".mcl-write-check-{}", std::process::id()));
-    std::fs::write(&file, b"MCL").map_err(|e| ("takes no file", e))?;
-    let _ = std::fs::remove_file(&file);
-    Ok(())
+    let wrote = std::fs::write(&file, b"MCL");
+    // Removed whatever the write did: it may have made the file and failed after.
+    let removed = std::fs::remove_file(&file);
+    wrote.map_err(|e| ("takes no file", e))?;
+    // A folder whose files can't be removed can't have them replaced either (a settings file is
+    // written beside itself and moved over the old one): not a place to write.
+    removed.map_err(|e| ("keeps its files", e))
 }
 
 /// A place tried, and why it can't be used.
@@ -165,7 +170,12 @@ pub fn settle(
 /// second setup) keeps out of the per-user ones, which are the installed copy's: the temporary
 /// folder only.
 pub fn app_places(sub: &str) -> Vec<PathBuf> {
-    let mut places: Vec<PathBuf> = if std::env::var_os(crate::DATA_DIR_VAR).is_some() {
+    places_for(sub, crate::chosen_dir().is_some())
+}
+
+/// [`app_places`], for a data folder chosen with `MCL_DATA_DIR` (`chosen`) or not.
+fn places_for(sub: &str, chosen: bool) -> Vec<PathBuf> {
+    let mut places: Vec<PathBuf> = if chosen {
         Vec::new()
     } else {
         [dirs::data_local_dir(), dirs::data_dir()]
@@ -308,5 +318,50 @@ mod tests {
             app.iter()
                 .all(|p| p.ends_with(Path::new(OWN).join("tools")))
         );
+    }
+
+    /// A data folder chosen with `MCL_DATA_DIR` keeps out of the installed copy's per-user
+    /// places; otherwise they come first, the temporary folder last.
+    #[test]
+    fn a_chosen_data_folder_keeps_out_of_the_per_user_places() {
+        let chosen = places_for("tools", true);
+        assert_eq!(
+            chosen,
+            [std::env::temp_dir().join(OWN).join("tools")],
+            "the temporary folder only"
+        );
+        let installed = places_for("tools", false);
+        assert!(installed.len() > chosen.len(), "{installed:?}");
+        assert_eq!(installed.last(), chosen.last());
+    }
+
+    /// A folder whose files can't be removed isn't a place to write, and the probe says so.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_that_keeps_its_files_is_refused() {
+        use std::process::{Command, Stdio};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("keeps");
+        std::fs::create_dir(&dir).unwrap();
+        let icacls = |args: &[&str]| {
+            Command::new("icacls")
+                .arg(&dir)
+                .args(args)
+                .stdout(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        // Everyone (S-1-1-0) may not remove what is in it: neither the folder's right to
+        // remove its files nor the files' own right to be removed.
+        assert!(icacls(&["/deny", "*S-1-1-0:(DC)"]));
+        assert!(icacls(&["/deny", "*S-1-1-0:(OI)(IO)(DE)"]));
+        let got = try_write(&dir);
+        // Undone before anything is asserted, so the folder can always be cleaned up.
+        assert!(icacls(&["/remove:d", "*S-1-1-0", "/T"]));
+        let (step, _) = got.expect_err("refused");
+        assert_eq!(step, "keeps its files");
+        // Once removing works again, the probe takes its file away (the same name).
+        assert_eq!(probe(&dir), Ok(()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 }

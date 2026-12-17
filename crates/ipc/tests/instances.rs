@@ -30,6 +30,24 @@ fn child() {
             println!("@@DATA:{}", shown(mcl_ipc::data_dir()));
             println!("@@READONLY:{}", shown(mcl_ipc::portable_read_only()));
         }
+        "places" => {
+            let shown = mcl_ipc::data_dir().map_or("-".into(), |p| p.display().to_string());
+            println!("@@DATA:{shown}");
+            println!("@@PLACES:{}", mcl_ipc::writable::app_places("tools").len());
+        }
+        "send" => {
+            let started = std::time::Instant::now();
+            let cmd = mcl_ipc::Command {
+                show: Some("custom".into()),
+                ..Default::default()
+            };
+            let how = match mcl_ipc::send(&cmd) {
+                Ok(()) => "ok",
+                Err(mcl_ipc::SendError::NotRunning(_)) => "not-running",
+                Err(mcl_ipc::SendError::Refused(_)) => "refused",
+            };
+            println!("@@SEND:{how} {}", started.elapsed().as_millis());
+        }
         other => panic!("unknown role {other}"),
     }
 }
@@ -286,4 +304,49 @@ impl Drop for DenyWrite {
             .stdout(Stdio::null())
             .status();
     }
+}
+
+/// A first instance that crashes (killed, no `/exit`): the system frees its lock, so the next
+/// start becomes the instance; its `ipc.json` stays behind, and a second launch reading it is
+/// told at once that nothing runs (no port listens), never left waiting.
+#[test]
+fn a_crashed_first_instance_leaves_the_lock_free_and_its_channel_says_not_running() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let mut first = Copy::start(&me(), "first", &[], Some(&data));
+    first.said("READY", WAIT);
+    let held = Copy::start(&me(), "lock", &[], Some(&data));
+    assert_eq!(held.said("LOCK", WAIT), "false", "held while it runs");
+    first.child.kill().unwrap();
+    first.child.wait().unwrap();
+    assert!(data.join("ipc.json").is_file(), "left behind by the crash");
+    let send = Copy::start(&me(), "send", &[], Some(&data));
+    let said = send.said("SEND", WAIT);
+    let (how, ms) = said.split_once(' ').unwrap();
+    assert_eq!(how, "not-running", "{said}");
+    let ms: u64 = ms.parse().unwrap();
+    // The connection is refused at once on loopback; its own limit is half a second.
+    assert!(ms < 2000, "{ms} ms");
+    let next = Copy::start(&me(), "lock", &[], Some(&data));
+    assert_eq!(next.said("LOCK", WAIT), "true", "free after the crash");
+}
+
+/// An empty `MCL_DATA_DIR` is no folder chosen, the same way everywhere: the data folder is the
+/// usual one, and the places to fall back to include the per-user ones.
+#[test]
+fn an_empty_data_dir_variable_is_unset() {
+    let empty = Copy::start(&me(), "places", &[(mcl_ipc::DATA_DIR_VAR, "")], None);
+    let data = empty.said("DATA", WAIT);
+    let places: usize = empty.said("PLACES", WAIT).parse().unwrap();
+    let unset = Copy::start(&me(), "places", &[], None);
+    assert_eq!(unset.said("DATA", WAIT), data);
+    assert_eq!(unset.said("PLACES", WAIT).parse::<usize>().unwrap(), places);
+    assert!(places > 1, "the per-user places too: {places}");
+    let tmp = tempfile::tempdir().unwrap();
+    let chosen = Copy::start(&me(), "places", &[], Some(tmp.path()));
+    assert_eq!(
+        chosen.said("PLACES", WAIT),
+        "1",
+        "the temporary folder only"
+    );
 }

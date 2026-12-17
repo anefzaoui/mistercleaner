@@ -78,8 +78,8 @@ struct Envelope {
 }
 
 /// A command for the running app, sent until it is known to have it (a second launch's): every
-/// attempt carries the same id (in its request line), so the app takes it once however many attempts
-/// reach it, and an attempt whose answer was lost can be made again safely.
+/// attempt carries the same id (in its request line), so the app takes it once however many
+/// attempts reach it, and an attempt whose answer was lost can be made again safely.
 pub struct Handover {
     cmd: Command,
     id: String,
@@ -216,6 +216,10 @@ fn portable_folder(program_dir: &Path) -> Option<PathBuf> {
 /// A portable copy whose `data` folder can't be written (a write-protected USB stick, a folder
 /// such as Program Files): that folder, while the profile's is used instead ([`data_dir`]), so the
 /// app can say so. `None` for an installed copy, a working portable one, or `MCL_DATA_DIR`.
+///
+/// Program Files is write-protected only for a program that isn't elevated: Mister Cleaner runs as
+/// administrator, so there it can write a `data` folder an unelevated program could have placed
+/// (whether to trust such a folder is the app's wiring's decision, not this function's).
 pub fn portable_read_only() -> Option<PathBuf> {
     if chosen_dir().is_some() || portable_dir().is_some() {
         return None;
@@ -584,8 +588,15 @@ fn read_request(conn: &TcpStream) -> Result<String, Option<TooLarge>> {
     String::from_utf8(buf).map_err(|_| None)
 }
 
-/// 128 random bits from the OS, as hex (no extra crate: the std hasher's per-process keys). The
-/// channel's token, and each hand-over's id.
+/// 128 random bits from the OS, as 64 hex digits (no extra crate): the channel's token, and each
+/// hand-over's id.
+///
+/// The bits are the standard library's hash keys: each thread's first `RandomState` takes 128
+/// bits from the system's random source, and each later one adds 1 to the first key. The four
+/// 64-bit parts are SipHash of known words under those keys, so the token is as unpredictable as
+/// the keys, and no two in a thread are alike. A test can't measure where bits came from;
+/// `tests::tokens_are_random` checks what would differ from a fixed seed: fresh threads, which
+/// take fresh keys, never make the same token.
 pub fn random_token() -> String {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};

@@ -395,5 +395,19 @@ fn secrets_compare_whole() {
 #[test]
 fn tokens_are_random() {
     assert_ne!(random_token(), random_token());
-    assert_eq!(random_token().len(), 64);
+    let t = random_token();
+    assert_eq!(t.len(), 64);
+    assert!(t.bytes().all(|b| b.is_ascii_hexdigit()));
+    // Its four parts differ (each under its own key).
+    let parts: std::collections::HashSet<_> = (0..4).map(|i| &t[i * 16..i * 16 + 16]).collect();
+    assert_eq!(parts.len(), 4, "{t}");
+    // Each fresh thread takes fresh keys from the system: with a fixed seed every one of these
+    // first tokens would be the same (same process, same words hashed).
+    let firsts: std::collections::HashSet<String> = (0..16)
+        .map(|_| std::thread::spawn(random_token))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .collect();
+    assert_eq!(firsts.len(), 16);
 }
