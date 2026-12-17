@@ -31,7 +31,6 @@ INCLUDE = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"')
 INCLUDE_CONCAT_DIR = re.compile(
     r'include(?:_str|_bytes)?!\(\s*concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
 INCLUDE_CONCAT = re.compile(r'include(?:_str|_bytes)?!\(\s*concat!\(\s*"([^"]+)"')
-MANIFEST_JOIN = re.compile(r'env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*\)?\s*\.join\(\s*"([^"]+)"')
 MANIFEST_CONCAT = re.compile(r'concat!\(\s*env!\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*"([^"]+)"')
 PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 RERUN = re.compile(r'rerun-if-changed=([^"\s{}]+)')
@@ -65,7 +64,7 @@ def manifest_chains(text: str, crate: Path) -> list[Path]:
                 for _ in range(int(s.group("nth"))):
                     p = p.parent
             elif s.group("join") is not None:
-                p = p / s.group("join")
+                p = p / s.group("join").lstrip("/")  # "/x": the crate's x, rather than nothing
             pos, steps = s.end(), steps + 1
         if p != crate:  # the folder alone (a concat!'s first piece, say): the crate's own
             out.append(p)
@@ -566,7 +565,8 @@ def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
     found += [src.parent / m for m in INCLUDE_CONCAT.findall(text)]
     found += [crate / m.lstrip("/") for m in INCLUDE_CONCAT_DIR.findall(text)]
     found += [src.parent / m for m in PATH_ATTR.findall(text)]
-    bases = [crate / m.lstrip("/") for m in MANIFEST_JOIN.findall(text) + MANIFEST_CONCAT.findall(text)]
+    bases = [crate / m.lstrip("/") for m in MANIFEST_CONCAT.findall(text)]
+    # `env!("CARGO_MANIFEST_DIR")` with its .join(), .parent() and .ancestors() steps.
     bases += manifest_chains(text, crate)
     found += bases
     if src.name == "build.rs":
