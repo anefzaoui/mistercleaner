@@ -1216,3 +1216,43 @@ fn context_menu(
     }
     (Some(menu), None)
 }
+
+/// A small copy button: two overlapping sheets, with a label when there is room.
+fn copy_button(ui: &Ui, r: Rect, label: Option<&str>, hovered: bool) {
+    let t = theme::get();
+    let p = ui.painter();
+    if hovered {
+        p.rect_filled(r, CornerRadius::same(3), t.button_hover_bg);
+        p.rect_stroke(
+            r,
+            CornerRadius::same(3),
+            Stroke::new(1.0, t.button_hover_border),
+            StrokeKind::Inside,
+        );
+    }
+    let c = if hovered { t.text } else { t.text_dim };
+    let ix = r.min.x + 6.0;
+    let iy = (r.center().y - 6.0).round();
+    let back = Rect::from_min_size(pos2(ix + 3.0, iy), vec2(8.0, 9.0));
+    let front = Rect::from_min_size(pos2(ix, iy + 3.0), vec2(8.0, 9.0));
+    p.rect_stroke(snap(back), 0.0, Stroke::new(1.0, c), StrokeKind::Inside);
+    p.rect_filled(
+        snap(front),
+        0.0,
+        if hovered {
+            t.button_hover_bg
+        } else {
+            t.left_bg
+        },
+    );
+    p.rect_stroke(snap(front), 0.0, Stroke::new(1.0, c), StrokeKind::Inside);
+    if let Some(label) = label {
+        p.text(
+            pos2(ix + 17.0, r.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font(TEXT_PX),
+            c,
+        );
+    }
+}
