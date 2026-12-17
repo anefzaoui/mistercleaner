@@ -595,3 +595,16 @@ fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
     std::fs::write(old.join("manifest.json"), "not json").unwrap();
     assert!(extension_icon(&old, 16).is_none());
 }
+
+#[test]
+fn an_extensions_icon_loads_at_the_size_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("manifest.json"),
+        r#"{"browser_action": {"default_icon": "icon.png"}}"#,
+    )
+    .unwrap();
+    png(&tmp.path().join("icon.png"), 19);
+    let p = load(&Source::Extension(tmp.path().into()), 40).unwrap();
+    assert_eq!((p.w, p.h), (40, 40));
+}
