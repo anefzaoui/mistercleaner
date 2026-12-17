@@ -648,10 +648,20 @@ fn user_programs_token(
 }
 
 /// The file or folder at `path` itself, a link not followed, opened only to read its rule and
-/// attributes; `share`: what others may do meanwhile (without FILE_SHARE_DELETE, no one can
-/// rename, remove or replace it while the handle lives).
+/// attributes; `share`: what others may do meanwhile.
 fn open_entry(
     path: &std::path::Path,
+    share: u32,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    open_entry_for(path, 0, share)
+}
+
+/// [`open_entry`], with the rights `more` asked for as well. Windows keeps a handle's `share`
+/// only when it was opened for data (reading, writing, listing): one opened for the rule and
+/// attributes alone stops nothing.
+fn open_entry_for(
+    path: &std::path::Path,
+    more: u32,
     share: u32,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
@@ -666,7 +676,7 @@ fn open_entry(
     let h = unsafe {
         CreateFileW(
             wide_path.as_ptr(),
-            READ_CONTROL | FILE_READ_ATTRIBUTES,
+            READ_CONTROL | FILE_READ_ATTRIBUTES | more,
             share,
             std::ptr::null(),
             OPEN_EXISTING,
@@ -816,6 +826,131 @@ pub fn link_kept_by_admin(path: &std::path::Path) -> bool {
             .is_some_and(|r| r & FILE_DELETE_CHILD == 0),
         None => true,
     }
+}
+
+/// The folders this copy holds ([`hold_dir`]), open until it ends.
+static HELD: std::sync::Mutex<Vec<std::os::windows::io::OwnedHandle>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// mcl-ipc's folder hold (`set_folder_hold`, startup.rs): the folder `dir` checked and held open
+/// until the app ends ([`hold`]: it can't be renamed, removed or replaced meanwhile, nor a folder
+/// above it moved), and the path to use for it from now on.
+pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let (handle, path) = hold(dir, is_elevated() != Some(false))?;
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(handle);
+    Ok(path)
+}
+
+/// The folder `dir`, opened (to list it) so that no one can rename or remove it while the
+/// handle lives (no FILE_SHARE_DELETE; Windows doesn't rename a folder above one held so either),
+/// then checked through that handle, so what was checked is what stays:
+///
+/// - a folder, not a link (a junction, symbolic link or mount point) nor a file;
+/// - when `elevated` (an elevated copy, or one that can't tell), one the account's unelevated
+///   programs neither made nor can change ([`kept_from_user_programs`]). One they made beforehand
+///   (waiting where Mister Cleaner's goes, or left by a copy that wasn't elevated) is refused:
+///   giving it the app's rule now would keep whatever they put or linked in it.
+///
+/// With the handle: the folder's own path, links resolved (`\\?\` taken off), or `dir` as it is
+/// when Windows can't give one with a drive letter (a disk mounted in a folder only). Refused: why,
+/// in words for the log.
+fn hold(
+    dir: &std::path::Path,
+    elevated: bool,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+    };
+    let refused = |why: &str| format!("{} {why}: not used", dir.display());
+    let h = open_entry_for(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .map_err(|e| refused(&format!("can't be held open ({e})")))?;
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(refused(&format!("can't be looked at ({e})")));
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(refused(
+            "is a link (a junction, symbolic link or mount point)",
+        ));
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err(refused("is not a folder"));
+    }
+    if elevated {
+        kept_from_user_programs(&h).map_err(refused)?;
+    }
+    let path = final_path(&h).unwrap_or_else(|_| dir.to_owned());
+    Ok((h, path))
+}
+
+/// Whether the entry open as `h` is out of reach of the account's unelevated programs: owned by
+/// the Administrators, the system or TrustedInstaller (an owner they can't give what they make),
+/// and giving them no right to change it ([`CHANGE_RIGHTS`]); else why not.
+fn kept_from_user_programs(h: &std::os::windows::io::OwnedHandle) -> Result<(), &'static str> {
+    if !owner_of(h).is_some_and(|o| ADMIN_OWNERS.contains(&o.as_str())) {
+        return Err(
+            "was made by a program that wasn't elevated (its owner isn't the Administrators or \
+             the system)",
+        );
+    }
+    match user_programs_rights(h) {
+        Some(r) if r & CHANGE_RIGHTS == 0 => Ok(()),
+        Some(_) => Err("can be changed by the account's programs that aren't elevated"),
+        None => Err("has an access rule that can't be checked"),
+    }
+}
+
+/// The path of the entry open as `h`, links resolved, as Windows names it with a drive letter
+/// (`C:\...`, or `\\server\share\...`): `\\?\` taken off.
+fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+    };
+    let mut buf = vec![0u16; 300];
+    loop {
+        // SAFETY: an open handle; `buf` holds `buf.len()` characters.
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                h.as_raw_handle(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+            )
+        } as usize;
+        if n == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        if n < buf.len() {
+            buf.truncate(n);
+            break;
+        }
+        // Too short: `n` is the length it needs, its NUL included.
+        buf.resize(n, 0);
+    }
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &plain(&buf),
+    )))
+}
+
+/// `path` (UTF-16) without the `\\?\` Windows puts before a final path: `\\?\C:\x` is
+/// `C:\x`, `\\?\UNC\server\share` is `\\server\share`.
+fn plain(path: &[u16]) -> std::borrow::Cow<'_, [u16]> {
+    let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+    if let Some(rest) = path.strip_prefix(w("\\\\?\\UNC\\").as_slice()) {
+        let mut unc = w("\\\\");
+        unc.extend_from_slice(rest);
+        return std::borrow::Cow::Owned(unc);
+    }
+    std::borrow::Cow::Borrowed(path.strip_prefix(w("\\\\?\\").as_slice()).unwrap_or(path))
 }
 
 /// The owner of the file or folder at `path` itself (a link is not followed), as a SID; tests.
@@ -1158,17 +1293,7 @@ mod tests {
         let target = tmp.path().join("target");
         std::fs::create_dir(&target).unwrap();
         let link = tmp.path().join("link");
-        let made = std::process::Command::new("cmd")
-            .arg("/C")
-            .arg("mklink")
-            .arg("/J")
-            .arg(&link)
-            .arg(&target)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success();
-        assert!(made);
+        junction(&link, &target);
         let owner = link_owner(&link).expect("the link's own owner");
         if is_elevated() == Some(false) {
             assert_eq!(owner, user_sid().unwrap());
@@ -1188,6 +1313,137 @@ mod tests {
             .join("Users")
             .join("All Users");
         assert!(link_kept_by_admin(&windows), "{:?}", link_owner(&windows));
+    }
+
+    /// A junction at `link` to `target`, made as `mklink /J` does.
+    fn junction(link: &std::path::Path, target: &std::path::Path) {
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(made);
+    }
+
+    /// `path` as `std::fs::canonicalize` gives it, without the `\\?\` before it.
+    fn canonical(path: &std::path::Path) -> std::path::PathBuf {
+        let full = std::fs::canonicalize(path).unwrap();
+        let text = full.to_str().unwrap();
+        std::path::PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text))
+    }
+
+    /// A held folder stays where it is: the account's unelevated programs, who can rename the
+    /// folder and the one above it before (the temporary folder is theirs), can neither rename
+    /// nor remove it, nor rename the folder above it, while it is held; once let go, they can
+    /// again.
+    #[test]
+    fn a_held_folder_can_t_be_moved_away() {
+        let tmp = tempfile::tempdir().unwrap();
+        let above = tmp.path().join("above");
+        let dir = above.join("MisterCleaner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let moved = above.join("moved");
+        let above_moved = tmp.path().join("above moved");
+        // Before: they can.
+        as_unelevated(|| {
+            std::fs::rename(&dir, &moved).expect("the folder renamed");
+            std::fs::rename(&moved, &dir).expect("and back");
+            std::fs::rename(&above, &above_moved).expect("the folder above renamed");
+            std::fs::rename(&above_moved, &above).expect("and back");
+        });
+        let (held, path) = hold(&dir, false).unwrap();
+        assert_eq!(path, canonical(&dir));
+        as_unelevated(|| {
+            assert!(std::fs::rename(&dir, &moved).is_err(), "renamed while held");
+            assert!(std::fs::remove_dir(&dir).is_err(), "removed while held");
+            assert!(
+                std::fs::rename(&above, &above_moved).is_err(),
+                "the folder above renamed while held"
+            );
+            // What it holds is the app's to change as before.
+            std::fs::write(dir.join("x"), b"x").expect("a file in it");
+            std::fs::rename(dir.join("x"), dir.join("y")).expect("renamed in it");
+            std::fs::remove_file(dir.join("y")).expect("removed from it");
+        });
+        assert!(dir.is_dir() && !moved.exists() && !above_moved.exists());
+        drop(held);
+        as_unelevated(|| std::fs::rename(&dir, &moved).expect("let go: renamed"));
+    }
+
+    /// What is held: a folder, never a link or a file; through a link on the way, the folder's
+    /// own path. When elevated, only a folder the account's unelevated programs neither made nor
+    /// can change: one they made beforehand (or a plain one in their folders) is refused, the one
+    /// an elevated copy makes is taken (in an elevated run: CI), and Windows' own folder passes
+    /// the same check.
+    #[test]
+    fn an_elevated_copy_holds_only_a_folder_kept_from_user_programs() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Theirs: made by one of the account's unelevated programs, waiting for the app.
+        let theirs = tmp.path().join("theirs");
+        as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
+        assert_eq!(link_owner(&theirs), user_sid());
+        let why = hold(&theirs, true).unwrap_err();
+        assert!(why.contains("wasn't elevated"), "{why}");
+        assert!(
+            hold(&theirs, false).is_ok(),
+            "a copy that isn't elevated takes it"
+        );
+        // A plain folder of this test's, in the account's folders: theirs to change either way.
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert!(hold(&plain, true).is_err());
+        // The app's own, made with an elevated copy's rule: taken when made elevated (owned by
+        // the Administrators), not when made by a run that isn't (owned by the account).
+        let mine = tmp.path().join("mine");
+        make_private_dir_as(&mine, true).unwrap();
+        let elevated = is_elevated() == Some(true);
+        match hold(&mine, true) {
+            Ok((_, path)) => {
+                assert!(elevated);
+                assert_eq!(path, canonical(&mine));
+            }
+            Err(why) => {
+                assert!(!elevated);
+                assert!(why.contains("wasn't elevated"), "{why}");
+            }
+        }
+        // Windows' own folder: owned by TrustedInstaller, read only to the account's programs.
+        let windows = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap());
+        assert_eq!(
+            kept_from_user_programs(&open_entry(&windows, SHARE_ALL).unwrap()),
+            Ok(())
+        );
+        // A link, a file: refused, elevated or not.
+        let target = tmp.path().join("target");
+        std::fs::create_dir_all(target.join("sub")).unwrap();
+        let link = tmp.path().join("link");
+        junction(&link, &target);
+        let why = hold(&link, false).unwrap_err();
+        assert!(why.contains("is a link"), "{why}");
+        let file = tmp.path().join("file");
+        std::fs::write(&file, b"x").unwrap();
+        let why = hold(&file, false).unwrap_err();
+        assert!(why.contains("is not a folder"), "{why}");
+        // Through the link: the folder's own path, the link left out.
+        let (_, path) = hold(&link.join("sub"), false).unwrap();
+        assert_eq!(path, canonical(&target.join("sub")));
+    }
+
+    /// The prefix Windows puts before a final path comes off; other paths are left alone.
+    #[test]
+    fn final_paths_lose_their_prefix() {
+        let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(plain(&w(r"\\?\C:\x")).as_ref(), w(r"C:\x").as_slice());
+        assert_eq!(
+            plain(&w(r"\\?\UNC\server\share\x")).as_ref(),
+            w(r"\\server\share\x").as_slice()
+        );
+        assert_eq!(plain(&w(r"C:\x")).as_ref(), w(r"C:\x").as_slice());
     }
 
     #[test]
