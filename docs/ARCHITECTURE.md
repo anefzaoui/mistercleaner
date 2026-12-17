@@ -13,7 +13,8 @@ Its own files:
 
 | File | What it holds |
 |---|---|
-| `main.rs` | start: command line (`--section`, `--measure`), fonts, window, icon |
+| `main.rs` | the program: calls `lib.rs`'s `main`, nothing else |
+| `lib.rs` | start: the command line picks the role (the app, `--measure`, the `--crash-monitor` stub); the app's options (`--section`, `MCL_POS`), fonts, window, icon |
 | `app.rs` | the main window: header, sidebar, bottom bar, the selected section |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `metrics.rs` | every measured size, position and colour of the window's frame |
