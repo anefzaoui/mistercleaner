@@ -418,6 +418,30 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
         let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
         Some(bytes[..len as usize].to_vec())
     }
+
+    fn reg(&self, key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
+        reg_any(key, value)
+    }
+
+    fn feature(&self, pf: u32) -> bool {
+        use windows_sys::Win32::System::Threading::IsProcessorFeaturePresent;
+        // SAFETY: takes a number, returns a flag.
+        unsafe { IsProcessorFeaturePresent(pf) != 0 }
+    }
+
+    fn smbios(&self) -> Option<Vec<u8>> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+        let rsmb = u32::from_be_bytes(*b"RSMB");
+        // SAFETY: asks for the size only (no buffer).
+        let len = unsafe { GetSystemFirmwareTable(rsmb, 0, std::ptr::null_mut(), 0) };
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; len as usize];
+        // SAFETY: `buf` is `len` bytes long and outlives the call.
+        let got = unsafe { GetSystemFirmwareTable(rsmb, 0, buf.as_mut_ptr(), len) };
+        (got == len).then_some(buf)
+    }
 }
 
 /// Each processor's effective clock from the performance counters (`\Processor Information`),
