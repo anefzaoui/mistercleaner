@@ -1329,6 +1329,18 @@ pub mod icon {
     use windows_sys::core::{GUID, HRESULT, PCWSTR, PWSTR};
 
     pub use crate::appicons::Pixels;
+
+    /// The largest icon Windows keeps, and so the largest size asked for.
+    pub const MAX: u32 = 256;
+
+    fn wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(Some(0)).collect()
+    }
+
+    fn until_nul(buf: &[u16]) -> String {
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..n])
+    }
 }
 
 #[cfg(test)]
