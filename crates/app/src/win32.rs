@@ -321,6 +321,7 @@ pub fn apps_use_dark_theme() -> bool {
 /// The quick facts the Summary shows for categories without their own readers yet: the
 /// registry and one system call each, well under 50 ms.
 pub fn basics() -> mcl_sysinfo::summary::Basics {
+    use mcl_sysinfo::summary::Device;
     let join = |parts: [Option<String>; 3]| {
         parts
             .into_iter()
@@ -336,15 +337,15 @@ pub fn basics() -> mcl_sysinfo::summary::Basics {
     // SAFETY: m is a valid, sized MEMORYSTATUSEX.
     let mem = (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m);
     // Each display adapter's driver (the class's numbered subkeys).
-    let mut gpus: Vec<String> = Vec::new();
+    let mut gpus: Vec<Device> = Vec::new();
     for n in 0..16 {
         let key = format!(
             r"SYSTEM\CurrentControlSet\Control\Class\{{4d36e968-e325-11ce-bfc1-08002be10318}}\{n:04}"
         );
         if let Some(d) = reg_string(&key, "DriverDesc")
-            && !gpus.contains(&d)
+            && !gpus.iter().any(|g| g.name == d)
         {
-            gpus.push(d);
+            gpus.push(Device::new(d, None));
         }
     }
     // The disk driver lists its disks as device ids ("SCSI\Disk&Ven_X&Prod_MODEL\..."); the model
