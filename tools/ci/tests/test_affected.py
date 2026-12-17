@@ -277,3 +277,8 @@ class Outputs(unittest.TestCase):
         self.assertEqual((o["rust"], o["cargo_args"]), ("false", "--workspace"))
         self.assertTrue(json.loads(o["matrix"]))
 
+    def test_reason_has_no_control_characters(self):
+        d = affected.Decision()
+        d.full("bad\nname\r\x7f")
+        self.assertEqual(d.outputs()["reason"], "bad name  ")
+
