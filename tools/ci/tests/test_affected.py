@@ -122,3 +122,9 @@ class Manifests(unittest.TestCase):
         # `exclude` under [workspace]: written right after members by workspace().
         self.assertEqual(set(g.dirs.values()), {"t-a"})
 
+    def test_folder_without_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": ""})
+            (root / "crates" / "notes").mkdir()
+            self.assertEqual(affected.load_graph(root).dirs, {"crates/a": "t-a"})
+
