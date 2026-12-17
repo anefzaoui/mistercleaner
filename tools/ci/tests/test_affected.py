@@ -333,3 +333,12 @@ class Decide(unittest.TestCase):
                     d = affected.decide(base, "HEAD", "pull_request", None)
                     self.assertEqual((d.mode, d.reason), ("full", "no base commit to compare with"))
 
+    def test_files_from(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": "", "b": '[dependencies]\nt-a = { path = "../a" }\n'})
+            listing = root / "changed.txt"
+            listing.write_text("crates/a/src/lib.rs\n\nREADME.md\n", encoding="utf-8")
+            with self.root(root):
+                d = affected.decide(None, "HEAD", "pull_request", str(listing))
+        self.assertEqual(d.cargo_args(), "-p t-a -p t-b")
+
