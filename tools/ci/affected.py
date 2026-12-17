@@ -244,12 +244,23 @@ def package_id_name(spec: str) -> str:
     return url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
 
 
-def patched_names(root: Path, top: dict, by_dir: dict[Path, str]) -> dict[str, str]:
-    """Outside crates a member replaces ([patch.<source>] or [replace] with a path): the crate's
-    name -> the member. A crate that depends on that name by version builds with the member."""
+def patch_entries(table: dict) -> list[tuple[str, object]]:
+    """(name, spec) for each crate a `[patch.<source>]` table swaps in."""
+    patch = table.get("patch", {})
+    sources = patch.values() if isinstance(patch, dict) else []
+    return [(k, v) for source in sources if isinstance(source, dict) for k, v in source.items()]
+
+
+def patched_names(root: Path, top: dict, by_dir: dict[Path, str],
+                  configs: list[dict] | None = None) -> dict[str, str]:
+    """Outside crates a member replaces ([patch.<source>] or [replace] with a path, in the root
+    manifest or in `configs`, the workspace's Cargo configuration): the crate's name -> the member.
+    A crate that depends on that name by version builds with the member."""
     out: dict[str, str] = {}
-    entries = [(k, v) for source in top.get("patch", {}).values() if isinstance(source, dict)
-               for k, v in source.items()]
+    entries = patch_entries(top)
+    # [patch] in .cargo/config.toml works as in the manifest, its paths from the same root.
+    for config in configs or []:
+        entries += patch_entries(config)
     # [replace]'s keys are package ids ("name:version", "name@version" or a URL with `#name`).
     entries += [(package_id_name(k), v) for k, v in top.get("replace", {}).items()]
     for key, spec in entries:
