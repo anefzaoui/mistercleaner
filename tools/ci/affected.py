@@ -102,3 +102,6 @@ INERT = [
     ".github/actions/rulebook-toolbox/**",
     # Every other workflow: each runs and checks itself (ci.yml is a root file, matched first).
     ".github/workflows/*.yml",
+    ".gitignore",
+    ".typos.toml",
+    ".lychee.toml",
