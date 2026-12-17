@@ -895,6 +895,12 @@ class Reads(unittest.TestCase):
         self.assertEqual(self.reads_of(text, {"data/list.txt": "x"}),
                          [("crates/a/src/lib.rs", "data")])
 
+    def test_missing_end_on_a_root_variable_is_its_folder(self):
+        text = ('let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();\n'
+                'let _ = fs::read(root.join("data/new/cache.json"));')
+        self.assertEqual(self.reads_of(text, {"data/list.txt": "x"}),
+                         [("crates/a/src/lib.rs", "data")])
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
