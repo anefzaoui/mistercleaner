@@ -1462,6 +1462,59 @@ pub mod icon {
         };
         (n == h as i32).then_some(out)
     }
+
+    /// The bytes of one row of a 1-bit bitmap `w` pixels wide (rows are padded to 4 bytes).
+    pub fn mask_stride(w: u32) -> usize {
+        w.div_ceil(32) as usize * 4
+    }
+
+    /// `bm`'s pixels as 1-bit rows, top first: a set bit is a 1 in a mask.
+    fn mask_bits(dc: &Dc, bm: HBITMAP, w: u32, h: u32) -> Option<Vec<u8>> {
+        // BITMAPINFO with room for the two colours a 1-bit bitmap's table has.
+        #[repr(C)]
+        struct Info {
+            header: BITMAPINFOHEADER,
+            colors: [RGBQUAD; 2],
+        }
+        let zero = RGBQUAD {
+            rgbBlue: 0,
+            rgbGreen: 0,
+            rgbRed: 0,
+            rgbReserved: 0,
+        };
+        let mut bi = Info {
+            header: header(w, h, 1),
+            colors: [zero, zero],
+        };
+        let mut out = vec![0u8; mask_stride(w) * h as usize];
+        // SAFETY: `out` holds h padded 1-bit rows; `bi` has room for the two-colour table.
+        let n = unsafe {
+            GetDIBits(
+                dc.0,
+                bm,
+                0,
+                h,
+                out.as_mut_ptr().cast(),
+                (&mut bi as *mut Info).cast(),
+                DIB_RGB_COLORS,
+            )
+        };
+        if n != h as i32 {
+            return None;
+        }
+        // The table says which index is white: a monochrome bitmap's 1 is normally white, but
+        // read it rather than assume it.
+        let one_is_white = bi.colors[1].rgbRed > bi.colors[0].rgbRed;
+        if !one_is_white {
+            out.iter_mut().for_each(|b| *b = !*b);
+        }
+        Some(out)
+    }
+
+    fn bit(rows: &[u8], stride: usize, x: u32, y: u32) -> bool {
+        rows.get(y as usize * stride + x as usize / 8)
+            .is_some_and(|b| b & (0x80 >> (x % 8)) != 0)
+    }
 }
 
 #[cfg(test)]
