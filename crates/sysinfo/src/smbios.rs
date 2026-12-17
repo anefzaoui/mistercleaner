@@ -356,3 +356,20 @@ fn module(s: &Structure) -> Module {
     }
 }
 
+/// The memory type byte of a module's record (DSP0134, table "Memory Device — Type").
+pub fn memory_kind(v: u8) -> Option<&'static str> {
+    Some(match v {
+        0x0F => "SDRAM",
+        0x12 => "DDR",
+        0x13 => "DDR2",
+        0x18 => "DDR3",
+        0x1A => "DDR4",
+        0x1B => "LPDDR",
+        0x1C => "LPDDR2",
+        0x1D => "LPDDR3",
+        0x1E => "LPDDR4",
+        0x22 => "DDR5",
+        0x23 => "LPDDR5",
+        _ => return None,
+    })
+}
