@@ -210,3 +210,27 @@ pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
         ident,
     }
 }
+
+/// A processor name without trademark marks, "CPU" or the clock: "Intel(R) Core(TM) i5-13400F
+/// CPU @ 2.50GHz" reads "Intel Core i5-13400F".
+pub fn short_name(brand: &str) -> String {
+    let mut s = brand.to_string();
+    for mark in ["(R)", "(r)", "(TM)", "(tm)", "®", "™"] {
+        s = s.replace(mark, "");
+    }
+    if let Some(at) = s.find(" @ ") {
+        s.truncate(at);
+    }
+    let words: Vec<&str> = s
+        .split_whitespace()
+        .filter(|w| !w.eq_ignore_ascii_case("CPU") && !w.eq_ignore_ascii_case("Processor"))
+        .collect();
+    let mut out = words.join(" ");
+    // AMD's names end with the core count: "AMD Ryzen 7 5800X 8-Core".
+    if let Some(i) = out.rfind(' ')
+        && out[i + 1..].ends_with("-Core")
+    {
+        out.truncate(i);
+    }
+    out
+}
