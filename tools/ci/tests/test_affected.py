@@ -1076,6 +1076,16 @@ class Reads(unittest.TestCase):
         self.assertEqual(self.reads_of(text, {"data/x.txt": "x"}),
                          [("crates/a/src/lib.rs", "data/x.txt")])
 
+    def test_a_read_of_anything_needs_every_file_mapped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": "", "b": ""}, {
+                "crates/a/src/lib.rs": 'format!("{}/../../{}", env!("CARGO_MANIFEST_DIR"), n)',
+                "crates/b/src/lib.rs": "", "README.md": "words"})
+            self.assertEqual(unmapped(root, affected.load_graph(root)), [
+                "README.md (read by crates/a/src/lib.rs)",
+                "crates/b/Cargo.toml (read by crates/a/src/lib.rs)",
+                "crates/b/src/lib.rs (read by crates/a/src/lib.rs)"])
+
     def test_missing_literal_is_still_nothing(self):
         # A literal path's base is a guess (the crate's folder or the source's): only an existing
         # file is taken as read.
