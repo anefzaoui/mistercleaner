@@ -1,5 +1,6 @@
 //! Windows-only calls (the one module allowed `unsafe`): what the header's system line shows,
-//! GDI text, the title bar's theme and Windows' app theme.
+//! GDI text, the title bar's theme and Windows' app theme, and System Info's readers (the
+//! traits of mcl-sysinfo, answered here).
 #![allow(unsafe_code)]
 
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
