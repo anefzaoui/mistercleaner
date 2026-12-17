@@ -112,10 +112,10 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
     None
 }
 
-/// The second-level list of Tools and Options: buttons 150 x 34 px, every 35 px from the content
+/// The second-level list of Tools, System Info and Options: buttons 150 x 34 px, every 35 px from the content
 /// area's top (measured). Their colours and insides weren't captured yet: these follow Custom
 /// Clean's column, with each page's 16 px icon (icons.rs) before its label.
-fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
+pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
     let t = theme::get();
     let pages: &[Page] = s.pages();
     let list = Rect::from_min_size(r.min, vec2(150.0, r.height()));
