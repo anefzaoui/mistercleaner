@@ -2292,6 +2292,21 @@ mod tests {
         assert!(why.contains("couldn't be renamed"), "{why}");
     }
 
+    /// CI runs these tests elevated (the workflow sets `MCL_EXPECT_ELEVATED=1`), so the checks
+    /// that only an elevated run makes are made there; this fails if it ever isn't. A run without
+    /// the variable (a developer's) checks nothing here.
+    #[test]
+    fn ci_runs_these_tests_elevated() {
+        if std::env::var_os("MCL_EXPECT_ELEVATED").is_some_and(|v| v == "1") {
+            assert_eq!(
+                is_elevated(),
+                Some(true),
+                "MCL_EXPECT_ELEVATED=1, but this run isn't elevated: the elevated-only checks \
+                 returned early"
+            );
+        }
+    }
+
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
     #[test]
     fn final_paths_lose_their_prefix() {
