@@ -25,6 +25,15 @@ pub struct App {
     applied: Option<bool>,
 }
 
+/// Debug builds: each change of section in the log, with its cause (the command line, a click,
+/// the keyboard; a second launch's `/show` logs its own line), so a test copy found on another
+/// section than it was started on can be explained.
+fn log_section(s: Section, cause: &str) {
+    if cfg!(debug_assertions) {
+        tracing::info!("section {} ({cause})", s.id());
+    }
+}
+
 impl App {
     pub fn new(start: Option<(Section, Option<String>)>, choice: theme::Choice) -> App {
         let mut app = App {
@@ -38,9 +47,15 @@ impl App {
             applied: None,
         };
         app.state.theme = choice;
+        let cause = if start.is_some() {
+            "the command line"
+        } else {
+            "the default"
+        };
         if let Some((s, page)) = start {
             app.select(s, page.as_deref());
         }
+        log_section(app.section, cause);
         app
     }
 
@@ -172,6 +187,16 @@ impl App {
             );
             let resp = ui.interact(item, ui.scope_id().with(("side", s.id())), Sense::click());
             if resp.clicked() {
+                // A press of Enter or Space on the focused item clicks it too.
+                let by_pointer = ui.input(|i| i.pointer.any_click());
+                log_section(
+                    s,
+                    if by_pointer {
+                        "a click"
+                    } else {
+                        "the keyboard"
+                    },
+                );
                 self.section = s;
             }
             let sel = self.section == s;

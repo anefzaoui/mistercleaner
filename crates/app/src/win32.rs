@@ -13,13 +13,18 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// A REG_SZ value under HKEY_LOCAL_MACHINE, if present.
 fn reg_string(key: &str, value: &str) -> Option<String> {
+    reg_string_in(HKEY_LOCAL_MACHINE, key, value)
+}
+
+/// A REG_SZ value under `root`, if present.
+fn reg_string_in(root: HKEY, key: &str, value: &str) -> Option<String> {
     let (k, v) = (wide(key), wide(value));
     let mut buf = vec![0u16; 512];
     let mut len = (buf.len() * 2) as u32;
     // SAFETY: k and v are NUL-terminated; buf is `len` bytes long and outlives the call.
     let r = unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE as HKEY,
+            root,
             k.as_ptr(),
             v.as_ptr(),
             RRF_RT_REG_SZ,
@@ -1729,6 +1734,130 @@ pub fn flash(h: &impl raw_window_handle::HasWindowHandle) {
     unsafe { FlashWindowEx(&flash) };
 }
 
+/// One of the account's own folders as Explorer names it in `Shell Folders` ("Personal" is
+/// Documents, "My Music", "My Pictures", "My Video"): the folder's real place, moved or not.
+/// Read only, for the account Mister Cleaner runs as.
+pub fn shell_folder(name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
+    reg_string_in(HKEY_CURRENT_USER, key, name).filter(|s| !s.is_empty())
+}
+
+/// Windows' version as `major.minor` (6.1 for Windows 7, 10.0 for Windows 10 and 11), for the
+/// definitions that apply to some versions only. Windows 10 and later give their numbers in
+/// `CurrentMajorVersionNumber` and `CurrentMinorVersionNumber`; Windows 7 and 8 in
+/// `CurrentVersion` ("6.1"), which Windows 10 still sets to "6.3".
+pub fn windows_numbers() -> Option<(u32, u32)> {
+    let cur = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    if let (Some(major), Some(minor)) = (
+        reg_dword(cur, "CurrentMajorVersionNumber"),
+        reg_dword(cur, "CurrentMinorVersionNumber"),
+    ) {
+        return Some((major, minor));
+    }
+    let text = reg_string(cur, "CurrentVersion")?;
+    let (major, minor) = text.split_once('.')?;
+    Some((major.trim().parse().ok()?, minor.trim().parse().ok()?))
+}
+
+/// A REG_DWORD value under HKEY_LOCAL_MACHINE, if present.
+fn reg_dword(key: &str, value: &str) -> Option<u32> {
+    use windows_sys::Win32::System::Registry::RRF_RT_REG_DWORD;
+    let (k, v) = (wide(key), wide(value));
+    let mut out = 0u32;
+    let mut len = 4u32;
+    // SAFETY: k and v are NUL-terminated; `out` is 4 bytes, as `len` says, and outlives the call.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            k.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&raw mut out).cast(),
+            &mut len,
+        )
+    };
+    (r == 0).then_some(out)
+}
+
+/// The registry as the account Mister Cleaner runs as sees it, for Custom Clean's detection and
+/// Analyze: whether a key or a value is there, nothing else. Every key is opened for reading its
+/// values only (`KEY_QUERY_VALUE`) and closed at once; nothing is written. Always 64-bit
+/// Windows' native view (`KEY_WOW64_64KEY`), whatever this program's own bitness: that is the
+/// view the definitions mean, and they name the 32-bit keys (`WOW6432Node`) themselves. A 32-bit
+/// build would otherwise see `HKLM\SOFTWARE` redirected and miss 64-bit programs' keys. On
+/// 32-bit Windows the flag is ignored.
+pub struct LiveRegistry;
+
+impl LiveRegistry {
+    fn open(key: &mcl_cleaners::RegKey) -> Option<RegKeyHandle> {
+        use mcl_cleaners::Hive;
+        use windows_sys::Win32::System::Registry::{
+            HKEY_CLASSES_ROOT, HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_USERS, KEY_QUERY_VALUE,
+            KEY_WOW64_64KEY, RegOpenKeyExW,
+        };
+        let root = match key.hive {
+            Hive::CurrentUser => HKEY_CURRENT_USER,
+            Hive::LocalMachine => HKEY_LOCAL_MACHINE,
+            Hive::Users => HKEY_USERS,
+            Hive::ClassesRoot => HKEY_CLASSES_ROOT,
+            Hive::CurrentConfig => HKEY_CURRENT_CONFIG,
+        };
+        let path = wide(&key.path);
+        let mut h: HKEY = std::ptr::null_mut();
+        // SAFETY: `path` is NUL-terminated and outlives the call; `h` receives the opened key,
+        // which RegKeyHandle closes.
+        let r = unsafe {
+            RegOpenKeyExW(
+                root,
+                path.as_ptr(),
+                0,
+                KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+                &mut h,
+            )
+        };
+        (r == 0).then_some(RegKeyHandle(h))
+    }
+}
+
+/// An opened registry key, closed when dropped.
+struct RegKeyHandle(HKEY);
+
+impl Drop for RegKeyHandle {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Registry::RegCloseKey;
+        // SAFETY: a key RegOpenKeyExW opened, closed once.
+        unsafe { RegCloseKey(self.0) };
+    }
+}
+
+impl mcl_cleaners::RegistryView for LiveRegistry {
+    fn key_exists(&self, key: &mcl_cleaners::RegKey) -> bool {
+        LiveRegistry::open(key).is_some()
+    }
+
+    fn value_exists(&self, key: &mcl_cleaners::RegKey, name: &str) -> bool {
+        use windows_sys::Win32::System::Registry::RegQueryValueExW;
+        let Some(h) = LiveRegistry::open(key) else {
+            return false;
+        };
+        let name = wide(name);
+        // SAFETY: an open key and a NUL-terminated name; no data is asked for (null buffers).
+        let r = unsafe {
+            RegQueryValueExW(
+                h.0,
+                name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        r == 0
+    }
+}
+
 /// Windows' name, edition, version and build for the log's first line: "Windows 11 Pro 64-bit
 /// (24H2, build 26100)".
 pub fn windows_version() -> String {
@@ -1745,6 +1874,26 @@ pub fn windows_version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Windows' own version key: there on every Windows, read for its presence only.
+    #[test]
+    fn the_live_registry_sees_keys_and_values_without_changing_them() {
+        use mcl_cleaners::{RegKey, RegistryView};
+        let cur = RegKey::parse(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
+        let reg = LiveRegistry;
+        assert!(reg.key_exists(&cur));
+        assert!(reg.value_exists(&cur, "CurrentBuildNumber"));
+        assert!(!reg.value_exists(&cur, "No Such Value Of Mister Cleaner"));
+        let missing = RegKey::parse(r"HKLM\SOFTWARE\No Such Key Of Mister Cleaner").unwrap();
+        assert!(!reg.key_exists(&missing));
+        assert!(!reg.value_exists(&missing, "x"));
+    }
+
+    #[test]
+    fn windows_numbers_are_those_of_windows_7_or_later() {
+        let (major, minor) = windows_numbers().unwrap();
+        assert!((major, minor) >= (6, 1), "{major}.{minor}");
+    }
 
     /// The folders MCL makes have their own rule: protected (nothing inherited), full control for
     /// the Administrators and the system, and for this account in a copy that isn't elevated; a

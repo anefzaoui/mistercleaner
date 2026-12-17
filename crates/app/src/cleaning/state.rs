@@ -1,0 +1,392 @@
+//! Custom Clean's state across frames: both lists with their ticks, the applications being found,
+//! and Analyze. The page draws it and passes its clicks on; the work runs in the background
+//! ([`super::task`]).
+
+use std::sync::Arc;
+
+use mcl_cleaners::Item;
+
+use super::account::Account;
+use super::catalog::{self, Row};
+use super::task::{Analyzing, Detecting, Polled, Report, Selected};
+
+/// What a tab is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Windows,
+    Applications,
+}
+
+/// Where Analyze is.
+pub enum Run {
+    Idle,
+    /// Asked for before the installed applications were found: it starts once they are.
+    Finding,
+    Running(Analyzing),
+    Done(Report),
+    /// It failed inside Mister Cleaner (the log says why); Analyze can be clicked again.
+    Failed,
+}
+
+/// Calls for the window to be drawn again (a thread's work is ready).
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
+pub struct Custom {
+    windows: Vec<Row>,
+    windows_on: Vec<bool>,
+    /// The Applications tab's rows, once the installed applications are found.
+    apps: Option<Vec<Row>>,
+    apps_on: Vec<bool>,
+    detecting: Option<Detecting>,
+    /// The last search for the installed applications failed (the log says why); the tab or
+    /// Analyze starts it again.
+    apps_failed: bool,
+    pub run: Run,
+    defs: fn() -> &'static [Item],
+    account: Option<Arc<Account>>,
+}
+
+impl Default for Custom {
+    fn default() -> Custom {
+        Custom::new(|| &mcl_cleaners::definitions().items[..], None)
+    }
+}
+
+impl Custom {
+    /// With the definitions `defs` gives, for `account` (`None`: the account this copy cleans,
+    /// worked out when first needed).
+    pub fn new(defs: fn() -> &'static [Item], account: Option<Arc<Account>>) -> Custom {
+        let windows = catalog::windows_rows();
+        Custom {
+            windows_on: catalog::defaults(&windows),
+            windows,
+            apps: None,
+            apps_on: Vec::new(),
+            detecting: None,
+            apps_failed: false,
+            run: Run::Idle,
+            defs,
+            account,
+        }
+    }
+
+    fn account(&mut self) -> Arc<Account> {
+        self.account
+            .get_or_insert_with(|| Arc::new(Account::current()))
+            .clone()
+    }
+
+    /// A tab's rows and their ticks; the Applications tab has none until its applications are
+    /// found ([`Custom::find_apps`]).
+    pub fn rows(&self, tab: Tab) -> (&[Row], &[bool]) {
+        match tab {
+            Tab::Windows => (&self.windows, &self.windows_on),
+            Tab::Applications => (self.apps.as_deref().unwrap_or(&[]), &self.apps_on),
+        }
+    }
+
+    /// Ticks or unticks row `i` of `tab` (a group row has no tick).
+    pub fn toggle(&mut self, tab: Tab, i: usize) {
+        let (rows, on) = match tab {
+            Tab::Windows => (&self.windows[..], &mut self.windows_on),
+            Tab::Applications => (self.apps.as_deref().unwrap_or(&[]), &mut self.apps_on),
+        };
+        if let (Some(Row::Item { .. }), Some(t)) = (rows.get(i), on.get_mut(i)) {
+            *t = !*t;
+        }
+    }
+
+    /// Whether the installed applications are being looked for.
+    pub fn finding_apps(&self) -> bool {
+        self.detecting.is_some()
+    }
+
+    /// Whether the last search for the installed applications failed.
+    pub fn apps_failed(&self) -> bool {
+        self.apps_failed
+    }
+
+    /// Starts looking for the installed applications, unless they are found or being looked
+    /// for; after a failure, it starts again.
+    pub fn find_apps(&mut self, wake: &Wake) {
+        if self.apps.is_some() || self.detecting.is_some() {
+            return;
+        }
+        self.apps_failed = false;
+        let account = self.account();
+        let wake = wake.clone();
+        let defs = self.defs;
+        self.detecting = Some(Detecting::start(Box::new(defs), account, move || wake()));
+    }
+
+    /// The Analyze button: starts Analyze of what is ticked on both tabs (once the applications
+    /// are found), or cancels the one running.
+    pub fn analyze(&mut self, wake: &Wake) {
+        match &self.run {
+            Run::Running(a) => a.cancel(),
+            Run::Finding => self.run = Run::Idle,
+            Run::Idle | Run::Done(_) | Run::Failed => {
+                if self.apps.is_some() {
+                    self.start(wake);
+                } else {
+                    self.find_apps(wake);
+                    self.run = Run::Finding;
+                }
+            }
+        }
+    }
+
+    fn start(&mut self, wake: &Wake) {
+        let account = self.account();
+        let wake = wake.clone();
+        let defs = self.defs;
+        self.run = Run::Running(Analyzing::start(
+            self.selected(),
+            Box::new(defs),
+            account,
+            move || wake(),
+        ));
+    }
+
+    /// The ticked rows of both tabs, Windows first.
+    pub fn selected(&self) -> Vec<Selected> {
+        let tabs = [
+            (&self.windows[..], &self.windows_on),
+            (self.apps.as_deref().unwrap_or(&[]), &self.apps_on),
+        ];
+        tabs.into_iter()
+            .flat_map(|(rows, on)| rows.iter().zip(on.iter()))
+            .filter_map(|(row, on)| match row {
+                Row::Item {
+                    group, label, defs, ..
+                } if *on => Some(Selected {
+                    label: format!("{group} - {label}"),
+                    defs: defs.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Takes what the background work has finished. Returns whether some is still running (the
+    /// window then draws again soon, for the progress).
+    pub fn tick(&mut self, wake: &Wake) -> bool {
+        let detected = self.detecting.as_ref().map(Detecting::poll);
+        match detected {
+            None | Some(Polled::Pending) => {}
+            Some(Polled::Ready(rows)) => {
+                self.detecting = None;
+                self.apps_on = catalog::defaults(&rows);
+                self.apps = Some(rows);
+                if matches!(self.run, Run::Finding) {
+                    self.start(wake);
+                }
+            }
+            // The task logged why. Nothing waits for it any more; the next try starts afresh.
+            Some(Polled::Failed(why)) => {
+                tracing::warn!(
+                    "Custom Clean: no list of applications ({why}); a click on the tab or on \
+                     Analyze tries again"
+                );
+                self.detecting = None;
+                self.apps_failed = true;
+                if matches!(self.run, Run::Finding) {
+                    self.run = Run::Failed;
+                }
+            }
+        }
+        if let Run::Running(a) = &self.run {
+            match a.poll() {
+                Polled::Pending => {}
+                Polled::Ready(report) => self.run = Run::Done(report),
+                Polled::Failed(why) => {
+                    tracing::warn!(
+                        "Custom Clean: Analyze ended without results ({why}); it can be run again"
+                    );
+                    self.run = Run::Failed;
+                }
+            }
+        }
+        self.detecting.is_some() || matches!(self.run, Run::Running(_) | Run::Finding)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cleaning::account::{memory_registry, test_env};
+    use std::path::Path;
+    use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
+
+    fn fixture() -> &'static [Item] {
+        static DEFS: OnceLock<Vec<Item>> = OnceLock::new();
+        DEFS.get_or_init(|| {
+            mcl_cleaners::winapp2::parse(
+                "fixture.ini",
+                "[Delta Logs *]\nLangSecRef=3024\nDefault=True\nDetectFile=%ProgramFiles%\\Delta\n\
+                 FileKey1=%LocalAppData%\\Delta|*.log\n\
+                 [Epsilon *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Epsilon\n\
+                 FileKey1=%LocalAppData%\\Epsilon|*.log\n",
+            )
+            .items
+        })
+    }
+
+    fn custom(root: &Path) -> Custom {
+        let root = mcl_cleaners::real_path(root).unwrap();
+        let account = Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+        };
+        Custom::new(fixture, Some(Arc::new(account)))
+    }
+
+    fn settle(c: &mut Custom, wake: &Wake) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while c.tick(wake) {
+            assert!(Instant::now() < until, "still busy");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn wake() -> Wake {
+        Arc::new(|| {})
+    }
+
+    #[test]
+    fn analyze_finds_the_applications_first_then_runs_on_both_tabs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join(r"Program Files\Delta")).unwrap();
+        let log = root.join(r"Users\tester\AppData\Local\Delta\a.log");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, [0u8; 10]).unwrap();
+
+        let mut c = custom(root);
+        let w = wake();
+        assert!(c.rows(Tab::Applications).0.is_empty());
+        c.analyze(&w);
+        assert!(matches!(c.run, Run::Finding));
+        assert!(c.finding_apps());
+        settle(&mut c, &w);
+        let Run::Done(report) = &c.run else {
+            panic!("Analyze didn't finish");
+        };
+        // The Windows tab's ticked rows, then the found application, ticked by its default.
+        let labels: Vec<&str> = report.findings.iter().map(|f| f.label.as_str()).collect();
+        assert_eq!(labels[0], "Microsoft Edge - Internet Cache");
+        assert_eq!(*labels.last().unwrap(), "Utilities - Delta Logs");
+        assert_eq!(labels.len(), 21 + 1);
+        let delta = report.findings.last().unwrap();
+        assert_eq!((delta.files, delta.bytes), (1, 10));
+        // Epsilon isn't installed: not listed.
+        let (apps, on) = c.rows(Tab::Applications);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(on, [false, true]);
+    }
+
+    #[test]
+    fn ticks_follow_clicks_on_items_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = custom(tmp.path());
+        let before = c.rows(Tab::Windows).1.to_vec();
+        // Row 0 is a group: nothing to tick.
+        c.toggle(Tab::Windows, 0);
+        assert_eq!(c.rows(Tab::Windows).1, before);
+        c.toggle(Tab::Windows, 1);
+        assert_eq!(c.rows(Tab::Windows).1[1], !before[1]);
+        // Past the end, or on a tab with no rows yet: nothing.
+        c.toggle(Tab::Windows, 10_000);
+        c.toggle(Tab::Applications, 0);
+        assert_eq!(c.selected().len(), 20);
+    }
+
+    #[test]
+    fn the_button_cancels_a_running_analyze() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = custom(tmp.path());
+        let w = wake();
+        c.find_apps(&w);
+        settle(&mut c, &w);
+        c.analyze(&w);
+        assert!(matches!(c.run, Run::Running(_)));
+        c.analyze(&w);
+        if let Run::Running(a) = &c.run {
+            assert!(a.is_cancelled());
+        }
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Done(_)));
+        // Asked while the applications are still being found: asked again, it is called off.
+        let mut c = custom(tmp.path());
+        c.analyze(&w);
+        c.analyze(&w);
+        assert!(matches!(c.run, Run::Idle));
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Idle));
+    }
+
+    /// A page with its own definitions (a test's, which may panic on purpose).
+    fn custom_with(root: &Path, defs: fn() -> &'static [Item]) -> Custom {
+        let mut c = custom(root);
+        c.defs = defs;
+        c
+    }
+
+    #[test]
+    fn a_failed_search_for_applications_shows_and_can_be_tried_again() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static BROKEN: AtomicBool = AtomicBool::new(true);
+        fn flaky() -> &'static [Item] {
+            assert!(!BROKEN.load(Ordering::SeqCst), "injected: detection");
+            fixture()
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(r"Program Files\Delta")).unwrap();
+        let mut c = custom_with(tmp.path(), flaky);
+        let w = wake();
+        // Analyze asked while the applications are looked for: the search fails, and so does it.
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(c.apps_failed());
+        assert!(!c.finding_apps());
+        assert!(matches!(c.run, Run::Failed));
+        assert!(c.rows(Tab::Applications).0.is_empty());
+        // Nothing keeps the window busy, and a new try works.
+        assert!(!c.tick(&w));
+        BROKEN.store(false, Ordering::SeqCst);
+        c.find_apps(&w);
+        assert!(!c.apps_failed());
+        settle(&mut c, &w);
+        assert_eq!(c.rows(Tab::Applications).0.len(), 2);
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Done(_)));
+    }
+
+    #[test]
+    fn a_failed_analyze_shows_and_can_be_run_again() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static BROKEN: AtomicBool = AtomicBool::new(false);
+        fn flaky() -> &'static [Item] {
+            assert!(!BROKEN.load(Ordering::SeqCst), "injected: analyze");
+            fixture()
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = custom_with(tmp.path(), flaky);
+        let w = wake();
+        c.find_apps(&w);
+        settle(&mut c, &w);
+        BROKEN.store(true, Ordering::SeqCst);
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Failed));
+        assert!(!c.tick(&w));
+        BROKEN.store(false, Ordering::SeqCst);
+        c.analyze(&w);
+        settle(&mut c, &w);
+        assert!(matches!(c.run, Run::Done(_)));
+    }
+}

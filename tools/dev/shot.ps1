@@ -5,8 +5,10 @@
 # -Release takes a release build made with `--features dev` (`cargo build --release -p mcl-app
 # --features dev`): a release reads MCL_DATA_DIR only with it, and without its own data folder
 # the copy would use the installed copy's.
+# Each run gets a data folder of its own (never shared with another run or copy) and puts back
+# every environment variable it sets. -KeepLog keeps the copy's log beside the shot (<Out>.log).
 param([Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)][string]$Out,
-  [int]$WaitMs = 2500, [switch]$Release)
+  [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $PSScriptRoot "env.ps1")
@@ -39,11 +41,19 @@ public static class MclShot {
 }
 $data = Join-Path ([IO.Path]::GetTempPath()) ("mcl-shot-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $data | Out-Null
+# The variables this run sets, and what they were before it, to put back at the end.
+$saved = @{}
+foreach ($name in "MCL_DATA_DIR", "MCL_POS", "MCL_NO_FOREGROUND") {
+  $saved[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+}
 $env:MCL_DATA_DIR = $data
-# The top-left monitor (the one the maintainer set aside for test windows), never activated.
+# The top-left monitor (the one the maintainer set aside for test windows), never activated, and
+# never brought forward by a second launch.
 $env:MCL_POS = "-1900,-1060"
-$p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru
+$env:MCL_NO_FOREGROUND = "1"
+$p = $null
 try {
+  $p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru
   Start-Sleep -Milliseconds $WaitMs
   $h = [MclShot]::Find([uint32]$p.Id, "Mister Cleaner")
   if ($h -eq [IntPtr]::Zero) { throw "no 'Mister Cleaner' window of process $($p.Id)" }
@@ -55,7 +65,9 @@ try {
   $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
   "client $($r.R - $r.L)x$($r.B - $r.T) -> $Out"
 } finally {
-  if (-not $p.HasExited) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(3000)) { Stop-Process -Id $p.Id } }
+  if ($p -and -not $p.HasExited) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(3000)) { Stop-Process -Id $p.Id } }
+  $log = Join-Path $data "logs\mcl.log"
+  if ($KeepLog -and (Test-Path $log)) { Copy-Item -LiteralPath $log -Destination "$Out.log" }
   Remove-Item -LiteralPath $data -Recurse -Force
-  Remove-Item Env:MCL_POS, Env:MCL_DATA_DIR
+  foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process") }
 }

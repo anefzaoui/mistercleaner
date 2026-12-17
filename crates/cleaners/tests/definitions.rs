@@ -166,6 +166,30 @@ fn the_pages_items_map_onto_existing_definitions() {
     );
 }
 
+#[test]
+fn the_applications_tabs_groups_have_their_detecting_headings() {
+    use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, Tab};
+    let defs = definitions();
+    for (group, heading) in APP_GROUPS {
+        let detecting: Vec<_> = defs
+            .items
+            .iter()
+            .filter(|i| i.application == *heading)
+            .collect();
+        assert!(!detecting.is_empty(), "no entries under {heading}");
+        assert!(
+            detecting.iter().all(|i| !i.detect.is_empty()),
+            "{heading}: an entry without detection would show {group} on every PC"
+        );
+        assert!(
+            PAGE_ITEMS
+                .iter()
+                .any(|p| p.tab == Tab::Applications && p.group == *group),
+            "{group} has no items"
+        );
+    }
+}
+
 /// Every vendored file's SHA-256 is the one `data/SHA256SUMS` records (upstream's bytes at the
 /// pinned commit), and the manifest names every file in `data/`.
 #[test]

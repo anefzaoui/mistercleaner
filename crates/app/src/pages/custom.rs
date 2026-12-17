@@ -2,17 +2,16 @@
 //! Positions are client-area pixels (the content area starts at x 106, y 60), measured from the
 //! reference screen (docs/spec/).
 
+use std::sync::Arc;
+
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
+use crate::cleaning::task::Report;
+use crate::cleaning::{Kind, Row, Run, Tab, Wake};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
-
-/// One row of a list: a group header (with its icon) or a check box item with its default.
-pub enum Row {
-    Group(&'static str, GroupIcon),
-    Item(&'static str, bool),
-}
+use mcl_cleaners::Stopped;
 
 /// A group's icon: generic drawings (icons.rs), never a program's logo.
 #[derive(Clone, Copy)]
@@ -29,95 +28,31 @@ pub enum GroupIcon {
 }
 
 use GroupIcon::*;
-use Row::{Group as G, Item as I};
 
-pub const CUSTOM_WINDOWS: &[Row] = &[
-    G("Microsoft Edge", Browser),
-    I("Internet Cache", true),
-    I("Cookies", true),
-    I("Internet History", true),
-    I("Download History", true),
-    I("Last Download Location", true),
-    I("Session", false),
-    I("Saved Form Information", false),
-    I("Saved Passwords", false),
-    I("Compact Databases", false),
-    G("Internet Explorer", Browser),
-    I("Temporary Internet Files", true),
-    I("History", true),
-    I("Cookies", true),
-    I("Recently Typed URLs", true),
-    I("Index.dat files", true),
-    I("Last Download Location", true),
-    I("Autocomplete Form History", false),
-    I("Saved Passwords", false),
-    G("Windows Explorer", Explorer),
-    I("Recent Documents", false),
-    I("Run (in Start Menu)", true),
-    I("Other Explorer MRUs", false),
-    I("Thumbnail Cache", true),
-    I("Taskbar Jump Lists", true),
-    I("Network Passwords", false),
-    G("System", System),
-    I("Empty Recycle Bin", true),
-    I("Temporary Files", true),
-    I("Clipboard", true),
-    I("Memory Dumps", true),
-    I("Chkdsk File Fragments", true),
-    I("Windows Log Files", true),
-    I("Windows Error Reporting", false),
-    I("DNS Cache", true),
-    I("Font Cache", false),
-    I("Start Menu Shortcuts", false),
-    I("Desktop Shortcuts", false),
-    G("Advanced", Advanced),
-    I("Windows Event Logs", false),
-    I("Old Prefetch data", false),
-    I("Menu Order Cache", false),
-    I("Tray Notifications Cache", false),
-    I("Window Size/Location Cache", false),
-    I("Environment Path", false),
-    I("User Assist History", false),
-    I("IIS Log Files", false),
-    I("Old Windows Installation", false),
-    I("Custom Files and Folders", false),
-    I("Wipe Free Space", false),
-];
+/// A group's icon by its kind. Multimedia has no drawing of its own yet: it shows Applications'.
+fn icon_of(kind: Kind) -> GroupIcon {
+    match kind {
+        Kind::Browser => Browser,
+        Kind::Explorer => Explorer,
+        Kind::System => System,
+        Kind::Advanced => Advanced,
+        Kind::Applications | Kind::Multimedia => Applications,
+        Kind::Internet => Internet,
+        Kind::Utilities => Utilities,
+        Kind::Windows => Windows,
+    }
+}
 
-pub const CUSTOM_APPS: &[Row] = &[
-    G("Firefox", Browser),
-    I("Internet Cache", true),
-    I("Internet History", true),
-    I("Cookies", true),
-    I("Download History", true),
-    I("Session", false),
-    I("Saved Form Information", false),
-    I("Saved Passwords", false),
-    I("Compact Databases", false),
-    G("Google Chrome", Browser),
-    I("Internet Cache", true),
-    I("Internet History", true),
-    I("Cookies", true),
-    I("Download History", true),
-    I("Last Download Location", true),
-    I("Session", false),
-    I("Saved Form Information", false),
-    I("Saved Passwords", false),
-    I("Compact Databases", false),
-    G("Applications", Applications),
-    I("Office", true),
-    I("Media players", true),
-    G("Internet", Internet),
-    I("Downloaders", true),
-    G("Utilities", Utilities),
-    I("Archivers", true),
-    G("Windows", Windows),
-    I("Paint", true),
-    I("WordPad", true),
-];
-
-pub fn defaults(rows: &[Row]) -> Vec<bool> {
-    rows.iter().map(|r| matches!(r, I(_, true))).collect()
+/// A development switch, read in debug builds and with the `dev` feature only (as
+/// `MCL_DATA_DIR`): `MCL_CUSTOM_TAB=applications` opens the Applications tab,
+/// `MCL_CUSTOM_SCROLL=<row>` scrolls its list to that row, `MCL_ANALYZE=1` starts Analyze, so a
+/// test copy shows those states without any click. The two that start work (the tab looks for
+/// the installed applications) do so only on a test profile (`MCL_TEST_PROFILE`).
+fn dev_switch(name: &str) -> Option<String> {
+    if !cfg!(any(debug_assertions, feature = "dev")) {
+        return None;
+    }
+    std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
 // Geometry (client pixels).
@@ -149,6 +84,46 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let o = r.min - vec2(106.0, 60.0);
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
 
+    // The background work wakes the window when it is done, and while it runs the window draws
+    // again a few times a second for the progress.
+    let wake: Wake = {
+        let ctx = ui.ctx().clone();
+        Arc::new(move || ctx.request_repaint())
+    };
+    if !st.custom_started {
+        st.custom_started = true;
+        let apps_tab =
+            dev_switch("MCL_CUSTOM_TAB").is_some_and(|v| v.eq_ignore_ascii_case("applications"));
+        let analyze = dev_switch("MCL_ANALYZE").is_some_and(|v| v == "1");
+        // Without a click, nothing reads the real profile: these run on a test profile only.
+        let allowed = if apps_tab || analyze {
+            crate::cleaning::account::switches_allowed()
+                .map_err(|why| {
+                    tracing::warn!(
+                        "Custom Clean: MCL_CUSTOM_TAB and MCL_ANALYZE refused: {why}; they run \
+                         on a test profile only"
+                    );
+                })
+                .is_ok()
+        } else {
+            false
+        };
+        if allowed && apps_tab {
+            st.custom_tab = 1;
+            st.custom.find_apps(&wake);
+        }
+        if let Some(row) = dev_switch("MCL_CUSTOM_SCROLL").and_then(|v| v.parse().ok()) {
+            st.custom_scroll = row;
+        }
+        if allowed && analyze {
+            st.custom.analyze(&wake);
+        }
+    }
+    if st.custom.tick(&wake) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+
     // Left column background and the two tabs.
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
     for (i, label) in ["Windows", "Applications"].into_iter().enumerate() {
@@ -157,10 +132,16 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         if ui
             .interact(tab, ui.scope_id().with(("ctab", i)), Sense::click())
             .clicked()
-            && st.custom_tab != i
         {
-            st.custom_tab = i;
-            st.custom_scroll = 0;
+            // The Applications tab looks for the installed applications once, in the
+            // background; a click on it after a failed search tries again.
+            if i == 1 {
+                st.custom.find_apps(&wake);
+            }
+            if st.custom_tab != i {
+                st.custom_tab = i;
+                st.custom_scroll = 0;
+            }
         }
         let on = st.custom_tab == i;
         let bg = if on { t.left_bg } else { t.tab_off };
@@ -171,14 +152,21 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         text::draw_centered(ui, tab.center().x, o.y + 71.0, label, UI, t.tab_text, bg);
     }
 
-    // The tree.
-    let (rows, states) = if st.custom_tab == 0 {
-        (CUSTOM_WINDOWS, &mut st.custom_win)
+    // The tree. The Applications tab lists what is installed, found once in the background.
+    let tab = if st.custom_tab == 0 {
+        Tab::Windows
     } else {
-        (CUSTOM_APPS, &mut st.custom_app)
+        Tab::Applications
     };
+    let (rows, states) = st.custom.rows(tab);
+    let mut toggled = None;
     let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H).ceil() as usize;
     let max_scroll = rows.len().saturating_sub(visible - 1);
+    // The list may have shrunk, or a switch asked for a row past its end (an empty list is still
+    // being found: its scroll waits for it).
+    if !rows.is_empty() {
+        st.custom_scroll = st.custom_scroll.min(max_scroll);
+    }
     let tree = Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM));
     let resp = ui.interact(tree, ui.scope_id().with("ctree"), Sense::hover());
     if resp.hovered() {
@@ -204,14 +192,12 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         );
         if click.clicked() {
             st.custom_sel = Some(i);
-            if let I(..) = row {
-                states[i] = !states[i];
-            }
+            toggled = Some(i);
         }
         let selected = st.custom_sel == Some(i);
         match row {
-            G(name, icon) => {
-                group_icon(ui, at(113.0, y), *icon);
+            Row::Group { name, kind } => {
+                group_icon(ui, at(113.0, y), icon_of(*kind));
                 let w = text::width(ui, name, UI_BOLD);
                 let (fg, bg) = if selected {
                     (t.select_text, t.select)
@@ -223,8 +209,8 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 }
                 text::draw(ui, at(135.0, y + 2.0), name, UI_BOLD, fg, bg);
             }
-            I(name, _) => {
-                let on = states[i];
+            Row::Item { label: name, .. } => {
+                let on = states.get(i).copied().unwrap_or(false);
                 px(ui, o.x + 135.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
                 px(ui, o.x + 136.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
                 if on {
@@ -247,7 +233,39 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             }
         }
     }
+    if rows.is_empty() && st.custom.finding_apps() {
+        text::draw(
+            ui,
+            at(135.0, TREE_TOP + 2.0),
+            "Looking for installed applications...",
+            UI,
+            t.item_off,
+            t.left_bg,
+        );
+    } else if tab == Tab::Applications && rows.is_empty() && st.custom.apps_failed() {
+        // The search failed inside Mister Cleaner; the log says why.
+        for (n, line) in [
+            "The applications couldn't be listed.",
+            "Click the tab to try again.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            text::draw(
+                ui,
+                at(135.0, TREE_TOP + 2.0 + ROW_H * n as f32),
+                line,
+                UI,
+                t.item_off,
+                t.left_bg,
+            );
+        }
+    }
     ui.set_clip_rect(clip);
+    let total_rows = rows.len();
+    if let Some(i) = toggled {
+        st.custom.toggle(tab, i);
+    }
 
     // Scroll bar: arrows at both ends, thumb in between.
     px(
@@ -265,7 +283,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let (track_top, track_bottom) = (TREE_TOP + SB_W, TREE_BOTTOM - SB_W);
     let span = track_bottom - track_top;
     let page = ((TREE_BOTTOM - TREE_TOP) / ROW_H).floor();
-    let total = rows.len().max(1) as f32;
+    let total = total_rows.max(1) as f32;
     let thumb_h = (span * page / total).floor().clamp(8.0, span);
     let thumb_y =
         track_top + ((span - thumb_h) * st.custom_scroll as f32 / max_scroll.max(1) as f32).round();
@@ -279,11 +297,81 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::Stroke::new(1.0, t.panel_border),
         egui::StrokeKind::Inside,
     );
+    match &st.custom.run {
+        Run::Idle => empty_state(ui, o),
+        Run::Finding => {
+            progress_bar(ui, o, 0.0);
+            panel_line(ui, o, 0, "Looking for installed applications...", true);
+        }
+        Run::Running(a) => {
+            progress_bar(ui, o, a.fraction());
+            let title = if a.is_cancelled() {
+                "Stopping..."
+            } else {
+                "Analyzing..."
+            };
+            panel_line(ui, o, 0, title, true);
+            if let Some(current) = a.current() {
+                panel_line(ui, o, 1, current, false);
+            }
+            let seen = format!("{} files and folders looked at", count_text(a.entries()));
+            panel_line(ui, o, 2, &seen, false);
+        }
+        Run::Failed => {
+            panel_line(
+                ui,
+                o,
+                0,
+                "Analyze couldn't finish: something went wrong inside Mister Cleaner.",
+                true,
+            );
+            panel_line(
+                ui,
+                o,
+                1,
+                "Nothing was changed. Click Analyze to try again; the log has the details.",
+                false,
+            );
+        }
+        Run::Done(report) => {
+            progress_bar(ui, o, 1.0);
+            results(ui, o, report, &mut st.custom_results_scroll);
+        }
+    }
+
+    let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
+    let analyze = Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0));
+    if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
+        if !busy {
+            st.custom_results_scroll = 0;
+        }
+        st.custom.analyze(&wake);
+    }
+    // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
+    button_off(
+        ui,
+        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
+        "Run Cleaner",
+    );
+    text::draw_right(
+        ui,
+        o.x + 867.0,
+        o.y + 591.0,
+        "Run Cleaner isn't available yet.",
+        UI,
+        t.panel_dim,
+        t.content_bg,
+    );
+}
+
+/// The panel before any Analyze: the bulb and two lines.
+fn empty_state(ui: &Ui, o: Pos2) {
+    let t = theme::get();
     // The reference's bulb ink is at (657, 295), 14 x 21; ours sits 5 px and 1 px into its box.
     crate::icons::draw(
         ui,
         &crate::icons::BULB,
-        Rect::from_min_size(at(652.0, 294.0), vec2(24.0, 24.0)),
+        Rect::from_min_size(o + vec2(652.0, 294.0), vec2(24.0, 24.0)),
         t.icons.bulb,
     );
     text::draw_centered(
@@ -299,24 +387,224 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         ui,
         o.x + 664.0,
         o.y + 360.0,
-        "Analyze only looks: nothing is deleted until you click Run Cleaner.",
+        "Analyze only looks: it lists what could be cleaned and deletes nothing.",
         UI,
         t.panel_dim,
         t.content_bg,
     );
-    button(
+}
+
+/// The bar above the panel (the reference's, measured while it analyzes: 628 x 12 at (330, 76))
+/// and the share done, in bold, right of it.
+fn progress_bar(ui: &Ui, o: Pos2, fraction: f32) {
+    let t = theme::get();
+    let (x, y, w, h) = (330.0, 76.0, 628.0, 12.0);
+    let done = (w * fraction.clamp(0.0, 1.0)).round();
+    px(ui, o.x + x, o.y + y, done, h, t.progress);
+    px(ui, o.x + x + done, o.y + y, w - done, h, t.progress_track);
+    let pct = format!("{}%", (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32);
+    text::draw_right(
         ui,
-        Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0)),
-        "Analyze",
-    );
-    button(
-        ui,
-        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
-        "Run Cleaner",
+        o.x + 990.0,
+        o.y + 77.0,
+        &pct,
+        UI_BOLD,
+        t.panel_text,
+        t.content_bg,
     );
 }
 
-pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) {
+/// The panel's text lines: 18 px apart from (345, 116).
+fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
+    let t = theme::get();
+    let (style, color) = if bold {
+        (UI_BOLD, t.panel_text)
+    } else {
+        (UI, t.panel_dim)
+    };
+    text::draw(
+        ui,
+        o + vec2(345.0, 116.0 + 18.0 * n as f32),
+        s,
+        style,
+        color,
+        t.content_bg,
+    );
+}
+
+// The results table: a header, then a row per ticked item, columns right-aligned at these x.
+const RES_HEAD_Y: f32 = 160.0;
+const RES_TOP: f32 = 182.0;
+const RES_BOTTOM: f32 = 566.0;
+const COL_SIZE: f32 = 790.0;
+const COL_FILES: f32 = 880.0;
+const COL_REGISTRY: f32 = 985.0;
+
+/// What Analyze found: a summary, then each ticked item's files, size and registry entries.
+fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
+    let t = theme::get();
+    let summary = match report.stopped {
+        None => format!(
+            "Analysis done: {} to clean, {}, in {:.1} s.",
+            plural(report.files(), "file", "files"),
+            size_text(report.bytes()),
+            report.elapsed.as_secs_f32()
+        ),
+        Some(Stopped::Cancelled) => {
+            "Analysis cancelled: below is what it found until then.".to_string()
+        }
+        Some(_) => "Analysis stopped at one of its limits: the list below is partial.".to_string(),
+    };
+    panel_line(ui, o, 0, &summary, true);
+    panel_line(
+        ui,
+        o,
+        1,
+        "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.",
+        false,
+    );
+
+    for (title, right) in [
+        ("Size", COL_SIZE),
+        ("Files", COL_FILES),
+        ("Registry", COL_REGISTRY),
+    ] {
+        text::draw_right(
+            ui,
+            o.x + right,
+            o.y + RES_HEAD_Y,
+            title,
+            UI_BOLD,
+            t.panel_text,
+            t.content_bg,
+        );
+    }
+    text::draw(
+        ui,
+        o + vec2(345.0, RES_HEAD_Y),
+        "Item",
+        UI_BOLD,
+        t.panel_text,
+        t.content_bg,
+    );
+    px(
+        ui,
+        o.x + 331.0,
+        o.y + RES_TOP - 4.0,
+        666.0,
+        1.0,
+        t.panel_border,
+    );
+
+    let visible = ((RES_BOTTOM - RES_TOP) / ROW_H).floor() as usize;
+    let max_scroll = report.findings.len().saturating_sub(visible);
+    let area = Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM));
+    let resp = ui.interact(area, ui.scope_id().with("cresults"), Sense::hover());
+    if resp.hovered() {
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel != 0.0 {
+            let step = (-wheel / ROW_H).round() as isize;
+            *scroll = (*scroll as isize + step).clamp(0, max_scroll as isize) as usize;
+        }
+    }
+    *scroll = (*scroll).min(max_scroll);
+    let clip = ui.clip_rect();
+    for (n, f) in report
+        .findings
+        .iter()
+        .skip(*scroll)
+        .take(visible)
+        .enumerate()
+    {
+        let y = RES_TOP + ROW_H * n as f32;
+        let fg = if f.not_yet { t.panel_dim } else { t.panel_text };
+        // A long name stops short of the first number.
+        ui.set_clip_rect(
+            Rect::from_min_max(o + vec2(331.0, y), o + vec2(COL_SIZE - 80.0, y + ROW_H))
+                .intersect(clip),
+        );
+        let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, t.content_bg);
+        // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
+        // be short, and a "0 bytes" may not mean empty.
+        if f.skipped > 0 {
+            text::draw(
+                ui,
+                pos2(cell.max.x + 6.0, o.y + y + 2.0),
+                &format!("({} skipped)", count_text(f.skipped)),
+                UI,
+                t.panel_dim,
+                t.content_bg,
+            );
+        }
+        ui.set_clip_rect(clip);
+        if f.not_yet {
+            text::draw_right(
+                ui,
+                o.x + COL_REGISTRY,
+                o.y + y + 2.0,
+                "needs its own code, not yet",
+                UI,
+                t.panel_dim,
+                t.content_bg,
+            );
+            continue;
+        }
+        for (value, right) in [
+            (size_text(f.bytes), COL_SIZE),
+            (count_text(f.files), COL_FILES),
+            (count_text(f.registry), COL_REGISTRY),
+        ] {
+            text::draw_right(
+                ui,
+                o.x + right,
+                o.y + y + 2.0,
+                &value,
+                UI,
+                t.panel_text,
+                t.content_bg,
+            );
+        }
+    }
+}
+
+/// A size as people read it: "512 bytes", "4.2 KB", "35 MB", "1.3 GB".
+pub fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return plural(bytes, "byte", "bytes");
+    }
+    let mut v = bytes as f64 / 1024.0;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if v < 10.0 {
+        format!("{:.1} {}", (v * 10.0).floor() / 10.0, UNITS[u])
+    } else {
+        format!("{} {}", v.floor() as u64, UNITS[u])
+    }
+}
+
+/// A count with thousands separated: "12,345".
+pub fn count_text(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", count_text(n), if n == 1 { one } else { many })
+}
+
+/// An action button; returns whether it was clicked.
+pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) -> bool {
     let t = theme::get();
     let resp = ui.interact(r, ui.scope_id().with(("cbtn", label)), Sense::click());
     let bg = if resp.hovered() {
@@ -334,6 +622,7 @@ pub(super) fn button(ui: &mut Ui, r: Rect, label: &str) {
         t.action_text,
         bg,
     );
+    resp.clicked()
 }
 
 /// A button that can't be pressed yet: grey, with dark text.
@@ -390,4 +679,50 @@ pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
     };
     let r = Rect::from_min_size(at, vec2(16.0, 16.0));
     crate::icons::draw(ui, icon, r, Color32::WHITE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_as_people_read_them() {
+        assert_eq!(size_text(0), "0 bytes");
+        assert_eq!(size_text(1), "1 byte");
+        assert_eq!(size_text(1023), "1,023 bytes");
+        assert_eq!(size_text(1024), "1.0 KB");
+        assert_eq!(size_text(4300), "4.1 KB");
+        // Rounded down: a size is never shown larger than it is.
+        assert_eq!(size_text(10 * 1024 - 1), "9.9 KB");
+        assert_eq!(size_text(35 * 1024 * 1024 + 900_000), "35 MB");
+        assert_eq!(size_text(1_395_864_371), "1.2 GB");
+        assert!(size_text(u64::MAX).ends_with(" TB"));
+    }
+
+    #[test]
+    fn counts_have_their_thousands_separated() {
+        assert_eq!(count_text(0), "0");
+        assert_eq!(count_text(999), "999");
+        assert_eq!(count_text(1000), "1,000");
+        assert_eq!(count_text(1_234_567), "1,234,567");
+        assert_eq!(plural(1, "file", "files"), "1 file");
+        assert_eq!(plural(2_000, "file", "files"), "2,000 files");
+    }
+
+    #[test]
+    fn every_kind_of_group_has_an_icon() {
+        for kind in [
+            Kind::Browser,
+            Kind::Explorer,
+            Kind::System,
+            Kind::Advanced,
+            Kind::Applications,
+            Kind::Internet,
+            Kind::Multimedia,
+            Kind::Utilities,
+            Kind::Windows,
+        ] {
+            let _ = icon_of(kind);
+        }
+    }
 }
