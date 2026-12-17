@@ -720,3 +720,39 @@ L2           1   4 MB  16-way         64 bytes  2 cores (1, 2)
 L3           1  36 MB  12-way         64 bytes  all 4 threads";
     assert_eq!(copy::section_text(&p, s, false), want);
 }
+
+/// Each listed device carries its own icon's key (#87): the device's when Windows named it, else
+/// its class's. Icons never reach a copy.
+#[test]
+fn listed_devices_carry_their_own_icons() {
+    use crate::model::icon;
+    use crate::summary::{Basics, Device};
+    let sys = fake(26100);
+    let f = cpu::read(&sys, &sys.leaves);
+    let disk = icon::device(r"SCSI\Disk&Ven_A&Prod_B\1");
+    let b = Basics {
+        gpus: vec![Device::new("GPU X", None)],
+        disks: vec![Device::new("B", Some(disk.clone()))],
+        optical: vec![Device::new("DVD Z", None)],
+        ..Default::default()
+    };
+    let p = crate::summary::page(&b, Some(&f));
+    let icon_of = |value: &str| {
+        p.sections
+            .iter()
+            .flat_map(|s| &s.items)
+            .find_map(|i| match i {
+                Item::Row(r) if r.value == value => Some(r.icon.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no row {value:?}"))
+    };
+    assert_eq!(icon_of("GPU X").as_deref(), Some(icon::DISPLAY));
+    assert_eq!(icon_of("B"), Some(disk));
+    assert_eq!(icon_of("DVD Z").as_deref(), Some(icon::CDROM));
+    assert_eq!(
+        icon_of("13th Gen Intel Core i9-13900K").as_deref(),
+        Some(icon::PROCESSOR)
+    );
+    assert!(!copy::page_text(&p, false).contains("class:"));
+}
