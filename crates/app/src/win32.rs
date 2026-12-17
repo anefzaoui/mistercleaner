@@ -899,6 +899,60 @@ fn hold(
     Ok((h, path))
 }
 
+/// Rename the entry open as `h` (opened with the right to delete it) to `name`, in the folder it
+/// is in: by the handle, so what is renamed is what was opened; to a name alone, put after the
+/// path Windows gives that very entry now (its final path, `\\?\` kept so that nothing in it is
+/// rewritten), so it stays in its folder; and never over anything that has that name already
+/// (`ERROR_ALREADY_EXISTS` then). The caller keeps the folders above it from being moved
+/// meanwhile (an entry open without sharing delete does). Windows takes the path as a full one:
+/// a name alone, with no root folder, isn't taken as the entry's own folder.
+fn rename_in_place(
+    h: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
+    };
+    let wide: Vec<u16> = name.encode_wide().collect();
+    if wide.is_empty() || wide.iter().any(|&c| c == u16::from(b'\\') || c == u16::from(b'/')) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a name alone, without a folder",
+        ));
+    }
+    let here = final_path_as(h, windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_DOS)?;
+    let folder = here
+        .iter()
+        .rposition(|&c| c == u16::from(b'\\'))
+        .ok_or_else(|| std::io::Error::other("its path names no folder"))?;
+    let wide: Vec<u16> = here[..=folder].iter().copied().chain(wide).collect();
+    let names_at = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // The structure, its path in place of its one-character array, and a closing NUL.
+    let size = names_at + (wide.len() + 1) * 2;
+    let mut buf = vec![0u64; size.div_ceil(8)];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: `buf` is zeroed, 8-byte aligned and holds `size` bytes: the structure, then the path
+    // from its `FileName` on (written by bytes, within `buf`). No root folder (null): the path is
+    // a full one. `ReplaceIfExists` false.
+    let ok = unsafe {
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).FileNameLength = (wide.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr().cast::<u8>(),
+            buf.as_mut_ptr().cast::<u8>().add(names_at),
+            wide.len() * 2,
+        );
+        SetFileInformationByHandle(h.as_raw_handle(), FileRenameInfo, buf.as_ptr().cast(), size as u32)
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Why a folder couldn't be opened to be held, in words for the log. Open in another program
 /// that doesn't share it (Windows' sharing violation): said as such, as it is no fault of the
 /// folder's and passes once that program lets go (one of the account's own programs can do it,
@@ -1547,6 +1601,43 @@ mod tests {
         assert!(why.contains("os error 32"), "{why}");
         drop(theirs);
         assert!(hold(&dir, false).is_ok(), "let go: held");
+    }
+
+    /// The rename by handle: what was opened is renamed, in its own folder, wherever its path
+    /// leads by then; never over what has the name already, never to a path.
+    #[test]
+    fn a_rename_by_handle_moves_what_is_open_and_replaces_nothing() {
+        use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(first.join("kept.txt"), b"kept").unwrap();
+        let taken = tmp.path().join("taken");
+        std::fs::create_dir(&taken).unwrap();
+        let h = open_entry_for(
+            &first,
+            DELETE | FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+        .unwrap();
+        let e = rename_in_place(&h, "taken".as_ref()).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(ERROR_ALREADY_EXISTS as i32), "{e}");
+        assert!(first.join("kept.txt").is_file() && taken.is_dir());
+        assert_eq!(std::fs::read_dir(&taken).unwrap().count(), 0);
+        for path in [r"..\out", "a/b", ""] {
+            let e = rename_in_place(&h, path.as_ref()).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{path}: {e}");
+        }
+        rename_in_place(&h, "second".as_ref()).unwrap();
+        assert!(!first.exists());
+        // The same handle: the folder it has open, under its new name.
+        rename_in_place(&h, "third".as_ref()).unwrap();
+        let third = tmp.path().join("third");
+        assert_eq!(std::fs::read(third.join("kept.txt")).unwrap(), b"kept");
+        assert!(!tmp.path().join("second").exists() && !tmp.path().join("..").join("out").exists());
     }
 
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
