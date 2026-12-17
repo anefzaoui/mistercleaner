@@ -306,3 +306,12 @@ class Decision:
         assert all(CRATE_NAME.match(n) for n in names), names
         return " ".join(f"-p {n}" for n in names)
 
+    def outputs(self) -> dict[str, str]:
+        return {
+            "mode": self.mode,
+            "reason": re.sub(r"[\x00-\x1f\x7f]", " ", self.reason),
+            "rust": "true" if self.rust() else "false",
+            "cargo_args": self.cargo_args(),
+            "matrix": json.dumps(LEGS, separators=(",", ":")),
+        }
+
