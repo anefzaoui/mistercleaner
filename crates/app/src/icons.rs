@@ -143,44 +143,6 @@ pub fn chip(p: &Painter, r: Rect, c: Color32, bg: Color32) {
     }
 }
 
-/// Mister Cleaner's logo: a round badge with a sweep and a sparkle.
-pub fn logo(p: &Painter, r: Rect) {
-    let ctr = r.center();
-    let rad = r.width() / 2.0;
-    p.circle_filled(ctr, rad, Color32::from_rgb(0x1F, 0x9E, 0xD8));
-    p.circle_filled(ctr, rad * 0.86, Color32::from_rgb(0x15, 0x7F, 0xB8));
-    let s = r.width() / 40.0;
-    let at = |x: f32, y: f32| r.min + vec2(x, y) * s;
-    // a white "M" stroke
-    p.add(Shape::line(
-        vec![
-            at(10.0, 28.0),
-            at(10.0, 12.0),
-            at(20.0, 22.0),
-            at(30.0, 12.0),
-            at(30.0, 28.0),
-        ],
-        Stroke::new(3.4 * s, Color32::WHITE),
-    ));
-    // sparkle
-    let sp = at(31.5, 7.5);
-    let k = 3.5 * s;
-    p.add(Shape::convex_polygon(
-        vec![
-            sp + vec2(0.0, -k),
-            sp + vec2(k * 0.3, -k * 0.3),
-            sp + vec2(k, 0.0),
-            sp + vec2(k * 0.3, k * 0.3),
-            sp + vec2(0.0, k),
-            sp + vec2(-k * 0.3, k * 0.3),
-            sp + vec2(-k, 0.0),
-            sp + vec2(-k * 0.3, -k * 0.3),
-        ],
-        Color32::from_rgb(0xFF, 0xD4, 0x4A),
-        Stroke::NONE,
-    ));
-}
-
 /// The size grip in a window's bottom-right corner (`corner` = the client's bottom-right): six
 /// dots in a triangle, each a light dot with a darker one up and left of it.
 pub fn size_grip(p: &Painter, corner: Pos2) {

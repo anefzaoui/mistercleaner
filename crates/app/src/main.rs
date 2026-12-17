@@ -65,6 +65,18 @@ fn fonts() -> FontDefinitions {
     defs
 }
 
+/// The window's icon (title bar, taskbar, Alt+Tab), from the built icon set.
+fn window_icon() -> egui::IconData {
+    let im = image::load_from_memory(include_bytes!("../assets/icons/app/mcl-256.png"))
+        .expect("the bundled icon is a valid PNG")
+        .to_rgba8();
+    egui::IconData {
+        width: im.width(),
+        height: im.height(),
+        rgba: im.into_raw(),
+    }
+}
+
 fn main() -> eframe::Result {
     #[cfg(windows)]
     {
@@ -82,6 +94,7 @@ fn main() -> eframe::Result {
     let start = start_section();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Mister Cleaner")
+        .with_icon(Arc::new(window_icon()))
         .with_inner_size([metrics::CLIENT_W, metrics::CLIENT_H])
         .with_min_inner_size([metrics::CLIENT_W, metrics::CLIENT_H]);
     // MCL_POS=x,y: where a test copy's window opens (tools/dev/shot.ps1 opens it off every

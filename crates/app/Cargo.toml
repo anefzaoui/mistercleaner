@@ -15,11 +15,16 @@ path = "src/main.rs"
 [dependencies]
 eframe.workspace = true
 egui.workspace = true
+image.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 # The window's handle, to keep its title bar light (win32.rs).
 raw-window-handle.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+# Embeds the program's icon (build.rs).
+winresource = "0.1"
 
 [lints]
 workspace = true

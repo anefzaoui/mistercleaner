@@ -14,6 +14,8 @@ pub struct App {
     pub page: [usize; Section::ALL.len()],
     pub sys: (String, String),
     pub state: pages::PageState,
+    /// The header's logo, uploaded on the first frame.
+    logo: Option<egui::TextureHandle>,
 }
 
 impl App {
@@ -23,6 +25,7 @@ impl App {
             page: [0; Section::ALL.len()],
             sys: system_lines(),
             state: pages::PageState::default(),
+            logo: None,
         };
         if let Some((s, page)) = start {
             app.section = s;
@@ -35,13 +38,22 @@ impl App {
         app
     }
 
-    fn header(&self, ui: &Ui, o: Pos2, w: f32) {
+    fn header(&mut self, ui: &Ui, o: Pos2, w: f32) {
         let r = Rect::from_min_size(o, vec2(w, m::HEADER_H));
         ui.painter().rect_filled(r, 0.0, m::HEADER_BG);
-        crate::icons::logo(
-            ui.painter(),
-            Rect::from_min_size(o + vec2(m::LOGO.0, m::LOGO.1), vec2(m::LOGO.2, m::LOGO.2)),
-        );
+        // The logo, drawn 1:1 (a 50 px image built for this spot by tools/icon/build_icon.py).
+        let logo = self.logo.get_or_insert_with(|| {
+            let im = image::load_from_memory(include_bytes!("../assets/icons/app/header-50.png"))
+                .expect("the bundled logo is a valid PNG")
+                .to_rgba8();
+            let size = [im.width() as usize, im.height() as usize];
+            let img = egui::ColorImage::from_rgba_unmultiplied(size, im.as_raw());
+            ui.ctx()
+                .load_texture("logo", img, egui::TextureOptions::NEAREST)
+        });
+        let at = Rect::from_min_size(o + vec2(m::LOGO.0, m::LOGO.1), vec2(m::LOGO.2, m::LOGO.2));
+        let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(logo.id(), at, uv, egui::Color32::WHITE);
         let bg = m::HEADER_BG;
         text::draw(
             ui,
