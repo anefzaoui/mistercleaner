@@ -206,3 +206,38 @@ fn an_exclusion_through_hkcr_holds_for_both_classes_keys() {
         assert_eq!(item.action, Action::Refused(Refusal::Excluded));
     }
 }
+
+/// `/` is a character of a key's name, not a separator: `…\Content Type\text/html` is one key,
+/// not `text` holding `html`.
+#[test]
+fn a_slash_is_part_of_a_keys_name() {
+    let html = hklm(r"SOFTWARE\Classes\MIME\Database\Content Type\text/html");
+    assert_eq!(
+        html.path,
+        r"SOFTWARE\Classes\MIME\Database\Content Type\text/html"
+    );
+    let env = Env::new();
+    env.fake.put_value(&html, "Extension", RegValue::sz(".htm"));
+    let text = hklm(r"SOFTWARE\Classes\MIME\Database\Content Type\text");
+    env.fake.put_value(&text, "v", RegValue::dword(1));
+    let engine = env.open();
+    let preview = engine.preview_excluding(
+        "Test",
+        vec![
+            Change::DeleteKey { key: html },
+            Change::DeleteKey { key: text },
+        ],
+        Exclusions {
+            paths: Vec::new(),
+            keys: vec![RegKey::new(
+                RegRoot::ClassesRoot,
+                r"MIME\Database\Content Type\text/html",
+            )],
+        },
+    );
+    assert_eq!(
+        preview.items()[0].action,
+        Action::Refused(Refusal::Excluded)
+    );
+    assert_eq!(preview.items()[1].action, Action::Apply);
+}
