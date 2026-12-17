@@ -431,6 +431,140 @@ mod tests {
         }
     }
 
+    /// An account like [`mega`]'s whose folders have real paths of their own (`real`: the link
+    /// path, the path it leads to).
+    fn moved(real: &'static [(&'static str, &'static str)]) -> Homes {
+        let vars: HashMap<&str, &str> = [
+            ("USERPROFILE", r"C:\Homes\Ann Lee"),
+            ("TEMP", r"C:\Homes\ANNLEE~1\AppData\Local\Temp"),
+            ("LOCALAPPDATA", r"C:\Homes\Ann Lee\AppData\Local"),
+            ("APPDATA", r"C:\Homes\Ann Lee\AppData\Roaming"),
+            ("PUBLIC", r"C:\Homes\Public"),
+        ]
+        .into_iter()
+        .collect();
+        Homes::from_vars_and_links(
+            |k| vars.get(k).map(OsString::from),
+            |p| {
+                real.iter()
+                    .find(|(link, _)| link.eq_ignore_ascii_case(p))
+                    .map(|(_, to)| to.to_string())
+            },
+        )
+    }
+
+    /// A profile moved to another disk by a junction: a folder held open gives its real path (the
+    /// data folder's), and that path shows as `~` too, in every spelling a line may have.
+    #[test]
+    fn a_moved_profile_shows_as_a_tilde_by_its_real_path() {
+        let homes = moved(&[(r"C:\Homes\Ann Lee", r"D:\Ann Lee")]);
+        for (text, want) in [
+            (
+                r"data folder: D:\Ann Lee\AppData\Roaming\MisterCleaner",
+                r"data folder: ~\AppData\Roaming\MisterCleaner",
+            ),
+            (r"\\?\D:\Ann Lee\x", r"\\?\~\x"),
+            (r"d:/ann lee/x", "~/x"),
+            (r#""D:\\Ann Lee\\x""#, r#""~\\x""#),
+            (r"D:\Ann Lee", "~"),
+            (r"D:\Ann Lee, 3 files", "~, 3 files"),
+            // The link's path as before.
+            (r"C:\Homes\Ann Lee\x", r"~\x"),
+            // A folder whose name only starts like it: no account's, left as it is.
+            (r"D:\Ann Leeds\x", r"D:\Ann Leeds\x"),
+            (r"D:\Ann Lee2\x", r"D:\Ann Lee2\x"),
+        ] {
+            assert_eq!(homes.scrub(text), want, "{text}");
+        }
+        // Its real folder holds no accounts: nothing else on D: is hidden.
+        assert_eq!(homes.scrub(r"D:\Bob\x"), r"D:\Bob\x");
+    }
+
+    /// The folder of accounts' folders moved as a whole: the other accounts there show as
+    /// `<user>` by its real path too.
+    #[test]
+    fn a_moved_folder_of_accounts_hides_the_others_there_too() {
+        let homes = moved(&[
+            (r"C:\Homes", r"D:\Homes"),
+            (r"C:\Homes\Ann Lee", r"D:\Homes\Ann Lee"),
+        ]);
+        for (text, want) in [
+            (r"D:\Homes\Ann Lee\x", r"~\x"),
+            (r"D:\Homes\Bob\x", r"D:\Homes\<user>\x"),
+            (r"D:\Homes\Public\x", r"D:\Homes\Public\x"),
+            (r"C:\Homes\Bob\x", r"C:\Homes\<user>\x"),
+        ] {
+            assert_eq!(homes.scrub(text), want, "{text}");
+        }
+    }
+
+    /// Only the application data moved (its folder a junction to another disk): its real path's
+    /// home shows as `~`.
+    #[test]
+    fn moved_application_data_shows_as_a_tilde_by_its_real_path() {
+        let homes = moved(&[
+            (r"C:\Homes\Ann Lee\AppData\Roaming", r"E:\Ann\AppData\Roaming"),
+            (r"C:\Homes\Ann Lee\AppData\Local", r"E:\Ann\AppData\Local"),
+        ]);
+        assert_eq!(
+            homes.scrub(r"E:\Ann\AppData\Roaming\MisterCleaner"),
+            r"~\AppData\Roaming\MisterCleaner"
+        );
+        assert_eq!(homes.scrub(r"E:\Annex\x"), r"E:\Annex\x");
+    }
+
+    /// A home on a share (application data redirected to a server): also in the form a final
+    /// path writes it, `\\?\UNC\server\share\...`.
+    #[test]
+    fn a_home_on_a_share_shows_as_a_tilde_in_its_long_form_too() {
+        let homes = account(&[("APPDATA", r"\\srv\home$\Ann\AppData\Roaming")]);
+        for (text, want) in [
+            (r"\\srv\home$\Ann\AppData\Roaming\x", r"~\AppData\Roaming\x"),
+            (r"\\?\UNC\srv\home$\Ann\x", r"\\?\~\x"),
+            (r"\\srv\home$\Bob\x", r"\\srv\home$\<user>\x"),
+        ] {
+            assert_eq!(homes.scrub(text), want, "{text}");
+        }
+    }
+
+    /// For real: a home reached through a junction (made here, in a temporary folder) is found
+    /// by the path the junction leads to as well, as this account's own would be.
+    #[cfg(windows)]
+    #[test]
+    fn a_home_behind_a_real_junction_is_found_by_its_real_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let disk = tmp.path().join("disk").join("Ann Moved");
+        std::fs::create_dir_all(&disk).unwrap();
+        let accounts = tmp.path().join("accounts");
+        std::fs::create_dir(&accounts).unwrap();
+        let link = accounts.join("Ann");
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(&link)
+            .arg(&disk)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(made, "the junction");
+        let var = link.clone().into_os_string();
+        let homes = Homes::from_vars_and_links(
+            |k| (k == "USERPROFILE").then(|| var.clone()),
+            real_path,
+        );
+        // As a held folder's path is written: links resolved, long names, no `\\?\`.
+        let held = plain(&std::fs::canonicalize(&disk).unwrap().to_string_lossy());
+        let line = format!(r"data folder: {held}\AppData");
+        assert_eq!(homes.scrub(&line), r"data folder: ~\AppData", "{homes:?}");
+        assert_eq!(
+            homes.scrub(&link.join("x").display().to_string()),
+            r"~\x",
+            "{homes:?}"
+        );
+    }
+
     /// A home no root holds: its name ends wherever it can't go on, as a plain home did.
     #[test]
     fn a_home_with_no_root_above_it() {
