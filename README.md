@@ -1,21 +1,246 @@
 # Mister Cleaner
 
-An open-source PC cleaner and system toolkit for Windows 7 SP1 to Windows 11, written in Rust:
-cleaning, registry, startup and uninstall tools and system information in one window, laid out the way users of the classic cleaners expect.
+<p align="center">
+  <img src="docs/images/logo.png" alt="Mister Cleaner's logo: a big red letter C whose lower end breaks up into small red cubes, crossed by a blue broom with a black moustache on its handle and yellow cube bristles, under a black top hat with a red band" width="160">
+</p>
 
-Status: early. The first user interface is being built; nothing cleans yet. See
-[ROADMAP.md](ROADMAP.md).
+<h3 align="center">The PC cleaner layout you know, and a whole Windows toolkit to come. Free and open source.</h3>
 
-Mister Cleaner is an independent project. It is not affiliated with Piriform or Gen Digital, and
-contains none of their code, artwork or text.
+<p align="center"><b>Early days:</b> the window is laid out, nothing cleans yet. Every feature below says whether it is done, being built or planned.</p>
 
-## Build
+<p align="center">
+  <a href="#build-from-source"><img src="https://img.shields.io/badge/No%20release%20yet-build%20from%20source-2a78d6?style=flat-square&logo=rust&logoColor=white" alt="No release yet: build from source" height="34"></a>
+  <a href="https://github.com/anefzaoui/mistercleaner/releases"><img src="https://img.shields.io/badge/Releases-the%20first%20one%20lands%20here-6e7781?style=flat-square&logo=github&logoColor=white" alt="Releases: the first one lands here" height="34"></a>
+</p>
 
-```
-. tools/dev/env.ps1     # cargo on PATH, plus this machine's tools/dev/local.ps1
+<p align="center">
+  <a href="https://github.com/anefzaoui/mistercleaner"><img src="https://img.shields.io/github/stars/anefzaoui/mistercleaner?style=social&label=Star%20Mister%20Cleaner" alt="Star Mister Cleaner on GitHub" height="28"></a><br>
+  <sub>⭐ <b>Want it when it cleans?</b> Star the project, or choose <b>Watch → Custom → Releases</b> at the top of this page, to hear about the first release.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/main-custom-clean.webp" alt="Mister Cleaner's main window on Custom Clean: the sidebar of sections on the left, the list of items to clean, and the Analyze and Run Cleaner buttons" width="920">
+</p>
+
+<p align="center">
+  Made for Windows 7 SP1 to 11 · 64-bit builds today, pictured on Windows 11 · Windows 7 SP1 build planned<br>
+  no ads, no trial, no sign-up · GPL-3.0-or-later
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/strip-dark.svg">
+    <img src="docs/images/strip.svg" alt="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. 8 areas beyond a classic cleaner planned: debloat, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source." width="880">
+  </picture><br>
+  <sub><b>6 sections</b> in place today, Health Check to Options · <b>8 tools</b> planned, Uninstall to Drive Wiper · <b>+8 areas</b> beyond a classic cleaner, planned: debloat, privacy, services, updates and more · <b>0</b> ads, trials or sign-ups</sub>
+</p>
+
+<p align="center">
+  <a href="https://github.com/anefzaoui/mistercleaner/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/anefzaoui/mistercleaner/ci.yml?branch=main&logo=github&label=ci" alt="CI"></a>
+  <a href="https://github.com/anefzaoui/mistercleaner"><img src="https://img.shields.io/github/stars/anefzaoui/mistercleaner?logo=github" alt="GitHub stars"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/anefzaoui/mistercleaner" alt="GPL-3.0 license"></a>
+</p>
+
+| 🧹 [What it is](#what-it-is) | ✨ [Features](#features) | 🖼️ [Screenshots](#screenshots) | 🛠️ [Build from source](#build-from-source) | 🗺️ [Roadmap](ROADMAP.md) |
+| --- | --- | --- | --- | --- |
+
+## What it is
+
+**A PC cleaner and system toolkit for Windows, written in Rust.** Mister Cleaner keeps the
+window people already know from the classic cleaners: a sidebar with Health Check, Custom Clean,
+Registry, Tools and Options, the list of things to clean, and **Analyze** and **Run Cleaner**
+under it. It adds **System Info** as a section of the same window, so the PC's hardware is one
+click away.
+
+The plan goes well beyond a cleaner. Mister Cleaner is to **debloat** Windows, switch off
+**telemetry**, Copilot and Recall, tame **services** and scheduled tasks, control **Windows
+Update**, **harden security** and **tweak the interface**: each tweak its own switch, with a risk
+label and an exact undo, never one "run everything" button.
+
+One rule holds for all of it: **nothing changes without a way back.** Every clean, fix,
+uninstall or tweak is previewed first and can be undone (a registry backup, a restore point, or
+the item's own undo), and it is tested in a virtual machine, never on a real PC first.
+
+**Where it is today:** an early interface. The window, its sections and their pages are in
+place, and System Info reads this PC's facts. Nothing cleans, fixes or changes the system yet:
+the buttons are there, the engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
+
+## Features
+
+✅ done · 🔄 being built · 📋 planned. Each line links to its issue, where the design is
+discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
+
+**The window**
+
+- ✅ The header, the sidebar, the bottom bar, **Custom Clean** and **Registry**, laid out pixel
+  for pixel from measured screens, with placeholder content
+  ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
+- ✅ **System Info** reads this PC's operating system, processor, memory, motherboard, graphics,
+  storage and optical drives, and changes nothing. Audio, peripherals and network come later
+  ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
+- 📋 **Health Check**, every **Tools** page and every **Options** page laid out exactly: they
+  show a first form today, and wait on measured reference screens
+  ([#3](https://github.com/anefzaoui/mistercleaner/issues/3)).
+- 📋 **Dark mode** for the whole app: follow Windows, light or dark
+  ([#39](https://github.com/anefzaoui/mistercleaner/issues/39)).
+- 📋 New icons for every section, list and tool, our own artwork
+  ([#38](https://github.com/anefzaoui/mistercleaner/issues/38)).
+- 📋 ClearType text drawn by the interface library itself
+  ([#2](https://github.com/anefzaoui/mistercleaner/issues/2)).
+
+**Cleaning and the classic tools**
+
+- 📋 **The change engine**: a preview of exactly what will change, a restore point before each
+  batch, a journal of every old value, and an exact undo for each change and each batch
+  ([#18](https://github.com/anefzaoui/mistercleaner/issues/18)). Everything below goes through it.
+- 📋 **Custom Clean**: **Analyze** lists what each item would remove, files and sizes, before
+  anything is deleted; the items come from open cleaner definitions (BleachBit's CleanerML,
+  Winapp2) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19)).
+- 📋 **Registry**: low-risk issue checks, with a backup before every fix
+  ([#20](https://github.com/anefzaoui/mistercleaner/issues/20)).
+- 📋 **Health Check**: a guided check, with repairs for protections that were switched off
+  ([#29](https://github.com/anefzaoui/mistercleaner/issues/29)).
+- 📋 **Tools**:
+  - **Uninstall** with leftover cleanup, bulk and silent uninstall, and Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+  - **Startup**: Run keys, scheduled tasks, services and context menu entries ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
+  - **Browser Plugins** ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
+  - **Software Updater**, through winget ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
+  - **System Restore** ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
+  - **Disk Analyzer** ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
+  - **Duplicate Finder**, on czkawka's core ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
+  - **Drive Wiper** ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
+
+**Beyond a cleaner**
+
+New sections, each tweak its own switch with a risk label and an exact undo. A tweak that
+switches a protection off is never one click. Where the tweaks come from: a catalogue of
+open-source Windows debloat, privacy and tweak projects
+([#9](https://github.com/anefzaoui/mistercleaner/issues/9)); only code under a GPL-compatible
+licence is adapted, and it is credited.
+
+- 📋 **Debloat**: apps and Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+- 📋 **Privacy and telemetry**, Copilot and Recall included ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+- 📋 **Services and scheduled tasks** ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
+- 📋 **Performance** ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
+- 📋 **Windows Update control** ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
+- 📋 **Network** ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
+- 📋 **Security hardening** ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
+- 📋 **Interface tweaks**: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+
+**Under the hood**
+
+- 🔄 Foundations from [Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager),
+  the same maintainer's download manager
+  ([#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
+  - ✅ the version, the data folder, a single instance, and `/show` and `/exit` handed to the running copy (crates only, not wired into the app yet) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
+  - ✅ the log: rotated, written on its own thread, every account's folder name hidden (not wired into the app yet) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
+  - 📋 wiring the version, the data folder, the single instance and the log into the app ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
+  - 📋 a crash watcher, minidumps and crash reports ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
+  - 📋 settings ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+  - 📋 a signed update check and download ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
+- 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
+- 📋 An installer and zips, one build for Windows 7 SP1 to 11 (64-bit and 32-bit), signed releases
+  ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
+
+## Screenshots
+
+From the current build at 100 % scale, with placeholder content where the features aren't built
+yet.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/health-check.webp" alt="The Health Check section, with its Start button"><br><sub><b>Health Check</b>: one button to check privacy, space, speed and security (planned).</sub></td>
+    <td width="50%"><img src="docs/images/registry.webp" alt="The Registry section: the list of registry checks, the results table, and the Scan for Issues button"><br><sub><b>Registry</b>: the checks to run, and a backup before every fix (planned).</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/tools-uninstall.webp" alt="The Tools section on its Uninstall page, with the list of tools on the left"><br><sub><b>Tools</b>: Uninstall, Startup, Disk Analyzer and the others (planned).</sub></td>
+    <td><img src="docs/images/system-info.webp" alt="The System Info section's summary: operating system, processor, memory, motherboard, graphics and storage"><br><sub><b>System Info</b>: this PC's hardware, read when it opens (done).</sub></td>
+  </tr>
+</table>
+
+## Windows versions
+
+Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. Today it builds for 64-bit Windows
+and has been tried on Windows 11. One build for all of them, Windows 7 SP1 to 11, 64-bit and
+32-bit (Rust's Windows 7 targets, drawn with OpenGL), is planned with the first releases, tested
+in virtual machines ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)). It is a
+Windows program only: there is no macOS or Linux version.
+
+## Not a reverse-engineering project
+
+Mister Cleaner is an independent, clean-room program: a new implementation of a familiar way of
+working, not a copy of anyone's software.
+
+- **No one else's code or assets.** It contains no code, binaries, artwork, icons, sounds or
+  text beyond short functional labels (such as "Custom Clean" or "Run Cleaner") from CCleaner,
+  Speccy or any other Piriform or Gen Digital product. The logo was
+  generated for Mister Cleaner with Google's Nano Banana 3, and every icon is drawn for it
+  ([ATTRIBUTION.md](ATTRIBUTION.md)).
+- **Nothing taken apart.** Their programs are never disassembled, decompiled, debugged or
+  patched, and their licensing and trials are never touched.
+- **Learned as a user learns.** The layout comes from using the programs as a user and from
+  their public documentation; the measured layout is written in our own words in
+  [docs/spec/](docs/spec/README.md).
+- **Not affiliated.** Mister Cleaner isn't affiliated with, endorsed by or connected to Piriform
+  or Gen Digital. "CCleaner" and "Speccy" are trademarks of their owner, named here only to
+  describe the layout people already know.
+
+## For developers
+
+### Build from source
+
+There is no release yet, so building it is the way to try it. You need Windows, Git and
+[Rust](https://rustup.rs) (stable, 1.98 or later; `rust-toolchain.toml` picks it):
+
+```sh
+git clone https://github.com/anefzaoui/mistercleaner
+cd mistercleaner
 cargo run -p mcl-app
 ```
 
-## Licence
+`cargo build --release` makes `target\release\mistercleaner.exe`. Nothing in it changes your
+system yet: every page shows placeholder or read-only content.
 
-GPL-3.0-or-later. See [LICENSE](LICENSE) and [ATTRIBUTION.md](ATTRIBUTION.md).
+| Command | What it does |
+| --- | --- |
+| `cargo run -p mcl-app -- --section <id>` | Opens straight on a section: `health`, `custom`, `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup` |
+| `cargo test --workspace --locked` | The tests |
+| `cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings` | The lint CI runs |
+| `MCL_DATA_DIR=<empty folder>` | Gives a test copy its own data folder, once the app reads it ([#41](https://github.com/anefzaoui/mistercleaner/issues/41)) |
+| `tools\dev\shot.ps1 -Section <id> -Out <png>` | A screenshot of one section, from a copy opened off the screen and not activated, then closed: how these pictures were made |
+
+### Layout
+
+A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the pieces fit.
+
+| Crate | What it is |
+| --- | --- |
+| [`mcl-app`](crates/app) | The desktop app (`mistercleaner.exe`), on [egui](https://github.com/emilk/egui) |
+| [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports (not used by the app yet) |
+| [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy (not used by the app yet) |
+| [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer (not used by the app yet) |
+
+## Contributing
+
+Mister Cleaner is young, and help is welcome.
+
+- **Bugs:** open an [issue](https://github.com/anefzaoui/mistercleaner/issues/new/choose).
+- **Ideas:** start a [discussion](https://github.com/anefzaoui/mistercleaner/discussions); an
+  agreed idea becomes an issue before any code.
+- **Pull requests:** start with [CONTRIBUTING.md](CONTRIBUTING.md). Every change is run for real
+  and says how (`Verified:`), names its issue with `Refs #N`, and updates
+  [ROADMAP.md](ROADMAP.md). AI assistants follow [AGENTS.md](AGENTS.md).
+- **Security problems:** privately, as [SECURITY.md](SECURITY.md) says.
+
+How the project is run is in [GOVERNANCE.md](GOVERNANCE.md), and everyone who takes part follows
+the [Code of conduct](CODE_OF_CONDUCT.md).
+
+## Licence and credits
+
+Copyright (c) 2026 Ahmed Nefzaoui. Mister Cleaner is free software under the
+[GNU General Public License, version 3](LICENSE) or (at your option) any later version.
+
+Built on [egui](https://github.com/emilk/egui) through the
+[anefzaoui/egui fork](https://github.com/anefzaoui/egui) (MIT OR Apache-2.0), shared with
+[Mister Download Manager](https://github.com/anefzaoui/misterdownloadmanager), whose log it
+adapts. Third-party material and its licences are listed in [ATTRIBUTION.md](ATTRIBUTION.md).

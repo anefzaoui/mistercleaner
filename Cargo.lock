@@ -1814,6 +1814,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-settings"
+version = "0.1.0"
+dependencies = [
+ "craft-atomic",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "mcl-update"
 version = "0.1.0"
 dependencies = [
