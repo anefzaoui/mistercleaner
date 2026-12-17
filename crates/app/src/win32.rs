@@ -440,12 +440,12 @@ pub fn make_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     make_private_dir_with(dir, elevated, owner)
 }
 
-/// The owner an elevated copy gives the folders it makes, in SDDL: the Administrators. Who owns
-/// what an elevated program makes otherwise depends on the account and the system's settings (the
-/// account itself, for one whose programs all run elevated), and the data folder's hold takes,
-/// from an elevated copy, only a folder an unelevated program can't have made: one the
-/// Administrators, the system or TrustedInstaller own.
-const ADMINS_OWN: &str = "O:BA";
+/// The owner an elevated copy gives the folders it makes, in SDDL: the Administrators (by their
+/// SID). Who owns what an elevated program makes otherwise depends on the account and the
+/// system's settings (the account itself, for one whose programs all run elevated), and the data
+/// folder's hold takes, from an elevated copy, only a folder an unelevated program can't have
+/// made: one the Administrators, the system or TrustedInstaller own.
+const ADMINS_OWN: &str = "O:S-1-5-32-544";
 
 /// [`make_private_dir`] with the rule for an `elevated` copy or not, its owner left to Windows
 /// (tests: the rule of an elevated copy made by one that isn't).
