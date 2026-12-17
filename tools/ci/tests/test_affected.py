@@ -135,3 +135,10 @@ class Manifests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 affected.load_graph(root)
 
+    def test_odd_names_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": ""})
+            (root / "crates" / "a" / "Cargo.toml").write_text('[package]\nname = "a b"\n')
+            with self.assertRaises(ValueError):
+                affected.load_graph(root)
+
