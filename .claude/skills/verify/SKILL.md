@@ -12,6 +12,9 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
 ## 0. Isolation first
 
 - A test copy of MCL gets its own data folder: `MCL_DATA_DIR=<empty folder>`.
+- Nothing may open a window on the maintainer's screen or take his focus: no terminal, dialog or
+  app window. A test copy opens on the maintainer's test monitor, never activated, as
+  `tools/dev/shot.ps1` starts it; check a new kind of test process for windows before running it.
 - Anything that deletes, cleans, fixes, uninstalls or tweaks runs **only in a VM** (under
   the maintainer's VM folder), never on the maintainer's PC. The UI with placeholder content may run on the PC.
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
