@@ -29,6 +29,7 @@ changelog says.
   - 🔄 Signed update check and download (crate; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
   - ✅ CI runs what a change affects: the crates its files reach, with a build cache from main ([#63](https://github.com/anefzaoui/mistercleaner/issues/63))
     - ✅ Its review follow-ups: a patched-in crate runs every crate, more ways of reading a file are found, no failure issue for a cancelled run
+    - ✅ Its second round of follow-ups: every failed run on main reaches the issue, Python found by running it, more reads found (a file not there yet, more format! forms, the modules of a file outside its crate), patches in .cargo/config.toml ([#70](https://github.com/anefzaoui/mistercleaner/issues/70))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (crate only; the Windows side, its VM tests and the wiring next)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
@@ -37,8 +38,10 @@ changelog says.
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date
 - 🔄 Dark mode for the whole app (follow Windows, light, dark) ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+  - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
+    - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
   - 📋 Each program's own icon in Custom Clean's lists, the generic icons as the fallback
 
 ## Later

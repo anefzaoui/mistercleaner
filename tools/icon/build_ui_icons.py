@@ -9,11 +9,13 @@ full-resolution crop of one icon out of its sheet. This script reads those crops
 candidates (SOURCES below) and writes one master per icon:
 
 - a whole multiple of the icon's size at 100 %: 128 px for the sidebar glyphs (32 px) and the
-  16 px list icons, 144 px for the bulb (24 px), 192 px for Health Check's heart (96 px);
-- the icon cropped to its ink, scaled down with Lanczos on premultiplied alpha (so edges don't
+  16 px list icons, 144 px for the bulb (24 px), 288 px for Health Check's heart (96 px: its
+  source crop is about 253 px wide, so a larger master would only stretch it further);
+- the icon cropped to its ink, scaled with Lanczos on premultiplied alpha (so edges don't
   darken) to fit its slot's share (sidebar glyphs 30 of 32 px, the bulb 22 of 24, the heart 92 of
   96, list icons all 16), centred; its box and offset are the 100 % icon's whole pixels times the
-  multiple, so at 100 % and 200 % the edges fall on the same pixels as the approved picks;
+  multiple, so at 100 % and at the multiple's scale the edges fall on the same pixels as the
+  approved picks;
 - one-colour glyphs (sidebar, heart, bulb) keep only their alpha and are filled white: the app
   tints them with the theme's colour;
 - faint fringe removed: alpha under 20 becomes 0, the rest is stretched back to full range.
@@ -30,7 +32,7 @@ from PIL import Image
 SIDEBAR = [("health", "health"), ("custom", "custom"), ("registry", "reg-cubes"),
            ("tools", "tools"), ("sysinfo", "sysinfo"), ("options", "options")]
 GROUPS = ["browser", "explorer", "system", "advanced", "applications", "internet",
-          "multimedia", "utilities"]
+          "utilities"]
 SYSINFO = ["summary", "os", "cpu", "ram", "motherboard", "graphics", "storage", "optical",
            "audio", "peripherals", "network"]
 TOOLS = ["uninstall", "updater", "startup", "plugins", "diskanalyzer", "duplicates", "restore",
@@ -51,7 +53,7 @@ SOURCES = (
     + [("tools", n, f"tools/B-1/large/{n}.png", False, 16, 16, 8) for n in TOOLS]
     + [("options", n, f"options/B-1/large/{n}.png", False, 16, 16, 8) for n in OPTIONS]
     # Extras: Health Check's heart (the sidebar heart, large) and the empty-state bulb.
-    + [("extras", "hero-heart", "sidebar/A-1/large/health.png", True, 96, 92, 2),
+    + [("extras", "hero-heart", "sidebar/A-1/large/health.png", True, 96, 92, 3),
        ("extras", "bulb", "extras/bulb-1/large/bulb-line.png", True, 24, 22, 6)]
 )
 

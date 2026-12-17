@@ -75,54 +75,56 @@ pub fn section(s: Section) -> &'static Icon {
     }
 }
 
-static SYSINFO: [Icon; 11] = [
-    icon!("sysinfo" / "summary", false),
-    icon!("sysinfo" / "os", false),
-    icon!("sysinfo" / "cpu", false),
-    icon!("sysinfo" / "ram", false),
-    icon!("sysinfo" / "motherboard", false),
-    icon!("sysinfo" / "graphics", false),
-    icon!("sysinfo" / "storage", false),
-    icon!("sysinfo" / "optical", false),
-    icon!("sysinfo" / "audio", false),
-    icon!("sysinfo" / "peripherals", false),
-    icon!("sysinfo" / "network", false),
+/// The 16 px icons of Tools', Options' and System Info's sub-pages, each beside its page's id
+/// (nav.rs): the pages find their icons by id, never by position.
+static SYSINFO: [(&str, Icon); 11] = [
+    ("summary", icon!("sysinfo" / "summary", false)),
+    ("os", icon!("sysinfo" / "os", false)),
+    ("cpu", icon!("sysinfo" / "cpu", false)),
+    ("ram", icon!("sysinfo" / "ram", false)),
+    ("motherboard", icon!("sysinfo" / "motherboard", false)),
+    ("graphics", icon!("sysinfo" / "graphics", false)),
+    ("storage", icon!("sysinfo" / "storage", false)),
+    ("optical", icon!("sysinfo" / "optical", false)),
+    ("audio", icon!("sysinfo" / "audio", false)),
+    ("peripherals", icon!("sysinfo" / "peripherals", false)),
+    ("network", icon!("sysinfo" / "network", false)),
 ];
 
-static TOOLS: [Icon; 8] = [
-    icon!("tools" / "uninstall", false),
-    icon!("tools" / "updater", false),
-    icon!("tools" / "startup", false),
-    icon!("tools" / "plugins", false),
-    icon!("tools" / "diskanalyzer", false),
-    icon!("tools" / "duplicates", false),
-    icon!("tools" / "restore", false),
-    icon!("tools" / "wiper", false),
+static TOOLS: [(&str, Icon); 8] = [
+    ("uninstall", icon!("tools" / "uninstall", false)),
+    ("updater", icon!("tools" / "updater", false)),
+    ("startup", icon!("tools" / "startup", false)),
+    ("plugins", icon!("tools" / "plugins", false)),
+    ("analyzer", icon!("tools" / "diskanalyzer", false)),
+    ("duplicates", icon!("tools" / "duplicates", false)),
+    ("restore", icon!("tools" / "restore", false)),
+    ("wiper", icon!("tools" / "wiper", false)),
 ];
 
-static OPTIONS: [Icon; 11] = [
-    icon!("options" / "settings", false),
-    icon!("options" / "cookies", false),
-    icon!("options" / "include", false),
-    icon!("options" / "exclude", false),
-    icon!("options" / "scheduling", false),
-    icon!("options" / "smart", false),
-    icon!("options" / "users", false),
-    icon!("options" / "updates", false),
-    icon!("options" / "advanced", false),
-    icon!("options" / "privacy", false),
-    icon!("options" / "about", false),
+static OPTIONS: [(&str, Icon); 11] = [
+    ("settings", icon!("options" / "settings", false)),
+    ("cookies", icon!("options" / "cookies", false)),
+    ("include", icon!("options" / "include", false)),
+    ("exclude", icon!("options" / "exclude", false)),
+    ("scheduling", icon!("options" / "scheduling", false)),
+    ("smart", icon!("options" / "smart", false)),
+    ("users", icon!("options" / "users", false)),
+    ("updates", icon!("options" / "updates", false)),
+    ("advanced", icon!("options" / "advanced", false)),
+    ("privacy", icon!("options" / "privacy", false)),
+    ("about", icon!("options" / "about", false)),
 ];
 
-/// The 16 px icon of a section's sub-page, by its index in `Section::pages()` (the tables
-/// above are in the same order as nav.rs's lists).
-pub fn page(s: Section, i: usize) -> Option<&'static Icon> {
-    match s {
-        Section::SysInfo => SYSINFO.get(i),
-        Section::Tools => TOOLS.get(i),
-        Section::Options => OPTIONS.get(i),
-        _ => None,
-    }
+/// The 16 px icon of a section's sub-page, by the page's id.
+pub fn page(s: Section, id: &str) -> Option<&'static Icon> {
+    let table: &'static [(&str, Icon)] = match s {
+        Section::SysInfo => &SYSINFO,
+        Section::Tools => &TOOLS,
+        Section::Options => &OPTIONS,
+        _ => return None,
+    };
+    table.iter().find(|(p, _)| *p == id).map(|(_, icon)| icon)
 }
 
 /// Draws `icon` over `r` (a square, in points), in `tint` if it is a mask. The icon is made at
@@ -249,24 +251,47 @@ mod tests {
             &HERO_HEART,
             &BULB,
         ]);
-        v.extend(SYSINFO.iter().chain(&TOOLS).chain(&OPTIONS));
+        v.extend(
+            SYSINFO
+                .iter()
+                .chain(&TOOLS)
+                .chain(&OPTIONS)
+                .map(|(_, icon)| icon),
+        );
         v
     }
 
     #[test]
     fn every_sub_page_has_its_icon() {
-        // The tables follow nav.rs's lists one for one.
-        for (s, pages) in [
-            (Section::SysInfo, SYSINFO_PAGES),
-            (Section::Tools, TOOL_PAGES),
-            (Section::Options, OPTION_PAGES),
+        for (s, pages, table) in [
+            (Section::SysInfo, SYSINFO_PAGES, &SYSINFO[..]),
+            (Section::Tools, TOOL_PAGES, &TOOLS[..]),
+            (Section::Options, OPTION_PAGES, &OPTIONS[..]),
         ] {
-            for i in 0..pages.len() {
-                assert!(page(s, i).is_some(), "{s:?} page {i}");
+            // Each page finds its icon by its own id, wherever nav.rs lists it...
+            for p in pages {
+                assert!(page(s, p.id).is_some(), "{s:?}: no icon for {}", p.id);
             }
-            assert!(page(s, pages.len()).is_none());
+            // ...and each icon is some page's: none for a page that isn't there, none twice.
+            for (id, _) in table {
+                let n = pages.iter().filter(|p| p.id == *id).count();
+                assert_eq!(n, 1, "{s:?}: the icon for {id} matches {n} pages");
+            }
+            assert_eq!(table.len(), pages.len(), "{s:?}");
         }
-        assert!(page(Section::Custom, 0).is_none());
+        assert!(page(Section::Custom, "settings").is_none());
+        assert!(page(Section::Tools, "settings").is_none());
+    }
+
+    #[test]
+    fn each_page_icon_is_the_drawing_made_for_that_page() {
+        // An icon's file is named for its page (Disk Analyzer's is `diskanalyzer`), so a line of
+        // the tables can't pair one page's id with another page's drawing.
+        for (id, icon) in SYSINFO.iter().chain(&TOOLS).chain(&OPTIONS) {
+            let file = icon.name.rsplit('/').next().unwrap_or_default();
+            let same = file == *id || (*id, file) == ("analyzer", "diskanalyzer");
+            assert!(same, "page {id} has {}", icon.name);
+        }
     }
 
     #[test]
@@ -294,6 +319,28 @@ mod tests {
                 let ink = im.pixels.iter().filter(|c| c.a() > 0).count();
                 assert!(ink > (px * px / 8) as usize, "{} at {px}: {ink}", icon.name);
             }
+        }
+    }
+
+    #[test]
+    fn the_heart_is_made_from_a_larger_master_up_to_300_percent() {
+        // 96 px at 100 %: 240 px at 250 %, 288 px at 300 %; none of them stretches the master.
+        let master = image::load_from_memory(HERO_HEART.png).unwrap();
+        assert!(master.width() >= 288, "{}", master.width());
+        for px in [96, 120, 144, 192, 240, 288] {
+            let im = resample(&HERO_HEART, px);
+            assert_eq!(im.size, [px as usize, px as usize]);
+            // Still a white mask with firm edges at every size.
+            for c in &im.pixels {
+                assert_eq!([c.r(), c.g(), c.b()], [c.a(); 3], "at {px}");
+            }
+            let solid = im.pixels.iter().filter(|c| c.a() == 255).count();
+            let edge = im
+                .pixels
+                .iter()
+                .filter(|c| c.a() > 0 && c.a() < 255)
+                .count();
+            assert!(solid > 3 * edge, "at {px}: {solid} solid, {edge} edge");
         }
     }
 
