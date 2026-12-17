@@ -863,6 +863,63 @@ fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
     })
 }
 
+/// Each drive letter on a fixed disk, with its size and free space.
+fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
+    };
+    const DRIVE_FIXED: u32 = 3;
+    let mut buf = [0u16; 512];
+    // SAFETY: `buf` holds 512 characters.
+    let n = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) } as usize;
+    if n == 0 || n > buf.len() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for root in buf[..n].split(|&c| c == 0).filter(|r| !r.is_empty()) {
+        let mut w = root.to_vec();
+        w.push(0);
+        // SAFETY: `w` is NUL-terminated.
+        if unsafe { GetDriveTypeW(w.as_ptr()) } != DRIVE_FIXED {
+            continue;
+        }
+        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+        // SAFETY: `w` is NUL-terminated; the three numbers are written.
+        if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
+            continue;
+        }
+        let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
+        // SAFETY: both buffers hold 261 characters; the other outputs are optional.
+        let ok = unsafe {
+            GetVolumeInformationW(
+                w.as_ptr(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                fs.as_mut_ptr(),
+                fs.len() as u32,
+            )
+        } != 0;
+        let text = |b: &[u16]| {
+            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            String::from_utf16_lossy(&b[..end])
+        };
+        let letter = String::from_utf16_lossy(root)
+            .trim_end_matches('\\')
+            .to_string();
+        out.push(mcl_sysinfo::live::Volume {
+            letter,
+            label: if ok { text(&label) } else { String::new() },
+            file_system: if ok { text(&fs) } else { String::new() },
+            total,
+            free,
+        });
+    }
+    out
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
