@@ -947,6 +947,10 @@ class Reads(unittest.TestCase):
                 'fn p() -> String { format!("{DIR}/../../data/x.txt") }')
         self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
 
+    def test_format_with_an_unknown_variable_names_nothing(self):
+        text = 'let p = format!("{d}/../../data/x.txt");'
+        self.assertEqual(self.scan(text, ["data/x.txt"]), set())
+
     def test_format_on_another_folder_names_nothing(self):
         text = 'format!("{}/../../data/x.txt", other)'
         self.assertEqual(self.scan(text, ["data/x.txt"]), set())
