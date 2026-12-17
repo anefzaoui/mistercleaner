@@ -695,6 +695,17 @@ impl<S: System> Engine<S> {
             Change::SetValue { key, .. } | Change::DeleteValue { key, .. } => (key.clone(), false),
             Change::DeleteKey { key } => (key.clone(), true),
             Change::HideMenuEntry { hide, .. } => (hide.value().0, false),
+            Change::RemovePackage { package } => {
+                // Only an uninstaller registered for the computer is run (HKLM: only
+                // administrators can write it).
+                let hkcu = package.id.get(..5).is_some_and(|p| {
+                    p.eq_ignore_ascii_case("HKCU\\") || p.eq_ignore_ascii_case("HKCU/")
+                });
+                if package.kind == crate::model::PackageKind::Desktop && hkcu {
+                    return Err(Refusal::UserUninstaller);
+                }
+                return Ok(Checked::default());
+            }
             _ => return Ok(Checked::default()),
         };
         // Compared in one spelling: HKCU is HKU\<SID>, the 32-bit view is WOW6432Node.
