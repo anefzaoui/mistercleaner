@@ -1,6 +1,6 @@
 //! Whether a folder can be trusted as Mister Cleaner's own (#13). Mister Cleaner always runs as
-//! administrator, while the places its data goes (`%APPDATA%`, a portable copy's folder) can be
-//! changed by any program of the user, unelevated. Such a program could put a link (a junction,
+//! administrator, while the places its data goes (the profile's application data, a portable
+//! copy's folder) can be changed by any program of the user, unelevated. Such a program could put a link (a junction,
 //! a symbolic link, a mount point) where Mister Cleaner's folder goes, and the elevated app would
 //! then write its files wherever the link points. A folder that is, or passes through, such a
 //! link is refused.

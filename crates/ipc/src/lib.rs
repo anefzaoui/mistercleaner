@@ -2,16 +2,17 @@
 //!
 //! The data folder ([`data_dir`]) is `MCL_DATA_DIR` when it is set (development and test builds
 //! only), else the `data` folder beside a portable copy (one with [`PORTABLE_MARKER`] beside the
-//! program), else `%APPDATA%\MisterCleaner`, else `%LOCALAPPDATA%\MisterCleaner`. Mister Cleaner
-//! runs as administrator, so a place that is or passes through a link (junction, symbolic link,
-//! mount point) an administrator doesn't keep is refused ([`trust`]), and the app holds the
-//! folder it takes for the run ([`take_dir`]); a profile's folder an elevated copy refuses only
-//! for who made it or who can change it is set aside and made new ([`set_folder_set_aside`]),
-//! rather than lost for good. The running app holds `instance.lock` there
-//! ([`instance_lock`]) and listens on a loopback port ([`serve`]), written with a random token to
-//! `ipc.json`; a second launch sends its command line ([`parse_args`]) there as one JSON line
-//! carrying the token ([`Handover`]), and ends. Only connections from 127.0.0.1 with the right
-//! token are taken.
+//! program), else the profile's `AppData\Roaming\MisterCleaner`, else its
+//! `AppData\Local\MisterCleaner` (fixed places in the profile the app finds,
+//! [`set_profile_folder`]). Mister Cleaner runs as administrator, so a place that is or passes
+//! through a link (junction, symbolic link, mount point) an administrator doesn't keep is refused
+//! ([`trust`]), and the app holds the folder it takes for the run ([`take_dir`]); a profile's
+//! folder an elevated copy refuses only for who made it or who can change it is set aside and made
+//! new ([`set_folder_set_aside`]), rather than lost for good. The running app holds
+//! `instance.lock` there ([`instance_lock`]) and listens on a loopback port ([`serve`]), written
+//! with a random token to `ipc.json`; a second launch sends its command line ([`parse_args`])
+//! there as one JSON line carrying the token ([`Handover`]), and ends. Only connections from
+//! 127.0.0.1 with the right token are taken.
 
 pub mod trust;
 pub mod writable;
@@ -158,10 +159,13 @@ fn full(dir: PathBuf) -> PathBuf {
 ///    with its own settings and channel (tests, screenshots). Refused, there is no data folder:
 ///    a test copy never falls back on the installed copy's;
 /// 2. the `data` folder beside a portable copy ([`PORTABLE_MARKER`]), when it can be written;
-/// 3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`. One an elevated copy
-///    refuses only for who made it or who can change it is set aside (renamed
-///    `MisterCleaner.refused-<n>`) and made new, with nothing of the old one's, rather than passed
-///    over for the next: settings never split between the two ([`set_folder_set_aside`]).
+/// 3. the profile's `AppData\Roaming\MisterCleaner`, then its `AppData\Local\MisterCleaner`:
+///    fixed places in the profile folder the app finds ([`set_profile_folder`]), not where the
+///    account's own settings say (#83). One busy only for a moment (another copy setting it
+///    aside) is waited for, up to a second (#84). One an elevated copy refuses only for who made
+///    it or who can change it is set aside (renamed `MisterCleaner.refused-<n>`) and made new,
+///    with nothing of the old one's, rather than passed over for the next: settings never split
+///    between the two ([`set_folder_set_aside`]).
 ///
 /// Why a place was passed over is kept for the app's log ([`data_dir_refused`]), and so is what
 /// was set aside ([`data_dir_set_aside`]) and whether the folder was made now
