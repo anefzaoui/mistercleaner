@@ -375,6 +375,21 @@ mod tests {
         assert!(!Choice::Light.dark(true));
     }
 
+    #[test]
+    fn the_title_bar_is_set_again_when_windows_drew_it_in_the_other_theme() {
+        // A light app on a dark Windows: Windows drew the title bar dark after the app set it.
+        assert!(title_bar_stale(false, false, Some(true)));
+        assert!(title_bar_stale(true, false, Some(false)));
+        // Drawn as the app wants: nothing to do, until the theme changes.
+        assert!(!title_bar_stale(false, false, Some(false)));
+        assert!(!title_bar_stale(true, false, Some(true)));
+        assert!(title_bar_stale(true, true, Some(true)));
+        // Windows 7 and 8 can't say: set on a change only, never on every frame.
+        assert!(title_bar_stale(false, true, None));
+        assert!(!title_bar_stale(false, false, None));
+        assert!(!title_bar_stale(true, false, None));
+    }
+
     /// WCAG's relative luminance and contrast ratio.
     fn contrast(a: Color32, b: Color32) -> f32 {
         let l = |c: Color32| {
