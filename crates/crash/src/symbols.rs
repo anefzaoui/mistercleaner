@@ -88,6 +88,59 @@ mod tests {
         assert!(asset_name("0.2.3").ends_with(".zip"));
     }
 
+    fn zip_of(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let o = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (name, bytes) in entries {
+                w.start_file(*name, o).unwrap();
+                std::io::Write::write_all(&mut w, bytes).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    /// A zip that unpacks to more than the store takes (a zip bomb: a few kB that unpack to
+    /// gigabytes) is refused once an entry, or all of them together, pass the limits; what
+    /// passed them is not left half written.
+    #[test]
+    fn a_zip_bomb_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let big = vec![0u8; 64 * 1024];
+        let limits = Limits {
+            entry: 16 * 1024,
+            total: 1 << 20,
+            entries: 100,
+        };
+        let one = zip_of(&[("app.pdb/A/app.sym", &big)]);
+        assert!(one.len() < 4096, "the bomb is small: {}", one.len());
+        let dir = tmp.path().join("one");
+        assert!(extract_within(&one, &dir, &limits).is_err());
+        assert!(!dir.join("app.pdb/A/app.sym").exists(), "a cut entry was left");
+        // Each entry within its limit, all of them together past the total.
+        let small = vec![0u8; 12 * 1024];
+        let many: Vec<(String, &[u8])> = (0..100)
+            .map(|i| (format!("m{i}.pdb/A/m{i}.sym"), small.as_slice()))
+            .collect();
+        let refs: Vec<(&str, &[u8])> = many.iter().map(|(n, b)| (n.as_str(), *b)).collect();
+        let lots = zip_of(&refs);
+        assert!(extract_within(&lots, &tmp.path().join("lots"), &limits).is_err());
+        // Too many entries.
+        let names: Vec<String> = (0..101).map(|i| format!("e{i}.sym")).collect();
+        let refs: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        assert!(extract_within(&zip_of(&refs), &tmp.path().join("count"), &limits).is_err());
+        // Within every limit: unpacked.
+        let fine = zip_of(&[("app.pdb/A/app.sym", &small)]);
+        extract_within(&fine, &tmp.path().join("fine"), &limits).unwrap();
+        assert_eq!(
+            std::fs::read(tmp.path().join("fine/app.pdb/A/app.sym")).unwrap(),
+            small
+        );
+    }
+
     #[test]
     fn a_zip_lands_in_the_store_and_counts_as_had() {
         let tmp = tempfile::tempdir().unwrap();
