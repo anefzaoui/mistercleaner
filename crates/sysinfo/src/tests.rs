@@ -108,3 +108,17 @@ fn pieces_are_in_reading_order() {
     assert_eq!(all[13], Piece::Cell(1, 0, 0, 0));
     assert_eq!(*all.last().unwrap(), Piece::Cell(1, 0, 2, 2));
 }
+
+#[test]
+fn select_all_copies_the_whole_page() {
+    let p = fixture();
+    let texts: Vec<String> = copy::pieces(&p).into_iter().map(|(_, t)| t).collect();
+    let sel = Selection::all(&texts);
+    assert_eq!(sel.text(&p, false), WHOLE);
+    // Selected backwards, the same.
+    let back = Selection {
+        anchor: sel.focus,
+        focus: sel.anchor,
+    };
+    assert_eq!(back.text(&p, false), WHOLE);
+}
