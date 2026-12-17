@@ -1749,8 +1749,8 @@ impl<S: System> Engine<S> {
             }
             Change::Truncate { path, .. } => {
                 let copy = self.held_or_err(at, step)?;
-                let id = expect_id(self.sys.file_id(path)?)?;
-                self.sys.write_back(&copy, path, id)?;
+                // The file the change emptied, and no other.
+                self.sys.write_back(&copy, path, expect_id(step.id)?)?;
                 // The copy isn't needed any more; a purge removes it if this fails.
                 let _ = self.sys.delete_tree(&copy);
                 Ok(())
