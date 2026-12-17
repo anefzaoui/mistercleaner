@@ -67,8 +67,16 @@ fn with_drawn<R>(
     CACHE.with(|c| {
         let mut map = c.borrow_mut();
         let d = map.entry(key).or_insert_with(|| {
-            let g =
-                crate::win32::gdi_text(s, st.face, st.px, st.bold, st.underline, rgb(fg), rgb(bg));
+            let g = crate::win32::gdi_text(
+                s,
+                st.face,
+                st.px,
+                st.bold,
+                st.underline,
+                rgb(fg),
+                rgb(bg),
+                crate::win32::GDI_PAD,
+            );
             let img = egui::ColorImage::from_rgba_unmultiplied([g.w, g.h], &g.rgba);
             let tex = ctx.load_texture(format!("text:{s}"), img, egui::TextureOptions::NEAREST);
             Drawn {
@@ -181,7 +189,16 @@ fn fallback_font(st: Style) -> egui::FontId {
 /// to its text cell, to turn a measured ink position into a cell position (docs/spec/).
 #[cfg(windows)]
 pub fn measure(face: &str, px: i32, bold: bool, s: &str) {
-    let g = crate::win32::gdi_text(s, face, px, bold, false, [0, 0, 0], [255, 255, 255]);
+    let g = crate::win32::gdi_text(
+        s,
+        face,
+        px,
+        bold,
+        false,
+        [0, 0, 0],
+        [255, 255, 255],
+        crate::win32::GDI_PAD,
+    );
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
     for y in 0..g.h {
         for x in 0..g.w {
