@@ -84,8 +84,10 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 - 📋 **Health Check**, every **Tools** page and every **Options** page laid out exactly: they
   show a first form today, and wait on measured reference screens
   ([#3](https://github.com/anefzaoui/mistercleaner/issues/3)).
-- 📋 **Dark mode** for the whole app: follow Windows, light or dark
-  ([#39](https://github.com/anefzaoui/mistercleaner/issues/39)).
+- 🔄 **Dark mode** for the whole app: it follows Windows, or light or dark by choice; the title
+  bar in light mode on a dark Windows comes next
+  ([#39](https://github.com/anefzaoui/mistercleaner/issues/39),
+  [#67](https://github.com/anefzaoui/mistercleaner/issues/67)).
 - 📋 New icons for every section, list and tool, our own artwork
   ([#38](https://github.com/anefzaoui/mistercleaner/issues/38)).
 - 📋 ClearType text drawn by the interface library itself
