@@ -13,6 +13,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
@@ -68,12 +70,49 @@ impl Default for Limits {
     }
 }
 
-/// Which limit stopped Analyze.
+/// Which limit stopped Analyze, or whether the caller did ([`Progress::cancel`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stopped {
     Entries,
     Targets,
     Time,
+    Cancelled,
+}
+
+/// A running Analyze's progress, shared with another thread (a window showing it): how many
+/// items it has started and how many folder entries it has looked at, and a way to stop it. Analyze
+/// on a thread of its own reports here; the window reads it each frame and never waits for it.
+#[derive(Debug, Default)]
+pub struct Progress {
+    cancel: AtomicBool,
+    items: AtomicUsize,
+    entries: AtomicU64,
+}
+
+impl Progress {
+    pub fn new() -> Arc<Progress> {
+        Arc::new(Progress::default())
+    }
+
+    /// Asks Analyze to stop as soon as it can. What it found until then is kept, and
+    /// [`Analysis::stopped`] says [`Stopped::Cancelled`].
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// The items started so far (the one in progress included).
+    pub fn items_started(&self) -> usize {
+        self.items.load(Ordering::Relaxed)
+    }
+
+    /// The folder entries looked at so far.
+    pub fn entries_seen(&self) -> u64 {
+        self.entries.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -82,6 +121,8 @@ pub struct Options {
     /// (its program and data folders, its backups).
     pub protected: Vec<PathBuf>,
     pub limits: Limits,
+    /// Where Analyze reports how far it is, and looks whether it should stop.
+    pub progress: Option<Arc<Progress>>,
 }
 
 /// What was left out, and why.
