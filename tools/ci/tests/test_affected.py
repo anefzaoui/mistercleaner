@@ -1173,6 +1173,10 @@ class Reads(unittest.TestCase):
             ("t-a", "tools/helper.rs", "tools/words.txt"),
             ("t-a", "tools/main.rs", "tools/helper.rs")])
 
+    def test_module_in_its_own_folder(self):
+        found = self.outside_bin({"tools/main.rs": "pub mod sub;", "tools/sub/mod.rs": ""})
+        self.assertIn(("t-a", "tools/main.rs", "tools/sub/mod.rs"), found)
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
