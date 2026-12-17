@@ -41,9 +41,9 @@ sections of the same window. Start with [README.md](README.md), [ROADMAP.md](ROA
    whole system end to end after each change. How: the `verify` skill
    (`.claude/skills/verify`); what to check by what a diff touches: [REVIEW.md](REVIEW.md). Every
    change says `Verified:` and `Not verified:`.
-7. Every change updates [ROADMAP.md](ROADMAP.md) (move its item, keep statuses true) and, until
-   the project has an issue tracker, logs the request in [notes/REQUESTS.md](notes/REQUESTS.md)
-   in the owner's words with the date.
+7. Every change updates [ROADMAP.md](ROADMAP.md) (move its item, keep statuses true). Every request
+   is an issue on GitHub (anefzaoui/mistercleaner) before the first change, in public-safe words;
+   commits and PRs name it ("Refs #n").
 8. Build output, VMs, ISOs and recordings go where the maintainer's machine keeps them
    (`tools/dev/local.ps1`, git-ignored, and the private notes), never filling the system disk.
 

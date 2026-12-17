@@ -1,7 +1,7 @@
 # Requests
 
-Until the project has an issue tracker, every request is logged here in the owner's words (public-
-safe), with the date, then its plan, decisions and evidence as they happen.
+Requests now live as issues on https://github.com/anefzaoui/mistercleaner/issues (R1 is #1, R2 is
+#2, R3's capture work is #3). This file keeps the first ones, as they were logged before the repo.
 
 ## R1 — 2026-12-17 — Start the project; first UI as fast as possible
 
