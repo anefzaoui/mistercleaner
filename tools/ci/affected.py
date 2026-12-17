@@ -9,3 +9,7 @@ Ported from Mister Download Manager's tools/ci/affected.py and cut to what Miste
 system (Windows) and Rust crates only. Like Chromium's `gn analyze`, the changed files are mapped
 to the crates that own them or read them, then to every crate that depends on those (the
 workspace's manifests, dev-dependencies included).
+Anything it can't decide runs everything. A full run is chosen for every event but a pull request
+(main's pushes, the nightly, manual runs), for a root file (Cargo.lock, the toolchain, the CI
+workflow, this analyzer), for a file no rule knows, and for any error (a missing base, git failing,
+a manifest it can't read, a bug here). It never exits non-zero: a failure is a full run, said so.
