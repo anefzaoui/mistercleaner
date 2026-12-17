@@ -382,6 +382,15 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.affected["t-app"],
                          "may build t-winit through an outside crate ([patch] or [replace])")
 
+    def test_member_patched_in_by_the_cargo_configuration_runs_every_member(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"winit": "", "app": '[dependencies]\neframe = "0.37"\n',
+                                         "lone": ""},
+                             config={"config.toml": '[patch.crates-io]\n'
+                                                    'winit = { path = "crates/winit" }\n'})
+            d = affected.analyze(["crates/winit/src/lib.rs"], affected.load_graph(root))
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-lone -p t-winit")
+
     def test_replaced_member_runs_every_member(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = workspace(Path(tmp), {"fork": "", "app": "", "lone": ""},
