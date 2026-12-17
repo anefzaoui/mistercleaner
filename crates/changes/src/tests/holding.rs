@@ -373,3 +373,42 @@ fn a_forged_holding_path_in_the_journal_is_never_deleted() {
     );
     drop(engine);
 }
+
+/// The holding area takes only what is on its own volume: a move there is a rename, which
+/// keeps everything a file has and can't fill another drive. A file elsewhere is refused, and
+/// so is one whose file system gives no identity to check.
+#[test]
+fn only_what_is_on_the_holding_areas_volume_is_taken() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"E:\Cache\x.tmp"), 1);
+    env.fake.put_file(&p(r"E:\Cache\y.log"), 1);
+    env.fake.put_file(&p(r"D:\Cache\z.tmp"), 1);
+    env.fake.put_dir(&p(r"D:\Stick"));
+    env.fake.put_file(&p(r"D:\Stick\w.tmp"), 1);
+    env.fake.without_ids(&p(r"D:\Stick"));
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            Change::remove(p(r"E:\Cache\x.tmp")),
+            Change::Truncate {
+                path: p(r"E:\Cache\y.log"),
+                root: None,
+            },
+            Change::remove(p(r"D:\Cache\z.tmp")),
+            Change::remove(p(r"D:\Stick\w.tmp")),
+        ],
+    );
+    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    assert_eq!(
+        actions,
+        vec![
+            Action::Refused(Refusal::OtherVolume),
+            Action::Refused(Refusal::OtherVolume),
+            Action::Apply,
+            Action::Refused(Refusal::NoIdentity),
+        ]
+    );
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.done, vec![3]);
+}
