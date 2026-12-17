@@ -2112,6 +2112,16 @@ pub mod icon {
             let p = icon_pixels(2, 1, Some(&color), Some(&rows(&["01"])), None);
             assert_eq!(p.rgba, vec![255, 0, 0, 128, 0, 255, 0, 255]);
         }
+
+        #[test]
+        fn a_colour_icon_without_alpha_takes_the_mask() {
+            let color = [10, 20, 30, 0, 40, 50, 60, 0];
+            let p = icon_pixels(2, 1, Some(&color), Some(&rows(&["10"])), None);
+            assert_eq!(p.rgba, vec![30, 20, 10, 0, 60, 50, 40, 255]);
+            // No mask at all: opaque.
+            let p = icon_pixels(2, 1, Some(&color), None, None);
+            assert_eq!(p.rgba[3], 255);
+        }
     }
 }
 
