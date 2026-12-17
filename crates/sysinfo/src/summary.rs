@@ -104,6 +104,27 @@ fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) ->
             .iter()
             .map(|d| device_row("Drive", d, icon::CDROM))
             .collect(),
+        "network" => match now {
+            Some(l) if !l.nets.is_empty() => l
+                .nets
+                .iter()
+                .map(|n| {
+                    Row::new(
+                        n.alias.clone(),
+                        format!(
+                            "{}: {} link, receiving {}, sending {}",
+                            n.description,
+                            live::link(n.link_bps),
+                            live::rate(n.receive),
+                            live::rate(n.send)
+                        ),
+                    )
+                    .icon(icon::NET)
+                })
+                .collect(),
+            Some(_) => vec![Row::new("Connections", "none is up")],
+            None => vec![Row::missing("Connections", READING)],
+        },
         _ => vec![Row::missing("Details", LATER)],
     }
 }
