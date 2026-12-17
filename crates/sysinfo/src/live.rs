@@ -91,3 +91,13 @@ pub fn uptime(s: u64) -> String {
         _ => format!("{d} days {h} h {m} min"),
     }
 }
+
+/// A transfer rate: "0 KB/s", "12.5 KB/s", "3.2 MB/s".
+pub fn rate(bytes_per_s: f64) -> String {
+    let kb = bytes_per_s / 1024.0;
+    if kb < 1024.0 {
+        format!("{:.1} KB/s", kb).replace(".0 ", " ")
+    } else {
+        format!("{:.1} MB/s", kb / 1024.0).replace(".0 ", " ")
+    }
+}
