@@ -173,7 +173,7 @@ struct Textures {
 /// steepened by 1.25) and, for colour icons, a light unsharp mask (sigma 0.8, 50 %).
 fn resample(icon: &Icon, px: u32) -> egui::ColorImage {
     let master = image::load_from_memory(icon.png)
-        .expect("the bundled icons are valid PNGs")
+        .expect("every bundled icon is a valid PNG file")
         .to_rgba8();
     let pre: ImageBuffer<Rgba<f32>, Vec<f32>> =
         ImageBuffer::from_fn(master.width(), master.height(), |x, y| {
