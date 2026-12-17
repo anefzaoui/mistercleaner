@@ -11,7 +11,7 @@
 //!
 //! A folder may be written by another path than its variable's: a folder held open gives its
 //! real path, links resolved (the data folder's, on a profile moved to another disk by a
-//! junction: `D:\Ann\...` for `C:\Users\Ann\...`), and a share's path may come as
+//! junction: `D:\<name>\...` for `C:\Users\<name>\...`), and a share's path may come as
 //! `\\?\UNC\server\share\...`. This account's folders are found by those too
 //! ([`Homes::of_this_account`] asks the disk once, when the log starts).
 
@@ -48,9 +48,9 @@ impl Homes {
     }
 
     /// [`Homes::from_vars`], with `real` giving the path a folder really has, links resolved: a
-    /// profile moved to another disk by a junction (`C:\Users\Ann` is `D:\Ann`) shows in a line by
-    /// that path too (a folder held open gives its real path, as the data folder's does). `None`
-    /// when it has no other.
+    /// profile moved to another disk by a junction (`C:\Users\<name>` is `D:\<name>`) shows in
+    /// a line by that path too (a folder held open gives its real path, as the data folder's
+    /// does). `None` when it has no other.
     ///
     /// Asked of the home folders, of the application data folders (that folder alone may have
     /// moved: its real path's part before `\AppData` is a home too) and of the folders that hold
