@@ -109,3 +109,23 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("peripherals", "Peripherals"),
     ("network", "Network"),
 ];
+
+/// The Summary page; `cpu` is None while the CPU's facts are read.
+pub fn page(b: &Basics, cpu: Option<&CpuFacts>) -> Page {
+    let sections = CATEGORIES
+        .iter()
+        .map(|(id, title)| Section {
+            title: (*title).to_string(),
+            icon: Some((*id).to_string()),
+            items: rows_for(id, b, cpu)
+                .into_iter()
+                .map(|r| Item::Row(r.link(*id)))
+                .collect(),
+        })
+        .collect();
+    Page {
+        id: "summary".into(),
+        title: "Summary".into(),
+        sections,
+    }
+}
