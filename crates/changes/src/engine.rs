@@ -79,6 +79,9 @@ pub enum Refusal {
     DotPart,
     /// The path isn't Unicode, so the journal couldn't record it exactly.
     NotUnicode,
+    /// The path names a stream of a file or folder (`file:name`, `file::$DATA`,
+    /// `folder::$INDEX_ALLOCATION`): a `:` after the drive's.
+    Stream,
     /// An earlier change of the same batch touches the same thing (`seq`).
     Overlaps(u32),
     /// An empty folder's removal names a file.
@@ -119,6 +122,7 @@ impl fmt::Display for Refusal {
             Refusal::NotAbsolute => f.write_str("not a full path"),
             Refusal::DotPart => f.write_str("its path has a \".\" or \"..\" part"),
             Refusal::NotUnicode => f.write_str("its name can't be recorded exactly"),
+            Refusal::Stream => f.write_str("its path names a stream (a \":\" in a name)"),
             Refusal::Overlaps(seq) => write!(f, "change {seq} of this batch already touches it"),
             Refusal::NotAFolder => f.write_str("it isn't a folder"),
             Refusal::NotAFile => f.write_str("it isn't a file"),
