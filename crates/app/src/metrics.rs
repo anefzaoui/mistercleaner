@@ -1,8 +1,10 @@
-//! Every measured size and position of the main window, in one place, in physical
+//! Every measured size, position and colour of the main window, in one place, in physical
 //! pixels at 100 % scale (1 point = 1 pixel at 96 DPI), from the client area's top-left. Values
 //! come from our measured spec (docs/spec/); text positions are the text cell's top-left (the
 //! pen), worked out from measured ink with `mistercleaner --measure`. A change here is checked
-//! side by side (verify skill §3). Colours are in theme.rs, one table per theme.
+//! side by side (verify skill §3).
+
+use egui::Color32;
 
 /// The window's client area (inside the system frame). The reference is 1008 x 669 with five
 /// sidebar items; Mister Cleaner's extra section (System Info) adds its item's height, so every
@@ -12,6 +14,9 @@ pub const CLIENT_H: f32 = 669.0 + SIDEBAR_PITCH;
 
 // Header band across the top.
 pub const HEADER_H: f32 = 60.0;
+pub const HEADER_BG: Color32 = Color32::from_rgb(0x4D, 0x4D, 0x4D);
+pub const HEADER_TITLE: Color32 = Color32::WHITE;
+pub const HEADER_SUB: Color32 = Color32::from_rgb(0xB6, 0xB6, 0xB6);
 /// The logo's square (header-50.png drawn 1:1): x, y, side. The reference's logo spans x 28-76,
 /// y 7-52.
 pub const LOGO: (f32, f32, f32) = (27.0, 5.0, 50.0);
@@ -30,6 +35,11 @@ pub const LINK_RIGHT_MARGIN: f32 = 25.0;
 
 // Left sidebar.
 pub const SIDEBAR_W: f32 = 106.0;
+pub const SIDEBAR_BG: Color32 = Color32::from_rgb(0x67, 0x67, 0x67);
+pub const SIDEBAR_SEL: Color32 = Color32::from_rgb(0x34, 0x74, 0xD0);
+pub const SIDEBAR_HOVER: Color32 = Color32::from_rgb(0x74, 0x74, 0x74);
+pub const SIDEBAR_SEP: Color32 = Color32::from_rgb(0x72, 0x72, 0x72);
+pub const SIDEBAR_LABEL: Color32 = Color32::WHITE;
 /// Items repeat every 82 px: 81 px and a 1 px separator.
 pub const SIDEBAR_PITCH: f32 = 82.0;
 /// Labels and icons are centred on this x (DT_CENTER over x 1-105, rounded down).
@@ -57,6 +67,15 @@ pub const SIDEBAR_ICON_CX: f32 = 53.0;
 
 /// The selected item draws its icon and label 1 px right and 1 px down (pressed).
 pub const SIDEBAR_SEL_SHIFT: f32 = 1.0;
+
+// Content area.
+pub const CONTENT_BG: Color32 = Color32::WHITE;
+pub const TEXT: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
+pub const TEXT_DIM: Color32 = Color32::from_rgb(0x80, 0x80, 0x80);
+pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xD5, 0xD5);
+pub const ACCENT: Color32 = Color32::from_rgb(0x34, 0x74, 0xD0);
+pub const BUTTON_BG: Color32 = Color32::from_rgb(0xE1, 0xE1, 0xE1);
+pub const BUTTON_BORDER: Color32 = Color32::from_rgb(0xAD, 0xAD, 0xAD);
 
 // Fonts (sizes in pixels), for egui-drawn text not yet moved to GDI (text.rs).
 pub const FONT_UI: f32 = 12.0;

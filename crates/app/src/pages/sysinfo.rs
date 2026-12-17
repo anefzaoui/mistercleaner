@@ -1,5 +1,5 @@
-//! System Info (Speccy's jobs) in Speccy's look: inset panels, Verdana 11 px, blue headings;
-//! dark panels in the dark theme, our own light ones in the light theme (theme.rs). A list of parts on the left, the selected part's details on the right (Summary
+//! System Info (Speccy's jobs) in Speccy's look: dark inset panels, Verdana 11 px, light-blue
+//! headings. A list of parts on the left, the selected part's details on the right (Summary
 //! shows every part). Positions are measured on the reference's own window and placed at the
 //! same offsets inside the content area; the details panel takes the extra room.
 
@@ -8,7 +8,6 @@ use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 use super::{Facts, PageState};
 use crate::nav::{Page, SYSINFO};
 use crate::text::{self, Style};
-use crate::theme;
 
 const VERDANA: Style = Style {
     face: "Verdana",
@@ -16,22 +15,35 @@ const VERDANA: Style = Style {
     bold: false,
     underline: false,
 };
+const BG: Color32 = Color32::from_rgb(0x50, 0x50, 0x50);
+const PANEL: Color32 = Color32::from_rgb(0x51, 0x51, 0x51);
+/// The inset border, outside in: one light line, then four steps from dark to the panel's colour.
+const RINGS: [Color32; 5] = [
+    Color32::from_rgb(0x64, 0x64, 0x64),
+    Color32::from_rgb(0x40, 0x40, 0x40),
+    Color32::from_rgb(0x46, 0x46, 0x46),
+    Color32::from_rgb(0x4A, 0x4A, 0x4A),
+    Color32::from_rgb(0x4E, 0x4E, 0x4E),
+];
+const HEADING: Color32 = Color32::from_rgb(0x87, 0xCE, 0xFA);
+const VALUE: Color32 = Color32::WHITE;
+const DIM: Color32 = Color32::from_rgb(0xB0, 0xB0, 0xB0);
+const HOVER: Color32 = Color32::from_rgb(0x5C, 0x5C, 0x5C);
+
 fn px(ui: &Ui, r: Rect, c: Color32) {
     crate::widgets::fill_px(ui, r, c);
 }
 
-/// An inset panel over `r` (outer edge included).
+/// A dark inset panel over `r` (outer edge included).
 fn panel(ui: &Ui, r: Rect) {
-    let s = &theme::get().sysinfo;
-    for (i, c) in s.rings.iter().enumerate() {
+    for (i, c) in RINGS.iter().enumerate() {
         px(ui, r.shrink(i as f32), *c);
     }
-    px(ui, r.shrink(s.rings.len() as f32), s.panel);
+    px(ui, r.shrink(RINGS.len() as f32), PANEL);
 }
 
 pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<usize> {
-    let s = &theme::get().sysinfo;
-    px(ui, r, s.bg);
+    px(ui, r, BG);
     let o = r.min;
     // Parts list: the reference's panel spans (7,7)-(170,317) of its window.
     let nav = Rect::from_min_max(o + vec2(7.0, 7.0), o + vec2(171.0, 318.0));
@@ -48,16 +60,12 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
             picked = Some(i);
         }
         let sel = picked.unwrap_or(page) == i;
-        let bg = if sel || resp.hovered() {
-            s.hover
-        } else {
-            s.panel
-        };
-        if bg != s.panel {
+        let bg = if sel || resp.hovered() { HOVER } else { PANEL };
+        if bg != PANEL {
             px(ui, row, bg);
         }
         part_icon(ui, pos2(o.x + 25.0, top - 1.0), i, bg);
-        text::draw(ui, pos2(o.x + 50.0, top), pg.label, VERDANA, s.heading, bg);
+        text::draw(ui, pos2(o.x + 50.0, top), pg.label, VERDANA, HEADING, bg);
     }
     // Details: the reference's panel starts at (183,7); here it runs to the content's edges.
     let details = Rect::from_min_max(o + vec2(183.0, 7.0), r.max - vec2(7.0, 7.0));
@@ -74,15 +82,8 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
     ui.set_clip_rect(details.shrink(5.0).intersect(clip));
     for i in parts {
         let pg: Page = SYSINFO[i];
-        part_icon(ui, pos2(o.x + 199.0, y - 1.0), i, s.panel);
-        text::draw(
-            ui,
-            pos2(o.x + 225.0, y),
-            pg.label,
-            VERDANA,
-            s.heading,
-            s.panel,
-        );
+        part_icon(ui, pos2(o.x + 199.0, y - 1.0), i, PANEL);
+        text::draw(ui, pos2(o.x + 225.0, y), pg.label, VERDANA, HEADING, PANEL);
         let lines = values(facts, pg.id);
         let mut vy = y + 16.0;
         for (line, known) in &lines {
@@ -91,8 +92,8 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
                 pos2(o.x + 245.0, vy),
                 line,
                 VERDANA,
-                if *known { s.value } else { s.dim },
-                s.panel,
+                if *known { VALUE } else { DIM },
+                PANEL,
             );
             vy += 13.0;
         }
@@ -126,12 +127,11 @@ fn values(f: &Facts, id: &str) -> Vec<(String, bool)> {
 
 /// Our own 16 px icons for the parts (simple shapes in the panel's palette).
 fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
-    let s = &theme::get().sysinfo;
     let p = ui.painter();
     let r = Rect::from_min_size(at, vec2(16.0, 16.0));
     let c = r.center();
-    let light = s.icon;
-    let green = s.icon_green;
+    let light = Color32::from_rgb(0xD8, 0xD8, 0xD8);
+    let green = Color32::from_rgb(0x6C, 0xC0, 0x4A);
     match SYSINFO[i].id {
         "summary" => {
             px(
@@ -148,7 +148,12 @@ fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
             }
         }
         "os" => {
-            for (k, col) in s.icon_os.into_iter().enumerate() {
+            for (k, col) in [
+                (0, Color32::from_rgb(0xF2, 0x50, 0x22)),
+                (1, Color32::from_rgb(0x7F, 0xBA, 0x00)),
+                (2, Color32::from_rgb(0x00, 0xA4, 0xEF)),
+                (3, Color32::from_rgb(0xFF, 0xB9, 0x00)),
+            ] {
                 let (dx, dy) = ((k % 2) as f32 * 7.0, (k / 2) as f32 * 7.0);
                 px(
                     ui,
@@ -171,7 +176,7 @@ fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
                 px(
                     ui,
                     Rect::from_min_size(at + vec2(2.0 + 4.0 * k as f32, 6.0), vec2(2.0, 4.0)),
-                    s.icon_slot,
+                    Color32::from_rgb(0x20, 0x20, 0x20),
                 );
             }
         }
@@ -180,7 +185,7 @@ fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
             px(
                 ui,
                 Rect::from_min_size(at + vec2(4.0, 4.0), vec2(5.0, 5.0)),
-                s.icon_chip,
+                Color32::from_rgb(0x30, 0x30, 0x30),
             );
         }
         "graphics" => {
@@ -192,7 +197,7 @@ fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
             px(
                 ui,
                 Rect::from_min_size(at + vec2(2.0, 3.0), vec2(12.0, 7.0)),
-                s.icon_screen,
+                Color32::from_rgb(0x2E, 0x7D, 0xC8),
             );
             px(
                 ui,
@@ -206,14 +211,14 @@ fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
                 Rect::from_min_size(at + vec2(1.0, 3.0), vec2(14.0, 10.0)),
                 light,
             );
-            p.circle_filled(c, 3.0, s.icon_hub);
+            p.circle_filled(c, 3.0, Color32::from_rgb(0x90, 0x90, 0x90));
         }
         "optical" | "audio" => {
             p.circle_filled(
                 c,
                 7.0,
                 if SYSINFO[i].id == "audio" {
-                    s.icon_audio
+                    Color32::from_rgb(0xD8, 0xB0, 0x30)
                 } else {
                     light
                 },
@@ -238,7 +243,7 @@ fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
                 px(
                     ui,
                     Rect::from_min_size(at + vec2(3.0 + 4.0 * k as f32, 6.0), vec2(2.0, 4.0)),
-                    s.icon_port,
+                    Color32::from_rgb(0x20, 0x40, 0x20),
                 );
             }
         }

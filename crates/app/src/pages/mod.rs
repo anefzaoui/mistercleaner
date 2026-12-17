@@ -1,11 +1,10 @@
 //! Each section's content, with placeholder data until its feature lands. Positions are pixels
 //! from the content area's top-left.
 
-use egui::{Rect, Sense, Ui, pos2, vec2};
+use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 
 use crate::metrics as m;
 use crate::nav::{Page, Section};
-use crate::theme;
 
 mod custom;
 mod health;
@@ -29,8 +28,6 @@ pub struct PageState {
     pub registry_sel: Option<usize>,
     /// The issues list's select-all box.
     pub registry_all: bool,
-    /// The theme the user picked (Options > Settings), until the settings store keeps it.
-    pub theme: theme::Choice,
     /// What System Info shows about this PC, read once when first needed.
     facts: Option<Facts>,
 }
@@ -84,7 +81,6 @@ impl Default for PageState {
             registry: registry::REGISTRY.iter().map(|_| true).collect(),
             registry_sel: None,
             registry_all: true,
-            theme: theme::Choice::default(),
             facts: None,
         }
     }
@@ -104,7 +100,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             if s == Section::Tools {
                 tools::tools_page(ui, body, pg);
             } else {
-                options::options_page(ui, body, pg, &mut st.theme);
+                options::options_page(ui, body, pg);
             }
             return picked;
         }
@@ -115,9 +111,8 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
 /// The second-level list of Tools and Options: buttons 150 x 34 px, every 35 px from the content
 /// area's top (measured). Their colours weren't captured yet: these follow Custom Clean's column.
 fn subnav(ui: &mut Ui, r: Rect, pages: &[Page], sel: usize) -> (Option<usize>, Rect) {
-    let t = theme::get();
     let list = Rect::from_min_size(r.min, vec2(150.0, r.height()));
-    crate::widgets::fill_px(ui, list, t.left_bg);
+    crate::widgets::fill_px(ui, list, custom::LEFT_BG);
     let mut picked = None;
     for (i, pg) in pages.iter().enumerate() {
         let item = Rect::from_min_size(r.min + vec2(0.0, 35.0 * i as f32), vec2(150.0, 34.0));
@@ -127,15 +122,19 @@ fn subnav(ui: &mut Ui, r: Rect, pages: &[Page], sel: usize) -> (Option<usize>, R
         }
         let on = picked.unwrap_or(sel) == i;
         let bg = if on {
-            t.subnav_sel
+            Color32::WHITE
         } else if resp.hovered() {
-            t.subnav_hover
+            Color32::from_rgb(0xE8, 0xE8, 0xE8)
         } else {
-            t.left_bg
+            custom::LEFT_BG
         };
         crate::widgets::fill_px(ui, item, bg);
         if on {
-            crate::widgets::fill_px(ui, Rect::from_min_size(item.min, vec2(3.0, 34.0)), t.accent);
+            crate::widgets::fill_px(
+                ui,
+                Rect::from_min_size(item.min, vec2(3.0, 34.0)),
+                m::ACCENT,
+            );
         }
         crate::text::draw(
             ui,
@@ -146,7 +145,7 @@ fn subnav(ui: &mut Ui, r: Rect, pages: &[Page], sel: usize) -> (Option<usize>, R
             } else {
                 crate::text::UI
             },
-            t.subnav_text,
+            Color32::BLACK,
             bg,
         );
     }
@@ -158,13 +157,12 @@ pub(super) fn bottom_bar(_ui: &Ui, r: Rect) -> Rect {
 }
 
 pub(super) fn heading(ui: &Ui, r: Rect, title: &str, sub: &str) {
-    let t = theme::get();
     w::text(
         ui,
         r.min + vec2(16.0, 14.0),
         title,
         bold(m::FONT_HEADING),
-        t.text,
+        m::TEXT,
     );
     if !sub.is_empty() {
         w::text(
@@ -172,7 +170,7 @@ pub(super) fn heading(ui: &Ui, r: Rect, title: &str, sub: &str) {
             r.min + vec2(16.0, 38.0),
             sub,
             font(m::FONT_UI),
-            t.text_dim,
+            m::TEXT_DIM,
         );
     }
 }

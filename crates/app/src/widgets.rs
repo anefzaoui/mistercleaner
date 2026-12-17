@@ -7,7 +7,6 @@ use egui::{
 };
 
 use crate::metrics as m;
-use crate::theme;
 
 pub fn font(px: f32) -> FontId {
     FontId::new(px, FontFamily::Proportional)
@@ -29,29 +28,28 @@ pub fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool, enabled: bool) -
             .with(("btn", label, r.min.x as i32, r.min.y as i32)),
         Sense::click(),
     );
-    let t = theme::get();
     let (bg, fg, border) = match (primary, enabled) {
-        (_, false) => (t.button_off_bg, t.text_dim, t.border),
+        (_, false) => (Color32::from_rgb(0xEE, 0xEE, 0xEE), m::TEXT_DIM, m::BORDER),
         (true, true) => (
             if resp.hovered() {
-                t.accent_hover
+                Color32::from_rgb(0x2A, 0x66, 0xBE)
             } else {
-                t.accent
+                m::ACCENT
             },
-            t.action_text,
-            t.accent,
+            Color32::WHITE,
+            m::ACCENT,
         ),
         (false, true) => (
             if resp.hovered() {
-                t.button_hover_bg
+                Color32::from_rgb(0xE5, 0xF1, 0xFB)
             } else {
-                t.button_bg
+                m::BUTTON_BG
             },
-            t.text,
+            m::TEXT,
             if resp.hovered() {
-                t.button_hover_border
+                Color32::from_rgb(0x00, 0x78, 0xD7)
             } else {
-                t.button_border
+                m::BUTTON_BORDER
             },
         ),
     };
@@ -75,15 +73,14 @@ pub fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool, enabled: bool) -
 
 /// A list view's header row with columns `(title, width)`.
 pub fn list_header(ui: &Ui, r: Rect, cols: &[(&str, f32)]) {
-    let t = theme::get();
     let p = ui.painter();
-    p.rect_filled(r, 0.0, t.content_bg);
+    p.rect_filled(r, 0.0, Color32::WHITE);
     p.line_segment(
         [
             r.left_bottom() - vec2(0.0, 0.5),
             r.right_bottom() - vec2(0.0, 0.5),
         ],
-        Stroke::new(1.0, t.border),
+        Stroke::new(1.0, m::BORDER),
     );
     let mut x = r.min.x;
     for (title, w) in cols {
@@ -92,39 +89,34 @@ pub fn list_header(ui: &Ui, r: Rect, cols: &[(&str, f32)]) {
             Align2::LEFT_CENTER,
             *title,
             font(m::FONT_UI),
-            t.text,
+            m::TEXT,
         );
         x += w;
         p.line_segment(
             [pos2(x - 0.5, r.min.y + 3.0), pos2(x - 0.5, r.max.y - 3.0)],
-            Stroke::new(1.0, t.border),
+            Stroke::new(1.0, m::BORDER),
         );
     }
 }
 
 /// An empty list body with a border, optionally with a grey hint in the middle.
 pub fn list_body(ui: &Ui, r: Rect, hint: &str) {
-    let t = theme::get();
     let p = ui.painter();
-    p.rect_filled(r, 0.0, t.content_bg);
+    p.rect_filled(r, 0.0, Color32::WHITE);
     if !hint.is_empty() {
         p.text(
             r.center(),
             Align2::CENTER_CENTER,
             hint,
             font(m::FONT_UI),
-            t.text_dim,
+            m::TEXT_DIM,
         );
     }
 }
 
 pub fn frame(ui: &Ui, r: Rect) {
-    ui.painter().rect_stroke(
-        r,
-        0.0,
-        Stroke::new(1.0, theme::get().border),
-        StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect_stroke(r, 0.0, Stroke::new(1.0, m::BORDER), StrokeKind::Inside);
 }
 
 /// A solid rectangle with exact pixel edges: drawn as a plain mesh, which egui never feathers

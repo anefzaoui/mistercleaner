@@ -8,7 +8,6 @@ mod metrics;
 mod nav;
 mod pages;
 mod text;
-mod theme;
 mod widgets;
 #[cfg(windows)]
 mod win32;
@@ -93,7 +92,7 @@ enum Role {
     Measure,
     /// `--crash-monitor ...`: the crash monitor; never becomes the app.
     CrashMonitor,
-    /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`).
+    /// The app's window (its own options: `--section`, `MCL_POS`).
     App,
 }
 
@@ -138,9 +137,6 @@ pub fn main() -> std::process::ExitCode {
 /// The main window.
 fn app() -> eframe::Result {
     let start = start_section();
-    // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Mister Cleaner")
         .with_icon(Arc::new(window_icon()))
@@ -165,10 +161,10 @@ fn app() -> eframe::Result {
         options,
         Box::new(move |cc| {
             #[cfg(windows)]
-            win32::title_bar(cc, choice.dark(app::system_dark()));
+            win32::light_title_bar(cc);
             cc.egui_ctx.set_fonts(fonts());
             cc.egui_ctx.set_visuals(egui::Visuals::light());
-            Ok(Box::new(app::App::new(start, choice)))
+            Ok(Box::new(app::App::new(start)))
         }),
     )
 }

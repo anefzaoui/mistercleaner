@@ -1,0 +1,462 @@
+//! A real freeze, panic, crash and unexplained exit, end to end: examples/crashy.rs does it, its
+//! monitor (another process: crashy started with `--crash-monitor`) writes the minidump, reads
+//! it with the example's own debug info, and the report names the function where it happened.
+//! Adapted from Mister Download Manager's `crates/crash/tests/e2e.rs`.
+#![cfg(windows)]
+
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+/// crashy's program name.
+const CRASHY: &str = "crashy.exe";
+
+/// examples/crashy, which `cargo test -p mcl-crash` builds with the tests, from `test`, this
+/// test's program. Cargo copies it to the profile's folder (target/debug/examples), which holds
+/// the test's program too: in deps/ up to Cargo 1.99, in build/mcl-crash/<hash>/out/ from Cargo
+/// 1.100. With a build folder of its own (Cargo's `build-dir`) that copy is in the target folder
+/// only; crashy's own program is then beside the test's, in build/mcl-crash/<another hash>/out/
+/// (the newest, if there are several).
+fn find_crashy(test: &Path) -> Option<PathBuf> {
+    let copied = test
+        .ancestors()
+        .map(|dir| dir.join("examples").join(CRASHY))
+        .find(|p| p.is_file());
+    copied.or_else(|| {
+        let built = test.parent()?.parent()?.parent()?;
+        std::fs::read_dir(built)
+            .ok()?
+            .flatten()
+            .map(|d| d.path().join("out").join(CRASHY))
+            .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+            .max()
+            .map(|(_, p)| p)
+    })
+}
+
+fn crashy() -> PathBuf {
+    let test = std::env::current_exe().unwrap();
+    find_crashy(&test).unwrap_or_else(|| {
+        panic!(
+            "examples/crashy is built with the tests (cargo test -p mcl-crash); none found from {}",
+            test.display()
+        )
+    })
+}
+
+/// crashy is found where each Cargo puts it, whichever Cargo runs this.
+#[test]
+fn crashy_is_found_in_each_layout() {
+    let root = tempfile::tempdir().unwrap();
+    let file = |rel: &str| {
+        let p = root.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"").unwrap();
+        p
+    };
+    let crashy = |dir: &str| root.path().join(dir).join(CRASHY);
+    // Cargo 1.99 and before.
+    let test = file("old/debug/deps/e2e-1a2b");
+    file(&format!("old/debug/examples/{CRASHY}"));
+    assert_eq!(find_crashy(&test), Some(crashy("old/debug/examples")));
+    // Cargo 1.100: the copy in examples/ first.
+    let test = file("new/debug/build/mcl-crash/1a2b/out/e2e-1a2b");
+    file(&format!("new/debug/build/mcl-crash/3c4d/out/{CRASHY}"));
+    file(&format!("new/debug/examples/{CRASHY}"));
+    assert_eq!(find_crashy(&test), Some(crashy("new/debug/examples")));
+    // A build folder of its own: the newest beside the test.
+    let test = file("build/debug/build/mcl-crash/1a2b/out/e2e-1a2b");
+    let old = file(&format!("build/debug/build/mcl-crash/5e6f/out/{CRASHY}"));
+    let earlier = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(earlier)
+        .unwrap();
+    file(&format!("build/debug/build/mcl-crash/3c4d/out/{CRASHY}"));
+    assert_eq!(
+        find_crashy(&test),
+        Some(crashy("build/debug/build/mcl-crash/3c4d/out"))
+    );
+    // None at all: said, not a wrong path.
+    assert_eq!(find_crashy(&file("none/debug/deps/e2e-1a2b")), None);
+}
+
+/// What one run of crashy left in its data folder.
+struct Run {
+    /// The report's text.
+    text: String,
+    /// The files of the crashes folder, by name.
+    files: Vec<String>,
+}
+
+/// How a run of crashy is started.
+#[derive(Default)]
+struct How<'a> {
+    /// Its monitor listens this long after it starts.
+    late: Option<Duration>,
+    env: &'a [(&'a str, String)],
+    /// Text for its log and its panic's message.
+    said: Option<String>,
+    /// Its data folder (a new temporary one when None).
+    data: Option<&'a Path>,
+}
+
+/// Run crashy in `mode` and wait (up to 90 s: reading the dump's symbols takes a while in a
+/// debug build) for its report: the report is written whole, then put in place, so the first
+/// `.txt` seen is the whole report. Then wait for crashy's monitor to be done (it leaves once the
+/// report is made), so nothing is left running and the data folder can go.
+fn run(mode: &str, how: How) -> Run {
+    let temp = tempfile::tempdir().unwrap();
+    let data = how.data.unwrap_or(temp.path());
+    /// The program, ended and reaped however the test leaves (a failed assert too).
+    struct Running(std::process::Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut cmd = Command::new(crashy());
+    cmd.arg(mode).arg(data);
+    if let Some(said) = &how.said {
+        cmd.arg(said);
+    }
+    if let Some(late) = how.late {
+        cmd.env("CRASHY_MONITOR_LATE_MS", late.as_millis().to_string());
+    }
+    cmd.envs(how.env.iter().map(|(k, v)| (k, v)));
+    cmd.stdout(Stdio::piped());
+    let mut child = Running(
+        cmd.spawn()
+            .expect("examples/crashy is built with the tests"),
+    );
+    // Its first line names its monitor.
+    let mut line = String::new();
+    let out = child.0.stdout.take().expect("crashy's output");
+    std::io::BufReader::new(out)
+        .read_line(&mut line)
+        .expect("crashy says its monitor");
+    let monitor: u32 = line
+        .trim()
+        .strip_prefix("monitor ")
+        .and_then(|pid| pid.parse().ok())
+        .filter(|&pid| pid != 0)
+        .unwrap_or_else(|| panic!("crashy's monitor didn't start: {line:?}"));
+    let crashes = data.join("crashes");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let txt = std::fs::read_dir(&crashes).ok().and_then(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .find(|p| p.extension().is_some_and(|x| x == "txt"))
+        });
+        if let Some(t) = txt {
+            let text = std::fs::read_to_string(&t).unwrap();
+            let mut files: Vec<String> = std::fs::read_dir(&crashes)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            files.sort();
+            wait_until_gone(monitor);
+            return Run { text, files };
+        }
+        if Instant::now() > deadline {
+            panic!("no report for {mode} in {}", crashes.display());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Wait until process `pid` has ended (up to a minute), asking Windows' own `tasklist`.
+fn wait_until_gone(pid: u32) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+            .output()
+            .expect("tasklist runs");
+        let listed = String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\""));
+        if !listed {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "crashy's monitor {pid} is still running a minute after its report"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn report(mode: &str) -> String {
+    run(mode, How::default()).text
+}
+
+/// The report names the functions from the program's own debug info where that is read: x86-64
+/// and ARM64 (analyze.rs). A 32-bit program's report has their addresses until the release's
+/// symbols are used; it is still written, with its signature.
+const NAMED: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
+
+/// The signature `want` where functions are named, else one of the same kind.
+fn signed(r: &str, want: &str) -> bool {
+    if NAMED {
+        r.contains(want)
+    } else {
+        // "Signature: freeze …": the kind, wherever the addresses lead.
+        r.contains(want.split(" in ").next().unwrap_or(want))
+    }
+}
+
+/// A report with a dump has its `.dmp` beside its `.txt`, of the same name, and nothing else.
+fn dump_beside(run: &Run, kind: &str) {
+    assert_eq!(run.files.len(), 2, "{:?}", run.files);
+    let dmp = &run.files[0];
+    assert!(dmp.ends_with(&format!("-{kind}.dmp")), "{:?}", run.files);
+    assert_eq!(run.files[1], dmp.replace(".dmp", ".txt"));
+    assert!(run.text.contains(&format!("Dump: {dmp}")), "{}", run.text);
+}
+
+#[test]
+fn a_freeze_reports_the_frozen_function() {
+    let r = run("freeze", How::default());
+    dump_beside(&r, "freeze");
+    let t = &r.text;
+    assert!(t.contains("The window stopped responding"), "{t}");
+    assert!(!NAMED || t.contains("crashy_frozen_here"), "{t}");
+    assert!(
+        signed(
+            t,
+            "Signature: freeze in crashy::windows::crashy_frozen_here"
+        ),
+        "{t}"
+    );
+    assert!(
+        t.contains("When it stopped answering, the window was at: crashy's frozen lock."),
+        "{t}"
+    );
+    // The log's last lines, the app's own.
+    assert!(t.contains("crashy freeze starting"), "{t}");
+}
+
+#[test]
+fn a_panic_reports_its_message_and_function() {
+    let r = run("panic", How::default());
+    dump_beside(&r, "panic");
+    let t = &r.text;
+    assert!(t.contains("crashy: a test panic"), "{t}");
+    assert!(
+        signed(t, "Signature: panic in crashy::windows::crashy_panics_here"),
+        "{t}"
+    );
+}
+
+#[test]
+fn a_native_crash_reports_where_it_crashed() {
+    let r = run("crash", How::default());
+    dump_beside(&r, "crash");
+    let t = &r.text;
+    assert!(t.contains("Description: Mister Cleaner crashed"), "{t}");
+    assert!(t.contains("EXCEPTION_ACCESS_VIOLATION_WRITE"), "{t}");
+    assert!(
+        signed(
+            t,
+            "Signature: crash in crashy::windows::crashy_crashes_here"
+        ),
+        "{t}"
+    );
+}
+
+/// A crash on another thread than the main one is reported too.
+#[test]
+fn a_native_crash_on_a_thread_reports_where_it_crashed() {
+    let t = report("thread-crash");
+    assert!(t.contains("Description: Mister Cleaner crashed"), "{t}");
+    assert!(t.contains("-- Thread that crashed: crasher ("), "{t}");
+    assert!(
+        signed(
+            &t,
+            "Signature: crash in crashy::windows::crashy_crashes_here"
+        ),
+        "{t}"
+    );
+}
+
+/// An app that goes without its clean mark, with no crash caught (ended from outside, or the
+/// system stopped it), leaves a report of its own: no dump, its log's last lines.
+#[test]
+fn an_exit_without_the_clean_mark_is_reported() {
+    let r = run("exit", How::default());
+    assert_eq!(r.files.len(), 1, "{:?}", r.files);
+    assert!(r.files[0].ends_with("-exit.txt"), "{:?}", r.files);
+    let t = &r.text;
+    assert!(
+        t.contains("Description: Mister Cleaner closed unexpectedly"),
+        "{t}"
+    );
+    assert!(t.contains("Signature: exit in unknown"), "{t}");
+    assert!(t.contains("crashy leaves without its clean mark"), "{t}");
+}
+
+/// Every account's folder is hidden in a report: this account's home as `~`, another account's
+/// name as `<user>`. crashy runs as an account whose home is a temporary folder (every variable
+/// the report reads homes from points there), and its panic quotes a path in that home and one
+/// in another account's.
+#[test]
+fn a_report_hides_every_accounts_folder() {
+    // crashy knows no other account than the test's: every variable it reads homes from is set.
+    // In the target folder's own temporary folder: under the system's (in the real account's
+    // AppData), the test's paths would sit inside the real home, which would hide them first.
+    let root = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let users = root.path().join("Users");
+    let home = users.join("Ann Lee");
+    // A short temporary folder of its own: the socket's path must fit in 108 characters.
+    let temp = root.path().join("t");
+    let data = home.join("data");
+    std::fs::create_dir_all(&temp).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    let text = |p: &Path| p.display().to_string();
+    let env = [
+        ("USERPROFILE", text(&home)),
+        ("HOME", text(&home)),
+        ("TEMP", text(&temp)),
+        ("TMP", text(&temp)),
+        ("LOCALAPPDATA", text(&home.join("AppData").join("Local"))),
+        ("APPDATA", text(&home.join("AppData").join("Roaming"))),
+        ("PUBLIC", text(&users.join("Public"))),
+    ];
+    let said = format!(
+        "reading {} and {}",
+        text(&data.join("note.txt")),
+        text(&users.join("Bob").join("cookies.db"))
+    );
+    let r = run(
+        "panic",
+        How {
+            env: &env,
+            said: Some(said),
+            data: Some(&data),
+            ..Default::default()
+        },
+    );
+    let t = &r.text;
+    assert!(
+        t.contains(r"crashy: a test panic reading ~\data\note.txt and "),
+        "{t}"
+    );
+    assert!(t.contains(r"\Users\<user>\cookies.db"), "{t}");
+    for name in ["Ann Lee", "Bob"] {
+        assert!(!t.contains(name), "{name} in {t}");
+    }
+}
+
+/// A monitor that listens only after the window thread's first try (half a second) is still
+/// connected to, from beside the window, and the panic is reported.
+#[test]
+fn a_panic_is_reported_when_the_monitor_is_slow_to_start() {
+    let r = run(
+        "panic",
+        How {
+            late: Some(Duration::from_millis(1500)),
+            ..Default::default()
+        },
+    );
+    let t = &r.text;
+    assert!(t.contains("crashy: a test panic"), "{t}");
+    assert!(
+        signed(t, "Signature: panic in crashy::windows::crashy_panics_here"),
+        "{t}"
+    );
+}
+
+/// Where Windows has no Unix domain sockets (Windows 7 and 8.x, Windows 10 before 1803) the app
+/// and its monitor meet on 127.0.0.1: a crash, a panic, a freeze and an unexplained exit are
+/// reported over it as over the socket. (`MCL_TEST_CRASH_LOOPBACK=1` takes that way here; a
+/// build for Windows 7 always does.)
+fn loopback() -> [(&'static str, String); 1] {
+    [("MCL_TEST_CRASH_LOOPBACK", "1".to_owned())]
+}
+
+#[test]
+fn a_native_crash_is_reported_over_loopback() {
+    let env = loopback();
+    let r = run(
+        "crash",
+        How {
+            env: &env,
+            ..Default::default()
+        },
+    );
+    dump_beside(&r, "crash");
+    let t = &r.text;
+    assert!(t.contains("Description: Mister Cleaner crashed"), "{t}");
+    assert!(
+        signed(
+            t,
+            "Signature: crash in crashy::windows::crashy_crashes_here"
+        ),
+        "{t}"
+    );
+}
+
+#[test]
+fn a_panic_is_reported_over_loopback_when_the_monitor_is_slow_to_start() {
+    let env = loopback();
+    let r = run(
+        "panic",
+        How {
+            env: &env,
+            late: Some(Duration::from_millis(1500)),
+            ..Default::default()
+        },
+    );
+    let t = &r.text;
+    assert!(t.contains("crashy: a test panic"), "{t}");
+    assert!(
+        signed(t, "Signature: panic in crashy::windows::crashy_panics_here"),
+        "{t}"
+    );
+}
+
+#[test]
+fn a_freeze_is_reported_over_loopback() {
+    let env = loopback();
+    let r = run(
+        "freeze",
+        How {
+            env: &env,
+            ..Default::default()
+        },
+    );
+    dump_beside(&r, "freeze");
+    let t = &r.text;
+    assert!(t.contains("The window stopped responding"), "{t}");
+    assert!(
+        signed(
+            t,
+            "Signature: freeze in crashy::windows::crashy_frozen_here"
+        ),
+        "{t}"
+    );
+}
+
+#[test]
+fn an_exit_without_the_clean_mark_is_reported_over_loopback() {
+    let env = loopback();
+    let r = run(
+        "exit",
+        How {
+            env: &env,
+            ..Default::default()
+        },
+    );
+    assert_eq!(r.files.len(), 1, "{:?}", r.files);
+    assert!(
+        r.text
+            .contains("Description: Mister Cleaner closed unexpectedly"),
+        "{}",
+        r.text
+    );
+}

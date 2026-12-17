@@ -1,5 +1,4 @@
-//! Windows-only calls (the one module allowed `unsafe`): what the header's system line shows,
-//! GDI text, the title bar's theme and Windows' app theme.
+//! Windows-only calls (the one module allowed `unsafe`): what the header's system line shows.
 #![allow(unsafe_code)]
 
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
@@ -203,9 +202,9 @@ pub fn gdi_text(
     }
 }
 
-/// Draws a window's title bar dark or light, as the app's theme (Windows 10 1809+ and 11; older
-/// Windows has no dark title bar and ignores the attribute).
-pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
+/// Keeps a window's title bar light (Windows 10 1809+ and 11 draw it dark when the system is in
+/// dark mode), as the reference's. Older Windows ignores the attribute.
+pub fn light_title_bar(h: &impl raw_window_handle::HasWindowHandle) {
     use raw_window_handle::RawWindowHandle;
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
     let Ok(handle) = h.window_handle() else {
@@ -214,37 +213,14 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
     let RawWindowHandle::Win32(w) = handle.as_raw() else {
         return;
     };
-    let on: i32 = i32::from(dark);
+    let off: i32 = 0;
     // SAFETY: the handle is the live window's; the value is a 4-byte BOOL.
     unsafe {
         // DWMWA_USE_IMMERSIVE_DARK_MODE (20; 19 on Windows 10 before 20H1).
         for attr in [20u32, 19] {
-            DwmSetWindowAttribute(w.hwnd.get() as _, attr, (&on as *const i32).cast(), 4);
+            DwmSetWindowAttribute(w.hwnd.get() as _, attr, (&off as *const i32).cast(), 4);
         }
     }
-}
-
-/// Whether Windows' apps are dark: `AppsUseLightTheme` is 0 under the user's Personalize key
-/// (Windows 10 and 11). Absent (Windows 7 and 8) or unreadable: light.
-pub fn apps_use_dark_theme() -> bool {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
-    let k = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let v = wide("AppsUseLightTheme");
-    let mut val: u32 = 1;
-    let mut len = std::mem::size_of::<u32>() as u32;
-    // SAFETY: k and v are NUL-terminated; val is a 4-byte buffer of `len` bytes.
-    let r = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER as HKEY,
-            k.as_ptr(),
-            v.as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&mut val as *mut u32).cast(),
-            &mut len,
-        )
-    };
-    r == 0 && val == 0
 }
 
 // ---- Read-only facts about the PC, for System Info. Nothing here writes. ----
