@@ -565,8 +565,10 @@ pub fn page(f: &CpuFacts) -> Page {
             "Max boost clock",
             if id.is_amd() {
                 "AMD processors don't report it"
+            } else if id.hypervisor.is_some() {
+                "not reported (a hypervisor can hide it; see the firmware's max speed)"
             } else {
-                "not reported by this processor"
+                "not reported by the processor (see the firmware's max speed)"
             },
         ),
     });
