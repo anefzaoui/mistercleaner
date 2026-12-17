@@ -386,3 +386,94 @@ pub fn show(ui: &mut Ui, full: Rect, offer: &mut Offer) -> Option<Effect> {
         })
         .inner
 }
+
+/// The window itself at `r`: the title band, what happened and what the person can do, the
+/// report, the notes, the buttons.
+fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
+    let t = theme::get();
+    let bg = t.content_bg;
+    let at = |x: f32, y: f32| r.min + vec2(x, y);
+    crate::widgets::fill_px(ui, r, t.border);
+    crate::widgets::fill_px(ui, r.shrink(1.0), bg);
+    // The title band: what happened, and when.
+    let band = Rect::from_min_size(r.min, vec2(r.width(), TITLE_H));
+    crate::widgets::fill_px(ui, band, t.header_bg);
+    let title = if offer.report.description.is_empty() {
+        "Mister Cleaner closed unexpectedly"
+    } else {
+        offer.report.description.as_str()
+    };
+    text::draw(ui, at(PAD, 12.0), title, HEADING, t.header_title, t.header_bg);
+    text::draw_right(
+        ui,
+        r.max.x - PAD,
+        r.min.y + 14.0,
+        &offer.report.when(),
+        UI,
+        t.header_sub,
+        t.header_bg,
+    );
+    let lines = [
+        "A report of what went wrong was saved on this computer. Nothing has been sent.",
+        "To help fix it, click Report on GitHub: your browser opens a new issue with the report filled in.",
+        "You can read and change it there before you submit it.",
+    ];
+    for (i, l) in lines.iter().enumerate() {
+        text::draw(ui, at(PAD, 54.0 + 18.0 * i as f32), l, UI, t.text, bg);
+    }
+    let label = text::draw(ui, at(PAD, 114.0), "Signature:", UI_BOLD, t.text, bg);
+    text::draw(
+        ui,
+        pos2(label.max.x + 6.0, r.min.y + 114.0),
+        &offer.report.signature,
+        UI,
+        t.text,
+        bg,
+    );
+    // The report, to read, select and copy.
+    let bottom = r.max.y - PAD - BUTTON.1;
+    let notes_top = bottom - 12.0 - 36.0;
+    let report = Rect::from_min_max(at(PAD, 136.0), pos2(r.max.x - PAD, notes_top - 8.0));
+    report_box(ui, report, &offer.report.text);
+    // What else the person needs to know.
+    let mut notes = Vec::new();
+    if offer.cut {
+        notes.push(format!(
+            "This report is too long for a link: only its start is filled in. Please attach {} from the folder.",
+            offer.report.file_name()
+        ));
+    }
+    match offer.more {
+        0 => {}
+        1 => notes.push("1 more report from before is in the folder.".to_owned()),
+        n => notes.push(format!("{n} more reports from before are in the folder.")),
+    }
+    for (i, n) in notes.iter().enumerate() {
+        let fg = if i == 0 && offer.cut && offer.reported {
+            t.text
+        } else {
+            t.text_dim
+        };
+        text::draw(ui, pos2(r.min.x + PAD, notes_top + 18.0 * i as f32), n, UI, fg, bg);
+    }
+    // The buttons: the folder and a copy on the left, Close and Report on GitHub on the right.
+    let button_at = |x: f32| Rect::from_min_size(pos2(x, bottom), vec2(BUTTON.0, BUTTON.1));
+    let right = r.max.x - PAD - BUTTON.0;
+    let copy = if offer.copied { "Copied" } else { "Copy report" };
+    let mut action = None;
+    if button(ui, button_at(r.min.x + PAD), "Open folder", false) {
+        action = Some(Action::OpenFolder);
+    }
+    if button(ui, button_at(r.min.x + PAD + BUTTON.0 + GAP), copy, false) {
+        action = Some(Action::Copy);
+    }
+    if button(ui, button_at(right - BUTTON.0 - GAP), "Close", false)
+        || ui.input(|i| i.key_pressed(egui::Key::Escape))
+    {
+        action = Some(Action::Close);
+    }
+    if button(ui, button_at(right), "Report on GitHub", true) {
+        action = Some(Action::Report);
+    }
+    action.map(|a| offer.act(a))
+}
