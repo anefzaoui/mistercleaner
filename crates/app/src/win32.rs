@@ -1591,6 +1591,33 @@ pub mod icon {
         }
         Pixels { w, h, rgba }
     }
+
+    /// An icon handle's pixels, at the size it was made.
+    pub(crate) fn hicon_pixels(h: HICON) -> Option<Pixels> {
+        // SAFETY: ICONINFO is plain data; GetIconInfo fills it and hands us both bitmaps.
+        let mut ii: ICONINFO = unsafe { std::mem::zeroed() };
+        if unsafe { GetIconInfo(h, &mut ii) } == 0 {
+            return None;
+        }
+        // Both bitmaps are copies made for us: deleted on every path.
+        let (color, mask) = (Gdi(ii.hbmColor), Gdi(ii.hbmMask));
+        let dc = Dc::new()?;
+        if !color.0.is_null() {
+            let (w, h) = bitmap_size(color.0)?;
+            let c = bgra_bits(&dc, color.0, w, h)?;
+            let m = (!mask.0.is_null())
+                .then(|| mask_bits(&dc, mask.0, w, h))
+                .flatten();
+            Some(icon_pixels(w, h, Some(&c), m.as_deref(), None))
+        } else {
+            // A two-colour icon: one bitmap twice as high, the AND mask over the XOR mask.
+            let (w, h2) = bitmap_size(mask.0)?;
+            let h = h2 / 2;
+            let m = mask_bits(&dc, mask.0, w, h * 2)?;
+            let half = mask_stride(w) * h as usize;
+            Some(icon_pixels(w, h, None, Some(&m[..half]), Some(&m[half..])))
+        }
+    }
 }
 
 #[cfg(test)]
