@@ -2080,6 +2080,30 @@ pub mod icon {
         }
         out
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection};
+        use windows_sys::Win32::UI::Shell::{
+            SIID_DRIVEFIXED, SIID_FOLDER, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
+
+        /// A 4 x 2 icon's 1-bit rows from strings of '1' and '0'.
+        fn rows(lines: &[&str]) -> Vec<u8> {
+            let stride = mask_stride(lines[0].len() as u32);
+            let mut out = vec![0u8; stride * lines.len()];
+            for (y, l) in lines.iter().enumerate() {
+                for (x, c) in l.chars().enumerate() {
+                    if c == '1' {
+                        out[y * stride + x / 8] |= 0x80 >> (x % 8);
+                    }
+                }
+            }
+            out
+        }
+    }
 }
 
 #[cfg(test)]
