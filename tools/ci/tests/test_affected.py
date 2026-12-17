@@ -272,3 +272,8 @@ class Outputs(unittest.TestCase):
         self.assertEqual(o["cargo_args"], "-p t-app -p t-mid")
         self.assertEqual(json.loads(o["matrix"]), [{"os": "windows-latest"}])
 
+    def test_nothing_to_build_outputs(self):
+        o = affected.analyze(["README.md"], chain()).outputs()
+        self.assertEqual((o["rust"], o["cargo_args"]), ("false", "--workspace"))
+        self.assertTrue(json.loads(o["matrix"]))
+
