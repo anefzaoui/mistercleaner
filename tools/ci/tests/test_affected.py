@@ -1177,6 +1177,14 @@ class Reads(unittest.TestCase):
         found = self.outside_bin({"tools/main.rs": "pub mod sub;", "tools/sub/mod.rs": ""})
         self.assertIn(("t-a", "tools/main.rs", "tools/sub/mod.rs"), found)
 
+    def test_modules_of_an_outside_module(self):
+        found = self.outside_bin({
+            "tools/main.rs": "mod helper;", "tools/helper.rs": "mod inner;",
+            "tools/helper/inner.rs": 'include_bytes!("../../art/logo.png");',
+            "art/logo.png": "png"})
+        self.assertIn(("t-a", "tools/helper.rs", "tools/helper/inner.rs"), found)
+        self.assertIn(("t-a", "tools/helper/inner.rs", "art/logo.png"), found)
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
