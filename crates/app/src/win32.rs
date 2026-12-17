@@ -1431,6 +1431,194 @@ fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     })
 }
 
+/// Give `dir` the access rule `sddl` (an owner `O:...` and a DACL `D:...`), passed on to what it
+/// holds as Windows does (tests).
+#[cfg(test)]
+fn set_rule(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let rule = wide(sddl);
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated rule; `sd` receives a LocalAlloc'd descriptor, freed below.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            rule.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    let (mut present, mut defaulted) = (0, 0);
+    let mut dacl = std::ptr::null_mut();
+    let mut owner = std::ptr::null_mut();
+    // SAFETY: the descriptor just made; the pointers point into it, alive until it is freed.
+    let r = unsafe {
+        GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
+        GetSecurityDescriptorOwner(sd, &mut owner, &mut defaulted);
+        let mut what = DACL_SECURITY_INFORMATION
+            | if sddl.contains("D:P") {
+                PROTECTED_DACL_SECURITY_INFORMATION
+            } else {
+                UNPROTECTED_DACL_SECURITY_INFORMATION
+            };
+        if !owner.is_null() {
+            what |= OWNER_SECURITY_INFORMATION;
+        }
+        SetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            what,
+            owner,
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    };
+    // SAFETY: the descriptor allocated above, no longer used.
+    unsafe { windows_sys::Win32::Foundation::LocalFree(sd) };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(r as i32))
+    }
+}
+
+/// Give `dir` the owner `sid` (SDDL SID string) and the rule `dacl` (SDDL, `D:...`; empty: the
+/// rule is left as it is), as an administrator who restores files may: on a thread of its own,
+/// with the right to restore enabled there only (an elevated run's; tests).
+#[cfg(test)]
+fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSidToSidW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+        OWNER_SECURITY_INFORMATION, RevertToSelf, SE_PRIVILEGE_ENABLED, SecurityImpersonation,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        TokenImpersonation,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken, SetThreadToken,
+    };
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let sid_text = wide(sid);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| -> std::io::Result<()> {
+                let last = std::io::Error::last_os_error;
+                let mut raw = std::ptr::null_mut();
+                // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned below.
+                if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut raw) } == 0
+                {
+                    return Err(last());
+                }
+                // SAFETY: a handle just opened, owned once.
+                let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+                let mut raw = std::ptr::null_mut();
+                // SAFETY: the process token; `raw` receives a handle, owned below.
+                if unsafe {
+                    DuplicateTokenEx(
+                        process.as_raw_handle(),
+                        TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE | TOKEN_QUERY,
+                        std::ptr::null(),
+                        SecurityImpersonation,
+                        TokenImpersonation,
+                        &mut raw,
+                    )
+                } == 0
+                {
+                    return Err(last());
+                }
+                // SAFETY: a handle just made, owned once.
+                let token = unsafe { OwnedHandle::from_raw_handle(raw) };
+                let mut privileges = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    Privileges: [LUID_AND_ATTRIBUTES {
+                        Luid: unsafe { std::mem::zeroed() },
+                        Attributes: SE_PRIVILEGE_ENABLED,
+                    }],
+                };
+                let name = wide("SeRestorePrivilege");
+                // SAFETY: a NUL-terminated name; the LUID is written in `privileges`.
+                if unsafe {
+                    LookupPrivilegeValueW(
+                        std::ptr::null(),
+                        name.as_ptr(),
+                        &mut privileges.Privileges[0].Luid,
+                    )
+                } == 0
+                {
+                    return Err(last());
+                }
+                // SAFETY: the copy, opened to adjust; `privileges` outlives the call. A token
+                // without the right "succeeds" with ERROR_NOT_ALL_ASSIGNED: checked below.
+                if unsafe {
+                    AdjustTokenPrivileges(
+                        token.as_raw_handle(),
+                        0,
+                        &privileges,
+                        0,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    )
+                } == 0
+                    || last().raw_os_error() != Some(0)
+                {
+                    return Err(last());
+                }
+                // SAFETY: an impersonation token for this thread only, reverted below.
+                if unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) } == 0 {
+                    return Err(last());
+                }
+                let mut owner = std::ptr::null_mut();
+                // SAFETY: a NUL-terminated SID string; `owner` is LocalAlloc'd, freed below.
+                let result =
+                    if unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut owner) } == 0 {
+                        Err(last())
+                    } else {
+                        // SAFETY: a NUL-terminated path and a valid SID; only the owner is set.
+                        let r = unsafe {
+                            SetNamedSecurityInfoW(
+                                path.as_ptr(),
+                                SE_FILE_OBJECT,
+                                OWNER_SECURITY_INFORMATION,
+                                owner,
+                                std::ptr::null_mut(),
+                                std::ptr::null(),
+                                std::ptr::null(),
+                            )
+                        };
+                        // SAFETY: the SID allocated above, no longer used.
+                        unsafe { windows_sys::Win32::Foundation::LocalFree(owner) };
+                        if r == 0 {
+                            Ok(())
+                        } else {
+                            Err(std::io::Error::from_raw_os_error(r as i32))
+                        }
+                    };
+                // SAFETY: back to the process's token.
+                unsafe { RevertToSelf() };
+                result
+            })
+            .join()
+            .unwrap()
+    })
+}
+
 /// Try to give `dir` an open rule (no DACL: everyone may do anything), as a program that wants
 /// in would.
 #[cfg(test)]
@@ -2011,6 +2199,97 @@ mod tests {
         let why = mcl_ipc::writable::take_writable_with(&backups, held).unwrap_err();
         assert!(why.contains("wasn't elevated"), "{why}");
         assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+    }
+
+    /// A folder that was reached through a link higher on the way, the link taken away once it
+    /// was open (a race the check of the path's text can lose): it is set aside only when the
+    /// account's own programs could have renamed it where it is, and here they can't (its folder
+    /// lets them only read). Never renamed; in an elevated run (CI) refused by that check.
+    #[test]
+    fn a_folder_reached_through_a_link_taken_away_isnt_set_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let found = elsewhere.join("MisterCleaner");
+        as_unelevated(|| std::fs::create_dir(&found).expect("their folder"));
+        // The folder it is in: only read for the account's programs (and owned by the
+        // Administrators when elevated, so they can't rewrite that); kept below.
+        let sid = user_sid().unwrap();
+        let elevated = is_elevated() == Some(true);
+        let owner = if elevated { "O:BA" } else { "" };
+        let close = format!("{owner}D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200a9;;;{sid})");
+        set_rule(&elsewhere, &close).unwrap();
+        let roaming = tmp.path().join("Roaming");
+        junction(&roaming, &elsewhere);
+        let dir = roaming.join("MisterCleaner");
+        let taken_away = std::cell::Cell::new(false);
+        let why = set_aside_with(&dir, true, || {
+            std::fs::remove_dir(&roaming).unwrap();
+            taken_away.set(true);
+        })
+        .unwrap_err();
+        // A run that isn't elevated can't even open it to rename it (its folder lets this account
+        // only read): the link is taken away here instead.
+        if !taken_away.get() {
+            assert!(!elevated, "{why}");
+            std::fs::remove_dir(&roaming).unwrap();
+        }
+        if elevated {
+            assert!(taken_away.get());
+            assert!(
+                why.contains("couldn't be renamed by the account's own programs"),
+                "{why}"
+            );
+        }
+        assert!(why.ends_with("not set aside"), "{why}");
+        assert!(found.is_dir(), "left where it is");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 1);
+        // Opened again for the temporary folder's removal.
+        set_rule(
+            &elsewhere,
+            &format!("D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+        )
+        .unwrap();
+    }
+
+    /// A folder another account owns (here the Users group, given by an administrator restoring
+    /// files) is never set aside, whoever can rename it. Elevated runs only (CI): a run that isn't
+    /// can't give a folder another owner.
+    #[test]
+    fn a_folder_another_account_owns_isnt_set_aside() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Roaming").join("MisterCleaner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let sid = user_sid().unwrap();
+        set_rule(
+            &dir,
+            &format!("D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+        )
+        .unwrap();
+        set_owner_restoring(&dir, "S-1-5-32-545").unwrap();
+        assert_eq!(link_owner(&dir).as_deref(), Some("S-1-5-32-545"));
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("belongs to another account"), "{why}");
+        assert!(dir.is_dir());
+    }
+
+    /// What the account's own programs could rename themselves: a folder of theirs in a folder of
+    /// theirs (the temporary folder), yes; Windows' own folder, no.
+    #[test]
+    fn what_the_accounts_programs_could_rename_themselves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let theirs = tmp.path().join("theirs");
+        as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
+        assert_eq!(
+            theirs_to_rename(&open_entry(&theirs, SHARE_ALL).unwrap()),
+            Ok(())
+        );
+        let windows = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap());
+        let why = theirs_to_rename(&open_entry(&windows, SHARE_ALL).unwrap()).unwrap_err();
+        assert!(why.contains("couldn't be renamed"), "{why}");
     }
 
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
