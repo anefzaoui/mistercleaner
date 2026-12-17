@@ -1,0 +1,382 @@
+//! The account Custom Clean looks at: the folders the definitions' variables stand for, the
+//! registry it may ask, and the Windows version.
+//!
+//! For now this is the account Mister Cleaner runs as. Development and test builds can point it
+//! at a test profile instead (`MCL_TEST_PROFILE=<folder>`, read in debug builds and with the `dev`
+//! feature only, like `MCL_DATA_DIR`): every variable then names a folder inside it, the
+//! registry is the list in its `registry.txt` (one key per line, or `key|value`), and the Windows
+//! version is the one its `windows.txt` names (10.0 without it). A test copy then never looks at
+//! the real profile, the real system folders, the real registry or the real Windows version.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use mcl_cleaners::{Env, MemoryRegistry, RegKey, RegistryView, WinVer};
+
+/// What Detect and Analyze look at.
+pub struct Account {
+    pub env: Env,
+    pub registry: Arc<dyn RegistryView + Send + Sync>,
+    pub windows: WinVer,
+    /// Folders never listed: Mister Cleaner's own (its data folder, its program's folder).
+    pub protected: Vec<PathBuf>,
+}
+
+/// The test profile a development copy was pointed at, if any.
+fn test_profile() -> Option<PathBuf> {
+    if !cfg!(any(debug_assertions, feature = "dev")) {
+        return None;
+    }
+    std::env::var_os("MCL_TEST_PROFILE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Whether a development copy's switches (`MCL_ANALYZE`, `MCL_CUSTOM_TAB`) may start Custom
+/// Clean's work without a click: only on a test profile that is an existing folder, never on the
+/// account this copy runs as. `Err` says why not, for the log. A click is the person's own
+/// choice and needs no test profile.
+pub fn switches_allowed() -> Result<PathBuf, &'static str> {
+    check_test_profile(test_profile().as_deref())
+}
+
+/// [`switches_allowed`] for a given `MCL_TEST_PROFILE` (`None`: unset or empty).
+pub fn check_test_profile(profile: Option<&Path>) -> Result<PathBuf, &'static str> {
+    match profile {
+        None => Err("MCL_TEST_PROFILE isn't set"),
+        Some(p) if p.is_dir() => Ok(p.to_path_buf()),
+        Some(_) => Err("MCL_TEST_PROFILE isn't an existing folder"),
+    }
+}
+
+impl Account {
+    /// The account this copy cleans: the test profile when one is set, else its own.
+    pub fn current() -> Account {
+        let protected: Vec<PathBuf> = [
+            mcl_ipc::data_dir(),
+            std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(Path::to_path_buf)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        match test_profile() {
+            Some(root) => {
+                // The log never names a folder: it says only that this copy looks at a test profile.
+                tracing::info!("Custom Clean looks at a test profile (MCL_TEST_PROFILE)");
+                let read =
+                    |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+                Account {
+                    env: test_env(&root),
+                    registry: Arc::new(memory_registry(&read("registry.txt"))),
+                    // The profile's own Windows version, not this PC's: nothing real is read.
+                    windows: test_windows(&read("windows.txt")),
+                    protected,
+                }
+            }
+            None => Account {
+                env: own_env(),
+                registry: own_registry(),
+                windows: windows_version(),
+                protected,
+            },
+        }
+    }
+}
+
+/// A test profile's Windows version, from its `windows.txt` (`6.1` for Windows 7, `10.0` for
+/// Windows 10 and 11); 10.0 when the file is missing or unreadable.
+pub fn test_windows(text: &str) -> WinVer {
+    text.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with(';'))
+        .and_then(|l| {
+            let (major, minor) = l.split_once('.')?;
+            Some(WinVer(
+                major.trim().parse().ok()?,
+                minor.trim().parse().ok()?,
+            ))
+        })
+        .unwrap_or(WinVer(10, 0))
+}
+
+#[cfg(windows)]
+fn windows_version() -> WinVer {
+    crate::win32::windows_numbers().map_or(WinVer(10, 0), |(major, minor)| WinVer(major, minor))
+}
+
+#[cfg(not(windows))]
+fn windows_version() -> WinVer {
+    // Not built for other systems yet: Mister Cleaner is Windows-only for now.
+    WinVer(10, 0)
+}
+
+#[cfg(windows)]
+fn own_registry() -> Arc<dyn RegistryView + Send + Sync> {
+    Arc::new(crate::win32::LiveRegistry)
+}
+
+#[cfg(not(windows))]
+fn own_registry() -> Arc<dyn RegistryView + Send + Sync> {
+    Arc::new(mcl_cleaners::NoRegistry)
+}
+
+/// The account's own folders, from its environment and Explorer's shell folders.
+fn own_env() -> Env {
+    #[cfg(windows)]
+    let shell = crate::win32::shell_folder;
+    #[cfg(not(windows))]
+    let shell = |_: &str| None;
+    env_from(
+        |name| std::env::var(name).ok().filter(|v| !v.is_empty()),
+        shell,
+    )
+}
+
+/// The variables of a test profile at `root`: an account named `tester` and a whole system,
+/// every folder inside `root`.
+pub fn test_env(root: &Path) -> Env {
+    let at = |rel: &str| root.join(rel).display().to_string();
+    let user = |rel: &str| at(&format!(r"Users\tester\{rel}"));
+    let get = |name: &str| -> Option<String> {
+        Some(match name.to_ascii_uppercase().as_str() {
+            "USERPROFILE" => at(r"Users\tester"),
+            "APPDATA" => user(r"AppData\Roaming"),
+            "LOCALAPPDATA" => user(r"AppData\Local"),
+            "TEMP" | "TMP" => user(r"AppData\Local\Temp"),
+            "USERNAME" => "tester".to_string(),
+            "PROGRAMDATA" => at("ProgramData"),
+            "PUBLIC" => at(r"Users\Public"),
+            "SYSTEMROOT" => at("Windows"),
+            // The drive Windows is on: the test profile's own folder, never a real drive's root.
+            "SYSTEMDRIVE" => root.display().to_string(),
+            "PROGRAMFILES" | "PROGRAMW6432" => at("Program Files"),
+            "PROGRAMFILES(X86)" => at("Program Files (x86)"),
+            "COMMONPROGRAMFILES" | "COMMONPROGRAMW6432" => at(r"Program Files\Common Files"),
+            "COMMONPROGRAMFILES(X86)" => at(r"Program Files (x86)\Common Files"),
+            _ => return None,
+        })
+    };
+    let shell = |name: &str| -> Option<String> {
+        Some(match name {
+            "Personal" => user("Documents"),
+            "My Music" => user("Music"),
+            "My Pictures" => user("Pictures"),
+            "My Video" => user("Videos"),
+            _ => return None,
+        })
+    };
+    env_from(get, shell)
+}
+
+/// The definitions' variables (`mcl_cleaners::env::VARIABLES`) from an account's environment
+/// variables (`get`) and Explorer's shell folders (`shell`). Variables with two values on 64-bit
+/// Windows (`%ProgramFiles%`) get both; a variable with no value is left out, and the items that
+/// need it say so.
+pub fn env_from(
+    get: impl Fn(&str) -> Option<String>,
+    shell: impl Fn(&str) -> Option<String>,
+) -> Env {
+    let mut env = Env::new();
+    let mut set = |name: &str, values: Vec<Option<String>>| {
+        let mut values: Vec<String> = values.into_iter().flatten().collect();
+        values.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        if !values.is_empty() {
+            env.set(name, values);
+        }
+    };
+    let join = |base: &Option<String>, rel: &str| base.as_ref().map(|b| format!(r"{b}\{rel}"));
+    let profile = get("USERPROFILE");
+    let local = get("LOCALAPPDATA");
+    let windows = get("SYSTEMROOT").or_else(|| get("WINDIR"));
+    let program_data = get("PROGRAMDATA").or_else(|| get("ALLUSERSPROFILE"));
+    let temp = get("TEMP").or_else(|| get("TMP"));
+    // The low-integrity folder sits beside Local.
+    let local_low = local.as_ref().and_then(|l| {
+        Path::new(l)
+            .parent()
+            .map(|p| p.join("LocalLow").display().to_string())
+    });
+
+    set("UserProfile", vec![profile.clone()]);
+    set("AppData", vec![get("APPDATA")]);
+    set("LocalAppData", vec![local.clone()]);
+    set("LocalLowAppData", vec![local_low.clone()]);
+    set("LocalAppDataLow", vec![local_low]);
+    set("Temp", vec![temp.clone()]);
+    set("Tmp", vec![get("TMP").or(temp)]);
+    for (var, shell_name, fallback) in [
+        ("Documents", "Personal", "Documents"),
+        ("Music", "My Music", "Music"),
+        ("Pictures", "My Pictures", "Pictures"),
+        ("Video", "My Video", "Videos"),
+    ] {
+        set(
+            var,
+            vec![shell(shell_name).or_else(|| join(&profile, fallback))],
+        );
+    }
+    set("UserName", vec![get("USERNAME")]);
+    set("ProgramData", vec![program_data.clone()]);
+    set("CommonAppData", vec![program_data.clone()]);
+    set("AllUsersProfile", vec![program_data]);
+    set("Public", vec![get("PUBLIC")]);
+    set("WinDir", vec![windows.clone()]);
+    set("SystemRoot", vec![windows.clone()]);
+    set(
+        "WindowsSystem",
+        vec![join(&windows, "System32"), join(&windows, "SysWOW64")],
+    );
+    set("SystemDrive", vec![get("SYSTEMDRIVE")]);
+    let program_files = get("PROGRAMW6432").or_else(|| get("PROGRAMFILES"));
+    let program_files_x86 = get("PROGRAMFILES(X86)");
+    set(
+        "ProgramFiles",
+        vec![program_files.clone(), program_files_x86.clone()],
+    );
+    set(
+        "ProgramFiles(x86)",
+        vec![program_files_x86.or_else(|| program_files.clone())],
+    );
+    set("ProgramW6432", vec![program_files]);
+    set(
+        "CommonProgramFiles",
+        vec![
+            get("COMMONPROGRAMW6432").or_else(|| get("COMMONPROGRAMFILES")),
+            get("COMMONPROGRAMFILES(X86)"),
+        ],
+    );
+    set("IELocalAppData", vec![join(&local, r"Microsoft\Windows")]);
+    env
+}
+
+/// A registry held in memory from a test profile's `registry.txt`: one key per line
+/// (`HKCU\Software\Vendor\App`), or a value (`key|name`). Blank lines and `;` comments are
+/// skipped, and so is a line that doesn't name a key.
+pub fn memory_registry(text: &str) -> MemoryRegistry {
+    let mut reg = MemoryRegistry::default();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with(';') {
+            continue;
+        }
+        let (key, value) = match line.split_once('|') {
+            Some((k, v)) => (k, Some(v.trim())),
+            None => (line, None),
+        };
+        let Some(key) = RegKey::parse(key) else {
+            continue;
+        };
+        match value {
+            Some(name) => reg.add_value(&key, name),
+            None => reg.add_key(&key),
+        }
+    }
+    reg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_profile_keeps_every_variable_inside_it() {
+        let root = Path::new(r"E:\fixtures\profile");
+        let env = test_env(root);
+        for (name, _) in mcl_cleaners::env::VARIABLES {
+            let values = env
+                .get(name)
+                .unwrap_or_else(|| panic!("{name} has no value"));
+            for v in values {
+                if *name == "UserName" {
+                    assert_eq!(v, "tester");
+                } else {
+                    assert!(v.starts_with(r"E:\fixtures\profile"), "{name} = {v}");
+                }
+            }
+        }
+        assert_eq!(
+            env.get("LocalLowAppData").unwrap(),
+            [r"E:\fixtures\profile\Users\tester\AppData\LocalLow"]
+        );
+        assert_eq!(
+            env.get("Documents").unwrap(),
+            [r"E:\fixtures\profile\Users\tester\Documents"]
+        );
+        assert_eq!(
+            env.get("ProgramFiles").unwrap(),
+            [
+                r"E:\fixtures\profile\Program Files",
+                r"E:\fixtures\profile\Program Files (x86)"
+            ]
+        );
+    }
+
+    #[test]
+    fn variables_from_an_environment() {
+        let vars = [
+            ("USERPROFILE", r"C:\Home\a"),
+            ("LOCALAPPDATA", r"C:\Home\a\AppData\Local"),
+            ("SYSTEMROOT", r"C:\Windows"),
+            ("PROGRAMFILES", r"C:\Program Files"),
+        ];
+        let get = |n: &str| {
+            vars.iter()
+                .find(|(k, _)| *k == n)
+                .map(|(_, v)| v.to_string())
+        };
+        let env = env_from(get, |name| {
+            (name == "Personal").then(|| r"D:\Moved\Documents".to_string())
+        });
+        // Explorer's own place for a moved folder wins; the profile's folder otherwise.
+        assert_eq!(env.get("Documents").unwrap(), [r"D:\Moved\Documents"]);
+        assert_eq!(env.get("Music").unwrap(), [r"C:\Home\a\Music"]);
+        // A 32-bit system: one Program Files, so one value.
+        assert_eq!(env.get("ProgramFiles").unwrap(), [r"C:\Program Files"]);
+        assert_eq!(env.get("ProgramFiles(x86)").unwrap(), [r"C:\Program Files"]);
+        assert_eq!(
+            env.get("WindowsSystem").unwrap(),
+            [r"C:\Windows\System32", r"C:\Windows\SysWOW64"]
+        );
+        // Not in the environment: left out, never guessed.
+        assert!(env.get("AppData").is_none());
+        assert!(env.get("UserName").is_none());
+    }
+
+    #[test]
+    fn a_test_profiles_registry_list() {
+        let reg = memory_registry(
+            "; keys the test profile has\n\
+             HKCU\\Software\\Vendor\\App\n\
+             HKLM\\SOFTWARE\\Other|InstallPath\n\
+             not a key\n",
+        );
+        let key = |s: &str| RegKey::parse(s).unwrap();
+        assert!(reg.key_exists(&key(r"HKCU\Software\Vendor\App")));
+        assert!(reg.key_exists(&key(r"HKCU\Software\Vendor")));
+        assert!(reg.value_exists(&key(r"HKLM\SOFTWARE\Other"), "installpath"));
+        assert!(!reg.key_exists(&key(r"HKCU\Software\Elsewhere")));
+    }
+
+    #[test]
+    fn switches_start_work_on_an_existing_test_profile_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(
+            check_test_profile(Some(tmp.path())),
+            Ok(tmp.path().to_path_buf())
+        );
+        assert!(check_test_profile(None).is_err());
+        assert!(check_test_profile(Some(&tmp.path().join("misspelt"))).is_err());
+        let file = tmp.path().join("a-file");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(check_test_profile(Some(&file)).is_err());
+    }
+
+    #[test]
+    fn a_test_profiles_windows_version() {
+        assert_eq!(test_windows(""), WinVer(10, 0));
+        assert_eq!(test_windows("6.1\n"), WinVer(6, 1));
+        assert_eq!(test_windows("; Windows 8.1\n 6.3 "), WinVer(6, 3));
+        assert_eq!(test_windows("eleven"), WinVer(10, 0));
+    }
+}

@@ -11,7 +11,7 @@ are libraries:
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app doesn't use it yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
-| `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app doesn't use it yet |
+| `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
 
 ## The data folder
 
@@ -351,6 +351,7 @@ The app's own files:
 | `metrics.rs` | every measured size and position of the window's frame |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
+| `cleaning/` | Custom Clean's adapter to `mcl-cleaners` (the page never sees where an item comes from): `catalog.rs` the two lists' rows, `account.rs` the folders, registry and Windows version Detect and Analyze look at, `task.rs` detection and Analyze on threads of their own (progress, cancel), `state.rs` the page's ticks and Analyze's run |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links opened unelevated) |
@@ -377,6 +378,35 @@ ticked, how its application is detected, and its source. Edits inside a file (a 
 history database, a JSON setting) are named, not measured: each needs its own handler later.
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
 Mister Cleaner's own code (Recycle Bin, clipboard, DNS cache and the others).
+
+**The page** (the app's `cleaning/`): the Windows tab shows `page.rs`'s own items, the same on
+every PC. The Applications tab shows the page's browser groups (Firefox, Chrome) when their
+browser is found, then every Winapp2 entry whose application is found and which applies to this
+Windows, one check box each under its heading (other browsers, then Applications, Internet,
+Multimedia, Utilities, Windows, then the rest by name). An entry a page item already names, or
+whose heading a page group covers (`APP_GROUPS`, `WINDOWS_TAB_HEADINGS`), isn't listed twice.
+Winapp2 entries start unticked, as Winapp2 means them. Finding the applications runs on a
+thread of its own, the first time the Applications tab opens or Analyze is clicked; Analyze
+runs on another, sharing a `Progress` (items started, entries looked at, a cancel) the window
+reads each frame, and its report sums each ticked row's files, bytes and registry entries (a
+definition two rows name counts for the first), and what it had to leave out (unreadable
+folders, links, Mister Cleaner's own folders, paths it couldn't use), shown beside the row so a
+"0 bytes" isn't taken for empty. A panic inside either thread is caught and answered as a
+failure, and a thread that ends without an answer counts as one too: the log says why, the page
+says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Run
+Cleaner stays off until the change engine is wired to the system.
+
+The page looks at the account Mister Cleaner runs as: its environment and Explorer's shell
+folders fill the map, and `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
+a key or value is there, opened for reading values only, always in 64-bit Windows' native view,
+the one the definitions mean). Another account's folders and its
+`HKEY_USERS\<SID>` are for later. A development copy can look at a test profile instead
+(`MCL_TEST_PROFILE=<folder>`, debug builds and the `dev` feature only): every variable then
+names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
+version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
+states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
+`MCL_ANALYZE=1`. The two that start work refuse, and log why, unless `MCL_TEST_PROFILE` names
+an existing folder: no switch reads the real profile.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the

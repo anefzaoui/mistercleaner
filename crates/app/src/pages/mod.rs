@@ -18,8 +18,12 @@ use crate::widgets::{self as w, bold, font};
 /// Check box states, tabs, scroll positions and selections that live across frames.
 pub struct PageState {
     pub custom_tab: usize,
-    pub custom_win: Vec<bool>,
-    pub custom_app: Vec<bool>,
+    /// Custom Clean's lists, ticks, the applications found and Analyze.
+    pub custom: crate::cleaning::Custom,
+    /// The first row shown in Custom Clean's results.
+    pub custom_results_scroll: usize,
+    /// Whether Custom Clean's development switches were read (its first frame).
+    pub custom_started: bool,
     /// The first row shown in Custom Clean's list.
     pub custom_scroll: usize,
     /// The list's selected row (the first one when the page opens, as the reference).
@@ -77,8 +81,9 @@ impl Default for PageState {
     fn default() -> Self {
         PageState {
             custom_tab: 0,
-            custom_win: custom::defaults(custom::CUSTOM_WINDOWS),
-            custom_app: custom::defaults(custom::CUSTOM_APPS),
+            custom: crate::cleaning::Custom::default(),
+            custom_results_scroll: 0,
+            custom_started: false,
             custom_scroll: 0,
             custom_sel: Some(0),
             registry: registry::REGISTRY.iter().map(|_| true).collect(),
