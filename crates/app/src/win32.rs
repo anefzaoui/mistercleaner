@@ -953,6 +953,72 @@ fn rename_in_place(
     Ok(())
 }
 
+/// The most `<name>.refused-<n>` [`set_aside`] tries before it gives up.
+const SET_ASIDE_NAMES: u32 = 99;
+
+/// mcl-ipc's set-aside (`set_folder_set_aside`, startup.rs, in an elevated copy): the data folder
+/// `dir` the hold refused, renamed aside when it was refused only for who made it or who can
+/// change it ([`set_aside`]); its path now.
+pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    set_aside(dir, is_elevated() == Some(true))
+}
+
+/// The folder `dir`, renamed `<name>.refused-<n>` in the folder it is in (the first `n` from 1
+/// that is free), when this copy is `elevated` and the folder, checked through the very handle it
+/// is renamed by, is a plain folder (not a link, not a file) that is refused only for who made it
+/// or who can change it ([`NotKept::judged`]: never one whose owner or rule can't be read), and
+/// neither it nor a folder above it is a link an administrator doesn't keep. Its new path; else
+/// why it was left as it is, in words for the log. Nothing in it is read, moved or removed.
+///
+/// What the account's unelevated programs could try, and why it fails:
+/// - put something else in its place after the check: the handle, opened with the link not
+///   followed and without sharing delete (no one else can rename or remove it while it is open),
+///   is the one checked and the one renamed;
+/// - move a folder above it, or put a link there, to have something else renamed: a folder above
+///   one open so can't be renamed, and the way to it is checked for links once it is open;
+/// - wait under the new name (a link, a file, a folder): the rename never replaces anything, that
+///   name is passed for the next, and the new name is a name alone, in the renamed folder's own
+///   folder, never a path that leads elsewhere.
+fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf, String> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let left = |why: &str| format!("{} {why}: not set aside", dir.display());
+    if !elevated {
+        return Err(left("is judged only by an elevated copy"));
+    }
+    let name = dir.file_name().ok_or_else(|| left("has no name"))?;
+    let h = open_entry_for(
+        dir,
+        DELETE | FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )
+    .map_err(|e| left(&format!("can't be opened to be renamed ({e})")))?;
+    plain_folder(&h).map_err(|why| left(&why))?;
+    match kept_from_user_programs(&h) {
+        Ok(()) => return Err(left("is kept from the account's programs (nothing to set aside)")),
+        Err(n) if !n.judged() => return Err(left(n.why())),
+        Err(_) => {}
+    }
+    mcl_ipc::trust::trusted(dir).map_err(|why| format!("{why} (not set aside)"))?;
+    for n in 1..=SET_ASIDE_NAMES {
+        let mut new = name.to_os_string();
+        new.push(format!(".refused-{n}"));
+        match rename_in_place(&h, &new) {
+            Ok(()) => return Ok(final_path(&h).unwrap_or_else(|_| dir.with_file_name(&new))),
+            Err(e)
+                if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS]
+                    .map(|c| Some(c as i32))
+                    .contains(&e.raw_os_error()) => {}
+            Err(e) => return Err(left(&format!("can't be renamed ({e})"))),
+        }
+    }
+    Err(left(&format!(
+        "can't be renamed: every name from .refused-1 to .refused-{SET_ASIDE_NAMES} is taken"
+    )))
+}
+
 /// Why a folder couldn't be opened to be held, in words for the log. Open in another program
 /// that doesn't share it (Windows' sharing violation): said as such, as it is no fault of the
 /// folder's and passes once that program lets go (one of the account's own programs can do it,
