@@ -132,3 +132,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Every job passed or had nothing to do
+        shell: bash
+        env:
+          PLAN: ${{ needs.plan.result }}
+          ANALYZER: ${{ needs.analyzer.result }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "plan: $PLAN, analyzer: $ANALYZER, build: $BUILD"
+          [ "$PLAN" = success ] || exit 1
+          [ "$ANALYZER" = success ] || exit 1
+          case "$BUILD" in success|skipped) ;; *) exit 1 ;; esac
