@@ -432,3 +432,9 @@ class ThisRepository(unittest.TestCase):
                 unknown.append(f)
         self.assertEqual(unknown, [])
 
+    def test_rules_name_real_crates(self):
+        g = affected.load_graph(REPO)
+        for r in affected.RULES:
+            for c in r.crates:
+                self.assertIn(c, g.deps, r.pattern)
+
