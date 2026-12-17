@@ -349,3 +349,28 @@ fn an_undo_never_goes_through_a_junction_made_since() {
         Status::Done
     );
 }
+
+/// A cleaner's root folder removed once empty comes back: it is its own root, though neither it
+/// nor its root is there to compare identities when the undo comes.
+#[test]
+fn a_root_removed_as_an_empty_folder_comes_back() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_file(&p(r"D:\Cache\x.tmp"), 1);
+    let mut engine = env.open();
+    let before = env.fake.snapshot();
+    let report = run(
+        &mut engine,
+        vec![
+            in_root(r"D:\Cache\x.tmp", r"D:\Cache"),
+            Change::RemoveEmptyFolder {
+                path: p(r"D:\Cache"),
+                root: Some(p(r"D:\Cache")),
+            },
+        ],
+    );
+    assert_eq!(report.done, vec![1, 2]);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+}
