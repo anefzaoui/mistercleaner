@@ -83,10 +83,7 @@ fn a_section_a_row_a_value_and_a_table_row_copy_alone() {
         copy::piece_text(&p, Piece::Value(0, 0), false),
         "Example 8-Core"
     );
-    assert_eq!(
-        copy::piece_text(&p, Piece::Value(0, 1), true),
-        copy::HIDDEN
-    );
+    assert_eq!(copy::piece_text(&p, Piece::Value(0, 1), true), copy::HIDDEN);
     assert_eq!(
         copy::table_row_text(&p, 1, 0, 2, false),
         "Core    Speed  Threads\n1     800 MHz  2, 3"
@@ -97,12 +94,15 @@ fn a_section_a_row_a_value_and_a_table_row_copy_alone() {
 fn pieces_are_in_reading_order() {
     let p = fixture();
     let all: Vec<Piece> = copy::pieces(&p).into_iter().map(|(p, _)| p).collect();
-    assert_eq!(&all[..4], &[
-        Piece::Title,
-        Piece::Heading(0),
-        Piece::Label(0, 0),
-        Piece::Value(0, 0)
-    ]);
+    assert_eq!(
+        &all[..4],
+        &[
+            Piece::Title,
+            Piece::Heading(0),
+            Piece::Label(0, 0),
+            Piece::Value(0, 0)
+        ]
+    );
     // 1 title, 2 headings, 3 rows x 2, a chip list's label and 3 chips, 3 x 3 cells.
     assert_eq!(all.len(), 1 + 2 + 6 + 4 + 9);
     assert_eq!(all[13], Piece::Cell(1, 0, 0, 0));
