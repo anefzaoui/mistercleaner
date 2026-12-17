@@ -1041,8 +1041,8 @@ fn not_opened(e: &std::io::Error) -> String {
     use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
     if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
         format!(
-            "is open in another program that doesn't let it be shared ({e}), so it can't be held \
-             for this run; once that program lets go of it, it is used again"
+            "is open in another program that doesn't let it be shared ({e}; it can be held again \
+             once that program lets go of it)"
         )
     } else {
         format!("can't be held open ({e})")
