@@ -118,3 +118,25 @@ CRATE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 LEGS = [{"os": "windows-latest"}]
 
 
+def glob_re(pattern: str) -> re.Pattern[str]:
+    """A path glob: `**/` any folders (or none), `**` anything, `*` and `?` within one name."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out += r"(?:.*/)?"
+            i += 3
+        elif pattern.startswith("**", i):
+            out += r".*"
+            i += 2
+        elif pattern[i] == "*":
+            out += r"[^/]*"
+            i += 1
+        elif pattern[i] == "?":
+            out += r"[^/]"
+            i += 1
+        else:
+            out += re.escape(pattern[i])
+            i += 1
+    return re.compile(out + r"\Z")
+
+
