@@ -2206,6 +2206,39 @@ pub mod icon {
                 &[255, 0, 0, 64]
             );
         }
+
+        #[test]
+        fn a_synthetic_mask_only_icon_reads_back_exactly() {
+            const W: u32 = 16;
+            // AND over XOR, each W x W; CreateBitmap rows are padded to 2 bytes (16 px: none).
+            let mut bits = vec![0u8; 2 * 2 * W as usize];
+            for y in 0..W as usize {
+                // AND: the right half transparent. XOR: the top half white.
+                bits[y * 2 + 1] = 0xFF;
+                if y < W as usize / 2 {
+                    bits[(W as usize + y) * 2] = 0xFF;
+                }
+            }
+            // SAFETY: a 1-bit W x 2W bitmap from those rows.
+            let mask =
+                Gdi(unsafe { CreateBitmap(W as i32, 2 * W as i32, 1, 1, bits.as_ptr().cast()) });
+            let ii = ICONINFO {
+                fIcon: 1,
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask.0,
+                hbmColor: null_mut(),
+            };
+            // SAFETY: as above.
+            let icon = Icon(unsafe { CreateIconIndirect(&ii) });
+            assert!(!icon.0.is_null());
+            let p = hicon_pixels(icon.0).unwrap();
+            assert_eq!((p.w, p.h), (W, W));
+            let at = |x: u32, y: u32| &p.rgba[((y * W + x) * 4) as usize..][..4];
+            assert_eq!(at(0, 0), &[255, 255, 255, 255], "top left: white");
+            assert_eq!(at(0, W - 1), &[0, 0, 0, 255], "bottom left: black");
+            assert_eq!(at(W - 1, W - 1)[3], 0, "right half: transparent");
+        }
     }
 }
 
