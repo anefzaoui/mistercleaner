@@ -7,6 +7,7 @@ pub mod copy;
 pub mod cpu;
 pub mod cpuid;
 pub mod fmt;
+pub mod live;
 pub mod model;
 pub mod select;
 pub mod smbios;
