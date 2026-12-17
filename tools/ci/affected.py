@@ -199,6 +199,14 @@ def read_toml(path: Path) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
+def cargo_configs(root: Path) -> list[dict]:
+    """The workspace's own Cargo configuration: `.cargo/config.toml`, and `.cargo/config` (its
+    older name, which Cargo still reads). Paths in it are relative to `root`, the folder that holds
+    `.cargo`."""
+    folder = root / ".cargo"
+    return [read_toml(folder / n) for n in ("config", "config.toml") if (folder / n).is_file()]
+
+
 def dep_tables(manifest: dict) -> list[dict]:
     """Every dependency table of a crate's manifest: normal, dev and build, and the same three
     under each `[target.'cfg(...)']`."""
