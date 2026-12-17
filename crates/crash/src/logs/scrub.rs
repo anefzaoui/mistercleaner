@@ -29,45 +29,56 @@ pub struct Homes {
 }
 
 impl Homes {
-    /// This process's account.
+    /// This process's account, its folders also by their real paths ([`real_path`]).
     pub fn of_this_account() -> Homes {
-        Homes::from_vars(|k| std::env::var_os(k))
-    }
-
-    /// [`Homes::from_vars`], with `real` giving the path a folder really has, links resolved: a
-    /// profile moved to another disk by a junction (`C:\Users\Ann` is `D:\Ann`) shows in a line by
-    /// that path too (a folder held open gives its real path, as the data folder's does). `None`
-    /// when it has no other.
-    pub fn from_vars_and_links(
-        var: impl Fn(&str) -> Option<OsString>,
-        real: impl Fn(&str) -> Option<String>,
-    ) -> Homes {
-        let _ = real;
-        Homes::from_vars(var)
+        Homes::from_vars_and_links(|k| std::env::var_os(k), real_path)
     }
 
     /// The account whose variables `var` gives: `USERPROFILE` (or `HOME`) is its home, `TEMP`,
     /// `TMP`, `LOCALAPPDATA` and `APPDATA` may hold its short form (everything before
     /// `\AppData`), and `PUBLIC` is the shared folder beside the accounts'.
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Homes {
+        Homes::from_vars_and_links(var, |_| None)
+    }
+
+    /// [`Homes::from_vars`], with `real` giving the path a folder really has, links resolved: a
+    /// profile moved to another disk by a junction (`C:\Users\Ann` is `D:\Ann`) shows in a line by
+    /// that path too (a folder held open gives its real path, as the data folder's does). `None`
+    /// when it has no other.
+    ///
+    /// Asked of the home folders, of the application data folders (that folder alone may have
+    /// moved: its real path's part before `\AppData` is a home too) and of the folders that hold
+    /// accounts' folders (moved as a whole, the other accounts in it are found there too). The
+    /// folder a moved home is in isn't taken for one that holds accounts' folders: a profile moved
+    /// to `D:\Data\Ann` doesn't hide every folder in `D:\Data`.
+    pub fn from_vars_and_links(
+        var: impl Fn(&str) -> Option<OsString>,
+        real: impl Fn(&str) -> Option<String>,
+    ) -> Homes {
         let text = |k: &str| {
             var(k)
                 .map(|v| trim(&v.to_string_lossy()).to_owned())
                 .filter(|v| !v.is_empty())
         };
+        let real = |p: &str| real(p).map(|r| trim(&r).to_owned());
         let mut homes: Vec<String> = ["USERPROFILE", "HOME"]
             .into_iter()
             .filter_map(text)
             .collect();
-        for k in ["TEMP", "TMP", "LOCALAPPDATA", "APPDATA"] {
-            if let Some(home) = text(k).as_deref().and_then(before_appdata) {
-                homes.push(home.to_owned());
-            }
-        }
+        let data: Vec<String> = ["TEMP", "TMP", "LOCALAPPDATA", "APPDATA"]
+            .into_iter()
+            .filter_map(text)
+            .collect();
+        homes.extend(data.iter().filter_map(|d| before_appdata(d)).map(str::to_owned));
+        let mut moved: Vec<String> = homes.iter().filter_map(|h| real(h)).collect();
+        moved.extend(
+            data.iter()
+                .filter_map(|d| real(d))
+                .filter_map(|d| before_appdata(&d).map(str::to_owned)),
+        );
         // Too short to replace safely ("/", "C:").
         homes.retain(|h| h.len() >= 3);
         dedup(&mut homes);
-        homes.sort_by_key(|h| std::cmp::Reverse(h.len()));
 
         let mut shared: Vec<String> = ["Public", "Default", "Default User", "All Users"]
             .map(String::from)
@@ -77,8 +88,14 @@ impl Homes {
             roots.extend(parent(&public));
             shared.extend(name(&public));
         }
+        let moved_roots: Vec<String> = roots.iter().filter_map(|r| real(r)).collect();
+        roots.extend(moved_roots);
         roots.retain(|r| is_root(r));
         dedup(&mut roots);
+        homes.extend(moved);
+        homes.retain(|h| h.len() >= 3);
+        dedup(&mut homes);
+        homes.sort_by_key(|h| std::cmp::Reverse(h.len()));
         let mut mine: Vec<String> = homes.iter().filter_map(|h| name(h)).collect();
         dedup(&mut mine);
         dedup(&mut shared);
