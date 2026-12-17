@@ -45,8 +45,8 @@ elevated copy refuses a portable `data` folder for the same reason and uses the 
 
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
-inherited: full control for the Administrators and the system; for the account, read only when
-Mister Cleaner runs elevated (the account's other programs run unelevated under it, so they can
+inherited, and owned by the Administrators when Mister Cleaner runs elevated: full control for
+the Administrators and the system; for the account, read only when Mister Cleaner runs elevated (the account's other programs run unelevated under it, so they can
 read the log but can't add, change or remove anything in the folder, nor rewrite its rule; the
 folder above it is theirs, so the hold is what keeps the folder itself where it is), full control
 in a development copy that isn't elevated. No one else.
