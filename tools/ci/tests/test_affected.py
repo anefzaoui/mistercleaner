@@ -1037,6 +1037,15 @@ class Reads(unittest.TestCase):
         text = 'Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nowhere/x.json")'
         self.assertEqual(self.reads_of(text), [])
 
+    def test_unmapped_reads_are_listed_file_by_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": ""}, {
+                "crates/a/src/lib.rs": 'Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/new.txt")',
+                "data/one.txt": "1", "data/two.txt": "2", "other.txt": "x"})
+            self.assertEqual(unmapped(root, affected.load_graph(root)), [
+                "data/one.txt (read by crates/a/src/lib.rs)",
+                "data/two.txt (read by crates/a/src/lib.rs)"])
+
     def test_missing_literal_is_still_nothing(self):
         # A literal path's base is a guess (the crate's folder or the source's): only an existing
         # file is taken as read.
