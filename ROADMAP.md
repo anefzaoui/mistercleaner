@@ -39,6 +39,7 @@ changelog says.
   - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
+    - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
   - 📋 Each program's own icon in Custom Clean's lists, the generic icons as the fallback
 
 ## Later
