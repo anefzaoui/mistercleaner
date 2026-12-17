@@ -880,6 +880,21 @@ class Reads(unittest.TestCase):
             ("t-a", "tools/gen.rs", "art/logo.png"),
         ])
 
+    def reads_of(self, text: str, files: dict[str, str] | None = None) -> list[tuple[str, str]]:
+        """reads() of a workspace whose crates/a/src/lib.rs is `text`, with `files` tracked
+        too: (source, path read) pairs."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": "", "b": ""},
+                                     {"crates/a/src/lib.rs": text, **(files or {})})
+            return [(src, p) for _, src, p in reads(root, affected.load_graph(root))]
+
+    def test_optional_read_of_a_missing_file_is_its_folder(self):
+        # Read only when it is there (or written first): the file is in no commit yet.
+        text = ('let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/cache.json");\n'
+                'if p.exists() { fs::read(&p).unwrap(); }')
+        self.assertEqual(self.reads_of(text, {"data/list.txt": "x"}),
+                         [("crates/a/src/lib.rs", "data")])
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
