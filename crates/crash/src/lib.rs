@@ -69,9 +69,9 @@ mod tests {
     #[test]
     fn monitor_arguments_round_trip() {
         let args: Vec<String> = ["--crash-monitor", "--data", r"D:\d", "--parent", "42"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         assert_eq!(
             MonitorArgs::parse(&args),
             Some(MonitorArgs {
