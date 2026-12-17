@@ -978,7 +978,7 @@ mod tests {
         }
         // The link, not where it points: the target is a plain folder of this account's.
         assert_eq!(link_owner(&target), link_owner(&link));
-        // Windows' own (`C:\Users\All Users`, to C:\ProgramData), the system's.
+        // Windows' own: `All Users` in the folder of accounts' folders, to ProgramData; the system's.
         let windows = std::path::PathBuf::from(std::env::var("SystemDrive").unwrap() + "\\")
             .join("Users")
             .join("All Users");
