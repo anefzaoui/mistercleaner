@@ -357,3 +357,103 @@ fn ending(ending: bool) {
         r.ending(ending);
     }
 }
+
+/// The crash tests: `MCL_CRASH_TEST=<what>` in debug and `dev` builds, so the reports can be
+/// checked from start to end without anyone clicking. Release builds never read it.
+pub const TEST_VAR: &str = "MCL_CRASH_TEST";
+
+/// What a crash test does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Test {
+    /// An access violation on the window thread (`crash`).
+    Crash,
+    /// A panic on the window thread (`panic`).
+    Panic,
+    /// The window thread waits on itself for ever (`freeze`): a deadlock.
+    Freeze,
+    /// The window thread runs for 12 s, then answers again (`spin`).
+    Spin,
+    /// The report window, shown at once from a made-up report (`report`): nothing crashes.
+    Report,
+}
+
+impl Test {
+    pub fn parse(s: &str) -> Option<Test> {
+        Some(match s.trim() {
+            "crash" => Test::Crash,
+            "panic" => Test::Panic,
+            "freeze" => Test::Freeze,
+            "spin" => Test::Spin,
+            "report" => Test::Report,
+            _ => return None,
+        })
+    }
+}
+
+/// The crash test this run was asked for, if any (debug and `dev` builds only).
+pub fn test() -> Option<Test> {
+    static TEST: OnceLock<Option<Test>> = OnceLock::new();
+    *TEST.get_or_init(|| {
+        if !cfg!(any(debug_assertions, feature = "dev")) {
+            return None;
+        }
+        std::env::var(TEST_VAR).ok().and_then(|v| Test::parse(&v))
+    })
+}
+
+/// A crash test waits this long after the start, so the window is up and drawn.
+const TEST_AFTER: u64 = 3_000;
+/// A crash test whose monitor hasn't connected by now is skipped: it would end in Windows' own
+/// error handling, with no report.
+const TEST_GIVE_UP: u64 = 30_000;
+static TEST_DONE: AtomicBool = AtomicBool::new(false);
+
+/// The crash test, once its time came (each frame's logic): the monitor connected and
+/// [`TEST_AFTER`] past the start. Until then the window asks for frames to come back.
+pub fn test_tick(ctx: &egui::Context) {
+    let Some(t) = test().filter(|t| *t != Test::Report) else {
+        return;
+    };
+    if TEST_DONE.load(Ordering::Acquire) {
+        return;
+    }
+    let connected = REPORTER.get().is_some_and(|r| r.connected());
+    let since = now_ms();
+    if !connected || since < TEST_AFTER {
+        if since >= TEST_GIVE_UP {
+            TEST_DONE.store(true, Ordering::Release);
+            tracing::warn!("crash test {t:?} skipped: the crash monitor never connected");
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+        return;
+    }
+    TEST_DONE.store(true, Ordering::Release);
+    tracing::warn!("crash test: {t:?}, on purpose");
+    mcl_crash::logs::flush(LOG_FOR_A_REPORT);
+    match t {
+        Test::Crash => crate::win32::crash_now(),
+        Test::Panic => panic!("crash test: a panic on purpose"),
+        Test::Freeze => test_freeze(),
+        Test::Spin => test_spin(Duration::from_secs(12)),
+        Test::Report => {}
+    }
+}
+
+/// The window thread waits on itself: a lock taken twice.
+#[inline(never)]
+fn test_freeze() {
+    let lock = std::sync::Mutex::new(());
+    let _held = lock.lock();
+    let _never = lock.lock();
+}
+
+/// The window thread runs for `long` without a break, as an endless loop would.
+#[inline(never)]
+fn test_spin(long: Duration) {
+    let until = Instant::now() + long;
+    let mut n = 0u64;
+    while Instant::now() < until {
+        n = std::hint::black_box(n.wrapping_add(1));
+    }
+}
