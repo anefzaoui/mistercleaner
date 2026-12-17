@@ -1872,7 +1872,7 @@ mod tests {
     /// file made inside gets the same. A folder that was there already keeps its own.
     #[test]
     fn the_folders_mcl_makes_have_their_own_access_rule() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let top = tmp.path().join("MisterCleaner");
         let dir = top.join("logs");
         make_private_dir(&dir).unwrap();
@@ -1906,10 +1906,12 @@ mod tests {
             .map(|e| e.replace("(A;OICI;", "(A;ID;"))
             .collect();
         assert_eq!(rule_entries(&rule), inherited, "{rule}");
-        // Already there: left alone (the temporary folder keeps what it inherits).
-        let before = folder_rule(tmp.path()).unwrap();
-        make_private_dir(tmp.path()).unwrap();
-        assert_eq!(folder_rule(tmp.path()).unwrap(), before);
+        // Already there: left alone (a folder made plainly keeps what it inherits).
+        let there = tmp.path().join("there");
+        std::fs::create_dir(&there).unwrap();
+        let before = folder_rule(&there).unwrap();
+        make_private_dir(&there).unwrap();
+        assert_eq!(folder_rule(&there).unwrap(), before);
         assert!(!before.starts_with("D:P"), "{before}");
     }
 
@@ -1919,7 +1921,7 @@ mod tests {
     /// copy that isn't elevated (the test's own check).
     #[test]
     fn folders_of_an_elevated_copy_are_read_only_to_the_users_other_programs() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let theirs = tmp.path().join("not elevated");
         make_private_dir_as(&theirs, false).unwrap();
         let mine = tmp.path().join("elevated");
@@ -1955,14 +1957,14 @@ mod tests {
     }
 
     /// A link is passed only when an administrator made it and keeps it: a junction made in a
-    /// folder of the account's own (the temporary folder) is refused, whether the account's
-    /// programs made it (a run that isn't elevated: they own it) or an administrator did (CI runs
-    /// elevated: the Administrators own it, but the folder lets the account's programs move it
-    /// away and put another in its place). Windows' own `All Users` link, in the folder of
-    /// accounts' folders, is the system's and kept from them: passed.
+    /// folder of the account's own (the test's, which gives the account full control on any disk)
+    /// is refused, whether the account's programs made it (a run that isn't elevated: they own it)
+    /// or an administrator did (CI runs elevated: the Administrators own it, but the folder lets
+    /// the account's programs move it away and put another in its place). Windows' own `All Users`
+    /// link, in the folder of accounts' folders, is the system's and kept from them: passed.
     #[test]
     fn links_an_administrator_keeps() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let target = tmp.path().join("target");
         std::fs::create_dir(&target).unwrap();
         let link = tmp.path().join("link");
@@ -2016,7 +2018,7 @@ mod tests {
     /// again.
     #[test]
     fn a_held_folder_can_t_be_moved_away() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let above = tmp.path().join("above");
         let dir = above.join("MisterCleaner");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2055,7 +2057,7 @@ mod tests {
     /// the same check.
     #[test]
     fn an_elevated_copy_holds_only_a_folder_kept_from_user_programs() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         // Theirs: made by one of the account's unelevated programs, waiting for the app.
         let theirs = tmp.path().join("theirs");
         as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
@@ -2117,7 +2119,7 @@ mod tests {
     #[test]
     fn a_folder_open_elsewhere_without_sharing_is_said_so() {
         use windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let dir = tmp.path().join("MisterCleaner");
         std::fs::create_dir(&dir).unwrap();
         let theirs = as_unelevated(|| {
@@ -2141,7 +2143,7 @@ mod tests {
         use windows_sys::Win32::Storage::FileSystem::{
             DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
         };
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let first = tmp.path().join("first");
         std::fs::create_dir(&first).unwrap();
         std::fs::write(first.join("kept.txt"), b"kept").unwrap();
@@ -2185,7 +2187,7 @@ mod tests {
     /// link, or one a copy that isn't elevated judged; never over what waits under the new name.
     #[test]
     fn an_elevated_copy_sets_aside_a_folder_the_users_programs_made() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let roaming = tmp.path().join("Roaming");
         std::fs::create_dir(&roaming).unwrap();
         let dir = roaming.join("MisterCleaner");
@@ -2264,7 +2266,7 @@ mod tests {
         if is_elevated() != Some(true) {
             return;
         }
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let open = tmp.path().join("open").join("MisterCleaner");
         let sid = user_sid().unwrap();
         make_dirs_ruled(
@@ -2288,7 +2290,7 @@ mod tests {
     /// makes a folder of the account's, which the elevated judgement refuses in turn.
     #[test]
     fn a_refused_data_folder_is_set_aside_and_made_new() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let dir = tmp.path().join("Roaming").join("MisterCleaner");
         std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
         as_unelevated(|| {
@@ -2315,7 +2317,7 @@ mod tests {
     /// programs made is refused by an elevated copy, and nothing is written in it.
     #[test]
     fn a_backups_place_their_programs_made_is_refused() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let backups = tmp.path().join("MisterCleaner").join("backups");
         as_unelevated(|| std::fs::create_dir_all(&backups).expect("their folder"));
         let held = |d: &std::path::Path| hold(d, true).map(|(_, path)| path);
@@ -2330,7 +2332,7 @@ mod tests {
     /// lets them only read). Never renamed; in an elevated run (CI) refused by that check.
     #[test]
     fn a_folder_reached_through_a_link_taken_away_isnt_set_aside() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let elsewhere = tmp.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         let found = elsewhere.join("MisterCleaner");
@@ -2383,7 +2385,7 @@ mod tests {
         if is_elevated() != Some(true) {
             return;
         }
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let dir = tmp.path().join("Roaming").join("MisterCleaner");
         std::fs::create_dir_all(&dir).unwrap();
         let sid = user_sid().unwrap();
@@ -2403,7 +2405,7 @@ mod tests {
     /// theirs (the temporary folder), yes; Windows' own folder, no.
     #[test]
     fn what_the_accounts_programs_could_rename_themselves() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let theirs = tmp.path().join("theirs");
         as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
         assert_eq!(
