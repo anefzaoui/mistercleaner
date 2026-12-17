@@ -74,6 +74,23 @@ pub(crate) fn absolute(path: &Path) -> bool {
         || (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
 }
 
+/// Whether the path names a stream of a file or folder: a `:` anywhere after the drive's
+/// (`file.txt:name`, `file.txt::$DATA`, `folder::$INDEX_ALLOCATION`), in any spelling.
+pub(crate) fn names_stream(path: &Path) -> bool {
+    let s = path.to_string_lossy().replace('/', "\\");
+    let s = s
+        .strip_prefix("\\\\?\\")
+        .or_else(|| s.strip_prefix("\\\\.\\"))
+        .unwrap_or(&s);
+    let b = s.as_bytes();
+    let rest = if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        &s[2..]
+    } else {
+        s
+    };
+    rest.contains(':')
+}
+
 /// Whether a part of the path is `.` or `..` (or only dots and spaces, which Windows reads the
 /// same way). Such a path is refused, never resolved by its text: `D:\Cache\..\Documents` names
 /// `D:\Cache` in its text but not on the disk.
