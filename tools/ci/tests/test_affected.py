@@ -630,26 +630,43 @@ def tracked(root: Path) -> list[str]:
 
 
 def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
-    """(reading crate, source file, path it names) for each existing file or folder outside its
-    crate that a crate's code names."""
+    """(reading crate, source file or manifest, path it names) for each existing file or folder
+    outside its crate that a crate's code or manifest names. A crate's code is its tracked .rs
+    files and the tracked source files its manifest names, wherever they lie."""
     out = []
     files = tracked(root)
+    known = set(files)
+
+    def note(name: str, folder: str, by: str, p: Path) -> None:
+        try:
+            rel = p.relative_to(root).as_posix()
+        except ValueError:
+            return
+        if rel in ("", ".") or rel == folder or rel.startswith(folder + "/"):
+            return
+        if p.exists():
+            out.append((name, by, rel))
+
     for folder, name in graph.dirs.items():
         crate = root / folder
-        for f in files:
-            if not f.startswith(folder + "/") or not f.endswith(".rs"):
-                continue
-            src = root / f
+        named, script = manifest_files(crate)
+        # The manifest's own paths outside the folder ([lib] path, build = "..."): read by it.
+        for p in named:
+            note(name, folder, f"{folder}/Cargo.toml", p)
+        sources = [Path(os.path.normpath(root / f)) for f in files
+                   if f.startswith(folder + "/") and f.endswith(".rs")]
+        for p in named:
+            try:
+                outside_and_tracked = p.relative_to(root).as_posix() in known
+            except ValueError:
+                outside_and_tracked = False
+            if outside_and_tracked and p not in sources:
+                sources.append(p)
+        for src in sources:
             text = src.read_text(encoding="utf-8", errors="replace")
-            for p in names_in(text, src, crate, root):
-                try:
-                    rel = p.relative_to(root).as_posix()
-                except ValueError:
-                    continue
-                if rel in ("", ".") or rel == folder or rel.startswith(folder + "/"):
-                    continue
-                if p.exists():
-                    out.append((name, src.relative_to(root).as_posix(), rel))
+            is_script = True if script is not None and src == script else None
+            for p in names_in(text, src, crate, root, build_script=is_script):
+                note(name, folder, src.relative_to(root).as_posix(), p)
     return sorted(set(out))
 
 
