@@ -35,3 +35,13 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # What this run needs (.github/actions/affected, tools/ci/affected.py): on a pull request, the
+  # crates its files reach; on anything else, everything. Python only: no Rust toolchain needed.
+  plan:
+    name: what to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.affected.outputs.rust }}
+      cargo_args: ${{ steps.affected.outputs.cargo_args }}
+      matrix: ${{ steps.affected.outputs.matrix }}
