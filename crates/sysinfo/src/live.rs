@@ -80,3 +80,14 @@ pub struct Battery {
     pub charging: bool,
     pub on_ac: bool,
 }
+
+/// "3 days 4 h 12 min", "4 h 12 min", "12 min".
+pub fn uptime(s: u64) -> String {
+    let (d, h, m) = (s / 86_400, s % 86_400 / 3600, s % 3600 / 60);
+    match (d, h) {
+        (0, 0) => format!("{m} min"),
+        (0, _) => format!("{h} h {m} min"),
+        (1, _) => format!("1 day {h} h {m} min"),
+        _ => format!("{d} days {h} h {m} min"),
+    }
+}
