@@ -18,7 +18,8 @@
 //! Undo and purge are journalled the same way, intent first.
 //!
 //! The journal holds paths and registry values exactly, since undo needs them. It stays in the
-//! data folder: it is never logged, never put in a crash report, never sent anywhere.
+//! engine's folder, which only administrators can write: it is never logged, never put in a
+//! crash report, never sent anywhere.
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -47,10 +48,14 @@ pub struct Step {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub created_keys: Vec<RegKey>,
     /// Where in the holding area the moved item or the key's export is, `/`-separated, relative
-    /// to the holding folder.
+    /// to the holding folder: always `b<batch>/<seq>` or `b<batch>/<seq>.key.json`. The engine
+    /// works the place out from the batch and number and uses it only when this says the same;
+    /// it never follows this text anywhere else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holding: Option<String>,
-    /// The key export's FNV-1a 64 hash, checked before it is imported.
+    /// The key export's FNV-1a 64 hash, checked before it is imported. It catches damage, not
+    /// a forgery (it sits in the same folder): what keeps others from editing the journal and
+    /// the exports is the folder's administrators-only DACL ([`crate::System::secure_dir`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
 }
