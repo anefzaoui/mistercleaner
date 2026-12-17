@@ -223,3 +223,9 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.unmatched, ["build/new-thing.sh"])
         self.assertEqual(d.files["build/new-thing.sh"], "unknown: full run")
 
+    def test_other_events_run_everything(self):
+        for event in ("push", "schedule", "workflow_dispatch"):
+            d = affected.analyze([], chain(), event)
+            self.assertEqual(d.mode, "full", event)
+            self.assertTrue(d.rust())
+
