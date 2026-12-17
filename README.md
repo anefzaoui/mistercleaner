@@ -65,8 +65,10 @@ uninstall or tweak is previewed first and can be undone (a registry backup, a re
 the item's own undo), and it is tested in a virtual machine, never on a real PC first.
 
 **Where it is today:** an early interface. The window, its sections and their pages are in
-place, and System Info reads this PC's facts. Nothing cleans, fixes or changes the system yet:
-the buttons are there, the engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
+place, in light and dark, and System Info reads this PC's facts. The cleaner definitions and a
+read-only Analyze, the settings store and the signed update check are built but not wired into
+the window yet. Nothing cleans, fixes or changes the system yet: the buttons are there, the
+engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
 
 ## Features
 
