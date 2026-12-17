@@ -356,3 +356,9 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
         if owner:
             d.crate(owner, f"changed: {f}")
             notes.append(owner)
+        for r in rules:
+            for c in r.crates:
+                if c not in graph.deps:
+                    d.full(f"rule for {r.pattern} names an unknown crate {c}")
+                d.crate(c, f"reads {f} ({r.why})")
+                notes.append(c)
