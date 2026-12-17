@@ -45,3 +45,30 @@ impl Cpuid for Leaves {
             .map_or([0; 4], |(_, v)| *v)
     }
 }
+
+/// Which register of which leaf a feature bit is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reg {
+    /// Leaf 1, ECX and EDX.
+    L1C,
+    L1D,
+    /// Leaf 6 (power management), EAX.
+    L6A,
+    /// Leaf 7 sub-leaf 0, EBX, ECX, EDX; sub-leaf 1, EAX and EDX.
+    L7B,
+    L7C,
+    L7D,
+    L71A,
+    L71D,
+    /// Leaf 0xD sub-leaf 1 (XSAVE), EAX.
+    LD1A,
+    /// Leaf 0x80000001, ECX and EDX.
+    E1C,
+    E1D,
+    /// Leaf 0x80000007 (advanced power management), EDX.
+    E7D,
+    /// Leaf 0x80000008, EBX (AMD's extra features).
+    E8B,
+    /// Leaf 0x8000001F (AMD's memory encryption), EAX.
+    E1FA,
+}
