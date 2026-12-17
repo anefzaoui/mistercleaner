@@ -49,6 +49,12 @@ fn scaled_pad(ppp: f32) -> i32 {
     (2.0 * f64::from(ppp)).ceil().max(2.0) as i32
 }
 
+/// `p` moved to the nearest corner of a physical pixel, still in points. At 100 % a point rounds
+/// exactly as `f32::round` rounds it.
+fn snap(p: Pos2, ppp: f32) -> Pos2 {
+    pos2((p.x * ppp).round(), (p.y * ppp).round()) / ppp
+}
+
 struct Drawn {
     tex: egui::TextureHandle,
     size: egui::Vec2,
@@ -256,12 +262,37 @@ mod tests {
 
     #[test]
     fn the_margin_grows_with_the_scale_and_is_2_at_100() {
-        assert_eq!(scaled_pad(1.0), crate::win32::GDI_PAD);
+        assert_eq!(scaled_pad(1.0), 2);
         assert_eq!(scaled_pad(1.25), 3);
         assert_eq!(scaled_pad(1.5), 3);
         assert_eq!(scaled_pad(2.0), 4);
         assert_eq!(scaled_pad(2.5), 5);
         // Below 100 % it stays 2: a fringe is still a pixel wide.
         assert_eq!(scaled_pad(0.75), 2);
+    }
+
+    /// The scales Windows offers, and two in between.
+    const SCALES: [f32; 7] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5];
+
+    fn on_grid(v: f32, ppp: f32) -> bool {
+        let px = v * ppp;
+        (px - px.round()).abs() < 1e-3
+    }
+
+    #[test]
+    fn snapping_puts_a_point_on_a_physical_pixel() {
+        for ppp in SCALES {
+            for x in [0.0, 3.2, 10.5, 33.7, 101.25, 640.9] {
+                let p = snap(pos2(x, x + 0.4), ppp);
+                assert!(on_grid(p.x, ppp) && on_grid(p.y, ppp), "{x} at {ppp}");
+                // The nearest pixel: never more than half a pixel away.
+                assert!((p.x - x).abs() * ppp <= 0.5 + 1e-3, "{x} at {ppp}");
+            }
+        }
+        // At 100 %, exactly as main rounds a point (a half away from zero).
+        assert_eq!(snap(pos2(10.5, 3.49), 1.0), pos2(11.0, 3.0));
+        assert_eq!(snap(pos2(-0.5, 7.0), 1.0), pos2(-1.0, 7.0));
+        // At 150 %, 10 pt is 15 px exactly; 10.5 pt is 15.75 px, so 16 px.
+        assert_eq!(snap(pos2(10.0, 10.5), 1.5), pos2(10.0, 16.0 / 1.5));
     }
 }
