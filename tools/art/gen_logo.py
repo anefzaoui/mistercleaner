@@ -47,29 +47,43 @@ STYLE = (
     "It must read clearly as a small app icon. " + PALETTE
 )
 
+# Round 4: the C is built of separate overlapping segments, as in the classic logo, each one
+# glossy and rounded like the broom's handle.
+SEGMENTED_C = (
+    "The C is not one smooth ring: it is built from three or four separate, overlapping curved "
+    "segments, like the classic cleaner logo's C. The upper arc is a lighter coral segment that "
+    "tucks under the next one; the left and lower arc is a deeper red segment; the lower-right "
+    "end is its own segment with a cleanly angled cut, and the upper-right end is cut at an angle "
+    "too. Where one segment passes under another there is a visible seam with a soft dark shadow. "
+    "Each segment is fully 3-D and glossy, rounded like the broom's handle, with a bright specular "
+    "highlight along its length and shading on its underside, never flat. "
+)
+
 PROMPTS = {
-    1: "App logo for 'Mister Cleaner', a PC cleaner. A large, thick letter C ring, open on the "
-       "right, its two ends cut cleanly at an angle. A broom leans diagonally across the C, its "
-       "handle rising toward the upper middle and its fan of bristles sweeping out over the lower "
-       "left of the C. A black top hat with a red band sits tilted on top of the C, and a curly "
-       "black moustache sits in the C's opening as if the C were a face. A trail of small square "
-       "pixels in coral, red and cream is swept away from the bristles to the left, dissolving. ",
-    2: "App logo for 'Mister Cleaner', a PC cleaner. A bold, glossy letter C ring, open on the "
-       "right. A broom crosses it diagonally from upper right to lower left, its bristles fanning "
-       "wide at the lower left. A black top hat with a red band rests on the C's top, a curly "
-       "black moustache crosses the broom's blue ferrule, and small coral and cream square "
-       "pixels scatter from the bristles toward the lower left. ",
-    3: "App logo for 'Mister Cleaner', a PC cleaner, as a gentleman character: the letter C ring "
-       "is his head, wearing a black top hat with a red band tilted on top, with a curly black "
-       "moustache across the C's opening. A broom is tucked diagonally across the C, its bristles "
-       "at the lower left mid-sweep, throwing off a trail of small coral, red and cream square "
-       "pixels that fade to the left. Simple, iconic silhouette, no hands. ",
-    4: "App logo for 'Mister Cleaner', a PC cleaner, simplified for small sizes: a chunky letter "
-       "C ring with few, bold shapes, open on the right; a short broom across its lower left with "
-       "a big fan of bristles; a small black top hat with a red band on top of the C; a bold curly "
-       "black moustache in the C's opening; three or four small coral and cream square pixels "
-       "flying off the bristles to the left. ",
+    1: "App logo for 'Mister Cleaner', a PC cleaner. " + SEGMENTED_C + "A broom crosses the C "
+       "diagonally, its handle rising up and to the right over the C's top, its blue ferrule over "
+       "the C's left side and its fan of bristles spilling out past the C's lower-left edge. A "
+       "black top hat with a red band sits tilted on top of the C; a curly black moustache sits "
+       "in the C's opening as if the C were a face. Small coral, red and cream square pixels are "
+       "swept off the bristles to the left, dissolving. ",
+    2: "App logo for 'Mister Cleaner', a PC cleaner. " + SEGMENTED_C + "A broom leans across the "
+       "C exactly like the classic logo's broom: handle up to the right over the top arc, ferrule "
+       "on the left, bristles fanning wide at the lower left. A black top hat with a red band "
+       "sits on the C's upper-left shoulder; a curly black moustache sits in the C's opening. A "
+       "short trail of coral and cream square pixels leaves the bristles. ",
+    3: "App logo for 'Mister Cleaner', a PC cleaner, strongest at small sizes. " + SEGMENTED_C +
+       "Bold, simple shapes and big segments. A broom crosses the C diagonally (handle up to the "
+       "right, ferrule on the left, bristles out past the lower left). A small black top hat with "
+       "a red band on top of the C; a bold curly black moustache in the C's opening; three or "
+       "four coral and cream pixels flying off the bristles. ",
+    4: "App logo for 'Mister Cleaner', a PC cleaner. " + SEGMENTED_C + "The C sits slightly to "
+       "the right, as in the classic logo, and the broom crosses it diagonally with its handle "
+       "rising up to the right and its bristles sweeping out to the lower left, beyond the C. A "
+       "black top hat with a red band is tipped jauntily on the C's top; a curly black moustache "
+       "fills the C's opening. A trail of small coral, red and cream square pixels dissolves to "
+       "the left from the bristles. ",
 }
+
 # Familiarity first: people who know the classic cleaner's logo must recognise this one at a
 # glance, so its layout is described too, and the Mister touches stay small additions to it.
 LAYOUT = (
