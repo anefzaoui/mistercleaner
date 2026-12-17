@@ -72,18 +72,32 @@ fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) ->
             or("System", &b.system, "the firmware doesn't say"),
             or("BIOS/UEFI", &b.bios, "the firmware doesn't say"),
         ],
-        "graphics" if b.gpus.is_empty() => vec![Row::missing("Adapter", "none found")],
-        "graphics" => b
-            .gpus
-            .iter()
-            .map(|g| device_row("Adapter", g, icon::DISPLAY))
-            .collect(),
-        "storage" if b.disks.is_empty() => vec![Row::missing("Drive", "none found")],
-        "storage" => b
-            .disks
-            .iter()
-            .map(|d| device_row("Drive", d, icon::DISK))
-            .collect(),
+        "graphics" => graphics_rows(b, now),
+        "storage" => {
+            let mut v: Vec<Row> = b
+                .disks
+                .iter()
+                .map(|d| device_row("Drive", d, icon::DISK))
+                .collect();
+            if v.is_empty() {
+                v.push(Row::missing("Drive", "none found"));
+            }
+            for vol in now.map_or(&[][..], |l| &l.volumes[..]) {
+                let (text, used) = live::volume(vol);
+                let label = match (vol.label.is_empty(), vol.file_system.is_empty()) {
+                    (true, true) => vol.letter.clone(),
+                    (true, false) => format!("{} ({})", vol.letter, vol.file_system),
+                    (false, true) => format!("{} {}", vol.letter, vol.label),
+                    (false, false) => format!("{} {} ({})", vol.letter, vol.label, vol.file_system),
+                };
+                v.push(
+                    Row::new(label, text)
+                        .bar(used)
+                        .icon(format!("volume:{}\\", vol.letter)),
+                );
+            }
+            v
+        }
         "optical" if b.optical.is_empty() => vec![Row::new("Drives", "none")],
         "optical" => b
             .optical
@@ -162,6 +176,79 @@ pub fn modules_row(modules: &[crate::smbios::Module]) -> Row {
     }
     Row::new("Modules and speed", parts.join(", "))
         .hint("From the firmware's table of memory slots (SMBIOS). MT/s: transfers per second.")
+}
+
+/// Each display adapter, with its load and memory while System Info watches them.
+fn graphics_rows(b: &Basics, now: Option<&Live>) -> Vec<Row> {
+    let gpus = now.map_or(&[][..], |l| &l.gpus[..]);
+    let mut v = Vec::new();
+    for d in &b.gpus {
+        v.push(device_row("Adapter", d, icon::DISPLAY));
+        // The live values of the adapter of that name (Windows 10 on).
+        if let Some(g) = gpus.iter().find(|g| g.name == d.name) {
+            v.extend(gpu_rows(g));
+        }
+    }
+    // Adapters only the live sample knows by name.
+    for g in gpus
+        .iter()
+        .filter(|g| !b.gpus.iter().any(|d| d.name == g.name))
+    {
+        v.push(Row::new("Adapter", g.name.clone()).icon(icon::DISPLAY));
+        v.extend(gpu_rows(g));
+    }
+    if v.is_empty() {
+        v.push(Row::missing("Adapter", "none found"));
+    }
+    v
+}
+
+fn gpu_rows(g: &live::Gpu) -> Vec<Row> {
+    let mut v = Vec::new();
+    if let Some(l) = g.load {
+        v.push(
+            Row::new("Load", format!("{l:.0} %"))
+                .bar(l as f32 / 100.0)
+                .hint("Its busiest engine (3D, video, copy...), over the last second."),
+        );
+    }
+    match (g.dedicated_used, g.dedicated_total) {
+        (Some(u), Some(t)) if t > 0 => {
+            let (text, f) = live::share(u, t);
+            v.push(
+                Row::new("Dedicated memory", text)
+                    .bar(f)
+                    .hint("The adapter's own memory."),
+            );
+        }
+        (None, Some(t)) if t > 0 => {
+            v.push(Row::new(
+                "Dedicated memory",
+                fmt::bytes(live::round_tenth(t)),
+            ));
+        }
+        _ => {}
+    }
+    match (g.shared_used, g.shared_total) {
+        (Some(u), Some(t)) if t > 0 => {
+            let (text, f) = live::share(u, t);
+            v.push(
+                Row::new("Shared memory", text)
+                    .bar(f)
+                    .hint("The PC's memory the adapter may borrow."),
+            );
+        }
+        (Some(u), _) => v.push(Row::new(
+            "Shared memory",
+            format!("{} in use", fmt::bytes(live::round_tenth(u))),
+        )),
+        _ => {}
+    }
+    v.push(match g.temperature {
+        Some(c) => Row::new("Temperature", format!("{c:.0} °C")),
+        None => Row::missing("Temperature", "not reported by its driver"),
+    });
+    v
 }
 
 /// A device's row, with its own icon, else its class's.
