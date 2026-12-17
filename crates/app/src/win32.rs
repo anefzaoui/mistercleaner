@@ -1283,6 +1283,54 @@ pub fn windows_version() -> String {
     }
 }
 
+// ---- The own icons of what MCL lists: programs, files, Windows items, devices and packaged apps
+// (appicons.rs, #87). Read-only: nothing here writes, launches or changes anything. Every call
+// newer than Windows 7 is looked up at run time (`late`), never imported, so the program still
+// starts there; the rest (shell32, user32, gdi32, setupapi, ole32) is in Windows 7 SP1. ----
+
+/// Icons as pixels: from a file and index, the shell, the stock icons, SetupAPI and packages.
+pub mod icon {
+    use std::ffi::{CStr, OsStr, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::ptr::{null, null_mut};
+
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        DICLASSPROP_INSTALLER, DIGCF_PRESENT, HDEVINFO, SP_DEVINFO_DATA,
+        SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
+        SetupDiGetClassDevsW, SetupDiGetClassPropertyW, SetupDiGetDeviceInstanceIdW,
+        SetupDiLoadClassIcon, SetupDiLoadDeviceIcon, SetupDiOpenDeviceInfoW,
+    };
+    use windows_sys::Win32::Devices::Properties::{DEVPKEY_DeviceClass_IconPath, DEVPROPTYPE};
+    use windows_sys::Win32::Foundation::{
+        ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, HMODULE, INVALID_HANDLE_VALUE, SIZE,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW, HBITMAP, HDC, HGDIOBJ, RGBQUAD,
+    };
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+        RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6432KEY,
+        RRF_SUBKEY_WOW6464KEY, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SHCreateItemFromParsingName, SHDefExtractIconW, SHFILEINFOW, SHGFI_ICON,
+        SHGFI_ICONLOCATION, SHGFI_LARGEICON, SHGSI_ICON, SHGSI_ICONLOCATION, SHGSI_LARGEICON,
+        SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIIGBF_ICONONLY,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW,
+    };
+    use windows_sys::core::{GUID, HRESULT, PCWSTR, PWSTR};
+
+    pub use crate::appicons::Pixels;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
