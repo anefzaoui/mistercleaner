@@ -149,6 +149,12 @@ class Manifests(unittest.TestCase):
                      '[replace]\n"x:1.0.0" = { path = "crates/x" }\n')
         self.assertEqual(g.deps["t-app"], {"t-x"})
 
+    def test_replace_by_url_package_id(self):
+        g = graph_of({"fork": "", "app": '[dependencies]\nwinit = "0.30"\n'},
+                     '[replace]\n"https://github.com/rust-lang/crates.io-index#winit@0.30.0" = '
+                     '{ path = "crates/fork" }\n')
+        self.assertEqual(g.deps["t-app"], {"t-fork"})
+
     def test_patch_to_an_outside_folder_is_no_link(self):
         g = graph_of({"app": '[dependencies]\negui = "0.37"\n'},
                      '[patch.crates-io]\negui = { path = "../egui" }\n')
