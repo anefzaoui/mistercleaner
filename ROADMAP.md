@@ -25,6 +25,7 @@ changelog says.
   - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden (crate; app side next) ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
+  - 🔄 Signed update check and download (crate; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
   - ✅ CI runs what a change affects: the crates its files reach, with a build cache from main ([#63](https://github.com/anefzaoui/mistercleaner/issues/63))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))

@@ -1,0 +1,133 @@
+//! Mister Cleaner's signed updates, ported from Mister Download Manager (#17, part of #5):
+//!
+//! - [`check`]: the latest release on GitHub (`anefzaoui/mistercleaner`), from its API, or from
+//!   github.com's pages when the API refuses for its rate limit ([`github`]);
+//! - [`release`]: the names a release's files have, and which one updates this copy;
+//! - [`fetch`]: the release's `SHA256SUMS.txt`, accepted only with a valid signature by the
+//!   release key built into the program ([`RELEASE_KEY`], checked by [`openpgp`]), then one file
+//!   downloaded into `<name>.download` with its SHA-256 computed as it arrives, renamed to its
+//!   name when it matches the list and deleted when it doesn't.
+//!
+//! Nothing here contacts a server on its own: the app calls [`check`] when the user asks, or at
+//! start only when the user's setting says so. The update window, putting the update in place and
+//! restarting are the app's, after wiring.
+//!
+//! A cleaner must never clean its own update: the app downloads into [`UPDATES_FOLDER`] of its
+//! data folder, and the cleaners leave that folder (and any `*`[`PART_SUFFIX`] file in it) alone.
+
+pub mod check;
+pub mod fetch;
+pub mod github;
+pub mod openpgp;
+pub mod release;
+
+use std::time::Duration;
+
+pub use check::{Found, Release, Sources, check};
+pub use fetch::{Progress, fetch, sum_for};
+pub use release::{Arch, Install};
+
+/// The repository on GitHub (`owner/name`): its releases, its pages, its files.
+pub const REPO: &str = "anefzaoui/mistercleaner";
+
+/// The folder of the data folder updates are downloaded into (`<data>\updates`). The cleaners
+/// never touch it.
+pub const UPDATES_FOLDER: &str = "updates";
+
+/// What a file being downloaded is called until it checks out (`<name>.download`).
+pub const PART_SUFFIX: &str = ".download";
+
+/// Mister Cleaner's own name, sent with every request it makes for its updates.
+pub const USER_AGENT: &str = concat!("MisterCleaner/", env!("CARGO_PKG_VERSION"));
+
+/// How long a connection, and then each read, may take before the request fails.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Mister Cleaner's release signing key: OpenPGP v4, Ed25519 (GnuPG's default `ed25519` primary
+/// key, with the "sign" capability), ASCII-armored. The release workflow signs each release's
+/// `SHA256SUMS.txt` with its private half, and Mister Cleaner updates itself only from a list it
+/// signed.
+///
+/// **PLACEHOLDER: the maintainer's release key goes here.** Only the maintainer creates it (never
+/// a contributor or an agent, and never in this repository's history as a private key); its
+/// public half replaces this empty text, with its fingerprint in this comment. Until then no
+/// signature verifies against it, so every update offers the release's page instead of
+/// installing itself ([`has_release_key`]).
+pub const RELEASE_KEY: &str = "";
+
+/// Whether [`RELEASE_KEY`] holds a key yet; without one, no update can be checked, so none is
+/// offered for installing (the release's page is).
+pub fn has_release_key() -> bool {
+    !RELEASE_KEY.trim().is_empty()
+}
+
+/// Whether `data` carries a valid detached signature `sig` (binary or armored OpenPGP) by the
+/// armored public `key` or one of its subkeys.
+pub fn signed_by(key: &str, data: &[u8], sig: &[u8]) -> bool {
+    openpgp::verify(key.as_bytes(), data, sig)
+}
+
+/// Whether `sums` (a release's `SHA256SUMS.txt`) carries a valid signature `sig` by Mister
+/// Cleaner's release key.
+pub fn signed_by_mcl(sums: &[u8], sig: &[u8]) -> bool {
+    signed_by(RELEASE_KEY, sums, sig)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("network: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("disk: {0}")]
+    Io(#[from] std::io::Error),
+    /// GitHub's API refused for its rate limit, and its pages didn't give the release either:
+    /// the API's refusal.
+    #[error("GitHub refused too many requests from this network for now: {0}")]
+    RateLimited(reqwest::Error),
+    #[error("the release's checksum list is not signed by Mister Cleaner's release key")]
+    BadSignature,
+    #[error("the downloaded file doesn't match its signed checksum")]
+    BadChecksum,
+    #[error("the release has no {0}")]
+    Missing(String),
+    #[error("unexpected release data: {0}")]
+    BadRelease(String),
+    /// A server sent more than such a file can be (`fetch::MAX_TEXT`, `fetch::MAX_FILE`).
+    #[error("{0} is larger than it can be")]
+    TooLarge(String),
+}
+
+/// The connections updates are checked and downloaded with: through the system's proxy, with
+/// [`USER_AGENT`], 20 s to connect and 20 s for each read.
+pub struct Net {
+    /// Follows redirects (GitHub sends a release file on to where it is kept).
+    pub(crate) client: reqwest::Client,
+    /// Follows none: GitHub's pages are read hop by hop ([`github::latest_tag`]).
+    pub(crate) hops: reqwest::Client,
+}
+
+impl Net {
+    pub fn new() -> Result<Net, Error> {
+        Net::build(true)
+    }
+
+    /// `system_proxy`: through the system's proxy settings; tests on this computer's loopback
+    /// go direct.
+    pub(crate) fn build(system_proxy: bool) -> Result<Net, Error> {
+        let builder = || {
+            let b = reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .connect_timeout(TIMEOUT)
+                .read_timeout(TIMEOUT);
+            if system_proxy { b } else { b.no_proxy() }
+        };
+        Ok(Net {
+            client: builder().build()?,
+            hops: builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

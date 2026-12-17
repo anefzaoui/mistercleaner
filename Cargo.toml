@@ -46,6 +46,16 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 # Tests: temporary folders only, removed when a test ends.
 tempfile = "3.27.0"
+# Signed updates (crates/update), at the versions Mister Download Manager's lock has: the
+# OpenPGP check's cryptography (aws-lc-rs, the library rustls brings anyway, with MDM's features),
+# armor (base64), and GitHub's releases over HTTPS (reqwest with rustls and the system's proxy;
+# no HTTP/2, cookies or compression: a release check and one download need none).
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+base64 = "0.23.1"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "system-proxy"] }
+tokio = { version = "1.54.1", default-features = false }
+percent-encoding = "2.3.2"
+thiserror = "2.0.21"
 
 # Crash and freeze reports (crates/crash), at the versions Mister Download Manager's lock has.
 # Out-of-process minidumps (Embark Studios, as Firefox and Sentry do it): the crashed process
@@ -60,8 +70,6 @@ minidump-unwind = { version = "0.27.0", features = ["debuginfo-unwind"] }
 breakpad-symbols = "0.27.0"
 # rust-minidump's symbol-supplier trait is written with it (a store read by debug id).
 async-trait = "0.1.92"
-# rust-minidump reads a dump with async calls: one thread's runtime runs them.
-tokio = { version = "1.54.1", default-features = false, features = ["rt"] }
 # A release's symbols zip, unpacked into a symbol store.
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Windows 7 and 8.x have no Unix domain sockets: the app and its monitor meet on 127.0.0.1
