@@ -407,3 +407,13 @@ def decide(base: str | None, head: str, event: str, files_from: str | None) -> D
         return d
 
 
+def summary(d: Decision) -> str:
+    o = d.outputs()
+    lines = ["## What this change runs (tools/ci/affected.py)", ""]
+    lines.append(f"**{d.mode}**: {d.reason}")
+    lines.append("")
+    if d.rust():
+        lines.append(f"- Rust: `cargo {{clippy,test}} {o['cargo_args']}` on "
+                     + ", ".join(leg["os"] for leg in LEGS))
+    else:
+        lines.append("- Rust: nothing to build")
