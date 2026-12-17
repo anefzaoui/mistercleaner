@@ -2103,6 +2103,15 @@ pub mod icon {
             }
             out
         }
+
+        #[test]
+        fn a_colour_icon_with_alpha_keeps_it_straight() {
+            // BGRA: a half-transparent red, an opaque green; the mask says the opposite and is
+            // ignored, as Windows does when the colour has alpha.
+            let color = [0, 0, 255, 128, 0, 255, 0, 255];
+            let p = icon_pixels(2, 1, Some(&color), Some(&rows(&["01"])), None);
+            assert_eq!(p.rgba, vec![255, 0, 0, 128, 0, 255, 0, 255]);
+        }
     }
 }
 
