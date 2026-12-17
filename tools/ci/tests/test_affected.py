@@ -257,6 +257,12 @@ class Manifests(unittest.TestCase):
                            'paths = ["../elsewhere"]\n'})
         self.assertEqual((g.deps["t-app"], g.patched), (set(), set()))
 
+    def test_broken_cargo_configuration_is_an_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": ""}, config={"config.toml": "[patch\n"})
+            with self.assertRaises(Exception):
+                affected.load_graph(root)
+
     def test_exclude(self):
         g = graph_of({"a": "", "b": ""}, 'exclude = ["crates/b"]\n'.replace("exclude", "exclude"))
         # `exclude` under [workspace]: written right after members by workspace().
