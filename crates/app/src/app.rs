@@ -85,11 +85,13 @@ impl App {
         // its own theme since (theme::title_bar_stale). Windows 7 and 8 have no dark title bar:
         // there the attribute can't be read back, and is only set on a change, which they ignore.
         #[cfg(windows)]
-        if theme::title_bar_stale(dark, changed, crate::win32::title_bar_dark(frame)) {
+        let drawn = crate::win32::title_bar_dark(frame);
+        #[cfg(not(windows))]
+        let (drawn, _) = (None, frame);
+        if theme::title_bar_stale(dark, changed, drawn) {
+            #[cfg(windows)]
             crate::win32::title_bar(frame, dark);
         }
-        #[cfg(not(windows))]
-        let _ = (frame, changed);
     }
 
     fn header(&mut self, ui: &Ui, o: Pos2, w: f32) {
