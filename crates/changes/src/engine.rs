@@ -92,6 +92,8 @@ pub enum Refusal {
     Excluded,
     /// A junction, symbolic link or mount point is on its path, or is the target itself.
     Link,
+    /// A registry link key is on the key's way, or is the key itself.
+    KeyLink,
     /// It isn't inside the folder its cleaner declared.
     NotInRoot,
     /// A file with more than one hard link: emptying it would empty the others.
@@ -128,6 +130,7 @@ impl fmt::Display for Refusal {
             Refusal::NotAFile => f.write_str("it isn't a file"),
             Refusal::Excluded => f.write_str("it is excluded, or holds something excluded"),
             Refusal::Link => f.write_str("a link (junction or symbolic link) is on its path"),
+            Refusal::KeyLink => f.write_str("a registry link is on the key's way"),
             Refusal::NotInRoot => f.write_str("it isn't inside the folder it was found in"),
             Refusal::HardLinks => f.write_str("the file has other hard links"),
             Refusal::OtherVolume => {
@@ -758,6 +761,7 @@ impl<S: System> Engine<S> {
             _ => return Ok(Checked::default()),
         };
         // Compared in one spelling: HKCU is HKU\<SID>, the 32-bit view is WOW6432Node.
+        let change_key = key.clone();
         let Some(key) = self.hives.canon(&key) else {
             return Err(Refusal::MergedView);
         };
@@ -766,12 +770,17 @@ impl<S: System> Engine<S> {
             return Err(Refusal::SystemKey);
         }
         if self.protected.key(&key, tree) {
-            Err(Refusal::OwnFiles)
-        } else if guard.excluded.key(&key, tree) {
+            return Err(Refusal::OwnFiles);
+        }
+        if guard.excluded.key(&key, tree) {
             // A key is never removed with an exclusion under it.
-            Err(Refusal::Excluded)
-        } else {
-            Ok(Checked::default())
+            return Err(Refusal::Excluded);
+        }
+        // No link key on its way: a write through one lands where the link leads.
+        match real(&self.hives, &change_key).and_then(|k| self.sys.reg_link_on_path(&k)) {
+            Ok(false) => Ok(Checked::default()),
+            Ok(true) => Err(Refusal::KeyLink),
+            Err(e) => Err(Refusal::Unchecked(e.to_string())),
         }
     }
 
