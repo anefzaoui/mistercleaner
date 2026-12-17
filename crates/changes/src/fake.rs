@@ -554,11 +554,19 @@ impl FakeSystem {
 }
 
 fn resolve(st: &FakeState, path: &Path) -> String {
-    let n = normal(path)
-        .split('\\')
-        .map(|part| part.trim_end_matches(['.', ' ']))
-        .collect::<Vec<_>>()
-        .join("\\");
+    let text = path.to_string_lossy();
+    let n = match text.strip_prefix("\\\\?\\") {
+        // As Windows: a `\\?\` path is taken as it is written, its parts' trailing dots and
+        // spaces included (`\\?\D:\Cache.` is another folder than `D:\Cache`).
+        Some(verbatim) if !verbatim.starts_with("UNC\\") => {
+            verbatim.trim_end_matches('\\').to_lowercase()
+        }
+        _ => normal(path)
+            .split('\\')
+            .map(|part| part.trim_end_matches(['.', ' ']))
+            .collect::<Vec<_>>()
+            .join("\\"),
+    };
     for (alias, real, link) in &st.aliases {
         if within(&n, alias) && !(*link && n == *alias) {
             return format!("{real}{}", &n[alias.len()..]);
