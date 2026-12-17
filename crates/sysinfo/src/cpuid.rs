@@ -257,3 +257,39 @@ pub const FLAGS: &[Flag] = &[
     f("CLZERO", E8B, 0, P, ""),
     f("WBNOINVD", E8B, 9, P, ""),
 ];
+
+/// What CPUID says about the processor.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ident {
+    /// "GenuineIntel", "AuthenticAMD"...
+    pub vendor: String,
+    /// The name the processor gives itself, trimmed.
+    pub brand: String,
+    pub max_leaf: u32,
+    pub max_ext: u32,
+    /// Leaf 1's EAX: stepping, model, family, type, extended model, extended family.
+    pub signature: u32,
+    pub stepping: u32,
+    pub base_model: u32,
+    pub base_family: u32,
+    pub ext_model: u32,
+    pub ext_family: u32,
+    /// The family and model as the makers number them, extended parts included.
+    pub family: u32,
+    pub model: u32,
+    /// Feature bits, by register: `regs[reg as usize]`.
+    pub regs: [u32; 14],
+    /// The hypervisor's name when Windows runs on one ("Microsoft Hv"), and whether this
+    /// Windows is its root (Hyper-V on this PC) rather than a virtual machine.
+    pub hypervisor: Option<Hypervisor>,
+    /// Base, top and bus (reference) clocks, MHz (leaf 0x16; Intel, 6th generation on).
+    pub base_mhz: Option<u32>,
+    pub max_mhz: Option<u32>,
+    pub bus_mhz: Option<u32>,
+    pub phys_bits: Option<u32>,
+    pub virt_bits: Option<u32>,
+    /// Logical processors per core the processor reports (2 with Hyper-Threading or SMT).
+    pub threads_per_core: Option<u32>,
+    /// The cache line, bytes (leaf 1).
+    pub clflush_line: Option<u32>,
+}
