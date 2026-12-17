@@ -89,12 +89,13 @@ fn a_freeze_names_the_window_threads_own_frame() {
 
 /// Every account's folder is hidden, wherever the report quotes one (a panic's message, the
 /// log, the program's path): this account's home as `~`, its short (8.3) form too, another
-/// account's name as `<user>`.
+/// account's name as `<user>`. (Accounts' folders in `C:\Homes`: the log's own tests do the
+/// same, so no path here looks like a real account's.)
 #[test]
 fn every_accounts_folder_is_hidden() {
     let homes = Homes::from_vars(|k| match k {
-        "USERPROFILE" => Some(r"C:\Users\Ann Lee".into()),
-        "TEMP" => Some(r"C:\Users\ANNLEE~1\AppData\Local\Temp".into()),
+        "USERPROFILE" => Some(r"C:\Homes\Ann Lee".into()),
+        "TEMP" => Some(r"C:\Homes\ANNLEE~1\AppData\Local\Temp".into()),
         _ => None,
     });
     let input = Input {
@@ -102,23 +103,23 @@ fn every_accounts_folder_is_hidden() {
         time: "2026-12-17T10:00:00Z".into(),
         notes: Notes {
             panic: Some(Panic {
-                message: r"no access to C:\Users\Bob\AppData\Local\Temp\x.tmp".into(),
+                message: r"no access to C:\Homes\Bob\AppData\Local\Temp\x.tmp".into(),
                 location: r"crates\app\src\clean.rs:12:5".into(),
                 thread: "cleaner".into(),
-                backtrace: r"   0: at C:\Users\Ann Lee\.cargo\registry\src\x.rs:1".into(),
+                backtrace: r"   0: at C:\Homes\Ann Lee\.cargo\registry\src\x.rs:1".into(),
             }),
             session: Some(Session {
-                exe: r"C:\Users\Ann Lee\Desktop\mistercleaner.exe".into(),
+                exe: r"C:\Homes\Ann Lee\Desktop\mistercleaner.exe".into(),
                 ..Default::default()
             }),
             ..Default::default()
         },
-        log_tail: vec![r"cleaning C:\Users\ANNLEE~1\AppData\Local\Temp: 3 files".into()],
+        log_tail: vec![r"cleaning C:\Homes\ANNLEE~1\AppData\Local\Temp: 3 files".into()],
         ..Default::default()
     };
     let t = text(&input, &homes);
     assert!(
-        t.contains(r"no access to C:\Users\<user>\AppData\Local\Temp\x.tmp"),
+        t.contains(r"no access to C:\Homes\<user>\AppData\Local\Temp\x.tmp"),
         "{t}"
     );
     assert!(t.contains(r"at ~\.cargo\registry\src\x.rs:1"), "{t}");
