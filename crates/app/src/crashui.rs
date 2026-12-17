@@ -439,7 +439,7 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
     let mut notes = Vec::new();
     if offer.cut {
         notes.push(format!(
-            "This report is too long for a link: only its start is filled in. Please attach {} from the folder.",
+            "Too long for a link: only its start is filled in. Please attach {} to the issue.",
             offer.report.file_name()
         ));
     }
@@ -476,4 +476,67 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         action = Some(Action::Report);
     }
     action.map(|a| offer.act(a))
+}
+
+/// The report's text in a bordered box, scrolled, selectable (Ctrl+C copies the selection), in
+/// the theme's colours.
+fn report_box(ui: &mut Ui, r: Rect, text: &str) {
+    let t = theme::get();
+    crate::widgets::fill_px(ui, r, t.border);
+    crate::widgets::fill_px(ui, r.shrink(1.0), t.content_bg);
+    let inner = r.shrink2(vec2(6.0, 4.0));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    child.set_clip_rect(inner);
+    let v = child.visuals_mut();
+    v.override_text_color = Some(t.text);
+    v.extreme_bg_color = t.content_bg;
+    v.selection.bg_fill = t.select;
+    v.selection.stroke = egui::Stroke::new(1.0, t.select_text);
+    // The scroll bar: the theme's track and thumb.
+    v.extreme_bg_color = t.content_bg;
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+    ] {
+        w.bg_fill = t.thumb;
+        w.fg_stroke.color = t.thumb;
+    }
+    egui::ScrollArea::vertical()
+        .id_salt("crash-report-text")
+        .auto_shrink([false, false])
+        .max_height(inner.height())
+        .show(&mut child, |ui| {
+            let mut text = text;
+            ui.add(
+                egui::TextEdit::multiline(&mut text)
+                    .font(egui::FontId::monospace(11.0))
+                    .frame(egui::Frame::NONE)
+                    .text_color(t.text)
+                    .background_color(t.content_bg)
+                    .desired_width(f32::INFINITY),
+            );
+        });
+}
+
+/// A button of the window's own: `primary` in the action colour, else a plain one. True when
+/// clicked.
+fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool) -> bool {
+    let t = theme::get();
+    let resp = ui.interact(r, ui.id().with(("crash-button", label)), Sense::click());
+    let hover = resp.hovered();
+    let (bg, fg, border, style) = match (primary, hover) {
+        (true, false) => (t.action, t.action_text, t.action, UI_BOLD),
+        (true, true) => (t.action_hover, t.action_text, t.action_hover, UI_BOLD),
+        (false, false) => (t.button_bg, t.text, t.button_border, UI),
+        (false, true) => (t.button_hover_bg, t.text, t.button_hover_border, UI),
+    };
+    crate::widgets::fill_px(ui, r, border);
+    crate::widgets::fill_px(ui, r.shrink(1.0), bg);
+    text::draw_centered(ui, r.center().x, r.min.y + 8.0, label, style, fg, bg);
+    resp.clicked()
 }
