@@ -74,3 +74,14 @@ impl Selection {
     pub fn covers(&self, piece: usize, len: usize) -> bool {
         self.range(piece, len) == Some(0..len)
     }
+
+    /// The selected text, as copy.rs lays it out.
+    pub fn text(&self, page: &Page, hide_private: bool) -> String {
+        if self.is_empty() {
+            return String::new();
+        }
+        copy::render(page, hide_private, |n, _: Piece, t| {
+            self.range(n, t.chars().count())
+        })
+    }
+}
