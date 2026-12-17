@@ -72,6 +72,7 @@ Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from th
 
 Phase G, the rest of the suite, once the cleaner is stable (each section a module, its design learned from open-source projects first):
 - 📋 Every section a module: the shell knows no section, each section its own crate ([#58](https://github.com/anefzaoui/mistercleaner/issues/58))
+  - ✅ The project's rules say where the sections are today and that each is to become a module
 - 📋 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
 - 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
 
