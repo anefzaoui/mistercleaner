@@ -291,8 +291,9 @@ fn choose_data_dir<E: Into<Refused>>(
 /// when the earlier ones aren't there or were refused.
 ///
 /// A profile's place refused only for being busy ([`Refused::busy`]: another copy starting at the
-/// same moment is setting it aside) is to be tried again for as long as `pause` says yes (it
-/// waits a moment each time), so that the two copies don't end up in different folders (#84).
+/// same moment is setting it aside) is tried again for as long as `pause` says yes (it waits a
+/// moment each time), so that the two copies don't end up in different folders (#84); then it is
+/// refused as any other.
 fn choose_waiting<E: Into<Refused>>(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
@@ -300,7 +301,7 @@ fn choose_waiting<E: Into<Refused>>(
     take: impl Fn(&Path) -> Result<PathBuf, E>,
     probe: impl Fn(&Path) -> Result<(), String>,
     set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
-    _pause: impl FnMut() -> bool,
+    mut pause: impl FnMut() -> bool,
 ) -> Resolved {
     let mut refused = Vec::new();
     let mut aside = Vec::new();
@@ -314,10 +315,16 @@ fn choose_waiting<E: Into<Refused>>(
     // Taken, and whether it was made now (it wasn't there before).
     let take = |dir: &Path| {
         let there = std::fs::symlink_metadata(dir).is_ok();
-        take(dir)
-            .map(|held| (held, !there))
-            .map_err(|e| e.into().why)
+        take(dir).map(|held| (held, !there)).map_err(Into::into)
     };
+    // A profile's place, tried again while it is busy and `pause` says to.
+    let mut take_waiting = |dir: &Path| loop {
+        match take(dir) {
+            Err(refused) if refused.busy && pause() => {}
+            taken => break taken.map_err(|refused| refused.why),
+        }
+    };
+    let take = |dir: &Path| take(dir).map_err(|refused| refused.why);
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
             Ok(dir) => found(dir, refused, false, aside),
@@ -337,7 +344,7 @@ fn choose_waiting<E: Into<Refused>>(
         }
     }
     for dir in profile() {
-        match take(&dir) {
+        match take_waiting(&dir) {
             Ok(dir) => return found(dir, refused, false, aside),
             Err(why) => refused.push(why),
         }
@@ -356,8 +363,8 @@ fn choose_waiting<E: Into<Refused>>(
             Err(why) => refused.push(why),
         }
         // Taken again: made new once set aside, or, when it wasn't, the new folder another copy
-        // starting at the same time made in its place.
-        match take(&dir) {
+        // starting at the same time made in its place (once its set-aside is over).
+        match take_waiting(&dir) {
             Ok(dir) => return found(dir, refused, false, aside),
             Err(why) if was_set => refused.push(why),
             Err(_) => {}
