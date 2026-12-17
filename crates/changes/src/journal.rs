@@ -58,6 +58,10 @@ pub struct Step {
     /// the exports is the folder's administrators-only DACL ([`crate::System::secure_dir`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest: Option<String>,
+    /// The identity of the file or folder the preview saw at the change's path: the change is
+    /// made only on it, its holding item is it, and its undo puts back only it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<crate::system::FileId>,
 }
 
 /// What became of a batch's restore point.

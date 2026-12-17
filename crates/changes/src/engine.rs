@@ -162,6 +162,8 @@ pub struct PreviewItem {
     pub new: State,
     pub action: Action,
     pub undo: Undo,
+    /// The identity of the file or folder the preview saw, which the batch requires.
+    pub(crate) id: Option<FileId>,
 }
 
 impl PreviewItem {
@@ -667,6 +669,7 @@ impl<S: System> Engine<S> {
                 undo,
                 action: Action::Apply,
                 change,
+                id: None,
             };
             let checked = self.check(&item.change, &guard, &mut ids);
             let empty_folder = matches!(item.change, Change::RemoveEmptyFolder { .. });
@@ -719,6 +722,7 @@ impl<S: System> Engine<S> {
                 targets.insert(&item.change.target(&self.hives), (0, seq));
                 if let Ok(c) = &checked {
                     same_place.insert(c, seq);
+                    item.id = c.target;
                 }
             }
             items.push(item);
@@ -1179,6 +1183,7 @@ impl<S: System> Engine<S> {
             created_keys: Vec::new(),
             holding: None,
             digest: None,
+            id: item.id,
         };
         match &item.change {
             Change::SetValue { key, .. } => {
