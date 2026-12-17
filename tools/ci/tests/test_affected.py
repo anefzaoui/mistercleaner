@@ -187,3 +187,9 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.mode, "scoped")
         self.assertEqual(d.cargo_args(), "-p t-app")
 
+    def test_base_crate_runs_its_dependents(self):
+        d = affected.analyze(["crates/base/src/lib.rs"], chain())
+        self.assertEqual(d.cargo_args(), "-p t-app -p t-base -p t-mid")
+        self.assertEqual(d.affected["t-app"], "depends on t-mid")
+        self.assertNotIn("t-lone", d.affected)
+
