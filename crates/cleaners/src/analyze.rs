@@ -125,7 +125,8 @@ pub struct Options {
     pub progress: Option<Arc<Progress>>,
 }
 
-/// What was left out, and why.
+/// What was left out, and why: each place once per item, however many of its rules meet it
+/// (an entry the listing couldn't even name counts each time).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Skipped {
     pub reparse_points: u64,
@@ -232,6 +233,7 @@ pub fn analyze(
         stopped: None,
         progress: options.progress.clone(),
         counted: HashSet::new(),
+        skipped_at: HashSet::new(),
         real: HashMap::new(),
     };
     let mut out = Analysis::default();
@@ -241,6 +243,7 @@ pub fn analyze(
         }
         // A cancel or a limit reached since the last item stops it before its first rule.
         walk.over();
+        walk.skipped_at.clear();
         let mut report = ItemReport {
             item: item.id.clone(),
             ..ItemReport::default()
@@ -463,6 +466,8 @@ struct Walk<'a> {
     progress: Option<Arc<Progress>>,
     /// Files already counted in an earlier item's bytes.
     counted: HashSet<String>,
+    /// Places this item already left out, so two rules meeting one count it once.
+    skipped_at: HashSet<String>,
     /// Real paths already looked up: a folder name as a definition or the environment spells it,
     /// and the folder's real path (`None`: not a plain local folder).
     real: HashMap<PathBuf, Option<PathBuf>>,
@@ -629,29 +634,31 @@ impl Walk<'_> {
                                 // folder was just seen not to be a reparse point, and every
                                 // folder above it was too, so this follows no link.
                                 let Some(real) = self.real(&path) else {
-                                    report.skipped.unreadable += 1;
+                                    self.skip(&mut report.skipped.unreadable, &path);
                                     continue;
                                 };
                                 // The real path must still be a child of the folder it was
                                 // looked up in: anything else (a link swapped in after the
                                 // check above, a name Windows reads as another path) left it.
                                 if !is_child_of(&real, &dir) {
-                                    report.skipped.reparse_points += 1;
+                                    self.skip(&mut report.skipped.reparse_points, &path);
                                     continue;
                                 }
                                 if self.is_protected(&real, false) {
-                                    report.skipped.protected += 1
+                                    self.skip(&mut report.skipped.protected, &real)
                                 } else {
                                     next.push(real)
                                 }
                             }
-                            Some(Kind::Reparse) => report.skipped.reparse_points += 1,
+                            Some(Kind::Reparse) => {
+                                self.skip(&mut report.skipped.reparse_points, &path)
+                            }
                             _ => {}
                         }
                     }
                     _ => {
                         let Ok(read) = fs::read_dir(&dir) else {
-                            report.skipped.unreadable += 1;
+                            self.skip(&mut report.skipped.unreadable, &dir);
                             continue;
                         };
                         for entry in read {
@@ -667,14 +674,17 @@ impl Walk<'_> {
                             if !glob.matches(&name) {
                                 continue;
                             }
+                            let path = entry.path();
                             match entry.metadata().map(|m| kind_of(&m)) {
-                                Ok(Kind::Folder) if self.is_protected(&entry.path(), false) => {
-                                    report.skipped.protected += 1
+                                Ok(Kind::Folder) if self.is_protected(&path, false) => {
+                                    self.skip(&mut report.skipped.protected, &path)
                                 }
-                                Ok(Kind::Folder) => next.push(entry.path()),
-                                Ok(Kind::Reparse) => report.skipped.reparse_points += 1,
+                                Ok(Kind::Folder) => next.push(path),
+                                Ok(Kind::Reparse) => {
+                                    self.skip(&mut report.skipped.reparse_points, &path)
+                                }
                                 Ok(Kind::File(_)) => {}
-                                Err(_) => report.skipped.unreadable += 1,
+                                Err(_) => self.skip(&mut report.skipped.unreadable, &path),
                             }
                         }
                     }
@@ -697,7 +707,7 @@ impl Walk<'_> {
         report: &mut ItemReport,
     ) {
         let Ok(read) = fs::read_dir(folder) else {
-            report.skipped.unreadable += 1;
+            self.skip(&mut report.skipped.unreadable, folder);
             return;
         };
         let name_ok = |name: &str| names.is_empty() || names.iter().any(|g| g.matches(name));
@@ -717,9 +727,11 @@ impl Walk<'_> {
             let kind = entry.metadata().map(|m| kind_of(&m)).map_err(|_| ());
             debug_assert!(path.starts_with(folder));
             match kind {
-                Err(()) => report.skipped.unreadable += 1,
-                Ok(Kind::Reparse) => report.skipped.reparse_points += 1,
-                Ok(_) if self.is_protected(&path, false) => report.skipped.protected += 1,
+                Err(()) => self.skip(&mut report.skipped.unreadable, &path),
+                Ok(Kind::Reparse) => self.skip(&mut report.skipped.reparse_points, &path),
+                Ok(_) if self.is_protected(&path, false) => {
+                    self.skip(&mut report.skipped.protected, &path)
+                }
                 Ok(Kind::File(size)) => {
                     if !name_ok(&name) || rule.only == Some(EntryKind::Folder) {
                         continue;
@@ -728,7 +740,7 @@ impl Walk<'_> {
                         continue;
                     }
                     if excludes.path(&path) {
-                        report.skipped.excluded += 1;
+                        self.skip(&mut report.skipped.excluded, &path);
                         continue;
                     }
                     let target = Target::File {
@@ -741,7 +753,7 @@ impl Walk<'_> {
                 Ok(Kind::Folder) => {
                     if rule.recurse {
                         if depth + 1 > self.limits.max_depth {
-                            report.skipped.too_deep += 1;
+                            self.skip(&mut report.skipped.too_deep, &path);
                             continue;
                         }
                         self.in_folder(&path, depth + 1, rule, names, compiled, excludes, report);
@@ -756,6 +768,13 @@ impl Walk<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Counts a place this item leaves out, once however many of its rules meet it.
+    fn skip(&mut self, count: &mut u64, at: &Path) {
+        if self.skipped_at.insert(fold_path(at)) {
+            *count += 1;
         }
     }
 
@@ -778,11 +797,11 @@ impl Walk<'_> {
             return;
         }
         if self.is_protected(path, true) {
-            report.skipped.protected += 1;
+            self.skip(&mut report.skipped.protected, path);
             return;
         }
         if excludes.path(path) {
-            report.skipped.excluded += 1;
+            self.skip(&mut report.skipped.excluded, path);
             return;
         }
         self.push(
@@ -866,6 +885,7 @@ impl<'a> Walk<'a> {
             stopped: None,
             progress: None,
             counted: HashSet::new(),
+            skipped_at: HashSet::new(),
             real: HashMap::new(),
         }
     }
