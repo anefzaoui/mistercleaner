@@ -857,3 +857,22 @@ fn the_summary_shows_each_items_live_values() {
     assert_eq!(t.rows[0][load], "40 %");
 }
 
+/// The firmware's memory slots read as sizes, kinds and speeds.
+#[test]
+fn memory_modules_read_from_the_firmware() {
+    use crate::smbios::Module;
+    let m = |speed| Module {
+        size: Some(32 << 30),
+        kind: Some("DDR5"),
+        speed: Some(5600),
+        configured_speed: Some(speed),
+        ..Default::default()
+    };
+    let empty = Module::default();
+    let r = crate::summary::modules_row(&[m(4800), empty, m(4800)]);
+    assert_eq!(r.value, "2 x 32 GB DDR5, 4800 MT/s (rated 5600 MT/s)");
+    assert!(crate::summary::modules_row(&[]).missing);
+    assert_eq!(crate::live::uptime(59), "0 min");
+    assert_eq!(crate::live::link(2_500_000_000), "2.5 Gbit/s");
+    assert_eq!(crate::live::rate(0.0), "0 KB/s");
+}
