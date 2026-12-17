@@ -1,6 +1,18 @@
 # Architecture
 
-One Rust workspace; for now one crate, `crates/app` (`mcl-app`, the `mistercleaner` program).
+One Rust workspace. `crates/app` (`mcl-app`) is the `mistercleaner` program; the other crates
+are libraries:
+
+| Crate | What it holds |
+|---|---|
+| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports. The app doesn't use it yet |
+
+The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
+is also scrubbed of account folders. The folder name after a folder of accounts' folders
+(`C:\Users`, as the account's own variables name it) shows as `~` for this account, in its long
+or short (8.3) form, and as `<user>` for any other account.
+
+The app's own files:
 
 | File | What it holds |
 |---|---|
