@@ -48,6 +48,10 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
+    # System Info's CPU page (#77): each processor's clock from the performance counters, and
+    # the code integrity state (memory integrity, virtualization-based security).
+    "Win32_System_Performance",
+    "Wdk_System_SystemInformation",
 ] }
 raw-window-handle = "0.6"
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
