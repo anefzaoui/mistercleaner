@@ -342,3 +342,14 @@ class Decide(unittest.TestCase):
                 d = affected.decide(None, "HEAD", "pull_request", str(listing))
         self.assertEqual(d.cargo_args(), "-p t-a -p t-b")
 
+    def test_unknown_base_runs_everything(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": ""})
+            git(root, "init", "-q")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "one")
+            with self.root(root):
+                d = affected.decide("1234567890abcdef", "HEAD", "pull_request", None)
+        self.assertEqual(d.mode, "full")
+        self.assertIn("analyzer error", d.reason)
+
