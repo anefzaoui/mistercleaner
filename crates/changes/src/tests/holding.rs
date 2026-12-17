@@ -307,3 +307,66 @@ fn folders_go_only_once_empty_and_come_back_with_their_files() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// Rewrites the journal's lines (a program that could write the data folder).
+fn forge(env: &Env, edit: impl Fn(&mut Vec<serde_json::Value>)) {
+    let path = env.dir().join(crate::journal::FILE);
+    let text = std::fs::read_to_string(&path).expect("journal");
+    let mut lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("line"))
+        .collect();
+    edit(&mut lines);
+    let mut out = String::new();
+    for l in &lines {
+        out.push_str(&l.to_string());
+        out.push('\n');
+    }
+    std::fs::write(&path, out).expect("journal written");
+}
+
+/// The holding item's place comes from its batch and number, never from the journal's text: a
+/// journal edited to name another folder, then to say a purge of it was cut, deletes nothing
+/// outside the holding area when the engine opens.
+#[test]
+fn a_forged_holding_path_in_the_journal_is_never_deleted() {
+    let env = Env::new();
+    let important = p(r"D:\Important");
+    env.fake.put_dir(&important);
+    env.fake.put_file(&important.join("thesis.docx"), 1000);
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    env.fake.put_file(&p(r"D:\Junk\b.tmp"), 1);
+    let mut engine = env.open();
+    run(
+        &mut engine,
+        vec![
+            Change::remove(p(r"D:\Junk\a.tmp")),
+            Change::remove(p(r"D:\Junk\b.tmp")),
+        ],
+    );
+    drop(engine);
+    let forged = [
+        r"D:\Important".to_owned(),
+        "../../../../Important".to_owned(),
+    ];
+    forge(&env, |lines| {
+        let mut n = 0;
+        for l in lines.iter_mut() {
+            if l["t"] == "intent" {
+                l["step"]["holding"] = serde_json::Value::from(forged[n].clone());
+                n += 1;
+            }
+        }
+        for seq in [1, 2] {
+            lines.push(serde_json::json!({"t": "purge_intent", "batch": 1, "seq": seq, "time": 0}));
+        }
+    });
+    let (engine, _) = env.reopen();
+    assert!(exists(&env, &important.join("thesis.docx")));
+    assert!(
+        !env.fake.ops().contains(&Op::DeleteTree),
+        "{:?}",
+        env.fake.ops()
+    );
+    drop(engine);
+}
