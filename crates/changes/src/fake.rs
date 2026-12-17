@@ -50,7 +50,9 @@ struct FakeKey {
 }
 
 /// The security a key gets when the fake makes it: administrators and SYSTEM, full control.
-pub const DEFAULT_SDDL: &str = "O:BAG:SYD:(A;CI;KA;;;BA)(A;CI;KA;;;SY)";
+/// (SIDs written out: `S-1-5-32-544` is Administrators, `S-1-5-18` SYSTEM.)
+pub const DEFAULT_SDDL: &str =
+    "O:S-1-5-32-544G:S-1-5-18D:(A;CI;KA;;;S-1-5-32-544)(A;CI;KA;;;S-1-5-18)";
 
 #[derive(Clone, Debug)]
 struct FakeEntry {
