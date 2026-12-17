@@ -87,9 +87,11 @@ fn place(pos: Pos2, ppp: f32, w: f32, h: f32, pad: f32, advance: f32, clipped: b
     }
 }
 
+/// One string as GDI drew it at one scale. Its sizes are in physical pixels (texels).
 struct Drawn {
     tex: egui::TextureHandle,
-    size: egui::Vec2,
+    w: f32,
+    h: f32,
     pad: f32,
     advance: f32,
 }
@@ -118,6 +120,22 @@ fn rgb(c: Color32) -> [u8; 3] {
     [c.r(), c.g(), c.b()]
 }
 
+/// `s` drawn by GDI in `st` for `ppp` pixels per point: the font at its size in physical pixels,
+/// as Windows draws a control's font at that DPI.
+#[cfg(windows)]
+fn render(s: &str, st: Style, fg: [u8; 3], bg: [u8; 3], ppp: f32) -> crate::win32::GdiText {
+    crate::win32::gdi_text(
+        s,
+        st.face,
+        scaled_px(st.px, ppp),
+        st.bold,
+        st.underline,
+        fg,
+        bg,
+        scaled_pad(ppp),
+    )
+}
+
 #[cfg(windows)]
 fn with_drawn<R>(
     ctx: &egui::Context,
@@ -125,7 +143,7 @@ fn with_drawn<R>(
     st: Style,
     fg: Color32,
     bg: Color32,
-    f: impl FnOnce(&Drawn) -> R,
+    f: impl FnOnce(&Drawn, f32) -> R,
 ) -> R {
     let ppp = ctx.pixels_per_point();
     CACHE.with(|c| {
@@ -135,35 +153,38 @@ fn with_drawn<R>(
             c.drawn.clear();
         }
         let d = c.drawn.entry(key(s, st, fg, bg, ppp)).or_insert_with(|| {
-            let g = crate::win32::gdi_text(
-                s,
-                st.face,
-                st.px,
-                st.bold,
-                st.underline,
-                rgb(fg),
-                rgb(bg),
-                crate::win32::GDI_PAD,
-            );
+            let g = render(s, st, rgb(fg), rgb(bg), ppp);
             let img = egui::ColorImage::from_rgba_unmultiplied([g.w, g.h], &g.rgba);
             let tex = ctx.load_texture(format!("text:{s}"), img, egui::TextureOptions::NEAREST);
             Drawn {
                 tex,
-                size: vec2(g.w as f32, g.h as f32),
+                w: g.w as f32,
+                h: g.h as f32,
                 pad: g.pad as f32,
                 advance: g.advance as f32,
             }
         });
-        f(d)
+        f(d, ppp)
     })
 }
 
-/// The pen's advance width of `s` in pixels.
+/// Paints `s` with its pen at `pos` (snapped to the physical pixel grid); returns the cell.
+#[cfg(windows)]
+fn paint(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32, clipped: bool) -> Rect {
+    with_drawn(ui.ctx(), s, st, fg, bg, |d, ppp| {
+        let p = place(pos, ppp, d.w, d.h, d.pad, d.advance, clipped);
+        ui.painter().image(d.tex.id(), p.image, p.uv, Color32::WHITE);
+        p.cell
+    })
+}
+
+/// The pen's advance width of `s` in points: its width in physical pixels at the display's
+/// scale, divided by that scale.
 pub fn width(ui: &Ui, s: &str, st: Style) -> f32 {
     #[cfg(windows)]
     {
-        with_drawn(ui.ctx(), s, st, Color32::BLACK, Color32::WHITE, |d| {
-            d.advance
+        with_drawn(ui.ctx(), s, st, Color32::BLACK, Color32::WHITE, |d, ppp| {
+            d.advance / ppp
         })
     }
     #[cfg(not(windows))]
@@ -177,21 +198,16 @@ pub fn width(ui: &Ui, s: &str, st: Style) -> f32 {
 
 /// Draws `s` with its text cell's top-left at `pos` on background `bg`; returns the cell.
 pub fn draw(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
-    let pos = pos2(pos.x.round(), pos.y.round());
     #[cfg(windows)]
     {
-        with_drawn(ui.ctx(), s, st, fg, bg, |d| {
-            // Clipped at the pen on the left, as a control sized to its text clips it: the
-            // ClearType fringe left of the first letter isn't shown.
-            let r = Rect::from_min_size(pos, d.size - vec2(d.pad, 0.0));
-            let uv = Rect::from_min_max(pos2(d.pad / d.size.x, 0.0), pos2(1.0, 1.0));
-            ui.painter().image(d.tex.id(), r, uv, Color32::WHITE);
-            Rect::from_min_size(pos, vec2(d.advance, d.size.y))
-        })
+        // Clipped at the pen on the left, as a control sized to its text clips it: the
+        // ClearType fringe left of the first letter isn't shown.
+        paint(ui, pos, s, st, fg, bg, true)
     }
     #[cfg(not(windows))]
     {
         let _ = bg;
+        let pos = snap(pos, ui.ctx().pixels_per_point());
         ui.painter()
             .text(pos, egui::Align2::LEFT_TOP, s, fallback_font(st), fg)
     }
@@ -200,15 +216,9 @@ pub fn draw(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) ->
 /// Draws `s` with its pen at `pos`, its ClearType fringe left of the first letter included (as a
 /// tree or list draws its items, unclipped); returns the cell.
 pub fn draw_unclipped(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
-    let pos = pos2(pos.x.round(), pos.y.round());
     #[cfg(windows)]
     {
-        with_drawn(ui.ctx(), s, st, fg, bg, |d| {
-            let r = Rect::from_min_size(pos - vec2(d.pad, 0.0), d.size);
-            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter().image(d.tex.id(), r, uv, Color32::WHITE);
-            Rect::from_min_size(pos, vec2(d.advance, d.size.y))
-        })
+        paint(ui, pos, s, st, fg, bg, false)
     }
     #[cfg(not(windows))]
     {
