@@ -395,7 +395,7 @@ mod tests {
             Ok(held.clone())
         };
         assert_eq!(take_writable_with(&asked, take), Ok(held.clone()));
-        assert_eq!(*took.borrow(), [asked.clone()]);
+        assert_eq!(*took.borrow(), std::slice::from_ref(&asked));
         assert!(held.is_dir(), "written in where it was taken");
         assert!(!asked.exists(), "not where it was asked for");
         let refuse = |p: &Path| {
