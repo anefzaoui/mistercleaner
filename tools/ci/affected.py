@@ -164,3 +164,21 @@ class Graph:
                 best = (d, name)
         return best[1] if best else None
 
+    def dependents(self, start: set[str]) -> dict[str, str | None]:
+        """Every crate reached from `start` through reverse dependencies, with the crate through
+        which it was reached (None for the start)."""
+        rev: dict[str, set[str]] = {n: set() for n in self.deps}
+        for n, ds in self.deps.items():
+            for d in ds:
+                rev.setdefault(d, set()).add(n)
+        seen: dict[str, str | None] = {s: None for s in start}
+        todo = sorted(start)
+        while todo:
+            cur = todo.pop(0)
+            for n in sorted(rev.get(cur, ())):
+                if n not in seen:
+                    seen[n] = cur
+                    todo.append(n)
+        return seen
+
+
