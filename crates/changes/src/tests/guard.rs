@@ -269,3 +269,35 @@ fn exclusions_are_left_alone_and_never_removed_with_what_holds_them() {
         Some(RegValue::dword(1))
     );
 }
+
+/// A `..` in a path is never resolved by its text against the declared root:
+/// `D:\Cache\..\Documents\thesis.docx` has `D:\Cache` among its text's ancestors, but it is the
+/// person's document.
+#[test]
+fn a_dot_dot_part_cannot_leave_the_declared_root() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_dir(&p(r"D:\Documents"));
+    env.fake.put_file(&p(r"D:\Documents\thesis.docx"), 1000);
+    env.fake.put_file(&p(r"D:\Cache\x.tmp"), 1);
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Test",
+        vec![
+            in_root(r"D:\Cache\..\Documents\thesis.docx", r"D:\Cache"),
+            in_root(r"D:\Cache\.\x.tmp", r"D:\Cache"),
+            in_root(r"D:\Cache\x.tmp", r"D:\Cache\sub\.."),
+        ],
+    );
+    for item in &preview.items {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::DotPart),
+            "{:?}",
+            item.change
+        );
+    }
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.outcome, Outcome::NothingToDo);
+    assert!(exists(&env, &p(r"D:\Documents\thesis.docx")));
+}
