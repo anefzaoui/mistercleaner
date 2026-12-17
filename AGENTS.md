@@ -76,10 +76,10 @@ Mister Cleaner is an open-source PC cleaner and system toolkit for Windows (7 SP
 Rust (egui on the same `anefzaoui/egui` fork as Mister Download Manager). It is laid out the way
 CCleaner Professional users expect, with the jobs of the rest of the Piriform suite as extra
 sections of the same window: System Info (Speccy's job) now, Defrag and Recover (Defraggler's and
-Recuva's) once the cleaner is stable. Every section is a separate module
-([#58](https://github.com/anefzaoui/mistercleaner/issues/58)), its design learned from open-source
-projects that already do the job. Start
-with [README.md](README.md), [ROADMAP.md](ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Recuva's) once the cleaner is stable. Each section is to become a module of its own
+([#58](https://github.com/anefzaoui/mistercleaner/issues/58); today they are a fixed list in
+`crates/app/src/nav.rs` with a page file each in `crates/app/src/pages/`), its design learned from
+open-source projects that already do the job. Start with [README.md](README.md), [ROADMAP.md](ROADMAP.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Mister Cleaner's own rules
 
