@@ -182,3 +182,8 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.reason, "nothing to build")
         self.assertEqual(set(d.files.values()), {"inert"})
 
+    def test_one_top_crate(self):
+        d = affected.analyze(["crates/app/src/lib.rs"], chain())
+        self.assertEqual(d.mode, "scoped")
+        self.assertEqual(d.cargo_args(), "-p t-app")
+
