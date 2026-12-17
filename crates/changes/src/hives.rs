@@ -229,7 +229,7 @@ pub(crate) struct Hives {
 impl Hives {
     pub(crate) fn new(sid: &str, control_set: u32) -> Hives {
         Hives {
-            sid: sid.to_lowercase(),
+            sid: sid.to_owned(),
             control_set,
         }
     }
@@ -237,54 +237,86 @@ impl Hives {
     /// The key's one spelling: `hklm\…` or `hku\…`, native view, lower case, `\`-separated.
     /// None for `HKCR` and `HKCC`, which are views of other keys.
     pub(crate) fn canon(&self, key: &RegKey) -> Option<String> {
+        self.parts(key).map(|parts| parts.join("\\").to_lowercase())
+    }
+
+    /// The key itself, as the system is handed it: under `HKLM` or `HKU`, in the native view,
+    /// with no link key of Windows' own on its way (`HKU\<SID>_Classes` for the account's
+    /// `Software\Classes`, `ControlSet###` for `CurrentControlSet`, `Classes\WOW6432Node` for
+    /// `WOW6432Node\Classes`, `.DEFAULT` for `S-1-5-18`), each name in the case it was given.
+    /// So an implementation can open every part without following any link, and refuse one. None
+    /// for `HKCR` and `HKCC`.
+    pub(crate) fn real(&self, key: &RegKey) -> Option<RegKey> {
+        let parts = self.parts(key)?;
+        let root = if parts[0] == "HKLM" {
+            RegRoot::LocalMachine
+        } else {
+            RegRoot::Users
+        };
+        Some(RegKey::new(root, &parts[1..].join("\\")))
+    }
+
+    /// [`Hives::real`]'s parts, the hive first (`HKLM` or `HKU`).
+    fn parts(&self, key: &RegKey) -> Option<Vec<String>> {
         let mut parts: Vec<String> = key
             .path
             .split('\\')
             .filter(|p| !p.is_empty())
-            .map(str::to_lowercase)
+            .map(str::to_owned)
             .collect();
         match key.root {
-            RegRoot::LocalMachine => parts.insert(0, "hklm".to_owned()),
+            RegRoot::LocalMachine => parts.insert(0, "HKLM".to_owned()),
             RegRoot::Users => {
-                parts.insert(0, "hku".to_owned());
-                if parts.get(1).is_some_and(|p| p == ".default") {
-                    parts[1] = "s-1-5-18".to_owned();
+                parts.insert(0, "HKU".to_owned());
+                // HKU\S-1-5-18 is a link to HKU\.DEFAULT.
+                if is(&parts, 1, "s-1-5-18") {
+                    parts[1] = ".DEFAULT".to_owned();
                 }
             }
             RegRoot::CurrentUser => {
                 parts.insert(0, self.sid.clone());
-                parts.insert(0, "hku".to_owned());
+                parts.insert(0, "HKU".to_owned());
             }
             RegRoot::ClassesRoot | RegRoot::CurrentConfig => return None,
         }
         // HKU\<SID>\Software\Classes is a link to HKU\<SID>_Classes.
         if parts.len() >= 4
-            && parts[0] == "hku"
-            && !parts[1].ends_with("_classes")
-            && parts[2] == "software"
-            && parts[3] == "classes"
+            && is(&parts, 0, "hku")
+            && !parts[1].to_lowercase().ends_with("_classes")
+            && is(&parts, 2, "software")
+            && is(&parts, 3, "classes")
         {
-            let classes = format!("{}_classes", parts[1]);
+            let classes = format!("{}_Classes", parts[1]);
             parts.splice(1..4, [classes]);
         }
         if key.view == RegView::Bits32 {
             self.redirect(&mut parts);
         }
         // HKLM\SOFTWARE\WOW6432Node\Classes is a link to HKLM\SOFTWARE\Classes\WOW6432Node.
-        if parts.len() >= 4 && parts[..4] == ["hklm", "software", "wow6432node", "classes"] {
-            parts.splice(2..4, ["classes".to_owned(), "wow6432node".to_owned()]);
+        if parts.len() >= 4 && starts(&parts, &["hklm", "software", "wow6432node", "classes"]) {
+            parts.swap(2, 3);
         }
         // And some of that one's subkeys back to the shared ones.
         if parts.len() >= 5
-            && parts[..4] == ["hklm", "software", "classes", "wow6432node"]
-            && CLASSES_WOW_LINKS.contains(&parts[4].as_str())
+            && starts(&parts, &["hklm", "software", "classes", "wow6432node"])
+            && CLASSES_WOW_LINKS.contains(&parts[4].to_lowercase().as_str())
         {
             parts.remove(3);
         }
-        if parts.len() >= 3 && parts[..3] == ["hklm", "system", "currentcontrolset"] {
-            parts[2] = format!("controlset{:03}", self.control_set);
+        if starts(&parts, &["hklm", "system", "currentcontrolset"]) {
+            parts[2] = format!("ControlSet{:03}", self.control_set);
         }
-        Some(parts.join("\\"))
+        // Hardware Profiles\Current is a link to the current profile, 0001: the only one
+        // Windows has kept since Vista.
+        if parts.len() >= 5
+            && starts(&parts, &["hklm", "system"])
+            && is_control_set(&parts[2].to_lowercase())
+            && is(&parts, 3, "hardware profiles")
+            && is(&parts, 4, "current")
+        {
+            parts[4] = "0001".to_owned();
+        }
+        Some(parts)
     }
 
     /// Every key a name may reach, for what must be left alone: a merged view's key is either
@@ -319,14 +351,15 @@ impl Hives {
 
     /// The 32-bit view's key for a native path: `WOW6432Node` put where WOW64 redirects.
     fn redirect(&self, parts: &mut Vec<String>) {
-        if parts.iter().any(|p| p == "wow6432node") {
+        let lower: Vec<String> = parts.iter().map(|p| p.to_lowercase()).collect();
+        if lower.iter().any(|p| p == "wow6432node") {
             return;
         }
-        let at = if parts.len() >= 2 && parts[..2] == ["hklm", "software"] {
-            let below = parts[2..].join("\\");
-            if parts.len() >= 4 && parts[2] == "classes" {
+        let at = if lower.len() >= 2 && lower[..2] == ["hklm", "software"] {
+            let below = lower[2..].join("\\");
+            if lower.len() >= 4 && lower[2] == "classes" {
                 // Classes is shared, but for a few of its subkeys.
-                REDIRECTED_CLASSES.contains(&parts[3].as_str()).then_some(3)
+                REDIRECTED_CLASSES.contains(&lower[3].as_str()).then_some(3)
             } else if SHARED_HKLM_SOFTWARE
                 .iter()
                 .any(|s| below == *s || below.starts_with(&format!("{s}\\")))
@@ -335,10 +368,10 @@ impl Hives {
             } else {
                 Some(2)
             }
-        } else if parts.len() >= 3
-            && parts[0] == "hku"
-            && parts[1].ends_with("_classes")
-            && REDIRECTED_CLASSES.contains(&parts[2].as_str())
+        } else if lower.len() >= 3
+            && lower[0] == "hku"
+            && lower[1].ends_with("_classes")
+            && REDIRECTED_CLASSES.contains(&lower[2].as_str())
         {
             Some(2)
         } else {
@@ -346,7 +379,7 @@ impl Hives {
             None
         };
         if let Some(at) = at {
-            parts.insert(at, "wow6432node".to_owned());
+            parts.insert(at, "WOW6432Node".to_owned());
         }
     }
 
@@ -392,6 +425,16 @@ impl Hives {
     }
 }
 
+/// Whether part `i` is `name`, without regard to case.
+fn is(parts: &[String], i: usize, name: &str) -> bool {
+    parts.get(i).is_some_and(|p| p.eq_ignore_ascii_case(name))
+}
+
+/// Whether the parts start with these names, without regard to case.
+fn starts(parts: &[String], names: &[&str]) -> bool {
+    parts.len() >= names.len() && names.iter().enumerate().all(|(i, n)| is(parts, i, n))
+}
+
 fn is_control_set(part: &str) -> bool {
     part == "currentcontrolset"
         || part
@@ -434,7 +477,8 @@ mod tests {
             c(CurrentUser, r"Software\Classes\.txt"),
             format!(r"hku\{sid}_classes\.txt")
         );
-        assert_eq!(c(Users, r".DEFAULT\Software"), r"hku\s-1-5-18\software");
+        // HKU\S-1-5-18 is a link to HKU\.DEFAULT.
+        assert_eq!(c(Users, r"S-1-5-18\Software"), r"hku\.default\software");
         // HKCU\Software is shared by both views; HKLM\SOFTWARE is redirected.
         assert_eq!(
             c32(CurrentUser, r"Software\App"),
@@ -507,6 +551,48 @@ mod tests {
             hives().canon(&RegKey::new(CurrentConfig, r"Software")),
             None
         );
+    }
+
+    /// What the system is handed: the key itself, no link of Windows' own on its way, each
+    /// name in its case (a key it creates gets that name).
+    #[test]
+    fn the_real_key_keeps_its_case_and_has_no_link_on_its_way() {
+        use RegRoot::*;
+        let real = |key: RegKey| hives().real(&key).expect("real").to_string();
+        assert_eq!(
+            real(RegKey::new(CurrentUser, r"Software\Classes\.Txt\Shell")),
+            r"HKU\S-1-5-21-9-9-9-1001_Classes\.Txt\Shell"
+        );
+        assert_eq!(
+            real(RegKey::new(
+                LocalMachine,
+                r"SYSTEM\CurrentControlSet\Services\Svc"
+            )),
+            r"HKLM\SYSTEM\ControlSet002\Services\Svc"
+        );
+        assert_eq!(
+            real(RegKey::new(LocalMachine, r"SOFTWARE\Vendor\App").in_view(RegView::Bits32)),
+            r"HKLM\SOFTWARE\WOW6432Node\Vendor\App"
+        );
+        assert_eq!(
+            real(RegKey::new(
+                LocalMachine,
+                r"SOFTWARE\WOW6432Node\Classes\CLSID\{A}"
+            )),
+            r"HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\{A}"
+        );
+        assert_eq!(
+            real(RegKey::new(Users, r"S-1-5-18\Software\X")),
+            r"HKU\.DEFAULT\Software\X"
+        );
+        assert_eq!(
+            real(RegKey::new(
+                LocalMachine,
+                r"SYSTEM\CurrentControlSet\Hardware Profiles\Current\Software"
+            )),
+            r"HKLM\SYSTEM\ControlSet002\Hardware Profiles\0001\Software"
+        );
+        assert_eq!(hives().real(&RegKey::new(ClassesRoot, ".txt")), None);
     }
 
     #[test]
