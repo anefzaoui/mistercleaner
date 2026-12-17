@@ -17,3 +17,6 @@ pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, S
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_cpu;
