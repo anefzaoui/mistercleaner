@@ -388,3 +388,19 @@ fn the_cache_keeps_to_its_budget_dropping_the_least_used() {
     assert_eq!(l.status(&key(2)), Status::Loading);
     assert!(l.settle(WAIT));
 }
+
+#[test]
+fn the_number_of_entries_is_bounded_too() {
+    let l = Loader::new(fake_load, BUDGET, 3);
+    for i in 0..10u32 {
+        l.status(&Key {
+            source: Source::File {
+                path: p(&format!(r"C:\{i}\missing.exe")),
+                index: 0,
+            },
+            px: 16,
+        });
+        assert!(l.settle(WAIT));
+    }
+    assert!(l.lock().entries.len() <= 3);
+}
