@@ -203,20 +203,11 @@ pub fn gdi_text(
     }
 }
 
-/// A window's Win32 handle, if it has one.
-fn hwnd(h: &impl raw_window_handle::HasWindowHandle) -> Option<isize> {
-    use raw_window_handle::RawWindowHandle;
-    match h.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
-        _ => None,
-    }
-}
-
 /// Draws a window's title bar dark or light, as the app's theme (Windows 10 1809+ and 11; older
 /// Windows has no dark title bar and ignores the attribute).
 pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
     use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
-    let Some(w) = hwnd(h) else {
+    let Some(w) = hwnd_of(h) else {
         return;
     };
     let on: i32 = i32::from(dark);
@@ -224,7 +215,7 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
     unsafe {
         // DWMWA_USE_IMMERSIVE_DARK_MODE (20; 19 on Windows 10 before 20H1).
         for attr in [20u32, 19] {
-            DwmSetWindowAttribute(w as _, attr, (&on as *const i32).cast(), 4);
+            DwmSetWindowAttribute(w, attr, (&on as *const i32).cast(), 4);
         }
     }
 }
@@ -234,10 +225,10 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
 /// at all) and Windows 10 before 20H1 (which used 19); there the attribute is only ever set.
 pub fn title_bar_dark(h: &impl raw_window_handle::HasWindowHandle) -> Option<bool> {
     use windows_sys::Win32::Graphics::Dwm::DwmGetWindowAttribute;
-    let w = hwnd(h)?;
+    let w = hwnd_of(h)?;
     let mut on: i32 = 0;
     // SAFETY: the handle is the live window's; `on` is a 4-byte BOOL buffer of the size given.
-    let r = unsafe { DwmGetWindowAttribute(w as _, 20, (&mut on as *mut i32).cast(), 4) };
+    let r = unsafe { DwmGetWindowAttribute(w, 20, (&mut on as *mut i32).cast(), 4) };
     (r == 0).then_some(on != 0)
 }
 
