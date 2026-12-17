@@ -32,3 +32,8 @@ pub fn mhz(m: f64) -> String {
         format!("{:.0} MHz", m)
     }
 }
+
+/// "yes" or "no".
+pub fn yes(b: bool) -> &'static str {
+    if b { "yes" } else { "no" }
+}
