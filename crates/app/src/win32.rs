@@ -1324,8 +1324,11 @@ fn reg_dword(key: &str, value: &str) -> Option<u32> {
 
 /// The registry as the account Mister Cleaner runs as sees it, for Custom Clean's detection and
 /// Analyze: whether a key or a value is there, nothing else. Every key is opened for reading its
-/// values only (`KEY_QUERY_VALUE`) and closed at once; nothing is written. 64-bit Windows' native
-/// view: the definitions name the 32-bit keys (`WOW6432Node`) themselves.
+/// values only (`KEY_QUERY_VALUE`) and closed at once; nothing is written. Always 64-bit
+/// Windows' native view (`KEY_WOW64_64KEY`), whatever this program's own bitness: that is the
+/// view the definitions mean, and they name the 32-bit keys (`WOW6432Node`) themselves. A 32-bit
+/// build would otherwise see `HKLM\SOFTWARE` redirected and miss 64-bit programs' keys. On
+/// 32-bit Windows the flag is ignored.
 pub struct LiveRegistry;
 
 impl LiveRegistry {
@@ -1333,7 +1336,7 @@ impl LiveRegistry {
         use mcl_cleaners::Hive;
         use windows_sys::Win32::System::Registry::{
             HKEY_CLASSES_ROOT, HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_USERS, KEY_QUERY_VALUE,
-            RegOpenKeyExW,
+            KEY_WOW64_64KEY, RegOpenKeyExW,
         };
         let root = match key.hive {
             Hive::CurrentUser => HKEY_CURRENT_USER,
@@ -1346,7 +1349,15 @@ impl LiveRegistry {
         let mut h: HKEY = std::ptr::null_mut();
         // SAFETY: `path` is NUL-terminated and outlives the call; `h` receives the opened key,
         // which RegKeyHandle closes.
-        let r = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_QUERY_VALUE, &mut h) };
+        let r = unsafe {
+            RegOpenKeyExW(
+                root,
+                path.as_ptr(),
+                0,
+                KEY_QUERY_VALUE | KEY_WOW64_64KEY,
+                &mut h,
+            )
+        };
         (r == 0).then_some(RegKeyHandle(h))
     }
 }
