@@ -210,6 +210,12 @@ class PackageIds(unittest.TestCase):
                      "https://github.com/rust-lang/crates.io-index#winit"):
             self.assertEqual(affected.package_id_name(spec), "winit", spec)
 
+    def test_url_named_by_its_last_folder(self):
+        # Cargo's own form when the name is the URL's last folder: `#` holds the version only.
+        for spec in ("https://github.com/rust-windowing/winit#0.30.0",
+                     "https://github.com/rust-windowing/winit"):
+            self.assertEqual(affected.package_id_name(spec), "winit", spec)
+
 
 class GraphTests(unittest.TestCase):
     def test_owner_is_the_deepest_folder(self):
