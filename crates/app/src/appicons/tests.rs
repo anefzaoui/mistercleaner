@@ -50,3 +50,40 @@ fn loc(s: &str) -> Option<(PathBuf, i32)> {
 fn p(s: &str) -> PathBuf {
     PathBuf::from(s)
 }
+
+#[test]
+fn display_icon_values_are_read_as_windows_writes_them() {
+    assert_eq!(loc(r"C:\App\app.exe"), Some((p(r"C:\App\app.exe"), 0)));
+    assert_eq!(loc(r"C:\App\app.exe,0"), Some((p(r"C:\App\app.exe"), 0)));
+    assert_eq!(loc(r"C:\App\app.exe,2"), Some((p(r"C:\App\app.exe"), 2)));
+    // Quoted, with or without an index, with spaces around.
+    assert_eq!(
+        loc(r#""C:\Program Files\App\app.exe",1"#),
+        Some((p(r"C:\Program Files\App\app.exe"), 1))
+    );
+    assert_eq!(
+        loc(r#"  "C:\Program Files\App\app.exe"  "#),
+        Some((p(r"C:\Program Files\App\app.exe"), 0))
+    );
+    assert_eq!(
+        loc(r#""C:\Program Files\App\app.exe" , 3"#),
+        Some((p(r"C:\Program Files\App\app.exe"), 3))
+    );
+    // Negative: a resource id.
+    assert_eq!(
+        loc(r"%SystemRoot%\System32\setupapi.dll,-53"),
+        Some((p(r"C:\Windows\System32\setupapi.dll"), -53))
+    );
+    // Quotes around the path only, then the index (some installers write that).
+    assert_eq!(
+        loc(r#""C:\App\app.ico",-101"#),
+        Some((p(r"C:\App\app.ico"), -101))
+    );
+    // A comma in a folder's name isn't an index.
+    assert_eq!(
+        loc(r"C:\Apps, Tools\app.exe"),
+        Some((p(r"C:\Apps, Tools\app.exe"), 0))
+    );
+    // A quote never closed: the rest is the path.
+    assert_eq!(loc(r#""C:\App\app.exe"#), Some((p(r"C:\App\app.exe"), 0)));
+}
