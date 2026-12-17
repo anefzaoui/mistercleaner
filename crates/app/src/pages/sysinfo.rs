@@ -47,6 +47,9 @@ struct ItemIcons {
     read: IconsRead,
     asked: HashSet<IconKey>,
     textures: HashMap<IconKey, Option<egui::TextureHandle>>,
+    /// The one thread that reads them, one after another (with a thread per icon, drives'
+    /// icons went missing now and then).
+    reader: Option<std::sync::mpsc::Sender<IconKey>>,
 }
 
 impl ItemIcons {
@@ -76,28 +79,44 @@ impl ItemIcons {
         if self.asked.insert(k.clone()) {
             #[cfg(windows)]
             {
-                let slot = self.read.clone();
-                let ctx = ctx.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("sysinfo-icon".into())
-                    .spawn(move || {
-                        let image = crate::win32::device_icon(&k.0, k.1).map(|(w, h, rgba)| {
-                            egui::ColorImage::from_rgba_unmultiplied(
-                                [w as usize, h as usize],
-                                &rgba,
-                            )
-                        });
-                        slot.lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(k, image);
-                        ctx.request_repaint();
-                    });
-                if let Err(e) = spawned {
-                    tracing::warn!("System Info couldn't start reading an icon: {e}");
+                if self.reader.is_none() {
+                    self.reader = self.start_reader(ctx);
+                }
+                if let Some(tx) = &self.reader {
+                    // The thread only ends with the window, when nothing asks any more.
+                    let _ = tx.send(k);
                 }
             }
         }
         None
+    }
+
+    /// Starts the thread that reads the icons asked for.
+    #[cfg(windows)]
+    fn start_reader(&self, ctx: &egui::Context) -> Option<std::sync::mpsc::Sender<IconKey>> {
+        let (tx, rx) = std::sync::mpsc::channel::<IconKey>();
+        let slot = self.read.clone();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("sysinfo-icons".into())
+            .spawn(move || {
+                for k in rx {
+                    let image = crate::win32::device_icon(&k.0, k.1).map(|(w, h, rgba)| {
+                        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)
+                    });
+                    slot.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(k, image);
+                    ctx.request_repaint();
+                }
+            });
+        match spawned {
+            Ok(_) => Some(tx),
+            Err(e) => {
+                tracing::warn!("System Info couldn't start reading icons: {e}");
+                None
+            }
+        }
     }
 }
 
