@@ -904,6 +904,12 @@ class ModuleFiles(unittest.TestCase):
             (Path(os.path.normpath("/r/tools/sub.rs")), False),
             (Path(os.path.normpath("/r/tools/sub/mod.rs")), True)])
 
+    def test_under_a_folder_named_after_another_file(self):
+        src = Path("/r/tools/helper.rs")
+        self.assertEqual([p for p, _ in module_files(src, "mod inner;", False)], [
+            Path(os.path.normpath("/r/tools/helper/inner.rs")),
+            Path(os.path.normpath("/r/tools/helper/inner/mod.rs"))])
+
 class DeepestExisting(unittest.TestCase):
     def test_an_existing_path_is_itself(self):
         with tempfile.TemporaryDirectory() as tmp:
