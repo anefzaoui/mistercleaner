@@ -547,15 +547,25 @@ def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
     return [Path(os.path.normpath(p)) for p in found]
 
 
+def tracked(root: Path) -> list[str]:
+    """The files git tracks under `root`, as Mister Download Manager's tests read them: build
+    output, a stray scratch file or another checkout inside the folder are not the crate's code."""
+    out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True,
+                         encoding="utf-8", check=True).stdout
+    return sorted(f for f in out.split("\0") if f)
+
+
 def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
     """(reading crate, source file, path it names) for each existing file or folder outside its
     crate that a crate's code names."""
     out = []
+    files = tracked(root)
     for folder, name in graph.dirs.items():
         crate = root / folder
-        for src in crate.rglob("*.rs"):
-            if "target" in src.relative_to(crate).parts:
+        for f in files:
+            if not f.startswith(folder + "/") or not f.endswith(".rs"):
                 continue
+            src = root / f
             text = src.read_text(encoding="utf-8", errors="replace")
             for p in names_in(text, src, crate, root):
                 try:
