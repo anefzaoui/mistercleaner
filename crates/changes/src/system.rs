@@ -216,7 +216,11 @@ pub trait System {
     /// The identity of the file or folder at this path, opened without following a final link
     /// (`CreateFileW` with `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS`, no access
     /// beyond attributes, every share mode; `GetFileInformationByHandleEx(FileIdInfo)` and
-    /// `GetFileInformationByHandle` for the links); `Ok(None)` when missing.
+    /// `GetFileInformationByHandle` for the links); `Ok(None)` when missing. Also `Ok(None)` when
+    /// the file system gives no stable id (`FILE_ID_INFO` all zero, FAT and exFAT whose ids
+    /// change as a folder changes, a network share, `FILE_SUPPORTS_OPEN_BY_FILE_ID` not set):
+    /// an id that might match another file would let every identity check pass. The engine
+    /// refuses a target that is there without an id.
     fn file_id(&self, path: &Path) -> SysResult<Option<FileId>>;
 
     /// The first part of the path, from its root down to the path itself, that is a reparse point
