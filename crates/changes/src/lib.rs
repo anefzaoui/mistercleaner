@@ -14,7 +14,9 @@
 //! 3. **Each change**, in the preview's order, in chunks of up to [`CHUNK`]: each target is read
 //!    again (changed since the preview: skipped, never touched) and what its undo needs is saved
 //!    (a key's export goes to the holding area); the chunk's intents are journalled and flushed
-//!    to the disk; the changes are made; their outcomes are journalled.
+//!    to the disk; then each change is checked once more right before it is made (see below)
+//!    and made through a handle checked against the file id that check read; the outcomes are
+//!    journalled.
 //! 4. **Failure halfway:** the first change that fails stops the batch ([`Outcome::Halted`]).
 //!    The changes before it stay made and the caller offers [`Engine::undo_batch`]. The engine
 //!    doesn't undo on its own: the person sees what was done and decides, and an automatic undo
@@ -38,14 +40,26 @@
 //! - a later change that still stands touches the same target (undo that one first);
 //! - the target was changed since by something else (neither its old nor new state): `force`
 //!   writes the old state over it;
-//! - its holding item was purged.
+//! - its holding item was purged;
+//! - its target's place fails the checks below, made right before the undo too (a folder on
+//!   the way swapped for a junction since, outside its root, own or excluded files).
+//!
+//! An undo that fails partway (a key half put back) is recorded as such: its holding item is
+//! kept and the next undo needs `force`.
 //!
 //! # Journal and holding area
 //!
 //! `<dir>\journal.jsonl` ([`journal`]) and `<dir>\holding\b<batch>\<n>` (moved files and
-//! folders, `<n>.key.json` key exports). The holding area is emptied only by [`Engine::purge`],
-//! for batches older than a time whose changes are all settled: an item an undo may still need
-//! (a change cut by a crash, a batch that hasn't ended) is kept.
+//! folders, `<n>.key.json` key exports). `<dir>` is `%ProgramData%\Mister Cleaner\changes`,
+//! which only administrators can write ([`System::secure_dir`], checked before anything in it
+//! is read): Mister Cleaner runs elevated and acts on what the journal says. A holding item's
+//! place is worked out from its batch and number, never taken from the journal's text. Only
+//! what is on the holding area's volume is taken (a move there is a rename). The holding area
+//! is emptied only by [`Engine::purge`], for batches older than a time whose changes are all
+//! settled: an item an undo may still need (a change cut by a crash, a batch that hasn't ended,
+//! a change partly undone) is kept. [`Engine::compact`] then drops from the journal the batches
+//! nothing is left to do for; a damaged journal can be set aside ([`journal::set_aside`]) and
+//! batch numbers go on after the items still held.
 //!
 //! After a crash, [`Engine::open`] replays the journal and looks at the system for each change
 //! whose intent has no outcome: as after → applied; as before → not applied; a key partly
@@ -56,12 +70,22 @@
 //!
 //! Every change names one exact target: the engine has no wildcard and no "everything
 //! matching". A file or folder change is checked in the preview and again right before it is
-//! made, and left untouched when a link is on its path ([`System::link_on_path`]), when it is,
-//! is in, or holds the engine's folder, a folder in [`Config`] or an excluded one
-//! ([`Exclusions`]), compared by file identity ([`System::file_id`]) as well as by spelling,
-//! when it isn't inside its declared `root`, or when it would empty a file with other hard
-//! links. Registry changes are refused for the program's own and excluded keys, and a key is
-//! never removed with an exclusion under it.
+//! made (each one, not once per chunk, with nothing remembered from the changes before it), and
+//! left untouched when its path has a `.` or `..` part, when a link is on its path
+//! ([`System::link_on_path`]), when it is, is in, or holds the engine's folder, a folder in
+//! [`Config`] or an excluded one ([`Exclusions`]), compared by file identity
+//! ([`System::file_id`]) as well as by spelling, when it is there without an identity, when it
+//! is on another volume than the holding area, when it isn't inside its declared `root`, or
+//! when it would empty a file with other hard links. The system then acts on a handle it
+//! checks against the identity the engine read ([`ErrorKind::Changed`] when another file is
+//! there). Two spellings of one place overlap within a batch, by identity too.
+//!
+//! Registry keys are compared in one spelling (`HKCU` as `HKU\<SID>`, the 32-bit view as
+//! `WOW6432Node` where WOW64 redirects, `CurrentControlSet` as the control set it is). Changes
+//! are refused for the program's own and excluded keys, through `HKCR` or `HKCC` (views of
+//! other keys), and a hive, a control set or a trunk (`HKLM\SOFTWARE\Microsoft`, …) is never
+//! removed whole, nor a key with an exclusion under it. A desktop program whose uninstaller is
+//! registered for the account (`HKCU`) isn't removed: Mister Cleaner would run it elevated.
 //!
 //! # The log
 //!
