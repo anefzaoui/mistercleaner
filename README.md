@@ -229,6 +229,7 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | Crate | What it is |
 | --- | --- |
 | [`mcl-app`](crates/app) | The desktop app (`mistercleaner.exe`), on [egui](https://github.com/emilk/egui) |
+| [`mcl-cleaners`](crates/cleaners) | Custom Clean's items, read from BleachBit's CleanerML and Winapp2, and a read-only Analyze of what each would remove (not used by the app yet) |
 | [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports (not used by the app yet) |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy (not used by the app yet) |
 | [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer (not used by the app yet) |
