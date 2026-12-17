@@ -44,3 +44,10 @@ ROOT_FULL = [
     ".github/workflows/ci.yml",
     ".github/actions/affected/**",
     "tools/ci/**",
+    "deny.toml",
+    "clippy.toml",
+    ".clippy.toml",
+    "rustfmt.toml",
+    ".rustfmt.toml",
+]
+
