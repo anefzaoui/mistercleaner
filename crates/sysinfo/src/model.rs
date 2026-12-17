@@ -119,3 +119,33 @@ impl Row {
         self
     }
 }
+
+impl Chip {
+    pub fn plain(text: impl Into<String>) -> Chip {
+        Chip {
+            text: text.into(),
+            ..Chip::default()
+        }
+    }
+
+    pub fn on_off(text: impl Into<String>, on: bool) -> Chip {
+        Chip {
+            text: text.into(),
+            state: if on { ChipState::On } else { ChipState::Off },
+            hint: None,
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Chip {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// The chip as copied: its text, with "(off)" after a feature that is off.
+    pub fn copy_text(&self) -> String {
+        match self.state {
+            ChipState::Off => format!("{} (off)", self.text),
+            _ => self.text.clone(),
+        }
+    }
+}
