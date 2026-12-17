@@ -781,6 +781,7 @@ impl<S: System> Engine<S> {
             time,
             title: preview.title.clone(),
             changes: items.len(),
+            exclusions: preview.exclusions.clone(),
         })?;
         tracing::info!(batch, summary = %preview.summary(), "change batch starts");
 

@@ -28,7 +28,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Change, RegKey, State};
+use crate::model::{Change, Exclusions, RegKey, State};
 use crate::system::RestorePoint;
 
 /// The journal's format; a journal of a newer format is opened by nothing older.
@@ -131,12 +131,15 @@ pub enum Record {
     Header {
         format: u32,
     },
-    /// A batch starts: its title and how many changes its preview will make.
+    /// A batch starts: its title, how many changes its preview will make, and what it leaves
+    /// alone (checked again before each of its undos).
     Batch {
         batch: u64,
         time: u64,
         title: String,
         changes: usize,
+        #[serde(default, skip_serializing_if = "Exclusions::is_empty")]
+        exclusions: Exclusions,
     },
     RestorePoint {
         batch: u64,
@@ -410,6 +413,8 @@ pub struct BatchView {
     pub time: u64,
     pub title: String,
     pub changes: usize,
+    /// What the batch left alone; its undos leave it alone too.
+    pub exclusions: Exclusions,
     pub restore_point: Option<RestorePointRecord>,
     pub end: Option<End>,
     pub steps: BTreeMap<u32, StepView>,
@@ -436,6 +441,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             time,
             title,
             changes,
+            exclusions,
         } => {
             batches.insert(
                 *batch,
@@ -444,6 +450,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     time: *time,
                     title: title.clone(),
                     changes: *changes,
+                    exclusions: exclusions.clone(),
                     restore_point: None,
                     end: None,
                     steps: BTreeMap::new(),
