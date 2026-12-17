@@ -314,3 +314,8 @@ class Summary(unittest.TestCase):
 
 
 class Decide(unittest.TestCase):
+    @contextlib.contextmanager
+    def root(self, path: Path):
+        with mock.patch.object(affected, "ROOT", path):
+            yield
+
