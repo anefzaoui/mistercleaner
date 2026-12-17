@@ -524,6 +524,19 @@ impl System for FakeSystem {
         Ok(self.file(path))
     }
 
+    fn folder_is_empty(&self, path: &Path) -> SysResult<bool> {
+        if let Some(e) = invalid_path(path) {
+            return Err(e);
+        }
+        let n = normal(path);
+        let st = self.state.borrow();
+        match st.files.get(&n) {
+            None => Err(not_found("folder")),
+            Some(e) if !e.info.dir => Err(SysError::new(ErrorKind::Invalid, "not a folder")),
+            Some(_) => Ok(!st.files.keys().any(|k| k != &n && within(k, &n))),
+        }
+    }
+
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
         let real = self.resolve(path);
         if self.state.borrow().files.contains_key(&real) || real != normal(path) {

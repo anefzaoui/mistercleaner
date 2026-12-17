@@ -11,9 +11,10 @@
 //! 2. **Restore point.** [`Engine::run`] asks the system for a restore point first. If none can
 //!    be made, the caller's [`Ask`] decides whether to go on; "no" ends the batch with nothing
 //!    changed ([`Outcome::Cancelled`]).
-//! 3. **Each change**, in the preview's order: its target is read again (changed since the
-//!    preview: skipped, never touched); what its undo needs is saved (a key's export goes to the
-//!    holding area); its intent is journalled; it is made; its outcome is journalled.
+//! 3. **Each change**, in the preview's order, in chunks of up to [`CHUNK`]: each target is read
+//!    again (changed since the preview: skipped, never touched) and what its undo needs is saved
+//!    (a key's export goes to the holding area); the chunk's intents are journalled and flushed
+//!    to the disk; the changes are made; their outcomes are journalled.
 //! 4. **Failure halfway:** the first change that fails stops the batch ([`Outcome::Halted`]).
 //!    The changes before it stay made and the caller offers [`Engine::undo_batch`]. The engine
 //!    doesn't undo on its own: the person sees what was done and decides, and an automatic undo
@@ -24,7 +25,9 @@
 //! Every change kind knows its exact undo ([`Change::undo`]): a registry value written back with
 //! its type and bytes (and the keys its write created removed again when empty), a key imported
 //! from its export, a file or folder moved back from the holding area, a service's start type and
-//! a task's state set back. An app removal can't be undone by the engine: a Store app can be
+//! a task's state set back. An empty folder's removal ([`Change::RemoveEmptyFolder`]) moves the
+//! folder only if the batch's earlier changes emptied it. An app removal can't be undone by the
+//! engine: a Store app can be
 //! installed again from the Store, a provisioned app or a desktop program only comes back with
 //! the restore point; the preview says so per kind.
 //!

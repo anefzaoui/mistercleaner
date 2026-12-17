@@ -376,6 +376,10 @@ pub enum Change {
     /// Move a file or folder (by its exact path) to the holding area. It is deleted for good only
     /// when the holding area is purged.
     Remove { path: PathBuf },
+    /// Move a folder to the holding area only if it is empty when its turn comes (after the
+    /// batch's earlier removals of what was in it); otherwise it is left, and reported skipped.
+    /// Earlier changes of the batch inside it don't count as overlapping it.
+    RemoveEmptyFolder { path: PathBuf },
     /// Change a service's start type.
     ServiceStart { service: String, start: StartType },
     /// Turn a scheduled task on or off (`\Microsoft\Windows\…\Name`).
@@ -423,7 +427,7 @@ impl Change {
     /// How this change is undone.
     pub fn undo(&self) -> Undo {
         match self {
-            Change::Remove { .. } => Undo::UntilPurged,
+            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => Undo::UntilPurged,
             Change::RemovePackage { package } => match package.kind {
                 PackageKind::Store => {
                     Undo::Reinstall("it can be installed again from the Microsoft Store".to_owned())
@@ -446,7 +450,7 @@ impl Change {
         match self {
             Change::SetValue { .. } | Change::DeleteValue { .. } => "registry values",
             Change::DeleteKey { .. } => "registry keys",
-            Change::Remove { .. } => "files and folders",
+            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => "files and folders",
             Change::ServiceStart { .. } => "services",
             Change::Task { .. } => "scheduled tasks",
             Change::RemovePackage { .. } => "apps",
@@ -465,7 +469,9 @@ impl Change {
                 Target::Value(key, fold(&name))
             }
             Change::DeleteKey { key } => Target::Key(key.clone()),
-            Change::Remove { path } => Target::Path(crate::protect::normal(path)),
+            Change::Remove { path } | Change::RemoveEmptyFolder { path } => {
+                Target::Path(crate::protect::normal(path))
+            }
             Change::ServiceStart { service, .. } => Target::Other(format!("svc|{}", fold(service))),
             Change::Task { task, .. } => Target::Other(format!("task|{}", fold(task))),
             Change::RemovePackage { package } => {
@@ -542,6 +548,15 @@ impl TargetIndex {
                     tree.remove(&name);
                 }
             }
+        }
+    }
+
+    /// The latest change after `after` on `t`, or on a name above it: what an empty folder's
+    /// removal can't come after (changes inside it can).
+    pub(crate) fn find_up(&self, t: &Target, after: Pos) -> Option<Pos> {
+        match t {
+            Target::Path(p) => walk(&self.paths, p, after, true, false),
+            t => self.find(t, after),
         }
     }
 

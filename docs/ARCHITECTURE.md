@@ -5,6 +5,7 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
+| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`<data>\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports. The app doesn't use it yet |
 | `crates/ipc` (`mcl-ipc`) | the data folder (`MCL_DATA_DIR`, else a writable `data` folder beside the program, else `%APPDATA%\MisterCleaner`), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`). The app doesn't use it yet |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info. The app doesn't use it yet |
@@ -13,6 +14,82 @@ The log never names what Mister Cleaner cleans: it says counts, sizes and catego
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
 (`C:\Users`, as the account's own variables name it) shows as `~` for this account, in its long
 or short (8.3) form, and as `<user>` for any other account.
+
+## The change engine (`crates/changes`)
+
+Every change Mister Cleaner makes to the system goes through `Engine`, so each one is previewed,
+journalled with its old value, and can be undone (#18).
+
+**Changes** (`Change`), each with its target, the state the engine reads before and after
+(`State`), and its undo (`Change::undo`):
+
+| Change | Old state kept | Undo |
+|---|---|---|
+| `SetValue`, `DeleteValue` (registry) | the value's raw type and bytes, or "missing"; the keys a write created | exact: the bytes written back, created keys removed again when empty |
+| `DeleteKey` | the whole key, exported (values, subkeys, SDDL) to the holding area, with a hash | exact: imported back |
+| `Remove` (file or folder), `RemoveEmptyFolder` | kind, size, write time; the item itself in the holding area | exact until the holding area is purged: moved back |
+| `ServiceStart` | the start type (delayed included) | exact |
+| `Task` | on or off | exact |
+| `HideMenuEntry` | the `Blocked` or `LegacyDisable` value | exact (it is a registry value) |
+| `RemovePackage` | name, publisher, version, Store family | none by the engine: a Store app comes back from the Store; a provisioned app or a desktop program only with the restore point. The preview says so |
+
+**A batch** (`Engine::run`, from an `Engine::preview` the person saw): a restore point first (if
+none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). Then the
+changes in order, in chunks of up to 256: each target is read again (changed since the preview:
+skipped, never touched) and what its undo needs is saved; the chunk's intents are written to the
+journal and flushed to the disk; the changes are made; their outcomes are written and flushed.
+Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
+
+**Failure halfway:** the first change that fails stops the batch (`Outcome::Halted`). The
+changes before it stay made; the rest of its chunk is journalled as not made; the caller offers
+`undo_batch`. The engine doesn't undo by itself: the person sees what was done and decides, and an
+automatic undo that failed in turn would leave a state nobody chose.
+
+**The journal** (`journal.jsonl`): one JSON record per line, only appended, every write flushed
+(`sync_data`) before the engine goes on; one engine at a time holds `journal.lock`. A first line
+`{"t":"header","format":1}`, then per batch: `batch` (id, time, title, count), `restore_point`
+(made or failed, and whether the caller went on), per change an `intent` (batch, number, time,
+the change, old and new state, created keys, holding item, export hash) and its outcome (`done`,
+`failed` with `partial`, or `skipped`), and `end` (complete, halted, cancelled, interrupted). Undo
+and purge are journalled the same way (`undo_intent` / `undone` / `undo_failed`, `purge_intent` /
+`purged`). Times are milliseconds since 1970. A last line cut by a crash is dropped on opening; a
+damaged line with good ones after it stops the journal from opening rather than guessing.
+
+**After a crash**, opening replays the journal and looks at the system for each change with an
+intent and no outcome: as after → applied; as before → not applied; a key partly removed →
+partial (its undo imports what is missing); anything else → unknown (undo needs `force`). An undo
+or purge cut short is settled the same way; batches without an end are ended as interrupted.
+
+**Undo** (`undo_change`, `undo_batch` last change first, `undo_since` a time, newest batch
+first) needs only the journal. It refuses, and says why, when a later change on the same target
+still stands (undo that first), when the target was changed since by something else (`force`
+writes the old state over it), or when the holding item was purged.
+
+**The holding area** (`<data>\changes\holding\b<batch>\<n>`, and `<n>.key.json` exports) is
+emptied only by `Engine::purge(before)`, for batches older than a time whose changes are all
+settled; a change cut by a crash, of unknown outcome, or of a batch that hasn't ended keeps its
+item. Once a purge's intent is written, the change can't be undone any more.
+
+**Never its own files, never by pattern.** The engine's folder and every folder or key given in
+`Config` (the data folder: logs, settings, update files; the program's folder and keys) are
+refused as targets, and so is any folder that holds one, compared in normal form and through the
+system's final path (links, junctions, short names). Each change names one exact target.
+
+**The log** gets batch numbers, counts by kind (`Preview::summary`), and error kinds and codes.
+Never a path, key, value or error text. The journal has them (undo needs them); it stays in the
+data folder and never goes into a crash report.
+
+**The Windows side** is the `System` trait (`crates/changes/src/system.rs`), whose documentation
+is the contract its implementation in the app's `win32.rs` keeps: exact targets only, all or
+nothing where possible, "missing" as `Ok(None)`, Windows error codes, no elevation of its own,
+Unicode only, a moved folder's links moved as links, no restore point reported that Windows
+didn't make (it makes at most one a day). Tests use `FakeSystem` (feature `fake`), an in-memory
+Windows with failures and crashes on demand.
+
+**Custom Clean's hand-over (#19):** a `File` target becomes `Remove`, a `Folder` target
+`RemoveEmptyFolder` (in the plan's order, deepest first), a `RegistryValue` `DeleteValue`, a
+`RegistryKey` `DeleteKey`. Truncating a file in place is not in the engine yet (it needs a copy in
+the holding area first; a follow-up).
 
 The app's own files:
 

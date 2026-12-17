@@ -259,3 +259,79 @@ fn a_batch_longer_than_a_chunk_halts_and_undoes_across_chunks() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// What Custom Clean hands over (#19): files, then their folders deepest first, each folder
+/// removed only if empty by then. A folder with something the plan didn't list stays.
+#[test]
+fn folders_go_only_once_empty_and_come_back_with_their_files() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Cache"));
+    env.fake.put_dir(&p(r"D:\Cache\a"));
+    env.fake.put_file(&p(r"D:\Cache\a\1.tmp"), 10);
+    env.fake.put_dir(&p(r"D:\Cache\b"));
+    env.fake.put_file(&p(r"D:\Cache\b\2.tmp"), 20);
+    // Not in the plan: b and the cache folder stay.
+    env.fake.put_file(&p(r"D:\Cache\b\keep.dat"), 30);
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    let preview = engine.preview(
+        "Custom Clean",
+        vec![
+            Change::Remove {
+                path: p(r"D:\Cache\a\1.tmp"),
+            },
+            Change::Remove {
+                path: p(r"D:\Cache\b\2.tmp"),
+            },
+            Change::RemoveEmptyFolder {
+                path: p(r"D:\Cache\a"),
+            },
+            Change::RemoveEmptyFolder {
+                path: p(r"D:\Cache\b"),
+            },
+            Change::RemoveEmptyFolder {
+                path: p(r"D:\Cache"),
+            },
+            // Wrong order: a file inside a folder already planned to go.
+            Change::Remove {
+                path: p(r"D:\Cache\b\keep.dat"),
+            },
+            Change::RemoveEmptyFolder {
+                path: p(r"D:\Cache\b\keep.dat"),
+            },
+        ],
+    );
+    let actions: Vec<Action> = preview.items.iter().map(|i| i.action.clone()).collect();
+    assert_eq!(
+        actions,
+        vec![
+            Action::Apply,
+            Action::Apply,
+            Action::Apply,
+            Action::Apply,
+            Action::Apply,
+            Action::Refused(Refusal::Overlaps(5)),
+            Action::Refused(Refusal::Overlaps(5)),
+        ]
+    );
+    assert_eq!(
+        preview.lines()[2],
+        r"D:\Cache\a (folder): move to the holding area once empty. It can be undone until the holding area is emptied."
+    );
+    let report = engine.run(&preview, &mut yes).expect("runs");
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.done, vec![1, 2, 3]);
+    assert_eq!(
+        report.skipped,
+        vec![
+            (4, "not empty: left as it is".to_owned()),
+            (5, "not empty: left as it is".to_owned()),
+        ]
+    );
+    assert!(!exists(&env, &p(r"D:\Cache\a")));
+    assert!(exists(&env, &p(r"D:\Cache\b\keep.dat")));
+
+    let undo = engine.undo_batch(report.batch.expect("batch"), UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+}

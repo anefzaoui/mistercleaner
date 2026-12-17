@@ -170,6 +170,10 @@ pub trait System {
     /// touches its own folders. A missing path is [`ErrorKind::NotFound`].
     fn canonical_path(&self, path: &Path) -> SysResult<PathBuf>;
 
+    /// Whether a folder has nothing in it (hidden and system files count). A missing folder is
+    /// [`ErrorKind::NotFound`], a file [`ErrorKind::Invalid`].
+    fn folder_is_empty(&self, path: &Path) -> SysResult<bool>;
+
     /// Moves a file or folder (with everything in it) to `to`, which must not exist; creates the
     /// folders above `to`. On the same volume a rename (`MoveFileExW` without
     /// `MOVEFILE_COPY_ALLOWED`). Across volumes: copies everything, checks the copy, then deletes

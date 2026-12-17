@@ -73,6 +73,8 @@ pub enum Refusal {
     NotUnicode,
     /// An earlier change of the same batch touches the same thing (`seq`).
     Overlaps(u32),
+    /// An empty folder's removal names a file.
+    NotAFolder,
 }
 
 impl fmt::Display for Refusal {
@@ -82,6 +84,7 @@ impl fmt::Display for Refusal {
             Refusal::NotAbsolute => f.write_str("not a full path"),
             Refusal::NotUnicode => f.write_str("its name can't be recorded exactly"),
             Refusal::Overlaps(seq) => write!(f, "change {seq} of this batch already touches it"),
+            Refusal::NotAFolder => f.write_str("it isn't a folder"),
         }
     }
 }
@@ -124,6 +127,10 @@ impl PreviewItem {
                 };
                 format!("{} ({what}): move to the holding area", path.display())
             }
+            Change::RemoveEmptyFolder { path } => format!(
+                "{} (folder): move to the holding area once empty",
+                path.display()
+            ),
             Change::ServiceStart { service, .. } => {
                 format!("Service {service}: start {} → {}", self.old, self.new)
             }
@@ -495,7 +502,10 @@ impl<S: System> Engine<S> {
             };
             if let Some(refusal) = self.refusal(&item.change) {
                 item.action = Action::Refused(refusal);
-            } else if let Some((_, earlier)) = targets.find(&item.change.target(), (0, 0)) {
+            } else if let Some((_, earlier)) = match item.change {
+                Change::RemoveEmptyFolder { .. } => targets.find_up(&item.change.target(), (0, 0)),
+                _ => targets.find(&item.change.target(), (0, 0)),
+            } {
                 item.action = Action::Refused(Refusal::Overlaps(earlier));
             } else {
                 match read_state(&self.sys, &item.change) {
@@ -507,6 +517,10 @@ impl<S: System> Engine<S> {
                                 Change::SetValue { .. } | Change::HideMenuEntry { .. }
                             ) {
                             Action::Missing
+                        } else if matches!(item.change, Change::RemoveEmptyFolder { .. })
+                            && !matches!(old, State::Path(Some(PathInfo { dir: true, .. })))
+                        {
+                            Action::Refused(Refusal::NotAFolder)
                         } else if old == item.new {
                             Action::AlreadyDone
                         } else {
@@ -530,7 +544,7 @@ impl<S: System> Engine<S> {
     /// Why a change may not be made at all, whatever the system's state.
     fn refusal(&self, change: &Change) -> Option<Refusal> {
         match change {
-            Change::Remove { path } => {
+            Change::Remove { path } | Change::RemoveEmptyFolder { path } => {
                 if path_text(path).is_none() {
                     return Some(Refusal::NotUnicode);
                 }
@@ -635,7 +649,9 @@ impl<S: System> Engine<S> {
         let mut halted: Option<(u32, String)> = None;
         for chunk in items.chunks(CHUNK) {
             // 1. Each target read again, and what its undo needs saved, before any of the chunk
-            //    is made (the preview refused overlapping changes, so none affects another).
+            //    is made. The preview refused overlapping changes, so none affects another's
+            //    state, except what empties a folder: its removal compares only "a folder is
+            //    there" here and checks that it is empty when it is made.
             let mut before = Vec::new();
             let mut steps = Vec::new();
             for item in chunk {
@@ -695,9 +711,19 @@ impl<S: System> Engine<S> {
                     continue;
                 }
                 match self.apply(&step) {
-                    Ok(()) => {
+                    Ok(true) => {
                         after.push(Record::Done { batch, seq, time });
                         report.done.push(seq);
+                    }
+                    Ok(false) => {
+                        let reason = "not empty: left as it is".to_owned();
+                        report.skipped.push((seq, reason.clone()));
+                        after.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason,
+                        });
                     }
                     Err(e) => {
                         // Did it change anything before failing?
@@ -779,7 +805,7 @@ impl<S: System> Engine<S> {
                 step.digest = Some(digest(&bytes));
                 step.holding = Some(rel);
             }
-            Change::Remove { .. } => {
+            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
                 step.holding = Some(format!("b{batch}/{}", item.seq));
             }
             _ => {}
@@ -809,8 +835,17 @@ impl<S: System> Engine<S> {
     }
 
     /// Makes a change.
-    fn apply(&mut self, step: &Step) -> SysResult<()> {
-        match &step.change {
+    /// Makes a change: whether it was made (an empty folder's removal leaves a folder that isn't
+    /// empty).
+    fn apply(&mut self, step: &Step) -> SysResult<bool> {
+        if let Change::RemoveEmptyFolder { path } = &step.change {
+            if !self.sys.folder_is_empty(path)? {
+                return Ok(false);
+            }
+            let to = self.abs(step.holding.as_deref().unwrap_or_default());
+            return self.sys.move_path(path, &to).map(|()| true);
+        }
+        let made = match &step.change {
             Change::SetValue { key, name, value } => self.sys.reg_set_value(key, name, value),
             Change::HideMenuEntry { hide, .. } => {
                 let (key, name, value) = hide.value();
@@ -825,14 +860,19 @@ impl<S: System> Engine<S> {
             Change::ServiceStart { service, start } => self.sys.set_service_start(service, *start),
             Change::Task { task, enabled } => self.sys.set_task_enabled(task, *enabled),
             Change::RemovePackage { package } => self.sys.remove_package(package),
-        }
+            Change::RemoveEmptyFolder { .. } => Ok(()),
+        };
+        made.map(|()| true)
     }
 
     /// Where the system stands for a step: as before it, as after, or neither.
     fn seen(&self, step: &Step) -> SysResult<Seen> {
         match &step.change {
-            Change::Remove { path } => {
-                let at = self.sys.path_info(path)?;
+            Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
+                let at = match read_state(&self.sys, &step.change)? {
+                    State::Path(p) => p,
+                    _ => None,
+                };
                 let held = match &step.holding {
                     Some(rel) => self.sys.path_info(&self.abs(rel))?,
                     None => None,
@@ -1030,7 +1070,7 @@ impl<S: System> Engine<S> {
             Seen::Neither(now) if !force => return Err(UndoError::Drifted(now)),
             Seen::Neither(_) => {}
         }
-        if let Change::Remove { .. } = step.change {
+        if let Change::Remove { .. } | Change::RemoveEmptyFolder { .. } = step.change {
             // Nothing can be moved back without its holding item, force or not.
             let held = self
                 .sys
@@ -1151,7 +1191,7 @@ impl<S: System> Engine<S> {
                 Some(tree) => self.sys.reg_import_key(key, tree),
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
-            Change::Remove { path } => {
+            Change::Remove { path } | Change::RemoveEmptyFolder { path } => {
                 let from = self.abs(step.holding.as_deref().unwrap_or_default());
                 self.sys.move_path(&from, path)
             }
@@ -1438,7 +1478,7 @@ fn new_state(change: &Change) -> State {
         Change::HideMenuEntry { hide, .. } => State::Value(Some(hide.value().2)),
         Change::DeleteValue { .. } => State::Value(None),
         Change::DeleteKey { .. } => State::Key(false),
-        Change::Remove { .. } => State::Path(None),
+        Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => State::Path(None),
         Change::ServiceStart { start, .. } => State::Service(Some(*start)),
         Change::Task { enabled, .. } => State::Task(Some(*enabled)),
         Change::RemovePackage { .. } => State::Package(None),
@@ -1457,6 +1497,13 @@ fn read_state<S: System>(sys: &S, change: &Change) -> SysResult<State> {
         }
         Change::DeleteKey { key } => State::Key(sys.reg_key(key)?.is_some()),
         Change::Remove { path } => State::Path(sys.path_info(path)?),
+        // A folder emptied by the batch's earlier changes has a new write time: only "a folder
+        // is there" counts.
+        Change::RemoveEmptyFolder { path } => State::Path(sys.path_info(path)?.map(|p| PathInfo {
+            dir: p.dir,
+            size: 0,
+            modified: 0,
+        })),
         Change::ServiceStart { service, .. } => State::Service(sys.service_start(service)?),
         Change::Task { task, .. } => State::Task(sys.task_enabled(task)?),
         Change::RemovePackage { package } => State::Package(sys.package(package)?),
