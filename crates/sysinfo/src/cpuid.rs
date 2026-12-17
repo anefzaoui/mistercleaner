@@ -72,3 +72,16 @@ pub enum Reg {
     /// Leaf 0x8000001F (AMD's memory encryption), EAX.
     E1FA,
 }
+
+/// What a feature is about, to group the chips.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    /// Instructions programs can use (SSE, AVX, AES...).
+    Instructions,
+    /// Running other systems (VT-x, AMD-V).
+    Virtualization,
+    /// Protection against attacks and of memory.
+    Security,
+    /// Clocks, power and the rest of the platform.
+    Platform,
+}
