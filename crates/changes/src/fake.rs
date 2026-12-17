@@ -51,6 +51,10 @@ struct FakeKey {
     volatile: bool,
 }
 
+/// The security a file or folder has when the fake makes it: the account and administrators,
+/// full control, as in a folder of the account's own.
+pub const PLAIN_SDDL: &str = "O:S-1-5-21-1111111111-2222222222-3333333333-1001D:(A;OICI;FA;;;S-1-5-21-1111111111-2222222222-3333333333-1001)(A;OICI;FA;;;S-1-5-32-544)";
+
 /// The security a key gets when the fake makes it: administrators and SYSTEM, full control.
 /// (SIDs written out: `S-1-5-32-544` is Administrators, `S-1-5-18` SYSTEM.)
 pub const DEFAULT_SDDL: &str =
@@ -64,6 +68,8 @@ struct FakeEntry {
     id: u128,
     /// A junction or symbolic link (the entry is the link itself).
     reparse: bool,
+    /// Its own security descriptor (SDDL); hard links share it, a rename keeps it.
+    security: String,
 }
 
 #[derive(Debug)]
@@ -396,6 +402,7 @@ impl FakeSystem {
                 },
                 id,
                 reparse: false,
+                security: PLAIN_SDDL.to_owned(),
             };
             st.files.insert(key[..2].to_owned(), root);
         }
@@ -413,6 +420,7 @@ impl FakeSystem {
                 },
                 id,
                 reparse: false,
+                security: PLAIN_SDDL.to_owned(),
             },
         );
     }
@@ -667,6 +675,15 @@ impl FakeSystem {
             .files
             .get(&self.key(path))
             .map(|e| e.info)
+    }
+
+    /// A file or folder's own security descriptor.
+    pub fn security(&self, path: &Path) -> Option<String> {
+        self.state
+            .borrow()
+            .files
+            .get(&self.key(path))
+            .map(|e| e.security.clone())
     }
 
     /// Every file and folder path, as given.
@@ -1100,6 +1117,7 @@ impl System for FakeSystem {
                     info: e.info,
                     id,
                     reparse: false,
+                    security: PLAIN_SDDL.to_owned(),
                 },
             );
         }
