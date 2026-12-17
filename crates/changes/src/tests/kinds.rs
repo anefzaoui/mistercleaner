@@ -274,6 +274,36 @@ fn package_removal_says_how_it_comes_back() {
     }
 }
 
+/// A desktop program registered for the account (`HKCU\…`): its uninstall command was written
+/// by something that ran without administrator rights, and Mister Cleaner runs with them, so it
+/// is never run.
+#[test]
+fn an_uninstaller_registered_for_the_account_is_never_run() {
+    let env = Env::new();
+    let engine = env.open();
+    for id in [r"HKCU\SomeApp", r"hkcu\SomeApp", r"HKCU/SomeApp"] {
+        let package = PackageId {
+            kind: PackageKind::Desktop,
+            id: id.to_owned(),
+        };
+        env.fake.put_package(
+            &package,
+            PackageInfo {
+                name: "Some App".to_owned(),
+                publisher: String::new(),
+                version: String::new(),
+                family: None,
+            },
+        );
+        let preview = engine.preview("Apps", vec![Change::RemovePackage { package }]);
+        assert_eq!(
+            preview.items[0].action,
+            crate::Action::Refused(crate::Refusal::UserUninstaller),
+            "{id}"
+        );
+    }
+}
+
 /// A random mix of every kind across many batches, then "undo everything since" the start: the
 /// system is exactly as it was.
 #[test]
