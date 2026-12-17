@@ -1893,6 +1893,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcl-sysinfo"
+version = "0.1.0"
+
+[[package]]
 name = "mcl-update"
 version = "0.1.0"
 dependencies = [
