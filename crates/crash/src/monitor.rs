@@ -265,6 +265,10 @@ fn watch_with(
                 };
             }
             Ok(Event::Gone { clean, notes }) => {
+                if !clean && notes.ending {
+                    tracing::info!("crash monitor: the app left as Windows ended the session");
+                    return Outcome::Closed;
+                }
                 if !clean && notes.session.is_some() {
                     let made = report::make(None, Kind::Exit, notes, &m.data, &[]);
                     tracing::warn!("Mister Cleaner ended unexpectedly: {}", made.path.display());
