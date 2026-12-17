@@ -166,6 +166,12 @@ class Report(unittest.TestCase):
         fi.report(api, REPO, "3", NOW)
         self.assertEqual(api.posted[0][1]["body"], fi.line(run(2)) + "\n\n" + fi.line(run(3)))
 
+    def test_a_run_a_maintainer_cancelled_is_not_reported(self):
+        api = FakeApi([run(2, conclusion="cancelled"), run(3, conclusion=None)],
+                      jobs={2: {"ci-ok": "failure", "failure issue": "skipped"}})
+        fi.report(api, REPO, "3", NOW)
+        self.assertEqual(api.posted[0][1]["body"], fi.line(run(3)))
+
     def test_the_newest_open_issue_gets_the_comment(self):
         api = FakeApi([run(1, conclusion=None)], [issue(10), issue(14)])
         self.assertEqual(fi.report(api, REPO, "1", NOW), "added 1 run(s) to #14")
