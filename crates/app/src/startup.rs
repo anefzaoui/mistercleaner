@@ -97,12 +97,7 @@ pub fn begin_log(alone: Option<&str>) {
     } else {
         "this copy's"
     };
-    let made = if mcl_ipc::data_dir_made() {
-        ", made now (there was none: a first start, or it was renamed or removed since the last \
-         run)"
-    } else {
-        ""
-    };
+    let made = made_now(mcl_ipc::data_dir_made(), &data, &set_aside);
     tracing::info!("data folder ({kind}): {}{made}", data.display());
     if !set_aside.is_empty()
         && let Err(e) = leave_note(&data, &set_aside)
@@ -221,6 +216,15 @@ pub fn launch_gave_up(why: &str) {
 pub fn end() {
     tracing::info!("Mister Cleaner ends");
     mcl_crash::logs::flush(LOG_AT_THE_END);
+}
+
+/// What the log adds to the data folder's line when this run made it (`made`): why there was
+/// none before. Nothing when it was there.
+fn made_now(made: bool, _data: &std::path::Path, _set_aside: &[mcl_ipc::SetAside]) -> &'static str {
+    if !made {
+        return "";
+    }
+    ", made now (there was none: a first start, or it was renamed or removed since the last run)"
 }
 
 #[cfg(test)]
