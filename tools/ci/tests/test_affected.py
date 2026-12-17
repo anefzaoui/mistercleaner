@@ -457,6 +457,89 @@ class Main(unittest.TestCase):
         self.assertIn("boom", j["reason"])
 
 
+def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
+    """Every path a source file names, resolved (not yet checked for existence)."""
+    found = [src.parent / m for m in INCLUDE.findall(text)]
+    found += [src.parent / m for m in INCLUDE_CONCAT.findall(text)]
+    found += [crate / m.lstrip("/") for m in INCLUDE_CONCAT_DIR.findall(text)]
+    found += [src.parent / m for m in PATH_ATTR.findall(text)]
+    bases = [crate / m.lstrip("/") for m in MANIFEST_JOIN.findall(text) + MANIFEST_CONCAT.findall(text)]
+    found += bases
+    if src.name == "build.rs":
+        found += [crate / m for m in RERUN.findall(text)]
+    for m in UP_LITERAL.findall(text):
+        found += [crate / m, src.parent / m]
+    # A base outside the crate (the repository's root): the file's other joins on it.
+    for b in bases:
+        b = Path(os.path.normpath(b))
+        if crate not in b.parents and b != crate and b.is_dir():
+            found += [b / m for m in JOIN.findall(text)]
+    return [Path(os.path.normpath(p)) for p in found]
+
+
+def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
+    """(reading crate, source file, path it names) for each existing file or folder outside its
+    crate that a crate's code names."""
+    out = []
+    for folder, name in graph.dirs.items():
+        crate = root / folder
+        for src in crate.rglob("*.rs"):
+            if "target" in src.relative_to(crate).parts:
+                continue
+            text = src.read_text(encoding="utf-8", errors="replace")
+            for p in names_in(text, src, crate, root):
+                try:
+                    rel = p.relative_to(root).as_posix()
+                except ValueError:
+                    continue
+                if rel in ("", ".") or rel == folder or rel.startswith(folder + "/"):
+                    continue
+                if p.exists():
+                    out.append((name, src.relative_to(root).as_posix(), rel))
+    return sorted(set(out))
+
+
+class Reads(unittest.TestCase):
+    def test_every_form_is_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            crate = root / "crates" / "a"
+            (crate / "src").mkdir(parents=True)
+            for rel in ("docs/spec/one.json", "docs/two.txt", "docs/three.rs", "data/four.bin",
+                        "data/five.txt", "data/six.txt", "data/seven.txt", "data/eight.txt",
+                        "data/nine.rs"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("x", encoding="utf-8")
+            text = "\n".join([
+                'include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/one.json"))',
+                'include_bytes!("../../../docs/two.txt")',
+                '#[path = "../../../docs/three.rs"] mod three;',
+                'include_bytes!(concat!("../../../data/", "four.bin"))',
+                'std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/five.txt"))',
+                'let p = "../../data/six.txt";',
+                'let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."); root.join("data/seven.txt")',
+                'concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/eight.txt")',
+                'include!("../../../data/nine.rs");',
+            ])
+            src = crate / "src" / "lib.rs"
+            found = {p.relative_to(root).as_posix() for p in names_in(text, src, crate, root)
+                     if p.exists()}
+        self.assertEqual(found, {"docs/spec/one.json", "docs/two.txt", "docs/three.rs", "data",
+                                 "data/four.bin", "data/five.txt", "data/six.txt",
+                                 "data/seven.txt", "data/eight.txt", "data/nine.rs", "."})
+
+    def test_build_script_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            crate = root / "crates" / "a"
+            crate.mkdir(parents=True)
+            (root / "art").mkdir()
+            (root / "art" / "logo.png").write_bytes(b"x")
+            text = 'println!("cargo:rerun-if-changed=../../art/logo.png");'
+            found = names_in(text, crate / "build.rs", crate, root)
+        self.assertIn(Path(os.path.normpath(root / "art" / "logo.png")), found)
+
+
 class ThisRepository(unittest.TestCase):
     def test_graph_reads_every_crate(self):
         g = affected.load_graph(REPO)
