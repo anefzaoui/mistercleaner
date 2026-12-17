@@ -55,3 +55,17 @@ pub struct Group {
     pub max: u8,
     pub active: u8,
 }
+
+/// Everything `GetLogicalProcessorInformationEx` told.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Topology {
+    pub packages: Vec<Vec<Lp>>,
+    pub cores: Vec<Core>,
+    pub caches: Vec<Cache>,
+    pub numa: Vec<Numa>,
+    pub groups: Vec<Group>,
+    pub max_groups: u16,
+    /// Dies (Windows 10 on) and modules (Windows 11 on); None when Windows doesn't report them.
+    pub dies: Option<usize>,
+    pub modules: Option<usize>,
+}
