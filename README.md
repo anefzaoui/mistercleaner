@@ -159,6 +159,10 @@ yet.
     <td><img src="docs/images/tools-uninstall.webp" alt="The Tools section on its Uninstall page, with the list of tools on the left"><br><sub><b>Tools</b>: Uninstall, Startup, Disk Analyzer and the others (planned).</sub></td>
     <td><img src="docs/images/system-info.webp" alt="The System Info section's summary: operating system, processor, memory, motherboard, graphics and storage"><br><sub><b>System Info</b>: this PC's hardware, read when it opens (done).</sub></td>
   </tr>
+  <tr>
+    <td><img src="docs/images/main-custom-clean-dark.webp" alt="Custom Clean in dark mode: the dark sidebar and lists, the items to clean, and the Analyze and Run Cleaner buttons"><br><sub><b>Dark mode</b>: Custom Clean, following Windows or chosen.</sub></td>
+    <td><img src="docs/images/tools-uninstall-dark.webp" alt="The Tools section in dark mode on its Uninstall page, each tool in the list with its own icon"><br><sub><b>Dark mode</b>: Tools, each page with its own icon.</sub></td>
+  </tr>
 </table>
 
 ## Windows versions
