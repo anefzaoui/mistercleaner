@@ -427,14 +427,17 @@ impl FakeSystem {
     }
 
     /// Takes a file or folder (and what is in it) away, as another program would.
-    pub fn take_away(&self, path: &Path) {
+    /// Whether it could.
+    pub fn take_away(&self, path: &Path) -> bool {
         let n = self.key(path);
         self.state.borrow_mut().files.retain(|k, _| !within(k, &n));
+        true
     }
 
     /// A junction at `link` to the folder `target`: the link is an entry of its own (a reparse
     /// point), and every path under it reaches the target's.
-    pub fn junction(&self, link: &Path, target: &Path) {
+    /// Whether it could.
+    pub fn junction(&self, link: &Path, target: &Path) -> bool {
         self.put_entry(link, true, 0);
         let key = self.key(link);
         let mut st = self.state.borrow_mut();
@@ -442,6 +445,7 @@ impl FakeSystem {
             e.reparse = true;
         }
         st.aliases.push((normal(link), normal(target), true));
+        true
     }
 
     /// A second name for one file (a hard link): same id, same content.
