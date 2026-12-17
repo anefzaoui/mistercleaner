@@ -1063,6 +1063,12 @@ class Reads(unittest.TestCase):
         text = 'let p = format!("{}/../../{}", env!("CARGO_MANIFEST_DIR"), name);'
         self.assertEqual(self.reads_of(text), [("crates/a/src/lib.rs", ".")])
 
+    def test_format_with_a_name_begun_in_the_root_reads_anything(self):
+        for fmt in ("{d}/../../data{}", "{d}/../..{}", "{d}/../../{}"):
+            text = f'let d = env!("CARGO_MANIFEST_DIR"); let p = format!("{fmt}", rest);'
+            self.assertEqual(self.reads_of(text, {"data/x.txt": "x"}),
+                             [("crates/a/src/lib.rs", ".")], fmt)
+
     def test_missing_literal_is_still_nothing(self):
         # A literal path's base is a guess (the crate's folder or the source's): only an existing
         # file is taken as read.
