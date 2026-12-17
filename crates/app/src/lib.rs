@@ -196,6 +196,11 @@ mod tests {
             role(&line("--crash-monitor s --data d --parent 42")),
             Role::CrashMonitor
         );
+        // Anywhere on the command line, as MDM's monitor finds its argument.
+        assert_eq!(
+            role(&line("--section custom --crash-monitor")),
+            Role::CrashMonitor
+        );
         // The program's own name is never an argument.
         assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
     }
