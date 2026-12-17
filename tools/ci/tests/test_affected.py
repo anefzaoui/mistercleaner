@@ -237,3 +237,8 @@ class Analyze(unittest.TestCase):
         files = ["CLAUDE.md", ".cursor/rules/project.mdc", ".rules", ".windsurfrules"]
         self.assertFalse(affected.analyze(files, chain()).rust())
 
+    def test_first_full_reason_is_kept(self):
+        d = affected.analyze(["Cargo.lock", "zzz/unknown"], chain())
+        self.assertEqual(d.reason, "root file Cargo.lock")
+        self.assertEqual(d.unmatched, ["zzz/unknown"])
+
