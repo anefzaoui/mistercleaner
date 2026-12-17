@@ -244,6 +244,13 @@ pub struct RegTree {
     /// read it; written back on import.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security: Option<String>,
+    /// The key's class string (`RegQueryInfoKeyW`), rarely set; written back on import.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+    /// A volatile key (`REG_OPTION_VOLATILE`: kept in memory only, gone at restart); made so
+    /// again on import.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub volatile: bool,
 }
 
 impl RegTree {
