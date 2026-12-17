@@ -44,7 +44,7 @@ jobs:
   # crates its files reach; on anything else, everything. Python only: no Rust toolchain needed.
   plan:
     name: what to run
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.affected.outputs.rust }}
