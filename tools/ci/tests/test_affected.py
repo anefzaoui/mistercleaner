@@ -353,3 +353,21 @@ class Decide(unittest.TestCase):
         self.assertEqual(d.mode, "full")
         self.assertIn("analyzer error", d.reason)
 
+    def test_real_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": "", "b": '[dependencies]\nt-a = { path = "../a" }\n',
+                                         "c": ""})
+            git(root, "init", "-q")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "one")
+            base = git(root, "rev-parse", "HEAD").strip()
+            (root / "crates" / "a" / "lib.rs").write_text("// changed\n", encoding="utf-8")
+            (root / "README.md").write_text("words\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "two")
+            with self.root(root):
+                d = affected.decide(base, "HEAD", "pull_request", None)
+        self.assertEqual(d.mode, "scoped")
+        self.assertEqual(d.cargo_args(), "-p t-a -p t-b")
+        self.assertEqual(d.files["README.md"], "inert")
+
