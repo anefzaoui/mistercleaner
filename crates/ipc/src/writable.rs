@@ -30,18 +30,27 @@ pub fn try_write(dir: &Path) -> Result<(), (&'static str, std::io::Error)> {
         &file,
         |f| std::fs::write(f, b"MCL"),
         |f| std::fs::remove_file(f),
+        craft_atomic::RenameRetry::platform(),
     )
 }
 
 /// The test write of [`try_write`]: `write` the file, then `remove` it whatever the write did (it
 /// may have made the file and failed after).
+///
+/// The remove is tried again for a moment while the file is held (an antivirus, the indexer or a
+/// backup tool opening a new file, often on Windows 7), as craft-atomic does for the rename that
+/// saves a file (`retry`: seven more tries on Windows, 10 ms apart and doubling, under a second in
+/// all). The data folder is chosen once per run, and a moment's hold would send a portable copy
+/// to the profile's folder for the whole run. Windows reports a held file as access denied too,
+/// so that is tried again as well; a folder that still keeps its file is refused.
 fn write_and_remove(
     file: &Path,
     write: impl FnOnce(&Path) -> std::io::Result<()>,
-    remove: impl FnOnce(&Path) -> std::io::Result<()>,
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+    retry: craft_atomic::RenameRetry,
 ) -> Result<(), (&'static str, std::io::Error)> {
     let wrote = write(file);
-    let removed = remove(file);
+    let removed = craft_atomic::retry_rename(retry, || remove(file));
     wrote.map_err(|e| ("takes no file", e))?;
     // A folder whose files can't be removed can't have them replaced either (a settings file is
     // written beside itself and moved over the old one): not a place to write.
@@ -361,6 +370,7 @@ mod tests {
                 Err(std::io::Error::other("the disk is full"))
             },
             |f| std::fs::remove_file(f),
+            QUICK,
         );
         assert_eq!(got.unwrap_err().0, "takes no file");
         assert!(!file.exists(), "removed after the failed write");
@@ -371,13 +381,74 @@ mod tests {
     fn a_folder_that_keeps_its_files_is_refused() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join(".mcl-write-check-1");
+        let tries = std::cell::Cell::new(0);
         let got = write_and_remove(
             &file,
             |f| std::fs::write(f, b"MCL"),
-            |_| Err(std::io::ErrorKind::PermissionDenied.into()),
+            |_| {
+                tries.set(tries.get() + 1);
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            },
+            QUICK,
         );
         assert_eq!(got.unwrap_err().0, "keeps its files");
+        assert_eq!(tries.get(), 1 + QUICK.attempts, "tried again, then refused");
         // Not the write's fault: it was made.
         assert!(file.is_file());
     }
+
+    /// A file held for a moment (an antivirus scanning it, without letting it be removed): the
+    /// remove is tried again, the folder is taken, and nothing is left behind.
+    #[test]
+    fn a_file_held_for_a_moment_is_removed_and_the_folder_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(".mcl-write-check-1");
+        let tries = std::cell::Cell::new(0);
+        let got = write_and_remove(
+            &file,
+            |f| std::fs::write(f, b"MCL"),
+            |f| {
+                tries.set(tries.get() + 1);
+                if tries.get() == 1 {
+                    // Windows' sharing violation, as the held file answers.
+                    return Err(if cfg!(windows) {
+                        std::io::Error::from_raw_os_error(32)
+                    } else {
+                        std::io::ErrorKind::PermissionDenied.into()
+                    });
+                }
+                std::fs::remove_file(f)
+            },
+            QUICK,
+        );
+        assert!(got.is_ok(), "{got:?}");
+        assert_eq!(tries.get(), 2);
+        assert!(!file.exists(), "removed on the second try");
+    }
+
+    /// An error that isn't a hold (the file is gone, the disk failed) isn't tried again.
+    #[test]
+    fn only_a_hold_is_tried_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(".mcl-write-check-1");
+        let tries = std::cell::Cell::new(0);
+        let got = write_and_remove(
+            &file,
+            |f| std::fs::write(f, b"MCL"),
+            |_| {
+                tries.set(tries.get() + 1);
+                Err(std::io::Error::other("the disk failed"))
+            },
+            QUICK,
+        );
+        assert_eq!(got.unwrap_err().0, "keeps its files");
+        assert_eq!(tries.get(), 1);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// The retries of these tests: a few, quick.
+    const QUICK: craft_atomic::RenameRetry = craft_atomic::RenameRetry {
+        attempts: 3,
+        first_delay_ms: 1,
+    };
 }
