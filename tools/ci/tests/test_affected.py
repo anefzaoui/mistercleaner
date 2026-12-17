@@ -916,6 +916,11 @@ class ModuleFiles(unittest.TestCase):
         self.assertEqual(module_files(src, text, False),
                          [(Path(os.path.normpath("/r/tools/win/impl.rs")), True)])
 
+    def test_inline_modules_and_uses_are_no_files(self):
+        text = "mod tests {\n    use super::*;\n}\nuse crate::module;\n// mod gone;\n"
+        self.assertEqual(module_files(Path("/r/a.rs"), text, True), [])
+
+
 class DeepestExisting(unittest.TestCase):
     def test_an_existing_path_is_itself(self):
         with tempfile.TemporaryDirectory() as tmp:
