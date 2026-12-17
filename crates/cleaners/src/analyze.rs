@@ -230,11 +230,17 @@ pub fn analyze(
         entries: 0,
         targets: 0,
         stopped: None,
+        progress: options.progress.clone(),
         counted: HashSet::new(),
         real: HashMap::new(),
     };
     let mut out = Analysis::default();
-    for item in items {
+    for (n, item) in items.iter().enumerate() {
+        if let Some(p) = &walk.progress {
+            p.items.store(n + 1, Ordering::Relaxed);
+        }
+        // A cancel or a limit reached since the last item stops it before its first rule.
+        walk.over();
         let mut report = ItemReport {
             item: item.id.clone(),
             ..ItemReport::default()
@@ -454,6 +460,7 @@ struct Walk<'a> {
     entries: u64,
     targets: usize,
     stopped: Option<Stopped>,
+    progress: Option<Arc<Progress>>,
     /// Files already counted in an earlier item's bytes.
     counted: HashSet<String>,
     /// Real paths already looked up: a folder name as a definition or the environment spells it,
@@ -521,7 +528,12 @@ fn kind_at(path: &Path) -> Option<Kind> {
 impl Walk<'_> {
     fn over(&mut self) -> bool {
         if self.stopped.is_none() {
-            if self.entries >= self.limits.max_entries {
+            if let Some(p) = &self.progress {
+                p.entries.store(self.entries, Ordering::Relaxed);
+            }
+            if self.progress.as_ref().is_some_and(|p| p.is_cancelled()) {
+                self.stopped = Some(Stopped::Cancelled);
+            } else if self.entries >= self.limits.max_entries {
                 self.stopped = Some(Stopped::Entries);
             } else if self.targets >= self.limits.max_targets {
                 self.stopped = Some(Stopped::Targets);
@@ -852,6 +864,7 @@ impl<'a> Walk<'a> {
             entries: 0,
             targets: 0,
             stopped: None,
+            progress: None,
             counted: HashSet::new(),
             real: HashMap::new(),
         }
