@@ -71,19 +71,15 @@ pub fn start_choice(args: &[String], env: Option<&str>) -> Choice {
         .unwrap_or_default()
 }
 
-/// Our own drawn icons' colours (icons.rs and the lists' group icons).
+/// The colours of the one-colour icons (white masks tinted here, icons.rs); the list icons keep
+/// their own colours.
 pub struct Icons {
-    pub browser: Color32,
-    pub browser_lines: Color32,
-    pub folder_tab: Color32,
-    pub folder: Color32,
-    pub system: Color32,
-    pub system_screen: Color32,
-    pub system_stand: Color32,
-    pub gear: Color32,
-    pub registry: Color32,
-    pub app: Color32,
-    pub app_mark: Color32,
+    /// The sidebar's glyphs.
+    pub sidebar: Color32,
+    /// Health Check's big heart.
+    pub hero: Color32,
+    /// Custom Clean's empty-state bulb.
+    pub bulb: Color32,
 }
 
 /// System Info's look: inset panels in Speccy's style.
@@ -96,16 +92,6 @@ pub struct SysInfo {
     pub value: Color32,
     pub dim: Color32,
     pub hover: Color32,
-    /// The parts' icons: their main shade, and the shades inside them.
-    pub icon: Color32,
-    pub icon_green: Color32,
-    pub icon_slot: Color32,
-    pub icon_chip: Color32,
-    pub icon_screen: Color32,
-    pub icon_hub: Color32,
-    pub icon_audio: Color32,
-    pub icon_port: Color32,
-    pub icon_os: [Color32; 4],
 }
 
 /// One theme: every colour the window draws with.
@@ -234,17 +220,10 @@ pub static LIGHT: Theme = Theme {
     action_off_text: rgb(0x363636),
     health_ring: rgb(0xDDE6F4),
     icons: Icons {
-        browser: rgb(0x2A8AE0),
-        browser_lines: rgb(0xD6ECFF),
-        folder_tab: rgb(0xE8B030),
-        folder: rgb(0xF6C84C),
-        system: rgb(0x3A7BD5),
-        system_screen: rgb(0xBFDDFA),
-        system_stand: rgb(0x555555),
-        gear: rgb(0x707070),
-        registry: rgb(0x2E8BD6),
-        app: rgb(0x6A5ACD),
-        app_mark: rgb(0xFFFFFF),
+        sidebar: rgb(0xFFFFFF),
+        hero: rgb(0x3474D0),
+        // The reference's bulb.
+        bulb: rgb(0x4F80DA),
     },
     // Our own light variant of System Info's panels (the reference has only the dark one).
     sysinfo: SysInfo {
@@ -261,15 +240,6 @@ pub static LIGHT: Theme = Theme {
         value: rgb(0x1E1E1E),
         dim: rgb(0x6E6E6E),
         hover: rgb(0xE3E3E3),
-        icon: rgb(0x6A6A6A),
-        icon_green: rgb(0x4FA62E),
-        icon_slot: rgb(0x202020),
-        icon_chip: rgb(0x303030),
-        icon_screen: rgb(0x2E7DC8),
-        icon_hub: rgb(0xC8C8C8),
-        icon_audio: rgb(0xC89A18),
-        icon_port: rgb(0x204020),
-        icon_os: [rgb(0xF25022), rgb(0x7FBA00), rgb(0x00A4EF), rgb(0xFFB900)],
     },
 };
 
@@ -327,17 +297,9 @@ pub static DARK: Theme = Theme {
     action_off_text: rgb(0x9A9A9A),
     health_ring: rgb(0x2C3B52),
     icons: Icons {
-        browser: rgb(0x2A8AE0),
-        browser_lines: rgb(0xD6ECFF),
-        folder_tab: rgb(0xE8B030),
-        folder: rgb(0xF6C84C),
-        system: rgb(0x3A7BD5),
-        system_screen: rgb(0xBFDDFA),
-        system_stand: rgb(0x8A8A8A),
-        gear: rgb(0x9A9A9A),
-        registry: rgb(0x2E8BD6),
-        app: rgb(0x7B6BDE),
-        app_mark: rgb(0xFFFFFF),
+        sidebar: rgb(0xFFFFFF),
+        hero: rgb(0x6AA7F5),
+        bulb: rgb(0x6AA7F5),
     },
     // Speccy-style dark panels, as System Info has shown them from the start.
     sysinfo: SysInfo {
@@ -354,15 +316,6 @@ pub static DARK: Theme = Theme {
         value: rgb(0xFFFFFF),
         dim: rgb(0xB0B0B0),
         hover: rgb(0x5C5C5C),
-        icon: rgb(0xD8D8D8),
-        icon_green: rgb(0x6CC04A),
-        icon_slot: rgb(0x202020),
-        icon_chip: rgb(0x303030),
-        icon_screen: rgb(0x2E7DC8),
-        icon_hub: rgb(0x909090),
-        icon_audio: rgb(0xD8B030),
-        icon_port: rgb(0x204020),
-        icon_os: [rgb(0xF25022), rgb(0x7FBA00), rgb(0x00A4EF), rgb(0xFFB900)],
     },
 };
 

@@ -6,7 +6,7 @@
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 use super::{Facts, PageState};
-use crate::nav::{Page, SYSINFO};
+use crate::nav::{Page, SYSINFO, Section};
 use crate::text::{self, Style};
 use crate::theme;
 
@@ -56,7 +56,7 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
         if bg != s.panel {
             px(ui, row, bg);
         }
-        part_icon(ui, pos2(o.x + 25.0, top - 1.0), i, bg);
+        part_icon(ui, pos2(o.x + 25.0, top - 1.0), i);
         text::draw(ui, pos2(o.x + 50.0, top), pg.label, VERDANA, s.heading, bg);
     }
     // Details: the reference's panel starts at (183,7); here it runs to the content's edges.
@@ -74,7 +74,7 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
     ui.set_clip_rect(details.shrink(5.0).intersect(clip));
     for i in parts {
         let pg: Page = SYSINFO[i];
-        part_icon(ui, pos2(o.x + 199.0, y - 1.0), i, s.panel);
+        part_icon(ui, pos2(o.x + 199.0, y - 1.0), i);
         text::draw(
             ui,
             pos2(o.x + 225.0, y),
@@ -124,123 +124,10 @@ fn values(f: &Facts, id: &str) -> Vec<(String, bool)> {
     }
 }
 
-/// Our own 16 px icons for the parts (simple shapes in the panel's palette).
-fn part_icon(ui: &Ui, at: Pos2, i: usize, bg: Color32) {
-    let s = &theme::get().sysinfo;
-    let p = ui.painter();
-    let r = Rect::from_min_size(at, vec2(16.0, 16.0));
-    let c = r.center();
-    let light = s.icon;
-    let green = s.icon_green;
-    match SYSINFO[i].id {
-        "summary" => {
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(3.0, 1.0), vec2(10.0, 14.0)),
-                light,
-            );
-            for k in 0..4 {
-                px(
-                    ui,
-                    Rect::from_min_size(at + vec2(5.0, 4.0 + 3.0 * k as f32), vec2(6.0, 1.0)),
-                    bg,
-                );
-            }
-        }
-        "os" => {
-            for (k, col) in s.icon_os.into_iter().enumerate() {
-                let (dx, dy) = ((k % 2) as f32 * 7.0, (k / 2) as f32 * 7.0);
-                px(
-                    ui,
-                    Rect::from_min_size(at + vec2(1.0 + dx, 1.0 + dy), vec2(6.0, 6.0)),
-                    col,
-                );
-            }
-        }
-        "cpu" => {
-            px(ui, r.shrink(3.0), light);
-            px(ui, r.shrink(5.0), bg);
-        }
-        "ram" => {
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(0.0, 5.0), vec2(16.0, 7.0)),
-                green,
-            );
-            for k in 0..4 {
-                px(
-                    ui,
-                    Rect::from_min_size(at + vec2(2.0 + 4.0 * k as f32, 6.0), vec2(2.0, 4.0)),
-                    s.icon_slot,
-                );
-            }
-        }
-        "motherboard" => {
-            px(ui, r.shrink(1.0), green);
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(4.0, 4.0), vec2(5.0, 5.0)),
-                s.icon_chip,
-            );
-        }
-        "graphics" => {
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(1.0, 2.0), vec2(14.0, 9.0)),
-                light,
-            );
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(2.0, 3.0), vec2(12.0, 7.0)),
-                s.icon_screen,
-            );
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(5.0, 12.0), vec2(6.0, 2.0)),
-                light,
-            );
-        }
-        "storage" => {
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(1.0, 3.0), vec2(14.0, 10.0)),
-                light,
-            );
-            p.circle_filled(c, 3.0, s.icon_hub);
-        }
-        "optical" | "audio" => {
-            p.circle_filled(
-                c,
-                7.0,
-                if SYSINFO[i].id == "audio" {
-                    s.icon_audio
-                } else {
-                    light
-                },
-            );
-            p.circle_filled(c, 2.0, bg);
-        }
-        "peripherals" => {
-            p.circle_filled(c + vec2(0.0, 1.0), 5.5, light);
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(7.0, 1.0), vec2(2.0, 6.0)),
-                bg,
-            );
-        }
-        _ => {
-            px(
-                ui,
-                Rect::from_min_size(at + vec2(1.0, 4.0), vec2(14.0, 8.0)),
-                green,
-            );
-            for k in 0..3 {
-                px(
-                    ui,
-                    Rect::from_min_size(at + vec2(3.0 + 4.0 * k as f32, 6.0), vec2(2.0, 4.0)),
-                    s.icon_port,
-                );
-            }
-        }
+/// A part's 16 px icon (icons.rs).
+fn part_icon(ui: &Ui, at: Pos2, i: usize) {
+    if let Some(icon) = crate::icons::page(Section::SysInfo, i) {
+        let r = Rect::from_min_size(at, vec2(16.0, 16.0));
+        crate::icons::draw(ui, icon, r, Color32::WHITE);
     }
 }
