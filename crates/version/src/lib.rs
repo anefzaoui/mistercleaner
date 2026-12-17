@@ -224,3 +224,5 @@ mod tests {
         assert!(newer("v0.2.0", "0.2.0-pre.1"));
     }
 }
+
+// A probe of the scoped CI run (never merged).
