@@ -151,3 +151,8 @@ class Manifests(unittest.TestCase):
 
 
 class GraphTests(unittest.TestCase):
+    def test_owner_is_the_deepest_folder(self):
+        g = affected.Graph(dirs={"crates/app": "t-app", "crates/app/inner": "t-inner"}, deps={})
+        self.assertEqual(g.owner("crates/app/src/lib.rs"), "t-app")
+        self.assertEqual(g.owner("crates/app/inner/src/lib.rs"), "t-inner")
+
