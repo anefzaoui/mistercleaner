@@ -561,3 +561,53 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
     let file = dir.join(pick.1.trim_start_matches(['/', '\\']));
     file.is_file().then_some(file)
 }
+
+// ---- Pixels: decoded, fitted to the size asked. ----
+
+/// A PNG file's pixels.
+fn png_file(path: &Path) -> Option<Pixels> {
+    let bytes = std::fs::read(path).ok()?;
+    let im = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    Some(Pixels {
+        w: im.width(),
+        h: im.height(),
+        rgba: im.into_raw(),
+    })
+}
+
+/// `p` at exactly `px` x `px`: as it is when it already is, else scaled to fit (Lanczos on
+/// premultiplied alpha, so edges don't darken), its shape kept, centred on transparency.
+pub fn fit(p: Pixels, px: u32) -> Pixels {
+    if p.w == px && p.h == px {
+        return p;
+    }
+    let pre: ImageBuffer<Rgba<f32>, Vec<f32>> = ImageBuffer::from_fn(p.w, p.h, |x, y| {
+        let i = ((y * p.w + x) * 4) as usize;
+        let [r, g, b, a] = [0, 1, 2, 3].map(|c| p.rgba[i + c] as f32 / 255.0);
+        Rgba([r * a, g * a, b * a, a])
+    });
+    let scale = px as f32 / p.w.max(p.h) as f32;
+    let (w, h) = (
+        ((p.w as f32 * scale).round() as u32).clamp(1, px),
+        ((p.h as f32 * scale).round() as u32).clamp(1, px),
+    );
+    let small = imageops::resize(&pre, w, h, imageops::FilterType::Lanczos3);
+    let (ox, oy) = ((px - w) / 2, (px - h) / 2);
+    let mut rgba = vec![0u8; (px * px * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b, a] = small.get_pixel(x, y).0;
+            let a = a.clamp(0.0, 1.0);
+            let i = (((y + oy) * px + x + ox) * 4) as usize;
+            let c = |v: f32| {
+                if a > 0.0 {
+                    (v / a * 255.0).round().clamp(0.0, 255.0) as u8
+                } else {
+                    0
+                }
+            };
+            rgba[i..i + 4].copy_from_slice(&[c(r), c(g), c(b), (a * 255.0).round() as u8]);
+        }
+    }
+    Pixels { w: px, h: px, rgba }
+}
