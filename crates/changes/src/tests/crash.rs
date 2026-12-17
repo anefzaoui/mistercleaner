@@ -355,7 +355,7 @@ fn a_cut_compaction_leaves_the_journal_whole() {
         );
     }
     let new = env.dir().join("journal.jsonl.new");
-    fs::write(&new, "{\"t\":\"header\",\"format\":1}\n{\"t\":\"ba").expect("leftover");
+    fs::write(&new, "{\"t\":\"header\",\"format\":1}\n{\"t\":\"bat").expect("leftover");
     let engine = env.open();
     assert!(!new.exists());
     assert_eq!(engine.batches().count(), 1);
