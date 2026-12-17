@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn update_now_needs_this_copys_file_and_the_signed_list() {
+    fn update_now_needs_the_file_for_this_copy_and_the_signed_list() {
         let v = "1.0.0";
         let file = |n: &str| (n.to_owned(), format!("https://example.invalid/{n}"));
         let mine = Install::PlainZip.assets(v);
