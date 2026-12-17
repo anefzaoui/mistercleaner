@@ -221,3 +221,13 @@ def load_graph(root: Path) -> Graph:
     dirs: dict[str, str] = {}
     by_dir: dict[Path, str] = {}
     manifests: dict[str, tuple[Path, dict]] = {}
+    for d in members(root, workspace):
+        manifest = read_toml(d / "Cargo.toml")
+        name = manifest.get("package", {}).get("name")
+        if not isinstance(name, str) or not CRATE_NAME.match(name):
+            raise ValueError(f"unexpected crate name {name!r} in {d}")
+        if name in manifests:
+            raise ValueError(f"two crates named {name}")
+        dirs[d.relative_to(root).as_posix()] = name
+        by_dir[d.resolve()] = name
+        manifests[name] = (d, manifest)
