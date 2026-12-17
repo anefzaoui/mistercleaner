@@ -1830,6 +1830,35 @@ mod tests {
         assert!(mine.is_dir());
     }
 
+    /// The way the data folder goes for real, as mcl-ipc takes it: the hold refuses the folder the
+    /// account's programs made, it is set aside with what it holds, the place is made new with
+    /// nothing in it, and an elevated copy (CI) holds the new one. A run that isn't elevated
+    /// makes a folder of the account's, which the elevated judgement refuses in turn.
+    #[test]
+    fn a_refused_data_folder_is_set_aside_and_made_new() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Roaming").join("MisterCleaner");
+        std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
+        as_unelevated(|| {
+            std::fs::create_dir(&dir).expect("their folder");
+            std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
+        });
+        let why = hold(&dir, true).unwrap_err();
+        assert!(why.contains("wasn't elevated"), "{why}");
+        let aside = set_aside(&dir, true).unwrap();
+        assert!(aside.join("settings.json").is_file());
+        make_private_dir(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing taken");
+        let elevated = is_elevated() == Some(true);
+        match hold(&dir, true) {
+            Ok((_, path)) => {
+                assert!(elevated);
+                assert_eq!(path, canonical(&dir));
+            }
+            Err(why) => assert!(!elevated, "{why}"),
+        }
+    }
+
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
     #[test]
     fn final_paths_lose_their_prefix() {
