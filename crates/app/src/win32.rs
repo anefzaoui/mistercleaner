@@ -108,7 +108,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 
 /// One string drawn by GDI on an opaque background: RGBA pixels, `pad` px of margin on each side
 /// of the text cell (ClearType fringes may spill one pixel past it), the advance width and the
-/// cell's height and ascent.
+/// cell's height and ascent. Every size is in device pixels: the font's own.
 pub struct GdiText {
     pub w: usize,
     pub h: usize,
@@ -118,6 +118,7 @@ pub struct GdiText {
     pub ascent: i32,
 }
 
+/// The margin at 100 % scale.
 pub const GDI_PAD: i32 = 2;
 
 #[allow(clippy::too_many_arguments)]
@@ -129,6 +130,7 @@ pub fn gdi_text(
     underline: bool,
     fg: [u8; 3],
     bg: [u8; 3],
+    pad: i32,
 ) -> GdiText {
     let t: Vec<u16> = text.encode_utf16().collect();
     let facew = wide(face);
@@ -157,7 +159,7 @@ pub fn gdi_text(
         GetTextExtentPoint32W(dc, t.as_ptr(), t.len() as i32, &mut sz);
         let mut tm: TEXTMETRICW = std::mem::zeroed();
         GetTextMetricsW(dc, &mut tm);
-        let w = (sz.cx + 2 * GDI_PAD).max(1);
+        let w = (sz.cx + 2 * pad).max(1);
         let h = tm.tmHeight.max(1);
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -180,7 +182,7 @@ pub fn gdi_text(
                 dc,
                 u32::from(fg[0]) | (u32::from(fg[1]) << 8) | (u32::from(fg[2]) << 16),
             );
-            TextOutW(dc, GDI_PAD, 0, t.as_ptr(), t.len() as i32);
+            TextOutW(dc, pad, 0, t.as_ptr(), t.len() as i32);
             GdiFlush();
             for (i, v) in px32.iter().enumerate() {
                 rgba[i * 4] = (v >> 16) as u8;
@@ -198,7 +200,7 @@ pub fn gdi_text(
             w: w as usize,
             h: h as usize,
             rgba,
-            pad: GDI_PAD,
+            pad,
             advance: sz.cx,
             ascent: tm.tmAscent,
         }
@@ -944,7 +946,8 @@ pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
 /// - when `elevated` (an elevated copy, or one that can't tell), one the account's unelevated
 ///   programs neither made nor can change ([`kept_from_user_programs`]). One they made beforehand
 ///   (waiting where Mister Cleaner's goes, or left by a copy that wasn't elevated) is refused:
-///   giving it the app's rule now would keep whatever they put or linked in it.
+///   giving it the app's rule now would keep whatever they put or linked in it. A profile's data
+///   folder refused so is then set aside and made new ([`set_aside`], through mcl-ipc).
 ///
 /// With the handle: the folder's own path, links resolved (`\\?\` taken off), or `dir` as it is
 /// when Windows can't give one with a drive letter (a disk mounted in a folder only). Refused: why,
@@ -953,50 +956,310 @@ fn hold(
     dir: &std::path::Path,
     elevated: bool,
 ) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
-    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
     let refused = |why: &str| format!("{} {why}: not used", dir.display());
     let h = open_entry_for(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .map_err(|e| refused(&format!("can't be held open ({e})")))?;
-    // SAFETY: a plain structure, all zeros until the call fills it.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: an open handle; `info` outlives the call.
-    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
-        let e = std::io::Error::last_os_error();
-        return Err(refused(&format!("can't be looked at ({e})")));
-    }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(refused(
-            "is a link (a junction, symbolic link or mount point)",
-        ));
-    }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
-        return Err(refused("is not a folder"));
-    }
+        .map_err(|e| refused(&not_opened(&e)))?;
+    plain_folder(&h).map_err(|why| refused(&why))?;
     if elevated {
-        kept_from_user_programs(&h).map_err(refused)?;
+        kept_from_user_programs(&h).map_err(|n| refused(n.why()))?;
     }
     let path = final_path(&h).unwrap_or_else(|_| dir.to_owned());
     Ok((h, path))
 }
 
+/// Rename the entry open as `h` (opened with the right to delete it) to `name`, in the folder it
+/// is in: by the handle, so what is renamed is what was opened; to a name alone, put after the
+/// path Windows gives that very entry now (its final path, `\\?\` kept so that nothing in it is
+/// rewritten), so it stays in its folder; and never over anything that has that name already
+/// (`ERROR_ALREADY_EXISTS` then). The caller keeps the folders above it from being moved
+/// meanwhile (an entry open without sharing delete does). Windows takes the path as a full one:
+/// a name alone, with no root folder, isn't taken as the entry's own folder.
+fn rename_in_place(
+    h: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
+    };
+    let wide: Vec<u16> = name.encode_wide().collect();
+    if wide.is_empty()
+        || wide
+            .iter()
+            .any(|&c| c == u16::from(b'\\') || c == u16::from(b'/'))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a name alone, without a folder",
+        ));
+    }
+    let here = final_path_as(h, windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_DOS)?;
+    let folder = here
+        .iter()
+        .rposition(|&c| c == u16::from(b'\\'))
+        .ok_or_else(|| std::io::Error::other("its path names no folder"))?;
+    let wide: Vec<u16> = here[..=folder].iter().copied().chain(wide).collect();
+    let names_at = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // The structure, its path in place of its one-character array, and a closing NUL.
+    let size = names_at + (wide.len() + 1) * 2;
+    let mut buf = vec![0u64; size.div_ceil(8)];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: `buf` is zeroed, 8-byte aligned and holds `size` bytes: the structure, then the path
+    // from its `FileName` on (written by bytes, within `buf`). No root folder (null): the path is
+    // a full one. `ReplaceIfExists` false.
+    let ok = unsafe {
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).FileNameLength = (wide.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr().cast::<u8>(),
+            buf.as_mut_ptr().cast::<u8>().add(names_at),
+            wide.len() * 2,
+        );
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileRenameInfo,
+            buf.as_ptr().cast(),
+            size as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The most `<name>.refused-<n>` [`set_aside`] tries before it gives up.
+const SET_ASIDE_NAMES: u32 = 99;
+
+/// mcl-ipc's set-aside (`set_folder_set_aside`, startup.rs, in an elevated copy): the data folder
+/// `dir` the hold refused, renamed aside when it was refused only for who made it or who can
+/// change it ([`set_aside`]); its path now.
+pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    set_aside(dir, is_elevated() == Some(true))
+}
+
+/// The folder `dir`, renamed `<name>.refused-<n>` in the folder it is in (the first `n` from 1
+/// that is free), when this copy is `elevated` and the folder, checked through the very handle it
+/// is renamed by, is a plain folder (not a link, not a file) that is refused only for who made it
+/// or who can change it ([`NotKept::judged`]: never one whose owner or rule can't be read), and
+/// neither it nor a folder above it is a link an administrator doesn't keep. Its new path; else
+/// why it was left as it is, in words for the log. Nothing in it is read, moved or removed.
+///
+/// It renames nothing the account's own unelevated programs couldn't rename there themselves
+/// ([`theirs_to_rename`], asked through the handle): what they could try, and why it fails:
+/// - send the open elsewhere, by a link higher on the way (one put there before the open, or taken
+///   away after it, or the profile's folders pointed at another place in the registry, which is
+///   theirs): whatever was opened is renamed only when it is this account's or the
+///   administrators' and they could rename it in the folder it is really in, so the rename gives
+///   them nothing; another account's folder, or one in a folder they can't change, is left;
+/// - put something else in its place after the check: the handle, opened with the link not
+///   followed and without sharing delete (no one else can rename or remove it while it is open),
+///   is the one checked and the one renamed;
+/// - wait under the new name (a link, a file, a folder): the rename never replaces anything, that
+///   name is passed for the next, and the new name is a name alone, in the renamed folder's own
+///   folder, never a path that leads elsewhere.
+///
+/// The way to it is checked for links too ([`mcl_ipc::trust::trusted`]), but by its text: a check
+/// a race can pass, so not the one that keeps the rename safe.
+fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf, String> {
+    set_aside_with(dir, elevated, || {})
+}
+
+/// [`set_aside`], with `opened` called once the folder is open (tests: a link taken away then).
+fn set_aside_with(
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce(),
+) -> Result<std::path::PathBuf, String> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let left = |why: &str| format!("{} {why}: not set aside", dir.display());
+    if !elevated {
+        return Err(left("is judged only by an elevated copy"));
+    }
+    let name = dir.file_name().ok_or_else(|| left("has no name"))?;
+    let h = open_entry_for(
+        dir,
+        DELETE | FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )
+    .map_err(|e| left(&format!("can't be opened to be renamed ({e})")))?;
+    opened();
+    plain_folder(&h).map_err(|why| left(&why))?;
+    match kept_from_user_programs(&h) {
+        Ok(()) => {
+            return Err(left(
+                "is kept from the account's programs (nothing to set aside)",
+            ));
+        }
+        Err(n) if !n.judged() => return Err(left(n.why())),
+        Err(_) => {}
+    }
+    theirs_to_rename(&h).map_err(|why| left(&why))?;
+    mcl_ipc::trust::trusted(dir).map_err(|why| format!("{why} (not set aside)"))?;
+    for n in 1..=SET_ASIDE_NAMES {
+        let mut new = name.to_os_string();
+        new.push(format!(".refused-{n}"));
+        match rename_in_place(&h, &new) {
+            Ok(()) => return Ok(final_path(&h).unwrap_or_else(|_| dir.with_file_name(&new))),
+            Err(e)
+                if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS]
+                    .map(|c| Some(c as i32))
+                    .contains(&e.raw_os_error()) => {}
+            Err(e) => return Err(left(&format!("can't be renamed ({e})"))),
+        }
+    }
+    Err(left(&format!(
+        "can't be renamed: every name from .refused-1 to .refused-{SET_ASIDE_NAMES} is taken"
+    )))
+}
+
+/// Whether the account's own unelevated programs could already rename the folder open as `h` in
+/// the folder it is in, so that [`set_aside`] does nothing they couldn't: it is this account's
+/// (never another account's) or the administrators', and, asked of their token
+/// ([`user_programs_rights`]) through `h` and through the folder it is really in (its final path's
+/// folder, which can't be moved while `h` is open, opened by that path and checked to be it), they
+/// may remove it (DELETE on it, or FILE_DELETE_CHILD on its folder) and add a folder in its folder
+/// (FILE_ADD_SUBDIRECTORY), or rewrite the rules that would let them (WRITE_DAC: an owner can).
+/// Else why not, in words for the log.
+fn theirs_to_rename(h: &std::os::windows::io::OwnedHandle) -> Result<(), String> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_ADD_SUBDIRECTORY, FILE_DELETE_CHILD, VOLUME_NAME_DOS, WRITE_DAC,
+    };
+    let owner = owner_of(h).ok_or("has an owner that can't be read")?;
+    let own = user_sid().ok_or("can't be told this account's (its SID wasn't given)")?;
+    if owner != own && !ADMIN_OWNERS.contains(&owner.as_str()) {
+        return Err("belongs to another account".into());
+    }
+    let here = final_path_as(h, VOLUME_NAME_DOS)
+        .map_err(|e| format!("has no path Windows can give ({e})"))?;
+    let cut = here
+        .iter()
+        .rposition(|&c| c == u16::from(b'\\'))
+        .ok_or("has a path that names no folder")?;
+    let mut above: Vec<u16> = here[..cut].to_vec();
+    // A drive's own folder is named with its `\`.
+    if above.last() == Some(&u16::from(b':')) {
+        above.push(u16::from(b'\\'));
+    }
+    let folder = open_entry(
+        &std::path::PathBuf::from(std::ffi::OsString::from_wide(&above)),
+        SHARE_ALL,
+    )
+    .map_err(|e| format!("is in a folder that can't be opened ({e})"))?;
+    // The folder opened is the one it is in: both paths as Windows gives them, in one form.
+    let folder_here = final_path_as(&folder, VOLUME_NAME_DOS)
+        .map_err(|e| format!("is in a folder with no path Windows can give ({e})"))?;
+    if folder_here != above {
+        return Err("is in a folder that moved while it was checked".into());
+    }
+    let it = user_programs_rights(h).ok_or("has an access rule that can't be checked")?;
+    let there =
+        user_programs_rights(&folder).ok_or("is in a folder whose access rule can't be checked")?;
+    let may = |granted: u32, right: u32| granted & (right | WRITE_DAC) != 0;
+    if !(may(it, DELETE) || may(there, FILE_DELETE_CHILD)) || !may(there, FILE_ADD_SUBDIRECTORY) {
+        return Err(
+            "couldn't be renamed by the account's own programs (Mister Cleaner renames nothing \
+             they couldn't)"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Why a folder couldn't be opened to be held, in words for the log. Open in another program
+/// that doesn't share it (Windows' sharing violation): said as such, as it is no fault of the
+/// folder's and passes once that program lets go (one of the account's own programs can do it,
+/// while Mister Cleaner isn't running, to keep it from its folder).
+fn not_opened(e: &std::io::Error) -> String {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+        format!(
+            "is open in another program that doesn't let it be shared ({e}; it can be held again \
+             once that program lets go of it)"
+        )
+    } else {
+        format!("can't be held open ({e})")
+    }
+}
+
+/// Whether the entry open as `h` is a plain folder: not a link (a junction, symbolic link or
+/// mount point) nor a file; else why not, in words for the log.
+fn plain_folder(h: &std::os::windows::io::OwnedHandle) -> Result<(), String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        GetFileInformationByHandle,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+        let e = std::io::Error::last_os_error();
+        return Err(format!("can't be looked at ({e})"));
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err("is a link (a junction, symbolic link or mount point)".into());
+    }
+    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+        return Err("is not a folder".into());
+    }
+    Ok(())
+}
+
 /// Whether the entry open as `h` is out of reach of the account's unelevated programs: owned by
 /// the Administrators, the system or TrustedInstaller (an owner they can't give what they make),
 /// and giving them no right to change it ([`CHANGE_RIGHTS`]); else why not.
-fn kept_from_user_programs(h: &std::os::windows::io::OwnedHandle) -> Result<(), &'static str> {
-    if !owner_of(h).is_some_and(|o| ADMIN_OWNERS.contains(&o.as_str())) {
-        return Err(
-            "was made by a program that wasn't elevated (its owner isn't the Administrators or \
-             the system)",
-        );
+fn kept_from_user_programs(h: &std::os::windows::io::OwnedHandle) -> Result<(), NotKept> {
+    match owner_of(h) {
+        Some(o) if ADMIN_OWNERS.contains(&o.as_str()) => {}
+        Some(_) => return Err(NotKept::Owner),
+        None => return Err(NotKept::Unknown("has an owner that can't be read")),
     }
     match user_programs_rights(h) {
         Some(r) if r & CHANGE_RIGHTS == 0 => Ok(()),
-        Some(_) => Err("can be changed by the account's programs that aren't elevated"),
-        None => Err("has an access rule that can't be checked"),
+        Some(_) => Err(NotKept::Rights),
+        None => Err(NotKept::Unknown("has an access rule that can't be checked")),
+    }
+}
+
+/// Why an entry isn't out of reach of the account's unelevated programs
+/// ([`kept_from_user_programs`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotKept {
+    /// Its owner is someone else than the Administrators, the system or TrustedInstaller: one of
+    /// those programs may have made it.
+    Owner,
+    /// Its access rule lets those programs change it.
+    Rights,
+    /// Its owner or its rule can't be read (why): nothing can be told.
+    Unknown(&'static str),
+}
+
+impl NotKept {
+    /// Why, in words for the log.
+    fn why(self) -> &'static str {
+        match self {
+            NotKept::Owner => {
+                "was made by a program that wasn't elevated (its owner isn't the Administrators or \
+                 the system)"
+            }
+            NotKept::Rights => "can be changed by the account's programs that aren't elevated",
+            NotKept::Unknown(why) => why,
+        }
+    }
+
+    /// Told for sure, from its owner or its rule as read: not a folder that couldn't be judged.
+    fn judged(self) -> bool {
+        matches!(self, NotKept::Owner | NotKept::Rights)
     }
 }
 
@@ -1004,9 +1267,20 @@ fn kept_from_user_programs(h: &std::os::windows::io::OwnedHandle) -> Result<(), 
 /// (`C:\...`, or `\\server\share\...`): `\\?\` taken off.
 fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_DOS;
+    let buf = final_path_as(h, VOLUME_NAME_DOS)?;
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &plain(&buf),
+    )))
+}
+
+/// The path of the entry open as `h`, links resolved, as Windows gives it with the volume named
+/// as `volume` says (`VOLUME_NAME_DOS`: `\\?\C:\...`; `VOLUME_NAME_NT`: `\Device\...`), without
+/// its closing NUL.
+fn final_path_as(h: &std::os::windows::io::OwnedHandle, volume: u32) -> std::io::Result<Vec<u16>> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW, VOLUME_NAME_DOS,
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW,
     };
     let mut buf = vec![0u16; 300];
     loop {
@@ -1016,7 +1290,7 @@ fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::pat
                 h.as_raw_handle(),
                 buf.as_mut_ptr(),
                 buf.len() as u32,
-                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
+                FILE_NAME_NORMALIZED | volume,
             )
         } as usize;
         if n == 0 {
@@ -1024,14 +1298,11 @@ fn final_path(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::pat
         }
         if n < buf.len() {
             buf.truncate(n);
-            break;
+            return Ok(buf);
         }
         // Too short: `n` is the length it needs, its NUL included.
         buf.resize(n, 0);
     }
-    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
-        &plain(&buf),
-    )))
 }
 
 /// `path` (UTF-16) without the `\\?\` Windows puts before a final path: `\\?\C:\x` is
@@ -1156,6 +1427,194 @@ fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
                 // SAFETY: back to the process's token.
                 unsafe { RevertToSelf() };
                 out
+            })
+            .join()
+            .unwrap()
+    })
+}
+
+/// Give `dir` the access rule `sddl` (an owner `O:...` and a DACL `D:...`), passed on to what it
+/// holds as Windows does (tests).
+#[cfg(test)]
+fn set_rule(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let rule = wide(sddl);
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: a NUL-terminated rule; `sd` receives a LocalAlloc'd descriptor, freed below.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            rule.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    let (mut present, mut defaulted) = (0, 0);
+    let mut dacl = std::ptr::null_mut();
+    let mut owner = std::ptr::null_mut();
+    // SAFETY: the descriptor just made; the pointers point into it, alive until it is freed.
+    let r = unsafe {
+        GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
+        GetSecurityDescriptorOwner(sd, &mut owner, &mut defaulted);
+        let mut what = DACL_SECURITY_INFORMATION
+            | if sddl.contains("D:P") {
+                PROTECTED_DACL_SECURITY_INFORMATION
+            } else {
+                UNPROTECTED_DACL_SECURITY_INFORMATION
+            };
+        if !owner.is_null() {
+            what |= OWNER_SECURITY_INFORMATION;
+        }
+        SetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            what,
+            owner,
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        )
+    };
+    // SAFETY: the descriptor allocated above, no longer used.
+    unsafe { windows_sys::Win32::Foundation::LocalFree(sd) };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(r as i32))
+    }
+}
+
+/// Give `dir` the owner `sid` (SDDL SID string) and the rule `dacl` (SDDL, `D:...`; empty: the
+/// rule is left as it is), as an administrator who restores files may: on a thread of its own,
+/// with the right to restore enabled there only (an elevated run's; tests).
+#[cfg(test)]
+fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSidToSidW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+        OWNER_SECURITY_INFORMATION, RevertToSelf, SE_PRIVILEGE_ENABLED, SecurityImpersonation,
+        TOKEN_ADJUST_PRIVILEGES, TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_PRIVILEGES, TOKEN_QUERY,
+        TokenImpersonation,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken, SetThreadToken,
+    };
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let sid_text = wide(sid);
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| -> std::io::Result<()> {
+                let last = std::io::Error::last_os_error;
+                let mut raw = std::ptr::null_mut();
+                // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned below.
+                if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut raw) } == 0
+                {
+                    return Err(last());
+                }
+                // SAFETY: a handle just opened, owned once.
+                let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+                let mut raw = std::ptr::null_mut();
+                // SAFETY: the process token; `raw` receives a handle, owned below.
+                if unsafe {
+                    DuplicateTokenEx(
+                        process.as_raw_handle(),
+                        TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE | TOKEN_QUERY,
+                        std::ptr::null(),
+                        SecurityImpersonation,
+                        TokenImpersonation,
+                        &mut raw,
+                    )
+                } == 0
+                {
+                    return Err(last());
+                }
+                // SAFETY: a handle just made, owned once.
+                let token = unsafe { OwnedHandle::from_raw_handle(raw) };
+                let mut privileges = TOKEN_PRIVILEGES {
+                    PrivilegeCount: 1,
+                    Privileges: [LUID_AND_ATTRIBUTES {
+                        Luid: unsafe { std::mem::zeroed() },
+                        Attributes: SE_PRIVILEGE_ENABLED,
+                    }],
+                };
+                let name = wide("SeRestorePrivilege");
+                // SAFETY: a NUL-terminated name; the LUID is written in `privileges`.
+                if unsafe {
+                    LookupPrivilegeValueW(
+                        std::ptr::null(),
+                        name.as_ptr(),
+                        &mut privileges.Privileges[0].Luid,
+                    )
+                } == 0
+                {
+                    return Err(last());
+                }
+                // SAFETY: the copy, opened to adjust; `privileges` outlives the call. A token
+                // without the right "succeeds" with ERROR_NOT_ALL_ASSIGNED: checked below.
+                if unsafe {
+                    AdjustTokenPrivileges(
+                        token.as_raw_handle(),
+                        0,
+                        &privileges,
+                        0,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    )
+                } == 0
+                    || last().raw_os_error() != Some(0)
+                {
+                    return Err(last());
+                }
+                // SAFETY: an impersonation token for this thread only, reverted below.
+                if unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) } == 0 {
+                    return Err(last());
+                }
+                let mut owner = std::ptr::null_mut();
+                // SAFETY: a NUL-terminated SID string; `owner` is LocalAlloc'd, freed below.
+                let result =
+                    if unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut owner) } == 0 {
+                        Err(last())
+                    } else {
+                        // SAFETY: a NUL-terminated path and a valid SID; only the owner is set.
+                        let r = unsafe {
+                            SetNamedSecurityInfoW(
+                                path.as_ptr(),
+                                SE_FILE_OBJECT,
+                                OWNER_SECURITY_INFORMATION,
+                                owner,
+                                std::ptr::null_mut(),
+                                std::ptr::null(),
+                                std::ptr::null(),
+                            )
+                        };
+                        // SAFETY: the SID allocated above, no longer used.
+                        unsafe { windows_sys::Win32::Foundation::LocalFree(owner) };
+                        if r == 0 {
+                            Ok(())
+                        } else {
+                            Err(std::io::Error::from_raw_os_error(r as i32))
+                        }
+                    };
+                // SAFETY: back to the process's token.
+                unsafe { RevertToSelf() };
+                result
             })
             .join()
             .unwrap()
@@ -2593,6 +3052,325 @@ mod tests {
         // Through the link: the folder's own path, the link left out.
         let (_, path) = hold(&link.join("sub"), false).unwrap();
         assert_eq!(path, canonical(&target.join("sub")));
+    }
+
+    /// One of the account's own programs holding the folder open, sharing nothing (while the app
+    /// isn't running): the hold fails, and the log says so in words, not by a number alone; once
+    /// it lets go, the folder is held again.
+    #[test]
+    fn a_folder_open_elsewhere_without_sharing_is_said_so() {
+        use windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("MisterCleaner");
+        std::fs::create_dir(&dir).unwrap();
+        let theirs = as_unelevated(|| {
+            open_entry_for(&dir, FILE_LIST_DIRECTORY, 0).expect("opened by their program")
+        });
+        let why = hold(&dir, false).unwrap_err();
+        assert!(
+            why.contains("is open in another program that doesn't let it be shared"),
+            "{why}"
+        );
+        assert!(why.contains("os error 32"), "{why}");
+        drop(theirs);
+        assert!(hold(&dir, false).is_ok(), "let go: held");
+    }
+
+    /// The rename by handle: what was opened is renamed, in its own folder, wherever its path
+    /// leads by then; never over what has the name already, never to a path.
+    #[test]
+    fn a_rename_by_handle_moves_what_is_open_and_replaces_nothing() {
+        use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("first");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(first.join("kept.txt"), b"kept").unwrap();
+        let taken = tmp.path().join("taken");
+        std::fs::create_dir(&taken).unwrap();
+        let h = open_entry_for(
+            &first,
+            DELETE | FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+        .unwrap();
+        let e = rename_in_place(&h, "taken".as_ref()).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(ERROR_ALREADY_EXISTS as i32), "{e}");
+        assert!(first.join("kept.txt").is_file() && taken.is_dir());
+        assert_eq!(std::fs::read_dir(&taken).unwrap().count(), 0);
+        for path in [r"..\out", "a/b", ""] {
+            let e = rename_in_place(&h, path.as_ref()).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{path}: {e}");
+        }
+        rename_in_place(&h, "second".as_ref()).unwrap();
+        assert!(!first.exists());
+        // The same handle: the folder it has open, under its new name.
+        rename_in_place(&h, "third".as_ref()).unwrap();
+        let third = tmp.path().join("third");
+        assert_eq!(std::fs::read(third.join("kept.txt")).unwrap(), b"kept");
+        assert!(!tmp.path().join("second").exists() && !tmp.path().join("..").join("out").exists());
+    }
+
+    /// Only a judged refusal (who made it, who can change it) lets a folder be set aside, never
+    /// one whose owner or rule can't be read.
+    #[test]
+    fn only_a_judged_refusal_sets_a_folder_aside() {
+        assert!(NotKept::Owner.judged());
+        assert!(NotKept::Rights.judged());
+        assert!(!NotKept::Unknown("has an access rule that can't be checked").judged());
+    }
+
+    /// An elevated copy sets aside a data folder the account's unelevated programs made (left
+    /// by a copy that wasn't elevated, a profile copied back): renamed `<name>.refused-<n>`
+    /// beside it, with all it holds, the first free `n`. Never a link, a file, a folder through a
+    /// link, or one a copy that isn't elevated judged; never over what waits under the new name.
+    #[test]
+    fn an_elevated_copy_sets_aside_a_folder_the_users_programs_made() {
+        let tmp = tempfile::tempdir().unwrap();
+        let roaming = tmp.path().join("Roaming");
+        std::fs::create_dir(&roaming).unwrap();
+        let dir = roaming.join("MisterCleaner");
+        let theirs = || {
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).expect("their folder");
+                std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
+            })
+        };
+        theirs();
+        assert_eq!(link_owner(&dir), user_sid());
+        // Judged only by an elevated copy.
+        let why = set_aside(&dir, false).unwrap_err();
+        assert!(why.contains("only by an elevated copy"), "{why}");
+        assert!(dir.is_dir());
+        let aside = set_aside(&dir, true).unwrap();
+        assert_eq!(aside, canonical(&roaming.join("MisterCleaner.refused-1")));
+        assert!(!dir.exists());
+        assert_eq!(std::fs::read(aside.join("settings.json")).unwrap(), b"{}");
+        // Again: the next free name. A link waiting under a name is passed, and left as it is.
+        theirs();
+        let target = tmp.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("x"), b"x").unwrap();
+        junction(&roaming.join("MisterCleaner.refused-2"), &target);
+        let aside = set_aside(&dir, true).unwrap();
+        assert_eq!(aside, canonical(&roaming.join("MisterCleaner.refused-3")));
+        assert!(!dir.exists());
+        assert_eq!(
+            link_owner(&roaming.join("MisterCleaner.refused-2")),
+            link_owner(&target)
+        );
+        let names: Vec<_> = std::fs::read_dir(&target)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["x"], "nothing moved into the link's target");
+        // A link where the folder goes: left as it is, and what it leads to.
+        junction(&dir, &target);
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("is a link"), "{why}");
+        std::fs::remove_dir(&dir).unwrap();
+        // A file.
+        std::fs::write(&dir, b"x").unwrap();
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("is not a folder"), "{why}");
+        std::fs::remove_file(&dir).unwrap();
+        // Their folder, reached through a link on the way (the app's link check isn't set in
+        // tests: every link is refused): left as it is.
+        theirs();
+        let linked = tmp.path().join("linked");
+        junction(&linked, &roaming);
+        let why = set_aside(&linked.join("MisterCleaner"), true).unwrap_err();
+        assert!(why.contains("passes through a link"), "{why}");
+        assert!(dir.is_dir());
+        // Open in one of their programs that doesn't share it: left as it is.
+        let held = as_unelevated(|| {
+            open_entry_for(
+                &dir,
+                windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY,
+                0,
+            )
+            .expect("opened by their program")
+        });
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("can't be opened"), "{why}");
+        drop(held);
+        assert!(dir.is_dir());
+    }
+
+    /// A folder the Administrators own but whose rule lets the account's programs change it is
+    /// set aside too; the app's own, made by an elevated copy, never. Elevated runs only (CI): a
+    /// run that isn't elevated can neither give the Administrators a folder nor make the app's.
+    #[test]
+    fn an_elevated_copy_sets_aside_a_folder_they_can_change_but_never_its_own() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let open = tmp.path().join("open").join("MisterCleaner");
+        let sid = user_sid().unwrap();
+        make_dirs_ruled(
+            &open,
+            &format!("O:BAD:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
+        )
+        .unwrap();
+        assert_eq!(link_owner(&open).as_deref(), Some("S-1-5-32-544"));
+        let aside = set_aside(&open, true).unwrap();
+        assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
+        let mine = tmp.path().join("mine").join("MisterCleaner");
+        make_private_dir(&mine).unwrap();
+        let why = set_aside(&mine, true).unwrap_err();
+        assert!(why.contains("is kept from the account's programs"), "{why}");
+        assert!(mine.is_dir());
+    }
+
+    /// The way the data folder goes for real, as mcl-ipc takes it: the hold refuses the folder the
+    /// account's programs made, it is set aside with what it holds, the place is made new with
+    /// nothing in it, and an elevated copy (CI) holds the new one. A run that isn't elevated
+    /// makes a folder of the account's, which the elevated judgement refuses in turn.
+    #[test]
+    fn a_refused_data_folder_is_set_aside_and_made_new() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Roaming").join("MisterCleaner");
+        std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
+        as_unelevated(|| {
+            std::fs::create_dir(&dir).expect("their folder");
+            std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
+        });
+        let why = hold(&dir, true).unwrap_err();
+        assert!(why.contains("wasn't elevated"), "{why}");
+        let aside = set_aside(&dir, true).unwrap();
+        assert!(aside.join("settings.json").is_file());
+        make_private_dir(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing taken");
+        let elevated = is_elevated() == Some(true);
+        match hold(&dir, true) {
+            Ok((_, path)) => {
+                assert!(elevated);
+                assert_eq!(path, canonical(&dir));
+            }
+            Err(why) => assert!(!elevated, "{why}"),
+        }
+    }
+
+    /// The places for backups and tools are taken as the data folder is (#73): one the account's
+    /// programs made is refused by an elevated copy, and nothing is written in it.
+    #[test]
+    fn a_backups_place_their_programs_made_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = tmp.path().join("MisterCleaner").join("backups");
+        as_unelevated(|| std::fs::create_dir_all(&backups).expect("their folder"));
+        let held = |d: &std::path::Path| hold(d, true).map(|(_, path)| path);
+        let why = mcl_ipc::writable::take_writable_with(&backups, held).unwrap_err();
+        assert!(why.contains("wasn't elevated"), "{why}");
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+    }
+
+    /// A folder that was reached through a link higher on the way, the link taken away once it
+    /// was open (a race the check of the path's text can lose): it is set aside only when the
+    /// account's own programs could have renamed it where it is, and here they can't (its folder
+    /// lets them only read). Never renamed; in an elevated run (CI) refused by that check.
+    #[test]
+    fn a_folder_reached_through_a_link_taken_away_isnt_set_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let found = elsewhere.join("MisterCleaner");
+        as_unelevated(|| std::fs::create_dir(&found).expect("their folder"));
+        // The folder it is in: only read for the account's programs (and owned by the
+        // Administrators when elevated, so they can't rewrite that); kept below.
+        let sid = user_sid().unwrap();
+        let elevated = is_elevated() == Some(true);
+        let head = if elevated { "O:BAD:P" } else { "D:P" };
+        let close = format!("{head}(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200a9;;;{sid})");
+        set_rule(&elsewhere, &close).unwrap();
+        let roaming = tmp.path().join("Roaming");
+        junction(&roaming, &elsewhere);
+        let dir = roaming.join("MisterCleaner");
+        let taken_away = std::cell::Cell::new(false);
+        let why = set_aside_with(&dir, true, || {
+            std::fs::remove_dir(&roaming).unwrap();
+            taken_away.set(true);
+        })
+        .unwrap_err();
+        // A run that isn't elevated can't even open it to rename it (its folder lets this account
+        // only read): the link is taken away here instead.
+        if !taken_away.get() {
+            assert!(!elevated, "{why}");
+            std::fs::remove_dir(&roaming).unwrap();
+        }
+        if elevated {
+            assert!(taken_away.get());
+            assert!(
+                why.contains("couldn't be renamed by the account's own programs"),
+                "{why}"
+            );
+        }
+        assert!(why.ends_with("not set aside"), "{why}");
+        assert!(found.is_dir(), "left where it is");
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 1);
+        // Opened again for the temporary folder's removal.
+        set_rule(
+            &elsewhere,
+            &format!("D:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+        )
+        .unwrap();
+    }
+
+    /// A folder another account owns (here the Users group, given by an administrator restoring
+    /// files) is never set aside, whoever can rename it. Elevated runs only (CI): a run that isn't
+    /// can't give a folder another owner.
+    #[test]
+    fn a_folder_another_account_owns_isnt_set_aside() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Roaming").join("MisterCleaner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let sid = user_sid().unwrap();
+        set_rule(
+            &dir,
+            &format!("D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{sid})"),
+        )
+        .unwrap();
+        set_owner_restoring(&dir, "S-1-5-32-545").unwrap();
+        assert_eq!(link_owner(&dir).as_deref(), Some("S-1-5-32-545"));
+        let why = set_aside(&dir, true).unwrap_err();
+        assert!(why.contains("belongs to another account"), "{why}");
+        assert!(dir.is_dir());
+    }
+
+    /// What the account's own programs could rename themselves: a folder of theirs in a folder of
+    /// theirs (the temporary folder), yes; Windows' own folder, no.
+    #[test]
+    fn what_the_accounts_programs_could_rename_themselves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let theirs = tmp.path().join("theirs");
+        as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
+        assert_eq!(
+            theirs_to_rename(&open_entry(&theirs, SHARE_ALL).unwrap()),
+            Ok(())
+        );
+        let windows = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap());
+        let why = theirs_to_rename(&open_entry(&windows, SHARE_ALL).unwrap()).unwrap_err();
+        assert!(why.contains("couldn't be renamed"), "{why}");
+    }
+
+    /// CI runs these tests elevated (the workflow sets `MCL_EXPECT_ELEVATED=1`), so the checks
+    /// that only an elevated run makes are made there; this fails if it ever isn't. A run without
+    /// the variable (a developer's) checks nothing here.
+    #[test]
+    fn ci_runs_these_tests_elevated() {
+        if std::env::var_os("MCL_EXPECT_ELEVATED").is_some_and(|v| v == "1") {
+            assert_eq!(
+                is_elevated(),
+                Some(true),
+                "MCL_EXPECT_ELEVATED=1, but this run isn't elevated: the elevated-only checks \
+                 returned early"
+            );
+        }
     }
 
     /// The prefix Windows puts before a final path comes off; other paths are left alone.

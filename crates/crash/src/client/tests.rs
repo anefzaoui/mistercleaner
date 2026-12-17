@@ -1,0 +1,301 @@
+use super::*;
+use crate::loopback::{Handler, LoopAction};
+use std::io::Read;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::PathBuf;
+
+/// A long-lived program in the monitor's place, so a test can end it (a real one exits only
+/// with the app).
+fn slow_program() -> std::process::Child {
+    std::process::Command::new("ping.exe")
+        .args(["-n", "30", "127.0.0.1"])
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("the stand-in monitor starts")
+}
+
+/// A reporter with `monitor` in the monitor's place (or none) and a key of its own; its port is
+/// set by the test, as the monitor's standard output would.
+fn reporter(monitor: Option<Child>) -> Arc<Reporter> {
+    Arc::new(Reporter {
+        client: OnceLock::new(),
+        key: loopback::new_key().unwrap(),
+        port: Arc::new(OnceLock::new()),
+        monitor: Mutex::new(monitor),
+        kept: Mutex::new(Kept::default()),
+        off: AtomicBool::new(false),
+    })
+}
+
+/// What the monitor's side has received, as (kind, body).
+type Received = Arc<std::sync::Mutex<Vec<(u32, Vec<u8>)>>>;
+
+/// A monitor's side that records what arrives, and answers pings.
+struct Record(Received);
+
+impl Handler for Record {
+    fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
+        Err(std::io::Error::other("no dumps are asked for here"))
+    }
+    fn on_minidump_created(&self, _: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
+        LoopAction::Continue
+    }
+    fn on_message(&self, kind: u32, buffer: Vec<u8>) {
+        self.0.lock().unwrap().push((kind, buffer));
+    }
+}
+
+/// The monitor's side for `reporter`, on a thread of its own: it tells the reporter its port as
+/// the monitor's standard output does.
+fn serve_for(reporter: &Reporter) -> Received {
+    let seen: Received = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (key, port, handler) = (
+        reporter.key,
+        Arc::clone(&reporter.port),
+        Box::new(Record(Arc::clone(&seen))),
+    );
+    std::thread::spawn(move || {
+        let _ = loopback::serve(key, std::process::id(), handler, move |p| {
+            let _ = port.set(p);
+            Ok(())
+        });
+    });
+    seen
+}
+
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let limit = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < limit, "{what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A monitor starting is not a refusal: its port not said yet and nothing listening yet don't
+/// count, the real refusals do, and the count runs to the give-up.
+#[test]
+fn a_slow_start_is_not_a_refusal() {
+    let by_kind = std::io::Error::from;
+    let refused = std::io::ErrorKind::InvalidInput;
+    // The monitor starting: its port not said yet, or nothing listening on it yet.
+    assert_eq!(refusal_of(&by_kind(std::io::ErrorKind::NotFound)), None);
+    assert_eq!(
+        refusal_of(&by_kind(std::io::ErrorKind::ConnectionRefused)),
+        None
+    );
+    assert_eq!(refusal_of(&by_kind(refused)), Some(refused));
+    assert!(refusal_of(&std::io::Error::from_raw_os_error(10022)).is_some());
+    // None of the starts above count toward the give-up…
+    assert_eq!(refusals_after(0, &None, &None), 0);
+    // …a first refusal does…
+    assert_eq!(refusals_after(0, &None, &Some(refused)), 1);
+    // …the same one counts up to it…
+    assert_eq!(
+        refusals_after(SAME_REFUSALS - 1, &Some(refused), &Some(refused)),
+        SAME_REFUSALS
+    );
+    // …another kind starts over, and a start that comes back resets it.
+    assert_eq!(
+        refusals_after(
+            SAME_REFUSALS - 1,
+            &Some(refused),
+            &Some(std::io::ErrorKind::TimedOut)
+        ),
+        1
+    );
+    assert_eq!(refusals_after(SAME_REFUSALS - 1, &Some(refused), &None), 0);
+}
+
+/// A monitor that exits at once (it couldn't listen): `start` answers within its first try on
+/// the window thread, and nothing ever connects.
+#[test]
+fn a_monitor_that_exits_before_listening_is_not_waited_for() {
+    let dir = tempfile::tempdir().unwrap();
+    // A system program that starts and exits at once; the monitor's arguments mean nothing to
+    // it, and it says no port.
+    let started = Instant::now();
+    let reporter =
+        Reporter::start(Path::new("whoami.exe"), dir.path()).expect("the monitor program starts");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "waited {:?} to start the monitor",
+        started.elapsed()
+    );
+    wait_until("a gone monitor is kept being waited for", || reporter.off());
+    assert!(!reporter.connected());
+}
+
+/// What is sent before the connection is made is kept for it: a monitor that listens late (a
+/// slow start at log-on) misses nothing, and what arrives keeps its order.
+#[test]
+fn what_is_sent_before_the_connection_is_kept_for_it() {
+    // A reporter with no monitor process of its own: only its connection is tested. The session
+    // and the state are sent while nothing is listening, the way they are when the monitor is
+    // slow.
+    let reporter = reporter(None);
+    let session = Session {
+        version: "test".into(),
+        ..Default::default()
+    };
+    reporter.session(&session);
+    let state = AppState {
+        section: "custom".into(),
+        found: 2,
+        ..Default::default()
+    };
+    reporter.state(&state);
+    assert!(!reporter.connected());
+    Reporter::connect_in_background(&reporter, Instant::now() + CONNECT_FOR, Tries::new());
+    // The monitor comes up late, past the first tries the connector has already made.
+    std::thread::sleep(Duration::from_millis(200));
+    let seen = serve_for(&reporter);
+    wait_until("the connection never came", || reporter.connected());
+    let arrived = |wanted: u32| seen.lock().unwrap().iter().any(|(k, _)| *k == wanted);
+    // The messages reach the monitor once it has read them (a moment after the connect).
+    wait_until("the session didn't reach the monitor", || {
+        arrived(kind::SESSION)
+    });
+    wait_until("the state didn't reach the monitor", || {
+        arrived(kind::STATE)
+    });
+    // And what is sent once connected goes once, not again with the kept ones.
+    reporter.clean();
+    let count = |wanted: u32| {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| *k == wanted)
+            .count()
+    };
+    assert_eq!(count(kind::SESSION), 1);
+    assert_eq!(count(kind::STATE), 1);
+    assert_eq!(count(kind::CLEAN), 1);
+}
+
+/// A monitor that never says its port is ended when the time is up, and nothing is left behind.
+#[test]
+fn a_monitor_that_never_answers_is_ended_when_the_time_is_up() {
+    let reporter = reporter(Some(slow_program()));
+    let started = Instant::now();
+    Reporter::connect_in_background(
+        &reporter,
+        started + Duration::from_millis(300),
+        Tries::new(),
+    );
+    wait_until("the give-up is not remembered", || reporter.off());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "waited {:?} past the deadline",
+        started.elapsed()
+    );
+    assert!(!reporter.connected());
+    assert!(
+        reporter.monitor_pid().is_none(),
+        "the monitor was not ended"
+    );
+}
+
+/// A monitor that listens only after the window thread's first try is still connected to, from
+/// the connector thread: the first try's end hands the try over, it gives nothing up. (It did
+/// give up, and ended the monitor: a monitor slower than half a second to start, a cold start or
+/// a busy computer, left the whole session without crash reports.)
+#[test]
+fn a_monitor_slower_than_the_first_try_is_still_connected_to() {
+    // The monitor's process, alive and not listening yet.
+    let reporter = reporter(Some(slow_program()));
+    let started = Instant::now();
+    Reporter::connect(&reporter);
+    // The window thread is held for its first try only, then goes on.
+    let held = started.elapsed();
+    assert!(
+        held >= FIRST_TRY && held < FIRST_TRY + Duration::from_millis(1500),
+        "the window thread was held {held:?}"
+    );
+    assert!(!reporter.connected());
+    assert!(!reporter.off(), "the first try's end gave the monitor up");
+    assert!(
+        reporter.monitor_pid().is_some(),
+        "the slow monitor was ended"
+    );
+    // The monitor listens a second after the first try ended.
+    std::thread::sleep(Duration::from_secs(1));
+    serve_for(&reporter);
+    wait_until("the slow monitor was never connected to", || {
+        reporter.connected()
+    });
+    assert!(!reporter.off());
+    if let Some(mut child) = reporter.lock_monitor().take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// A clean exit ends a monitor that never connected, and nothing is sent after it: a connection
+/// made then would look to the monitor like a fresh app about to die.
+#[test]
+fn a_clean_exit_ends_a_monitor_that_never_connected_and_sends_no_more() {
+    // A monitor in the monitor's place, alive and never connected to, and a session sent while
+    // nothing is connected.
+    let reporter = reporter(Some(slow_program()));
+    let seen = serve_for(&reporter);
+    wait_until("the monitor never listened", || {
+        reporter.port.get().is_some()
+    });
+    reporter.session(&Session {
+        version: "test".into(),
+        ..Default::default()
+    });
+    // The app quits normally: the never-connected monitor is ended at once.
+    reporter.clean();
+    assert!(
+        reporter.monitor_pid().is_none(),
+        "the never-connected monitor was left behind"
+    );
+    // The connector that was on its way stops without connecting or sending.
+    let timed_out =
+        reporter.connect_until(Instant::now() + Duration::from_secs(1), &mut Tries::new());
+    assert!(!timed_out, "the connector kept trying after a clean exit");
+    assert!(!reporter.connected(), "connected after a clean exit");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "something was sent after the clean exit"
+    );
+}
+
+/// A listener on the monitor's port that doesn't prove it is the monitor is told nothing: the
+/// reporter gives crash reports up for the session at once, and its session never goes there.
+#[test]
+fn a_listener_that_is_not_the_monitor_is_told_nothing() {
+    let impostor = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = impostor.local_addr().unwrap().port();
+    let heard = std::thread::spawn(move || {
+        let (mut s, _) = impostor.accept().unwrap();
+        // The app's challenge, anything for a proof, then whatever the app says next.
+        let mut first = [0u8; 8 + loopback::KEY];
+        s.read_exact(&mut first).unwrap();
+        std::io::Write::write_all(&mut s, &[9u8; loopback::KEY * 2]).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest);
+        rest
+    });
+    let reporter = reporter(Some(slow_program()));
+    reporter.session(&Session {
+        version: "secret".into(),
+        ..Default::default()
+    });
+    reporter.port.set(port).unwrap();
+    let timed_out =
+        reporter.connect_until(Instant::now() + Duration::from_secs(5), &mut Tries::new());
+    assert!(!timed_out);
+    assert!(reporter.off(), "crash reports kept trying an impostor");
+    assert!(!reporter.connected());
+    assert!(
+        reporter.monitor_pid().is_none(),
+        "the monitor was left behind"
+    );
+    assert!(
+        heard.join().unwrap().is_empty(),
+        "the app said more to a listener that didn't prove itself"
+    );
+}

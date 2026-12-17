@@ -1,0 +1,308 @@
+//! The monitor: a second Mister Cleaner process (`--crash-monitor`) that waits beside the app.
+//! When the app crashes, panics or freezes, it asks; the monitor writes the minidump of every
+//! thread from outside (a crashed process can't be trusted to do it), and hands the report window
+//! an event. It also watches the app itself: an app that ended without closing normally leaves a
+//! report, saved without a window, unless the app said Windows was ending the session (logging
+//! off or shutting down ends it the same way).
+//!
+//! Adapted from Mister Download Manager's `crates/crash/src/monitor.rs` and the monitor's start in
+//! its `crates/app/src/crashui.rs` (`monitor_main`, up to the report window).
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::Duration;
+
+use crate::MonitorArgs;
+use crate::loopback::{self, Key, LoopAction};
+use crate::protocol::{Kind, Notes};
+use crate::report::{self, Made};
+
+/// What the monitor saw, for the report window.
+#[derive(Debug)]
+pub enum Event {
+    /// A dump was written: a crash, a panic or a freeze (the notes say which).
+    Dump {
+        path: PathBuf,
+        kind: Kind,
+        notes: Notes,
+    },
+    /// A dump was asked for but couldn't be written.
+    DumpFailed {
+        kind: Kind,
+        notes: Notes,
+        error: String,
+    },
+    /// The window answers again after a freeze.
+    Recovered,
+    /// The monitor couldn't listen: the app can never connect, so stop waiting for it.
+    ServeFailed(String),
+    /// The app's connection is gone: `clean` when it closed normally.
+    Gone { clean: bool, notes: Notes },
+    /// The app's process is gone, and its connection didn't say how within [`PARENT_GRACE`]: it
+    /// went before it ever connected.
+    ParentGone,
+}
+
+pub use crate::report::{crashes_dir, stem};
+
+struct Handler {
+    dir: PathBuf,
+    notes: Mutex<Notes>,
+    events: Mutex<Sender<Event>>,
+    /// The app has said something: a connection gone before that was no app leaving.
+    heard: AtomicBool,
+}
+
+impl Handler {
+    fn send(&self, e: Event) {
+        if let Ok(tx) = self.events.lock() {
+            let _ = tx.send(e);
+        }
+    }
+
+    fn notes(&self) -> Notes {
+        self.notes.lock().map(|n| n.clone()).unwrap_or_default()
+    }
+}
+
+impl loopback::Handler for Handler {
+    /// A new file, never one already there, in a crashes folder with no junction or link on
+    /// the way ([`report::new_file`]).
+    fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
+        let kind = self.notes().dump_kind();
+        report::new_file(&self.dir, &stem(kind), "dmp")
+    }
+
+    fn on_minidump_created(&self, result: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
+        let notes = self.notes();
+        let kind = notes.dump_kind();
+        if let Ok(mut n) = self.notes.lock() {
+            n.dump_done();
+        }
+        match result {
+            Ok((mut file, path)) => {
+                let _ = file.flush();
+                tracing::info!("crash monitor: {} dump at {}", kind.word(), path.display());
+                self.send(Event::Dump { path, kind, notes });
+            }
+            Err(error) => {
+                tracing::error!("crash monitor: the dump failed: {error}");
+                self.send(Event::DumpFailed { kind, notes, error });
+            }
+        }
+        // A frozen app lives on (it may recover); a crashed one disconnects by itself. The lines
+        // it sent were this dump's: a later report reads the file again.
+        if let Ok(mut n) = self.notes.lock() {
+            n.panic = None;
+            n.log.clear();
+        }
+        LoopAction::Continue
+    }
+
+    fn on_message(&self, kind: u32, buffer: Vec<u8>) {
+        self.heard.store(true, Ordering::Release);
+        let recovered = kind == crate::protocol::kind::RECOVERED;
+        if let Ok(mut n) = self.notes.lock() {
+            n.take(kind, &buffer);
+            if kind == crate::protocol::kind::LOG {
+                tracing::info!(
+                    "crash monitor: the app sent its last {} log lines",
+                    n.log.len()
+                );
+            }
+        }
+        if recovered {
+            self.send(Event::Recovered);
+        }
+    }
+
+    fn on_client_disconnected(&self, num_clients: usize) -> LoopAction {
+        // A connection that went before saying anything is a try that didn't finish, not the
+        // app leaving: the app's next try connects, and leaving here would leave it no one to
+        // connect to. (An app that died before it said anything is seen gone by the watch on
+        // its process.)
+        if num_clients == 0 && !self.heard.load(Ordering::Acquire) {
+            tracing::info!("crash monitor: a connection went before it said anything");
+            return LoopAction::Continue;
+        }
+        if num_clients == 0 {
+            let notes = self.notes();
+            self.send(Event::Gone {
+                clean: notes.clean,
+                notes,
+            });
+            LoopAction::Exit
+        } else {
+            LoopAction::Continue
+        }
+    }
+}
+
+/// Serve the app holding `key` on 127.0.0.1 until it disconnects, sending what happens to
+/// `events`; `ready` tells the app the port (the monitor's standard output). Blocks: run it on a
+/// thread of its own. `parent`: the app's process, the only one whose dump is written.
+pub fn serve(
+    key: Key,
+    data: &Path,
+    parent: u32,
+    events: Sender<Event>,
+    ready: impl FnOnce(u16) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let handler = Handler {
+        dir: crashes_dir(data),
+        notes: Mutex::new(Notes::default()),
+        events: Mutex::new(events),
+        heard: AtomicBool::new(false),
+    };
+    loopback::serve(key, parent, Box::new(handler), ready)
+}
+
+/// How long the monitor waits, once the app's process is gone, for its connection to say how it
+/// ended (a connection closes a moment after its process). Past it the app went before it ever
+/// connected, and the monitor leaves without a report.
+pub const PARENT_GRACE: Duration = Duration::from_secs(8);
+
+/// How the monitor's watch ended.
+#[derive(Debug)]
+pub enum Outcome {
+    /// A dump was written (`dump`), or asked for and couldn't be (None): the report window's to
+    /// make ([`report::make`]) and show. `events` brings what comes after it: the window
+    /// answering again, the app leaving.
+    Dump {
+        dump: Option<PathBuf>,
+        kind: Kind,
+        notes: Box<Notes>,
+        events: Receiver<Event>,
+    },
+    /// The app ended without closing normally, and without a crash being caught, after it said
+    /// who it was: its report (kind Exit) is saved, with no window.
+    Exited(Box<Made>),
+    /// The app closed normally, or went before it ever connected: nothing to report.
+    Closed,
+    /// The monitor couldn't listen: the app can never connect.
+    Failed(String),
+}
+
+/// The monitor's watch, as `--crash-monitor` runs it: take the app's key, serve the app's
+/// connection, watch the app's process, and wait for what ends it. The app's process is watched
+/// through this process's standard input, a pipe whose other end only the app holds
+/// ([`crate::client::Reporter::start`] makes it): the key comes over it first, and Windows closes
+/// it when the app's process ends, however it ends, so the monitor learns it at once, with no
+/// call into Windows and nothing to poll. The port goes back over the standard output.
+pub fn watch(m: &MonitorArgs) -> Outcome {
+    watch_with(m, std::io::stdin(), std::io::stdout(), PARENT_GRACE)
+}
+
+/// [`watch`], with the app's end of the pipe read from `parent`, the port told to `app`, and
+/// `grace` for [`PARENT_GRACE`].
+fn watch_with(
+    m: &MonitorArgs,
+    mut parent: impl Read + Send + 'static,
+    mut app: impl Write + Send + 'static,
+    grace: Duration,
+) -> Outcome {
+    // The key first: an app gone before it gave it had no crash to report.
+    let key = match loopback::read_key_line(&mut parent) {
+        Ok(key) => key,
+        Err(e) => {
+            tracing::info!("crash monitor: no key from the app ({e})");
+            return Outcome::Closed;
+        }
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    {
+        let (data, events, failed) = (m.data.clone(), tx.clone(), tx.clone());
+        let parent = m.parent;
+        let ready = move |port: u16| {
+            app.write_all(loopback::port_line(port).as_bytes())?;
+            app.flush()
+        };
+        let spawned = std::thread::Builder::new()
+            .name("crash monitor serve".into())
+            .spawn(move || {
+                if let Err(e) = serve(key, &data, parent, events, ready) {
+                    // The app can't connect: say so, rather than waiting beside it as a second
+                    // process that can never report anything.
+                    let _ = failed.send(Event::ServeFailed(e));
+                }
+            });
+        if let Err(e) = spawned {
+            return Outcome::Failed(format!("no thread to serve the app: {e}"));
+        }
+    }
+    // An app that died before it connected never disconnects: leave once it is gone.
+    let watching = std::thread::Builder::new()
+        .name("crash monitor parent".into())
+        .spawn(move || {
+            wait_for_end(parent);
+            std::thread::sleep(grace);
+            let _ = tx.send(Event::ParentGone);
+        });
+    if let Err(e) = watching {
+        tracing::warn!("crash monitor: the app's process isn't watched ({e})");
+    }
+    loop {
+        match rx.recv() {
+            Ok(Event::Dump { path, kind, notes }) => {
+                tracing::warn!("crash monitor: {} report", kind.word());
+                return Outcome::Dump {
+                    dump: Some(path),
+                    kind,
+                    notes: Box::new(notes),
+                    events: rx,
+                };
+            }
+            Ok(Event::DumpFailed { kind, notes, error }) => {
+                tracing::error!("crash monitor: no dump ({error})");
+                return Outcome::Dump {
+                    dump: None,
+                    kind,
+                    notes: Box::new(notes),
+                    events: rx,
+                };
+            }
+            Ok(Event::Gone { clean, notes }) => {
+                if !clean && notes.ending {
+                    tracing::info!("crash monitor: the app left as Windows ended the session");
+                    return Outcome::Closed;
+                }
+                if !clean && notes.session.is_some() {
+                    let made = report::make(None, Kind::Exit, notes, &m.data, &[]);
+                    tracing::warn!("Mister Cleaner ended unexpectedly: {}", made.path.display());
+                    return Outcome::Exited(Box::new(made));
+                }
+                return Outcome::Closed;
+            }
+            Ok(Event::ParentGone) => {
+                tracing::info!("crash monitor: the app went before it connected");
+                return Outcome::Closed;
+            }
+            Ok(Event::Recovered) => {}
+            Ok(Event::ServeFailed(e)) => {
+                tracing::error!("crash monitor: {e}");
+                return Outcome::Failed(e);
+            }
+            Err(_) => return Outcome::Closed,
+        }
+    }
+}
+
+/// Read `parent` until its other end is closed (an end of file, or an error other than an
+/// interruption).
+fn wait_for_end(mut parent: impl Read) {
+    let mut buf = [0u8; 64];
+    loop {
+        match parent.read(&mut buf) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

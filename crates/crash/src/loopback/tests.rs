@@ -1,0 +1,401 @@
+use super::*;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// What the handler heard, for the tests.
+#[derive(Default)]
+struct Heard {
+    messages: Vec<(u32, Vec<u8>)>,
+    connected: usize,
+    disconnected: usize,
+    dumps: usize,
+    files: usize,
+}
+
+struct Record(Arc<Mutex<Heard>>, PathBuf);
+
+impl Handler for Record {
+    fn create_minidump_file(&self) -> io::Result<(File, PathBuf)> {
+        self.0.lock().unwrap().files += 1;
+        let path = self.1.join("test.dmp");
+        Ok((File::create(&path)?, path))
+    }
+    fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
+        if result.is_ok() {
+            self.0.lock().unwrap().dumps += 1;
+        }
+        LoopAction::Continue
+    }
+    fn on_message(&self, kind: u32, buffer: Vec<u8>) {
+        self.0.lock().unwrap().messages.push((kind, buffer));
+    }
+    fn on_client_connected(&self, _: usize) -> LoopAction {
+        self.0.lock().unwrap().connected += 1;
+        LoopAction::Continue
+    }
+    fn on_client_disconnected(&self, n: usize) -> LoopAction {
+        self.0.lock().unwrap().disconnected += 1;
+        if n == 0 {
+            LoopAction::Exit
+        } else {
+            LoopAction::Continue
+        }
+    }
+}
+
+/// A monitor serving this test's process on a thread of its own, its key, and its port once it
+/// listens.
+struct Monitor {
+    heard: Arc<Mutex<Heard>>,
+    key: Key,
+    port: u16,
+    served: std::thread::JoinHandle<Result<(), String>>,
+}
+
+fn monitor(dir: &Path) -> Monitor {
+    let heard = Arc::new(Mutex::new(Heard::default()));
+    let key = new_key().unwrap();
+    let (told, port) = mpsc::channel();
+    let served = {
+        let handler = Box::new(Record(heard.clone(), dir.to_path_buf()));
+        std::thread::spawn(move || {
+            serve(key, std::process::id(), handler, move |p| {
+                told.send(p).map_err(io::Error::other)
+            })
+        })
+    };
+    let port = port
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the monitor never said its port");
+    Monitor {
+        heard,
+        key,
+        port,
+        served,
+    }
+}
+
+impl Monitor {
+    fn client(&self) -> Client {
+        Client::connect(self.port, &self.key).expect("the app's connection")
+    }
+
+    /// The app has left: the monitor ends.
+    fn ended(self) -> Arc<Mutex<Heard>> {
+        self.served.join().unwrap().unwrap();
+        self.heard
+    }
+}
+
+fn context(pid: u32) -> crash_handler::CrashContext {
+    crash_handler::CrashContext {
+        exception_pointers: std::ptr::null(),
+        process_id: pid,
+        thread_id: 0,
+        exception_code: 0,
+    }
+}
+
+/// HMAC-SHA256 as RFC 4231 gives it (its test case 2).
+#[test]
+fn hmac_is_rfc_4231s() {
+    let mac = hmac(b"Jefe", &[b"what do ya want ", b"for nothing?"]);
+    let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        hex,
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+}
+
+/// The key goes over the monitor's standard input as one line, read a byte at a time so what
+/// follows it in the pipe stays there; anything else is refused.
+#[test]
+fn the_key_line_reads_back_and_nothing_else_does() {
+    let key: Key = std::array::from_fn(|i| i as u8 * 7);
+    let mut pipe = io::Cursor::new(format!("{}rest", key_line(&key)).into_bytes());
+    assert_eq!(read_key_line(&mut pipe).unwrap(), key);
+    let mut rest = String::new();
+    pipe.read_to_string(&mut rest).unwrap();
+    assert_eq!(rest, "rest");
+    for bad in [
+        "",
+        "\n",
+        "00ff\n",
+        &format!("{}00\n", key_line(&key).trim()),
+        &"zz".repeat(KEY).to_string(),
+        &format!("{}\n", "zz".repeat(KEY)),
+        &"0".repeat(10_000),
+    ] {
+        assert!(
+            read_key_line(&mut io::Cursor::new(bad.as_bytes())).is_err(),
+            "{bad:?}"
+        );
+    }
+    // The app gone before its key: the pipe's end.
+    let e = read_key_line(&mut io::empty()).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
+}
+
+#[test]
+fn the_port_line_reads_back_and_nothing_else_does() {
+    assert_eq!(
+        read_port_line(&mut io::Cursor::new(port_line(51234))).unwrap(),
+        51234
+    );
+    for bad in [
+        "",
+        "\n",
+        "MCLPORT\n",
+        "MCLPORT 0\n",
+        "MCLPORT x\n",
+        "51234\n",
+        "PORT 1\n",
+    ] {
+        assert!(
+            read_port_line(&mut io::Cursor::new(bad.as_bytes())).is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dump_request_reads_back() {
+    let req = DumpRequest {
+        exception_pointers: 0x1234_5678_9abc,
+        process_id: 42,
+        thread_id: 7,
+        exception_code: 0xC000_0005_u32 as i32,
+    };
+    let mut b = [0u8; DUMP_REQUEST];
+    b[..8].copy_from_slice(&req.exception_pointers.to_le_bytes());
+    b[8..12].copy_from_slice(&req.process_id.to_le_bytes());
+    b[12..16].copy_from_slice(&req.thread_id.to_le_bytes());
+    b[16..20].copy_from_slice(&req.exception_code.to_le_bytes());
+    assert_eq!(DumpRequest::read(&b), Some(req));
+    assert_eq!(DumpRequest::read(&b[..19]), None);
+}
+
+/// The app's messages reach the handler in order, a ping waits for them, and the app's leaving
+/// ends the monitor.
+#[test]
+fn messages_and_leaving_go_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    let app = m.client();
+    app.send_message(1, b"{\"a\":1}").unwrap();
+    app.send_message(7, vec![b'x'; 30_000]).unwrap();
+    app.ping().unwrap();
+    {
+        let h = m.heard.lock().unwrap();
+        assert_eq!(h.connected, 1);
+        assert_eq!(h.messages.len(), 2);
+        assert_eq!(h.messages[0], (1, b"{\"a\":1}".to_vec()));
+        assert_eq!(h.messages[1].0, 7);
+        assert_eq!(h.messages[1].1.len(), 30_000);
+    }
+    drop(app);
+    assert_eq!(m.ended().lock().unwrap().disconnected, 1);
+}
+
+/// A program without the key (any program can connect to 127.0.0.1, an unelevated one beside
+/// an elevated monitor too) is closed unheard: its messages and dump requests go nowhere. The
+/// app's own connection is served after it.
+#[test]
+fn a_client_without_the_key_is_closed_unheard() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    // With a wrong key, the monitor's proof doesn't check out: the client says nothing more.
+    let mut wrong = m.key;
+    wrong[0] ^= 1;
+    let e = Client::connect(m.port, &wrong)
+        .err()
+        .expect("a wrong key connected");
+    assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+    // One that answers the monitor's challenge with anything is closed before a message.
+    let mut stranger = TcpStream::connect((Ipv4Addr::LOCALHOST, m.port)).unwrap();
+    stranger.write_all(MAGIC).unwrap();
+    stranger.write_all(&[7u8; KEY]).unwrap();
+    let mut answer = [0u8; KEY * 2];
+    stranger.read_exact(&mut answer).unwrap();
+    stranger.write_all(&[0u8; KEY]).unwrap();
+    // A dump request and a message as if welcomed; the monitor closes the connection instead.
+    let mut req = [0u8; DUMP_REQUEST];
+    req[8..12].copy_from_slice(&std::process::id().to_le_bytes());
+    let _ = stranger.write_all(&header(CRASH, DUMP_REQUEST as u32));
+    let _ = stranger.write_all(&req);
+    let _ = stranger.write_all(&header(USER + 1, 2));
+    let _ = stranger.write_all(b"{}");
+    stranger
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut welcome = [0u8; 1];
+    assert!(
+        !matches!(stranger.read(&mut welcome), Ok(1)),
+        "the monitor welcomed a client without the key"
+    );
+    let app = m.client();
+    app.ping().unwrap();
+    {
+        let h = m.heard.lock().unwrap();
+        assert!(h.messages.is_empty(), "a stranger's message was heard");
+        assert_eq!(h.files, 0, "a stranger's dump request was acted on");
+        assert_eq!(h.connected, 1, "a stranger was counted as the app");
+    }
+    drop(app);
+    m.ended();
+}
+
+/// A listener on the monitor's port that isn't the monitor (it doesn't hold the key) can't make
+/// the app talk to it: the app sends its challenge, sees no proof, and sends nothing else, its
+/// own proof included.
+#[test]
+fn a_listener_without_the_key_is_told_nothing() {
+    let impostor = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = impostor.local_addr().unwrap().port();
+    let heard = std::thread::spawn(move || {
+        let (mut s, _) = impostor.accept().unwrap();
+        let mut first = [0u8; MAGIC.len() + KEY];
+        s.read_exact(&mut first).unwrap();
+        // Anything for a proof, then whatever the app says next.
+        s.write_all(&[9u8; KEY * 2]).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest);
+        rest
+    });
+    let key = new_key().unwrap();
+    let e = Client::connect(port, &key)
+        .err()
+        .expect("connected to an impostor");
+    assert_eq!(e.kind(), io::ErrorKind::PermissionDenied);
+    assert!(
+        heard.join().unwrap().is_empty(),
+        "the app said more to a listener that didn't prove itself"
+    );
+}
+
+/// A dump asked for another process than the app's is refused before a file is made: no dump,
+/// and the answer still comes (the asking thread doesn't hang).
+#[test]
+fn a_dump_of_another_process_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    let app = m.client();
+    app.request_dump(&context(std::process::id().wrapping_add(4)))
+        .unwrap();
+    {
+        let h = m.heard.lock().unwrap();
+        assert_eq!(h.dumps, 0);
+        assert_eq!(h.files, 0, "a file was made for another process's dump");
+    }
+    drop(app);
+    m.ended();
+}
+
+/// A dump of the app itself (here: this test's process, with no exception) is written.
+#[test]
+fn a_dump_of_the_app_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    let app = m.client();
+    app.request_dump(&context(std::process::id())).unwrap();
+    assert_eq!(m.heard.lock().unwrap().dumps, 1);
+    let size = std::fs::metadata(dir.path().join("test.dmp"))
+        .unwrap()
+        .len();
+    assert!(size > 1000, "a dump of {size} bytes");
+    drop(app);
+    m.ended();
+}
+
+/// A monitor that takes the dump request and never answers (stuck, or gone without closing)
+/// doesn't hold the crashed app for ever: the wait ends with an error.
+#[test]
+fn a_dump_never_answered_is_given_up() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let key = new_key().unwrap();
+    let stuck = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        assert!(hello(&mut s, &key).unwrap());
+        s.write_all(&[WELCOME]).unwrap();
+        s.set_read_timeout(None).unwrap();
+        let (kind, size) = read_header(&mut s).unwrap();
+        assert_eq!((kind, size), (CRASH, DUMP_REQUEST as u32));
+        // Never answered; held open until the app has given up.
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest);
+    });
+    let mut app = Client::connect(port, &key).unwrap();
+    app.dump_within = Duration::from_millis(300);
+    let started = Instant::now();
+    assert!(app.request_dump(&context(std::process::id())).is_err());
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "waited {:?} for a dump that never came",
+        started.elapsed()
+    );
+    drop(app);
+    stuck.join().unwrap();
+}
+
+/// Connections that say nothing take a thread each while they may still prove themselves: past
+/// [`MAX_PENDING`] of them, a new one is closed at once. Once they are gone, the app connects.
+#[test]
+fn too_many_silent_connections_are_closed_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    let silent: Vec<TcpStream> = (0..MAX_PENDING)
+        .map(|_| TcpStream::connect((Ipv4Addr::LOCALHOST, m.port)).unwrap())
+        .collect();
+    // Each is taken in turn: a ping-less wait until all have their thread.
+    let limit = Instant::now() + Duration::from_secs(5);
+    loop {
+        let more = TcpStream::connect((Ipv4Addr::LOCALHOST, m.port)).unwrap();
+        more.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let started = Instant::now();
+        let closed = matches!((&more).read(&mut [0u8; 1]), Ok(0) | Err(_));
+        if closed && started.elapsed() < Duration::from_secs(1) {
+            break;
+        }
+        assert!(
+            Instant::now() < limit,
+            "a connection past the limit was given a thread"
+        );
+    }
+    drop(silent);
+    // The silent ones' threads end at their hello's limit; the app then connects.
+    let limit = Instant::now() + HELLO_WITHIN * 3;
+    let app = loop {
+        match Client::connect(m.port, &m.key) {
+            Ok(c) => break c,
+            Err(e) if Instant::now() > limit => panic!("the app never connected: {e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    app.ping().unwrap();
+    drop(app);
+    m.ended();
+}
+
+/// A message larger than the app ever sends closes its connection before anything is allocated
+/// for it; the app's side refuses to send one.
+#[test]
+fn a_message_past_the_limit_closes_the_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    let app = m.client();
+    assert!(
+        app.send_message(1, vec![0u8; MAX_MESSAGE as usize + 1])
+            .is_err()
+    );
+    // Its header alone, as another program would send it.
+    (&app.stream)
+        .write_all(&header(USER + 1, MAX_MESSAGE + 1))
+        .unwrap();
+    assert!(app.ping().is_err(), "the connection stayed open");
+    assert!(m.heard.lock().unwrap().messages.is_empty());
+    drop(app);
+    m.ended();
+}

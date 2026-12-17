@@ -1,0 +1,588 @@
+//! The app and its monitor over a TCP connection on 127.0.0.1, each proving itself to the other
+//! with a key only the two of them hold.
+//!
+//! - **The key:** 32 random bytes the app makes and hands its monitor over the monitor's standard
+//!   input, a pipe whose other end only the app holds ([`key_line`], [`read_key_line`]). It is
+//!   never written to a file, a command line or the connection.
+//! - **Where:** the monitor listens on 127.0.0.1 (never another address: nothing outside the
+//!   computer can reach it, and Windows' firewall never asks) on a port the system picks, and
+//!   tells the app which over its standard output, the other pipe only the two hold
+//!   ([`port_line`], [`read_port_line`]). Nothing is read from a file anyone could put in place.
+//! - **Who:** each connection starts with a challenge both ways ([`hello`]): the monitor answers
+//!   the app's random challenge with an HMAC-SHA256 of it under the key before the app says
+//!   anything, and the app answers the monitor's the same way before the monitor hears a
+//!   message. A program that isn't the monitor can't make the app talk to it; one that isn't the
+//!   app (any program can connect to 127.0.0.1, an unelevated one beside an elevated monitor
+//!   too) is closed unheard, and the key never crosses the connection.
+//! - **What:** a dump is written only of the app the monitor watches (`--parent`): a request
+//!   naming another process is answered, and nothing is opened or written.
+//! - **How much:** a few connections at a time may be proving themselves ([`MAX_PENDING`]; more
+//!   are closed at once), each within [`HELLO_WITHIN`]; a message is at most [`MAX_MESSAGE`],
+//!   checked before anything is allocated for it; the app waits for an answer at most
+//!   [`PING_WITHIN`], or [`DUMP_WITHIN`] for a dump.
+//!
+//! This is the only way the two meet, on every Windows from 7 on. (Mister Download Manager, which
+//! this is adapted from, uses minidumper's Unix domain socket where Windows has one; a socket's
+//! client can't be told from another program of the same account, and a socket path can be too
+//! long to open.) Adapted from Mister Download Manager's `crates/crash/src/loopback.rs` (its
+//! #2649).
+//!
+//! The messages after the hello are minidumper's (a kind and a length, then the body; a dump
+//! request is the crashed thread's `EXCEPTION_POINTERS` address, process, thread and exception
+//! code, and the monitor writes the dump with minidump-writer as minidumper's server does): a
+//! connection that asked for a dump is closed after it.
+
+use std::fs::File;
+use std::io::{self, IoSlice, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use sha2::Digest;
+
+/// minidumper's message kinds (its `ipc.rs`): the same numbers, so the messages read the same.
+const CRASH: u32 = 0;
+const CRASH_ACK: u32 = 1;
+const PING: u32 = 2;
+const PONG: u32 = 3;
+/// The app's own kinds (`send_message`) come after minidumper's.
+const USER: u32 = 4;
+
+/// What a connection sends first: this, then its challenge.
+const MAGIC: &[u8; 8] = b"MCLCRSH2";
+/// The key's length, and a challenge's, and a proof's (an HMAC-SHA256).
+pub const KEY: usize = 32;
+/// The key the app and its monitor share.
+pub type Key = [u8; KEY];
+/// The monitor's answer once the app has proved itself.
+const WELCOME: u8 = 1;
+/// What each side's proof is made of, besides the two challenges: never the same for both.
+const MONITOR_PROOF: &[u8] = b"Mister Cleaner crash monitor";
+const APP_PROOF: &[u8] = b"Mister Cleaner app";
+/// How long a connection may take to prove itself, and the app to hear the monitor's proof.
+pub const HELLO_WITHIN: Duration = Duration::from_secs(3);
+/// The most connections proving themselves at once. The app makes one at a time; more are
+/// another program's, closed at once rather than given a thread each.
+pub const MAX_PENDING: usize = 4;
+/// The largest message read: the app's are a few kB (its log's last lines, 24 kB; a panic's
+/// backtrace); more is no message of the app's.
+pub const MAX_MESSAGE: u32 = 1 << 20;
+/// How long the app waits for the monitor to answer a ping.
+pub const PING_WITHIN: Duration = Duration::from_secs(10);
+/// How long the app waits for its dump to be written. A dump of every thread takes a second or
+/// two; a monitor that takes longer is stuck, and the crashed app ends without its report
+/// rather than hanging.
+pub const DUMP_WITHIN: Duration = Duration::from_secs(60);
+/// A dump request: `EXCEPTION_POINTERS` (as 64 bits on both processors), process, thread, code.
+const DUMP_REQUEST: usize = 8 + 4 + 4 + 4;
+/// What the monitor's port line starts with.
+const PORT_WORD: &str = "MCLPORT";
+
+/// A new key, from the system's random numbers.
+pub fn new_key() -> io::Result<Key> {
+    let mut key = [0u8; KEY];
+    getrandom::fill(&mut key).map_err(|e| io::Error::other(format!("no random key: {e}")))?;
+    Ok(key)
+}
+
+/// The key as the app writes it to its monitor's standard input: hex, one line.
+pub fn key_line(key: &Key) -> String {
+    let mut s: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    s.push('\n');
+    s
+}
+
+/// Read the key line from the monitor's standard input, a byte at a time so nothing after it is
+/// taken (the pipe's end is watched after it). Anything but a key's line is refused.
+pub fn read_key_line(from: &mut impl Read) -> io::Result<Key> {
+    let line = read_line(from, KEY * 2 + 1)?;
+    let hex = line.trim_end_matches('\r').as_bytes();
+    if hex.len() != KEY * 2 {
+        return Err(bad("the app's key"));
+    }
+    let mut key = [0u8; KEY];
+    for (i, pair) in hex.chunks(2).enumerate() {
+        let s = std::str::from_utf8(pair).map_err(|_| bad("the app's key"))?;
+        key[i] = u8::from_str_radix(s, 16).map_err(|_| bad("the app's key"))?;
+    }
+    Ok(key)
+}
+
+/// The port as the monitor writes it to its standard output: one line.
+pub fn port_line(port: u16) -> String {
+    format!("{PORT_WORD} {port}\n")
+}
+
+/// Read the monitor's port line from its standard output.
+pub fn read_port_line(from: &mut impl Read) -> io::Result<u16> {
+    let line = read_line(from, 32)?;
+    line.trim_end_matches('\r')
+        .strip_prefix(PORT_WORD)
+        .and_then(|rest| rest.strip_prefix(' '))
+        .and_then(|p| p.parse::<u16>().ok())
+        .filter(|p| *p != 0)
+        .ok_or_else(|| bad("the monitor's port"))
+}
+
+/// One line of at most `max` bytes before its `\n`, read a byte at a time. An end before the
+/// line's end is `UnexpectedEof`: the other side went before it said it.
+fn read_line(from: &mut impl Read, max: usize) -> io::Result<String> {
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match from.read(&mut byte) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(_) if byte[0] == b'\n' => break,
+            Ok(_) if line.len() >= max => return Err(bad("a line too long")),
+            Ok(_) => line.push(byte[0]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    String::from_utf8(line).map_err(|_| bad("a line that isn't text"))
+}
+
+fn bad(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("unexpected {what}"))
+}
+
+/// HMAC-SHA256 (RFC 2104) of `parts`, one after the other, under `key` (at most a block long).
+fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    debug_assert!(key.len() <= BLOCK);
+    let mut padded = [0u8; BLOCK];
+    padded[..key.len()].copy_from_slice(key);
+    let pad = |with: u8| padded.map(|b| b ^ with);
+    let mut inner = sha2::Sha256::new();
+    inner.update(pad(0x36));
+    for p in parts {
+        inner.update(p);
+    }
+    let mut outer = sha2::Sha256::new();
+    outer.update(pad(0x5c));
+    outer.update(inner.finalize());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer.finalize());
+    out
+}
+
+/// Compared without stopping at the first difference.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn header(kind: u32, size: u32) -> [u8; 8] {
+    let mut h = [0u8; 8];
+    h[..4].copy_from_slice(&kind.to_ne_bytes());
+    h[4..].copy_from_slice(&size.to_ne_bytes());
+    h
+}
+
+fn read_header(stream: &mut impl Read) -> io::Result<(u32, u32)> {
+    let mut h = [0u8; 8];
+    stream.read_exact(&mut h)?;
+    let word = |i: usize| u32::from_ne_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
+    Ok((word(0), word(4)))
+}
+
+/// What the monitor does with what the app sends: minidumper's `ServerHandler`, the parts this
+/// connection uses.
+pub trait Handler: Send + Sync {
+    /// A new file for a dump, and its path.
+    fn create_minidump_file(&self) -> io::Result<(File, PathBuf)>;
+    /// The dump asked for was written to the file (or failed: why).
+    fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction;
+    /// One of the app's messages.
+    fn on_message(&self, kind: u32, buffer: Vec<u8>);
+    /// A connection proved itself; `clients` are open now.
+    fn on_client_connected(&self, _clients: usize) -> LoopAction {
+        LoopAction::Continue
+    }
+    /// A proved connection closed; `clients` are still open.
+    fn on_client_disconnected(&self, _clients: usize) -> LoopAction {
+        LoopAction::Continue
+    }
+}
+
+/// Whether the monitor goes on serving after an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopAction {
+    Continue,
+    Exit,
+}
+
+/// The app's side of the connection.
+pub struct Client {
+    stream: TcpStream,
+    /// How long a dump's answer is waited for ([`DUMP_WITHIN`]; shorter in tests).
+    dump_within: Duration,
+}
+
+impl Client {
+    /// Connect to the monitor on `port` and prove it is the one holding `key`, and this the
+    /// app. Nothing listening yet is the monitor starting (`ConnectionRefused`: the app tries
+    /// again). A listener that can't prove itself is `PermissionDenied`, and is told nothing.
+    pub fn connect(port: u16, key: &Key) -> io::Result<Client> {
+        let mut stream = TcpStream::connect_timeout(
+            &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            HELLO_WITHIN,
+        )?;
+        let _ = stream.set_nodelay(true);
+        stream.set_read_timeout(Some(HELLO_WITHIN))?;
+        stream.set_write_timeout(Some(HELLO_WITHIN))?;
+        let ours = new_key()?;
+        let mut hello = [0u8; MAGIC.len() + KEY];
+        hello[..MAGIC.len()].copy_from_slice(MAGIC);
+        hello[MAGIC.len()..].copy_from_slice(&ours);
+        stream.write_all(&hello)?;
+        // The monitor's challenge and its proof.
+        let mut answer = [0u8; KEY * 2];
+        stream.read_exact(&mut answer)?;
+        let (theirs, proof) = answer.split_at(KEY);
+        if !same(proof, &hmac(key, &[MONITOR_PROOF, &ours, theirs])) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the listener on the monitor's port didn't prove it is the monitor",
+            ));
+        }
+        stream.write_all(&hmac(key, &[APP_PROOF, &ours, theirs]))?;
+        let mut welcome = [0u8; 1];
+        stream.read_exact(&mut welcome)?;
+        if welcome[0] != WELCOME {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the monitor didn't take the connection",
+            ));
+        }
+        // A send that can't go out in this long is a monitor that stopped reading.
+        stream.set_write_timeout(Some(PING_WITHIN))?;
+        Ok(Client {
+            stream,
+            dump_within: DUMP_WITHIN,
+        })
+    }
+
+    /// One message: its header and body in one send, as minidumper sends its own (messages
+    /// from several threads don't mix).
+    fn send(&self, kind: u32, body: &[u8]) -> io::Result<()> {
+        let size = u32::try_from(body.len())
+            .ok()
+            .filter(|s| *s <= MAX_MESSAGE)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "message too large"))?;
+        let h = header(kind, size);
+        let mut bufs = [IoSlice::new(&h), IoSlice::new(body)];
+        let mut bufs = &mut bufs[..];
+        let mut stream = &self.stream;
+        while !bufs.is_empty() {
+            let n = stream.write_vectored(bufs)?;
+            if n == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            IoSlice::advance_slices(&mut bufs, n);
+        }
+        Ok(())
+    }
+
+    /// The monitor's answer `want`, within `within`.
+    fn answer(&self, want: u32, within: Duration) -> io::Result<()> {
+        self.stream.set_read_timeout(Some(within))?;
+        let mut stream = &self.stream;
+        let (kind, _) = read_header(&mut stream)?;
+        if kind == want {
+            Ok(())
+        } else {
+            Err(bad("answer from the monitor"))
+        }
+    }
+
+    /// minidumper's `send_message`.
+    pub fn send_message(&self, kind: u32, buf: impl AsRef<[u8]>) -> io::Result<()> {
+        let kind = kind
+            .checked_add(USER)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "message kind"))?;
+        self.send(kind, buf.as_ref())
+    }
+
+    /// minidumper's `ping`: answered once the monitor has read everything sent before it, within
+    /// [`PING_WITHIN`].
+    pub fn ping(&self) -> io::Result<()> {
+        self.send(PING, &[])?;
+        self.answer(PONG, PING_WITHIN)
+    }
+
+    /// minidumper's `request_dump`: the monitor writes this process's dump at `context`, and
+    /// answers when it is done (an error past [`DUMP_WITHIN`]). Nothing allocated: a crash
+    /// handler calls it.
+    pub fn request_dump(&self, context: &crash_handler::CrashContext) -> io::Result<()> {
+        let mut req = [0u8; DUMP_REQUEST];
+        req[..8].copy_from_slice(&(context.exception_pointers as usize as u64).to_le_bytes());
+        req[8..12].copy_from_slice(&context.process_id.to_le_bytes());
+        req[12..16].copy_from_slice(&context.thread_id.to_le_bytes());
+        req[16..20].copy_from_slice(&context.exception_code.to_le_bytes());
+        self.send(CRASH, &req)?;
+        self.answer(CRASH_ACK, self.dump_within)
+    }
+}
+
+/// A dump request as the app sent it.
+#[derive(Debug, PartialEq, Eq)]
+struct DumpRequest {
+    exception_pointers: u64,
+    process_id: u32,
+    thread_id: u32,
+    exception_code: i32,
+}
+
+impl DumpRequest {
+    fn read(b: &[u8]) -> Option<DumpRequest> {
+        let b: &[u8; DUMP_REQUEST] = b.try_into().ok()?;
+        let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+        let mut ptr = [0u8; 8];
+        ptr.copy_from_slice(&b[..8]);
+        Some(DumpRequest {
+            exception_pointers: u64::from_le_bytes(ptr),
+            process_id: u32_at(8),
+            thread_id: u32_at(12),
+            exception_code: u32_at(16) as i32,
+        })
+    }
+}
+
+/// What the connections share.
+struct Shared {
+    handler: Box<dyn Handler>,
+    key: Key,
+    /// The app's process: the only one whose dump is written.
+    parent: u32,
+    /// Proved connections open.
+    clients: AtomicUsize,
+    /// Connections still proving themselves.
+    pending: AtomicUsize,
+    done: AtomicBool,
+    exit: mpsc::Sender<()>,
+}
+
+impl Shared {
+    fn exit(&self) {
+        self.done.store(true, Ordering::Release);
+        let _ = self.exit.send(());
+    }
+}
+
+/// One connection proving itself, counted until it is dropped.
+struct Pending(Arc<Shared>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Listen on 127.0.0.1 for the app holding `key`, tell it the port through `ready` (the
+/// monitor's standard output), and serve it with `handler` until the handler says to stop, as
+/// minidumper's `Server::run` does. Only `parent`'s dumps are written.
+pub fn serve(
+    key: Key,
+    parent: u32,
+    handler: Box<dyn Handler>,
+    ready: impl FnOnce(u16) -> io::Result<()>,
+) -> Result<(), String> {
+    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+        .map_err(|e| format!("no port on 127.0.0.1: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    ready(port).map_err(|e| format!("the app wasn't told the port: {e}"))?;
+    tracing::info!("crash monitor: listening on 127.0.0.1");
+    let (exit, exited) = mpsc::channel();
+    let shared = Arc::new(Shared {
+        handler,
+        key,
+        parent,
+        clients: AtomicUsize::new(0),
+        pending: AtomicUsize::new(0),
+        done: AtomicBool::new(false),
+        exit,
+    });
+    let accepting = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("crash monitor accept".into())
+            .spawn(move || {
+                for conn in listener.incoming() {
+                    if shared.done.load(Ordering::Acquire) {
+                        return;
+                    }
+                    match conn {
+                        Ok(stream) => accept(stream, &shared),
+                        Err(e) => tracing::warn!("crash monitor: a connection failed: {e}"),
+                    }
+                }
+            })
+            .map_err(|e| e.to_string())
+    };
+    match accepting {
+        Ok(_) => {
+            let _ = exited.recv();
+            // The accepting thread waits for a connection: one wakes it, and it ends.
+            let _ = TcpStream::connect_timeout(
+                &SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+                Duration::from_secs(1),
+            );
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Take a new connection: a thread of its own, unless [`MAX_PENDING`] are already proving
+/// themselves (then it is closed at once, unheard).
+fn accept(stream: TcpStream, shared: &Arc<Shared>) {
+    if shared.pending.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING {
+        shared.pending.fetch_sub(1, Ordering::AcqRel);
+        tracing::warn!("crash monitor: too many connections proving themselves; one was closed");
+        return;
+    }
+    let pending = Pending(shared.clone());
+    let spawned = std::thread::Builder::new()
+        .name("crash monitor connection".into())
+        .spawn(move || connection(stream, pending));
+    // A thread that couldn't start dropped its closure, and the count with it.
+    if let Err(e) = spawned {
+        tracing::error!("crash monitor: no thread for a connection: {e}");
+    }
+}
+
+/// The monitor's side of the hello: the app's challenge, the monitor's challenge and proof, the
+/// app's proof. True when the app proved itself.
+fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
+    stream.set_read_timeout(Some(HELLO_WITHIN))?;
+    stream.set_write_timeout(Some(HELLO_WITHIN))?;
+    let mut first = [0u8; MAGIC.len() + KEY];
+    stream.read_exact(&mut first)?;
+    if !same(&first[..MAGIC.len()], MAGIC) {
+        return Ok(false);
+    }
+    let theirs = &first[MAGIC.len()..];
+    let ours = new_key()?;
+    let mut answer = [0u8; KEY * 2];
+    answer[..KEY].copy_from_slice(&ours);
+    answer[KEY..].copy_from_slice(&hmac(key, &[MONITOR_PROOF, theirs, &ours]));
+    stream.write_all(&answer)?;
+    let mut proof = [0u8; KEY];
+    stream.read_exact(&mut proof)?;
+    Ok(same(&proof, &hmac(key, &[APP_PROOF, theirs, &ours])))
+}
+
+/// Serve one connection: its hello first, then its messages until it closes.
+fn connection(mut stream: TcpStream, pending: Pending) {
+    let shared = pending.0.clone();
+    let _ = stream.set_nodelay(true);
+    let proved = matches!(hello(&mut stream, &shared.key), Ok(true));
+    drop(pending);
+    if !proved {
+        tracing::warn!("crash monitor: a connection that didn't prove itself was closed");
+        return;
+    }
+    if stream.write_all(&[WELCOME]).is_err()
+        || stream.set_read_timeout(None).is_err()
+        || stream.set_write_timeout(None).is_err()
+    {
+        return;
+    }
+    let handler = shared.handler.as_ref();
+    let clients = shared.clients.fetch_add(1, Ordering::AcqRel) + 1;
+    if handler.on_client_connected(clients) == LoopAction::Exit {
+        shared.exit();
+        return;
+    }
+    while let Ok((kind, size)) = read_header(&mut stream) {
+        // Checked before anything is allocated for it.
+        if size > MAX_MESSAGE {
+            tracing::warn!("crash monitor: a message of {size} bytes: the connection is closed");
+            break;
+        }
+        let mut body = vec![0u8; size as usize];
+        if stream.read_exact(&mut body).is_err() {
+            break;
+        }
+        match kind {
+            CRASH => {
+                let action = dump(&body, &shared);
+                if stream.write_all(&header(CRASH_ACK, 0)).is_err() {
+                    tracing::error!("crash monitor: the dump's answer wasn't sent");
+                }
+                if action == LoopAction::Exit {
+                    shared.exit();
+                    return;
+                }
+                // As minidumper's server: the connection that asked for a dump is done.
+                break;
+            }
+            PING => {
+                if stream.write_all(&header(PONG, 0)).is_err() {
+                    break;
+                }
+            }
+            PONG => {}
+            k if k >= USER => handler.on_message(k - USER, body),
+            _ => {}
+        }
+    }
+    drop(stream);
+    let clients = shared.clients.fetch_sub(1, Ordering::AcqRel) - 1;
+    if handler.on_client_disconnected(clients) == LoopAction::Exit {
+        shared.exit();
+    }
+}
+
+/// Write the dump a request asks for, as minidumper's server does, and tell the handler. A
+/// request for any other process than the app's is refused before anything is opened.
+fn dump(body: &[u8], shared: &Shared) -> LoopAction {
+    let Some(req) = DumpRequest::read(body) else {
+        tracing::error!("crash monitor: a dump request of {} bytes", body.len());
+        return LoopAction::Continue;
+    };
+    if req.process_id != shared.parent {
+        tracing::error!(
+            "crash monitor: a dump of process {} was asked for, not of the app's: refused",
+            req.process_id
+        );
+        return LoopAction::Continue;
+    }
+    let handler = shared.handler.as_ref();
+    let (file, path) = match handler.create_minidump_file() {
+        Ok(f) => f,
+        Err(e) => {
+            tracing::error!("crash monitor: no file for the dump: {e}");
+            return LoopAction::Continue;
+        }
+    };
+    handler.on_minidump_created(write_dump(&req, file).map(|file| (file, path)))
+}
+
+/// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
+/// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
+/// (minidump-writer opens the app's process for it and doesn't close that handle: one handle
+/// per dump stays open in the monitor, which ends soon after.)
+#[cfg(windows)]
+fn write_dump(req: &DumpRequest, mut file: File) -> Result<File, String> {
+    let context = crash_handler::CrashContext {
+        exception_pointers: req.exception_pointers as usize as *const _,
+        process_id: req.process_id,
+        thread_id: req.thread_id,
+        exception_code: req.exception_code,
+    };
+    minidump_writer::minidump_writer::MinidumpWriter::dump_crash_context(&context, None, &mut file)
+        .map(|()| file)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Mister Cleaner's dumps are Windows' (minidump-writer's Windows calls).
+#[cfg(not(windows))]
+fn write_dump(_: &DumpRequest, _: File) -> Result<File, String> {
+    Err("dumps are written on Windows only".into())
+}
+
+#[cfg(test)]
+mod tests;

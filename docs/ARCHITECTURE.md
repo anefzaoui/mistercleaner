@@ -6,7 +6,7 @@ are libraries:
 | Crate | What it holds |
 |---|---|
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
-| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports |
+| `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), which the app doesn't use yet |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app doesn't use it yet; the cleaners must leave `<data>\updates` alone |
@@ -31,7 +31,9 @@ move it where Mister Cleaner's folder goes.
 2. A portable copy's `data` folder: a copy is portable when the file `mistercleaner.portable` is
    beside the program (a `data` folder alone is not enough: an elevated app can write one
    anywhere, Program Files included). The folder is made when missing, and must take a test write.
-3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`. One an elevated copy refuses
+   only for who made it or who can change it is set aside and made new (below), rather than
+   passed over for the next: settings never split between the two.
 
 The place taken is made when missing, then held for the run (`win32.rs`): opened without sharing
 delete, so no one can rename, remove or replace it, nor move a folder above it, until the app
@@ -44,6 +46,36 @@ it would stay. From then on the data folder is the path the held folder has, lin
 moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
 elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
 
+A profile's folder refused that way (a profile copied back from a backup, a development copy's
+leftovers, a program that made it first) would otherwise be lost for good: every elevated run
+would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
+`MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
+rule, takes nothing from the old folder, says so in the log, and leaves a note in the new folder
+for the window to show (shown once settings land, #16). Only a folder judged for sure is set
+aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
+whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
+through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
+another program holds open stays as it is, and the next place is used. It is set aside once per
+run: a folder made there again meanwhile is passed over.
+
+The elevated copy renames only what the account's own unelevated programs could already rename,
+so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
+without sharing delete, so neither it nor a folder above it can move from then on) and judged
+through that handle, wherever it really is, whatever path led to it: its owner must be the account
+itself or the Administrators, the system or TrustedInstaller, never another account (a profile
+path the account's own settings point at another account's folder sets nothing aside); and an
+access check of the account's unelevated programs, on the folder and on the folder its final path
+says it is in, must let them delete it (or delete in that folder) and add a folder there. A link
+on the way taken away between the open and the check, or anything else that makes the path say
+something other than the handle, changes nothing: the handle is what is judged. Then the way to
+it is checked for links as well, and it is renamed through the same handle, to a name alone in its
+own folder, never over anything that has that name already.
+
+A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
+be held: the log says so in words, and the folder is used again once that program lets go. A
+folder made at this start (none was there: a first start, or one renamed or removed since the
+last run) is said in the log too, and one made in place of a folder set aside says that instead.
+
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
 inherited, and owned by the Administrators when Mister Cleaner runs elevated: full control for
@@ -51,6 +83,11 @@ the Administrators and the system; for the account, read only when Mister Cleane
 read the log but can't add, change or remove anything in the folder, nor rewrite its rule; the
 folder above it is theirs, so the hold is what keeps the folder itself where it is), full control
 in a development copy that isn't elevated. No one else.
+
+The places for Mister Cleaner's other folders of its own (backups, tools: `writable.rs`, when
+the data folder's can't be written) are taken the same way before anything is written in them:
+never through a link, held for the run, and, by an elevated copy, refused when the user's
+unelevated programs made them or can change them. The path used is the one the hold gives.
 
 With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
 folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
@@ -84,7 +121,29 @@ The copy lets go of the lock only after the log's last line.
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
 (`C:\Users`, as the account's own variables name it) shows as `~` for this account, in its long
-or short (8.3) form, and as `<user>` for any other account.
+or short (8.3) form, and as `<user>` for any other account. The account's folders are also found
+by their real paths, links resolved, asked of the disk once when the log starts: a profile moved
+to another disk by a junction shows as `~` in the data folder's path too, which is written by its
+real path. A share's path is found in either form (`\\server\share\...`, `\\?\UNC\server\...`).
+
+Crash and freeze reports work as Mister Download Manager's do. The app starts a second copy of
+itself, the monitor (`--crash-monitor --data <dir> --parent <pid>`), and never writes its own
+dump: when it crashes, panics or its window stops answering, it asks, and the monitor writes a
+minidump of every thread from outside (`client.rs`, `monitor.rs`), of the app's process only. The
+two meet on 127.0.0.1 (`loopback.rs`): the app hands the monitor a random key over the monitor's
+standard input, the monitor says its port over its standard output (both pipes only the two
+hold), and each connection proves both sides with that key before anything else is said. The
+standard input also tells the monitor the app has ended: Windows closes it however the app ends.
+An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
+was ending the session. A report (`report.rs`, in `<data>\crashes\` beside its `.dmp`, both new
+files, never written through a junction or a link) has a stable signature (the first of Mister
+Cleaner's own functions on the stack that matters), a freeze's verdict (running, waiting,
+starved, over before the snapshot), the stacks named from a release's `.sym` files or the
+program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in
+the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
+dump names only with `--native-debug-info`, and only on a local drive. The app's side (the panic
+hook, the freeze watchdog, starting the monitor, the session's end, the report window) comes
+with its wiring.
 
 ## The change engine (`crates/changes`)
 
@@ -277,6 +336,11 @@ The app's own files:
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon, our own drawing by kind), the resolver that orders an item's sources (its Uninstall entry's `DisplayIcon`, its program, App Paths, `DetectFile`, install folder, then ours), a loader thread and a cache by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe`: Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
+
+Outside `win32.rs` the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
+is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
+(the crash monitor's end-to-end test): it may use `unsafe` in the functions that do it, each
+marked `#[allow(unsafe_code)]` with a comment saying why.
 
 The window is laid out by measured pixel positions, not by egui's flowing layout, so it can match
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which
