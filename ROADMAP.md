@@ -6,8 +6,8 @@ its issue, where the details and the discussion are. Released changes are in
 
 ✅ done · 🔄 being built · 📋 planned · 🔍 looking into it
 
-A pull request that changes what users notice moves its item here in the same pull request (or
-adds it). Keep the statuses true, and the words public-safe: no security details beyond what the
+Every pull request updates this file in the same pull request: it moves its item (or adds it), and
+an internal step adds or ticks a sub-line under the item it belongs to. Keep the statuses true, and the words public-safe: no security details beyond what the
 changelog says.
 
 ## Next version
@@ -18,6 +18,7 @@ changelog says.
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
+  - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 
 ## Later

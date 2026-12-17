@@ -45,8 +45,9 @@ agreed to may be closed, however good the code.
    before the fix is confirmed; CI refuses them. A maintainer closes the issue.
 4. **Show visible changes**: before and after, each changed state. A change with nothing to see
    shows its proof instead (a table, a log) and says so.
-5. **Add a changelog entry** (below) and move the change's line in [ROADMAP.md](ROADMAP.md), for a
-   change people notice.
+5. **Update [ROADMAP.md](ROADMAP.md) in every change:** move its line, or for an internal step add
+   or tick a sub-line under the item it belongs to. A change people notice also adds a changelog
+   entry (below).
 
 What CI checks on every pull request:
 

@@ -10,6 +10,7 @@ where it lives. A pull request that adds such material adds its row.
 | egui and eframe | the egui authors, on the `anefzaoui/egui` fork | MIT or Apache-2.0 | pulled by Cargo from the fork |
 | The logo (`art/Mister Cleaner.png`) and every icon built from it | generated with Google's Nano Banana 3 at the maintainer's direction (`tools/art/gen_logo.py`) | the project's (GPL-3.0-or-later) | `art/`, `crates/app/assets/icons/app/` |
 | The version crate (`mcl-version`) and the data folder, single instance and command channel crate (`mcl-ipc`), adapted and renamed | Mister Download Manager by Ahmed Nefzaoui, <https://github.com/anefzaoui/misterdownloadmanager>, its `crates/version` and `crates/ipc` at commit `f8f341e45b93af20a95890f63752522cb464bbc3` | GPL-3.0-or-later | `crates/version/`, `crates/ipc/` |
+| The log (`crates/crash/src/logs.rs` and its tests), adapted | Mister Download Manager by Ahmed Nefzaoui, <https://github.com/anefzaoui/misterdownloadmanager>, `crates/crash/src/logs.rs` at commit `f8f341e45b93af20a95890f63752522cb464bbc3` | GPL-3.0-or-later | `crates/crash/src/logs.rs`, `crates/crash/src/logs/tests.rs` |
 | Contributor Covenant 2.1 | Contributor Covenant, <https://www.contributor-covenant.org> | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | `CODE_OF_CONDUCT.md` |
 
 Material made for this project by its own contributors needs no row.

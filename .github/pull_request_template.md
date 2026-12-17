@@ -20,8 +20,9 @@ results, a log excerpt) and one line saying why there is nothing to see. -->
 
 ## Changelog and roadmap
 
-<!-- A change users notice: a file in changes/ (CONTRIBUTING.md, "Changelog entries") and its
-ROADMAP.md line. Otherwise one line: "Changelog: none (<why>)". -->
+<!-- Every change: its ROADMAP.md line (an internal step: a sub-line under the item it belongs to).
+A change users notice also adds a file in changes/ (CONTRIBUTING.md, "Changelog entries");
+otherwise one line: "Changelog: none (<why>)". -->
 
 ## AI
 

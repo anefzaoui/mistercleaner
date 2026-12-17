@@ -22,8 +22,6 @@ craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "3eb5b52
 dirs = "7.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tracing = "0.1.44"
-tempfile = "3.27.0"
 
 # UI: egui 0.37 on the anefzaoui/egui fork, the same commits Mister Download Manager uses (see
 # [patch]); OpenGL (glow) only, which Windows 7 can draw with too.
@@ -39,6 +37,13 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Graphics_Dwm",
 ] }
 raw-window-handle = "0.6"
+# The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# The time on the log's own lines ("… lines were dropped").
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# Tests: temporary folders only, removed when a test ends.
+tempfile = "3.27.0"
 
 [workspace.lints.rust]
 # Denied everywhere; only crates/app/src/win32.rs (Windows FFI) opts in.
