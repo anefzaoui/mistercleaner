@@ -269,11 +269,13 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         };
                         let lg = text(&r.label, lc);
                         let vc = if r.missing { t.text_dim } else { t.panel_text };
+                        // A listed item's own icon goes before its value.
+                        let ix = if r.icon.is_some() { ICON_ROOM } else { 0.0 };
                         let vg = p.layout(
                             r.value.clone(),
                             font(TEXT_PX),
                             vc,
-                            (x1 - ROW_BUTTON - vx).max(60.0),
+                            (x1 - ROW_BUTTON - vx - ix).max(60.0),
                         );
                         let h = ROW_H.max(vg.size().y + 7.0).max(lg.size().y + 7.0).round();
                         let pad = ((ROW_H - lg.size().y) / 2.0).round();
@@ -287,9 +289,18 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             pos: label.min,
                             galley: lg,
                         });
+                        if let Some(key) = &r.icon {
+                            l.paints.push(Paint::ItemIcon(
+                                Rect::from_min_size(
+                                    pos2(vx, (y + (ROW_H - 16.0) / 2.0).round()),
+                                    vec2(16.0, 16.0),
+                                ),
+                                key.clone(),
+                            ));
+                        }
                         l.runs.push(Run {
                             piece: idx[&Piece::Value(s, i)],
-                            pos: pos2(vx, y + pad),
+                            pos: pos2(vx + ix, y + pad),
                             galley: vg,
                         });
                         l.hots.push(Hot {
