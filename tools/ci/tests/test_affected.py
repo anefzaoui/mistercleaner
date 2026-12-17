@@ -823,6 +823,21 @@ def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
     return sorted(set(out))
 
 
+def unmapped(root: Path, graph: affected.Graph) -> list[str]:
+    """The tracked files a crate reads (reads()) whose change wouldn't run that crate: each file
+    read, and each file in a folder read."""
+    files_here = tracked(root)
+    missing = []
+    for crate, src, target in reads(root, graph):
+        files = [target] if target in files_here else [
+            f for f in files_here if f.startswith(target.rstrip("/") + "/")]
+        for f in files:
+            d = affected.analyze([f], graph)
+            if d.mode != "full" and crate not in d.affected:
+                missing.append(f"{f} (read by {src})")
+    return missing
+
+
 def tracked_workspace(tmp: str, crates: dict[str, str], files: dict[str, str]) -> Path:
     """workspace() with `files` (path -> text) written and added to a new git repository."""
     root = workspace(Path(tmp).resolve(), crates)
@@ -1139,17 +1154,7 @@ class ThisRepository(unittest.TestCase):
         """A file a crate reads from outside its folder must make that crate affected when it
         changes, or the crate's tests would skip a change that breaks them: give it a rule in
         RULES (a full run counts too)."""
-        g = affected.load_graph(REPO)
-        files_here = tracked(REPO)
-        missing = []
-        for crate, src, target in reads(REPO.resolve(), g):
-            files = [target] if target in files_here else [
-                f for f in files_here if f.startswith(target.rstrip("/") + "/")]
-            for f in files:
-                d = affected.analyze([f], g)
-                if d.mode != "full" and crate not in d.affected:
-                    missing.append(f"{f} (read by {src})")
-        self.assertEqual(missing, [])
+        self.assertEqual(unmapped(REPO.resolve(), affected.load_graph(REPO)), [])
 
 
 def git(root: Path, *args: str) -> str:
