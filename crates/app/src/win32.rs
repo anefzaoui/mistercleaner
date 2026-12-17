@@ -2291,6 +2291,17 @@ pub mod icon {
             std::fs::write(&doc, "x").unwrap();
             looks_like_an_icon(&shell_image(&doc, 48).unwrap(), 48);
         }
+
+        #[test]
+        fn the_recycle_bins_stock_icon_comes_out_at_32_and_64_px() {
+            let (file, index) = stock_location(SIID_RECYCLER).expect("a stock icon's location");
+            for px in [32, 64] {
+                let p = from_file(&file, index, px).expect("the Recycle Bin's icon");
+                assert_eq!((p.w, p.h), (px, px));
+                looks_like_an_icon(&p, px);
+            }
+            looks_like_an_icon(&stock_large_icon(SIID_RECYCLER).unwrap(), 32);
+        }
     }
 }
 
