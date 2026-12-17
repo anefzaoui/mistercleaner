@@ -95,3 +95,17 @@ fn round_gb(b: u64) -> u64 {
     let gb = 1u64 << 30;
     b.div_ceil(gb) * gb
 }
+
+/// The categories, by id and title, in the page list's order (nav.rs).
+pub const CATEGORIES: &[(&str, &str)] = &[
+    ("os", "Operating System"),
+    ("cpu", "CPU"),
+    ("ram", "RAM"),
+    ("motherboard", "Motherboard"),
+    ("graphics", "Graphics"),
+    ("storage", "Storage"),
+    ("optical", "Optical Drives"),
+    ("audio", "Audio"),
+    ("peripherals", "Peripherals"),
+    ("network", "Network"),
+];
