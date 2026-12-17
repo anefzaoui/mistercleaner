@@ -413,3 +413,4 @@ class Main(unittest.TestCase):
         self.assertIn("boom", j["reason"])
 
 
+class ThisRepository(unittest.TestCase):
