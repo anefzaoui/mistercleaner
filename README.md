@@ -23,12 +23,15 @@
 </p>
 
 <p align="center">
-  Made for Windows 7 SP1 to Windows 11 · built for 64-bit Windows today, pictured on Windows 11 · the Windows 7 SP1 build is planned<br>
+  Made for Windows 7 SP1 to 11 · 64-bit builds today, pictured on Windows 11 · Windows 7 SP1 build planned<br>
   no ads, no trial, no sign-up · GPL-3.0-or-later
 </p>
 
 <p align="center">
-  <img src="docs/images/strip.svg" alt="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. 8 areas beyond a classic cleaner planned: debloat, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source." width="880"><br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/strip-dark.svg">
+    <img src="docs/images/strip.svg" alt="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. 8 areas beyond a classic cleaner planned: debloat, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source." width="880">
+  </picture><br>
   <sub><b>6 sections</b> in place today, Health Check to Options · <b>8 tools</b> planned, Uninstall to Drive Wiper · <b>+8 areas</b> beyond a classic cleaner, planned: debloat, privacy, services, updates and more · <b>0</b> ads, trials or sign-ups</sub>
 </p>
 
