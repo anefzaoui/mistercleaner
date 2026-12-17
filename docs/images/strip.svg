@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="118" viewBox="0 0 880 118" role="img" aria-label="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. 8 areas beyond a classic cleaner planned: debloat, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source.">
+  <title>6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. 8 areas beyond a classic cleaner planned: debloat, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source.</title>
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" text-anchor="middle">
+    <g>
+      <rect x="4" y="4" width="205" height="110" rx="10" fill="none" stroke="#8b949e" stroke-opacity="0.45" stroke-width="1.5"/>
+      <text x="106.5" y="52" font-size="36" font-weight="700" fill="#2a78d6">6</text>
+      <text x="106.5" y="77" font-size="14" font-weight="600" fill="#6e7781">sections in place</text>
+      <text x="106.5" y="97" font-size="12.5" fill="#6e7781">Health Check to Options</text>
+    </g>
+    <g>
+      <rect x="225" y="4" width="205" height="110" rx="10" fill="none" stroke="#8b949e" stroke-opacity="0.45" stroke-width="1.5"/>
+      <text x="327.5" y="52" font-size="36" font-weight="700" fill="#2a78d6">8</text>
+      <text x="327.5" y="77" font-size="14" font-weight="600" fill="#6e7781">tools planned</text>
+      <text x="327.5" y="97" font-size="12.5" fill="#6e7781">Uninstall to Drive Wiper</text>
+    </g>
+    <g>
+      <rect x="446" y="4" width="205" height="110" rx="10" fill="none" stroke="#8b949e" stroke-opacity="0.45" stroke-width="1.5"/>
+      <text x="548.5" y="52" font-size="36" font-weight="700" fill="#2a78d6">+8</text>
+      <text x="548.5" y="77" font-size="14" font-weight="600" fill="#6e7781">areas beyond a cleaner</text>
+      <text x="548.5" y="97" font-size="12.5" fill="#6e7781">debloat, privacy, services...</text>
+    </g>
+    <g>
+      <rect x="667" y="4" width="209" height="110" rx="10" fill="none" stroke="#8b949e" stroke-opacity="0.45" stroke-width="1.5"/>
+      <text x="771.5" y="52" font-size="36" font-weight="700" fill="#2a78d6">0</text>
+      <text x="771.5" y="77" font-size="14" font-weight="600" fill="#6e7781">ads, trials, sign-ups</text>
+      <text x="771.5" y="97" font-size="12.5" fill="#6e7781">free and open source</text>
+    </g>
+  </g>
+</svg>
