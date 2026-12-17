@@ -46,6 +46,14 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
+    # Programs', Windows items' and devices' own icons (win32.rs `icon`, #87): the shell's icons
+    # and images, COM for the shell's image factory, SetupAPI's class and device icons, and
+    # GetProcAddress for what Windows 7 lacks (packaged apps).
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_System_LibraryLoader",
 ] }
 raw-window-handle = "0.6"
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
