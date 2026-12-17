@@ -573,8 +573,10 @@ class Main(unittest.TestCase):
         self.assertIn("boom", j["reason"])
 
 
-def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
-    """Every path a source file names, resolved (not yet checked for existence)."""
+def names_in(text: str, src: Path, crate: Path, root: Path,
+             build_script: bool | None = None) -> list[Path]:
+    """Every path a source file names, resolved (not yet checked for existence). A build script's
+    rerun-if-changed lines count too: `build_script`, or by default a file named build.rs."""
     found = [src.parent / m for m in INCLUDE.findall(text)]
     found += [src.parent / m for m in INCLUDE_CONCAT.findall(text)]
     found += [crate / m.lstrip("/") for m in INCLUDE_CONCAT_DIR.findall(text)]
@@ -584,7 +586,8 @@ def names_in(text: str, src: Path, crate: Path, root: Path) -> list[Path]:
     bases += manifest_chains(text, crate)
     bases += manifest_formats(text, crate)
     found += bases
-    if src.name == "build.rs":
+    if build_script or (build_script is None and src.name == "build.rs"):
+        # Relative to the crate's folder, whatever the script's own folder.
         found += [crate / m for m in RERUN.findall(text)]
     for m in UP_LITERAL.findall(text):
         found += [crate / m, src.parent / m]
