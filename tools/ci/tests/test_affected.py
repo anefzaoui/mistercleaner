@@ -203,3 +203,6 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.cargo_args(), "--workspace")
         self.assertEqual(d.reason, "root file Cargo.lock")
 
+    def test_toolchain_runs_everything(self):
+        self.assertEqual(affected.analyze(["rust-toolchain.toml"], chain()).mode, "full")
+
