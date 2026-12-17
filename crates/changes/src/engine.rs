@@ -1197,7 +1197,6 @@ impl<S: System> Engine<S> {
             .ok_or_else(|| SysError::new(ErrorKind::NotFound, "no holding item recorded"))
     }
 
-    /// Makes a change.
     /// Makes a change: whether it was made (an empty folder's removal leaves a folder that isn't
     /// empty).
     /// `target` is the file id its check read right before: the system acts only on that file.
