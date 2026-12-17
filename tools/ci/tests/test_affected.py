@@ -256,3 +256,11 @@ class Analyze(unittest.TestCase):
         self.assertFalse(d.rust())
         self.assertEqual(d.files["data/notes.md"], "inert")
 
+    def test_rule_with_unknown_crate_runs_everything(self):
+        rule = affected.Rule("data/list.json", crates=("t-gone",))
+        with mock.patch.object(affected, "RULES", [rule]):
+            d = affected.analyze(["data/list.json"], chain())
+        self.assertEqual(d.mode, "full")
+        self.assertIn("t-gone", d.reason)
+
+
