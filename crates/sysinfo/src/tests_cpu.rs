@@ -569,3 +569,31 @@ fn windows_7_says_what_it_cannot_tell() {
     assert!(value(&p, "Microcode").starts_with("0x12F"));
     assert!(value(&p, "Current clock (average)").contains("GHz"));
 }
+
+#[test]
+fn the_summary_links_each_line_to_its_category() {
+    let sys = fake(26100);
+    let f = cpu::read(&sys, &sys.leaves);
+    let b = crate::summary::Basics {
+        os: "Windows 11 Pro 64-bit (24H2, build 26100)".into(),
+        ram_total: Some((32u64 << 30) - (200 << 20)),
+        ram_free: Some(16u64 << 30),
+        board: "Maker Board X".into(),
+        ..Default::default()
+    };
+    let p = crate::summary::page(&b, Some(&f));
+    assert_eq!(p.sections[0].title, "Operating System");
+    for s in &p.sections {
+        assert_eq!(s.icon.as_deref(), s.items.iter().find_map(|i| match i {
+            Item::Row(r) => r.link.as_deref(),
+            _ => None,
+        }));
+    }
+    let text = copy::page_text(&p, false);
+    assert!(text.contains("Processor: 13th Gen Intel Core i9-13900K"), "{text}");
+    assert!(text.contains("Cores: 3 cores (1P + 2E), 4 threads"), "{text}");
+    assert!(text.contains("Installed: 32 GB"), "{text}");
+    // While the CPU is read, it says so.
+    let p = crate::summary::page(&b, None);
+    assert!(copy::page_text(&p, false).contains("Processor: reading..."));
+}
