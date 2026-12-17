@@ -149,3 +149,16 @@ pub fn volume(v: &Volume) -> (String, f32) {
         f as f32,
     )
 }
+
+/// Bytes rounded to a tenth of their unit, so a size reads "27.2 GB", not "27.23 GB".
+pub fn round_tenth(n: u64) -> u64 {
+    let mut unit = 1u64;
+    while unit < (1 << 40) && n >= unit * 1024 {
+        unit *= 1024;
+    }
+    if unit == 1 {
+        return n;
+    }
+    let tenth = unit / 10;
+    (n + tenth / 2) / tenth * tenth
+}
