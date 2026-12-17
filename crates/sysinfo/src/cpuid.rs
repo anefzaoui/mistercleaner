@@ -460,3 +460,12 @@ impl Ident {
         }
     }
 }
+
+/// What one logical processor says about itself (read while running on it): its x2APIC id
+/// (leaf 0x1F or 0xB, else leaf 1's 8-bit id) and, on a hybrid processor, its core type (leaf
+/// 0x1A).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Thread {
+    pub apic: u32,
+    pub core_type: Option<CoreType>,
+}
