@@ -1746,6 +1746,127 @@ pub fn windows_version() -> String {
 mod tests {
     use super::*;
 
+    /// A test's own folder in the temporary folder, removed with all it holds when the test ends,
+    /// passed or failed (#85). Its own rule gives this account full control, so what is made
+    /// directly in it can be removed whatever its own rule says (removing what a folder holds is
+    /// that folder's right to give), on any disk with access rules; the temporary folder's own
+    /// rule doesn't matter (on another disk it often lets the account change what it holds, not
+    /// remove it). See [`clear`] for how it is emptied. Anything left behind fails the test: no
+    /// test leaves a folder only an administrator can remove.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let sid = user_sid().unwrap_or_default();
+            if let Err(e) = clear(&self.0, &sid) {
+                let left = format!(
+                    "the test left {} behind ({e}): only an administrator may be able to remove it",
+                    self.0.display()
+                );
+                if std::thread::panicking() {
+                    eprintln!("{left}");
+                } else {
+                    panic!("{left}");
+                }
+            }
+        }
+    }
+
+    /// Full control for this account (`sid`), the Administrators and the system, passed on to what
+    /// the folder holds, nothing inherited: a [`Scratch`] folder's rule.
+    fn full_control(sid: &str) -> String {
+        format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+    }
+
+    /// A [`Scratch`] folder, new. On a disk without access rules (FAT, exFAT) these tests can't
+    /// run (they check access rules and make junctions): the test fails, saying so.
+    fn scratch() -> Scratch {
+        let dir = tempfile::Builder::new()
+            .prefix("mcl-win32-")
+            .tempdir()
+            .unwrap()
+            .keep();
+        let scratch = Scratch(dir);
+        let sid = user_sid().expect("this account's SID");
+        if let Err(e) = set_rule(scratch.path(), &full_control(&sid)) {
+            panic!(
+                "these tests need the temporary folder on a disk with access rules (NTFS): {} \
+                 takes no rule ({e})",
+                scratch.path().display()
+            );
+        }
+        scratch
+    }
+
+    /// `path` and all it holds removed: a link (a junction, a symbolic link) as a link, never
+    /// entered; a folder first given back to this account (`sid`: [`full_control`]) where its
+    /// rule lets the account rewrite it (its owner may, unless the rule cuts the owner's rights),
+    /// then emptied, then removed.
+    fn clear(path: &std::path::Path, sid: &str) -> std::io::Result<()> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        };
+        let meta = std::fs::symlink_metadata(path)?;
+        let folder = meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !folder {
+            return if folder {
+                std::fs::remove_dir(path)
+            } else {
+                std::fs::remove_file(path)
+            };
+        }
+        // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), the
+        // folder above lets it be removed once empty.
+        let _ = set_rule(path, &full_control(sid));
+        for entry in std::fs::read_dir(path)? {
+            clear(&entry?.path(), sid)?;
+        }
+        std::fs::remove_dir(path)
+    }
+
+    /// The scratch folder goes when its test fails too, with what only an administrator could
+    /// change in it (#85): a folder for the Administrators and the system only, one with an
+    /// elevated copy's rule (its owner's rights cut), a closed folder with a folder of the
+    /// account's in it, and a junction to a folder outside it, which is left as it is.
+    #[test]
+    fn a_scratch_folder_goes_even_when_its_test_fails() {
+        let outside = scratch();
+        let kept = outside.path().join("kept");
+        std::fs::create_dir(&kept).unwrap();
+        let mut made = None;
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let tmp = scratch();
+            made = Some(tmp.path().to_owned());
+            make_dirs_ruled(
+                &tmp.path().join("admins"),
+                "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)",
+            )
+            .unwrap();
+            make_private_dir_as(&tmp.path().join("elevated"), true).unwrap();
+            let closed = tmp.path().join("closed");
+            std::fs::create_dir_all(closed.join("inside")).unwrap();
+            let sid = user_sid().unwrap();
+            set_rule(
+                &closed,
+                &format!("D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200a9;;;{sid})"),
+            )
+            .unwrap();
+            junction(&tmp.path().join("link"), &kept);
+            panic!("the test fails here");
+        }));
+        assert!(failed.is_err());
+        let made = made.expect("the scratch folder was made");
+        assert!(!made.exists(), "{} left behind", made.display());
+        assert!(kept.is_dir(), "a junction's target is left as it is");
+    }
+
     /// The folders MCL makes have their own rule: protected (nothing inherited), full control for
     /// the Administrators and the system, and for this account in a copy that isn't elevated; a
     /// file made inside gets the same. A folder that was there already keeps its own.
