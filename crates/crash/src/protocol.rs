@@ -225,9 +225,19 @@ mod tests {
         assert_eq!(n.dump_kind(), Kind::Panic);
         n.take(kind::LOG, br#"["a line","the last line"]"#);
         assert_eq!(n.log, ["a line", "the last line"]);
-        // Unknown kinds and broken bodies change nothing.
+        // Unknown kinds and broken bodies change nothing: a good session stays as it was.
+        let good = Session {
+            version: "0.1.0".into(),
+            pid: 42,
+            ..Default::default()
+        };
+        n.take(kind::SESSION, &serde_json::to_vec(&good).unwrap());
+        assert_eq!(n.session.as_ref(), Some(&good));
+        let before = n.clone();
         n.take(99, b"{}");
         n.take(kind::SESSION, b"not json");
-        assert!(n.session.is_none());
+        n.take(kind::STATE, b"[1, 2]");
+        n.take(kind::LOG, b"{");
+        assert_eq!(n, before, "a broken body changed the notes");
     }
 }
