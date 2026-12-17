@@ -942,6 +942,11 @@ class Reads(unittest.TestCase):
                 'let p = format!("{}/../../data/x.txt", dir);')
         self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
 
+    def test_format_with_a_constant(self):
+        text = ('const DIR: &str = env!("CARGO_MANIFEST_DIR");\n'
+                'fn p() -> String { format!("{DIR}/../../data/x.txt") }')
+        self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
+
     def test_format_on_another_folder_names_nothing(self):
         text = 'format!("{}/../../data/x.txt", other)'
         self.assertEqual(self.scan(text, ["data/x.txt"]), set())
