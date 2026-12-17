@@ -213,3 +213,11 @@ def members(root: Path, workspace: dict) -> list[Path]:
     return out
 
 
+def load_graph(root: Path) -> Graph:
+    top = read_toml(root / "Cargo.toml")
+    workspace = top.get("workspace", {})
+    # `name.workspace = true` takes its path from [workspace.dependencies].
+    shared = {n: v for n, v in workspace.get("dependencies", {}).items() if isinstance(v, dict)}
+    dirs: dict[str, str] = {}
+    by_dir: dict[Path, str] = {}
+    manifests: dict[str, tuple[Path, dict]] = {}
