@@ -133,3 +133,83 @@ fn affinities(b: &[u8], o: usize, count: usize, ptr: usize) -> Option<Vec<Lp>> {
     }
     Some(out)
 }
+
+/// Parses the buffer; `ptr` is the size of a pointer in the process that read it (8 for a
+/// 64-bit build, 4 for a 32-bit one). None if a record is cut short.
+pub fn parse(b: &[u8], ptr: usize) -> Option<Topology> {
+    let mut t = Topology::default();
+    let (mut dies, mut modules) = (0, 0);
+    let mut o = 0;
+    while o + 8 <= b.len() {
+        let rel = u32_at(b, o)?;
+        let size = u32_at(b, o + 4)? as usize;
+        if size < 8 || o + size > b.len() {
+            return None;
+        }
+        let e = &b[o..o + size];
+        match rel {
+            // RelationProcessorCore, Package, Die, Module: PROCESSOR_RELATIONSHIP.
+            0 | 3 | 5 | 7 => {
+                let flags = u8_at(e, 8)?;
+                let efficiency = u8_at(e, 9)?;
+                let count = u16_at(e, 30)?.max(1) as usize;
+                let lps = affinities(e, 32, count, ptr)?;
+                match rel {
+                    0 => t.cores.push(Core {
+                        smt: flags & 1 != 0,
+                        efficiency,
+                        threads: lps,
+                    }),
+                    3 => t.packages.push(lps),
+                    5 => dies += 1,
+                    _ => modules += 1,
+                }
+            }
+            // RelationNumaNode (and NumaNodeEx): NUMA_NODE_RELATIONSHIP.
+            1 | 6 => {
+                let node = u32_at(e, 8)?;
+                let count = u16_at(e, 30)?.max(1) as usize;
+                let lps = affinities(e, 32, count, ptr)?;
+                if !t.numa.iter().any(|n| n.node == node) {
+                    t.numa.push(Numa { node, lps });
+                }
+            }
+            // RelationCache: CACHE_RELATIONSHIP.
+            2 => {
+                let kind = match u32_at(e, 16)? {
+                    0 => CacheKind::Unified,
+                    1 => CacheKind::Instruction,
+                    2 => CacheKind::Data,
+                    _ => CacheKind::Trace,
+                };
+                let count = u16_at(e, 38)?.max(1) as usize;
+                t.caches.push(Cache {
+                    level: u8_at(e, 8)?,
+                    ways: u8_at(e, 9)?,
+                    line: u16_at(e, 10)?,
+                    size: u32_at(e, 12)?,
+                    kind,
+                    shared: affinities(e, 40, count, ptr)?,
+                });
+            }
+            // RelationGroup: GROUP_RELATIONSHIP and its PROCESSOR_GROUP_INFO records.
+            4 => {
+                t.max_groups = u16_at(e, 8)?;
+                let active = u16_at(e, 10)? as usize;
+                let rec = 40 + ptr;
+                for k in 0..active {
+                    let at = 32 + k * rec;
+                    t.groups.push(Group {
+                        max: u8_at(e, at)?,
+                        active: u8_at(e, at + 1)?,
+                    });
+                }
+            }
+            _ => {}
+        }
+        o += size;
+    }
+    t.dies = (dies > 0).then_some(dies);
+    t.modules = (modules > 0).then_some(modules);
+    Some(t)
+}
