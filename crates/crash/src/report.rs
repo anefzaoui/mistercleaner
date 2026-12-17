@@ -334,6 +334,20 @@ impl Made {
     }
 }
 
+/// The folder reports are kept in.
+pub fn crashes_dir(data: &Path) -> std::path::PathBuf {
+    data.join("crashes")
+}
+
+/// A new report's file stem: when, and what (`2026-11-01_04-12-09-freeze`).
+pub fn stem(kind: Kind) -> String {
+    format!(
+        "{}-{}",
+        chrono::Local::now().format("%Y-%m-%d_%H-%M-%S"),
+        kind.word()
+    )
+}
+
 /// Read `dump` (none for an exit nothing caught), write the report beside it in `data`'s crashes
 /// folder, and return it. `symbols`: Breakpad symbol stores to try (a release's). The text is
 /// written whole, then put in place: a reader never sees half of it.
@@ -366,7 +380,7 @@ pub fn make(
     let path = match dump {
         Some(d) => d.with_extension("txt"),
         None => {
-            crate::monitor::crashes_dir(data).join(format!("{}.txt", crate::monitor::stem(kind)))
+            crashes_dir(data).join(format!("{}.txt", stem(kind)))
         }
     };
     if let Some(p) = path.parent() {
