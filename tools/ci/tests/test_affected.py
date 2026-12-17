@@ -1192,6 +1192,15 @@ class Reads(unittest.TestCase):
             "tools/imp/detail.rs": 'include_str!("../words.txt");', "tools/words.txt": "w"})
         self.assertIn(("t-a", "tools/imp/detail.rs", "tools/words.txt"), found)
 
+    def test_outside_file_a_path_attribute_in_the_crate_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tracked_workspace(tmp, {"a": ""}, {
+                "crates/a/src/lib.rs": '#[path = "../../../shared/common.rs"]\nmod common;',
+                "shared/common.rs": "mod more;",
+                "shared/more.rs": 'include_str!("data.txt");', "shared/data.txt": "d"})
+            found = reads(root, affected.load_graph(root))
+        self.assertIn(("t-a", "shared/more.rs", "shared/data.txt"), found)
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
