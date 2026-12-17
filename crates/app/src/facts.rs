@@ -1256,3 +1256,21 @@ fn copy_button(ui: &Ui, r: Rect, label: Option<&str>, hovered: bool) {
         );
     }
 }
+
+/// A fold arrow: pointing right when folded, down when open.
+fn arrow(p: &egui::Painter, c: Pos2, open: bool, col: Color32) {
+    let pts = if open {
+        vec![
+            c + vec2(-4.0, -2.0),
+            c + vec2(4.0, -2.0),
+            c + vec2(0.0, 3.0),
+        ]
+    } else {
+        vec![
+            c + vec2(-2.0, -4.0),
+            c + vec2(3.0, 0.0),
+            c + vec2(-2.0, 4.0),
+        ]
+    };
+    p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+}
