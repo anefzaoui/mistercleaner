@@ -1002,6 +1002,18 @@ impl<S: System> Engine<S> {
                     continue;
                 }
                 match self.prepare(batch, item) {
+                    // Its undo couldn't be saved whole: left as it is, the batch goes on.
+                    Err(Prep::Skip(reason)) => {
+                        tracing::warn!(batch, seq, "change skipped: its undo couldn't be saved");
+                        let time = self.now();
+                        before.push(Record::Skipped {
+                            batch,
+                            seq,
+                            time,
+                            reason: reason.clone(),
+                        });
+                        report.skipped.push((seq, reason));
+                    }
                     Ok(step) => {
                         let time = self.now();
                         before.push(Record::Intent {
@@ -1012,7 +1024,7 @@ impl<S: System> Engine<S> {
                         });
                         steps.push((seq, step));
                     }
-                    Err(e) => {
+                    Err(Prep::Halt(e)) => {
                         halted = Some((seq, e));
                         break;
                     }
@@ -1132,7 +1144,7 @@ impl<S: System> Engine<S> {
 
     /// The step of a change: what its undo needs, saved before it is made (a key's export is
     /// written to the holding area here).
-    fn prepare(&mut self, batch: u64, item: &PreviewItem) -> Result<Step, String> {
+    fn prepare(&mut self, batch: u64, item: &PreviewItem) -> Result<Step, Prep> {
         let mut step = Step {
             change: item.change.clone(),
             old: item.old.clone(),
@@ -1143,25 +1155,38 @@ impl<S: System> Engine<S> {
         };
         match &item.change {
             Change::SetValue { key, .. } => {
-                step.created_keys = self.missing_keys(key).map_err(|e| e.to_string())?;
+                step.created_keys = self.missing_keys(key).map_err(Prep::halt)?;
             }
             Change::HideMenuEntry { hide, .. } => {
                 let (key, _, _) = hide.value();
-                step.created_keys = self.missing_keys(&key).map_err(|e| e.to_string())?;
+                step.created_keys = self.missing_keys(&key).map_err(Prep::halt)?;
             }
             Change::DeleteKey { key } => {
-                let tree = self
-                    .sys
-                    .reg_export_key(key)
-                    .map_err(|e| e.to_string())?
-                    .ok_or_else(|| "the key is gone".to_owned())?;
-                let bytes = serde_json::to_vec(&tree).map_err(|e| e.to_string())?;
+                // A key that can't come back exactly (a subkey or a security descriptor that
+                // can't be read) isn't removed.
+                let tree = match self.sys.reg_export_key(key) {
+                    Ok(Some(tree)) if tree_complete(&tree) => tree,
+                    Ok(Some(_)) => {
+                        return Err(Prep::Skip(
+                            "its security couldn't be read, so it couldn't come back exactly: \
+                             left as it is"
+                                .to_owned(),
+                        ));
+                    }
+                    Ok(None) => return Err(Prep::Halt("the key is gone".to_owned())),
+                    Err(e) => {
+                        return Err(Prep::Skip(format!(
+                            "it couldn't be saved whole ({e}): left as it is"
+                        )));
+                    }
+                };
+                let bytes = serde_json::to_vec(&tree).map_err(Prep::halt)?;
                 step.holding = holding_rel(batch, item.seq, &step.change);
                 let path = self
                     .held((batch, item.seq), &step)
-                    .ok_or_else(|| "no place for the key's export".to_owned())?;
+                    .ok_or_else(|| Prep::Halt("no place for the key's export".to_owned()))?;
                 write_atomic(&path, &bytes)
-                    .map_err(|e| format!("the key's export couldn't be saved: {e}"))?;
+                    .map_err(|e| Prep::Halt(format!("the key's export couldn't be saved: {e}")))?;
                 step.digest = Some(digest(&bytes));
             }
             Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
@@ -2005,6 +2030,26 @@ impl FileId {
     }
 }
 
+/// Why a change's step couldn't be prepared.
+enum Prep {
+    /// The system or the disk failed: the batch stops.
+    Halt(String),
+    /// This change's undo couldn't be saved: it alone is left as it is.
+    Skip(String),
+}
+
+impl Prep {
+    fn halt(e: impl fmt::Display) -> Prep {
+        Prep::Halt(e.to_string())
+    }
+}
+
+/// Whether every key of an export has its security descriptor: without it, an undo couldn't
+/// put the key back exactly.
+fn tree_complete(tree: &RegTree) -> bool {
+    tree.security.is_some() && tree.subkeys.iter().all(tree_complete)
+}
+
 /// What an undo found it has to do.
 enum UndoPlan {
     /// The target is already as before the change.
@@ -2078,6 +2123,8 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
             })
             .collect();
         values.sort();
+        // Class and volatility too: a key put back without them isn't the same key.
+        values.push(format!("class={:?};volatile={}", t.class, t.volatile));
         let mut subs: Vec<String> = t
             .subkeys
             .iter()
