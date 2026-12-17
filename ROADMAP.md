@@ -22,6 +22,7 @@ changelog says.
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
   - 📋 Never clean Mister Cleaner's own files; sweep the staging files a killed write leaves, at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
   - 📋 Settings: a newer version's file, or one a migration damaged, never falls back to the defaults ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
+  - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
 
