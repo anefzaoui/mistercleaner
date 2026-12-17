@@ -27,8 +27,11 @@
 //!    acts on is opened without following a link (`FILE_FLAG_OPEN_REPARSE_POINT`), and every
 //!    registry key without following a symbolic key (`REG_OPTION_OPEN_LINK`; a link key met
 //!    while exporting, removing or importing is [`ErrorKind::AccessDenied`]). The engine checks
-//!    [`System::link_on_path`] and [`System::file_id`] right before it makes each change, so a
-//!    folder swapped for a junction after the preview is never entered.
+//!    [`System::link_on_path`] and [`System::file_id`] right before it makes each change, and
+//!    passes the file id it read to the method that makes it: the method opens the target by
+//!    handle, compares id, volume and final path on that handle, and acts through it, so a
+//!    folder swapped for a junction after the preview, or between the check and the call, is
+//!    never entered ([`ErrorKind::Changed`]).
 //! 7. **Unicode only.** A name or path that isn't valid UTF-16 (an unpaired surrogate) is
 //!    [`ErrorKind::Invalid`]; the engine never records what it couldn't write back.
 
