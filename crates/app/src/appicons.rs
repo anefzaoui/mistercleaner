@@ -915,3 +915,76 @@ impl Loader {
         }
     }
 }
+
+/// The loader's thread: reads queued keys one at a time, outside the lock; ends when the
+/// loader is gone.
+fn work(
+    shared: Weak<Shared>,
+    load: fn(&Source, u32) -> Option<Pixels>,
+    budget: usize,
+    max_entries: usize,
+) {
+    loop {
+        let Some(sh) = shared.upgrade() else {
+            return;
+        };
+        let key = {
+            let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+            match s.queue.pop_front() {
+                Some(k) => k,
+                None => {
+                    let (s, _) = sh
+                        .wake
+                        .wait_timeout(s, Duration::from_millis(500))
+                        .unwrap_or_else(|e| e.into_inner());
+                    drop(s);
+                    continue;
+                }
+            }
+        };
+        // A source that panics (a damaged file deep in a system call's wrapper) counts as
+        // having no icon; the thread goes on.
+        let got = std::panic::catch_unwind(|| load(&key.source, key.px))
+            .ok()
+            .flatten();
+        let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.loads += 1;
+        let bytes = got.as_ref().map_or(0, |p| p.rgba.len());
+        if let Some(e) = s.entries.get_mut(&key) {
+            e.slot = match got {
+                Some(p) => Slot::Ready {
+                    pixels: Some(Arc::new(p)),
+                    texture: None,
+                },
+                None => Slot::Missing,
+            };
+            e.bytes = bytes;
+            s.bytes += bytes;
+        }
+        evict(&mut s, budget, max_entries, &key);
+        let ctx = s.ctx.clone();
+        drop(s);
+        if let Some(ctx) = ctx {
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// Drops the least recently used read entries until the pixels fit `budget` and the entries
+/// `max_entries`; never one still loading, nor `keep` (just read, about to be drawn).
+fn evict(s: &mut State, budget: usize, max_entries: usize, keep: &Key) {
+    while s.bytes > budget || s.entries.len() > max_entries {
+        let oldest = s
+            .entries
+            .iter()
+            .filter(|(k, e)| !matches!(e.slot, Slot::Loading) && *k != keep)
+            .min_by_key(|(_, e)| e.used)
+            .map(|(k, _)| k.clone());
+        let Some(k) = oldest else {
+            break;
+        };
+        if let Some(e) = s.entries.remove(&k) {
+            s.bytes -= e.bytes;
+        }
+    }
+}
