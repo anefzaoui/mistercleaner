@@ -71,3 +71,7 @@ class Globs(unittest.TestCase):
         self.assertFalse(affected.matches("a/.txt", "a?.txt"))
         self.assertFalse(affected.matches("a12.txt", "a?.txt"))
 
+    def test_dots_are_literal(self):
+        self.assertFalse(affected.matches("Cargo_toml", "Cargo.toml"))
+        self.assertTrue(affected.matches("LICENSE-MIT", "LICENSE*"))
+
