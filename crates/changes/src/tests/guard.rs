@@ -513,3 +513,33 @@ fn a_folder_spelled_like_its_root_is_compared_by_identity() {
         Action::Refused(Refusal::NotInRoot)
     );
 }
+
+/// A `:` after the drive's names a stream: `file:name`, `file::$DATA` (the file's own content),
+/// `folder::$INDEX_ALLOCATION` (the folder itself). Never a change's path or its root.
+#[test]
+fn a_path_that_names_a_stream_is_refused() {
+    let env = Env::new();
+    env.fake.put_dir(&p(r"D:\Cache"));
+    let paths = [
+        r"D:\Cache\file.txt:hidden",
+        r"D:\Cache\file.txt::$DATA",
+        r"D:\Cache\sub::$INDEX_ALLOCATION",
+        r"\\?\D:\Cache\file.txt:hidden",
+    ];
+    for path in paths {
+        env.fake.put_file(&p(path), 1);
+    }
+    let engine = env.open();
+    let mut changes: Vec<Change> = paths.iter().map(|path| Change::remove(p(path))).collect();
+    env.fake.put_file(&p(r"D:\Cache\a.tmp"), 1);
+    changes.push(in_root(r"D:\Cache\a.tmp", r"D:\Cache::$INDEX_ALLOCATION"));
+    let preview = engine.preview("Test", changes);
+    for item in preview.items() {
+        assert_eq!(
+            item.action,
+            Action::Refused(Refusal::Stream),
+            "{:?}",
+            item.change
+        );
+    }
+}
