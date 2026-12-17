@@ -90,9 +90,11 @@ impl Homes {
         }
         let moved_roots: Vec<String> = roots.iter().filter_map(|r| real(r)).collect();
         roots.extend(moved_roots);
+        let mut roots: Vec<String> = roots.into_iter().flat_map(spellings).collect();
         roots.retain(|r| is_root(r));
         dedup(&mut roots);
         homes.extend(moved);
+        let mut homes: Vec<String> = homes.into_iter().flat_map(spellings).collect();
         homes.retain(|h| h.len() >= 3);
         dedup(&mut homes);
         homes.sort_by_key(|h| std::cmp::Reverse(h.len()));
@@ -225,6 +227,16 @@ fn plain(path: &str) -> String {
         return format!(r"\\{rest}");
     }
     path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+}
+
+/// `path`, and a share's path (`\\server\share\...`) also as a final path writes it after its
+/// `\\?\` (`UNC\server\share\...`): the log may hold either.
+fn spellings(path: String) -> Vec<String> {
+    let unc = path
+        .strip_prefix(r"\\")
+        .filter(|rest| !rest.starts_with(['?', '.']))
+        .map(|rest| format!(r"UNC\{rest}"));
+    std::iter::once(path).chain(unc).collect()
 }
 
 /// Two paths name the same folder (letter case and separators aside).
