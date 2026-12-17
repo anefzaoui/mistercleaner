@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import dataclass, field
 from pathlib import Path
 from unittest import mock
 
@@ -638,10 +639,26 @@ class Main(unittest.TestCase):
         self.assertIn("boom", j["reason"])
 
 
-def names_in(text: str, src: Path, crate: Path, root: Path,
-             build_script: bool | None = None) -> list[Path]:
-    """Every path a source file names, resolved (not yet checked for existence). A build script's
-    rerun-if-changed lines count too: `build_script`, or by default a file named build.rs."""
+@dataclass
+class Named:
+    """The paths one source file names, resolved (not yet checked for existence)."""
+
+    # Named outright (an include, a #[path], a literal): read when it exists.
+    found: list[Path] = field(default_factory=list)
+    # Where a path built from the crate's folder ends (env!("CARGO_MANIFEST_DIR") and its steps,
+    # and the joins on such a base outside the crate). Read when it exists; when it doesn't (yet),
+    # its deepest existing folder is read instead: the crate may create the file, or read it only
+    # when it is there.
+    ends: list[Path] = field(default_factory=list)
+
+    def all(self) -> list[Path]:
+        return self.found + self.ends
+
+
+def named_in(text: str, src: Path, crate: Path, root: Path,
+             build_script: bool | None = None) -> Named:
+    """Every path a source file names. A build script's rerun-if-changed lines count too:
+    `build_script`, or by default a file named build.rs."""
     found = [src.parent / m for m in INCLUDE.findall(text)]
     found += [src.parent / m for m in INCLUDE_CONCAT.findall(text)]
     found += [crate / m.lstrip("/") for m in INCLUDE_CONCAT_DIR.findall(text)]
@@ -650,7 +667,7 @@ def names_in(text: str, src: Path, crate: Path, root: Path,
     # `env!("CARGO_MANIFEST_DIR")` with its .join(), .parent() and .ancestors() steps.
     bases += manifest_chains(text, crate)
     bases += manifest_formats(text, crate)
-    found += bases
+    ends = list(bases)
     if build_script or (build_script is None and src.name == "build.rs"):
         # Relative to the crate's folder, whatever the script's own folder.
         found += [crate / m for m in RERUN.findall(text)]
@@ -660,10 +677,17 @@ def names_in(text: str, src: Path, crate: Path, root: Path,
     for b in bases:
         b = Path(os.path.normpath(b))
         if crate not in b.parents and b != crate and b.is_dir():
-            found += [b / m for m in JOIN.findall(text)]
+            ends += [b / m for m in JOIN.findall(text)]
             # Chained joins, whole (`root.join("docs").join("x.json")`); each piece above too.
-            found += [b.joinpath(*JOIN.findall(c)) for c in JOIN_CHAIN.findall(text)]
-    return [Path(os.path.normpath(p)) for p in found]
+            ends += [b.joinpath(*JOIN.findall(c)) for c in JOIN_CHAIN.findall(text)]
+    return Named(found=[Path(os.path.normpath(p)) for p in found],
+                 ends=[Path(os.path.normpath(p)) for p in ends])
+
+
+def names_in(text: str, src: Path, crate: Path, root: Path,
+             build_script: bool | None = None) -> list[Path]:
+    """named_in()'s paths, all together."""
+    return named_in(text, src, crate, root, build_script).all()
 
 
 def manifest_files(crate: Path) -> tuple[list[Path], Path | None]:
