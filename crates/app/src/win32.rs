@@ -1502,6 +1502,28 @@ mod tests {
         assert_eq!(path, canonical(&target.join("sub")));
     }
 
+    /// One of the account's own programs holding the folder open, sharing nothing (while the app
+    /// isn't running): the hold fails, and the log says so in words, not by a number alone; once
+    /// it lets go, the folder is held again.
+    #[test]
+    fn a_folder_open_elsewhere_without_sharing_is_said_so() {
+        use windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("MisterCleaner");
+        std::fs::create_dir(&dir).unwrap();
+        let theirs = as_unelevated(|| {
+            open_entry_for(&dir, FILE_LIST_DIRECTORY, 0).expect("opened by their program")
+        });
+        let why = hold(&dir, false).unwrap_err();
+        assert!(
+            why.contains("is open in another program that doesn't let it be shared"),
+            "{why}"
+        );
+        assert!(why.contains("os error 32"), "{why}");
+        drop(theirs);
+        assert!(hold(&dir, false).is_ok(), "let go: held");
+    }
+
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
     #[test]
     fn final_paths_lose_their_prefix() {
