@@ -250,3 +250,19 @@ fn the_same_file_reached_twice_is_read_once() {
     let s = resolve(&k, &everything());
     assert_eq!(s.len(), 2, "{s:?}");
 }
+
+#[test]
+fn a_detect_folder_gives_its_main_program() {
+    let k = Known {
+        name: "Tool",
+        detect_file: Some(r"%ProgramFiles%\Tool"),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve(&k, &everything())[0],
+        Source::File {
+            path: p(r"C:\Program Files\Tool\tool.exe"),
+            index: 0
+        }
+    );
+}
