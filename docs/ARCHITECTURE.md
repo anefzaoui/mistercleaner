@@ -296,6 +296,28 @@ history database, a JSON setting) are named, not measured: each needs its own ha
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
 Mister Cleaner's own code (Recycle Bin, clipboard, DNS cache and the others).
 
+**The page** (the app's `cleaning/`): the Windows tab shows `page.rs`'s own items, the same on
+every PC. The Applications tab shows the page's browser groups (Firefox, Chrome) when their
+browser is found, then every Winapp2 entry whose application is found and which applies to this
+Windows, one check box each under its heading (other browsers, then Applications, Internet,
+Multimedia, Utilities, Windows, then the rest by name). An entry a page item already names, or
+whose heading a page group covers (`APP_GROUPS`, `WINDOWS_TAB_HEADINGS`), isn't listed twice.
+Winapp2 entries start unticked, as Winapp2 means them. Finding the applications runs on a
+thread of its own, the first time the Applications tab opens or Analyze is clicked; Analyze
+runs on another, sharing a `Progress` (items started, entries looked at, a cancel) the window
+reads each frame, and its report sums each ticked row's files, bytes and registry entries (a
+definition two rows name counts for the first). Run Cleaner stays off until the change engine
+is wired to the system.
+
+The page looks at the account Mister Cleaner runs as: its environment and Explorer's shell
+folders fill the map, and `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
+a key or value is there, opened for reading values only). Another account's folders and its
+`HKEY_USERS\<SID>` are for later. A development copy can look at a test profile instead
+(`MCL_TEST_PROFILE=<folder>`, debug builds and the `dev` feature only): every variable then
+names a folder inside it, and the registry is the list in its `registry.txt`. Its other
+switches show the page's states without a click: `MCL_CUSTOM_TAB=applications`,
+`MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1`.
+
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the
 process's own environment: the app always runs as administrator, maybe as another account.
