@@ -337,3 +337,26 @@ fn batch_numbers_go_on_after_the_journal_is_lost() {
         "left as it was"
     );
 }
+
+/// A compaction cut by a crash before its rename leaves the journal as it was; what it had
+/// written beside it is dropped when the engine opens.
+#[test]
+fn a_cut_compaction_leaves_the_journal_whole() {
+    let env = Env::new();
+    {
+        let mut engine = env.open();
+        env.fake.put_task(r"\T", true);
+        run(
+            &mut engine,
+            vec![Change::Task {
+                task: r"\T".to_owned(),
+                enabled: false,
+            }],
+        );
+    }
+    let new = env.dir().join("journal.jsonl.new");
+    fs::write(&new, "{\"t\":\"header\",\"format\":1}\n{\"t\":\"ba").expect("leftover");
+    let engine = env.open();
+    assert!(!new.exists());
+    assert_eq!(engine.batches().count(), 1);
+}
