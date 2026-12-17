@@ -6,9 +6,9 @@
 //! refused.
 //!
 //! What this can't stop alone: a link put in place after the check. The folder is checked when
-//! the data folder is chosen and again each time it is made or used ([`crate::private_dir`]), and
-//! the app gives the folders it makes an access rule of their own (win32.rs), so the gap is short;
-//! it isn't closed.
+//! the data folder is chosen and again each time it is made or used ([`crate::private_dir`]);
+//! what closes the gap is the access rule the elevated app gives the folders it makes (win32.rs):
+//! the user's unelevated programs may read in them, not change, empty or replace them.
 
 use std::path::{Path, PathBuf};
 

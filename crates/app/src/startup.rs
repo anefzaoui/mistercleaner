@@ -9,7 +9,8 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 
 /// Before anything asks for the data folder: every folder mcl-ipc makes from now on (the data
 /// folder, a portable copy's `data` folder, the log's folder) gets the access rule of
-/// `win32::make_private_dir`: this account, the Administrators and the system, no one else.
+/// `win32::make_private_dir`: the Administrators and the system; this account, to read only when
+/// elevated.
 pub fn harden() {
     #[cfg(windows)]
     mcl_ipc::set_folder_maker(crate::win32::make_private_dir);

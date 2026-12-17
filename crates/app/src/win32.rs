@@ -410,21 +410,42 @@ fn user_sid() -> Option<String> {
 
 /// The access rule (SDDL) of every folder MCL makes (#13): protected, so nothing is inherited
 /// from the folder above (a portable copy's folder may let every user write); full control for
-/// this account, the Administrators and the system, passed on to what the folder holds; no one
-/// else.
-fn private_rule(sid: &str) -> String {
-    format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+/// the Administrators and the system, passed on to what the folder holds; no one else but this
+/// account, whose part depends on how MCL runs:
+///
+/// - `elevated` (as it always runs once installed): read only. Windows runs the user's other
+///   programs unelevated, under the same account, so an access for the account is theirs too:
+///   read, they can't change, empty or replace the folder (a link put in its place, ipc.json
+///   rewritten, a file swapped). The owner's own rights, which would let them rewrite the rule,
+///   are cut to reading as well (`OW`, the owner's entry).
+/// - not elevated (development and test copies): full control, as nothing more is MCL's then.
+fn private_rule(sid: &str, elevated: bool) -> String {
+    if elevated {
+        format!("D:P(A;OICI;FRFX;;;{sid})(A;OICI;FRFX;;;OW)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+    } else {
+        format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+    }
 }
 
 /// mcl-ipc's folder maker (`set_folder_maker`, startup.rs): `dir` and each missing folder above it,
-/// made with [`private_rule`]. A folder that is there already, in any form, is left as it is (a
-/// link among them is mcl-ipc's to refuse, checked after).
+/// made with [`private_rule`] for how this copy runs. A folder that is there already, in any
+/// form, is left as it is (a link among them is mcl-ipc's to refuse, checked after).
 pub fn make_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    make_private_dir_as(dir, is_elevated() == Some(true))
+}
+
+/// [`make_private_dir`] with the rule for an `elevated` copy or not.
+fn make_private_dir_as(dir: &std::path::Path, elevated: bool) -> std::io::Result<()> {
+    let sid = user_sid().ok_or_else(|| std::io::Error::other("this account's SID wasn't given"))?;
+    make_dirs_ruled(dir, &private_rule(&sid, elevated))
+}
+
+/// The missing folders of `dir`, each made with the access rule `sddl`.
+fn make_dirs_ruled(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
     use windows_sys::Win32::Security::Authorization::{
         ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
-    let sid = user_sid().ok_or_else(|| std::io::Error::other("this account's SID wasn't given"))?;
-    let rule = wide(&private_rule(&sid));
+    let rule = wide(sddl);
     let mut sd = std::ptr::null_mut();
     // SAFETY: a NUL-terminated rule; `sd` receives a LocalAlloc'd descriptor, freed below.
     let made = unsafe {
@@ -560,6 +581,113 @@ fn canonical_rule(sddl: &str) -> Option<String> {
     (ok != 0).then(|| unsafe { take_local_string(s) })
 }
 
+/// `f` run on a thread of its own as one of this account's unelevated programs: with a copy of
+/// this process's token in which the Administrators only deny and no privilege is left.
+#[cfg(test)]
+fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        CreateRestrictedToken, CreateWellKnownSid, DISABLE_MAX_PRIVILEGE, DuplicateToken,
+        RevertToSelf, SECURITY_MAX_SID_SIZE, SID_AND_ATTRIBUTES, SecurityImpersonation,
+        TOKEN_DUPLICATE, TOKEN_QUERY, WinBuiltinAdministratorsSid,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken, SetThreadToken,
+    };
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let mut process = std::ptr::null_mut();
+                let mut restricted = std::ptr::null_mut();
+                let mut thread = std::ptr::null_mut();
+                let mut admins = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+                let mut len = SECURITY_MAX_SID_SIZE;
+                // SAFETY: plain calls with valid out-pointers; `admins` holds the largest SID and
+                // outlives `disable`; each handle is closed below.
+                unsafe {
+                    assert_ne!(
+                        OpenProcessToken(
+                            GetCurrentProcess(),
+                            TOKEN_DUPLICATE | TOKEN_QUERY,
+                            &mut process
+                        ),
+                        0
+                    );
+                    assert_ne!(
+                        CreateWellKnownSid(
+                            WinBuiltinAdministratorsSid,
+                            std::ptr::null_mut(),
+                            admins.as_mut_ptr().cast(),
+                            &mut len,
+                        ),
+                        0
+                    );
+                    let disable = SID_AND_ATTRIBUTES {
+                        Sid: admins.as_mut_ptr().cast(),
+                        Attributes: 0,
+                    };
+                    assert_ne!(
+                        CreateRestrictedToken(
+                            process,
+                            DISABLE_MAX_PRIVILEGE,
+                            1,
+                            &disable,
+                            0,
+                            std::ptr::null(),
+                            0,
+                            std::ptr::null(),
+                            &mut restricted,
+                        ),
+                        0
+                    );
+                    assert_ne!(
+                        DuplicateToken(restricted, SecurityImpersonation, &mut thread),
+                        0
+                    );
+                    assert_ne!(SetThreadToken(std::ptr::null(), thread), 0);
+                }
+                let out = f();
+                // SAFETY: back to the process's token; the handles opened above, closed once.
+                unsafe {
+                    RevertToSelf();
+                    CloseHandle(thread);
+                    CloseHandle(restricted);
+                    CloseHandle(process);
+                }
+                out
+            })
+            .join()
+            .unwrap()
+    })
+}
+
+/// Try to give `dir` an open rule (no DACL: everyone may do anything), as a program that wants
+/// in would.
+#[cfg(test)]
+fn set_open_rule(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Security::Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW};
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated path; no owner, group or lists given but the (empty) DACL.
+    let r = unsafe {
+        SetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if r == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::from_raw_os_error(r as i32))
+    }
+}
+
 /// The entries of a rule (SDDL), each `(...)`, in order.
 #[cfg(test)]
 fn rule_entries(sddl: &str) -> Vec<String> {
@@ -647,26 +775,28 @@ mod tests {
     use super::*;
 
     /// The folders MCL makes have their own rule: protected (nothing inherited), full control for
-    /// this account, the Administrators and the system only; a file made inside gets the same.
-    /// A folder that was there already keeps its own.
+    /// the Administrators and the system, and for this account in a copy that isn't elevated; a
+    /// file made inside gets the same. A folder that was there already keeps its own.
     #[test]
     fn the_folders_mcl_makes_have_their_own_access_rule() {
         let tmp = tempfile::tempdir().unwrap();
         let top = tmp.path().join("MisterCleaner");
         let dir = top.join("logs");
         make_private_dir(&dir).unwrap();
-        // This account, the Administrators and the system, each with full control passed on, as
-        // Windows writes them (an account with an alias, such as the built-in Administrator CI
+        // The rule for how this test runs (CI runs elevated, a developer's run doesn't), as
+        // Windows writes it (an account with an alias, such as the built-in Administrator CI
         // runs as, shows by it).
-        let wanted = canonical_rule(&private_rule(&user_sid().unwrap())).unwrap();
+        let elevated = is_elevated().unwrap();
+        let wanted = canonical_rule(&private_rule(&user_sid().unwrap(), elevated)).unwrap();
         let entries = rule_entries(&wanted);
-        assert_eq!(entries.len(), 3, "{wanted}");
+        let n = entries.len();
+        assert_eq!(n, if elevated { 4 } else { 3 }, "{wanted}");
         assert!(
-            entries[1].ends_with(";;;BA)") && entries[2].ends_with(";;;SY)"),
+            entries[n - 2].ends_with(";;;BA)") && entries[n - 1].ends_with(";;;SY)"),
             "{wanted}"
         );
         assert!(
-            entries.iter().all(|e| e.starts_with("(A;OICI;FA;;;")),
+            entries.iter().all(|e| e.starts_with("(A;OICI;")),
             "{wanted}"
         );
         for made in [&top, &dir] {
@@ -688,6 +818,47 @@ mod tests {
         make_private_dir(tmp.path()).unwrap();
         assert_eq!(folder_rule(tmp.path()).unwrap(), before);
         assert!(!before.starts_with("D:P"), "{before}");
+    }
+
+    /// The rule of an elevated copy's folders: the account's unelevated programs (a token without
+    /// the Administrators, as Windows gives them) read in them but can't add, change or remove
+    /// anything, nor rewrite the rule. The same programs can write in a folder with the rule of a
+    /// copy that isn't elevated (the test's own check).
+    #[test]
+    fn an_elevated_copys_folders_are_read_only_to_the_users_other_programs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let theirs = tmp.path().join("not elevated");
+        make_private_dir_as(&theirs, false).unwrap();
+        let mine = tmp.path().join("elevated");
+        make_private_dir_as(&mine, true).unwrap();
+        // For the Administrators and the system only: shows the check runs without them (CI
+        // runs elevated).
+        let admins = tmp.path().join("admins");
+        make_dirs_ruled(&admins, "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)").unwrap();
+        let rule = folder_rule(&mine).unwrap();
+        assert!(rule.starts_with("D:P"), "{rule}");
+        assert!(rule.contains(";;;OW)"), "the owner's rights cut: {rule}");
+        as_unelevated(|| {
+            std::fs::write(theirs.join("x"), b"x").expect("the check's own folder takes a file");
+            std::fs::read_dir(&mine).expect("read");
+            let denied = |r: std::io::Result<()>, what: &str| {
+                let e = r.expect_err(what);
+                assert_eq!(
+                    e.kind(),
+                    std::io::ErrorKind::PermissionDenied,
+                    "{what}: {e}"
+                );
+            };
+            denied(
+                std::fs::write(admins.join("x"), b"x"),
+                "not an administrator",
+            );
+            denied(std::fs::write(mine.join("ipc.json"), b"{}"), "a file");
+            denied(std::fs::create_dir(mine.join("sub")), "a folder");
+            denied(set_open_rule(&mine), "the rule rewritten");
+        });
+        assert_eq!(folder_rule(&mine).unwrap(), rule);
+        assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 0);
     }
 
     #[test]
