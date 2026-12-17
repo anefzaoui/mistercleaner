@@ -317,3 +317,30 @@ fn rsmb() -> Vec<u8> {
     raw.extend(table);
     raw
 }
+
+#[test]
+fn smbios_gives_the_socket_and_the_firmwares_view() {
+    let t = smbios::parse(&rsmb()).unwrap();
+    assert_eq!(t.version(), "3.6");
+    assert_eq!(t.structures.len(), 2);
+    let s = &smbios::sockets(&t)[0];
+    assert_eq!(s.designation.as_deref(), Some("LGA1700"));
+    assert_eq!(s.upgrade, Some("Socket LGA1700"));
+    assert_eq!(s.maker.as_deref(), Some("Intel(R) Corporation"));
+    assert_eq!(s.voltage, Some(1.2));
+    assert_eq!((s.external_clock, s.max_speed, s.current_speed), (Some(100), Some(5800), Some(3000)));
+    assert!(s.populated);
+    assert_eq!(s.status, Some("enabled"));
+    // A placeholder is no value.
+    assert_eq!(s.serial, None);
+    assert_eq!(s.asset_tag.as_deref(), Some("Asset-1234"));
+    assert_eq!(s.part_number, None);
+    assert_eq!((s.cores, s.cores_enabled, s.threads), (Some(24), Some(24), Some(32)));
+    assert_eq!(
+        s.characteristics,
+        vec!["64-bit", "multi-core", "hardware threads", "execute protection", "enhanced virtualization"]
+    );
+    assert_eq!(smbios::upgrade_name(0x31), Some("Socket AM4"));
+    assert_eq!(smbios::upgrade_name(0x49), Some("Socket AM5"));
+    assert_eq!(smbios::upgrade_name(2), None);
+}
