@@ -693,7 +693,8 @@ pub fn show(
     if let Some(at) = v.demo.scroll
         && v.demo
             .applied
-            .insert(format!("scroll:{}:{}", page.id, page.sections.len()))
+            // Again whenever the page grows (live values arrive after the first frame).
+            .insert(format!("scroll:{}:{}", page.id, l.height.round()))
     {
         v.scroll = at;
     }
