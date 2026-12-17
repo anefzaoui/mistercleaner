@@ -268,3 +268,9 @@ def diff_range(base: str, head: str) -> tuple[str, str]:
     return mb, head
 
 
+def changed_files(base: str, head: str) -> list[str]:
+    # --no-renames: a moved file is its old path and its new one, so both sides are judged.
+    out = git("diff", "--name-only", "--no-renames", "-z", base, head)
+    return sorted({f for f in out.split("\0") if f})
+
+
