@@ -237,3 +237,16 @@ fn the_resolver_falls_back_to_our_icon_for_the_kind_and_only_last() {
         assert_eq!(n, 1, "{s:?}");
     }
 }
+
+#[test]
+fn the_same_file_reached_twice_is_read_once() {
+    let k = Known {
+        name: "Tool",
+        display_icon: Some(r"C:\Program Files\Tool\tool.exe,0"),
+        exe: Some(r"C:\Program Files\Tool\tool.exe"),
+        install_location: Some(r"C:\Program Files\Tool"),
+        ..Default::default()
+    };
+    let s = resolve(&k, &everything());
+    assert_eq!(s.len(), 2, "{s:?}");
+}
