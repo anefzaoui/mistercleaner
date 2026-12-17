@@ -1028,3 +1028,140 @@ pub fn draw(ui: &Ui, sources: &[Source], r: Rect) {
         }
     }
 }
+
+// ---- The developer's proof: `--dump-icons <folder>` (debug and `dev` builds). ----
+
+/// The scales the dump writes: 100 %, 125 %, 150 % and 200 %.
+pub const DUMP_SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
+/// Disk drives' device class (devguid.h).
+pub const DISK_DRIVES: u128 = 0x4d36e967_e325_11ce_bfc1_08002be10318;
+
+/// Writes the icons of a fixed list of programs and Windows items to `dir` as PNG files, at 16
+/// and 32 px times each of [`DUMP_SCALES`], with two contact sheets (`sheet-windows.png`: only
+/// Windows' own items; `sheet-all.png`) and `report.txt` (which source gave each icon). No
+/// window. Its files show what is installed on the PC it runs on: they stay on that PC.
+#[cfg(windows)]
+pub fn dump(dir: &Path) -> std::io::Result<String> {
+    std::fs::create_dir_all(dir)?;
+    let sys = Live;
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let file = |p: String| {
+        vec![Source::File {
+            path: p.into(),
+            index: 0,
+        }]
+    };
+    // (name, one of Windows' own, sources)
+    let mut items: Vec<(String, bool, Vec<Source>)> = Vec::new();
+    let browser = |exe: &str, extra: Option<&str>| {
+        resolve(
+            &Known {
+                app_path: Some(exe),
+                exe: extra,
+                kind: Kind::Browser,
+                ..Default::default()
+            },
+            &sys,
+        )
+    };
+    items.push(("edge".into(), true, browser("msedge.exe", None)));
+    items.push((
+        "internet-explorer".into(),
+        false,
+        browser(
+            "IEXPLORE.EXE",
+            Some(r"%ProgramFiles%\Internet Explorer\iexplore.exe"),
+        ),
+    ));
+    for (name, exe) in [("firefox", "firefox.exe"), ("chrome", "chrome.exe")] {
+        let s = browser(exe, None);
+        // Only when installed: more than our own bundled icon.
+        if s.len() > 1 {
+            items.push((name.into(), false, s));
+        }
+    }
+    items.push(("notepad".into(), true, file(format!(r"{root}\notepad.exe"))));
+    items.push((
+        "explorer".into(),
+        true,
+        vec![Source::Shell(format!(r"{root}\explorer.exe").into())],
+    ));
+    items.push((
+        "calculator".into(),
+        true,
+        vec![Source::Package(
+            "Microsoft.WindowsCalculator_8wekyb3d8bbwe".into(),
+        )],
+    ));
+    items.push((
+        "recycle-bin".into(),
+        true,
+        vec![Source::Stock(Stock::RecycleBin)],
+    ));
+    items.push((
+        "disk-drives".into(),
+        true,
+        vec![Source::DeviceClass(DISK_DRIVES)],
+    ));
+    if let Some(id) = crate::win32::icon::present_devices(DISK_DRIVES)
+        .into_iter()
+        .next()
+    {
+        items.push(("a-disk-drive".into(), false, vec![Source::Device(id)]));
+    }
+    let entry = crate::win32::icon::uninstall_icons()
+        .into_iter()
+        .find_map(|u| {
+            let s = resolve(
+                &Known {
+                    name: &u.name,
+                    display_icon: u.display_icon.as_deref(),
+                    install_location: u.install_location.as_deref(),
+                    ..Default::default()
+                },
+                &sys,
+            );
+            (s.len() > 1).then_some(s)
+        });
+    if let Some(s) = entry {
+        items.push(("an-uninstall-entry".into(), false, s));
+    }
+
+    let sizes: Vec<u32> = [16.0f32, 32.0]
+        .iter()
+        .flat_map(|b| DUMP_SCALES.map(|z| (b * z).round() as u32))
+        .collect();
+    // 16 px at 200 % is 32 px at 100 %: each size once.
+    let mut sizes = sizes;
+    sizes.sort_unstable();
+    sizes.dedup();
+    let mut report = String::new();
+    let mut rows: Vec<(bool, Vec<Pixels>)> = Vec::new();
+    for (name, own, sources) in &items {
+        let mut row = Vec::new();
+        for &px in &sizes {
+            let (p, from) = sources
+                .iter()
+                .find_map(|s| match s {
+                    Source::Bundled(k) => Some((bundled(*k, px), s)),
+                    _ => load(s, px).map(|p| (p, s)),
+                })
+                .map_or((None, "nothing".to_string()), |(p, s)| {
+                    (Some(p), kind_of(s))
+                });
+            report.push_str(&format!("{name} {px}px: {from}\n"));
+            if let Some(p) = p {
+                save_png(&dir.join(format!("{name}-{px}.png")), &p)?;
+                row.push(p);
+            }
+        }
+        rows.push((*own, row));
+    }
+    let own: Vec<&Vec<Pixels>> = rows.iter().filter(|r| r.0).map(|r| &r.1).collect();
+    let all: Vec<&Vec<Pixels>> = rows.iter().map(|r| &r.1).collect();
+    save_png(&dir.join("sheet-windows.png"), &sheet(&own))?;
+    save_png(&dir.join("sheet-all.png"), &sheet(&all))?;
+    std::fs::write(dir.join("report.txt"), &report)?;
+    Ok(report)
+}
