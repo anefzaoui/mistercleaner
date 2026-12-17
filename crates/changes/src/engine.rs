@@ -98,6 +98,10 @@ pub enum Refusal {
     /// It is there but its file system gives no stable identity (FAT, exFAT, a network share),
     /// so none of the identity checks can be made.
     NoIdentity,
+    /// A desktop program whose uninstall command is registered for the account (`HKCU`):
+    /// anything the account runs could have written it, and Mister Cleaner would run it as
+    /// administrator.
+    UserUninstaller,
     /// `HKCR` or `HKCC`: views of other keys, where a write can land in another hive than the
     /// one read. A change names the key itself (`HKLM\SOFTWARE\Classes\…`,
     /// `HKCU\Software\Classes\…`).
@@ -126,6 +130,10 @@ impl fmt::Display for Refusal {
                 f.write_str("it is on another drive than Mister Cleaner's holding area")
             }
             Refusal::NoIdentity => f.write_str("its drive can't tell one file from another"),
+            Refusal::UserUninstaller => f.write_str(
+                "its uninstaller is registered for the account, not for the computer: run it from \
+                 Windows' Settings",
+            ),
             Refusal::MergedView => {
                 f.write_str("HKCR and HKCC are views of other keys: the key itself must be named")
             }
