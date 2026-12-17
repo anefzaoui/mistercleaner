@@ -86,6 +86,11 @@ pub struct CpuFacts {
     pub clocks: Vec<(Lp, f64)>,
     /// The clocks include boost (else they stop at the nominal clock).
     pub clocks_boost: bool,
+    /// Each logical processor's load, %, and all of them together: from the live samples.
+    pub loads: Vec<(Lp, f64)>,
+    pub load: Option<f64>,
+    /// The firmware's memory modules (its table is read here, for the sockets, once).
+    pub modules: Vec<smbios::Module>,
     pub nominal_mhz: Option<f64>,
     pub reg_name: Option<String>,
     pub reg_identifier: Option<String>,
@@ -169,6 +174,7 @@ pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
     let microcode_before =
         rev("Previous Update Revision").or_else(|| rev("Previous Update Signature"));
     let table = sys.smbios().and_then(|b| smbios::parse(&b));
+    let modules = table.as_ref().map(smbios::modules).unwrap_or_default();
     let vbs_setting = match sys.reg(
         r"SYSTEM\CurrentControlSet\Control\DeviceGuard",
         "EnableVirtualizationBasedSecurity",
@@ -192,6 +198,9 @@ pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
         microcode,
         microcode_before,
         sockets: table.as_ref().map(smbios::sockets).unwrap_or_default(),
+        modules,
+        loads: Vec::new(),
+        load: None,
         smbios_version: table.as_ref().map(|t| t.version()),
         virt_firmware: sys.feature(PF_VIRT_FIRMWARE_ENABLED),
         slat: sys.feature(PF_SECOND_LEVEL_ADDRESS_TRANSLATION),
