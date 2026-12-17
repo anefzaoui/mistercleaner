@@ -43,12 +43,14 @@ The reference screens and the measured spec are private, outside the repository
 
 1. `tools/dev/shot.ps1 -Section <id> -Out <png>` starts a test copy of MCL off every screen, not
    activated, captures its client area (PrintWindow) and closes it: nothing shows on the desktop.
-   `MCL_THEME=light|dark` picks the theme; in debug builds `MCL_ZOOM=1.5` (or `2`) draws the
-   window as a 150 % (200 %) display would, to check that icons and lines stay sharp at high DPI.
-   From `MCL_ZOOM=1.5` up the window doesn't fit a 1080-pixel test monitor: its client area is
-   cut to the monitor's height, so the bottom of each page is missing from a shot, and its frame
-   reaches onto the monitors next to the test one. `1.25` is the largest zoom whose whole window
-   fits.
+   `MCL_THEME=light|dark` picks the theme; in debug builds `MCL_ZOOM=1.25` draws the window as a
+   125 % display would, to check that text, icons and lines stay sharp at high DPI. On the
+   maintainer's PC use **1.25 at most**: from `1.5` up the window doesn't fit a 1080-pixel test
+   monitor, the bottom of each page is missing from a shot, and its frame reaches onto the
+   monitors next to the test one, where people work. Prove 1.5 and above without a window: render
+   what the change draws offline at those scales (text: `MCL_TEXT_RENDERS=<folder> cargo test -p
+   mcl-app renders -- --ignored` writes before and after images at 100 to 250 %), or run the
+   app in a VM with that display scale.
 2. `python -I tools/dev/compare.py <ours.png> <reference.png> -o <diff.png>` writes a diff image
    and the share of differing pixels; look at the diff, not only the number. Expected
    differences (our own icons and logo, the real system line, placeholder data) are listed, the
