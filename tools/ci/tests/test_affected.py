@@ -915,6 +915,12 @@ class Reads(unittest.TestCase):
         text = 'Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nowhere/x.json")'
         self.assertEqual(self.reads_of(text), [])
 
+    def test_missing_literal_is_still_nothing(self):
+        # A literal path's base is a guess (the crate's folder or the source's): only an existing
+        # file is taken as read.
+        self.assertEqual(self.reads_of('let p = "../../data/missing.txt";',
+                                       {"data/list.txt": "x"}), [])
+
     def test_build_script_named_in_the_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = tracked_workspace(tmp, {"a": 'build = "gen.rs"\n'}, {
