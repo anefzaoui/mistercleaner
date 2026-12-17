@@ -87,3 +87,22 @@ fn display_icon_values_are_read_as_windows_writes_them() {
     // A quote never closed: the rest is the path.
     assert_eq!(loc(r#""C:\App\app.exe"#), Some((p(r"C:\App\app.exe"), 0)));
 }
+
+#[test]
+fn display_icon_variables_expand_in_any_case_and_unknown_ones_stay() {
+    assert_eq!(
+        loc(r"%ProgramFiles%\App\app.exe,0"),
+        Some((p(r"C:\Program Files\App\app.exe"), 0))
+    );
+    assert_eq!(
+        loc(r"%PROGRAMFILES%\App\app.exe"),
+        Some((p(r"C:\Program Files\App\app.exe"), 0))
+    );
+    assert_eq!(
+        loc(r"%NoSuchVariable%\app.exe"),
+        Some((p(r"%NoSuchVariable%\app.exe"), 0))
+    );
+    assert_eq!(expand("100% sure", &env), "100% sure");
+    assert_eq!(expand("%%", &env), "%%");
+    assert_eq!(expand("a%systemroot%b", &env), r"aC:\Windowsb");
+}
