@@ -38,13 +38,19 @@ lto = "fat"
 codegen-units = 1
 opt-level = "s"
 
+# The egui and winit forks at the commits Mister Download Manager's main uses (its Cargo.toml says
+# what each commit changes), so both programs draw with the same code. Only the crates MCL builds
+# with: OpenGL (glow), no wgpu. Move them together with MDM's.
+# winit: storytold's craft fork at a517b38 with one change (anefzaoui/winit, branch
+# fix/windows-taskbar-created-reentrancy): `TaskbarCreated` no longer holds the window-state lock
+# across Explorer's COM call, where a second one re-entered and hung the window thread.
 [patch.crates-io]
-ecolor = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-emath = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-epaint = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-epaint_default_fonts = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-egui = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "823e3f3bffce51c87a48f15a27edaa9c13698447" }
-winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }
+ecolor = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+emath = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+epaint = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+epaint_default_fonts = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
+winit = { git = "https://github.com/anefzaoui/winit.git", rev = "1743232236b0f92a95b87f016f59385e64690e71" }

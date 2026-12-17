@@ -1,0 +1,202 @@
+//! Mister Cleaner's program, as a library: [`main`] reads the command line and runs the role it
+//! asks for (the app's window, a developer's measurement, the crash monitor), as Mister Download
+//! Manager's does. `main.rs` only calls it.
+
+mod app;
+mod icons;
+mod metrics;
+mod nav;
+mod pages;
+mod text;
+mod widgets;
+#[cfg(windows)]
+mod win32;
+
+use std::sync::Arc;
+
+use egui::{FontData, FontDefinitions, FontFamily};
+
+/// `--section <id>` or `--section <id>/<page>`: open on that section (verify skill, shots).
+fn start_section() -> Option<(nav::Section, Option<String>)> {
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--section" {
+            let v = args.next()?;
+            let (s, page) = match v.split_once('/') {
+                Some((s, p)) => (s.to_string(), Some(p.to_string())),
+                None => (v, None),
+            };
+            return nav::Section::from_id(&s).map(|s| (s, page));
+        }
+    }
+    None
+}
+
+/// The system's UI font (Segoe UI, Windows 7 and later), read from the Fonts folder, not shipped.
+fn fonts() -> FontDefinitions {
+    let mut defs = FontDefinitions::default();
+    let dir = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| "C:\\Windows".into())
+        .join("Fonts");
+    let mut add = |name: &str, file: &str| -> bool {
+        match std::fs::read(dir.join(file)) {
+            Ok(bytes) => {
+                defs.font_data
+                    .insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    let regular = add("ui", "segoeui.ttf");
+    let bold = add("ui-bold", "segoeuib.ttf");
+    if regular {
+        defs.families
+            .get_mut(&FontFamily::Proportional)
+            .unwrap()
+            .insert(0, "ui".into());
+    }
+    let mut bold_list = defs.families[&FontFamily::Proportional].clone();
+    if bold {
+        bold_list.insert(0, "ui-bold".into());
+    }
+    defs.families
+        .insert(FontFamily::Name("bold".into()), bold_list);
+    defs
+}
+
+/// The window's icon (title bar, taskbar, Alt+Tab), from the built icon set.
+fn window_icon() -> egui::IconData {
+    let im = image::load_from_memory(include_bytes!("../assets/icons/app/mcl-256.png"))
+        .expect("the bundled icon is a valid PNG")
+        .to_rgba8();
+    egui::IconData {
+        width: im.width(),
+        height: im.height(),
+        rgba: im.into_raw(),
+    }
+}
+
+/// The argument that starts this program as the crash monitor beside the app (Mister Download
+/// Manager's `--crash-monitor <socket> --data <dir> --parent <pid>`).
+pub const CRASH_MONITOR: &str = "--crash-monitor";
+
+/// What `--crash-monitor` exits with until the monitor exists: nothing starts one yet.
+pub const CRASH_MONITOR_NOT_BUILT: u8 = 3;
+
+/// What a run of the program is, chosen from its command line before anything else starts.
+#[derive(Debug, PartialEq)]
+enum Role {
+    /// `--measure <face> <px> <bold 0|1> <text>` (Windows): prints a string's ink box (docs/spec/).
+    Measure,
+    /// `--crash-monitor ...`: the crash monitor; never becomes the app.
+    CrashMonitor,
+    /// The app's window (its own options: `--section`, `MCL_POS`).
+    App,
+}
+
+/// The role `args` (the whole command line, the program first) asks for.
+fn role(args: &[String]) -> Role {
+    if cfg!(windows) && args.get(1).map(String::as_str) == Some("--measure") && args.len() >= 6 {
+        Role::Measure
+    } else if args.iter().skip(1).any(|a| a == CRASH_MONITOR) {
+        Role::CrashMonitor
+    } else {
+        Role::App
+    }
+}
+
+/// The desktop program (`main.rs`).
+pub fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    match role(&args) {
+        Role::Measure => {
+            #[cfg(windows)]
+            text::measure(
+                &args[2],
+                args[3].parse().unwrap_or(11),
+                args[4] == "1",
+                &args[5..].join(" "),
+            );
+            std::process::ExitCode::SUCCESS
+        }
+        // A stub: the crash monitor (issue #5's crash watcher) takes this role over.
+        Role::CrashMonitor => std::process::ExitCode::from(CRASH_MONITOR_NOT_BUILT),
+        Role::App => match app() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            // As `main` returning the error would.
+            Err(e) => {
+                eprintln!("Error: {e:?}");
+                std::process::ExitCode::FAILURE
+            }
+        },
+    }
+}
+
+/// The main window.
+fn app() -> eframe::Result {
+    let start = start_section();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Mister Cleaner")
+        .with_icon(Arc::new(window_icon()))
+        .with_inner_size([metrics::CLIENT_W, metrics::CLIENT_H])
+        .with_min_inner_size([metrics::CLIENT_W, metrics::CLIENT_H]);
+    // MCL_POS=x,y: where a test copy's window opens (tools/dev/shot.ps1 opens it off every
+    // screen, not activated, so screenshots never disturb the desktop).
+    if let Some((x, y)) = std::env::var("MCL_POS").ok().and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
+    }) {
+        viewport = viewport.with_position([x, y]).with_active(false);
+    }
+    let options = eframe::NativeOptions {
+        viewport,
+        // Flat colours stay flat: dithering would change single pixels of every fill.
+        dithering: false,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Mister Cleaner",
+        options,
+        Box::new(move |cc| {
+            #[cfg(windows)]
+            win32::light_title_bar(cc);
+            cc.egui_ctx.set_fonts(fonts());
+            cc.egui_ctx.set_visuals(egui::Visuals::light());
+            Ok(Box::new(app::App::new(start)))
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(s: &str) -> Vec<String> {
+        std::iter::once("mistercleaner")
+            .chain(s.split_whitespace())
+            .map(String::from)
+            .collect()
+    }
+
+    #[test]
+    fn the_command_line_picks_the_role() {
+        assert_eq!(role(&line("")), Role::App);
+        assert_eq!(role(&line("--section tools/startup")), Role::App);
+        let measure = if cfg!(windows) {
+            Role::Measure
+        } else {
+            Role::App
+        };
+        assert_eq!(role(&line("--measure Segoe 11 0 Custom Clean")), measure);
+        // Too few arguments to measure: the app, as before.
+        assert_eq!(role(&line("--measure Segoe 11 0")), Role::App);
+        assert_eq!(
+            role(&line("--crash-monitor s --data d --parent 42")),
+            Role::CrashMonitor
+        );
+        // The program's own name is never an argument.
+        assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
+    }
+}
