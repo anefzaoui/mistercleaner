@@ -1,133 +1,122 @@
-//! System Info (Speccy's jobs) in Speccy's look: inset panels, Verdana 11 px, blue headings;
-//! dark panels in the dark theme, our own light ones in the light theme (theme.rs). A list of parts on the left, the selected part's details on the right (Summary
-//! shows every part). Positions are measured on the reference's own window and placed at the
-//! same offsets inside the content area; the details panel takes the extra room.
+//! System Info (#77): the app's own sub-page list on the left (as Tools and Options), the
+//! picked category on the right, drawn by the one facts view (facts.rs) from the page
+//! mcl-sysinfo builds. Its colours and fonts are the rest of the app's; it is checked against
+//! our own design, not against a reference screen.
+//!
+//! Facts are read when System Info first opens: the quick ones at once (registry, one call
+//! each), the CPU's on a thread of its own (pinning a thread to each processor and sampling the
+//! clocks take a few hundred milliseconds), so the window never waits.
 
-use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
-use super::{Facts, PageState};
-use crate::nav::{Page, SYSINFO, Section};
-use crate::text::{self, Style};
-use crate::theme;
+use egui::{Rect, Ui};
+use mcl_sysinfo::Page;
+use mcl_sysinfo::cpu::{self, CpuFacts};
+use mcl_sysinfo::summary::{self, Basics};
 
-const VERDANA: Style = Style {
-    face: "Verdana",
-    px: 11,
-    bold: false,
-    underline: false,
-};
-fn px(ui: &Ui, r: Rect, c: Color32) {
-    crate::widgets::fill_px(ui, r, c);
+use super::PageState;
+use crate::facts::{self, Asked};
+use crate::nav::{SYSINFO, Section};
+
+/// What System Info has read, its pages, and its view.
+#[derive(Default)]
+pub struct State {
+    basics: Option<Basics>,
+    cpu: Arc<Mutex<Option<CpuFacts>>>,
+    cpu_started: bool,
+    /// Pages built from what has been read, by category id; built again when the CPU's facts
+    /// arrive.
+    pages: HashMap<String, Arc<Page>>,
+    cpu_in_pages: bool,
+    pub view: facts::View,
 }
 
-/// An inset panel over `r` (outer edge included).
-fn panel(ui: &Ui, r: Rect) {
-    let s = &theme::get().sysinfo;
-    for (i, c) in s.rings.iter().enumerate() {
-        px(ui, r.shrink(i as f32), *c);
+impl State {
+    /// Starts reading, once.
+    fn start(&mut self, ctx: &egui::Context) {
+        if self.basics.is_none() {
+            #[cfg(windows)]
+            {
+                self.basics = Some(crate::win32::basics());
+            }
+            #[cfg(not(windows))]
+            {
+                // Mister Cleaner reads Windows only.
+                self.basics = Some(Basics::default());
+            }
+        }
+        if !self.cpu_started {
+            self.cpu_started = true;
+            #[cfg(windows)]
+            {
+                let slot = self.cpu.clone();
+                let ctx = ctx.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("sysinfo-cpu".into())
+                    .spawn(move || {
+                        let f = cpu::read(&crate::win32::CpuWin, &mcl_sysinfo::cpuid::Native);
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+                        ctx.request_repaint();
+                    });
+                if let Err(e) = spawned {
+                    tracing::warn!("System Info couldn't start reading the CPU: {e}");
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = ctx;
+        }
     }
-    px(ui, r.shrink(s.rings.len() as f32), s.panel);
+
+    /// Category `id`'s page, from what has been read so far.
+    fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
+        self.start(ctx);
+        let cpu = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if cpu.is_some() && !self.cpu_in_pages {
+            self.pages.clear();
+            self.cpu_in_pages = true;
+        }
+        let basics = self.basics.clone().unwrap_or_default();
+        self.pages
+            .entry(id.to_string())
+            .or_insert_with(|| {
+                Arc::new(match id {
+                    "summary" => summary::page(&basics, cpu.as_ref()),
+                    "cpu" => match &cpu {
+                        Some(f) => cpu::page(f),
+                        None => reading("cpu", "CPU"),
+                    },
+                    other => summary::interim_page(other, &basics),
+                })
+            })
+            .clone()
+    }
+}
+
+/// A page whose facts are still being read.
+fn reading(id: &str, title: &str) -> Page {
+    Page {
+        id: id.into(),
+        title: title.into(),
+        sections: vec![
+            mcl_sysinfo::Section::new("Overview")
+                .row(mcl_sysinfo::Row::missing("Processor", summary::READING)),
+        ],
+    }
 }
 
 pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<usize> {
-    let s = &theme::get().sysinfo;
-    px(ui, r, s.bg);
-    let o = r.min;
-    // Parts list: the reference's panel spans (7,7)-(170,317) of its window.
-    let nav = Rect::from_min_max(o + vec2(7.0, 7.0), o + vec2(171.0, 318.0));
-    panel(ui, nav);
-    let mut picked = None;
-    for (i, pg) in SYSINFO.iter().enumerate() {
-        let top = o.y + 23.0 + 25.0 * i as f32;
-        let row = Rect::from_min_max(
-            pos2(nav.min.x + 5.0, top - 4.0),
-            pos2(nav.max.x - 5.0, top + 17.0),
-        );
-        let resp = ui.interact(row, ui.scope_id().with(("si", pg.id)), Sense::click());
-        if resp.clicked() {
-            picked = Some(i);
-        }
-        let sel = picked.unwrap_or(page) == i;
-        let bg = if sel || resp.hovered() {
-            s.hover
-        } else {
-            s.panel
-        };
-        if bg != s.panel {
-            px(ui, row, bg);
-        }
-        part_icon(ui, pos2(o.x + 25.0, top - 1.0), i);
-        text::draw(ui, pos2(o.x + 50.0, top), pg.label, VERDANA, s.heading, bg);
-    }
-    // Details: the reference's panel starts at (183,7); here it runs to the content's edges.
-    let details = Rect::from_min_max(o + vec2(183.0, 7.0), r.max - vec2(7.0, 7.0));
-    panel(ui, details);
-    let page = picked.unwrap_or(page);
-    let facts = st.facts();
-    let parts: Vec<usize> = if page == 0 {
-        (1..SYSINFO.len()).collect()
-    } else {
-        vec![page]
+    let (picked, body) = super::subnav(ui, r, Section::SysInfo, page);
+    let at = picked.unwrap_or(page);
+    let model = st.sysinfo.page(ui.ctx(), SYSINFO[at].id);
+    let icon = |id: &str| {
+        SYSINFO
+            .iter()
+            .position(|p| p.id == id)
+            .and_then(|i| crate::icons::page(Section::SysInfo, i))
     };
-    let mut y = o.y + 23.0;
-    let clip = ui.clip_rect();
-    ui.set_clip_rect(details.shrink(5.0).intersect(clip));
-    for i in parts {
-        let pg: Page = SYSINFO[i];
-        part_icon(ui, pos2(o.x + 199.0, y - 1.0), i);
-        text::draw(
-            ui,
-            pos2(o.x + 225.0, y),
-            pg.label,
-            VERDANA,
-            s.heading,
-            s.panel,
-        );
-        let lines = values(facts, pg.id);
-        let mut vy = y + 16.0;
-        for (line, known) in &lines {
-            text::draw(
-                ui,
-                pos2(o.x + 245.0, vy),
-                line,
-                VERDANA,
-                if *known { s.value } else { s.dim },
-                s.panel,
-            );
-            vy += 13.0;
-        }
-        y = vy + 11.0;
-    }
-    ui.set_clip_rect(clip);
-    picked
-}
-
-/// The lines under a part's heading; `false` marks a placeholder.
-fn values(f: &Facts, id: &str) -> Vec<(String, bool)> {
-    let some = |s: &str| {
-        if s.is_empty() {
-            vec![("Not read yet".to_string(), false)]
-        } else {
-            vec![(s.to_string(), true)]
-        }
-    };
-    match id {
-        "os" => some(&f.os),
-        "cpu" => some(&f.cpu),
-        "ram" => some(&f.ram),
-        "motherboard" => some(&f.board),
-        "graphics" => some(&f.gpu),
-        "storage" if !f.disks.is_empty() => f.disks.iter().map(|d| (d.clone(), true)).collect(),
-        "optical" if f.optical.is_empty() => vec![("No optical disk drives detected".into(), true)],
-        "optical" => f.optical.iter().map(|d| (d.clone(), true)).collect(),
-        _ => vec![("Placeholder: details come with System Info.".into(), false)],
-    }
-}
-
-/// A part's 16 px icon (icons.rs).
-fn part_icon(ui: &Ui, at: Pos2, i: usize) {
-    if let Some(icon) = crate::icons::page(Section::SysInfo, i) {
-        let r = Rect::from_min_size(at, vec2(16.0, 16.0));
-        crate::icons::draw(ui, icon, r, Color32::WHITE);
+    match facts::show(ui, body, &model, &mut st.sysinfo.view, &icon) {
+        Some(Asked::Open(id)) => SYSINFO.iter().position(|p| p.id == id).or(picked),
+        None => picked,
     }
 }
