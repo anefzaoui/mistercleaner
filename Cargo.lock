@@ -1832,6 +1832,7 @@ dependencies = [
  "image",
  "mcl-crash",
  "mcl-ipc",
+ "mcl-sysinfo",
  "mcl-version",
  "raw-window-handle",
  "tempfile",
