@@ -378,3 +378,98 @@ fn numbers_read_as_people_write_them() {
     assert_eq!(fmt::mhz(800.0), "800 MHz");
     assert_eq!(fmt::ranges(vec![0, 1, 2, 3, 8, 10, 11]), "0-3, 8, 10, 11");
 }
+
+// ---- The whole reader, on a fake Windows ----
+
+struct Fake {
+    build: u32,
+    leaves: Leaves,
+    virt: bool,
+    ci: u32,
+}
+
+impl CpuSystem for Fake {
+    fn build(&self) -> u32 {
+        self.build
+    }
+    fn processor_info(&self) -> Option<Vec<u8>> {
+        Some(glpi())
+    }
+    fn reg(&self, key: &str, value: &str) -> Option<RegValue> {
+        let cpu0 = key.ends_with(r"CentralProcessor\0");
+        match value {
+            "ProcessorNameString" if cpu0 => Some(RegValue::Str("Registry Name".into())),
+            "Identifier" if cpu0 => Some(RegValue::Str(
+                "Intel64 Family 6 Model 183 Stepping 1".into(),
+            )),
+            "~MHz" if cpu0 => Some(RegValue::Dword(2995)),
+            "Update Revision" if cpu0 && self.build >= 9200 => {
+                Some(RegValue::Binary(vec![0x2F, 0x01, 0, 0]))
+            }
+            "Update Signature" if cpu0 && self.build < 9200 => {
+                Some(RegValue::Binary(vec![0, 0, 0, 0, 0x2F, 0x01, 0, 0]))
+            }
+            "Previous Update Revision" if cpu0 => {
+                Some(RegValue::Binary(vec![0x1D, 0x01, 0, 0]))
+            }
+            _ => None,
+        }
+    }
+    fn feature(&self, pf: u32) -> bool {
+        match pf {
+            12 => true,
+            20 | 21 => self.virt && self.build >= 9200,
+            _ => false,
+        }
+    }
+    fn smbios(&self) -> Option<Vec<u8>> {
+        Some(rsmb())
+    }
+    fn on_processor(&self, _lp: Lp, f: &mut (dyn FnMut() + Send)) -> bool {
+        f();
+        true
+    }
+    fn clocks(&self) -> Option<(Vec<ClockSample>, bool)> {
+        let s = |i: &str, p: f64| ClockSample {
+            instance: i.into(),
+            percent: p,
+            nominal_mhz: 3000.0,
+        };
+        Some((
+            vec![
+                s("0,_Total", 120.0),
+                s("_Total", 120.0),
+                s("0,0", 180.0),
+                s("0,1", 150.0),
+                s("0,2", 110.0),
+                s("0,3", 100.0),
+            ],
+            self.build >= 9200,
+        ))
+    }
+    fn code_integrity(&self) -> Option<u32> {
+        Some(self.ci)
+    }
+}
+
+fn fake(build: u32) -> Fake {
+    Fake {
+        build,
+        leaves: intel(),
+        virt: true,
+        ci: 0,
+    }
+}
+
+fn value(p: &Page, label: &str) -> String {
+    for s in &p.sections {
+        for it in &s.items {
+            if let Item::Row(r) = it
+                && r.label == label
+            {
+                return r.value.clone();
+            }
+        }
+    }
+    panic!("no row {label:?} in {}", copy::page_text(p, false));
+}
