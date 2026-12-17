@@ -123,3 +123,75 @@ pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
     tracing::info!("crash report offered: {first}");
     Some((Report::parse(path, text), new.len() - 1))
 }
+
+/// Where reports go: a new issue on the project's bug form (`.github/ISSUE_TEMPLATE/bug.yml`).
+pub const REPO: &str = "anefzaoui/mistercleaner";
+
+/// GitHub turns away very long addresses: the form's address is kept under this, the report cut
+/// at a line to fit (the whole one is the `.txt` to attach).
+pub const URL_BUDGET: usize = 7000;
+
+/// `s` for a URL's query: every byte but the unreserved ones (RFC 3986) as `%XX`.
+fn enc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// A new issue on the bug form, filled from `report`: its title, version and system, what
+/// happened (the description, the signature, the file), and as much of the report as fits in
+/// [`URL_BUDGET`] as the log, cut at a line. True when it was cut: the person attaches the file.
+pub fn new_issue_url(report: &Report) -> (String, bool) {
+    let file = report.file_name();
+    let or = |v: &str, other: String| if v.is_empty() { other } else { v.to_owned() };
+    let version = or(&report.version, mcl_version::Version::current().display());
+    let system = or(&report.system, "Windows".to_owned());
+    let what = |cut: bool| {
+        let mut w = format!(
+            "{}.\n\nSignature: {}\nReport: {file}\n",
+            or(&report.description, "Mister Cleaner crashed".to_owned()),
+            report.signature
+        );
+        if cut {
+            w.push_str(&format!(
+                "\nThe report below is cut to fit in the link: the whole of {file} is attached.\n"
+            ));
+        }
+        w
+    };
+    let head = |cut: bool| {
+        format!(
+            "https://github.com/{REPO}/issues/new?template=bug.yml&title={}&version={}&system={}&what={}&expected={}&log=",
+            enc(&format!("Crash report: {}", report.signature)),
+            enc(&version),
+            enc(&system),
+            enc(&what(cut)),
+            enc("Mister Cleaner keeps working."),
+        )
+    };
+    let fenced = |body: &str| format!("```\n{body}\n```\n");
+    let whole = head(false) + &enc(&fenced(report.text.trim_end()));
+    if whole.len() <= URL_BUDGET {
+        return (whole, false);
+    }
+    let head = head(true);
+    let room = URL_BUDGET.saturating_sub(head.len() + enc(&fenced("")).len());
+    let mut kept = String::new();
+    let mut used = 0;
+    for line in report.text.lines() {
+        let l = enc(&format!("{line}\n"));
+        if used + l.len() > room {
+            break;
+        }
+        used += l.len();
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    (head + &enc(&fenced(kept.trim_end())), true)
+}
