@@ -633,44 +633,49 @@ impl<S: System> Engine<S> {
     /// a file with other hard links to empty. Checked in the preview and again right before the
     /// change is made (a folder swapped for a junction since is caught then).
     fn refusal(&self, change: &Change, guard: &Guard, ids: &mut IdCache) -> Option<Refusal> {
+        self.check(change, guard, ids).err()
+    }
+
+    /// [`Engine::refusal`], and for a path that passes, the identities it checked.
+    fn check(&self, change: &Change, guard: &Guard, ids: &mut IdCache) -> Result<Checked, Refusal> {
         if let Some((path, root)) = change.path() {
-            return self.path_refusal(change, path, root, guard, ids);
+            return self.check_path(change, path, root, guard, ids);
         }
         let (key, tree) = match change {
             Change::SetValue { key, .. } | Change::DeleteValue { key, .. } => (key.clone(), false),
             // A whole hive is never removed (and would hold Mister Cleaner's own keys).
-            Change::DeleteKey { key } if key.path.is_empty() => return Some(Refusal::OwnFiles),
+            Change::DeleteKey { key } if key.path.is_empty() => return Err(Refusal::OwnFiles),
             Change::DeleteKey { key } => (key.clone(), true),
             Change::HideMenuEntry { hide, .. } => (hide.value().0, false),
-            _ => return None,
+            _ => return Ok(Checked::default()),
         };
         if self.protected.key(&key, tree) {
-            Some(Refusal::OwnFiles)
+            Err(Refusal::OwnFiles)
         } else if guard.excluded.key(&key, tree) {
             // A key is never removed with an exclusion under it.
-            Some(Refusal::Excluded)
+            Err(Refusal::Excluded)
         } else {
-            None
+            Ok(Checked::default())
         }
     }
 
-    fn path_refusal(
+    fn check_path(
         &self,
         change: &Change,
         path: &Path,
         root: Option<&Path>,
         guard: &Guard,
         ids: &mut IdCache,
-    ) -> Option<Refusal> {
+    ) -> Result<Checked, Refusal> {
         if path_text(path).is_none() || root.is_some_and(|r| path_text(r).is_none()) {
-            return Some(Refusal::NotUnicode);
+            return Err(Refusal::NotUnicode);
         }
         if !protect::absolute(path) || root.is_some_and(|r| !protect::absolute(r)) {
-            return Some(Refusal::NotAbsolute);
+            return Err(Refusal::NotAbsolute);
         }
         // The root check below walks the path's ancestors by their text: a `..` would walk out.
         if protect::has_dot_part(path) || root.is_some_and(protect::has_dot_part) {
-            return Some(Refusal::DotPart);
+            return Err(Refusal::DotPart);
         }
         // By spelling first (cheap, and what the identity can't see when the path is missing).
         let mut forms = vec![protect::normal(path)];
@@ -678,29 +683,29 @@ impl<S: System> Engine<S> {
             forms.push(protect::normal(&real));
         }
         if forms.iter().any(|p| self.protected.path(p)) {
-            return Some(Refusal::OwnFiles);
+            return Err(Refusal::OwnFiles);
         }
         if forms.iter().any(|p| guard.excluded.path(p)) {
-            return Some(Refusal::Excluded);
+            return Err(Refusal::Excluded);
         }
         // No link anywhere on the path, the path itself included.
         match self.sys.link_on_path(path) {
             Ok(None) => {}
-            Ok(Some(_)) => return Some(Refusal::Link),
-            Err(e) => return Some(Refusal::Unchecked(e.to_string())),
+            Ok(Some(_)) => return Err(Refusal::Link),
+            Err(e) => return Err(Refusal::Unchecked(e.to_string())),
         }
         // By identity: every spelling of one folder (short names, trailing dots, `\\?\`) is one
         // file id.
         let target = match ids.get(&self.sys, path) {
             Ok(id) => id,
-            Err(e) => return Some(Refusal::Unchecked(e.to_string())),
+            Err(e) => return Err(Refusal::Unchecked(e.to_string())),
         };
         let mut above = Vec::new();
         for a in path.ancestors().skip(1) {
             match ids.get(&self.sys, a) {
                 Ok(Some(id)) => above.push(id.key()),
                 Ok(None) => {}
-                Err(e) => return Some(Refusal::Unchecked(e.to_string())),
+                Err(e) => return Err(Refusal::Unchecked(e.to_string())),
             }
         }
         let inside = |fence: &Fence| {
@@ -709,10 +714,10 @@ impl<S: System> Engine<S> {
             }) || above.iter().any(|a| fence.inside.contains(a))
         };
         if inside(&guard.own) {
-            return Some(Refusal::OwnFiles);
+            return Err(Refusal::OwnFiles);
         }
         if inside(&guard.excluded_ids) {
-            return Some(Refusal::Excluded);
+            return Err(Refusal::Excluded);
         }
         if let Some(root) = root {
             // A folder that is its own root (spelled the same) is in it, there or not: the undo
@@ -726,15 +731,15 @@ impl<S: System> Engine<S> {
                     _ => false,
                 };
             if !in_root {
-                return Some(Refusal::NotInRoot);
+                return Err(Refusal::NotInRoot);
             }
         }
         if let (Change::Truncate { .. }, Some(t)) = (change, target)
             && t.links > 1
         {
-            return Some(Refusal::HardLinks);
+            return Err(Refusal::HardLinks);
         }
-        None
+        Ok(Checked { target, above })
     }
 
     /// The checks of a preview or a batch: own folders' and exclusions' identities, read now.
@@ -1754,6 +1759,14 @@ impl Fence {
             }
         }
     }
+}
+
+/// What a path's check read: its file id (none when missing), and those of the folders above it
+/// that exist.
+#[derive(Debug, Default)]
+struct Checked {
+    target: Option<FileId>,
+    above: Vec<(u64, u128)>,
 }
 
 /// What a preview or a batch checks every path and key against.
