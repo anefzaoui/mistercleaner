@@ -488,3 +488,31 @@ fn compaction_keeps_what_can_still_be_undone() {
     let report = run(&mut engine, vec![Change::remove(p(r"D:\Junk\4.tmp"))]);
     assert_eq!(report.batch, Some(4));
 }
+
+/// A second record starting a batch number already started (a journal edited, or pieced
+/// together) would hide the first batch's changes and leave their holding items behind: the
+/// journal is damage then, and doesn't open.
+#[test]
+fn a_batch_started_twice_in_the_journal_is_damage() {
+    let env = Env::new();
+    env.fake.put_file(&p(r"D:\Junk\a.tmp"), 1);
+    let mut engine = env.open();
+    run(&mut engine, vec![Change::remove(p(r"D:\Junk\a.tmp"))]);
+    drop(engine);
+    forge(&env, |lines| {
+        let start = lines
+            .iter()
+            .find(|l| l["t"] == "batch")
+            .cloned()
+            .expect("a batch record");
+        lines.push(start);
+    });
+    match Engine::open(env.fake.clone(), env.config()) {
+        Err(crate::EngineError::Journal(crate::JournalError::Corrupt { .. })) => {}
+        Err(e) => panic!("another error: {e}"),
+        Ok((engine, _)) => panic!(
+            "opened, batch 1 now has {} changes",
+            engine.batch(1).map_or(0, |b| b.steps.len())
+        ),
+    }
+}
