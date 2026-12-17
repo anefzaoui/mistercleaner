@@ -697,3 +697,26 @@ fn the_summary_links_each_line_to_its_category() {
 fn leaves_not_recorded_read_as_zero() {
     assert_eq!(intel().cpuid(0x99, 0), [0; 4]);
 }
+
+/// A section copies as its heading, its rows and its table in aligned columns; alike caches
+/// share a line.
+#[test]
+fn the_caches_section_copies_as_plain_text() {
+    let sys = fake(26100);
+    let f = cpu::read(&sys, &sys.leaves);
+    let p = cpu::page(&f);
+    let s = p.sections.iter().position(|s| s.title == "Caches").unwrap();
+    let want = "\
+Caches
+------
+L1 data: 1 x 48 KB + 2 x 32 KB (112 KB in all)
+L2: 1 x 4 MB + 1 x 2 MB (6 MB in all)
+L3: 36 MB
+Cache    Count   Size  Associativity      Line  Shared by
+L1 data      1  48 KB  12-way         64 bytes  1 core (0)
+L1 data      2  32 KB  8-way          64 bytes  1 core each (1, 2)
+L2           1   2 MB  16-way         64 bytes  1 core (0)
+L2           1   4 MB  16-way         64 bytes  2 cores (1, 2)
+L3           1  36 MB  12-way         64 bytes  all 4 threads";
+    assert_eq!(copy::section_text(&p, s, false), want);
+}
