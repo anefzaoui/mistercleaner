@@ -344,3 +344,14 @@ fn smbios_gives_the_socket_and_the_firmwares_view() {
     assert_eq!(smbios::upgrade_name(0x49), Some("Socket AM5"));
     assert_eq!(smbios::upgrade_name(2), None);
 }
+
+#[test]
+fn the_microcode_revision_reads_from_four_or_eight_bytes() {
+    let b = |v: &[u8]| RegValue::Binary(v.to_vec());
+    // Windows 10 and 11: the revision itself.
+    assert_eq!(cpu::microcode(&b(&[0x2F, 0x01, 0, 0])), Some(0x12F));
+    // Windows 7 and 8: in the upper four bytes.
+    assert_eq!(cpu::microcode(&b(&[0, 0, 0, 0, 0x2F, 0x01, 0, 0])), Some(0x12F));
+    assert_eq!(cpu::microcode(&b(&[0; 8])), None);
+    assert_eq!(cpu::microcode(&RegValue::Dword(5)), None);
+}
