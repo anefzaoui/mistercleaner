@@ -466,7 +466,9 @@ fn a_desktop_programs_id_is_read_strictly() {
             id: id.to_owned(),
         };
         env.fake.put_package(&package, info.clone());
-        engine.preview("Apps", vec![Change::RemovePackage { package }]).items()[0]
+        engine
+            .preview("Apps", vec![Change::RemovePackage { package }])
+            .items()[0]
             .action
             .clone()
     };
