@@ -1755,6 +1755,62 @@ pub mod icon {
         let icon = Icon(s.hIcon);
         (!icon.0.is_null()).then(|| hicon_pixels(icon.0)).flatten()
     }
+
+    fn guid_u128(g: &GUID) -> u128 {
+        ((g.data1 as u128) << 96)
+            | ((g.data2 as u128) << 80)
+            | ((g.data3 as u128) << 64)
+            | u64::from_be_bytes(g.data4) as u128
+    }
+
+    /// Where Windows takes a device class's icon from: its IconPath entries, such as
+    /// `%SystemRoot%\System32\setupapi.dll,-53` (Vista and later), unexpanded.
+    pub fn device_class_icon_paths(class: u128) -> Vec<String> {
+        let guid = GUID::from_u128(class);
+        let mut buf = vec![0u16; 1024];
+        let mut ty: DEVPROPTYPE = 0;
+        let mut need = 0u32;
+        for _ in 0..2 {
+            // SAFETY: buf has the byte size given; the type and needed size are written only.
+            let ok = unsafe {
+                SetupDiGetClassPropertyW(
+                    &guid,
+                    &DEVPKEY_DeviceClass_IconPath,
+                    &mut ty,
+                    buf.as_mut_ptr().cast(),
+                    (buf.len() * 2) as u32,
+                    &mut need,
+                    DICLASSPROP_INSTALLER,
+                )
+            };
+            if ok != 0 {
+                let n = (need as usize / 2).min(buf.len());
+                return buf[..n]
+                    .split(|&c| c == 0)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from_utf16_lossy)
+                    .collect();
+            }
+            if (need as usize) <= buf.len() * 2 {
+                break;
+            }
+            buf = vec![0u16; need as usize / 2 + 1];
+        }
+        Vec::new()
+    }
+
+    /// A device class's icon from SetupAPI, at the system's large size, for a class without
+    /// IconPath.
+    pub fn device_class_icon(class: u128) -> Option<Pixels> {
+        let guid = GUID::from_u128(class);
+        let mut h: HICON = null_mut();
+        // SAFETY: the mini icon's index isn't asked for; the icon is ours to destroy.
+        let ok = unsafe { SetupDiLoadClassIcon(&guid, &mut h, null_mut()) };
+        let icon = Icon(h);
+        (ok != 0 && !icon.0.is_null())
+            .then(|| hicon_pixels(icon.0))
+            .flatten()
+    }
 }
 
 #[cfg(test)]
