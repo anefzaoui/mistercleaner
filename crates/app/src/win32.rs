@@ -2276,6 +2276,21 @@ pub mod icon {
             }
             looks_like_an_icon(&shell_large_icon(&notepad()).unwrap(), 32);
         }
+
+        #[test]
+        fn a_folders_icon_is_found_where_the_shell_keeps_it() {
+            // A program's icon is its own (the shell names no file for it, only gives the image);
+            // a folder's is in a system library the shell names, readable at any size.
+            let tmp = tempfile::tempdir().unwrap();
+            let (file, index) = shell_icon_location(tmp.path()).expect("a folder's icon location");
+            let p = from_file(&file, index, 48).expect("the folder icon");
+            looks_like_an_icon(&p, 48);
+            looks_like_an_icon(&shell_image(tmp.path(), 48).unwrap(), 48);
+            // A text file: the shell's image of its type.
+            let doc = tmp.path().join("notes.txt");
+            std::fs::write(&doc, "x").unwrap();
+            looks_like_an_icon(&shell_image(&doc, 48).unwrap(), 48);
+        }
     }
 }
 
