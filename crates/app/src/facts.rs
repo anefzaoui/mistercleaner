@@ -485,3 +485,32 @@ fn range_rects(galley: &Galley, range: std::ops::Range<usize>) -> Vec<Rect> {
     }
     out
 }
+
+/// The place in the text nearest to `p` (content coordinates).
+fn hit(l: &Layout, p: Pos2) -> Option<Caret> {
+    let key = |r: &Run| {
+        let rect = Rect::from_min_size(r.pos, r.galley.size());
+        let dy = if p.y < rect.min.y - 3.0 {
+            rect.min.y - p.y
+        } else if p.y > rect.max.y + 3.0 {
+            p.y - rect.max.y
+        } else {
+            0.0
+        };
+        let dx = if p.x < rect.min.x {
+            rect.min.x - p.x
+        } else if p.x > rect.max.x {
+            p.x - rect.max.x
+        } else {
+            0.0
+        };
+        (dy, dx)
+    };
+    let run = l.runs.iter().min_by(|a, b| {
+        key(a)
+            .partial_cmp(&key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    let c = run.galley.cursor_from_pos(p - run.pos);
+    Some(Caret::new(run.piece, c.index.0))
+}
