@@ -19,7 +19,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/main-custom-clean.webp" alt="Mister Cleaner's main window on Custom Clean: the sidebar of sections on the left, the list of items to clean, and the Analyze and Run Cleaner buttons" width="920">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/main-custom-clean-dark.webp">
+    <img src="docs/images/main-custom-clean.webp" alt="Mister Cleaner's main window on Custom Clean: the sidebar of sections on the left, the list of items to clean, and the Analyze and Run Cleaner buttons" width="920">
+  </picture>
 </p>
 
 <p align="center">
@@ -62,8 +65,10 @@ uninstall or tweak is previewed first and can be undone (a registry backup, a re
 the item's own undo), and it is tested in a virtual machine, never on a real PC first.
 
 **Where it is today:** an early interface. The window, its sections and their pages are in
-place, and System Info reads this PC's facts. Nothing cleans, fixes or changes the system yet:
-the buttons are there, the engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
+place, in light and dark, and System Info reads this PC's facts. The cleaner definitions and a
+read-only Analyze, the settings store and the signed update check are built but not wired into
+the window yet. Nothing cleans, fixes or changes the system yet: the buttons are there, the
+engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
 
 ## Features
 
@@ -81,9 +86,12 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 - 📋 **Health Check**, every **Tools** page and every **Options** page laid out exactly: they
   show a first form today, and wait on measured reference screens
   ([#3](https://github.com/anefzaoui/mistercleaner/issues/3)).
-- 📋 **Dark mode** for the whole app: follow Windows, light or dark
-  ([#39](https://github.com/anefzaoui/mistercleaner/issues/39)).
-- 📋 New icons for every section, list and tool, our own artwork
+- 🔄 **Dark mode** for the whole app: it follows Windows, or light or dark by choice; the title
+  bar in light mode on a dark Windows comes next
+  ([#39](https://github.com/anefzaoui/mistercleaner/issues/39),
+  [#67](https://github.com/anefzaoui/mistercleaner/issues/67)).
+- 🔄 New icons, our own artwork, sharp at any display scale: the sidebar, Custom Clean's lists,
+  System Info and the Tools and Options lists have theirs; the rest follow
   ([#38](https://github.com/anefzaoui/mistercleaner/issues/38)).
 - 📋 ClearType text drawn by the interface library itself
   ([#2](https://github.com/anefzaoui/mistercleaner/issues/2)).
@@ -93,9 +101,10 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 - 📋 **The change engine**: a preview of exactly what will change, a restore point before each
   batch, a journal of every old value, and an exact undo for each change and each batch
   ([#18](https://github.com/anefzaoui/mistercleaner/issues/18)). Everything below goes through it.
-- 📋 **Custom Clean**: **Analyze** lists what each item would remove, files and sizes, before
+- 🔄 **Custom Clean**: **Analyze** lists what each item would remove, files and sizes, before
   anything is deleted; the items come from open cleaner definitions (BleachBit's CleanerML,
-  Winapp2) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19)).
+  Winapp2) ([#19](https://github.com/anefzaoui/mistercleaner/issues/19)). The definitions and a
+  read-only Analyze are built; the page, the registry side and Run Cleaner come next.
 - 📋 **Registry**: low-risk issue checks, with a backup before every fix
   ([#20](https://github.com/anefzaoui/mistercleaner/issues/20)).
 - 📋 **Health Check**: a guided check, with repairs for protections that were switched off
@@ -136,16 +145,16 @@ licence is adapted, and it is credited.
   - ✅ the log: rotated, written on its own thread, every account's folder name hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
   - ✅ wired into the app: a second launch brings the running window forward; the data folder refuses links and gets its own access rule ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
   - 📋 a crash watcher, minidumps and crash reports ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
-  - 📋 settings ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
-  - 📋 a signed update check and download ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
+  - 🔄 settings: the store is built (backups, damaged files set aside, migrations); binding it to Options comes next ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+  - 🔄 a signed update check and download: the check and the verified download are built; the window and applying the update come next ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
 - 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
 - 📋 An installer and zips, one build for Windows 7 SP1 to 11 (64-bit and 32-bit), signed releases
   ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
 
 ## Screenshots
 
-From the current build at 100 % scale, with placeholder content where the features aren't built
-yet.
+From the current build at 100 % scale, in light and dark, with placeholder content where the
+features aren't built yet.
 
 <table>
   <tr>
@@ -155,6 +164,10 @@ yet.
   <tr>
     <td><img src="docs/images/tools-uninstall.webp" alt="The Tools section on its Uninstall page, with the list of tools on the left"><br><sub><b>Tools</b>: Uninstall, Startup, Disk Analyzer and the others (planned).</sub></td>
     <td><img src="docs/images/system-info.webp" alt="The System Info section's summary: operating system, processor, memory, motherboard, graphics and storage"><br><sub><b>System Info</b>: this PC's hardware, read when it opens (done).</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/main-custom-clean-dark.webp" alt="Custom Clean in dark mode: the dark sidebar and lists, the items to clean, and the Analyze and Run Cleaner buttons"><br><sub><b>Dark mode</b>: Custom Clean, following Windows or chosen.</sub></td>
+    <td><img src="docs/images/tools-uninstall-dark.webp" alt="The Tools section in dark mode on its Uninstall page, each tool in the list with its own icon"><br><sub><b>Dark mode</b>: Tools, each page with its own icon.</sub></td>
   </tr>
 </table>
 
@@ -217,8 +230,11 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | Crate | What it is |
 | --- | --- |
 | [`mcl-app`](crates/app) | The desktop app (`mistercleaner.exe`), on [egui](https://github.com/emilk/egui) |
+| [`mcl-cleaners`](crates/cleaners) | Custom Clean's items, read from BleachBit's CleanerML and Winapp2, and a read-only Analyze of what each would remove (not used by the app yet) |
 | [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
+| [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread (not used by the app yet) |
+| [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (not used by the app yet) |
 | [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer; the program's version info |
 
 ## Contributing

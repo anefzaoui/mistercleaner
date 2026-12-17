@@ -8,7 +8,8 @@
 Ported from Mister Download Manager's tools/ci/affected.py and cut to what Mister Cleaner has: one
 system (Windows) and Rust crates only. Like Chromium's `gn analyze`, the changed files are mapped
 to the crates that own them or read them, then to every crate that depends on those (the
-workspace's manifests, dev-dependencies included).
+workspace's manifests, dev-dependencies included). A member patched in for an outside crate
+([patch.*] or [replace]) may be built through any outside crate, so it reaches every member.
 Anything it can't decide runs everything. A full run is chosen for every event but a pull request
 (main's pushes, the nightly, manual runs), for a root file (Cargo.lock, the toolchain, the CI
 workflow, this analyzer), for a file no rule knows, and for any error (a missing base, git failing,
@@ -54,7 +55,8 @@ ROOT_FULL = [
 # Inputs outside a crate's own folder, and the crates that read them. Every rule that matches a
 # file applies (a crate's own files get their crate as well). `crates` are package names. A new
 # file a crate reads from outside its folder (include_str!, include_bytes!, a build script, a
-# test reading a file) must be matched here: tools/ci/tests checks every such read.
+# test reading a file, a manifest's `[lib] path` or `build`) must be matched here: tools/ci/tests
+# checks every such read.
 @dataclass(frozen=True)
 class Rule:
     pattern: str
@@ -156,6 +158,10 @@ def matches(path: str, pattern: str) -> bool:
 class Graph:
     dirs: dict[str, str]  # crate folder (relative, "crates/app") -> package name
     deps: dict[str, set[str]]  # package -> workspace packages it depends on (any kind)
+    # Members swapped in for an outside crate ([patch.*] or [replace]). Any crate may build with
+    # one through an outside crate (the app uses eframe, which uses a patched winit), which the
+    # members' manifests don't show: a change to one reaches every member.
+    patched: set[str] = field(default_factory=set)
 
     def owner(self, path: str) -> str | None:
         best = None
@@ -171,6 +177,8 @@ class Graph:
         for n, ds in self.deps.items():
             for d in ds:
                 rev.setdefault(d, set()).add(n)
+        for p in self.patched:
+            rev.setdefault(p, set()).update(n for n in self.deps if n != p)
         seen: dict[str, str | None] = {s: None for s in start}
         todo = sorted(start)
         while todo:
@@ -213,14 +221,29 @@ def members(root: Path, workspace: dict) -> list[Path]:
     return out
 
 
+def package_id_name(spec: str) -> str:
+    """The crate name in a package id ([replace]'s keys): "name", "name:version", "name@version",
+    or a URL with the name after `#` ("https://github.com/rust-lang/crates.io-index#winit@0.30.0").
+    A URL whose `#` holds only a version, or that has no `#`, is named by its last folder."""
+    url, hash_, frag = spec.partition("#")
+    if not hash_:
+        if "://" not in url:
+            return re.split(r"[:@]", spec)[0]
+        frag = ""
+    name = re.split(r"[:@]", frag)[0]
+    if name and not name[0].isdigit():
+        return name
+    return url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+
+
 def patched_names(root: Path, top: dict, by_dir: dict[Path, str]) -> dict[str, str]:
     """Outside crates a member replaces ([patch.<source>] or [replace] with a path): the crate's
     name -> the member. A crate that depends on that name by version builds with the member."""
     out: dict[str, str] = {}
     entries = [(k, v) for source in top.get("patch", {}).values() if isinstance(source, dict)
                for k, v in source.items()]
-    # [replace]'s keys are package ids ("name:version" or "name@version").
-    entries += [(re.split(r"[:@]", k)[0], v) for k, v in top.get("replace", {}).items()]
+    # [replace]'s keys are package ids ("name:version", "name@version" or a URL with `#name`).
+    entries += [(package_id_name(k), v) for k, v in top.get("replace", {}).items()]
     for key, spec in entries:
         if isinstance(spec, dict) and spec.get("path"):
             member = by_dir.get((root / spec["path"]).resolve())
@@ -264,7 +287,7 @@ def load_graph(root: Path) -> Graph:
                 dep = by_dir.get((base / path).resolve()) if path else patched.get(package)
                 if dep is not None and dep != name:
                     deps[name].add(dep)
-    return Graph(dirs, deps)
+    return Graph(dirs, deps, set(patched.values()))
 
 
 # ---- the diff --------------------------------------------------------------------------------
@@ -391,7 +414,12 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
 
     reached = graph.dependents(set(d.changed_crates))
     for c, via in reached.items():
-        d.affected[c] = "; ".join(d.changed_crates[c]) if via is None else f"depends on {via}"
+        if via is None:
+            d.affected[c] = "; ".join(d.changed_crates[c])
+        elif via in graph.patched and via not in graph.deps.get(c, ()):
+            d.affected[c] = f"may build {via} through an outside crate ([patch] or [replace])"
+        else:
+            d.affected[c] = f"depends on {via}"
     if d.mode != "full" and not d.reason:
         d.reason = "scoped to the changed files" if d.affected else "nothing to build"
     return d
@@ -430,7 +458,8 @@ def summary(d: Decision) -> str:
     lines.append(f"**{d.mode}**: {d.reason}")
     lines.append("")
     if d.rust():
-        lines.append(f"- Rust: `cargo {{clippy,test}} {o['cargo_args']}` on "
+        # The build job's steps, in ci.yml: clippy, the tests, then the programs (`build --bins`).
+        lines.append(f"- Rust: `cargo {{clippy,test,build --bins}} {o['cargo_args']}` on "
                      + ", ".join(leg["os"] for leg in LEGS))
     else:
         lines.append("- Rust: nothing to build")
