@@ -32,8 +32,9 @@ pub fn harden() {
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
 /// command over writes none). Its folder is made and checked as the data folder is, never through
 /// a link. Then the first lines: the version, Windows, elevation; why places were passed over for
-/// the data folder; where it is (the home folder shows as `~`); why this copy runs without single
-/// instance (`alone`), if it does.
+/// the data folder, and a folder set aside (then also a note for the window in the new one);
+/// where it is (the home folder shows as `~`, by its real path too) and whether it was made now;
+/// why this copy runs without single instance (`alone`), if it does.
 ///
 /// With no data folder, or none the log can go in, this run's log goes to a folder of its own in
 /// the temporary folder ([`fallback_dir`]), and its first lines say why: a windowed program has no
