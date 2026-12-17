@@ -9,7 +9,8 @@ Ported from Mister Download Manager's tools/ci/affected.py and cut to what Miste
 system (Windows) and Rust crates only. Like Chromium's `gn analyze`, the changed files are mapped
 to the crates that own them or read them, then to every crate that depends on those (the
 workspace's manifests, dev-dependencies included). A member patched in for an outside crate
-([patch.*] or [replace]) may be built through any outside crate, so it reaches every member.
+([patch.*] or [replace] in the root manifest, [patch.*] or `paths` in .cargo/config.toml) may be
+built through any outside crate, so it reaches every member.
 Anything it can't decide runs everything. A full run is chosen for every event but a pull request
 (main's pushes, the nightly, manual runs), for a root file (Cargo.lock, the toolchain, the CI
 workflow, this analyzer), for a file no rule knows, and for any error (a missing base, git failing,
@@ -158,9 +159,10 @@ def matches(path: str, pattern: str) -> bool:
 class Graph:
     dirs: dict[str, str]  # crate folder (relative, "crates/app") -> package name
     deps: dict[str, set[str]]  # package -> workspace packages it depends on (any kind)
-    # Members swapped in for an outside crate ([patch.*] or [replace]). Any crate may build with
-    # one through an outside crate (the app uses eframe, which uses a patched winit), which the
-    # members' manifests don't show: a change to one reaches every member.
+    # Members swapped in for an outside crate ([patch.*] or [replace], in the root manifest or the
+    # workspace's .cargo/config.toml). Any crate may build with one through an outside crate (the
+    # app uses eframe, which uses a patched winit), which the members' manifests don't show: a
+    # change to one reaches every member.
     patched: set[str] = field(default_factory=set)
 
     def owner(self, path: str) -> str | None:
