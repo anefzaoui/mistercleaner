@@ -601,6 +601,26 @@ def names_in(text: str, src: Path, crate: Path, root: Path,
     return [Path(os.path.normpath(p)) for p in found]
 
 
+def manifest_files(crate: Path) -> tuple[list[Path], Path | None]:
+    """The source files a crate's manifest names (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`
+    and `[[example]]` paths, and `build = "..."`), which may lie outside its folder, and its build
+    script: `build`'s file, or build.rs when there is one and `build` isn't false."""
+    manifest = affected.read_toml(crate / "Cargo.toml")
+    targets = [manifest.get("lib", {})]
+    for kind in ("bin", "test", "bench", "example"):
+        targets += manifest.get(kind, [])
+    files = [crate / t["path"] for t in targets if isinstance(t, dict) and isinstance(t.get("path"), str)]
+    build = manifest.get("package", {}).get("build")
+    script = None
+    if isinstance(build, str):
+        script = crate / build
+        files.append(script)
+    elif build is not False and (crate / "build.rs").is_file():
+        script = crate / "build.rs"
+    norm = lambda p: Path(os.path.normpath(p))  # noqa: E731
+    return [norm(f) for f in files], (norm(script) if script else None)
+
+
 def tracked(root: Path) -> list[str]:
     """The files git tracks under `root`, as Mister Download Manager's tests read them: build
     output, a stray scratch file or another checkout inside the folder are not the crate's code."""
