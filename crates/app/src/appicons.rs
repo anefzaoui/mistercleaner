@@ -184,3 +184,46 @@ pub struct Known<'a> {
     /// A device class's GUID.
     pub device_class: Option<u128>,
 }
+
+/// What the resolver asks of the system; a test gives its own.
+pub trait System {
+    /// An environment variable (`ProgramFiles`), by name in any case.
+    fn env(&self, name: &str) -> Option<String>;
+    fn is_file(&self, p: &Path) -> bool;
+    fn is_dir(&self, p: &Path) -> bool;
+    /// A program's App Paths entry (its default value, as stored).
+    fn app_path(&self, exe: &str) -> Option<String>;
+    /// The `.exe` files directly in `dir`, with their sizes.
+    fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)>;
+}
+
+/// This PC.
+pub struct Live;
+
+impl System for Live {
+    fn env(&self, name: &str) -> Option<String> {
+        std::env::var(name).ok()
+    }
+    fn is_file(&self, p: &Path) -> bool {
+        p.is_file()
+    }
+    fn is_dir(&self, p: &Path) -> bool {
+        p.is_dir()
+    }
+    fn app_path(&self, exe: &str) -> Option<String> {
+        app_path(exe)
+    }
+    fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)> {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        rd.flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                let exe = p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+                let md = e.metadata().ok()?;
+                (exe && md.is_file()).then_some((p, md.len()))
+            })
+            .collect()
+    }
+}
