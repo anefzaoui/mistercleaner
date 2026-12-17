@@ -405,3 +405,44 @@ fn odd_values_come_back_byte_for_byte() {
     round_trip(&env, &mut engine, Change::DeleteKey { key: key.clone() });
     assert_eq!(env.fake.export(&key), Some(tree));
 }
+
+/// A key whose security can't be read couldn't come back exactly: it is left as it is, and the
+/// batch goes on with its other changes.
+#[test]
+fn a_key_that_cant_come_back_exactly_is_left_alone() {
+    let env = Env::new();
+    let locked = hkcu(r"Software\Locked");
+    env.fake
+        .put_value(&locked.child("Inner"), "v", RegValue::dword(1));
+    env.fake.unreadable_security(&locked.child("Inner"));
+    let other = hkcu(r"Software\Other");
+    env.fake.put_value(&other, "w", RegValue::dword(2));
+    let mut engine = env.open();
+    let report = run(
+        &mut engine,
+        vec![
+            Change::DeleteKey {
+                key: locked.clone(),
+            },
+            Change::DeleteKey { key: other.clone() },
+        ],
+    );
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.done, vec![2]);
+    assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
+    assert!(env.fake.key_exists(&locked.child("Inner")));
+    assert!(!env.fake.key_exists(&other));
+}
+
+/// A key's class and a volatile subkey come back as they were.
+#[test]
+fn a_keys_class_and_volatility_come_back() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Classy");
+    env.fake
+        .put_value(&key.child("Session"), "v", RegValue::dword(1));
+    env.fake.set_key_class(&key, "OldClass");
+    env.fake.set_key_volatile(&key.child("Session"));
+    let mut engine = env.open();
+    round_trip(&env, &mut engine, Change::DeleteKey { key });
+}
