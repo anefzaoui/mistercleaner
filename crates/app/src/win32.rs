@@ -1859,6 +1859,19 @@ mod tests {
         }
     }
 
+    /// The places for backups and tools are taken as the data folder is (#73): one the account's
+    /// programs made is refused by an elevated copy, and nothing is written in it.
+    #[test]
+    fn a_backups_place_their_programs_made_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let backups = tmp.path().join("MisterCleaner").join("backups");
+        as_unelevated(|| std::fs::create_dir_all(&backups).expect("their folder"));
+        let held = |d: &std::path::Path| hold(d, true).map(|(_, path)| path);
+        let why = mcl_ipc::writable::take_writable_with(&backups, held).unwrap_err();
+        assert!(why.contains("wasn't elevated"), "{why}");
+        assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+    }
+
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
     #[test]
     fn final_paths_lose_their_prefix() {
