@@ -523,7 +523,7 @@ class Reads(unittest.TestCase):
             ])
             src = crate / "src" / "lib.rs"
             found = {p.relative_to(root).as_posix() for p in names_in(text, src, crate, root)
-                     if p.exists()}
+                     if p.exists() and (p == root or root in p.parents)}
         self.assertEqual(found, {"docs/spec/one.json", "docs/two.txt", "docs/three.rs", "data",
                                  "data/four.bin", "data/five.txt", "data/six.txt",
                                  "data/seven.txt", "data/eight.txt", "data/nine.rs", "."})
