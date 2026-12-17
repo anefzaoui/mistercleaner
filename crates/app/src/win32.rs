@@ -1837,6 +1837,27 @@ pub fn thread_cpu_ms(tid: u32) -> Option<u64> {
     }
 }
 
+/// No error box of Windows' own for this process and the programs it starts (they inherit the
+/// mode): no "stopped working" box for a crash the handler misses, no "insert a disk" box. For
+/// the crash tests only (crash.rs): a crash made on purpose opens nothing on anyone's screen.
+pub fn quiet_errors() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+    };
+    // SAFETY: a plain call that sets this process's error mode.
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    }
+}
+
+/// The crash test's access violation (`MCL_CRASH_TEST=crash`, crash.rs): a write through a null
+/// pointer, the kind of crash the reports are about.
+#[inline(never)]
+pub fn crash_now() {
+    // SAFETY: none, on purpose: the crash reports' own test, in debug and `dev` builds only.
+    unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u32>(), 1) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
