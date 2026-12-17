@@ -31,8 +31,10 @@ impl Env {
             tmp: tempfile::tempdir().expect("temporary folder"),
             fake: FakeSystem::new(),
         };
-        // The data folder is on the fake's disk too, so its identity can be checked.
+        // The data folder is on the fake's disk too, so its identity can be checked, and on the
+        // volume of the tests' `D:` paths: the holding area takes only what is on its volume.
         env.fake.put_dir(env.tmp.path());
+        env.fake.set_volume(env.tmp.path(), FakeSystem::drive('D'));
         env
     }
 
