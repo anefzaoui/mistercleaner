@@ -17,16 +17,43 @@ changelog says.
   - ✅ System Info, with this PC's facts
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
+  - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
+  - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
+- ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
 
 ## Later
 
-- 📋 Translations: every visible text through one catalog
-- 📋 Windows 7 SP1 build (Rust's win7 targets, OpenGL), tested in VMs
-- 📋 Installer and portable zip
-- 📋 Custom Clean: Analyze and Run Cleaner, previewed and undoable
-- 📋 Registry: scan, backup, fix
-- 📋 Tools: Uninstall, Software Updater, Startup, Browser Plugins, Disk Analyzer, Duplicate Finder, System Restore, Drive Wiper
-- 📋 Debloat items, one per tweak, from GPL-compatible debloater scripts
-- 📋 Options
+Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
+- 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+
+Phase D, the engine every change goes through:
+- 📋 Preview, restore point, change journal and exact undo ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
+
+Phase E, the classic cleaner's features done properly:
+- 📋 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
+- 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
+- 📋 Uninstall with leftover cleanup, bulk and silent uninstall, Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+- 📋 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
+- 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
+- 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
+- 📋 System Restore ([#25](https://github.com/anefzaoui/mistercleaner/issues/25))
+- 📋 Disk Analyzer ([#26](https://github.com/anefzaoui/mistercleaner/issues/26))
+- 📋 Duplicate Finder ([#27](https://github.com/anefzaoui/mistercleaner/issues/27))
+- 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
+- 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
+
+Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from the feature catalog, #9):
+- 📋 Debloat: apps and Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+- 📋 Privacy and telemetry, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+- 📋 Services and scheduled tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
+- 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
+- 📋 Windows Update control ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
+- 📋 Network ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
+- 📋 Security hardening ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
+- 📋 UI tweaks: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+
+Across the app:
+- 📋 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
+- 📋 Translations: every visible text through one catalog ([#45](https://github.com/anefzaoui/mistercleaner/issues/45))
