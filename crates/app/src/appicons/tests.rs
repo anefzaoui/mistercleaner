@@ -144,3 +144,71 @@ fn a_missing_display_icon_file_passes_to_the_next_source() {
         ]
     );
 }
+
+/// A PC where every way of finding the program's icon works, each through a file of its own.
+fn everything() -> Fake {
+    Fake {
+        env: HashMap::from([("ProgramFiles".into(), r"C:\Program Files".into())]),
+        files: [
+            r"C:\Program Files\Tool\shown.ico",
+            r"C:\Program Files\Tool\detected.exe",
+            r"C:\Program Files\Tool\registered.exe",
+            r"C:\Program Files\Tool\data.cfg",
+            r"C:\Program Files\Tool\tool.exe",
+        ]
+        .map(PathBuf::from)
+        .into(),
+        dirs: vec![p(r"C:\Program Files\Tool"), p(r"C:\Ext\abc")],
+        app_paths: HashMap::from([(
+            "tool.exe".into(),
+            r#""%ProgramFiles%\Tool\registered.exe""#.into(),
+        )]),
+        exes: HashMap::from([(
+            p(r"C:\Program Files\Tool"),
+            vec![
+                (p(r"C:\Program Files\Tool\unins000.exe"), 900),
+                (p(r"C:\Program Files\Tool\tool.exe"), 100),
+            ],
+        )]),
+    }
+}
+
+#[test]
+fn the_resolver_keeps_87s_order() {
+    let k = Known {
+        name: "Tool",
+        kind: Kind::Archiver,
+        display_icon: Some(r#""%ProgramFiles%\Tool\shown.ico",0"#),
+        install_location: Some(r#""C:\Program Files\Tool""#),
+        exe: Some(r"%ProgramFiles%\Tool\detected.exe"),
+        app_path: Some("tool.exe"),
+        detect_file: Some(r"%ProgramFiles%\Tool\data.cfg"),
+        package: Some("Vendor.Tool_abcdefghijklm"),
+        extension: Some(Path::new(r"C:\Ext\abc")),
+        stock: Some(Stock::Folder),
+        device: Some(r"USB\VID_0000"),
+        device_class: Some(DISK_DRIVES),
+    };
+    let file = |s: &str| Source::File {
+        path: p(s),
+        index: 0,
+    };
+    assert_eq!(
+        resolve(&k, &everything()),
+        [
+            Source::Stock(Stock::Folder),
+            Source::Device(r"USB\VID_0000".into()),
+            Source::DeviceClass(DISK_DRIVES),
+            Source::Package("Vendor.Tool_abcdefghijklm".into()),
+            Source::Extension(p(r"C:\Ext\abc")),
+            // DisplayIcon, the detected program, App Paths, DetectFile (not a program: the
+            // shell's icon for it), the install folder's main program, then ours.
+            file(r"C:\Program Files\Tool\shown.ico"),
+            file(r"C:\Program Files\Tool\detected.exe"),
+            file(r"C:\Program Files\Tool\registered.exe"),
+            Source::Shell(p(r"C:\Program Files\Tool\data.cfg")),
+            file(r"C:\Program Files\Tool\tool.exe"),
+            Source::Bundled(Kind::Archiver),
+        ]
+    );
+}
