@@ -1,0 +1,158 @@
+//! One item model for every definition source.
+
+use crate::registry::RegKey;
+use crate::sources::Source;
+
+/// One checkbox of Custom Clean: "Cache" of "Microsoft Edge", or a Winapp2 entry.
+#[derive(Clone, Debug)]
+pub struct Item {
+    /// Stable id: `bleachbit/microsoft_edge/cache`, `cleanerml/paintnet/mru`,
+    /// `winapp2/Google Chrome Caches`.
+    pub id: String,
+    pub source: Source,
+    /// The definition file it came from, inside the crate's `data/` folder.
+    pub file: &'static str,
+    /// The application, or the heading it shows under: "Microsoft Edge", "Games".
+    pub application: String,
+    /// The item's own name: "Cache", "Google Chrome Caches".
+    pub name: String,
+    pub description: Option<String>,
+    /// What the definition warns about before it is ticked.
+    pub warning: Option<String>,
+    /// Ticked by default. Every vendored definition is off by default; the Custom Clean page's
+    /// own defaults ([`crate::page`]) decide what starts ticked.
+    pub default_on: bool,
+    /// The Windows versions it applies to.
+    pub windows: WindowsRange,
+    /// The item shows only when one of these is found (none: always).
+    pub detect: Vec<Detect>,
+    /// What it cleans.
+    pub rules: Vec<Rule>,
+    /// What it must leave alone, inside what it cleans.
+    pub excludes: Vec<Exclude>,
+}
+
+/// A Windows version, as `major.minor` (6.1 is Windows 7, 10.0 is 10 and 11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WinVer(pub u32, pub u32);
+
+/// The versions an item applies to; both ends included, `None` means open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowsRange {
+    pub min: Option<WinVer>,
+    pub max: Option<WinVer>,
+}
+
+impl WindowsRange {
+    pub fn contains(&self, v: WinVer) -> bool {
+        self.min.is_none_or(|m| v >= m) && self.max.is_none_or(|m| v <= m)
+    }
+}
+
+/// How an item finds that its application is installed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Detect {
+    /// A registry key exists.
+    RegistryKey(RegKey),
+    /// A file or folder exists (a path pattern, with variables and wildcards).
+    Path(String),
+    /// A named check of Winapp2's (`DET_CHROME`); not evaluated yet, so it counts as found.
+    Special(String),
+}
+
+/// One thing an item cleans.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Rule {
+    Files(FileRule),
+    /// A registry key (with its sub-keys) or, with a name, one value of it.
+    Registry {
+        key: RegKey,
+        value: Option<String>,
+    },
+    /// An edit inside a file (BleachBit's `chrome.history`, `json`, `sqlite.vacuum`, `cookie`
+    /// and the others): Analyze names it, the change engine will need its own handler.
+    InFile {
+        command: String,
+        path: String,
+    },
+}
+
+/// Files (and maybe folders) in one folder pattern.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileRule {
+    /// The folder, as the definition writes it (variables and wildcards).
+    pub folder: String,
+    /// The names to take in it; empty means every name.
+    pub names: Vec<String>,
+    /// Also in every sub-folder (never through a junction or link).
+    pub recurse: bool,
+    /// Which folders go too, once empty.
+    pub folders: FolderPolicy,
+    /// Only files, or only folders.
+    pub only: Option<EntryKind>,
+    /// BleachBit's regular-expression filters.
+    pub filter: RegexFilter,
+    /// Empty the file instead of deleting it (BleachBit's `truncate`).
+    pub truncate: bool,
+    pub dialect: crate::pattern::Dialect,
+}
+
+/// Folders a file rule removes, each one only once it is empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderPolicy {
+    /// None.
+    Keep,
+    /// The folders in `folder` whose name matches (BleachBit's `file` and `glob`).
+    Matching,
+    /// Every sub-folder (BleachBit's `walk.all`).
+    Subfolders,
+    /// Every sub-folder and `folder` itself (BleachBit's `walk.top`, Winapp2's `REMOVESELF`).
+    SubfoldersAndSelf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Folder,
+}
+
+/// BleachBit's filters, Python regular expressions searched (not anchored) in the name
+/// (`regex`, `nregex`) or the whole path (`wholeregex`, `nwholeregex`); `n` means "must not".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RegexFilter {
+    pub regex: Option<String>,
+    pub nregex: Option<String>,
+    pub wholeregex: Option<String>,
+    pub nwholeregex: Option<String>,
+}
+
+impl RegexFilter {
+    pub fn is_empty(&self) -> bool {
+        self.regex.is_none()
+            && self.nregex.is_none()
+            && self.wholeregex.is_none()
+            && self.nwholeregex.is_none()
+    }
+
+    pub fn patterns(&self) -> impl Iterator<Item = &String> {
+        [
+            &self.regex,
+            &self.nregex,
+            &self.wholeregex,
+            &self.nwholeregex,
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
+/// What an item leaves alone (Winapp2's `ExcludeKey`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Exclude {
+    /// Files in `folder` (not below) whose name matches one of `names` (empty: all).
+    Files { folder: String, names: Vec<String> },
+    /// Everything in and below `folder` whose name matches one of `names` (empty: all).
+    Tree { folder: String, names: Vec<String> },
+    /// A registry key, or one value of it.
+    Registry { key: RegKey, value: Option<String> },
+}

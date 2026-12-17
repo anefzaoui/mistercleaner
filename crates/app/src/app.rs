@@ -204,7 +204,7 @@ impl App {
                 o + vec2(m::SIDEBAR_ICON_CX + d, top + icon_cy + d),
                 vec2(32.0, 32.0),
             );
-            crate::icons::section(p, s, icon, t.sidebar_label, bg);
+            crate::icons::draw(ui, crate::icons::section(s), icon, t.icons.sidebar);
             text::draw_centered(
                 ui,
                 o.x + m::SIDEBAR_CX + d,

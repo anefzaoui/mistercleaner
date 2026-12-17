@@ -137,6 +137,20 @@ pub fn main() -> std::process::ExitCode {
     }
 }
 
+/// Debug builds only: `MCL_ZOOM=1.5` (or 2...) draws the whole window that much larger, as a
+/// display at 150 % (200 %...) would, so screenshots show the high-DPI drawing on any screen.
+/// Release builds follow the display's own scale only.
+fn zoom() -> f32 {
+    if !cfg!(debug_assertions) {
+        return 1.0;
+    }
+    std::env::var("MCL_ZOOM")
+        .ok()
+        .and_then(|v| v.trim().parse::<f32>().ok())
+        .filter(|z| (0.5..=4.0).contains(z))
+        .unwrap_or(1.0)
+}
+
 /// The main window, unless another copy runs: then this launch hands it its command line
 /// (instance.rs) and ends.
 fn app() -> eframe::Result {
@@ -150,11 +164,13 @@ fn app() -> eframe::Result {
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
     let args: Vec<String> = std::env::args().skip(1).collect();
     let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
+    let zoom = zoom();
+    let size = [metrics::CLIENT_W * zoom, metrics::CLIENT_H * zoom];
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Mister Cleaner")
         .with_icon(Arc::new(window_icon()))
-        .with_inner_size([metrics::CLIENT_W, metrics::CLIENT_H])
-        .with_min_inner_size([metrics::CLIENT_W, metrics::CLIENT_H]);
+        .with_inner_size(size)
+        .with_min_inner_size(size);
     // MCL_POS=x,y: where a test copy's window opens (tools/dev/shot.ps1 opens it off every
     // screen, not activated, so screenshots never disturb the desktop).
     if let Some((x, y)) = std::env::var("MCL_POS").ok().and_then(|v| {
@@ -176,6 +192,7 @@ fn app() -> eframe::Result {
             #[cfg(windows)]
             win32::title_bar(cc, choice.dark(app::system_dark()));
             cc.egui_ctx.set_fonts(fonts());
+            cc.egui_ctx.set_zoom_factor(zoom);
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             inbox.window_is(&cc.egui_ctx);
             Ok(Box::new(instance::Shell::new(

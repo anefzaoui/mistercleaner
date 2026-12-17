@@ -6,6 +6,9 @@
 extend-exclude = [
   # Vendored or generated files, kept as they came.
   # "third_party/",
+  # Cleaner definitions from BleachBit, CleanerML and Winapp2, kept exactly as upstream wrote
+  # them (application names, file names, upstream's own spellings).
+  "crates/cleaners/data/",
 ]
 
 [default]
@@ -15,6 +18,8 @@ extend-ignore-re = [
   # Windows access rules (SDDL): an entry ends with a two-letter account alias, `;;;BA)` for the
   # Administrators, `;;;SY)` for the system (crates/app/src/win32.rs).
   ";;;[A-Z]{2}\\)",
+  # Pillow's name for premultiplied RGBA (tools/icon/build_ui_icons.py), not a word.
+  '"RGBa"',
 ]
 
 [default.extend-words]
