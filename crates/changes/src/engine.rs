@@ -358,7 +358,8 @@ pub struct BatchReport {
 #[derive(Debug)]
 pub enum EngineError {
     Journal(JournalError),
-    /// Windows couldn't say what the engine needs to know before it starts (the account's SID).
+    /// Windows couldn't say what the engine needs to know before it starts (the account's SID,
+    /// the control set it started with).
     System(SysError),
     /// The engine's folder could be written by other accounts ([`System::secure_dir`]): it isn't
     /// used, nothing in it is read.
@@ -372,7 +373,11 @@ impl fmt::Display for EngineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             EngineError::Journal(e) => e.fmt(f),
-            EngineError::System(e) => write!(f, "Windows couldn't say which account this is ({e})"),
+            EngineError::System(e) => write!(
+                f,
+                "Windows couldn't say what Mister Cleaner needs to know before it changes \
+                 anything ({e})"
+            ),
             EngineError::Insecure(e) => write!(
                 f,
                 "the change journal's folder isn't protected from other accounts, so Mister \
@@ -538,14 +543,20 @@ impl<S: System> Engine<S> {
             }
         }
         let sid = sys.user_sid().map_err(EngineError::System)?;
+        // The control set `CurrentControlSet` is: read, never guessed (a wrong one would let a
+        // change reach the running set under the other's name).
         let control_set = match sys.reg_value(
             &RegKey::new(RegRoot::LocalMachine, r"SYSTEM\Select"),
             "Current",
         ) {
             Ok(Some(v)) if v.kind == crate::model::RegValue::DWORD && v.data.len() == 4 => {
-                u32::from_le_bytes([v.data[0], v.data[1], v.data[2], v.data[3]])
+                match u32::from_le_bytes([v.data[0], v.data[1], v.data[2], v.data[3]]) {
+                    n @ 1..=999 => n,
+                    _ => return Err(EngineError::System(no_control_set())),
+                }
             }
-            _ => 1,
+            Ok(_) => return Err(EngineError::System(no_control_set())),
+            Err(e) => return Err(EngineError::System(e)),
         };
         let hives = Hives::new(&sid, control_set);
         for k in &config.protected_keys {
@@ -2187,6 +2198,14 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
         format!("{{{};{}}}", values.join(","), subs.join(","))
     }
     norm(a) == norm(b)
+}
+
+/// `SYSTEM\Select\Current` missing or not a control set's number.
+fn no_control_set() -> SysError {
+    SysError::new(
+        ErrorKind::NotFound,
+        "the control set Windows started with can't be read",
+    )
 }
 
 /// The identity a file operation is to check, or [`ErrorKind::Changed`] when there was none to
