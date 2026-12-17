@@ -112,7 +112,9 @@ open-source projects that already do the job. Start with [README.md](../README.m
    Mister Cleaner's own design (the app's palette, fonts and components, light and dark) and
    is checked against that design, not against a reference screen.
 4. Windows-only calls live in `crates/app/src/win32.rs`; the rest of the workspace is safe Rust
-   (`unsafe_code = "deny"`). A feature that can't work on a system says why (`cfg` + comment).
+   (`unsafe_code = "deny"`). Test programs that have to crash or attach on purpose (such as
+   `crashy`) may use `unsafe` in the functions that do it, each marked `#[allow(unsafe_code)]`
+   with a comment saying why. A feature that can't work on a system says why (`cfg` + comment).
 5. **Nothing destructive without a way back.** Every clean, fix, uninstall or tweak MCL applies
    is previewed first and is undoable (registry backup, restore point or the item's own undo),
    and is tested only in a VM, never on the maintainer's PC.

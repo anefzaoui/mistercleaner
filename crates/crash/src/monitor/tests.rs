@@ -1,0 +1,253 @@
+use super::*;
+use std::time::Instant;
+
+/// The app's connection, once the monitor listens on `port`.
+fn connect(port: u16, key: &Key) -> loopback::Client {
+    let limit = Instant::now() + Duration::from_secs(10);
+    loop {
+        match loopback::Client::connect(port, key) {
+            Ok(c) => return c,
+            Err(e) if Instant::now() > limit => panic!("the monitor never listened: {e}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+/// A connection that goes before it says anything (a try caught halfway, the monitor still
+/// starting) doesn't end the monitor: the app's next connection is served, and its leaving is
+/// the one that ends it.
+#[test]
+fn a_connection_gone_before_it_said_anything_is_not_the_app_leaving() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().to_path_buf();
+    let key = loopback::new_key().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (told, port) = std::sync::mpsc::channel();
+    let served = std::thread::spawn(move || {
+        serve(key, &data, std::process::id(), tx, move |p| {
+            told.send(p).map_err(std::io::Error::other)
+        })
+    });
+    let port = port.recv_timeout(Duration::from_secs(10)).unwrap();
+    // A connection that says nothing and goes; the monitor has seen it go once it answers the
+    // next connection's ping.
+    drop(connect(port, &key));
+    let app = connect(port, &key);
+    app.ping().expect("the monitor still answers");
+    assert!(
+        rx.try_recv().is_err(),
+        "the monitor took the silent connection for the app"
+    );
+    app.send_message(crate::protocol::kind::CLEAN, b"null")
+        .unwrap();
+    app.ping().unwrap();
+    drop(app);
+    match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Event::Gone { clean, .. }) => assert!(clean, "the app's clean exit was lost"),
+        other => panic!("the app's leaving wasn't seen: {other:?}"),
+    }
+    served.join().unwrap().unwrap();
+}
+
+/// The app's end of the pipe, for a test: the key's line, then open until its sender is
+/// dropped.
+struct Pipe {
+    key: std::io::Cursor<Vec<u8>>,
+    open: std::sync::mpsc::Receiver<()>,
+}
+
+impl Read for Pipe {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.key.read(buf)?;
+        if n > 0 {
+            return Ok(n);
+        }
+        // Blocks until the sender is dropped: the pipe's other end is closed then.
+        let _ = self.open.recv();
+        Ok(0)
+    }
+}
+
+/// The monitor's standard output, for a test: what it says goes to the test.
+struct Out(std::sync::mpsc::Sender<Vec<u8>>);
+
+impl Write for Out {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.send(buf.to_vec()).map_err(std::io::Error::other)?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn args(dir: &Path) -> MonitorArgs {
+    MonitorArgs {
+        data: dir.join("data"),
+        parent: std::process::id(),
+    }
+}
+
+fn reports(data: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(crashes_dir(data))
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default()
+}
+
+/// A watch started as the app starts its monitor: its key over the pipe, its port read back
+/// from what the monitor says. Returns the watch, the app's end of the pipe (drop it: the app is
+/// gone), and the app's connection.
+fn watching(
+    m: &MonitorArgs,
+    grace: Duration,
+) -> (
+    std::thread::JoinHandle<Outcome>,
+    std::sync::mpsc::Sender<()>,
+    loopback::Client,
+) {
+    let key = loopback::new_key().unwrap();
+    let (app_end, open) = std::sync::mpsc::channel::<()>();
+    let pipe = Pipe {
+        key: std::io::Cursor::new(loopback::key_line(&key).into_bytes()),
+        open,
+    };
+    let (said, out) = std::sync::mpsc::channel();
+    let watch = {
+        let m = m.clone();
+        std::thread::spawn(move || watch_with(&m, pipe, Out(said), grace))
+    };
+    let line = out.recv_timeout(Duration::from_secs(10)).unwrap();
+    let port = loopback::read_port_line(&mut line.as_slice()).unwrap();
+    (watch, app_end, connect(port, &key))
+}
+
+/// An app that said who it was and then went without its clean mark (ended from outside, or a
+/// crash nothing caught) leaves an Exit report, with no dump; one that closed normally leaves
+/// nothing.
+#[test]
+fn an_unexplained_exit_becomes_a_report_and_a_clean_one_does_not() {
+    for clean in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let m = args(dir.path());
+        // The app's process stays (its pipe open) all along: only its connection tells.
+        let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+        let session = crate::protocol::Session {
+            version: "0.1.0".into(),
+            ..Default::default()
+        };
+        app.send_message(
+            crate::protocol::kind::SESSION,
+            serde_json::to_vec(&session).unwrap(),
+        )
+        .unwrap();
+        if clean {
+            app.send_message(crate::protocol::kind::CLEAN, b"null")
+                .unwrap();
+        }
+        app.ping().unwrap();
+        drop(app);
+        match watch.join().unwrap() {
+            Outcome::Exited(made) => {
+                assert!(!clean, "a clean exit was reported");
+                assert_eq!(made.kind, Kind::Exit);
+                assert!(made.dump.is_none());
+                assert!(
+                    made.text
+                        .contains("Description: Mister Cleaner closed unexpectedly"),
+                    "{}",
+                    made.text
+                );
+                assert_eq!(reports(&m.data), std::slice::from_ref(&made.path));
+                assert_eq!(std::fs::read_to_string(&made.path).unwrap(), made.text);
+            }
+            Outcome::Closed => {
+                assert!(clean, "an unexplained exit wasn't reported");
+                assert!(reports(&m.data).is_empty());
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// Windows logging off or shutting down ends the app without its clean mark; the app says so
+/// first (it hears it: WM_QUERYENDSESSION), and its leaving then is no unexplained exit. A
+/// shutdown cancelled after it was announced counts as nothing.
+#[test]
+fn a_session_ending_is_no_unexplained_exit() {
+    for (said, reported) in [(&[true][..], false), (&[true, false][..], true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let m = args(dir.path());
+        let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+        let session = crate::protocol::Session {
+            version: "0.1.0".into(),
+            ..Default::default()
+        };
+        app.send_message(
+            crate::protocol::kind::SESSION,
+            serde_json::to_vec(&session).unwrap(),
+        )
+        .unwrap();
+        for ending in said {
+            app.send_message(
+                crate::protocol::kind::ENDING,
+                serde_json::to_vec(ending).unwrap(),
+            )
+            .unwrap();
+        }
+        app.ping().unwrap();
+        drop(app);
+        match watch.join().unwrap() {
+            Outcome::Closed => assert!(!reported, "{said:?}: no report"),
+            Outcome::Exited(_) => assert!(reported, "{said:?}: a report"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(reports(&m.data).is_empty(), !reported, "{said:?}");
+    }
+}
+
+/// An app that went before it gave its key (its pipe closed at once): the monitor leaves, with
+/// no report and nothing listening.
+#[test]
+fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = args(dir.path());
+    let (said, out) = std::sync::mpsc::channel();
+    let outcome = watch_with(&m, std::io::empty(), Out(said), Duration::from_millis(50));
+    assert!(matches!(outcome, Outcome::Closed));
+    assert!(out.try_recv().is_err(), "a port was said with no app");
+    assert!(reports(&m.data).is_empty());
+}
+
+/// An app that went before it ever connected (its pipe closed, and no connection said anything
+/// within the grace): the monitor leaves, with no report.
+#[test]
+fn an_app_gone_before_it_connected_ends_the_watch_without_a_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = args(dir.path());
+    let (watch, app_end, app) = watching(&m, Duration::from_millis(50));
+    // Connected, never said a word, and gone with its process.
+    drop(app);
+    drop(app_end);
+    assert!(matches!(watch.join().unwrap(), Outcome::Closed));
+    assert!(reports(&m.data).is_empty());
+}
+
+/// The pipe's end is an end of file, or an error other than an interruption.
+#[test]
+fn the_pipe_ends_at_its_end_of_file_or_an_error() {
+    wait_for_end(std::io::empty());
+    struct Broken(u32);
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            self.0 += 1;
+            match self.0 {
+                1 => Err(std::io::ErrorKind::Interrupted.into()),
+                2 => Ok(3),
+                _ => Err(std::io::ErrorKind::BrokenPipe.into()),
+            }
+        }
+    }
+    let mut b = Broken(0);
+    wait_for_end(&mut b);
+    assert_eq!(b.0, 3);
+}
