@@ -1058,3 +1058,15 @@ pub fn show(
     }
     asked
 }
+
+/// The piece of text right under `p`, if any.
+fn piece_at(l: &Layout, p: Pos2) -> Option<usize> {
+    l.runs
+        .iter()
+        .find(|r| {
+            Rect::from_min_size(r.pos, r.galley.size())
+                .expand(2.0)
+                .contains(p)
+        })
+        .map(|r| r.piece)
+}
