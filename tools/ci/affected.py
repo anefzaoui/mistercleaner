@@ -329,3 +329,13 @@ class Decision:
         }
 
 
+def classify(path: str, graph: Graph) -> tuple[str | None, list[Rule], bool, bool]:
+    """(owning crate, matching rules, root-full, inert) for one path."""
+    full = any(matches(path, p) for p in ROOT_FULL)
+    owner = graph.owner(path)
+    rules = [r for r in RULES
+             if matches(path, r.pattern) and not any(matches(path, u) for u in r.unless)]
+    inert = not full and owner is None and not rules and any(matches(path, p) for p in INERT)
+    return owner, rules, full, inert
+
+
