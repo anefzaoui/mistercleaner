@@ -157,3 +157,10 @@ class Graph:
     dirs: dict[str, str]  # crate folder (relative, "crates/app") -> package name
     deps: dict[str, set[str]]  # package -> workspace packages it depends on (any kind)
 
+    def owner(self, path: str) -> str | None:
+        best = None
+        for d, name in self.dirs.items():
+            if (path == d or path.startswith(d + "/")) and (best is None or len(d) > len(best[0])):
+                best = (d, name)
+        return best[1] if best else None
+
