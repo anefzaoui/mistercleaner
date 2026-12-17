@@ -612,6 +612,23 @@ mod tests {
         );
     }
 
+    /// A path whose separators are written partly single, partly doubled (one piece of a line as
+    /// `Debug` writes it, another as written): still found, as a share's path in either form.
+    #[test]
+    fn a_path_with_single_and_doubled_separators_is_found() {
+        let homes = mega();
+        for (text, want) in [
+            (r"C:\Homes\\Ann Lee\x", r"~\x"),
+            (r"C:\\Homes\Ann Lee", "~"),
+            (r"C:\\Homes\Bob\\x", r"C:\\Homes\<user>\\x"),
+        ] {
+            assert_eq!(homes.scrub(text), want, "{text}");
+        }
+        let share = account(&[("APPDATA", r"\\srv\home$\Ann\AppData\Roaming")]);
+        assert_eq!(share.scrub(r"\\srv\\home$\Ann\x"), r"~\x");
+        assert_eq!(share.scrub(r"\\\\srv\\home$\\Ann\\x"), r"~\\x");
+    }
+
     /// A home no root holds: its name ends wherever it can't go on, as a plain home did.
     #[test]
     fn a_home_with_no_root_above_it() {
