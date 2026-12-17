@@ -149,6 +149,36 @@ fn clocks_from(samples: &[ClockSample]) -> (Vec<(Lp, f64)>, Option<f64>) {
     (clocks, nominal)
 }
 
+impl CpuFacts {
+    /// Takes a live sample's clocks and loads (those it has).
+    pub fn apply_live(&mut self, live: &crate::live::Live) {
+        if !live.clocks.is_empty() {
+            let (clocks, nominal) = clocks_from(&live.clocks);
+            if !clocks.is_empty() {
+                self.clocks = clocks;
+                self.nominal_mhz = nominal.or(self.nominal_mhz);
+            }
+        }
+        let mut loads: Vec<(Lp, f64)> = live
+            .loads
+            .iter()
+            .filter_map(|(i, v)| Some((instance_lp(i)?, *v)))
+            .collect();
+        loads.sort_by_key(|l| l.0);
+        self.loads = loads;
+        self.load = live.load;
+    }
+
+    /// The average load of logical processors `lps`, %.
+    fn load_of(&self, lps: &[Lp]) -> Option<f64> {
+        let v: Vec<f64> = lps
+            .iter()
+            .filter_map(|lp| self.loads.iter().find(|(l, _)| l == lp).map(|c| c.1))
+            .collect();
+        (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
+    }
+}
+
 pub fn read(sys: &impl CpuSystem, cpuid: &(impl Cpuid + Sync)) -> CpuFacts {
     let build = sys.build();
     let ident = Ident::read(cpuid);
