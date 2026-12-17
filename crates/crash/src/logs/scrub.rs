@@ -18,8 +18,8 @@ pub const OTHER: &str = "<user>";
 #[derive(Clone, Debug, Default)]
 pub struct Homes {
     /// This account's home folder, in its long form and the short forms its own variables hold,
-    /// longest first.
-    homes: Vec<String>,
+    /// longest first, each with whether a root holds it.
+    homes: Vec<(String, bool)>,
     /// Folders that hold accounts' folders (`C:\Users`, `/home`).
     roots: Vec<String>,
     /// This account's folder name, long and short.
@@ -70,6 +70,13 @@ impl Homes {
         let mut mine: Vec<String> = homes.iter().filter_map(|h| name(h)).collect();
         dedup(&mut mine);
         dedup(&mut shared);
+        let homes = homes
+            .into_iter()
+            .map(|h| {
+                let held = parent(&h).is_some_and(|p| roots.iter().any(|r| same_path(r, &p)));
+                (h, held)
+            })
+            .collect();
         Homes {
             homes,
             roots,
@@ -95,9 +102,9 @@ impl Homes {
         // bytes are) and ends before an ASCII byte or at the end, so every slice below is on
         // character boundaries.
         'scan: while at < t.len() {
-            for home in &self.homes {
+            for (home, held) in &self.homes {
                 if let Some(end) = prefix_at(t, at, home.as_bytes())
-                    && ends_name(t, end)
+                    && self.ends_home(t, end, *held)
                 {
                     out.push_str(&text[from..at]);
                     out.push('~');
@@ -111,7 +118,7 @@ impl Homes {
                 else {
                     continue;
                 };
-                let end = name_end(t, start);
+                let end = self.name_end(t, start);
                 let name = &text[start..end];
                 if name.is_empty() || self.shared.iter().any(|s| s.eq_ignore_ascii_case(name)) {
                     continue;
@@ -131,6 +138,53 @@ impl Homes {
         out.push_str(&text[from..]);
         out
     }
+
+    /// A home or a root starts at `at` (the next path on a line).
+    fn starts_folder(&self, t: &[u8], at: usize) -> bool {
+        let starts = |p: &String| prefix_at(t, at, p.as_bytes()).is_some();
+        self.homes.iter().any(|(h, _)| starts(h)) || self.roots.iter().any(starts)
+    }
+
+    /// The end of the name that starts at `at`: up to a byte no name holds or the start of the
+    /// next home or root on the line, without the drive letter of a next path (`, D:\…`) and
+    /// without the dots and spaces Windows doesn't allow at a name's end (a sentence's full
+    /// stop).
+    fn name_end(&self, t: &[u8], at: usize) -> usize {
+        let mut end = at;
+        while end < t.len() && !ends_a_name(t[end]) && !(end > at && self.starts_folder(t, end)) {
+            end += 1;
+        }
+        if t.get(end) == Some(&b':')
+            && end >= at + 2
+            && t[end - 1].is_ascii_alphabetic()
+            && !t[end - 2].is_ascii_alphanumeric()
+        {
+            end -= 1;
+        }
+        while end > at && matches!(t[end - 1], b'.' | b' ') {
+            end -= 1;
+        }
+        end
+    }
+
+    /// This account's home folder found up to `end` ends there. Under a root, its name must end
+    /// as a name does (`Ann (2)` is another account's); a home no root holds (`D:\Ann`,
+    /// `/root`) ends wherever its name can't go on (`D:\Ann, 3 files`).
+    fn ends_home(&self, t: &[u8], end: usize, held: bool) -> bool {
+        if held {
+            return self.name_end(t, end) == end;
+        }
+        match t.get(end) {
+            Some(&b) => !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || !b.is_ascii()),
+            None => true,
+        }
+    }
+}
+
+/// Two paths name the same folder (letter case and separators aside).
+fn same_path(a: &str, b: &str) -> bool {
+    let key = |p: &str| p.replace('/', "\\").to_ascii_lowercase();
+    key(a) == key(b)
 }
 
 fn is_separator(b: u8) -> bool {
@@ -207,7 +261,8 @@ fn prefix_at(t: &[u8], mut at: usize, p: &[u8]) -> Option<usize> {
             } else {
                 1
             };
-        } else if got.eq_ignore_ascii_case(&want) {
+        } else if got.eq_ignore_ascii_case(&want) || (want == b':' && got == b'$') {
+            // `C$` is drive C: in a share's path (`\\host\C$\Users\…`).
             at += 1;
         } else {
             return None;
@@ -223,24 +278,6 @@ fn separator_at(t: &[u8], at: usize) -> Option<usize> {
         (Some(&b), _) if is_separator(b) => Some(at + 1),
         _ => None,
     }
-}
-
-/// The end of the name that starts at `at`: up to a byte no name holds, without the dots and
-/// spaces Windows doesn't allow at a name's end (a sentence's full stop).
-fn name_end(t: &[u8], at: usize) -> usize {
-    let mut end = at;
-    while end < t.len() && !ends_a_name(t[end]) {
-        end += 1;
-    }
-    while end > at && matches!(t[end - 1], b'.' | b' ') {
-        end -= 1;
-    }
-    end
-}
-
-/// A name ends at `end`: what follows is no more of it.
-fn ends_name(t: &[u8], end: usize) -> bool {
-    name_end(t, end) == end
 }
 
 #[cfg(test)]
@@ -335,6 +372,54 @@ mod tests {
     }
 
     #[test]
+    fn every_path_on_a_line_is_hidden() {
+        let homes = mega();
+        for (text, want) in [
+            // A name that ends a path runs to the next path, never into it: the words between
+            // them go with the name (hiding too much is the safe side).
+            (
+                r"moved C:\Homes\Bob, then C:\Homes\Ann Lee\Documents\secret.docx",
+                r"moved C:\Homes\<user> ~\Documents\secret.docx",
+            ),
+            (
+                r"profile C:\Homes\Bob and C:\Homes\Carol\x",
+                r"profile C:\Homes\<user> C:\Homes\<user>\x",
+            ),
+            (
+                r"C:\Homes\Bob C:\Homes\ANNLEE~1\x C:\Homes\Carol Ray",
+                r"C:\Homes\<user> ~\x C:\Homes\<user>",
+            ),
+            (r"C:\Homes\Bob, D:\x", r"C:\Homes\<user> D:\x"),
+            (r"C:\Homes\Ann Lee, then D:\x", r"C:\Homes\<user> D:\x"),
+            // A share's path to a drive.
+            (r"\\host\C$\Homes\Ann Lee\x", r"\\host\~\x"),
+            (
+                r"\\?\UNC\host\C$\Homes\Bob\x",
+                r"\\?\UNC\host\C$\Homes\<user>\x",
+            ),
+        ] {
+            assert_eq!(homes.scrub(text), want, "{text}");
+        }
+    }
+
+    /// A home no root holds: its name ends wherever it can't go on, as a plain home did.
+    #[test]
+    fn a_home_with_no_root_above_it() {
+        let homes = account(&[("USERPROFILE", r"D:\Ann"), ("HOME", "/root")]);
+        assert!(homes.roots.is_empty(), "{homes:?}");
+        for (text, want) in [
+            (r"D:\Ann, 3 files", "~, 3 files"),
+            (r"D:\Ann\x and D:\Ann", r"~\x and ~"),
+            ("/root and x", "~ and x"),
+            ("/root/x", "~/x"),
+            (r"D:\Anna\x", r"D:\Anna\x"),
+            ("/rooted", "/rooted"),
+        ] {
+            assert_eq!(homes.scrub(text), want, "{text}");
+        }
+    }
+
+    #[test]
     fn a_line_without_a_path_stays_whole() {
         let homes = mega();
         for text in [
@@ -365,7 +450,13 @@ mod tests {
     fn what_the_variables_give() {
         let homes = mega();
         // Longest first: of two homes that start alike, the longer is the one in a line.
-        assert_eq!(homes.homes, [r"C:\Homes\ANNLEE~1", r"C:\Homes\Ann Lee"]);
+        assert_eq!(
+            homes.homes,
+            [
+                (r"C:\Homes\ANNLEE~1".to_owned(), true),
+                (r"C:\Homes\Ann Lee".to_owned(), true)
+            ]
+        );
         assert_eq!(homes.roots, [r"C:\Homes"]);
         assert_eq!(homes.mine, ["ANNLEE~1", "Ann Lee"]);
         // No variables: nothing is hidden and nothing changes.
