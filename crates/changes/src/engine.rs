@@ -1505,6 +1505,7 @@ impl<S: System> Engine<S> {
         seq: u32,
         options: UndoOptions,
         standing: &TargetIndex,
+        guard: &Guard,
     ) -> Result<UndoPlan, UndoError> {
         let view = self
             .batches
@@ -1529,6 +1530,11 @@ impl<S: System> Engine<S> {
         // A later change that still stands on the same target comes first.
         if let Some((b, s)) = standing.find(&step.change.target(&self.hives), (batch, seq)) {
             return Err(UndoError::Conflict { batch: b, seq: s });
+        }
+        // Its place is checked before the system is read there (a link key on the way would
+        // be read through), and again right before the undo.
+        if let Err(r) = self.check(&step.change, guard, &mut IdCache::default()) {
+            return Err(UndoError::Refused(r));
         }
         match self.seen((batch, seq), step).map_err(UndoError::System)? {
             Seen::New => {}
@@ -1577,11 +1583,23 @@ impl<S: System> Engine<S> {
                 standing.remove(t, pos);
             }
         }
+        // The checks of each batch's run, with the exclusions it was run with.
+        let mut guards: HashMap<u64, Guard> = HashMap::new();
+        for &(batch, _) in chunk {
+            guards.entry(batch).or_insert_with(|| {
+                let exclusions = self
+                    .batches
+                    .get(&batch)
+                    .map(|b| b.exclusions.clone())
+                    .unwrap_or_default();
+                self.guard(&exclusions)
+            });
+        }
         let mut results: Vec<Option<UndoError>> = Vec::with_capacity(chunk.len());
         let mut plans = Vec::new();
         let mut intents = Vec::new();
         for (i, &(batch, seq)) in chunk.iter().enumerate() {
-            match self.undo_check(batch, seq, options, standing) {
+            match self.undo_check(batch, seq, options, standing, &guards[&batch]) {
                 Ok(plan) => {
                     let time = self.now();
                     intents.push(Record::UndoIntent { batch, seq, time });
@@ -1597,22 +1615,13 @@ impl<S: System> Engine<S> {
             }
         } else {
             let mut after = Vec::new();
-            // The checks of each batch's run, with the exclusions it was run with.
-            let mut guards: HashMap<u64, Guard> = HashMap::new();
             for (i, plan) in plans {
                 let (batch, seq) = chunk[i];
                 let mut partial = false;
                 let result = match plan {
                     UndoPlan::AlreadyBefore => Ok(()),
                     UndoPlan::Revert(step, tree) => {
-                        let guard = guards.entry(batch).or_insert_with(|| {
-                            let exclusions = self
-                                .batches
-                                .get(&batch)
-                                .map(|b| b.exclusions.clone())
-                                .unwrap_or_default();
-                            self.guard(&exclusions)
-                        });
+                        let guard = &guards[&batch];
                         // Right before it: the same checks as before the change itself, so an
                         // undo never writes through a link made since, outside its root, or
                         // into Mister Cleaner's own or the batch's excluded files.
