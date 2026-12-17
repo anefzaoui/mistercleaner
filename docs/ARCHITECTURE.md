@@ -39,8 +39,12 @@ journalled with its old value, and can be undone (#18).
 none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). Then the
 changes in order, in chunks of up to 256: each target is read again (changed since the preview:
 skipped, never touched) and what its undo needs is saved; the chunk's intents are written to the
-journal and flushed to the disk; the changes are made; their outcomes are written and flushed.
+journal and flushed to the disk; then each change is checked once more right before it is made
+(the checks below, nothing remembered from the changes before it) and made through a handle
+the system checks against the file id that check read; their outcomes are written and flushed.
 Two disk flushes per chunk, not per change: 4,000 file moves take about 0.2 s against the fake.
+A change whose undo can't be saved whole (a key whose security can't be read) is skipped, not
+made without it.
 
 **Failure halfway:** the first change that fails stops the batch (`Outcome::Halted`). The
 changes before it stay made; the rest of its chunk is journalled as not made; the caller offers
