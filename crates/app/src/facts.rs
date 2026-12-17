@@ -185,3 +185,11 @@ struct Layout {
     cards: Vec<(usize, Rect, Rect)>,
     height: f32,
 }
+
+fn piece_index(page: &Page) -> HashMap<Piece, usize> {
+    copy::pieces(page)
+        .into_iter()
+        .enumerate()
+        .map(|(n, (p, _))| (p, n))
+        .collect()
+}
