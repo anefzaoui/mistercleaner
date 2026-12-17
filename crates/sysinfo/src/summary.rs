@@ -4,6 +4,7 @@
 
 use crate::cpu::{self, CpuFacts};
 use crate::fmt;
+use crate::live::{self, Live};
 use crate::model::*;
 
 /// The quick facts other categories give the Summary (registry and one system call each).
@@ -45,7 +46,7 @@ pub const LATER: &str = "read in a later step of System Info";
 /// What the CPU's rows say while its facts are read.
 pub const READING: &str = "reading...";
 
-fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>) -> Vec<Row> {
+fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Vec<Row> {
     let or = |label: &str, v: &str, why: &str| {
         if v.is_empty() {
             Row::missing(label, why)
@@ -132,13 +133,13 @@ pub const CATEGORIES: &[(&str, &str)] = &[
 ];
 
 /// The Summary page; `cpu` is None while the CPU's facts are read.
-pub fn page(b: &Basics, cpu: Option<&CpuFacts>) -> Page {
-    let sections = CATEGORIES
+pub fn page(b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Page {
+    let mut sections: Vec<Section> = CATEGORIES
         .iter()
         .map(|(id, title)| Section {
             title: (*title).to_string(),
             icon: Some((*id).to_string()),
-            items: rows_for(id, b, cpu)
+            items: rows_for(id, b, cpu, now)
                 .into_iter()
                 .map(|r| Item::Row(r.link(*id)))
                 .collect(),
@@ -152,13 +153,13 @@ pub fn page(b: &Basics, cpu: Option<&CpuFacts>) -> Page {
 }
 
 /// A category not built yet: its Summary lines, and what comes next.
-pub fn interim_page(id: &str, b: &Basics) -> Page {
+pub fn interim_page(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Page {
     let title = CATEGORIES
         .iter()
         .find(|(i, _)| *i == id)
         .map_or(id, |(_, t)| t);
     let mut s = Section::new("Overview");
-    for r in rows_for(id, b, None) {
+    for r in rows_for(id, b, cpu, now) {
         s = s.row(r);
     }
     s = s.row(Row::missing("Every detail", LATER));
