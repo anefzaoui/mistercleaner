@@ -43,6 +43,27 @@ pub struct Row {
     /// Identifies this PC or its owner (a serial number, an address): masked in copies when the
     /// user hides identifying details.
     pub private: bool,
+    /// The item's own icon, as Windows shows it (#87): an [`icon`] key the app turns into a
+    /// picture. Never part of a copy.
+    pub icon: Option<String>,
+}
+
+/// Keys for an item's own icon, read from Windows at run time: a device by its instance id, or
+/// a device class by its GUID (the icon Device Manager shows for that class).
+pub mod icon {
+    /// Display adapters.
+    pub const DISPLAY: &str = "class:4d36e968-e325-11ce-bfc1-08002be10318";
+    /// Disk drives.
+    pub const DISK: &str = "class:4d36e967-e325-11ce-bfc1-08002be10318";
+    /// Optical drives.
+    pub const CDROM: &str = "class:4d36e965-e325-11ce-bfc1-08002be10318";
+    /// Processors.
+    pub const PROCESSOR: &str = "class:50127dc3-0f36-415e-a6cc-4cb3be910b65";
+
+    /// One device, by its instance id ("SCSI\Disk&Ven_...").
+    pub fn device(instance: &str) -> String {
+        format!("device:{instance}")
+    }
 }
 
 /// Short facts shown as chips after a label (instruction sets, features).
