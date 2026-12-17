@@ -265,3 +265,10 @@ class Analyze(unittest.TestCase):
 
 
 class Outputs(unittest.TestCase):
+    def test_scoped_outputs(self):
+        o = affected.analyze(["crates/mid/src/lib.rs"], chain()).outputs()
+        self.assertEqual(o["mode"], "scoped")
+        self.assertEqual(o["rust"], "true")
+        self.assertEqual(o["cargo_args"], "-p t-app -p t-mid")
+        self.assertEqual(json.loads(o["matrix"]), [{"os": "windows-latest"}])
+
