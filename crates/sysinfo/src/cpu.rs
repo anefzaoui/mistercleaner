@@ -435,11 +435,11 @@ pub fn page(f: &CpuFacts) -> Page {
     s = s.chips("At a glance", glance);
     match &brand {
         Some(b) => {
-            s = s.row(Row::new("Name", short_name(b))).row(
-                Row::new("Specification", b.clone()).hint(
+            s = s
+                .row(Row::new("Name", short_name(b)).icon(icon::PROCESSOR))
+                .row(Row::new("Specification", b.clone()).hint(
                     "The full name the processor reports about itself (CPUID's brand string).",
-                ),
-            );
+                ));
         }
         None => s = s.row(Row::missing("Name", "the processor doesn't report it")),
     }
@@ -1207,7 +1207,7 @@ pub fn summary(f: &CpuFacts) -> Vec<Row> {
     let mut rows = Vec::new();
     let name = f.brand().map(|b| short_name(&b));
     rows.push(match name {
-        Some(n) => Row::new("Processor", n),
+        Some(n) => Row::new("Processor", n).icon(icon::PROCESSOR),
         None => Row::missing("Processor", "not reported"),
     });
     if let Some(t) = &f.topo {
