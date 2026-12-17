@@ -866,6 +866,18 @@ impl System for FakeSystem {
         }
         self.check(Op::Move).map_err(|f| f.error)?;
         verify(self, from, expected, false)?;
+        // A rename within one volume only, as the contract says.
+        let dest_volume = to
+            .ancestors()
+            .skip(1)
+            .find_map(|a| self.file_id(a).ok().flatten())
+            .map(|id| id.volume);
+        if dest_volume.is_some_and(|v| v != expected.volume) {
+            return Err(SysError::new(
+                ErrorKind::Unsupported,
+                "a move across volumes",
+            ));
+        }
         {
             let mut st = self.state.borrow_mut();
             let (f, t) = (resolve(&st, from), resolve(&st, to));
