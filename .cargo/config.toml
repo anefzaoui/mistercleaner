@@ -1,0 +1,8 @@
+[env]
+# Every system: the TLS library (AWS-LC, through rustls; crates/update's update check) seeds its
+# random numbers from the system's own generator alone, not also from CPU timing jitter. On some
+# PCs and virtual machines the jitter source fails its start-up checks, and AWS-LC then ends the
+# whole program (abort) at the first secure connection, which is usually the update check at start
+# (Mister Download Manager's #1123; upstream: aws/aws-lc-rs#1072). Read by aws-lc-sys's build
+# script, for every build in this workspace (release builds too).
+AWS_LC_SYS_NO_JITTER_ENTROPY = "1"
