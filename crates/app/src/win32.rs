@@ -682,6 +682,33 @@ pub fn device_icon(key: &str, px: u32) -> Option<(u32, u32, Vec<u8>)> {
             }
             SetupDiDestroyDeviceInfoList(set);
         }
+    } else if let Some(root) = key.strip_prefix("volume:") {
+        // A drive letter's own icon, as Explorer shows it.
+        use windows_sys::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+        };
+        use windows_sys::Win32::UI::Shell::{SHFILEINFOW, SHGFI_ICON, SHGetFileInfoW};
+        const SHGFI_SMALLICON: u32 = 1;
+        let w = wide(root);
+        // SAFETY: SHFILEINFOW is plain data; all-zero is a valid value.
+        let mut info: SHFILEINFOW = unsafe { std::mem::zeroed() };
+        // SAFETY: the shell wants COM on this (reader) thread, undone below; `w` ends with a
+        // NUL; `info` is sized and receives an icon destroyed below.
+        unsafe {
+            let com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) >= 0;
+            let small = if px <= 24 { SHGFI_SMALLICON } else { 0 };
+            SHGetFileInfoW(
+                w.as_ptr(),
+                0,
+                &mut info,
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | small,
+            );
+            if com {
+                CoUninitialize();
+            }
+        }
+        icon = info.hIcon;
     } else if let Some(g) = key.strip_prefix("class:") {
         let guid = GUID::from_u128(u128::from_str_radix(&g.replace('-', ""), 16).ok()?);
         // The class's first present device gives the class's icon at the size asked.
