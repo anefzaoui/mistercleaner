@@ -63,5 +63,23 @@ class RunBlocks(unittest.TestCase):
         self.assertEqual(run_blocks(text), ["one\n\ntwo", "three"])
 
 
+class PythonSteps(unittest.TestCase):
+    def test_no_step_finds_python_by_its_name_alone(self):
+        for f, b in ci_blocks():
+            self.assertNotRegex(b, r"command -v python|which python|type -P python", f)
+
+    def test_every_step_that_runs_python_probes_for_it_first(self):
+        users = 0
+        for f, b in ci_blocks():
+            if '"$py"' in b or re.search(r"(?m)^\s*python3?\s", b):
+                users += 1
+                self.assertIn(PROBE, b, f"{f}: a step runs Python without the probe:\n{b}")
+                rest = b.split(PROBE, 1)[1]
+                self.assertNotRegex(rest, r"(?m)^\s*python3?\s", f)
+                self.assertNotIn('"$py"', b.split(PROBE, 1)[0], f)
+        # The plan, the analyzer's tests and ci-ok at least: the test can't pass by finding none.
+        self.assertGreaterEqual(users, 3)
+
+
 if __name__ == "__main__":
     unittest.main()
