@@ -2,7 +2,7 @@
 //! their files (its own account's, and other accounts' in a clean for every user), and a path
 //! names whose folder it is.
 //!
-//! The rule, without asking Windows anything (the crate has no `unsafe`): the folder name right
+//! The rule, by the paths' text (the crate has no `unsafe`): the folder name right
 //! after a folder that holds accounts' folders (`C:\Users`) is an account's name. This account's
 //! home folder shows as `~`, whether written in its long form or in the short (8.3) form its own
 //! `TEMP` holds; any other account's name shows as `<user>`, its root kept, so a line still says
