@@ -61,6 +61,8 @@ pub mod icon {
     pub const CDROM: &str = "class:4d36e965-e325-11ce-bfc1-08002be10318";
     /// Processors.
     pub const PROCESSOR: &str = "class:50127dc3-0f36-415e-a6cc-4cb3be910b65";
+    /// Network adapters.
+    pub const NET: &str = "class:4d36e972-e325-11ce-bfc1-08002be10318";
 
     /// One device, by its instance id ("SCSI\Disk&Ven_...").
     pub fn device(instance: &str) -> String {
