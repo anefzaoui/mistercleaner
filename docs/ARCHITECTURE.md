@@ -124,6 +124,12 @@ untouched, when:
 - it isn't inside the root its cleaner declared (`root`, by identity);
 - it empties a file with more than one hard link (the others would be emptied too).
 
+The file id the preview read is pinned in the change's step: a target swapped for another
+file or folder of the same name since the preview is left untouched. A path that names a
+stream (`:` after the drive letter) is refused. An undo also checks the place it moves back to:
+the nearest folder above that exists is opened without following a link and compared with the
+id read in the check, so a junction swapped onto the way back is never entered.
+
 Then the system acts on a handle: it opens the target without following a link and compares the
 file id, volume and final path on that handle with what the engine checked, and moves (a rename
 by handle), copies, empties or writes back through it. A swap between the check and the call is
