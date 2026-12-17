@@ -186,6 +186,12 @@ struct Textures {
     textures: HashMap<(&'static str, u32), TextureHandle>,
 }
 
+/// An icon's pixels at `px` x `px`, as `draw` makes them (appicons.rs's bundled kind icons, its
+/// dump).
+pub fn pixels(icon: &Icon, px: u32) -> egui::ColorImage {
+    resample(icon, px)
+}
+
 /// The icon at `px` x `px` pixels: the master scaled with Lanczos on premultiplied alpha (so edges
 /// don't darken), then firmer edges as the approved picks had (alpha under 20 dropped, the rest
 /// steepened by 1.25) and, for colour icons, a light unsharp mask (sigma 0.8, 50 %).
