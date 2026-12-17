@@ -211,6 +211,10 @@ pub enum PatternError {
     DotName(String),
     /// A name ending in a dot or a space, which Windows would open as another name.
     LooseName(String),
+    /// A name holding a character Windows reserves (`:` `<` `>` `"` `|` or a control
+    /// character). A drive letter in the middle (`...\%SystemDrive%\Windows`) would start a new
+    /// path when joined, outside the folder the item declares.
+    ReservedName(String),
 }
 
 impl std::fmt::Display for PatternError {
@@ -220,6 +224,7 @@ impl std::fmt::Display for PatternError {
             PatternError::NotLocalAbsolute(p) => write!(f, "not a local absolute path: {p}"),
             PatternError::DotName(p) => write!(f, "a '.' or '..' name in {p}"),
             PatternError::LooseName(p) => write!(f, "a name ending in a dot or a space in {p}"),
+            PatternError::ReservedName(p) => write!(f, "a reserved character in a name in {p}"),
         }
     }
 }
@@ -297,6 +302,12 @@ fn split(pieces: &[Piece], dialect: Dialect, raw: &str) -> Result<PathPattern, P
         if text.ends_with(['.', ' ']) {
             return Err(PatternError::LooseName(raw.to_string()));
         }
+        if text
+            .chars()
+            .any(|c| matches!(c, ':' | '<' | '>' | '"' | '|') || c.is_control())
+        {
+            return Err(PatternError::ReservedName(raw.to_string()));
+        }
         out.push(g);
     }
     Ok(PathPattern { drive, names: out })
@@ -310,6 +321,30 @@ fn is_drive(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_inside_a_path_is_refused() {
+        let env = Env::new()
+            .with("LocalAppData", r"C:\Users\a\AppData\Local")
+            .with("SystemDrive", "C:");
+        for raw in [
+            r"%LocalAppData%\%SystemDrive%\Windows",
+            r"%LocalAppData%\App\C:\Windows",
+            r"%LocalAppData%\App\C:Windows",
+            r"%LocalAppData%\A<B",
+            r"%LocalAppData%\A|B",
+        ] {
+            for dialect in [Dialect::Winapp2, Dialect::CleanerMl] {
+                assert_eq!(
+                    expand(raw, &env, dialect),
+                    Err(PatternError::ReservedName(raw.to_string())),
+                    "{raw}"
+                );
+            }
+        }
+        // The drive itself, at the start, is still fine.
+        assert!(expand(r"%SystemDrive%\Temp", &env, Dialect::Winapp2).is_ok());
+    }
 
     #[test]
     fn wildcards() {

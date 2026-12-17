@@ -199,6 +199,14 @@ fn never_leaves_the_declared_folders() {
     let a = analyze(&[&item], &f.env, &NoRegistry, &Options::default());
     assert!(a.items[0].targets.is_empty());
     assert_eq!(a.items[0].unresolved.len(), 1);
+    // A drive in the middle of a path would start a new path when joined: refused too.
+    let env = f.env.clone().with("SystemDrive", "C:");
+    let item = winapp2_item(
+        "[Drive *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\%SystemDrive%\\Windows|*.exe\n",
+    );
+    let a = analyze(&[&item], &env, &NoRegistry, &Options::default());
+    assert!(a.items[0].targets.is_empty());
+    assert_eq!(a.items[0].unresolved.len(), 1);
     // An unknown variable lists nothing either.
     let item = winapp2_item("[Unknown *]\nLangSecRef=3021\nFileKey1=%Nope%\\App|*|RECURSE\n");
     let a = analyze(&[&item], &f.env, &NoRegistry, &Options::default());
@@ -520,6 +528,8 @@ fn every_vendored_item_on_an_empty_profile() {
                 .to_string()],
         );
     }
+    // A user name is a name, not a folder (a `:` in it is refused as a reserved character).
+    env.set("UserName", ["user".to_string()]);
     let defs = mcl_cleaners::definitions();
     let items: Vec<&Item> = defs.items.iter().collect();
     let a = analyze(&items, &env, &NoRegistry, &Options::default());

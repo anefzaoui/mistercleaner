@@ -84,6 +84,8 @@ fn full_env() -> mcl_cleaners::Env {
     for (name, _) in mcl_cleaners::env::VARIABLES {
         env.set(name, [format!(r"C:\nowhere\{name}")]);
     }
+    // A user name is a name, not a folder (a `:` in it is refused as a reserved character).
+    env.set("UserName", ["user".to_string()]);
     env
 }
 
@@ -108,12 +110,15 @@ fn every_path_expands_with_the_documented_variables() {
             }
         }
     }
-    // Upstream's own mistakes (`%Package` with no closing `%`): Analyze reports these paths as
-    // unusable and lists nothing for them.
+    // Upstream's own mistakes: Analyze reports these paths as unusable and lists nothing for
+    // them.
     const UPSTREAM_TYPOS: &[&str] = &[
         r"winapp2/Dolby Access: not a local absolute path: %Package\LocalCache",
         r"winapp2/Samsung Live Wallpaper: not a local absolute path: %Package\LiveWallpaperData\Log",
         r"winapp2/Samsung Live Wallpaper: not a local absolute path: %Package\LiveWallpaperData\Temporary",
+        // A `folder|file` mask written in a detect path, where only a path belongs: refused, so
+        // the item is not detected, as before (no name on disk holds a `|`).
+        r"winapp2/Windows Signature Verification (detect): a reserved character in a name in %WinDir%|SIGVERIF.TXT",
     ];
     bad.retain(|b| !UPSTREAM_TYPOS.contains(&b.as_str()));
     assert!(bad.is_empty(), "{} paths:\n{}", bad.len(), bad.join("\n"));
