@@ -264,3 +264,4 @@ class Analyze(unittest.TestCase):
         self.assertIn("t-gone", d.reason)
 
 
+class Outputs(unittest.TestCase):
