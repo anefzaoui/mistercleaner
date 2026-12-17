@@ -430,3 +430,20 @@ fn fitting_keeps_the_shape_and_centres_it() {
     };
     assert_eq!(fit(sq.clone(), 2), sq);
 }
+
+#[test]
+fn every_kind_has_its_own_bundled_drawing() {
+    for k in Kind::ALL {
+        let b = bundled(k, 32);
+        assert_eq!((b.w, b.h), (32, 32));
+        assert!(
+            b.rgba.chunks(4).filter(|c| c[3] > 0).count() > 32 * 32 / 8,
+            "{k:?}"
+        );
+    }
+    // No two kinds share a drawing.
+    let names: Vec<*const icons::Icon> = Kind::ALL.iter().map(|k| k.icon() as *const _).collect();
+    for (i, a) in names.iter().enumerate() {
+        assert!(!names[i + 1..].contains(a), "{:?}", Kind::ALL[i]);
+    }
+}
