@@ -17,8 +17,9 @@ pub const HEADER_H: f32 = 60.0;
 pub const HEADER_BG: Color32 = Color32::from_rgb(0x4D, 0x4D, 0x4D);
 pub const HEADER_TITLE: Color32 = Color32::WHITE;
 pub const HEADER_SUB: Color32 = Color32::from_rgb(0xB6, 0xB6, 0xB6);
-/// Our logo's square: x, y, side (the reference's logo ink spans x 28-76, y 7-52).
-pub const LOGO: (f32, f32, f32) = (29.0, 7.0, 46.0);
+/// The logo's square (header-50.png drawn 1:1): x, y, side. The reference's logo spans x 28-76,
+/// y 7-52.
+pub const LOGO: (f32, f32, f32) = (27.0, 5.0, 50.0);
 /// Product name, Tahoma Bold 18 px (cap top at y 14).
 pub const TITLE_POS: (f32, f32) = (101.0, 9.0);
 /// Version line, Tahoma 11 px.
