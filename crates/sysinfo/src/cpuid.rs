@@ -85,3 +85,27 @@ pub enum Group {
     /// Clocks, power and the rest of the platform.
     Platform,
 }
+
+/// A named feature bit.
+#[derive(Clone, Copy, Debug)]
+pub struct Flag {
+    pub name: &'static str,
+    pub reg: Reg,
+    pub bit: u8,
+    pub group: Group,
+    /// What it means, in plain words; empty when the name is all there is to say.
+    pub hint: &'static str,
+}
+
+const fn f(name: &'static str, reg: Reg, bit: u8, group: Group, hint: &'static str) -> Flag {
+    Flag {
+        name,
+        reg,
+        bit,
+        group,
+        hint,
+    }
+}
+
+use Group::{Instructions as I, Platform as P, Security as S, Virtualization as V};
+use Reg::*;
