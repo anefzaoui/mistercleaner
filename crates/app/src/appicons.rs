@@ -1236,3 +1236,6 @@ fn sheet(rows: &[&Vec<Pixels>]) -> Pixels {
     }
     Pixels { w, h, rgba: out }
 }
+
+#[cfg(test)]
+mod tests;
