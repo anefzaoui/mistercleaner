@@ -234,3 +234,10 @@ fn table_lines(rows: &[Vec<Option<String>>], cols: &[usize], right: &[bool]) -> 
 pub fn page_text(page: &Page, hide_private: bool) -> String {
     render(page, hide_private, |_, _, t| Some(0..t.chars().count()))
 }
+
+/// Section `s`, under its heading.
+pub fn section_text(page: &Page, s: usize, hide_private: bool) -> String {
+    render(page, hide_private, |_, p, t| {
+        (p.section() == Some(s)).then(|| 0..t.chars().count())
+    })
+}
