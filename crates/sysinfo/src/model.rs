@@ -44,3 +44,27 @@ pub struct Row {
     /// user hides identifying details.
     pub private: bool,
 }
+
+/// Short facts shown as chips after a label (instruction sets, features).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Chips {
+    pub label: String,
+    pub hint: Option<String>,
+    pub chips: Vec<Chip>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Chip {
+    pub text: String,
+    /// What the chip's state is: a plain fact, or a feature that is on or off.
+    pub state: ChipState,
+    pub hint: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ChipState {
+    #[default]
+    Plain,
+    On,
+    Off,
+}
