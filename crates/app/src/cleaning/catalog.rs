@@ -100,7 +100,8 @@ pub fn windows_rows() -> Vec<Row> {
 /// The Applications tab, for the definitions `defs` of which `found[i]` says whether `defs[i]`'s
 /// application is on this PC, on Windows `windows`:
 /// - first the page's own browser groups (`groups`: group, detecting heading), each shown when
-///   one of its heading's entries is found;
+///   one of its heading's entries is found (the headings in `windows_tab` have their group on the
+///   Windows tab: their entries aren't listed either);
 /// - then every other Winapp2 entry that is found and applies to this Windows, one check box
 ///   each, under its heading: other browsers first, then Applications, Internet, Multimedia,
 ///   Utilities and Windows, then the other headings (Games, a publisher's) in name order.
@@ -110,6 +111,7 @@ pub fn windows_rows() -> Vec<Row> {
 pub fn app_rows(
     page: &[PageItem],
     groups: &[(&str, &str)],
+    windows_tab: &[&str],
     defs: &[Item],
     found: &[bool],
     windows: WinVer,
@@ -126,7 +128,11 @@ pub fn app_rows(
         }
     }
 
-    let covered: HashSet<&str> = groups.iter().map(|(_, h)| *h).collect();
+    let covered: HashSet<&str> = groups
+        .iter()
+        .map(|(_, h)| *h)
+        .chain(windows_tab.iter().copied())
+        .collect();
     // An entry one of the page's own items already does (Windows' temporary files) isn't
     // listed a second time.
     let on_page: HashSet<&str> = page
@@ -211,7 +217,8 @@ mod tests {
 [Some Web Browser Cache *]\nSection=Some Web Browser\nDetectFile=%LocalAppData%\\Some\nFileKey1=%LocalAppData%\\Some|*.tmp\n\
 [Win8 Only *]\nLangSecRef=3025\nDetectOS=6.2|6.3\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\X|*.log\n\
 [Not Installed *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Nope\nFileKey1=%AppData%\\Nope|*.log\n\
-[Not Listed Twice *]\nLangSecRef=3025\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\Temp|*\n";
+[Not Listed Twice *]\nLangSecRef=3025\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\Temp|*\n\
+[Edge Thing *]\nSection=Edge Heading\nDetectFile=%LocalAppData%\\Edge\nFileKey1=%LocalAppData%\\Edge|*.tmp\n";
         let p = mcl_cleaners::winapp2::parse("fixture.ini", ini);
         assert!(p.problems.is_empty(), "{:?}", p.problems);
         p.items
@@ -262,7 +269,14 @@ mod tests {
         let defs = fixture();
         // Everything found but "Not Installed".
         let found: Vec<bool> = defs.iter().map(|d| d.name != "Not Installed").collect();
-        let rows = app_rows(PAGE, GROUPS, &defs, &found, WinVer(10, 0));
+        let rows = app_rows(
+            PAGE,
+            GROUPS,
+            &["Edge Heading"],
+            &defs,
+            &found,
+            WinVer(10, 0),
+        );
         assert_eq!(
             names(&rows),
             [
@@ -285,7 +299,7 @@ mod tests {
             ]
         );
         // "Win8 Only" applies to Windows 8 and 8.1 only.
-        let rows = app_rows(PAGE, GROUPS, &defs, &found, WinVer(6, 2));
+        let rows = app_rows(PAGE, GROUPS, &["Edge Heading"], &defs, &found, WinVer(6, 2));
         assert!(names(&rows).contains(&"Win8 Only".to_string()));
         assert_eq!(
             rows.iter()
@@ -302,16 +316,33 @@ mod tests {
     fn nothing_found_lists_nothing() {
         let defs = fixture();
         let found = vec![false; defs.len()];
-        assert!(app_rows(PAGE, GROUPS, &defs, &found, WinVer(10, 0)).is_empty());
+        assert!(
+            app_rows(
+                PAGE,
+                GROUPS,
+                &["Edge Heading"],
+                &defs,
+                &found,
+                WinVer(10, 0)
+            )
+            .is_empty()
+        );
         // A short `found` (detection cut short) counts the rest as not found.
-        assert!(app_rows(PAGE, GROUPS, &defs, &[], WinVer(10, 0)).is_empty());
+        assert!(app_rows(PAGE, GROUPS, &["Edge Heading"], &defs, &[], WinVer(10, 0)).is_empty());
     }
 
     #[test]
     fn each_winapp2_row_names_its_one_definition() {
         let defs = fixture();
         let found = vec![true; defs.len()];
-        for r in app_rows(PAGE, GROUPS, &defs, &found, WinVer(10, 0)) {
+        for r in app_rows(
+            PAGE,
+            GROUPS,
+            &["Edge Heading"],
+            &defs,
+            &found,
+            WinVer(10, 0),
+        ) {
             if let Row::Item {
                 group, defs: ids, ..
             } = r
