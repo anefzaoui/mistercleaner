@@ -806,8 +806,8 @@ def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
     """(reading crate, source file or manifest, path it names) for each existing file or folder
     outside its crate that a crate's code or manifest names, and for a chain's end point that
     doesn't exist, the deepest existing folder on its way (the root excepted). "." is a read that
-    may be of any file (Named.anywhere). A crate's code is its tracked .rs files and the tracked
-    source files its manifest names, wherever they lie."""
+    may be of any file (Named.anywhere). A crate's code is its tracked .rs files, the tracked
+    source files its manifest names, wherever they lie, and the modules those declare."""
     out = []
     files = tracked(root)
     known = set(files)
@@ -840,17 +840,31 @@ def reads(root: Path, graph: affected.Graph) -> list[tuple[str, str, str]]:
                 outside_and_tracked = False
             if outside_and_tracked and p not in sources:
                 sources.append(p)
-        for src in sources:
+        # The crate's roots and the files a #[path] names: their modules sit next to them.
+        owns_dir = set(named)
+        for src in sources:  # grows: the modules a file outside the folder declares join it
             text = src.read_text(encoding="utf-8", errors="replace")
             is_script = True if script is not None and src == script else None
-            named = named_in(text, src, crate, root, build_script=is_script)
+            names = named_in(text, src, crate, root, build_script=is_script)
             by = src.relative_to(root).as_posix()
-            for p in named.found:
+            for p in names.found:
                 note(name, folder, by, p)
-            for p in named.ends:
+            for p in names.ends:
                 note(name, folder, by, p, end=True)
-            if named.anywhere:
+            if names.anywhere:
                 out.append((name, by, "."))
+            # Its modules: those in the folder are already here; one outside is the crate's code
+            # too, and read by it.
+            for p, owns in module_files(src, text, src in owns_dir or src.name == "mod.rs"):
+                try:
+                    tracked_here = p.relative_to(root).as_posix() in known
+                except ValueError:
+                    tracked_here = False
+                if tracked_here and p not in sources:
+                    sources.append(p)
+                    if owns:
+                        owns_dir.add(p)
+                    note(name, folder, by, p)
     return sorted(set(out))
 
 
