@@ -36,6 +36,7 @@ changelog says.
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date
 - 🔄 Dark mode for the whole app (follow Windows, light, dark) ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+  - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
   - 📋 Each program's own icon in Custom Clean's lists, the generic icons as the fallback
