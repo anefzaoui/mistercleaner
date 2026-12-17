@@ -1059,6 +1059,231 @@ fn adapters() -> Vec<Adapter> {
     out
 }
 
+/// System Info's live values (#77), read about once a second by the thread that made it (its
+/// handles never leave that thread). Every call exists on Windows 7 SP1 but the adapter list,
+/// which is looked up at run time (Windows 8 on); the counters a Windows lacks stay empty.
+pub struct LiveReader {
+    query: isize,
+    perf: Option<(isize, bool)>,
+    freq: Option<isize>,
+    util: Option<isize>,
+    gpu_engine: Option<isize>,
+    gpu_dedicated: Option<isize>,
+    gpu_shared: Option<isize>,
+    /// Each network interface's byte counts at the last sample, and when.
+    nets: std::collections::HashMap<u64, (u64, u64)>,
+    last: Option<std::time::Instant>,
+}
+
+impl Drop for LiveReader {
+    fn drop(&mut self) {
+        if self.query != 0 {
+            // SAFETY: the query opened in `new`, closed once.
+            unsafe { windows_sys::Win32::System::Performance::PdhCloseQuery(self.query as _) };
+        }
+    }
+}
+
+impl Default for LiveReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LiveReader {
+    pub fn new() -> LiveReader {
+        use windows_sys::Win32::System::Performance::{PdhAddEnglishCounterW, PdhOpenQueryW};
+        let mut q = std::ptr::null_mut();
+        // SAFETY: a real-time query (no log file); `q` receives its handle.
+        let query = if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut q) } == 0 {
+            q as isize
+        } else {
+            0
+        };
+        let add = |path: &str| -> Option<isize> {
+            if query == 0 {
+                return None;
+            }
+            let w = wide(path);
+            let mut c = std::ptr::null_mut();
+            // SAFETY: the open query, a NUL-terminated path; `c` receives the counter.
+            (unsafe { PdhAddEnglishCounterW(query as _, w.as_ptr(), 0, &mut c) } == 0)
+                .then_some(c as isize)
+        };
+        let perf = add(r"\Processor Information(*)\% Processor Performance")
+            .map(|c| (c, true))
+            .or_else(|| {
+                add(r"\Processor Information(*)\% of Maximum Frequency").map(|c| (c, false))
+            });
+        LiveReader {
+            query,
+            perf,
+            freq: add(r"\Processor Information(*)\Processor Frequency"),
+            // Task Manager's load (Windows 8 on), else the classic one.
+            util: add(r"\Processor Information(*)\% Processor Utility")
+                .or_else(|| add(r"\Processor Information(*)\% Processor Time")),
+            // Windows 10 1709 on.
+            gpu_engine: add(r"\GPU Engine(*)\Utilization Percentage"),
+            gpu_dedicated: add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
+            gpu_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
+            nets: std::collections::HashMap::new(),
+            last: None,
+        }
+    }
+
+    /// One sample. The counters' rates need two: the first sample has no loads or clocks.
+    pub fn sample(&mut self) -> mcl_sysinfo::live::Live {
+        use mcl_sysinfo::live::Live;
+        if self.query != 0 {
+            // SAFETY: the open query.
+            unsafe {
+                windows_sys::Win32::System::Performance::PdhCollectQueryData(self.query as _)
+            };
+        }
+        let read = |c: Option<isize>| c.and_then(pdh_array).unwrap_or_default();
+        let mut live = Live {
+            uptime_s: Some(
+                // SAFETY: no arguments.
+                unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000,
+            ),
+            memory: live_memory(),
+            volumes: live_volumes(),
+            battery: live_battery(),
+            ..Live::default()
+        };
+        // Clocks and loads.
+        if let Some((perf, _)) = self.perf {
+            let freqs = read(self.freq);
+            live.clocks = read(Some(perf))
+                .into_iter()
+                .filter_map(|(instance, percent)| {
+                    let nominal = freqs.iter().find(|(n, _)| *n == instance)?.1;
+                    Some(mcl_sysinfo::cpu::ClockSample {
+                        instance,
+                        percent,
+                        nominal_mhz: nominal,
+                    })
+                })
+                .collect();
+        }
+        for (instance, v) in read(self.util) {
+            let v = v.clamp(0.0, 100.0);
+            if instance == "_Total" {
+                live.load = Some(v);
+            } else if !instance.ends_with("_Total") {
+                live.loads.push((instance, v));
+            }
+        }
+        live.gpus = self.gpus(&read);
+        live.nets = self.nets();
+        live
+    }
+
+    /// Each graphics adapter: its name and memory sizes and temperature (D3DKMT), its load and
+    /// memory in use (the GPU counters, by the adapter's LUID).
+    fn gpus(
+        &self,
+        read: &dyn Fn(Option<isize>) -> Vec<(String, f64)>,
+    ) -> Vec<mcl_sysinfo::live::Gpu> {
+        let engines = read(self.gpu_engine);
+        let dedicated = read(self.gpu_dedicated);
+        let shared = read(self.gpu_shared);
+        adapters()
+            .into_iter()
+            .map(|a| {
+                let luid = a.luid.to_ascii_lowercase();
+                let of = |name: &str| name.to_ascii_lowercase().contains(&luid);
+                // The busiest engine type: each type's instances (one per process) add up.
+                let mut by_type: std::collections::HashMap<String, f64> = Default::default();
+                for (name, v) in engines.iter().filter(|(n, _)| of(n)) {
+                    let kind = name.rsplit("engtype_").next().unwrap_or("").to_string();
+                    *by_type.entry(kind).or_default() += v;
+                }
+                let sum = |list: &[(String, f64)]| {
+                    let v: Vec<f64> = list.iter().filter(|(n, _)| of(n)).map(|x| x.1).collect();
+                    (!v.is_empty()).then(|| v.iter().sum::<f64>() as u64)
+                };
+                mcl_sysinfo::live::Gpu {
+                    name: a.name,
+                    load: by_type
+                        .values()
+                        .cloned()
+                        .reduce(f64::max)
+                        .map(|v| v.clamp(0.0, 100.0)),
+                    dedicated_used: sum(&dedicated),
+                    dedicated_total: a.dedicated,
+                    shared_used: sum(&shared),
+                    shared_total: a.shared,
+                    temperature: a.temperature,
+                }
+            })
+            .collect()
+    }
+
+    /// Each network adapter that is up, with its link speed and the bytes per second it moved
+    /// since the last sample.
+    fn nets(&mut self) -> Vec<mcl_sysinfo::live::Net> {
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+        };
+        let now = std::time::Instant::now();
+        let secs = self
+            .last
+            .map(|l| now.duration_since(l).as_secs_f64())
+            .filter(|s| *s > 0.0);
+        self.last = Some(now);
+        let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        // SAFETY: `table` receives a table freed below.
+        if unsafe { GetIfTable2(&mut table) } != 0 || table.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashMap::new();
+        // SAFETY: GetIfTable2 gave `NumEntries` rows after the count.
+        let rows: &[MIB_IF_ROW2] = unsafe {
+            std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+        };
+        for r in rows {
+            // Up (1), not loopback (24); a real adapter with a connector, not a filter's copy.
+            let flags = r.InterfaceAndOperStatusFlags._bitfield;
+            if r.OperStatus != 1 || r.Type == 24 || flags & 0b101 != 0b101 || flags & 0b10 != 0 {
+                continue;
+            }
+            let text = |w: &[u16]| {
+                let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+                String::from_utf16_lossy(&w[..end])
+            };
+            let description = text(&r.Description);
+            // A loopback adapter a capture tool or a test installs says so in its name only.
+            if description.contains("Loopback") {
+                continue;
+            }
+            // SAFETY: a union of a number and its parts; the number is always valid.
+            let luid = unsafe { r.InterfaceLuid.Value };
+            let (rx, tx) = (r.InOctets, r.OutOctets);
+            let (receive, send) = match (self.nets.get(&luid), secs) {
+                (Some(&(prx, ptx)), Some(s)) => (
+                    rx.saturating_sub(prx) as f64 / s,
+                    tx.saturating_sub(ptx) as f64 / s,
+                ),
+                _ => (0.0, 0.0),
+            };
+            seen.insert(luid, (rx, tx));
+            out.push(mcl_sysinfo::live::Net {
+                alias: text(&r.Alias),
+                description,
+                link_bps: r.ReceiveLinkSpeed.max(r.TransmitLinkSpeed),
+                receive,
+                send,
+            });
+        }
+        // SAFETY: the table GetIfTable2 made.
+        unsafe { FreeMibTable(table.cast()) };
+        self.nets = seen;
+        out
+    }
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
