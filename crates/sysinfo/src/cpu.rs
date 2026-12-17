@@ -718,7 +718,7 @@ pub fn page(f: &CpuFacts) -> Page {
                 _ => format!("L{level}"),
             };
             let mut parts: Vec<(u32, usize)> = sizes.iter().map(|(s, n)| (*s, *n)).collect();
-            parts.sort_by(|a, b| b.0.cmp(&a.0));
+            parts.sort_by_key(|a| std::cmp::Reverse(a.0));
             let total: u64 = parts.iter().map(|(s, n)| *s as u64 * *n as u64).sum();
             let v = parts
                 .iter()
