@@ -270,7 +270,17 @@ impl FakeSystem {
         let fake = FakeSystem::default();
         // 2026-12-17 00:00 UTC.
         fake.state.borrow_mut().now_ms = 1_797_465_600_000;
-        // As on every Windows: the control set the system started with.
+        // As on every Windows: the hives, and the control set the system started with.
+        for (root, path) in [
+            (RegRoot::LocalMachine, "SOFTWARE".to_owned()),
+            (RegRoot::LocalMachine, r"SOFTWARE\Classes".to_owned()),
+            (RegRoot::LocalMachine, "SYSTEM".to_owned()),
+            (RegRoot::Users, ".DEFAULT".to_owned()),
+            (RegRoot::Users, format!(r"{SID}\Software")),
+            (RegRoot::Users, format!("{SID}_Classes")),
+        ] {
+            fake.ensure_key(&RegKey::new(root, &path));
+        }
         fake.put_value(
             &RegKey::new(RegRoot::LocalMachine, r"SYSTEM\Select"),
             "Current",
