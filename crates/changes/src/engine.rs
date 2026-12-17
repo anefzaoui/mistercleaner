@@ -1036,6 +1036,26 @@ impl<S: System> Engine<S> {
                     report.skipped.push((seq, reason));
                     continue;
                 }
+                // Its place checked before anything is read there for its undo (its security,
+                // its export), and again right before it is made.
+                let refused = match self.check(&item.change, &guard, &mut IdCache::default()) {
+                    Err(r) => Some(format!("{r}: left untouched")),
+                    Ok(c) if !same_file(item.id, c.target) => {
+                        Some("replaced since the preview: left untouched".to_owned())
+                    }
+                    Ok(_) => None,
+                };
+                if let Some(reason) = refused {
+                    let time = self.now();
+                    before.push(Record::Skipped {
+                        batch,
+                        seq,
+                        time,
+                        reason: reason.clone(),
+                    });
+                    report.skipped.push((seq, reason));
+                    continue;
+                }
                 match self.prepare(batch, item) {
                     // Its undo couldn't be saved whole: left as it is, the batch goes on.
                     Err(Prep::Skip(reason)) => {
