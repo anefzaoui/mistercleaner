@@ -30,3 +30,24 @@ impl Structure {
         (!placeholder(s)).then(|| s.to_string())
     }
 }
+
+/// Text firmware leaves in a field nobody filled in.
+pub fn placeholder(s: &str) -> bool {
+    let l = s.trim().to_ascii_lowercase();
+    l.is_empty()
+        || [
+            "to be filled by o.e.m.",
+            "default string",
+            "not specified",
+            "unknown",
+            "none",
+            "n/a",
+            "o.e.m.",
+            "oem",
+            "system serial number",
+            "0123456789",
+            "123456789",
+            "xxxxxxxxxx",
+        ]
+        .contains(&l.as_str())
+}
