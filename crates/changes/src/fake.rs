@@ -118,18 +118,24 @@ struct Hook {
     op: Op,
     /// Calls of `op` still to pass first.
     after: usize,
-    /// Before the call takes effect (else after).
-    before: bool,
+    when: When,
     run: Box<dyn FnOnce(&FakeSystem)>,
+}
+
+/// When a hook runs, for its call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum When {
+    /// Before the call takes effect: between the engine's last check and its call.
+    Before,
+    /// While it takes effect: between two items of a [`System::delete_tree`].
+    During,
+    /// After it took effect.
+    After,
 }
 
 impl std::fmt::Debug for Hook {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Hook({:?}, {}, before: {})",
-            self.op, self.after, self.before
-        )
+        write!(f, "Hook({:?}, {}, {:?})", self.op, self.after, self.when)
     }
 }
 
@@ -501,7 +507,7 @@ impl FakeSystem {
         self.hooks.borrow_mut().push(Hook {
             op,
             after: n,
-            before: true,
+            when: When::Before,
             run: Box::new(f),
         });
     }
@@ -511,16 +517,27 @@ impl FakeSystem {
         self.hooks.borrow_mut().push(Hook {
             op,
             after: n,
-            before: false,
+            when: When::After,
+            run: Box::new(f),
+        });
+    }
+
+    /// Runs `f` right after the `n`-th item (from 0) of the next tree removal is deleted: another
+    /// program's step while the holding area is purged.
+    pub fn during_delete(&self, n: usize, f: impl FnOnce(&FakeSystem) + 'static) {
+        self.hooks.borrow_mut().push(Hook {
+            op: Op::DeleteTree,
+            after: n,
+            when: When::During,
             run: Box::new(f),
         });
     }
 
     /// Runs the hook due at this call of `op`, if any.
-    fn hook(&self, op: Op, before: bool) {
+    fn hook(&self, op: Op, when: When) {
         let due = {
             let mut hooks = self.hooks.borrow_mut();
-            let i = hooks.iter().position(|h| h.op == op && h.before == before);
+            let i = hooks.iter().position(|h| h.op == op && h.when == when);
             match i {
                 Some(i) if hooks[i].after == 0 => Some(hooks.remove(i)),
                 Some(i) => {
@@ -708,7 +725,7 @@ impl FakeSystem {
 
     /// Before a mutating call: an injected failure, if one is due.
     fn check(&self, op: Op) -> Result<(), Failure> {
-        self.hook(op, true);
+        self.hook(op, When::Before);
         let mut st = self.state.borrow_mut();
         let idx = st.failures.iter().position(|f| f.op == op);
         if let Some(i) = idx {
@@ -723,6 +740,23 @@ impl FakeSystem {
             st.failures[i].after -= 1;
         }
         Ok(())
+    }
+
+    /// The hook due after the `i`-th item of a tree removal, if any.
+    fn hook_during(&self, i: usize) {
+        let due = {
+            let mut hooks = self.hooks.borrow_mut();
+            let at = hooks
+                .iter()
+                .position(|h| h.op == Op::DeleteTree && h.when == When::During);
+            match at {
+                Some(at) if hooks[at].after == i => Some(hooks.remove(at)),
+                _ => None,
+            }
+        };
+        if let Some(h) = due {
+            (h.run)(self);
+        }
     }
 
     /// After a mutating call took effect: logs it, and "crashes" when told to.
@@ -745,7 +779,7 @@ impl FakeSystem {
         if crash {
             panic!("fake crash after {op:?}");
         }
-        self.hook(op, false);
+        self.hook(op, When::After);
     }
 
     /// The key of a path's entry: Windows' spelling rules (case, `/`, `\\?\`, `..`, trailing dots
@@ -1184,13 +1218,26 @@ impl System for FakeSystem {
             return Err(e);
         }
         self.check(Op::DeleteTree).map_err(|f| f.error)?;
-        {
-            let mut st = self.state.borrow_mut();
+        // Item by item, deepest first, each by its path, as a walk that lists the tree and
+        // then deletes what it listed does.
+        let paths: Vec<PathBuf> = {
+            let st = self.state.borrow();
             let n = resolve(&st, path);
             if !st.files.contains_key(&n) {
                 return Err(not_found("path"));
             }
-            st.files.retain(|k, _| !within(k, &n));
+            let mut inside: Vec<(&String, &FakeEntry)> =
+                st.files.iter().filter(|(k, _)| within(k, &n)).collect();
+            inside.sort_by_key(|(k, _)| std::cmp::Reverse(k.matches('\\').count()));
+            inside.into_iter().map(|(_, e)| e.path.clone()).collect()
+        };
+        for (i, item) in paths.iter().enumerate() {
+            {
+                let mut st = self.state.borrow_mut();
+                let k = resolve(&st, item);
+                st.files.remove(&k);
+            }
+            self.hook_during(i);
         }
         self.did(Op::DeleteTree);
         Ok(())
