@@ -112,3 +112,5 @@ INERT = [
     "tools/icon/**",
 ]
 
+CRATE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+
