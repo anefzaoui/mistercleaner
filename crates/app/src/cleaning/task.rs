@@ -14,9 +14,70 @@ use super::catalog::{self, Row};
 /// Gives the definitions, on the background thread: reading them all takes a moment.
 pub type Loader = Box<dyn FnOnce() -> &'static [Item] + Send>;
 
+/// What a background task has for the window this frame.
+#[derive(Debug)]
+pub enum Polled<T> {
+    /// Still working.
+    Pending,
+    Ready(T),
+    /// It failed (a panic inside it, or its thread ended without an answer): the reason, for the
+    /// log. The window says so in its own words and lets the person try again.
+    Failed(String),
+}
+
+/// Runs `work` on a thread of its own. A panic inside it is caught and answered as a failure,
+/// so the window never waits for an answer that can't come; `wake` is called either way.
+fn spawn<T: Send + 'static>(
+    name: &str,
+    work: impl FnOnce() -> T + Send + 'static,
+    wake: impl Fn() + Send + 'static,
+) -> mpsc::Receiver<Result<T, String>> {
+    let (tx, rx) = mpsc::channel();
+    let what = name.to_string();
+    let spawned = std::thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+                .map_err(|payload| panic_text(payload.as_ref()));
+            if let Err(why) = &answer {
+                tracing::error!("Custom Clean: {what} failed: a panic ({why})");
+            }
+            let _ = tx.send(answer);
+            wake();
+        });
+    if let Err(e) = spawned {
+        // The closure, and the sender in it, are gone: the receiver reads as ended.
+        tracing::error!("Custom Clean: no thread for {name}: {e}");
+    }
+    rx
+}
+
+/// A panic's message, when it has one.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "no message".to_string())
+}
+
+/// This frame's answer from a task's channel. An ended channel is a failure, never "not yet".
+fn poll_answer<T>(rx: &mpsc::Receiver<Result<T, String>>) -> Polled<T> {
+    match rx.try_recv() {
+        Ok(Ok(t)) => Polled::Ready(t),
+        Ok(Err(why)) => Polled::Failed(why),
+        Err(mpsc::TryRecvError::Empty) => Polled::Pending,
+        Err(mpsc::TryRecvError::Disconnected) => {
+            let why = "its thread ended without an answer".to_string();
+            tracing::error!("Custom Clean: a background task failed: {why}");
+            Polled::Failed(why)
+        }
+    }
+}
+
 /// Finding which applications are installed: the Applications tab's rows, once done.
 pub struct Detecting {
-    rx: mpsc::Receiver<Vec<Row>>,
+    rx: mpsc::Receiver<Result<Vec<Row>, String>>,
 }
 
 impl Detecting {
@@ -26,10 +87,9 @@ impl Detecting {
         account: Arc<Account>,
         wake: impl Fn() + Send + 'static,
     ) -> Detecting {
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("mcl-detect".into())
-            .spawn(move || {
+        let rx = spawn(
+            "mcl-detect",
+            move || {
                 let started = Instant::now();
                 let defs = defs();
                 let refs: Vec<&Item> = defs.iter().collect();
@@ -58,16 +118,16 @@ impl Detecting {
                     rows.len(),
                     started.elapsed().as_millis()
                 );
-                let _ = tx.send(rows);
-                wake();
-            })
-            .expect("a thread for Custom Clean's detection");
+                rows
+            },
+            wake,
+        );
         Detecting { rx }
     }
 
-    /// The rows, once (`None` until they are ready, and after they were taken).
-    pub fn poll(&self) -> Option<Vec<Row>> {
-        self.rx.try_recv().ok()
+    /// The rows once they are ready (then the task is over: drop it), or its failure.
+    pub fn poll(&self) -> Polled<Vec<Row>> {
+        poll_answer(&self.rx)
     }
 }
 
@@ -88,6 +148,11 @@ pub struct Finding {
     pub bytes: u64,
     /// Registry keys and values.
     pub registry: u64,
+    /// What it had to leave out, so its numbers may be short: folders or files it couldn't read
+    /// (no access, gone meanwhile), links it never follows, Mister Cleaner's own folders, folders
+    /// too deep, and paths it couldn't use (an unknown variable). The person's own exclusions
+    /// aren't counted: leaving those out is what they asked for.
+    pub skipped: u64,
     /// The row needs Mister Cleaner's own code, which isn't written yet: nothing was looked at.
     pub not_yet: bool,
 }
@@ -114,7 +179,7 @@ impl Report {
 /// Analyze, running.
 pub struct Analyzing {
     progress: Arc<Progress>,
-    rx: mpsc::Receiver<Report>,
+    rx: mpsc::Receiver<Result<Report, String>>,
     labels: Vec<String>,
     /// For each item handed to Analyze, the row it counts for; set by the thread once it has the
     /// definitions.
@@ -130,13 +195,12 @@ impl Analyzing {
         wake: impl Fn() + Send + 'static,
     ) -> Analyzing {
         let progress = Progress::new();
-        let (tx, rx) = mpsc::channel();
         let owners = Arc::new(OnceLock::new());
         let labels = selected.iter().map(|s| s.label.clone()).collect();
         let (p, o) = (progress.clone(), owners.clone());
-        std::thread::Builder::new()
-            .name("mcl-analyze".into())
-            .spawn(move || {
+        let rx = spawn(
+            "mcl-analyze",
+            move || {
                 let report = run(&selected, defs(), &account, p, &o);
                 tracing::info!(
                     "Analyze: {} items, {} files, {} bytes, {} registry entries, stopped: {:?}, {} ms",
@@ -147,10 +211,10 @@ impl Analyzing {
                     report.stopped,
                     report.elapsed.as_millis()
                 );
-                let _ = tx.send(report);
-                wake();
-            })
-            .expect("a thread for Analyze");
+                report
+            },
+            wake,
+        );
         Analyzing {
             progress,
             rx,
@@ -193,9 +257,9 @@ impl Analyzing {
         self.progress.entries_seen()
     }
 
-    /// The report, once (`None` while it runs).
-    pub fn poll(&self) -> Option<Report> {
-        self.rx.try_recv().ok()
+    /// The report once it is ready (then the task is over: drop it), or its failure.
+    pub fn poll(&self) -> Polled<Report> {
+        poll_answer(&self.rx)
     }
 }
 
@@ -247,6 +311,12 @@ fn run(
             .iter()
             .filter(|t| matches!(t, Target::RegistryValue { .. } | Target::RegistryKey { .. }))
             .count() as u64;
+        let s = report.skipped;
+        f.skipped += s.unreadable
+            + s.reparse_points
+            + s.protected
+            + s.too_deep
+            + report.unresolved.len() as u64;
     }
     Report {
         findings,
@@ -289,6 +359,15 @@ mod tests {
         std::fs::write(p, vec![b'x'; size]).unwrap();
     }
 
+    /// The answer when ready; a failure fails the test.
+    fn ready<T>(p: Polled<T>) -> Option<T> {
+        match p {
+            Polled::Pending => None,
+            Polled::Ready(t) => Some(t),
+            Polled::Failed(why) => panic!("the task failed: {why}"),
+        }
+    }
+
     /// Waits for a result, a few seconds at most; the thread ends on its own.
     fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
         let until = Instant::now() + Duration::from_secs(30);
@@ -316,7 +395,7 @@ mod tests {
         let d = Detecting::start(loader(defs(INI)), acc, move || {
             let _ = tx.send(());
         });
-        let rows = wait(|| d.poll());
+        let rows = wait(|| ready(d.poll()));
         woken.recv_timeout(Duration::from_secs(5)).unwrap();
         let labels: Vec<String> = rows
             .iter()
@@ -329,8 +408,8 @@ mod tests {
             labels,
             ["[Multimedia]", "Beta Cache", "[Utilities]", "Alpha Logs"]
         );
-        // Taken once.
-        assert!(d.poll().is_none());
+        // Taken once: the task is over, and its ended channel never reads as "not yet".
+        assert!(matches!(d.poll(), Polled::Failed(_)));
     }
 
     #[test]
@@ -365,7 +444,7 @@ mod tests {
             },
         ];
         let a = Analyzing::start(selected, loader(defs(INI)), acc, || {});
-        let report = wait(|| a.poll());
+        let report = wait(|| ready(a.poll()));
         assert_eq!(report.stopped, None);
         let f = &report.findings;
         assert_eq!(f.len(), 4);
@@ -405,11 +484,11 @@ mod tests {
         );
         assert_eq!(a.fraction(), 0.0);
         assert_eq!(a.current(), None);
-        assert!(a.poll().is_none());
+        assert!(matches!(a.poll(), Polled::Pending));
         a.cancel();
         assert!(a.is_cancelled());
         open.send(()).unwrap();
-        let report = wait(|| a.poll());
+        let report = wait(|| ready(a.poll()));
         assert_eq!(report.stopped, Some(Stopped::Cancelled));
         assert_eq!(report.files(), 0);
         // Once its items were handed over, the row it was on is known.
@@ -432,9 +511,95 @@ mod tests {
             account(root, ""),
             || {},
         );
-        let report = wait(|| a.poll());
+        let report = wait(|| ready(a.poll()));
         assert_eq!(report.stopped, None);
         assert_eq!((report.files(), report.bytes()), (50, 100));
         assert!(a.entries() >= 50, "{}", a.entries());
+    }
+
+    #[test]
+    fn a_panic_in_detection_is_a_failure_not_a_wait() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, woken) = mpsc::channel();
+        let d = Detecting::start(
+            Box::new(|| panic!("injected: detection")),
+            account(tmp.path(), ""),
+            move || {
+                let _ = tx.send(());
+            },
+        );
+        woken.recv_timeout(Duration::from_secs(30)).unwrap();
+        match d.poll() {
+            Polled::Failed(why) => assert!(why.contains("injected: detection"), "{why}"),
+            other => panic!("expected a failure, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_panic_in_analyze_is_a_failure_not_a_wait() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, woken) = mpsc::channel();
+        let a = Analyzing::start(
+            vec![Selected {
+                label: "Applications - Gamma".into(),
+                defs: vec!["winapp2/Gamma".into()],
+            }],
+            Box::new(|| panic!("injected: analyze")),
+            account(tmp.path(), ""),
+            move || {
+                let _ = tx.send(());
+            },
+        );
+        woken.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(matches!(a.poll(), Polled::Failed(_)));
+    }
+
+    #[test]
+    fn a_channel_whose_thread_ended_without_answer_is_a_failure() {
+        let (tx, rx) = mpsc::channel::<Result<u8, String>>();
+        assert!(matches!(poll_answer(&rx), Polled::Pending));
+        drop(tx);
+        assert!(matches!(poll_answer(&rx), Polled::Failed(_)));
+    }
+
+    #[test]
+    fn what_analyze_left_out_is_counted_per_row() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        let local = root.join(r"Users\tester\AppData\Local");
+        file(&root, r"Users\tester\AppData\Local\Gamma\a", 5);
+        file(&root, r"Users\tester\AppData\Local\Gamma\own\b", 6);
+        let ini = "[Gamma *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Gamma\n\
+                   FileKey1=%LocalAppData%\\Gamma|*|RECURSE\n\
+                   [Unknown Place *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\U\n\
+                   FileKey1=%NoSuchVariable%\\U|*\n";
+        // Mister Cleaner's own folder inside an item's folder: left out, and counted.
+        let acc = Arc::new(Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: vec![local.join(r"Gamma\own")],
+        });
+        let a = Analyzing::start(
+            vec![
+                Selected {
+                    label: "Applications - Gamma".into(),
+                    defs: vec!["winapp2/Gamma".into()],
+                },
+                Selected {
+                    label: "Applications - Unknown Place".into(),
+                    defs: vec!["winapp2/Unknown Place".into()],
+                },
+            ],
+            loader(defs(ini)),
+            acc,
+            || {},
+        );
+        let report = wait(|| ready(a.poll()));
+        let f = &report.findings;
+        assert_eq!((f[0].files, f[0].bytes), (1, 5));
+        assert_eq!(f[0].skipped, 1);
+        // A path it couldn't use: nothing found, and not taken for "empty".
+        assert_eq!((f[1].files, f[1].skipped), (0, 1));
     }
 }
