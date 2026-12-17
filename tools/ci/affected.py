@@ -446,3 +446,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.repo:
         global ROOT
         ROOT = Path(args.repo).resolve()
+    try:
+        d = decide(args.base, args.head, args.event, args.files_from)
+    except Exception as e:  # never fail silently, never fail the job: run everything
+        d = Decision(event=args.event)
+        d.full(f"analyzer error: {type(e).__name__}: {e}")
+    print(json.dumps(d.as_json(), indent=2))
