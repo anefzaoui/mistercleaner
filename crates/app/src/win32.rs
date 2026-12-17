@@ -322,6 +322,23 @@ pub fn machine() -> Machine {
     }
 }
 
+/// A NUL-terminated UTF-16 string, copied.
+///
+/// # Safety
+/// `p` is null or points at a NUL-terminated UTF-16 string.
+unsafe fn take_wide(p: *const u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let mut n = 0;
+    // SAFETY: the caller's promise: the string ends with a NUL.
+    while unsafe { *p.add(n) } != 0 {
+        n += 1;
+    }
+    // SAFETY: `n` characters were just read.
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) })
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
