@@ -585,7 +585,7 @@ fn an_exit_report_is_written_whole_with_the_log_tail() {
     assert_eq!(made.signature, "exit in unknown");
     assert!(
         made.path
-            .starts_with(crate::monitor::crashes_dir(data.path()))
+            .starts_with(crashes_dir(data.path()))
     );
     assert!(made.path.to_string_lossy().ends_with("-exit.txt"));
     let written = std::fs::read_to_string(&made.path).unwrap();
@@ -593,10 +593,107 @@ fn an_exit_report_is_written_whole_with_the_log_tail() {
     assert!(written.contains(
         "-- What Mister Cleaner was doing (its log) --\nfirst line\nMister Cleaner 0.1.0 starting\n"
     ));
-    let files: Vec<_> = std::fs::read_dir(crate::monitor::crashes_dir(data.path()))
+    let files: Vec<_> = std::fs::read_dir(crashes_dir(data.path()))
         .unwrap()
         .flatten()
         .map(|e| e.file_name())
         .collect();
     assert_eq!(files.len(), 1, "{files:?}");
+}
+
+fn exit_notes() -> Notes {
+    Notes {
+        session: Some(Session {
+            version: "0.1.0".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn names(dir: &std::path::Path) -> Vec<String> {
+    let mut n: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    n.sort();
+    n
+}
+
+/// Two reports in the same second each keep their own file: a report never replaces another.
+#[test]
+fn a_report_never_replaces_another() {
+    let data = tempfile::tempdir().unwrap();
+    let first = make(None, Kind::Exit, exit_notes(), data.path(), &[]);
+    let second = make(None, Kind::Exit, exit_notes(), data.path(), &[]);
+    assert_ne!(first.path, second.path);
+    assert_eq!(names(&crashes_dir(data.path())).len(), 2);
+    assert_eq!(std::fs::read_to_string(&first.path).unwrap(), first.text);
+    assert_eq!(std::fs::read_to_string(&second.path).unwrap(), second.text);
+}
+
+/// A file already where a report would go (another program's, put there to be overwritten by
+/// the monitor, which may run elevated) is left as it is: the report gets a name of its own.
+#[test]
+fn a_file_in_a_reports_place_is_left_alone() {
+    let data = tempfile::tempdir().unwrap();
+    let dir = crashes_dir(data.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    let dump = dir.join("2026-11-01_04-12-09-crash.dmp");
+    std::fs::write(&dump, b"not a dump").unwrap();
+    let planted = dump.with_extension("txt");
+    std::fs::write(&planted, b"planted").unwrap();
+    let made = make(Some(&dump), Kind::Crash, Notes::default(), data.path(), &[]);
+    assert_eq!(std::fs::read(&planted).unwrap(), b"planted");
+    assert_ne!(made.path, planted);
+    assert_eq!(std::fs::read_to_string(&made.path).unwrap(), made.text);
+    // A dump's file is new too, never one already there.
+    std::fs::write(dir.join("2026-11-01_04-12-10-freeze.dmp"), b"planted").unwrap();
+    let (_, path) = new_file(&dir, "2026-11-01_04-12-10-freeze", "dmp").unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("2026-11-01_04-12-10-freeze.dmp")).unwrap(),
+        b"planted"
+    );
+    assert_ne!(path, dir.join("2026-11-01_04-12-10-freeze.dmp"));
+}
+
+/// `mklink /J link target`, with no window (a junction needs no rights of its own).
+#[cfg(windows)]
+fn junction(link: &std::path::Path, target: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let out = std::process::Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(link)
+        .arg(target)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "mklink: {out:?}");
+}
+
+/// A junction at the crashes folder, or on the way to it, is refused: nothing is written
+/// through it (it can lead the monitor, which may run elevated, to any folder at all).
+#[cfg(windows)]
+#[test]
+fn a_junction_on_the_way_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    // At the crashes folder itself.
+    let data = root.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    junction(&crashes_dir(&data), &elsewhere);
+    make(None, Kind::Exit, exit_notes(), &data, &[]);
+    assert!(new_file(&crashes_dir(&data), "x-crash", "dmp").is_err());
+    assert!(names(&elsewhere).is_empty(), "{:?}", names(&elsewhere));
+    // On the way: the data folder is one.
+    let linked = root.path().join("linked");
+    junction(&linked, &elsewhere);
+    make(None, Kind::Exit, exit_notes(), &linked.join("data"), &[]);
+    assert!(new_file(&crashes_dir(&linked.join("data")), "x-crash", "dmp").is_err());
+    assert!(names(&elsewhere).is_empty(), "{:?}", names(&elsewhere));
 }
