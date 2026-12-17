@@ -443,3 +443,6 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", help="the checkout to judge (default: this file's): CI runs the "
                     "base branch's copy of this file on the pull request's checkout")
     args = ap.parse_args(argv)
+    if args.repo:
+        global ROOT
+        ROOT = Path(args.repo).resolve()
