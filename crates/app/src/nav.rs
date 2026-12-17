@@ -90,13 +90,15 @@ pub const TOOLS: &[Page] = &[
 
 pub const OPTIONS: &[Page] = &[
     p("settings", "Settings"),
-    p("smart", "Smart Cleaning"),
     p("cookies", "Cookies"),
     p("include", "Include"),
     p("exclude", "Exclude"),
+    p("scheduling", "Scheduling"),
+    p("smart", "Smart Cleaning"),
+    p("users", "Users"),
     p("updates", "Updates"),
-    p("privacy", "Privacy"),
     p("advanced", "Advanced"),
+    p("privacy", "Privacy"),
     p("about", "About"),
 ];
 
