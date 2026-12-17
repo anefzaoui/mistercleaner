@@ -319,9 +319,11 @@ pub enum PackageKind {
     /// A Store app provisioned for new accounts; `id` is its package name
     /// (`Microsoft.BingNews`).
     Provisioned,
-    /// A desktop program from Programs and Features; `id` is its key name under the Uninstall
-    /// key, `HKLM` 64-bit view unless written `HKLM32\<name>` or `HKCU\<name>` (refused for
-    /// removal: an uninstaller registered for the account isn't run as administrator).
+    /// A desktop program from Programs and Features; `id` is its key name under the computer's
+    /// Uninstall key, the 64-bit view's (`<name>`) or the 32-bit view's (`HKLM32\<name>`):
+    /// [`PackageId::desktop_app`] reads it. Any other spelling (the account's `HKCU\<name>`,
+    /// however written) is refused for removal: an uninstaller registered for the account isn't
+    /// run as administrator.
     Desktop,
 }
 
@@ -330,6 +332,67 @@ pub enum PackageKind {
 pub struct PackageId {
     pub kind: PackageKind,
     pub id: String,
+}
+
+/// A desktop program's entry under the computer's Uninstall key
+/// (`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\<name>`, in a view).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesktopApp {
+    pub view: RegView,
+    /// The entry's key name: never empty, no `\`, no space or control character at either end.
+    pub name: String,
+}
+
+impl PackageId {
+    /// A desktop program's id for its entry under the computer's Uninstall key.
+    pub fn desktop(app: &DesktopApp) -> PackageId {
+        PackageId {
+            kind: PackageKind::Desktop,
+            id: match app.view {
+                RegView::Native => app.name.clone(),
+                RegView::Bits32 => format!("HKLM32\\{}", app.name),
+            },
+        }
+    }
+
+    /// The entry a desktop program's id names, read strictly: `<name>` or `HKLM32\<name>`.
+    /// None for anything else (another kind, the account's hive however it is written, a path,
+    /// a name with spaces around it, an empty name), which is never run.
+    pub fn desktop_app(&self) -> Option<DesktopApp> {
+        if self.kind != PackageKind::Desktop {
+            return None;
+        }
+        let (view, name) = match self.id.split_once('\\') {
+            Some((hive, name)) if hive == "HKLM32" => (RegView::Bits32, name),
+            Some(_) => return None,
+            None => (RegView::Native, self.id.as_str()),
+        };
+        let edge = |c: char| c.is_whitespace() || c.is_control();
+        let named_after_a_hive = name
+            .split_once('/')
+            .is_some_and(|(first, _)| is_hive_name(first));
+        if name.is_empty()
+            || name.contains('\\')
+            || name.starts_with(edge)
+            || name.ends_with(edge)
+            || name.chars().any(char::is_control)
+            || named_after_a_hive
+        {
+            return None;
+        }
+        Some(DesktopApp {
+            view,
+            name: name.to_owned(),
+        })
+    }
+}
+
+/// A hive's name in any of its spellings (`HKCU`, `HKEY_CURRENT_USER`, `HKU`, …): a desktop
+/// program's name that starts with one and a `/` reads as a path, and is refused.
+fn is_hive_name(s: &str) -> bool {
+    let s = s.to_ascii_uppercase();
+    s.starts_with("HKEY_")
+        || ["HKCU", "HKU", "HKLM", "HKLM32", "HKCR", "HKCC"].contains(&s.as_str())
 }
 
 /// What the system says about an installed app: what a report and a reinstall need.
