@@ -387,3 +387,19 @@ class Decide(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
+    def test_writes_outputs_and_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = workspace(Path(tmp), {"a": ""})
+            listing = root / "changed.txt"
+            listing.write_text("crates/a/src/lib.rs\n", encoding="utf-8")
+            out, summ = root / "out.txt", root / "summary.md"
+            env = {"GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summ)}
+            with mock.patch.dict(os.environ, env), mock.patch.object(affected, "ROOT", root), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = affected.main(["--files-from", str(listing), "--github-output", "--summary",
+                                      "--repo", str(root)])
+            self.assertEqual(code, 0)
+            lines = dict(ln.split("=", 1) for ln in out.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(lines["cargo_args"], "-p t-a")
+            self.assertIn("What this change runs", summ.read_text(encoding="utf-8"))
+
