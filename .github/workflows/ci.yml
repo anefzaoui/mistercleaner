@@ -151,14 +151,21 @@ jobs:
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
+      # Every job in `needs`, so a job added there can't be forgotten here. The plan and the
+      # analyzer's tests always run, so for them a skip is as bad as a failure.
       - name: Every job passed or had nothing to do
         shell: bash
         env:
-          PLAN: ${{ needs.plan.result }}
-          ANALYZER: ${{ needs.analyzer.result }}
-          BUILD: ${{ needs.build.result }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "plan: $PLAN, analyzer: $ANALYZER, build: $BUILD"
-          [ "$PLAN" = success ] || exit 1
-          [ "$ANALYZER" = success ] || exit 1
-          case "$BUILD" in success|skipped) ;; *) exit 1 ;; esac
+          python3 -I -c '
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          ok = {"plan": ("success",), "analyzer": ("success",)}
+          bad = []
+          for job, v in sorted(needs.items()):
+              print(job + ": " + v["result"])
+              if v["result"] not in ok.get(job, ("success", "skipped")):
+                  bad.append(job)
+          sys.exit(1 if bad else 0)
+          '
