@@ -1258,10 +1258,10 @@ fn copy_button(ui: &Ui, r: Rect, label: Option<&str>, hovered: bool) {
         );
     }
     let c = if hovered { t.text } else { t.text_dim };
-    let ix = r.min.x + 6.0;
-    let iy = (r.center().y - 6.0).round();
-    let back = Rect::from_min_size(pos2(ix + 3.0, iy), vec2(8.0, 9.0));
-    let front = Rect::from_min_size(pos2(ix, iy + 3.0), vec2(8.0, 9.0));
+    let left = r.min.x + 6.0;
+    let top = (r.center().y - 6.0).round();
+    let back = Rect::from_min_size(pos2(left + 3.0, top), vec2(8.0, 9.0));
+    let front = Rect::from_min_size(pos2(left, top + 3.0), vec2(8.0, 9.0));
     p.rect_stroke(snap(back), 0.0, Stroke::new(1.0, c), StrokeKind::Inside);
     p.rect_filled(
         snap(front),
@@ -1275,7 +1275,7 @@ fn copy_button(ui: &Ui, r: Rect, label: Option<&str>, hovered: bool) {
     p.rect_stroke(snap(front), 0.0, Stroke::new(1.0, c), StrokeKind::Inside);
     if let Some(label) = label {
         p.text(
-            pos2(ix + 17.0, r.center().y),
+            pos2(left + 17.0, r.center().y),
             Align2::LEFT_CENTER,
             label,
             font(TEXT_PX),
