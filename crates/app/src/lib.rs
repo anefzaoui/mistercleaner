@@ -3,6 +3,7 @@
 //! Manager's does. `main.rs` only calls it.
 
 mod app;
+mod cleaning;
 mod facts;
 mod icons;
 mod instance;
@@ -164,6 +165,8 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         return (Ok(()), None);
     };
     startup::begin_log(instance.alone());
+    // TODO(#16): shown in the window once settings land (startup::note_to_show).
+    let _note = startup::note_to_show();
     let inbox = instance.serve();
     let start = start_section().or_else(|| instance.start());
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).

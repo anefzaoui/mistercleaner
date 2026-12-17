@@ -23,6 +23,8 @@ egui.workspace = true
 image.workspace = true
 # The data folder, single instance and second launches' commands; the log.
 mcl-crash.workspace = true
+# Custom Clean's items (BleachBit's and Winapp2's definitions) and its read-only Analyze.
+mcl-cleaners.workspace = true
 mcl-ipc.workspace = true
 mcl-version.workspace = true
 # System Info's pages: their facts, readers and copies.

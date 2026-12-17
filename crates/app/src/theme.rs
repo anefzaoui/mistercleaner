@@ -155,6 +155,9 @@ pub struct Theme {
     pub action_text: Color32,
     pub action_off_bg: Color32,
     pub action_off_text: Color32,
+    /// Analyze's progress bar: what is done, and the rest.
+    pub progress: Color32,
+    pub progress_track: Color32,
 
     // Health Check.
     pub health_ring: Color32,
@@ -219,6 +222,9 @@ pub static LIGHT: Theme = Theme {
     action_text: rgb(0xFFFFFF),
     action_off_bg: rgb(0xD2D2D2),
     action_off_text: rgb(0x363636),
+    // The reference's progress bar while it analyzes.
+    progress: rgb(0x6FCC9F),
+    progress_track: rgb(0xF7F3F7),
     health_ring: rgb(0xDDE6F4),
     tint: rgb(0xDDE6F4),
     text_select: rgb(0xC5DCF5),
@@ -282,6 +288,8 @@ pub static DARK: Theme = Theme {
     action_text: rgb(0xFFFFFF),
     action_off_bg: rgb(0x3A3A3A),
     action_off_text: rgb(0x9A9A9A),
+    progress: rgb(0x4CAF84),
+    progress_track: rgb(0x2E2E2E),
     health_ring: rgb(0x2C3B52),
     tint: rgb(0x2C3B52),
     text_select: rgb(0x264F78),

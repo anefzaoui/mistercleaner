@@ -2286,6 +2286,7 @@ dependencies = [
  "eframe",
  "egui",
  "image",
+ "mcl-cleaners",
  "mcl-crash",
  "mcl-ipc",
  "mcl-sysinfo",

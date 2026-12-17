@@ -5,7 +5,11 @@
 //! every place failed does it say something can't work.
 //!
 //! [`find_writable`] tries places in order; [`settle`] adds what is remembered ([`Moved`], kept in
-//! the app's settings) around it. [`probe`] is the test write; [`app_places`] is the list.
+//! the app's settings) around it. [`take_writable`] proves a place: taken as the data folder is
+//! ([`crate::take_dir`]: never through a link, held for the run, and, by an elevated copy, refused
+//! when the account's unelevated programs made it or can change it), then [`probe`]'s test write;
+//! the path to use is the one the hold gives. [`app_places`] is the list; [`settle_own`] puts
+//! them together.
 
 use std::path::{Path, PathBuf};
 
@@ -61,6 +65,22 @@ fn write_and_remove(
     removed.map_err(|e| ("keeps its files", e))
 }
 
+/// The folder `dir` taken as one of Mister Cleaner's own and proved writable: the path to use
+/// for it (the hold's: links resolved), or why not.
+pub fn take_writable(dir: &Path) -> Result<PathBuf, String> {
+    take_writable_with(dir, crate::take_dir)
+}
+
+/// [`take_writable`], with `take` taking the folder (tests: a hold of their own).
+pub fn take_writable_with(
+    dir: &Path,
+    take: impl Fn(&Path) -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
+    let held = take(dir)?;
+    probe(&held)?;
+    Ok(held)
+}
+
 /// A place tried, and why it can't be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tried {
@@ -68,11 +88,11 @@ pub struct Tried {
     pub why: String,
 }
 
-/// The first of `places` that `prove` accepts, with its index; else why each one failed. A
-/// place listed twice is tried once.
+/// The first of `places` that `prove` accepts, with its index and the path `prove` gives for it;
+/// else why each one failed. A place listed twice is tried once.
 pub fn find_writable(
     places: &[PathBuf],
-    prove: impl Fn(&Path) -> Result<(), String>,
+    prove: impl Fn(&Path) -> Result<PathBuf, String>,
 ) -> Result<(usize, PathBuf), Vec<Tried>> {
     let mut tried: Vec<Tried> = Vec::new();
     for (k, dir) in places.iter().enumerate() {
@@ -80,7 +100,7 @@ pub fn find_writable(
             continue;
         }
         match prove(dir) {
-            Ok(()) => return Ok((k, dir.clone())),
+            Ok(used) => return Ok((k, used)),
             Err(why) => tried.push(Tried {
                 dir: dir.clone(),
                 why,
@@ -103,8 +123,12 @@ pub struct Moved {
 /// Where [`settle`] put something.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Settled {
-    /// Where it belongs; `forgot`: the place it had gone to, forgotten now.
-    Original { forgot: Option<PathBuf> },
+    /// Where it belongs, by the path proving it gave (`dir`); `forgot`: the place it had gone to,
+    /// forgotten now.
+    Original {
+        dir: PathBuf,
+        forgot: Option<PathBuf>,
+    },
     /// Elsewhere: `why` the original can't be used, `new` when it wasn't there at the last
     /// start (the user is told once).
     Elsewhere {
@@ -117,10 +141,10 @@ pub enum Settled {
 }
 
 impl Settled {
-    /// The folder to use, if any.
-    pub fn dir<'a>(&'a self, original: &'a Path) -> Option<&'a Path> {
+    /// The folder to use, if any: the path proving gave for it.
+    pub fn dir(&self) -> Option<&Path> {
         match self {
-            Settled::Original { .. } => Some(original),
+            Settled::Original { dir, .. } => Some(dir),
             Settled::Elsewhere { dir, .. } => Some(dir),
             Settled::AllFailed(_) => None,
         }
@@ -129,17 +153,19 @@ impl Settled {
 
 /// `what`'s folder: `original` when `prove` accepts it (what was remembered for it is forgotten),
 /// else the place remembered for it in `remembered`, else the first of `others` that works (then
-/// remembered). Each step logged, with its cause.
+/// remembered). Each step logged, with its cause. The folder to use is the path `prove` gives
+/// ([`take_writable`] in the app: the held folder's, links resolved), and so is the one
+/// remembered.
 pub fn settle(
     what: &str,
     original: &Path,
     others: &[PathBuf],
     remembered: &mut Vec<Moved>,
-    prove: impl Fn(&Path) -> Result<(), String>,
+    prove: impl Fn(&Path) -> Result<PathBuf, String>,
 ) -> Settled {
     let before = remembered.iter().position(|m| m.what == what);
     let why = match prove(original) {
-        Ok(()) => {
+        Ok(dir) => {
             let forgot = before.map(|k| remembered.remove(k).used);
             if let Some(f) = &forgot {
                 tracing::info!(
@@ -148,7 +174,7 @@ pub fn settle(
                     f.display()
                 );
             }
-            return Settled::Original { forgot };
+            return Settled::Original { dir, forgot };
         }
         Err(why) => why,
     };
@@ -190,6 +216,13 @@ pub fn settle(
     }
 }
 
+/// `what`'s folder (`backups`, `tools`...), `original` in the data folder, settled in Mister
+/// Cleaner's places ([`app_places`]) as [`settle`] does, each taken and proved by
+/// [`take_writable`]: the way the app settles a folder of its own.
+pub fn settle_own(what: &str, original: &Path, remembered: &mut Vec<Moved>) -> Settled {
+    settle(what, original, &app_places(what), remembered, take_writable)
+}
+
 /// The places for a folder of Mister Cleaner's own (`sub`: `backups`...) when its data folder's
 /// can't be written: the per-user places of the system (Local, then Roaming application data),
 /// then the system's temporary folder. A data folder chosen with `MCL_DATA_DIR` (a test copy, a
@@ -224,12 +257,12 @@ mod tests {
     fn prover<'a>(
         good: &'a [&'a str],
         asked: &'a RefCell<Vec<String>>,
-    ) -> impl Fn(&Path) -> Result<(), String> + 'a {
+    ) -> impl Fn(&Path) -> Result<PathBuf, String> + 'a {
         move |p: &Path| {
             let s = p.to_string_lossy().into_owned();
             asked.borrow_mut().push(s.clone());
             if good.contains(&s.as_str()) {
-                Ok(())
+                Ok(p.to_owned())
             } else {
                 Err(format!("{s} is read-only"))
             }
@@ -310,10 +343,70 @@ mod tests {
         assert_eq!(
             s,
             Settled::Original {
+                dir: PathBuf::from("orig"),
                 forgot: Some(PathBuf::from("y"))
             }
         );
         assert!(remembered.is_empty());
+    }
+
+    /// The folder used, and the one remembered, is the path proving gave (the hold's, links
+    /// resolved), not the one asked for.
+    #[test]
+    fn the_folder_used_is_the_one_proving_gave() {
+        let held = |p: &Path| -> Result<PathBuf, String> {
+            if p == Path::new("orig") {
+                Err("orig is read-only".into())
+            } else {
+                Ok(Path::new("held").join(p))
+            }
+        };
+        let mut remembered = Vec::new();
+        let s = settle(
+            "backups",
+            Path::new("orig"),
+            &paths(&["x"]),
+            &mut remembered,
+            held,
+        );
+        assert_eq!(s.dir(), Some(Path::new("held").join("x").as_path()));
+        assert_eq!(remembered[0].used, Path::new("held").join("x"));
+        let s = settle("backups", Path::new("x"), &[], &mut Vec::new(), held);
+        assert_eq!(
+            s,
+            Settled::Original {
+                dir: Path::new("held").join("x"),
+                forgot: None
+            }
+        );
+    }
+
+    /// A place is taken first (as the data folder is: never through a link, held, and refused by
+    /// an elevated copy when the account's programs made it), then written in where it was
+    /// taken; a place refused isn't written in at all.
+    #[test]
+    fn a_place_is_taken_before_it_is_written_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let asked = tmp.path().join("asked");
+        let held = tmp.path().join("held");
+        let took = RefCell::new(Vec::new());
+        let take = |p: &Path| {
+            took.borrow_mut().push(p.to_owned());
+            Ok(held.clone())
+        };
+        assert_eq!(take_writable_with(&asked, take), Ok(held.clone()));
+        assert_eq!(*took.borrow(), std::slice::from_ref(&asked));
+        assert!(held.is_dir(), "written in where it was taken");
+        assert!(!asked.exists(), "not where it was asked for");
+        let refuse = |p: &Path| {
+            Err(format!(
+                "{} was made by a program that wasn't elevated",
+                p.display()
+            ))
+        };
+        let why = take_writable_with(&asked, refuse).unwrap_err();
+        assert!(why.contains("wasn't elevated"), "{why}");
+        assert!(!asked.exists(), "nothing made or written");
     }
 
     #[test]

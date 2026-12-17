@@ -11,7 +11,7 @@ are libraries:
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app doesn't use it yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
-| `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app doesn't use it yet |
+| `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
 | `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, and the live values each second's sample gives (`live.rs`); Windows behind its `CpuSystem` trait, answered in the app's `win32.rs`. Safe Rust, no dependencies |
 
 ## The data folder
@@ -32,7 +32,9 @@ move it where Mister Cleaner's folder goes.
 2. A portable copy's `data` folder: a copy is portable when the file `mistercleaner.portable` is
    beside the program (a `data` folder alone is not enough: an elevated app can write one
    anywhere, Program Files included). The folder is made when missing, and must take a test write.
-3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`.
+3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`. One an elevated copy refuses
+   only for who made it or who can change it is set aside and made new (below), rather than
+   passed over for the next: settings never split between the two.
 
 The place taken is made when missing, then held for the run (`win32.rs`): opened without sharing
 delete, so no one can rename, remove or replace it, nor move a folder above it, until the app
@@ -45,6 +47,36 @@ it would stay. From then on the data folder is the path the held folder has, lin
 moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
 elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
 
+A profile's folder refused that way (a profile copied back from a backup, a development copy's
+leftovers, a program that made it first) would otherwise be lost for good: every elevated run
+would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
+`MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
+rule, takes nothing from the old folder, says so in the log, and leaves a note in the new folder
+for the window to show (shown once settings land, #16). Only a folder judged for sure is set
+aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
+whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
+through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
+another program holds open stays as it is, and the next place is used. It is set aside once per
+run: a folder made there again meanwhile is passed over.
+
+The elevated copy renames only what the account's own unelevated programs could already rename,
+so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
+without sharing delete, so neither it nor a folder above it can move from then on) and judged
+through that handle, wherever it really is, whatever path led to it: its owner must be the account
+itself or the Administrators, the system or TrustedInstaller, never another account (a profile
+path the account's own settings point at another account's folder sets nothing aside); and an
+access check of the account's unelevated programs, on the folder and on the folder its final path
+says it is in, must let them delete it (or delete in that folder) and add a folder there. A link
+on the way taken away between the open and the check, or anything else that makes the path say
+something other than the handle, changes nothing: the handle is what is judged. Then the way to
+it is checked for links as well, and it is renamed through the same handle, to a name alone in its
+own folder, never over anything that has that name already.
+
+A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
+be held: the log says so in words, and the folder is used again once that program lets go. A
+folder made at this start (none was there: a first start, or one renamed or removed since the
+last run) is said in the log too, and one made in place of a folder set aside says that instead.
+
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
 inherited, and owned by the Administrators when Mister Cleaner runs elevated: full control for
@@ -52,6 +84,11 @@ the Administrators and the system; for the account, read only when Mister Cleane
 read the log but can't add, change or remove anything in the folder, nor rewrite its rule; the
 folder above it is theirs, so the hold is what keeps the folder itself where it is), full control
 in a development copy that isn't elevated. No one else.
+
+The places for Mister Cleaner's other folders of its own (backups, tools: `writable.rs`, when
+the data folder's can't be written) are taken the same way before anything is written in them:
+never through a link, held for the run, and, by an elevated copy, refused when the user's
+unelevated programs made them or can change them. The path used is the one the hold gives.
 
 With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
 folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
@@ -85,7 +122,10 @@ The copy lets go of the lock only after the log's last line.
 The log never names what Mister Cleaner cleans: it says counts, sizes and categories. Every line
 is also scrubbed of account folders. The folder name after a folder of accounts' folders
 (`C:\Users`, as the account's own variables name it) shows as `~` for this account, in its long
-or short (8.3) form, and as `<user>` for any other account.
+or short (8.3) form, and as `<user>` for any other account. The account's folders are also found
+by their real paths, links resolved, asked of the disk once when the log starts: a profile moved
+to another disk by a junction shows as `~` in the data folder's path too, which is written by its
+real path. A share's path is found in either form (`\\server\share\...`, `\\?\UNC\server\...`).
 
 Crash and freeze reports work as Mister Download Manager's do. The app starts a second copy of
 itself, the monitor (`--crash-monitor --data <dir> --parent <pid>`), and never writes its own
@@ -294,6 +334,7 @@ The app's own files:
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
 | `facts.rs` | the one view of System Info's pages: foldable sections, chips, tables, each listed item's own icon (read from Windows by `pages/sysinfo.rs`, off the UI thread), share bars, hover explanations, copy buttons, the selection, Ctrl+A and Ctrl+C, the context menu |
+| `cleaning/` | Custom Clean's adapter to `mcl-cleaners` (the page never sees where an item comes from): `catalog.rs` the two lists' rows, `account.rs` the folders, registry and Windows version Detect and Analyze look at, `task.rs` detection and Analyze on threads of their own (progress, cancel), `state.rs` the page's ticks and Analyze's run |
 | `text.rs` | text drawn by GDI (ClearType) and shown 1:1, until the egui fork can (#2) |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `win32.rs` | the only module with `unsafe`: Windows calls (GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward) |
@@ -321,6 +362,35 @@ ticked, how its application is detected, and its source. Edits inside a file (a 
 history database, a JSON setting) are named, not measured: each needs its own handler later.
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
 Mister Cleaner's own code (Recycle Bin, clipboard, DNS cache and the others).
+
+**The page** (the app's `cleaning/`): the Windows tab shows `page.rs`'s own items, the same on
+every PC. The Applications tab shows the page's browser groups (Firefox, Chrome) when their
+browser is found, then every Winapp2 entry whose application is found and which applies to this
+Windows, one check box each under its heading (other browsers, then Applications, Internet,
+Multimedia, Utilities, Windows, then the rest by name). An entry a page item already names, or
+whose heading a page group covers (`APP_GROUPS`, `WINDOWS_TAB_HEADINGS`), isn't listed twice.
+Winapp2 entries start unticked, as Winapp2 means them. Finding the applications runs on a
+thread of its own, the first time the Applications tab opens or Analyze is clicked; Analyze
+runs on another, sharing a `Progress` (items started, entries looked at, a cancel) the window
+reads each frame, and its report sums each ticked row's files, bytes and registry entries (a
+definition two rows name counts for the first), and what it had to leave out (unreadable
+folders, links, Mister Cleaner's own folders, paths it couldn't use), shown beside the row so a
+"0 bytes" isn't taken for empty. A panic inside either thread is caught and answered as a
+failure, and a thread that ends without an answer counts as one too: the log says why, the page
+says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Run
+Cleaner stays off until the change engine is wired to the system.
+
+The page looks at the account Mister Cleaner runs as: its environment and Explorer's shell
+folders fill the map, and `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
+a key or value is there, opened for reading values only, always in 64-bit Windows' native view,
+the one the definitions mean). Another account's folders and its
+`HKEY_USERS\<SID>` are for later. A development copy can look at a test profile instead
+(`MCL_TEST_PROFILE=<folder>`, debug builds and the `dev` feature only): every variable then
+names a folder inside it, the registry is the list in its `registry.txt`, and the Windows
+version the one its `windows.txt` names (10.0 without it). Its other switches show the page's
+states without a click: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`,
+`MCL_ANALYZE=1`. The two that start work refuse, and log why, unless `MCL_TEST_PROFILE` names
+an existing folder: no switch reads the real profile.
 
 Variables (`%LocalAppData%`, `%ProgramFiles%` with its two values on 64-bit Windows) expand
 through an environment map the caller fills for the account being cleaned, never from the
