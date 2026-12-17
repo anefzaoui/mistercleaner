@@ -181,7 +181,8 @@ jobs:
   main-issue:
     name: failure issue
     needs: [ci-ok]
-    if: always() && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && needs.ci-ok.result != 'success'
+    # !cancelled(), not always(): a run a maintainer cancels makes ci-ok fail, and is no failure.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.event_name != 'workflow_dispatch' && needs.ci-ok.result != 'success' }}
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
