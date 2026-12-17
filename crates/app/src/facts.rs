@@ -514,3 +514,13 @@ fn hit(l: &Layout, p: Pos2) -> Option<Caret> {
     let c = run.galley.cursor_from_pos(p - run.pos);
     Some(Caret::new(run.piece, c.index.0))
 }
+
+/// What the page asks of its caller.
+pub enum Asked {
+    /// A Summary line was clicked: open this category.
+    Open(String),
+}
+
+fn snap(r: Rect) -> Rect {
+    Rect::from_min_max(r.min.round(), r.max.round())
+}
