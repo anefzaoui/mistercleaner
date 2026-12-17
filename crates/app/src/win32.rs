@@ -1897,6 +1897,7 @@ pub mod icon {
         BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
         DeleteObject, GetDIBits, GetObjectW, HBITMAP, HDC, HGDIOBJ, RGBQUAD,
     };
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
     use windows_sys::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
@@ -1968,7 +1969,9 @@ pub mod icon {
         }
     }
 
-    /// COM on this thread for the length of one call (the shell's calls need it); left as it was.
+    /// COM on this thread (the shell's calls need it), started once per thread by the first
+    /// call that needs it and ended when the thread ends: the loader's thread starts it once, not
+    /// at every icon.
     struct Com(bool);
     impl Com {
         fn init() -> Com {
@@ -1986,10 +1989,34 @@ pub mod icon {
     impl Drop for Com {
         fn drop(&mut self) {
             if self.0 {
-                // SAFETY: balances this guard's own successful CoInitializeEx.
+                // SAFETY: balances this guard's own successful CoInitializeEx, on the same thread
+                // (a thread-local's destructor runs on its thread).
                 unsafe { CoUninitialize() };
             }
         }
+    }
+
+    thread_local! {
+        static COM: Com = Com::init();
+    }
+
+    /// COM on the calling thread, from now until the thread ends.
+    fn com() {
+        COM.with(|_| ());
+    }
+
+    /// Whether drive `letter` is on this PC (a fixed, removable, optical or RAM disk): never a
+    /// network drive, whose files would be read from another computer.
+    pub fn is_local_drive(letter: char) -> bool {
+        if !letter.is_ascii_alphabetic() {
+            return false;
+        }
+        let root = wide(OsStr::new(&format!("{letter}:\\")));
+        // SAFETY: root is NUL-terminated; the call only reads the drive's kind.
+        let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
+        // DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_CDROM, DRIVE_RAMDISK (winbase.h); not
+        // DRIVE_REMOTE (4), nor an unknown kind or a letter with no drive (0, 1).
+        matches!(kind, 2 | 3 | 5 | 6)
     }
 
     /// A bitmap's width and height.
@@ -2260,7 +2287,7 @@ pub mod icon {
     /// `px` x `px`: the item's image factory, icons only (never a thumbnail of its contents).
     pub fn shell_image(path: &Path, px: u32) -> Option<Pixels> {
         let px = px.clamp(1, MAX) as i32;
-        let _com = Com::init();
+        com();
         let p = wide(path.as_os_str());
         let mut obj: *mut c_void = null_mut();
         // SAFETY: p is NUL-terminated; on success obj is an IShellItemImageFactory we release.
@@ -2290,7 +2317,7 @@ pub mod icon {
     }
 
     fn file_info(path: &Path, flags: u32) -> Option<SHFILEINFOW> {
-        let _com = Com::init();
+        com();
         let p = wide(path.as_os_str());
         // SAFETY: SHFILEINFOW is plain data, passed with its size.
         let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
@@ -2930,6 +2957,16 @@ pub mod icon {
             if let Some(p) = class {
                 looks_like_an_icon(&p, 32);
             }
+        }
+
+        #[test]
+        fn the_system_drive_is_local_and_a_non_letter_is_not() {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let letter = root.chars().next().unwrap();
+            assert!(is_local_drive(letter));
+            assert!(is_local_drive(letter.to_ascii_lowercase()));
+            assert!(!is_local_drive('1'));
+            assert!(!is_local_drive('\\'));
         }
 
         #[test]
