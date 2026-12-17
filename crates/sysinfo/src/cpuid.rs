@@ -32,3 +32,16 @@ impl Cpuid for Native {
         }
     }
 }
+
+/// Recorded leaves (tests, or a report from another PC): a leaf not recorded reads as zeros.
+#[derive(Clone, Debug, Default)]
+pub struct Leaves(pub Vec<((u32, u32), [u32; 4])>);
+
+impl Cpuid for Leaves {
+    fn cpuid(&self, leaf: u32, sub: u32) -> [u32; 4] {
+        self.0
+            .iter()
+            .find(|(k, _)| *k == (leaf, sub))
+            .map_or([0; 4], |(_, v)| *v)
+    }
+}
