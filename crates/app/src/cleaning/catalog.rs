@@ -106,7 +106,7 @@ pub fn windows_rows() -> Vec<Row> {
 ///   Utilities and Windows, then the other headings (Games, a publisher's) in name order.
 ///
 /// Only Winapp2's entries carry a detection; the other definitions are reached through the
-/// page's own items.
+/// page's own items, and an entry a page item already names isn't listed again.
 pub fn app_rows(
     page: &[PageItem],
     groups: &[(&str, &str)],
@@ -127,12 +127,19 @@ pub fn app_rows(
     }
 
     let covered: HashSet<&str> = groups.iter().map(|(_, h)| *h).collect();
+    // An entry one of the page's own items already does (Windows' temporary files) isn't
+    // listed a second time.
+    let on_page: HashSet<&str> = page
+        .iter()
+        .flat_map(|p| p.definitions.iter().copied())
+        .collect();
     let mut by_heading: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for (i, d) in defs.iter().enumerate() {
         if d.source == Source::Winapp2
             && is_found(i)
             && d.windows.contains(windows)
             && !covered.contains(d.application.as_str())
+            && !on_page.contains(d.id.as_str())
         {
             by_heading
                 .entry(d.application.as_str())
@@ -203,7 +210,8 @@ mod tests {
 [Old Game *]\nSection=Games\nDetectFile=%ProgramFiles%\\Old\nFileKey1=%AppData%\\Old|*.log\n\
 [Some Web Browser Cache *]\nSection=Some Web Browser\nDetectFile=%LocalAppData%\\Some\nFileKey1=%LocalAppData%\\Some|*.tmp\n\
 [Win8 Only *]\nLangSecRef=3025\nDetectOS=6.2|6.3\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\X|*.log\n\
-[Not Installed *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Nope\nFileKey1=%AppData%\\Nope|*.log\n";
+[Not Installed *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Nope\nFileKey1=%AppData%\\Nope|*.log\n\
+[Not Listed Twice *]\nLangSecRef=3025\nDetectFile=%WinDir%\nFileKey1=%WinDir%\\Temp|*\n";
         let p = mcl_cleaners::winapp2::parse("fixture.ini", ini);
         assert!(p.problems.is_empty(), "{:?}", p.problems);
         p.items
@@ -223,6 +231,14 @@ mod tests {
             label: "Cookies",
             default_on: true,
             definitions: &["bleachbit/google_chrome/cookies"],
+        },
+        // A Windows tab item naming a Winapp2 entry: the entry isn't listed again.
+        PageItem {
+            tab: Tab::Windows,
+            group: "System",
+            label: "Windows' own",
+            default_on: true,
+            definitions: &["winapp2/Not Listed Twice"],
         },
     ];
     const GROUPS: &[(&str, &str)] = &[
