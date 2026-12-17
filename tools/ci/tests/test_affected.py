@@ -212,3 +212,8 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.mode, "scoped")
         self.assertFalse(d.rust())
 
+    def test_the_analyzer_runs_everything(self):
+        for f in ("tools/ci/affected.py", "tools/ci/tests/test_affected.py",
+                  ".github/actions/affected/action.yml"):
+            self.assertEqual(affected.analyze([f], chain()).mode, "full", f)
+
