@@ -178,3 +178,28 @@ fn hives_and_trunks_are_never_removed_whole() {
         );
     }
 }
+
+/// An exclusion given through `HKCR` holds for both keys that view shows.
+#[test]
+fn an_exclusion_through_hkcr_holds_for_both_classes_keys() {
+    let env = Env::new();
+    let engine = env.open();
+    let preview = engine.preview_excluding(
+        "Test",
+        vec![
+            Change::DeleteKey {
+                key: hklm(r"SOFTWARE\Classes\.keep"),
+            },
+            Change::DeleteKey {
+                key: hkcu(r"Software\Classes\.keep"),
+            },
+        ],
+        Exclusions {
+            paths: Vec::new(),
+            keys: vec![RegKey::new(RegRoot::ClassesRoot, ".keep")],
+        },
+    );
+    for item in &preview.items {
+        assert_eq!(item.action, Action::Refused(Refusal::Excluded));
+    }
+}
