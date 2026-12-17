@@ -910,3 +910,104 @@ fn a_place_another_copy_holds_for_a_moment_is_waited_for() {
     assert_eq!(pauses.get(), 2, "one pause before each new try");
     assert!(got.refused.is_empty(), "{:?}", got.refused);
 }
+
+/// A place still busy when the wait is over (one of the account's programs holding it without
+/// sharing, for good): refused as before, why kept for the log, and the next place used. Only the
+/// profile's places wait: `MCL_DATA_DIR` and a portable folder are refused at once.
+#[test]
+fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
+    let roaming = PathBuf::from("roaming");
+    let local = PathBuf::from("local");
+    let places = || vec![roaming.clone(), local.clone()];
+    let busy = |p: &Path| {
+        if p == local {
+            Ok(p.to_owned())
+        } else {
+            Err(Refused {
+                why: format!("{} is open in another program: not used", p.display()),
+                busy: true,
+            })
+        }
+    };
+    let pauses = std::cell::Cell::new(0);
+    let pause = || {
+        pauses.set(pauses.get() + 1);
+        pauses.get() <= 3
+    };
+    let got = choose_waiting(None, || None, places, busy, writes, no_aside, pause);
+    assert_eq!(got.dir, Some(local.clone()));
+    assert_eq!(pauses.get(), 4, "three pauses, then no more");
+    assert_eq!(
+        got.refused,
+        ["roaming is open in another program: not used"]
+    );
+
+    let never = || -> bool { panic!("a pause for a place that isn't the profile's") };
+    let got = choose_waiting(
+        Some("chosen".into()),
+        || None,
+        Vec::new,
+        busy,
+        writes,
+        no_aside,
+        never,
+    );
+    assert_eq!(got.dir, None);
+    let got = choose_waiting(
+        None,
+        || Some(PathBuf::from("portable")),
+        Vec::new,
+        busy,
+        writes,
+        no_aside,
+        never,
+    );
+    assert_eq!(got.dir, None);
+}
+
+/// The first copy set the folder aside while this one's take after its own set-aside attempt
+/// found it busy: that take waits too, and the folder made new is taken.
+#[test]
+fn the_take_after_a_set_aside_waits_for_a_busy_place_too() {
+    let roaming = PathBuf::from("roaming");
+    let tries = std::cell::Cell::new(0);
+    let take = |p: &Path| {
+        tries.set(tries.get() + 1);
+        match tries.get() {
+            1 => Err(Refused::from(
+                "roaming was made by a program that wasn't elevated: not used".to_string(),
+            )),
+            2 => Err(Refused {
+                why: "roaming is open in another program: not used".into(),
+                busy: true,
+            }),
+            _ => Ok(p.to_owned()),
+        }
+    };
+    // The other copy has it open to set it aside: this one's set-aside can't open it.
+    let left = |_: &Path| Some(Err("roaming can't be opened to be renamed".to_string()));
+    let pauses = std::cell::Cell::new(0);
+    let pause = || {
+        pauses.set(pauses.get() + 1);
+        true
+    };
+    let got = choose_waiting(
+        None,
+        || None,
+        || vec![roaming.clone()],
+        take,
+        writes,
+        left,
+        pause,
+    );
+    assert_eq!(got.dir, Some(roaming));
+    assert_eq!(pauses.get(), 1);
+}
+
+/// The real pause: none once its time is over (here at once, so nothing sleeps).
+#[test]
+fn the_pause_for_a_busy_place_ends() {
+    let mut pause = pause_while_busy(Duration::ZERO);
+    assert!(!pause());
+    assert!(!pause());
+}
