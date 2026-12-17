@@ -1274,3 +1274,9 @@ fn arrow(p: &egui::Painter, c: Pos2, open: bool, col: Color32) {
     };
     p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
 }
+
+/// The mark after a label that has an explanation: a small circled "i".
+fn hint_mark(p: &egui::Painter, c: Pos2, col: Color32) {
+    p.circle_stroke(c, 5.0, Stroke::new(1.0, col));
+    p.text(c, Align2::CENTER_CENTER, "i", font(9.0), col);
+}
