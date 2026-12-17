@@ -249,3 +249,10 @@ class Analyze(unittest.TestCase):
         self.assertEqual(d.cargo_args(), "-p t-app -p t-mid")
         self.assertIn("reads data/list.json (include_str! in mid)", d.changed_crates["t-mid"])
 
+    def test_rule_unless(self):
+        rule = affected.Rule("data/**", crates=("t-mid",), unless=("data/*.md",))
+        with mock.patch.object(affected, "RULES", [rule]):
+            d = affected.analyze(["data/notes.md"], chain())
+        self.assertFalse(d.rust())
+        self.assertEqual(d.files["data/notes.md"], "inert")
+
