@@ -293,3 +293,10 @@ pub struct Ident {
     /// The cache line, bytes (leaf 1).
     pub clflush_line: Option<u32>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hypervisor {
+    pub vendor: String,
+    /// Hyper-V's root partition: Windows itself runs on Hyper-V (Hyper-V, VBS, WSL 2...).
+    pub root: bool,
+}
