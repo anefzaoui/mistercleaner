@@ -493,11 +493,10 @@ fn report_box(ui: &mut Ui, r: Rect, text: &str) {
     child.set_clip_rect(inner);
     let v = child.visuals_mut();
     v.override_text_color = Some(t.text);
-    v.extreme_bg_color = t.content_bg;
     v.selection.bg_fill = t.select;
     v.selection.stroke = egui::Stroke::new(1.0, t.select_text);
     // The scroll bar: the theme's track and thumb.
-    v.extreme_bg_color = t.content_bg;
+    v.extreme_bg_color = t.track;
     for w in [
         &mut v.widgets.inactive,
         &mut v.widgets.hovered,
