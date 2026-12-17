@@ -403,3 +403,13 @@ class Main(unittest.TestCase):
             self.assertEqual(lines["cargo_args"], "-p t-a")
             self.assertIn("What this change runs", summ.read_text(encoding="utf-8"))
 
+    def test_error_is_a_full_run_not_a_failure(self):
+        printed = io.StringIO()
+        with mock.patch.object(affected, "decide", side_effect=RuntimeError("boom")), \
+                contextlib.redirect_stdout(printed):
+            self.assertEqual(affected.main(["--base", "x"]), 0)
+        j = json.loads(printed.getvalue())
+        self.assertEqual(j["mode"], "full")
+        self.assertIn("boom", j["reason"])
+
+
