@@ -672,6 +672,14 @@ class Reads(unittest.TestCase):
         text = 'PathBuf::from(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().join("data/x.txt")'
         self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
 
+    def test_format_on_the_manifest_folder(self):
+        text = 'let p = format!("{}/../../data/x.txt", env!("CARGO_MANIFEST_DIR"));'
+        self.assertIn("data/x.txt", self.scan(text, ["data/x.txt"]))
+
+    def test_format_with_another_placeholder_names_its_folder(self):
+        text = 'format!("{}/../../data/{}.txt", env!("CARGO_MANIFEST_DIR"), name)'
+        self.assertIn("data", self.scan(text, ["data/x.txt"]))
+
     def test_chained_joins(self):
         text = ('Path::new(env!("CARGO_MANIFEST_DIR"))\n'
                 '    .join("..").join("..").join("docs/spec/one.json")')
