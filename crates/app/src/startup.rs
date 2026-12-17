@@ -65,6 +65,16 @@ pub fn begin_log(alone: Option<&str>) {
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
     }
+    let set_aside = mcl_ipc::data_dir_set_aside();
+    for s in &set_aside {
+        tracing::warn!(
+            "data folder: {} set aside as {}: it wasn't Mister Cleaner's own (made, or open to \
+             change, by a program that wasn't elevated); a new one is made in its place, and \
+             nothing of the old one is used",
+            s.was.display(),
+            s.now.display()
+        );
+    }
     if let Some((why, fallback)) = &without {
         tracing::warn!("{why}: this run's log is in {} instead", fallback.display());
     }
@@ -86,7 +96,13 @@ pub fn begin_log(alone: Option<&str>) {
     } else {
         "this copy's"
     };
-    tracing::info!("data folder ({kind}): {}", data.display());
+    let made = if mcl_ipc::data_dir_made() {
+        ", made now (there was none: a first start, or it was renamed or removed since the last \
+         run)"
+    } else {
+        ""
+    };
+    tracing::info!("data folder ({kind}): {}{made}", data.display());
 }
 
 /// The log started in `data`'s `logs` folder, both made and checked as the data folder is.
@@ -162,3 +178,4 @@ pub fn end() {
     tracing::info!("Mister Cleaner ends");
     mcl_crash::logs::flush(LOG_AT_THE_END);
 }
+
