@@ -412,7 +412,12 @@ def analyze(files: list[str], graph: Graph, event: str = "pull_request") -> Deci
 
     reached = graph.dependents(set(d.changed_crates))
     for c, via in reached.items():
-        d.affected[c] = "; ".join(d.changed_crates[c]) if via is None else f"depends on {via}"
+        if via is None:
+            d.affected[c] = "; ".join(d.changed_crates[c])
+        elif via in graph.patched and via not in graph.deps.get(c, ()):
+            d.affected[c] = f"may build {via} through an outside crate ([patch] or [replace])"
+        else:
+            d.affected[c] = f"depends on {via}"
     if d.mode != "full" and not d.reason:
         d.reason = "scoped to the changed files" if d.affected else "nothing to build"
     return d
