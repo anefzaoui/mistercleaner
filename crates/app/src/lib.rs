@@ -3,6 +3,9 @@
 //! Manager's does. `main.rs` only calls it.
 
 mod app;
+#[cfg(windows)]
+mod crash;
+mod crashui;
 mod icons;
 mod instance;
 mod metrics;
@@ -76,12 +79,9 @@ fn window_icon() -> egui::IconData {
     }
 }
 
-/// The argument that starts this program as the crash monitor beside the app (Mister Download
-/// Manager's `--crash-monitor <socket> --data <dir> --parent <pid>`).
-pub const CRASH_MONITOR: &str = "--crash-monitor";
-
-/// What `--crash-monitor` exits with until the monitor exists: nothing starts one yet.
-pub const CRASH_MONITOR_NOT_BUILT: u8 = 3;
+/// The argument that starts this program as the crash monitor beside the app
+/// (`--crash-monitor --data <dir> --parent <pid>`, crash.rs).
+pub const CRASH_MONITOR: &str = mcl_crash::MONITOR_ARG;
 
 /// What a run of the program is, chosen from its command line before anything else starts.
 #[derive(Debug, PartialEq)]
@@ -119,8 +119,12 @@ pub fn main() -> std::process::ExitCode {
             );
             std::process::ExitCode::SUCCESS
         }
-        // A stub: the crash monitor (issue #5's crash watcher) takes this role over.
-        Role::CrashMonitor => std::process::ExitCode::from(CRASH_MONITOR_NOT_BUILT),
+        // The crash monitor beside the app: no window, no console (a windowed program).
+        #[cfg(windows)]
+        Role::CrashMonitor => crash::monitor_main(&args),
+        // Crash reports are Windows' for now.
+        #[cfg(not(windows))]
+        Role::CrashMonitor => std::process::ExitCode::FAILURE,
         Role::App => {
             // The running copy's lock is let go of last, after the log's last line: the next
             // copy, which takes the lock, never writes to the log while this one still does.
@@ -165,11 +169,18 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     startup::begin_log(instance.alone());
     // TODO(#16): shown in the window once settings land (startup::note_to_show).
     let _note = startup::note_to_show();
-    let inbox = instance.serve();
-    let start = start_section().or_else(|| instance.start());
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
     let args: Vec<String> = std::env::args().skip(1).collect();
     let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
+    // Crash reports: the monitor beside this copy, and the report a crash left last time.
+    let data = mcl_ipc::data_dir();
+    #[cfg(windows)]
+    if let Some(data) = &data {
+        crash::start(data, choice.dark(app::system_dark()));
+    }
+    let report = data.as_deref().and_then(report_to_offer);
+    let inbox = instance.serve();
+    let start = start_section().or_else(|| instance.start());
     let zoom = zoom();
     let size = [metrics::CLIENT_W * zoom, metrics::CLIENT_H * zoom];
     let mut viewport = egui::ViewportBuilder::default()
@@ -201,13 +212,26 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
             cc.egui_ctx.set_zoom_factor(zoom);
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             inbox.window_is(&cc.egui_ctx);
-            Ok(Box::new(instance::Shell::new(
-                app::App::new(start, choice),
-                inbox,
-            )))
+            let mut app = app::App::new(start, choice);
+            app.crash_report = report;
+            Ok(Box::new(instance::Shell::new(app, inbox)))
         }),
     );
+    // The window closed normally: the crash monitor leaves without a report.
+    #[cfg(windows)]
+    crash::clean_exit();
     (result, Some(instance))
+}
+
+/// The report a crash, a freeze or an unexplained exit left in the data folder `data`, not
+/// offered before; or, for `MCL_CRASH_TEST=report`, a made-up one.
+fn report_to_offer(data: &std::path::Path) -> Option<crashui::Offer> {
+    let crashes = mcl_crash::report::crashes_dir(data);
+    #[cfg(windows)]
+    if crash::test() == Some(crash::Test::Report) {
+        return Some(crashui::example(&crashes));
+    }
+    crashui::take_offer(&crashes).map(|(report, more)| crashui::Offer::new(report, more))
 }
 
 #[cfg(test)]
