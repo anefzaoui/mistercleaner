@@ -580,7 +580,7 @@ mod tests {
         let mut w = Watch::new(0);
         // A frame began at 1000 ms (stored + 1) and never ends.
         let (at, secs) = run(&mut w, 1000, 20_000, 1001).expect("a freeze");
-        assert!(at >= 1000 + FREEZE && at <= 1000 + FREEZE + STEP, "{at}");
+        assert!((1000 + FREEZE..=1000 + FREEZE + STEP).contains(&at), "{at}");
         assert_eq!(secs, FREEZE / 1000);
         assert_eq!(run(&mut w, at, 30_000, 1001), None, "reported twice");
         // Short frames, one after the other, and the waits between them (0).
