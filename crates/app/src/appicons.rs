@@ -695,3 +695,17 @@ fn class_icon(class: u128, px: u32) -> Option<Pixels> {
 fn system_icon(_: &Source, _: u32) -> Option<Pixels> {
     None
 }
+
+/// A bundled icon's pixels at `px` (the kind icons, resampled as icons.rs does).
+pub fn bundled(kind: Kind, px: u32) -> Pixels {
+    let im = icons::pixels(kind.icon(), px);
+    Pixels {
+        w: im.size[0] as u32,
+        h: im.size[1] as u32,
+        rgba: im
+            .pixels
+            .iter()
+            .flat_map(|c| c.to_srgba_unmultiplied())
+            .collect(),
+    }
+}
