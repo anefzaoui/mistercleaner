@@ -38,3 +38,8 @@ def workspace(tmp: Path, crates: dict[str, str], top_extra: str = "") -> Path:
     return tmp
 
 
+def graph_of(crates: dict[str, str], top_extra: str = "") -> affected.Graph:
+    with tempfile.TemporaryDirectory() as tmp:
+        return affected.load_graph(workspace(Path(tmp), crates, top_extra))
+
+
