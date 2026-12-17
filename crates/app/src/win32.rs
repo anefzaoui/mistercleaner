@@ -322,6 +322,101 @@ pub fn machine() -> Machine {
     }
 }
 
+/// Each processor's effective clock from the performance counters (`\Processor Information`),
+/// sampled twice 250 ms apart: `% Processor Performance` (Windows 8 on: includes boost), else
+/// `% of Maximum Frequency` (Windows 7), times `Processor Frequency`.
+fn processor_clocks() -> Option<(Vec<mcl_sysinfo::cpu::ClockSample>, bool)> {
+    use windows_sys::Win32::System::Performance::{
+        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PdhAddEnglishCounterW, PdhCloseQuery,
+        PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+    };
+    const PDH_MORE_DATA: u32 = 0x8000_07D2;
+    struct Query(isize);
+    impl Drop for Query {
+        fn drop(&mut self) {
+            // SAFETY: the query opened below, closed once.
+            unsafe { PdhCloseQuery(self.0 as _) };
+        }
+    }
+    let mut q = std::ptr::null_mut();
+    // SAFETY: a real-time query (no log file); `q` receives its handle.
+    if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut q) } != 0 {
+        return None;
+    }
+    let query = Query(q as isize);
+    let add = |path: &str| {
+        let w = wide(path);
+        let mut c = std::ptr::null_mut();
+        // SAFETY: the open query, a NUL-terminated path; `c` receives the counter.
+        (unsafe { PdhAddEnglishCounterW(query.0 as _, w.as_ptr(), 0, &mut c) } == 0).then_some(c)
+    };
+    let (pct, boost) = match add(r"\Processor Information(*)\% Processor Performance") {
+        Some(c) => (c, true),
+        None => (
+            add(r"\Processor Information(*)\% of Maximum Frequency")?,
+            false,
+        ),
+    };
+    let freq = add(r"\Processor Information(*)\Processor Frequency")?;
+    // SAFETY: the open query.
+    unsafe { PdhCollectQueryData(query.0 as _) };
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    // SAFETY: the open query.
+    if unsafe { PdhCollectQueryData(query.0 as _) } != 0 {
+        return None;
+    }
+    let read = |c: *mut core::ffi::c_void| -> Option<Vec<(String, f64)>> {
+        let (mut size, mut count) = (0u32, 0u32);
+        // SAFETY: asks for the size only.
+        let r = unsafe {
+            PdhGetFormattedCounterArrayW(
+                c as _,
+                PDH_FMT_DOUBLE,
+                &mut size,
+                &mut count,
+                std::ptr::null_mut(),
+            )
+        };
+        if r != PDH_MORE_DATA || size == 0 {
+            return None;
+        }
+        // Items first, their names after them, in one buffer (8-byte aligned).
+        let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+        let items = buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        // SAFETY: `buf` holds `size` bytes, aligned for the items, and outlives the call.
+        let r = unsafe {
+            PdhGetFormattedCounterArrayW(c as _, PDH_FMT_DOUBLE, &mut size, &mut count, items)
+        };
+        if r != 0 {
+            return None;
+        }
+        let mut out = Vec::new();
+        for k in 0..count as usize {
+            // SAFETY: PDH wrote `count` items at the buffer's start; their names point into it.
+            let (name, value) = unsafe {
+                let it = &*items.add(k);
+                (take_wide(it.szName), it.FmtValue.Anonymous.doubleValue)
+            };
+            out.push((name, value));
+        }
+        Some(out)
+    };
+    let pcts = read(pct as _)?;
+    let freqs = read(freq as _)?;
+    let samples = pcts
+        .into_iter()
+        .filter_map(|(instance, percent)| {
+            let nominal = freqs.iter().find(|(n, _)| *n == instance)?.1;
+            Some(mcl_sysinfo::cpu::ClockSample {
+                instance,
+                percent,
+                nominal_mhz: nominal,
+            })
+        })
+        .collect();
+    Some((samples, boost))
+}
+
 /// A NUL-terminated UTF-16 string, copied.
 ///
 /// # Safety
