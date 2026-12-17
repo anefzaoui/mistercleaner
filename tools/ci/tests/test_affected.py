@@ -233,6 +233,11 @@ class Manifests(unittest.TestCase):
             "config.toml": '[patch.crates-io]\nwinit = { path = "crates/winit" }\n'})
         self.assertEqual(g.patched, {"t-winit"})
 
+    def test_patch_in_the_cargo_configuration_links_the_crates_that_use_it(self):
+        g = graph_of({"winit": "", "app": '[dependencies]\nwinit = "0.30"\n'}, config={
+            "config.toml": '[patch.crates-io]\nwinit = { path = "crates/winit" }\n'})
+        self.assertEqual(g.deps["t-app"], {"t-winit"})
+
     def test_exclude(self):
         g = graph_of({"a": "", "b": ""}, 'exclude = ["crates/b"]\n'.replace("exclude", "exclude"))
         # `exclude` under [workspace]: written right after members by workspace().
