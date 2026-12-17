@@ -5,7 +5,7 @@ are libraries:
 
 | Crate | What it holds |
 |---|---|
-| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`<data>\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
+| `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); later the crash monitor and its reports. The app doesn't use it yet |
 | `crates/ipc` (`mcl-ipc`) | the data folder (`MCL_DATA_DIR`, else a writable `data` folder beside the program, else `%APPDATA%\MisterCleaner`), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`). The app doesn't use it yet |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
@@ -143,19 +143,26 @@ it as administrator. Only `HKLM` uninstall commands run, never through a shell.
 
 **The log** gets batch numbers, counts by kind (`Preview::summary`), and error kinds and codes.
 Never a path, key, value or error text. The journal has them (undo needs them); it stays in the
-data folder and never goes into a crash report.
+engine's folder and never goes into a crash report.
 
 **The Windows side** is the `System` trait (`crates/changes/src/system.rs`), whose documentation
 is the contract its implementation in the app's `win32.rs` keeps: exact targets only, all or
 nothing where possible, "missing" as `Ok(None)`, Windows error codes, no elevation of its own,
 Unicode only, a moved folder's links moved as links, no restore point reported that Windows
-didn't make (it makes at most one a day). Tests use `FakeSystem` (feature `fake`), an in-memory
-Windows with failures and crashes on demand.
+didn't make (it makes at most one a day), file operations on a handle checked against the
+engine's file id, moves only within one volume, no file id where the file system has no stable
+one, an admin-only engine folder. Tests use `FakeSystem` (feature `fake`), an in-memory Windows
+with failures, crashes and other programs' steps (`before_op`, `after_op`) on demand.
+
+Still to do on the Windows side, by that contract: the `win32.rs` implementation itself; a
+holding folder per volume (admin-only) so files on other drives can be taken; running an
+account's uninstaller de-elevated instead of refusing it.
 
 **Custom Clean's hand-over (#19):** a `File { path, size, truncate }` target becomes `Remove`
 (or `Truncate` when `truncate`), with its declared root as `root`; a `Folder` target
 `RemoveEmptyFolder` (in the plan's order, deepest first); a `RegistryValue` `DeleteValue`; a
-`RegistryKey` `DeleteKey`. The person's exclusions go to `preview_excluding`.
+`RegistryKey` `DeleteKey` (keys named in their hive, never through `HKCR`). The person's
+exclusions go to `preview_excluding`.
 
 The app's own files:
 
