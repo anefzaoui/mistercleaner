@@ -28,3 +28,63 @@ pub struct Basics {
 pub const LATER: &str = "read in a later step of System Info";
 /// What the CPU's rows say while its facts are read.
 pub const READING: &str = "reading...";
+
+fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>) -> Vec<Row> {
+    let or = |label: &str, v: &str, why: &str| {
+        if v.is_empty() {
+            Row::missing(label, why)
+        } else {
+            Row::new(label, v)
+        }
+    };
+    match id {
+        "os" => vec![or("Windows", &b.os, "not read")],
+        "cpu" => match cpu {
+            Some(f) => cpu::summary(f),
+            None => vec![Row::missing("Processor", READING)],
+        },
+        "ram" => {
+            let mut v = vec![match b.ram_total {
+                Some(t) => Row::new("Installed", fmt::bytes(round_gb(t))),
+                None => Row::missing("Installed", "not read"),
+            }];
+            if let (Some(t), Some(free)) = (b.ram_total, b.ram_free) {
+                let used = t.saturating_sub(free);
+                v.push(Row::new(
+                    "In use",
+                    format!(
+                        "{:.1} GB ({}%)",
+                        used as f64 / (1u64 << 30) as f64,
+                        used * 100 / t.max(1)
+                    ),
+                ));
+            }
+            v.push(Row::missing("Modules and speed", LATER));
+            v
+        }
+        "motherboard" => vec![
+            or("Board", &b.board, "the firmware doesn't say"),
+            or("System", &b.system, "the firmware doesn't say"),
+            or("BIOS/UEFI", &b.bios, "the firmware doesn't say"),
+        ],
+        "graphics" if b.gpus.is_empty() => vec![Row::missing("Adapter", "none found")],
+        "graphics" => b
+            .gpus
+            .iter()
+            .map(|g| Row::new("Adapter", g.clone()))
+            .collect(),
+        "storage" if b.disks.is_empty() => vec![Row::missing("Drive", "none found")],
+        "storage" => b
+            .disks
+            .iter()
+            .map(|d| Row::new("Drive", d.clone()))
+            .collect(),
+        "optical" if b.optical.is_empty() => vec![Row::new("Drives", "none")],
+        "optical" => b
+            .optical
+            .iter()
+            .map(|d| Row::new("Drive", d.clone()))
+            .collect(),
+        _ => vec![Row::missing("Details", LATER)],
+    }
+}
