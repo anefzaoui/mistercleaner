@@ -666,7 +666,7 @@ fn the_summary_links_each_line_to_its_category() {
         board: "Maker Board X".into(),
         ..Default::default()
     };
-    let p = crate::summary::page(&b, Some(&f));
+    let p = crate::summary::page(&b, Some(&f), None);
     assert_eq!(p.sections[0].title, "Operating System");
     for s in &p.sections {
         assert_eq!(
@@ -688,7 +688,7 @@ fn the_summary_links_each_line_to_its_category() {
     );
     assert!(text.contains("Installed: 32 GB"), "{text}");
     // While the CPU is read, it says so.
-    let p = crate::summary::page(&b, None);
+    let p = crate::summary::page(&b, None, None);
     assert!(copy::page_text(&p, false).contains("Processor: reading..."));
 }
 
@@ -736,7 +736,7 @@ fn listed_devices_carry_their_own_icons() {
         optical: vec![Device::new("DVD Z", None)],
         ..Default::default()
     };
-    let p = crate::summary::page(&b, Some(&f));
+    let p = crate::summary::page(&b, Some(&f), None);
     let icon_of = |value: &str| {
         p.sections
             .iter()
