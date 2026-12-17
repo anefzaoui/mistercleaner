@@ -31,3 +31,10 @@ runs:
         EVENT: ${{ github.event_name }}
       run: |
         analyzer=tools/ci/affected.py
+        if [ "$EVENT" = pull_request ] && git cat-file -e "HEAD^1:$analyzer" 2>/dev/null; then
+          git show "HEAD^1:$analyzer" > "$RUNNER_TEMP/affected.py"
+          analyzer="$RUNNER_TEMP/affected.py"
+          echo "The base branch's analyzer judges this pull request."
+        elif [ "$EVENT" = pull_request ]; then
+          echo "::warning::The base branch has no tools/ci/affected.py yet: this run uses the pull request's own copy."
+        fi
