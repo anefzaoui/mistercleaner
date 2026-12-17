@@ -228,7 +228,8 @@ pub enum JournalError {
     Io(io::Error),
     /// Another Mister Cleaner holds it.
     Busy,
-    /// Line `line` (from 1) is damaged and good lines follow it.
+    /// Line `line` (from 1) is damaged and good lines follow it, or it starts a batch already
+    /// started.
     Corrupt {
         line: usize,
     },
@@ -403,6 +404,7 @@ fn parse_file(path: &Path) -> Result<(Vec<Record>, u64, u64), JournalError> {
     let mut bad_line = None;
     let mut pos = 0usize;
     let mut line_no = 0usize;
+    let mut started = std::collections::HashSet::new();
     while pos < bytes.len() {
         line_no += 1;
         let end = bytes[pos..].iter().position(|&b| b == b'\n');
@@ -421,6 +423,13 @@ fn parse_file(path: &Path) -> Result<(Vec<Record>, u64, u64), JournalError> {
                     return Err(JournalError::Corrupt {
                         line: bad_line.unwrap_or(line_no),
                     });
+                }
+                // A batch number started twice: the engine never writes one (it numbers each
+                // batch after the last), so the journal was edited or pieced together.
+                if let Record::Batch { batch, .. } = &record
+                    && !started.insert(*batch)
+                {
+                    return Err(JournalError::Corrupt { line: line_no });
                 }
                 records.push(record);
                 good_len = next;
