@@ -627,3 +627,38 @@ fn a_file_made_in_an_empty_folder_as_it_goes_stays() {
     engine.purge(env.fake.now() + DAY).expect("purge");
     assert!(exists(&env, &made), "the new file is where it was made");
 }
+
+/// A rename keeps a file's rights: held as it came, an item would stay writable by whoever
+/// could write it before, inside the engine's own folder. Held, it is for administrators and
+/// SYSTEM only; its own security comes back with it.
+#[test]
+fn a_held_item_is_for_administrators_only_until_it_goes_back() {
+    let env = Env::new();
+    let (file, folder) = (p(r"D:\Junk\a.tmp"), p(r"D:\Junk\dir"));
+    env.fake.put_file(&file, 1);
+    env.fake.put_dir(&folder);
+    let mut engine = env.open();
+    let report = run(
+        &mut engine,
+        vec![Change::remove(file.clone()), Change::remove(folder.clone())],
+    );
+    assert_eq!(report.done, vec![1, 2]);
+    for seq in ["1", "2"] {
+        let held = env
+            .fake
+            .security(&engine.holding_dir().join("b1").join(seq))
+            .expect("held");
+        assert!(
+            !held.contains(crate::fake::SID),
+            "the account keeps no right on a held item: {held}"
+        );
+    }
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert_eq!(undo.undone.len(), 2, "{:?}", undo.failed);
+    for path in [&file, &folder] {
+        assert_eq!(
+            env.fake.security(path).as_deref(),
+            Some(crate::fake::PLAIN_SDDL)
+        );
+    }
+}
