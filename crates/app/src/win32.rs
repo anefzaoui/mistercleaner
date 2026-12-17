@@ -909,7 +909,7 @@ fn hold(
         return Err(refused("is not a folder"));
     }
     if elevated {
-        kept_from_user_programs(&h).map_err(refused)?;
+        kept_from_user_programs(&h).map_err(|n| refused(n.why()))?;
     }
     let path = final_path(&h).unwrap_or_else(|_| dir.to_owned());
     Ok((h, path))
@@ -918,17 +918,43 @@ fn hold(
 /// Whether the entry open as `h` is out of reach of the account's unelevated programs: owned by
 /// the Administrators, the system or TrustedInstaller (an owner they can't give what they make),
 /// and giving them no right to change it ([`CHANGE_RIGHTS`]); else why not.
-fn kept_from_user_programs(h: &std::os::windows::io::OwnedHandle) -> Result<(), &'static str> {
-    if !owner_of(h).is_some_and(|o| ADMIN_OWNERS.contains(&o.as_str())) {
-        return Err(
-            "was made by a program that wasn't elevated (its owner isn't the Administrators or \
-             the system)",
-        );
+fn kept_from_user_programs(h: &std::os::windows::io::OwnedHandle) -> Result<(), NotKept> {
+    match owner_of(h) {
+        Some(o) if ADMIN_OWNERS.contains(&o.as_str()) => {}
+        Some(_) => return Err(NotKept::Owner),
+        None => return Err(NotKept::Unknown("has an owner that can't be read")),
     }
     match user_programs_rights(h) {
         Some(r) if r & CHANGE_RIGHTS == 0 => Ok(()),
-        Some(_) => Err("can be changed by the account's programs that aren't elevated"),
-        None => Err("has an access rule that can't be checked"),
+        Some(_) => Err(NotKept::Rights),
+        None => Err(NotKept::Unknown("has an access rule that can't be checked")),
+    }
+}
+
+/// Why an entry isn't out of reach of the account's unelevated programs
+/// ([`kept_from_user_programs`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotKept {
+    /// Its owner is someone else than the Administrators, the system or TrustedInstaller: one of
+    /// those programs may have made it.
+    Owner,
+    /// Its access rule lets those programs change it.
+    Rights,
+    /// Its owner or its rule can't be read (why): nothing can be told.
+    Unknown(&'static str),
+}
+
+impl NotKept {
+    /// Why, in words for the log.
+    fn why(self) -> &'static str {
+        match self {
+            NotKept::Owner => {
+                "was made by a program that wasn't elevated (its owner isn't the Administrators or \
+                 the system)"
+            }
+            NotKept::Rights => "can be changed by the account's programs that aren't elevated",
+            NotKept::Unknown(why) => why,
+        }
     }
 }
 
