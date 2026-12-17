@@ -1341,6 +1341,68 @@ pub mod icon {
         let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         String::from_utf16_lossy(&buf[..n])
     }
+
+    /// An icon handle, destroyed when dropped.
+    struct Icon(HICON);
+    impl Drop for Icon {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the handle is ours (returned by the call that made it) and used no more.
+                unsafe { DestroyIcon(self.0) };
+            }
+        }
+    }
+
+    /// A GDI object (a bitmap), deleted when dropped.
+    struct Gdi(HGDIOBJ);
+    impl Drop for Gdi {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the object is ours, selected into no DC, and used no more.
+                unsafe { DeleteObject(self.0) };
+            }
+        }
+    }
+
+    /// A memory DC for reading bitmaps' bits, deleted when dropped.
+    struct Dc(HDC);
+    impl Dc {
+        fn new() -> Option<Dc> {
+            // SAFETY: a DC compatible with the screen; no window is involved.
+            let dc = unsafe { CreateCompatibleDC(null_mut()) };
+            (!dc.is_null()).then_some(Dc(dc))
+        }
+    }
+    impl Drop for Dc {
+        fn drop(&mut self) {
+            // SAFETY: the DC is ours and nothing is selected into it.
+            unsafe { DeleteDC(self.0) };
+        }
+    }
+
+    /// COM on this thread for the length of one call (the shell's calls need it); left as it was.
+    struct Com(bool);
+    impl Com {
+        fn init() -> Com {
+            // SAFETY: no reserved pointer; a thread that has COM already answers S_FALSE (counted,
+            // so undone below) or RPC_E_CHANGED_MODE (not counted, nothing to undo).
+            let hr = unsafe {
+                CoInitializeEx(
+                    null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                )
+            };
+            Com(hr >= 0)
+        }
+    }
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: balances this guard's own successful CoInitializeEx.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
 }
 
 #[cfg(test)]
