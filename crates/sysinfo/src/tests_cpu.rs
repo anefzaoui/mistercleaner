@@ -100,3 +100,21 @@ fn hyperv(base: Leaves) -> Leaves {
     v.push(((0x4000_0003, 0), [0, 1, 0, 0]));
     Leaves(v)
 }
+
+#[test]
+fn cpuid_decodes_the_name_family_model_stepping_and_clocks() {
+    let id = Ident::read(&intel());
+    assert_eq!(id.vendor, "GenuineIntel");
+    assert_eq!(id.maker(), "Intel");
+    assert_eq!(id.brand, "13th Gen Intel(R) Core(TM) i9-13900K");
+    assert_eq!(
+        (id.base_family, id.ext_family, id.base_model, id.ext_model, id.stepping),
+        (6, 0, 7, 0xB, 1)
+    );
+    assert_eq!((id.family, id.model), (6, 0xB7));
+    assert_eq!((id.base_mhz, id.max_mhz, id.bus_mhz), (Some(3000), Some(5800), Some(100)));
+    assert_eq!((id.phys_bits, id.virt_bits), (Some(39), Some(48)));
+    assert_eq!(id.threads_per_core, Some(2));
+    assert_eq!(id.clflush_line, Some(64));
+    assert_eq!(id.hypervisor, None);
+}
