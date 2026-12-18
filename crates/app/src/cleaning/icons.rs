@@ -228,3 +228,19 @@ fn first_file(paths: &[&str], env: &Env) -> Option<String> {
         .find(|p| Path::new(p).is_file())
 }
 
+/// A browser's or other program's name from its Winapp2 heading: "Brave Web Browser" is Brave,
+/// "Thunderbird Email Client" Thunderbird (the names their Uninstall entries start with).
+pub fn program_name(heading: &str) -> &str {
+    [
+        " Web Browser",
+        " Web browser",
+        " Email Client",
+        " Internet Suite",
+        " Browser",
+    ]
+    .iter()
+    .find_map(|s| heading.strip_suffix(s))
+    .filter(|n| !n.trim().is_empty())
+    .unwrap_or(heading)
+}
+
