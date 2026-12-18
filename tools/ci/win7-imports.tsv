@@ -6,6 +6,7 @@
 # Only Windows 7's: a function newer Windows has is looked up when needed, never imported.
 advapi32.dll	*	5.0	exports RegCloseKey since Windows 5.0 (docs)
 advapi32.dll	AccessCheck	5.1	docs: sdk-api-src/content/securitybaseapi/nf-securitybaseapi-accesscheck.md (Windows XP [desktop apps only])
+advapi32.dll	CloseServiceHandle	5.1	docs: sdk-api-src/content/winsvc/nf-winsvc-closeservicehandle.md (Windows XP [desktop apps only])
 advapi32.dll	ConvertSidToStringSidW	5.1	docs: sdk-api-src/content/sddl/nf-sddl-convertsidtostringsida.md (Windows XP [desktop apps | UWP apps])
 advapi32.dll	ConvertStringSecurityDescriptorToSecurityDescriptorW	5.1	docs: sdk-api-src/content/sddl/nf-sddl-convertstringsecuritydescriptortosecuritydescriptora.md (Windows XP [desktop apps | UWP apps])
 advapi32.dll	CreateRestrictedToken	5.1	docs: sdk-api-src/content/securitybaseapi/nf-securitybaseapi-createrestrictedtoken.md (Windows XP [desktop apps only])
@@ -16,6 +17,9 @@ advapi32.dll	GetSecurityInfo	5.1	docs: sdk-api-src/content/aclapi/nf-aclapi-gets
 advapi32.dll	GetTokenInformation	5.1	docs: sdk-api-src/content/securitybaseapi/nf-securitybaseapi-gettokeninformation.md (Windows XP [desktop apps | UWP apps])
 advapi32.dll	GetUserNameW	5.0	docs: sdk-api-src/content/winbase/nf-winbase-getusernamew.md (Windows 2000 Professional [desktop apps only])
 advapi32.dll	OpenProcessToken	5.1	docs: sdk-api-src/content/processthreadsapi/nf-processthreadsapi-openprocesstoken.md (Windows XP [desktop apps | UWP apps])
+advapi32.dll	OpenSCManagerW	5.1	docs: sdk-api-src/content/winsvc/nf-winsvc-openscmanagerw.md (Windows XP [desktop apps only])
+advapi32.dll	OpenServiceW	5.1	docs: sdk-api-src/content/winsvc/nf-winsvc-openservicew.md (Windows XP [desktop apps only])
+advapi32.dll	QueryServiceStatus	5.1	docs: sdk-api-src/content/winsvc/nf-winsvc-queryservicestatus.md (Windows XP [desktop apps only])
 advapi32.dll	RegCloseKey	5.0	docs: sdk-api-src/content/winreg/nf-winreg-regclosekey.md (Windows 2000 Professional [desktop apps only])
 advapi32.dll	RegCreateKeyExW	5.0	docs: sdk-api-src/content/winreg/nf-winreg-regcreatekeyexa.md (Windows 2000 Professional [desktop apps only])
 advapi32.dll	RegCreateKeyTransactedW	6.0	docs: sdk-api-src/content/winreg/nf-winreg-regcreatekeytransacteda.md (Windows Vista [desktop apps only])
