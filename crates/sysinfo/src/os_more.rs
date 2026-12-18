@@ -1104,9 +1104,13 @@ pub fn platform_rows(m: &More, slow: Got<'_, OsSlow>, version: (u32, u32, u32)) 
 pub fn power_section(m: &More) -> Section {
     let mut s = Section::new("Power and recovery")
         .row(
-            match m.hibernation {
-                Some(on) => Row::new("Hibernation", if on { "on" } else { "off" }),
-                None => Row::new("Hibernation", "on (the default)"),
+            // The power manager's answer is what is: the hibernation file there or not. The
+            // registry's setting only stands in for it.
+            match (m.hibernation_now, m.hibernation) {
+                (Some((false, _)), _) => Row::new("Hibernation", "not available on this PC"),
+                (Some((true, on)), _) => Row::new("Hibernation", if on { "on" } else { "off" }),
+                (None, Some(on)) => Row::new("Hibernation", if on { "on" } else { "off" }),
+                (None, None) => Row::new("Hibernation", "on (Windows' default; not set)"),
             }
             .hint("Saving what is open to disk and turning the PC off; Fast Startup needs it."),
         )
