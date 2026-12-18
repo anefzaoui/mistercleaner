@@ -2499,4 +2499,38 @@ impl System for Win32System {
         self.held.extend(held);
         Ok(())
     }
+
+    fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+        let parts = Parts::of(path)?;
+        let Some(h) = open_present(&parts, false)? else {
+            return Ok(None);
+        };
+        let info = by_handle(&h)?;
+        let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+        Ok(Some(PathInfo {
+            dir,
+            size: if dir { 0 } else { size },
+            modified: time(info.ftLastWriteTime) as u64,
+        }))
+    }
+
+    fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
+        let parts = Parts::of(path)?;
+        let h = open_present(&parts, true)?.ok_or_else(|| {
+            not_found("the path").with_code(i64::from(
+                windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND,
+            ))
+        })?;
+        super::final_path(&h).map_err(|e| io_error(&e, "its final path couldn't be read"))
+    }
+
+    fn file_id(&self, path: &Path) -> SysResult<Option<FileId>> {
+        let parts = Parts::of(path)?;
+        match open_present(&parts, false)? {
+            Some(h) => identity(&h),
+            None => Ok(None),
+        }
+    }
 }
