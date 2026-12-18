@@ -1424,6 +1424,18 @@ fn reg_names(view: mcl_sysinfo::os::View, key: &str, values: bool) -> Vec<String
     out
 }
 
+/// Text a function writes into a buffer of `cap` characters, returning its length (with or
+/// without the NUL): up to the first NUL.
+fn text_from(cap: usize, f: impl FnOnce(*mut u16, u32) -> i64) -> Option<String> {
+    let mut buf = vec![0u16; cap];
+    let n = f(buf.as_mut_ptr(), cap as u32);
+    if n <= 0 {
+        return None;
+    }
+    let s = icon::until_nul(&buf[..(n as usize).min(cap)]);
+    (!s.trim().is_empty()).then_some(s)
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
