@@ -733,6 +733,7 @@ fn the_generic_icons_uses_only_shrink() {
             "System Info's drive letters",
             "System Info's processor",
             "System Info's memory modules",
+            "System Info's built-in devices Windows lists no device for",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
