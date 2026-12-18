@@ -1136,7 +1136,12 @@ mod tests {
 
     /// One frame of the page at 100 %, in a window of the app's size, with `events`.
     #[cfg(windows)]
-    fn frame(ctx: &egui::Context, st: &mut PageState, mut events: Vec<egui::Event>) {
+    /// One frame of the page with `events`; what it asked the window to do (copy text).
+    fn frame(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        mut events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
         // The keys held, as Windows reports them with the events.
         let modifiers = events
             .iter()
