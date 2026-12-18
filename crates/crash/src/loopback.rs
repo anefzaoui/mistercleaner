@@ -604,7 +604,10 @@ fn transient(e: &io::Error) -> bool {
 /// all, the file emptied before each new try; each failed try is logged. Any other failure, or
 /// the last try's, is the dump's.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn tried(mut file: File, mut once: impl FnMut(&mut File) -> io::Result<()>) -> Result<File, String> {
+fn tried(
+    mut file: File,
+    mut once: impl FnMut(&mut File) -> io::Result<()>,
+) -> Result<File, String> {
     let mut tries = 0;
     loop {
         tries += 1;
