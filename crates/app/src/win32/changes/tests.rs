@@ -518,3 +518,36 @@ fn the_accounts_software_classes_is_a_link_key_and_refused() {
     assert!(sys.reg_link_on_path(&classes.child(".txt")).unwrap());
     assert_eq!(kind(sys.reg_value(&classes, "")), ErrorKind::Changed);
 }
+
+// ---- Files: identity and links ----
+
+#[test]
+fn file_ids_name_one_file_whatever_its_spelling() {
+    let s = scratch();
+    let sys = Win32System::new();
+    let f = s.path().join("file.txt");
+    std::fs::write(&f, b"x").unwrap();
+    let id = id_of(&sys, &f);
+    assert_eq!(id.links, 1);
+    // A trailing dot or space, `\\?\`, another case: the same file.
+    let spelled = PathBuf::from(format!("{}.", f.display()));
+    assert_eq!(id_of(&sys, &spelled), id);
+    let upper = PathBuf::from(f.to_string_lossy().to_uppercase());
+    assert_eq!(id_of(&sys, &upper), id);
+    // A hard link: the same id, two links, seen from both names.
+    let second = s.path().join("second.txt");
+    std::fs::hard_link(&f, &second).unwrap();
+    let both = id_of(&sys, &second);
+    assert_eq!((both.volume, both.id, both.links), (id.volume, id.id, 2));
+    // A stream's spelling is never the file.
+    let stream = PathBuf::from(format!("{}:s", f.display()));
+    assert_eq!(kind(sys.file_id(&stream)), ErrorKind::Invalid);
+    assert_eq!(sys.file_id(&s.path().join("missing")).unwrap(), None);
+    assert_eq!(
+        sys.file_id(&s.path().join("missing").join("x")).unwrap(),
+        None
+    );
+    // A folder has an id too.
+    let dir = id_of(&sys, s.path());
+    assert_ne!(dir.id, id.id);
+}
