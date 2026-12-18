@@ -2380,3 +2380,12 @@ fn open_present(parts: &Parts, follow: bool) -> SysResult<Option<OwnedHandle>> {
         Err(e) => Err(io_error(&e, "it couldn't be opened")),
     }
 }
+
+/// A registry key's names, the hive's own key refused ([`ErrorKind::Invalid`]).
+fn key_names(key: &RegKey) -> SysResult<Vec<&str>> {
+    let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
+    if names.is_empty() {
+        return Err(invalid("a hive's own key"));
+    }
+    Ok(names)
+}
