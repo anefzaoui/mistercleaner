@@ -53,6 +53,14 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    # Programs', Windows items' and devices' own icons (win32.rs `icon`, #87): the shell's icons
+    # and images, COM for the shell's image factory, SetupAPI's class and device icons, and
+    # GetProcAddress for what Windows 7 lacks (packaged apps).
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_System_LibraryLoader",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the
