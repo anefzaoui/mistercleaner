@@ -25,6 +25,8 @@ image.workspace = true
 mcl-crash.workspace = true
 # Custom Clean's items (BleachBit's and Winapp2's definitions) and its read-only Analyze.
 mcl-cleaners.workspace = true
+# The change engine's System, implemented for Windows in win32/changes.rs (#18).
+mcl-changes.workspace = true
 mcl-ipc.workspace = true
 mcl-version.workspace = true
 # Browser extensions' manifest.json, for their icons (appicons.rs).
