@@ -121,6 +121,8 @@ pub struct More {
     /// The Windows Subsystem for Android's package version.
     pub wsa: Option<String>,
     pub hibernation: Option<bool>,
+    /// What the power manager says: hibernation possible here, and on (its file there).
+    pub hibernation_now: Option<(bool, bool)>,
     pub power_plan: Option<String>,
     pub crash: CrashDump,
     /// The drives System Restore protects (`C:`), and whether a policy turns it off.
