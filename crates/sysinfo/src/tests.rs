@@ -279,3 +279,47 @@ fn a_masked_page_hides_every_identifying_value_and_nothing_else() {
     assert!(text.contains("Serial number: [hidden]"), "{text}");
     assert!(text.contains("Name: Example 8-Core"), "{text}");
 }
+
+#[test]
+fn a_table_cell_without_a_fact_says_why_and_still_copies_its_words() {
+    let t = Table::new(
+        vec![Column::new("Port"), Column::new("Label"), Column::new("Clock")],
+        vec![
+            vec!["not reported".into(), "none".into(), "not read".into()],
+            vec!["USB".into(), "".into(), "unknown".into()],
+            vec!["Serial".into(), "COM A".into(), "?".into()],
+        ],
+    )
+    .source("this PC's firmware");
+    assert_eq!(
+        t.missing(0, 0).as_deref(),
+        Some("Not reported by this PC's firmware.")
+    );
+    assert_eq!(
+        t.missing(0, 1).as_deref(),
+        Some("None: this PC's firmware lists nothing here.")
+    );
+    assert_eq!(t.missing(0, 2).as_deref(), Some("Not read."));
+    assert_eq!(t.missing(1, 1).as_deref(), Some("Nothing to show here."));
+    assert!(t.missing(1, 2).is_some_and(|w| w.starts_with("Unknown: this PC's firmware")));
+    assert_eq!(t.missing(2, 2).as_deref(), Some("Not known."));
+    // Facts, and places past the table's end, have no reason.
+    for (r, c) in [(1, 0), (2, 0), (2, 1), (3, 0), (0, 3)] {
+        assert_eq!(t.missing(r, c), None, "({r}, {c})");
+    }
+    // Without a source, the reason names both.
+    let plain = Table::new(vec![Column::new("A")], vec![vec!["not reported".into()]]);
+    assert_eq!(
+        plain.missing(0, 0).as_deref(),
+        Some("Not reported by Windows or the firmware.")
+    );
+    // Copies keep the words.
+    let page = Page {
+        id: "x".into(),
+        title: "X".into(),
+        sections: vec![Section::new("Ports").table(t)],
+    };
+    let text = copy::page_text(&page, false);
+    assert!(text.contains("not reported"), "{text}");
+    assert!(text.contains("none"), "{text}");
+}
