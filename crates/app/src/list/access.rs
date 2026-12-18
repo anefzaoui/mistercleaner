@@ -100,7 +100,8 @@ pub fn expose(
         b.set_multiselectable();
         b.set_size_of_set(n);
         b.add_action(Action::Focus);
-        if let Some(f) = node.active {
+        // Only a row that is there for them (in reach): a far one has no node to point to.
+        if let Some(f) = node.active.filter(|f| reach.contains(f)) {
             b.set_active_descendant(row_id(node.list, node.rows[f]).accesskit_id());
         }
     });
