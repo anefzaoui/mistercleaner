@@ -61,3 +61,14 @@ pub(super) struct Open {
     pub rect: Option<Rect>,
 }
 
+impl Open {
+    /// Opened at `at`; by the keys (`by_keys`), its first item is lit at once.
+    pub fn new(at: Pos2, by_keys: bool) -> Open {
+        Open {
+            at,
+            hi: by_keys.then_some(0),
+            rect: None,
+        }
+    }
+}
+
