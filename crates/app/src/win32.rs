@@ -1479,6 +1479,40 @@ fn layout_by_id(id: u32) -> Option<String> {
     })
 }
 
+/// Each keyboard layout this account has loaded: "French (France): French".
+fn keyboards() -> Vec<String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, HKL};
+    let mut list: [HKL; 64] = [std::ptr::null_mut(); 64];
+    // SAFETY: `list` holds the count given.
+    let n = unsafe { GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()) };
+    let n = (n.max(0) as usize).min(list.len());
+    let mut out: Vec<String> = Vec::new();
+    for &h in &list[..n] {
+        let h = h as usize;
+        let (lang, layout) = ((h & 0xFFFF) as u32, ((h >> 16) & 0xFFFF) as u32);
+        let klid = if layout & 0xF000 == 0xF000 {
+            layout_by_id(layout & 0x0FFF)
+        } else {
+            Some(format!("{layout:08X}"))
+        };
+        let language = lcid_tag(lang)
+            .and_then(|t| locale_text(&t))
+            .map(|t| match t.split_once(": ") {
+                Some((_, name)) => name.to_string(),
+                None => t,
+            })
+            .unwrap_or_else(|| format!("language {lang:04X}"));
+        let text = match klid.as_deref().and_then(layout_text) {
+            Some(l) => format!("{language}: {l}"),
+            None => language,
+        };
+        if !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    out
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
