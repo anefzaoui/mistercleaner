@@ -35,6 +35,12 @@ fn test_profile() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Whether this copy looks at the account it runs as (no test profile): [`Account::own`] of
+/// [`Account::current`], known without working the account out.
+pub fn current_is_own() -> bool {
+    test_profile().is_none()
+}
+
 /// Whether a development copy's switches (`MCL_ANALYZE`, `MCL_CUSTOM_TAB`) may start Custom
 /// Clean's work without a click: only on a test profile that is an existing folder, never on the
 /// account this copy runs as. `Err` says why not, for the log. A click is the person's own
