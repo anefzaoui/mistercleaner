@@ -236,8 +236,8 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             Row::Group { name, kind, icon } => {
                 // A program's group shows the program's own icon; a group of a kind, ours.
                 match icon {
-                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(113.0, y))),
-                    None => group_icon(ui, at(113.0, y), icon_of(*kind)),
+                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(GROUP_ICON_X, y))),
+                    None => group_icon(ui, at(GROUP_ICON_X, y), icon_of(*kind)),
                 }
                 let w = text::width(ui, name, UI_BOLD);
                 let (fg, bg) = if selected {
@@ -246,9 +246,9 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                     (t.group_text, t.left_bg)
                 };
                 if selected {
-                    px(ui, o.x + 133.0, o.y + y, w + 4.0, ROW_H, t.select);
+                    px(ui, o.x + GROUP_TEXT_X - 2.0, o.y + y, w + 4.0, ROW_H, t.select);
                 }
-                text::draw(ui, at(135.0, y + 2.0), name, UI_BOLD, fg, bg);
+                text::draw(ui, at(GROUP_TEXT_X, y + 2.0), name, UI_BOLD, fg, bg);
             }
             Row::Item {
                 label: name, icon, ..
