@@ -88,14 +88,16 @@ impl Custom {
         }
     }
 
-    /// Ticks or unticks row `i` of `tab` (a group row has no tick).
-    pub fn toggle(&mut self, tab: Tab, i: usize) {
-        let (rows, on) = match tab {
+    /// Ticks or unticks rows `ids` of `tab` (group rows have no tick and are left alone).
+    pub fn set(&mut self, tab: Tab, ids: &[usize], on: bool) {
+        let (rows, ticks) = match tab {
             Tab::Windows => (&self.windows[..], &mut self.windows_on),
             Tab::Applications => (self.apps.as_deref().unwrap_or(&[]), &mut self.apps_on),
         };
-        if let (Some(Row::Item { .. }), Some(t)) = (rows.get(i), on.get_mut(i)) {
-            *t = !*t;
+        for &i in ids {
+            if let (Some(Row::Item { .. }), Some(t)) = (rows.get(i), ticks.get_mut(i)) {
+                *t = on;
+            }
         }
     }
 
