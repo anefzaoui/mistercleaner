@@ -45,6 +45,8 @@ const ICON_ROOM: f32 = 22.0;
 const BAR_W: f32 = 120.0;
 const BAR_H: f32 = 8.0;
 const BAR_ROOM: f32 = BAR_W + 16.0;
+/// What a table cell without a fact shows.
+const DASH: &str = "\u{2014}";
 
 /// What the view keeps between frames.
 pub struct View {
@@ -168,6 +170,8 @@ enum HotKind {
     TableRow {
         i: usize,
         r: usize,
+        /// Its cells without a fact, with the reason each gives on hover.
+        gaps: Vec<(Rect, String)>,
     },
     Column {
         hint: Option<String>,
@@ -427,13 +431,22 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             .iter()
                             .map(|c| text(&c.title, t.panel_dim))
                             .collect();
+                        // A cell without a fact shows a dim dash; copies keep its words, and
+                        // its reason shows on hover.
+                        let gaps: Vec<Vec<Option<String>>> = (0..tb.rows.len())
+                            .map(|r| (0..tb.columns.len()).map(|c| tb.missing(r, c)).collect())
+                            .collect();
                         let cells: Vec<Vec<Arc<Galley>>> = tb
                             .rows
                             .iter()
-                            .map(|r| {
+                            .zip(&gaps)
+                            .map(|(r, gap)| {
                                 (0..tb.columns.len())
-                                    .map(|c| {
-                                        text(r.get(c).map_or("", String::as_str), t.panel_text)
+                                    .map(|c| match gap[c] {
+                                        Some(_) => text(DASH, t.panel_dim),
+                                        None => {
+                                            text(r.get(c).map_or("", String::as_str), t.panel_text)
+                                        }
                                     })
                                     .collect()
                             })
@@ -479,7 +492,12 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 ));
                             }
                         }
-                        let mut place = |row: usize, gs: &[Arc<Galley>], top: f32, h: f32| {
+                        // Places a row's text; `whole` gives a stand-in's piece its own length.
+                        let mut place = |row: usize,
+                                         gs: &[Arc<Galley>],
+                                         whole: &dyn Fn(usize) -> Option<usize>,
+                                         top: f32,
+                                         h: f32| {
                             let mut cx = tx;
                             for (c, g) in gs.iter().enumerate() {
                                 let gx = if tb.columns[c].right {
@@ -493,11 +511,12 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                     piece: idx[&Piece::Cell(s, i, row, c)],
                                     pos: pos2(gx.round(), (top + (h - g.size().y) / 2.0).round()),
                                     galley: g.clone(),
+                                    whole: whole(c),
                                 });
                                 cx += widths[c];
                             }
                         };
-                        place(0, &heads, y, 24.0);
+                        place(0, &heads, &|_| None, y, 24.0);
                         let mut cx = tx;
                         for (c, col) in tb.columns.iter().enumerate() {
                             l.hots.push(Hot {
@@ -511,11 +530,40 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         }
                         y += 24.0;
                         for (r, gs) in cells.iter().enumerate() {
-                            place(r + 1, gs, y, ROW_H);
+                            let row = &tb.rows[r];
+                            let gap = &gaps[r];
+                            let whole = |c: usize| {
+                                gap[c]
+                                    .as_ref()
+                                    .map(|_| row.get(c).map_or(0, |x| x.chars().count()))
+                            };
+                            place(r + 1, gs, &whole, y, ROW_H);
+                            if r > 0 {
+                                l.paints.push(Paint::Line(
+                                    pos2(tx + 1.0, y - 0.5),
+                                    pos2(right - 1.0, y - 0.5),
+                                    t.table_rule,
+                                ));
+                            }
+                            let mut cx = tx;
+                            let mut holes = Vec::new();
+                            for (c, why) in gap.iter().enumerate() {
+                                if let Some(why) = why {
+                                    holes.push((
+                                        Rect::from_min_size(pos2(cx, y), vec2(widths[c], ROW_H)),
+                                        why.clone(),
+                                    ));
+                                }
+                                cx += widths[c];
+                            }
                             l.hots.push(Hot {
                                 s,
                                 rect: Rect::from_min_max(pos2(tx, y), pos2(right, y + ROW_H)),
-                                kind: HotKind::TableRow { i, r: r + 1 },
+                                kind: HotKind::TableRow {
+                                    i,
+                                    r: r + 1,
+                                    gaps: holes,
+                                },
                             });
                             y += ROW_H;
                         }
