@@ -22,3 +22,14 @@ pub enum Command {
     Copy,
 }
 
+impl Command {
+    pub fn label(self) -> &'static str {
+        match self {
+            Command::Check => "Check",
+            Command::Uncheck => "Uncheck",
+            Command::CheckGroup => "Check all in group",
+            Command::UncheckGroup => "Uncheck all in group",
+            Command::Copy => "Copy",
+        }
+    }
+
