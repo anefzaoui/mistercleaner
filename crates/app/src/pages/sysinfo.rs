@@ -423,4 +423,40 @@ mod tests {
         assert_eq!(s.latest().1.and_then(|l| l.uptime_s), Some(7));
         unseen(&s);
     }
+
+    /// After [`MAX_FAILURES`] panics the reader isn't started again.
+    #[test]
+    fn a_live_reader_that_always_panics_is_given_up() {
+        fn always() -> Box<dyn FnMut() -> Live> {
+            Box::new(|| panic!("sysinfo test: the live reader always fails, on purpose"))
+        }
+        let s = Sampler {
+            shared: Arc::default(),
+            make: always,
+        };
+        let ctx = egui::Context::default();
+        for n in 1..=MAX_FAILURES {
+            s.seen(&ctx);
+            wait("a failure", || {
+                s.shared.failures.load(Ordering::SeqCst) == n
+                    && !s.shared.running.load(Ordering::SeqCst)
+            });
+        }
+        s.seen(&ctx);
+        assert!(!s.shared.running.load(Ordering::SeqCst), "started again");
+
+        // The pages say so instead of "reading..." for good.
+        assert!(s.latest().1.is_some_and(|l| l.failed));
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: s,
+            ..State::default()
+        };
+        *st.cpu.lock().unwrap() = CpuRead::Failed;
+        let summary = mcl_sysinfo::copy::page_text(&st.page(&ctx, "summary"), false);
+        let want = format!("Connections: {}", summary::NOT_READ);
+        assert!(summary.contains(&want), "{want:?} not in:\n{summary}");
+        assert!(!summary.contains(summary::READING), "{summary}");
+    }
 }
