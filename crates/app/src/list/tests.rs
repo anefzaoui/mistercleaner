@@ -586,3 +586,34 @@ fn the_menu_key_opens_the_menu_and_its_keys_pick() {
     );
 }
 
+#[test]
+fn copy_gives_the_selected_rows_in_the_order_shown() {
+    let mut h = Harness::new(5);
+    // Shown in another order (sorted): ids 4, 2, 0, 3, 1.
+    h.rows = vec![4, 2, 0, 3, 1];
+    h.frame(vec![]);
+    h.click(at_row(3, 0, 80.0));
+    h.click_with(at_row(1, 0, 80.0), CTRL);
+    let out = h.frame(vec![Event::Copy]);
+    assert_eq!(out.copy, Some(vec![2, 3]));
+    // The menu's Copy too.
+    h.right_click(at_row(1, 0, 80.0));
+    h.frame(vec![]);
+    let menu = h.st.menu_rect().unwrap();
+    let out = h.click(pos2(
+        menu.left() + 30.0,
+        menu.top() + 2.0 + 2.0 * 22.0 + 11.0,
+    ));
+    assert_eq!(out.copy, Some(vec![2, 3]));
+    assert_eq!(
+        copy_text(&[2, 3], |id| vec![
+            format!("row {id}"),
+            format!("{} KB", id * 10)
+        ]),
+        "row 2\t20 KB\r\nrow 3\t30 KB"
+    );
+    // A list without Copy in its menu copies nothing.
+    h.menu = vec![Command::Check];
+    assert_eq!(h.frame(vec![Event::Copy]).copy, None);
+}
+
