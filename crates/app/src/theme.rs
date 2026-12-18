@@ -413,6 +413,10 @@ mod tests {
             ("System Info chip", t.text, t.left_bg),
             ("System Info chip, on", t.text, t.tint),
             ("System Info selected text", t.panel_text, t.text_select),
+            ("System Info missing value", t.panel_dim, t.content_bg),
+            ("System Info missing value, hovered", t.panel_dim, t.left_bg),
+            ("System Info chip, off", t.panel_dim, t.content_bg),
+            ("System Info copied note", t.panel_dim, t.content_bg),
         ];
         for (what, fg, bg) in text {
             let r = contrast(fg, bg);
