@@ -82,10 +82,11 @@ impl Default for View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied` and
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
-/// would.
+/// would. `mask` draws every identifying value as a copy with the switch on has it, for shots
+/// that are published.
 #[derive(Default, Clone)]
 struct Demo {
     scroll: Option<f32>,
@@ -94,6 +95,7 @@ struct Demo {
     hover: bool,
     hint: bool,
     copied: bool,
+    mask: bool,
     applied: HashSet<String>,
 }
 
@@ -113,6 +115,7 @@ impl Demo {
             hover: has("hover"),
             hint: has("hint"),
             copied: has("copied"),
+            mask: has("mask"),
             applied: HashSet::new(),
         }
     }
@@ -614,6 +617,13 @@ pub fn show(
     item_icon: &dyn Fn(&str) -> Option<crate::appicons::Known>,
 ) -> Option<Asked> {
     let t = theme::get();
+    let masked;
+    let page = if v.demo.mask {
+        masked = copy::masked(page);
+        &masked
+    } else {
+        page
+    };
     let ctx = ui.ctx().clone();
     let now = ui.input(|i| i.time);
     let frame = ctx.cumulative_frame_nr();
