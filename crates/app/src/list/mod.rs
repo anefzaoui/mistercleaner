@@ -181,6 +181,11 @@ impl ListState {
         order
     }
 
+    /// A list state for the same list shown again with new rows: its sort kept, the rest new.
+    pub fn renewed(&self) -> ListState {
+        ListState {
+            sort: self.sort,
+            ..ListState::default()
         }
     }
 
