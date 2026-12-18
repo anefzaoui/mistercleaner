@@ -99,6 +99,8 @@ windows = { version = "0.62.2", default-features = false, features = [
     # WMI, for the Operating System page's licence, BitLocker, Device Guard, TPM and updates
     # (win32.rs `wmi`, #77): ole32 and oleaut32, which the line above already brings.
     "Win32_System_Wmi",
+    # Windows Update's last check and install, from its own COM object (win32.rs `wmi`, #77).
+    "Win32_System_UpdateAgent",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"
