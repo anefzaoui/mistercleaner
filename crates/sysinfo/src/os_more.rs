@@ -90,6 +90,8 @@ pub struct More {
     /// hal.dll's version.
     pub hal: Option<String>,
     pub firewall: Vec<Firewall>,
+    /// Whether the firewall's service (`mpssvc`) runs: stopped, no profile filters anything.
+    pub firewall_service: Option<bool>,
     /// Explorer's setting ("RequireAdmin", "Warn", "Off"...) and the policy's (0 off, 1 on).
     pub smartscreen: Option<String>,
     pub smartscreen_policy: Option<u32>,
