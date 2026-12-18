@@ -87,6 +87,8 @@ pub enum Stock {
     Application,
     Users,
     Settings,
+    /// A warning sign: a problem.
+    Warning,
     /// A document of no particular kind.
     Document,
     /// Pictures.
@@ -119,6 +121,7 @@ impl Stock {
             Stock::ImageFiles => 72,
             Stock::Key => 81,
             Stock::World => 13,
+            Stock::Warning => 78,
         }
     }
 }
