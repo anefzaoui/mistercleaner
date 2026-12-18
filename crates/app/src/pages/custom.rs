@@ -832,28 +832,6 @@ pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
     );
 }
 
-/// A scroll bar arrow's pixel runs (dx, dy, length) from its point, pointing up.
-const ARROW_RUNS: &[(f32, f32, f32)] = &[
-    (0.0, 0.0, 1.0),
-    (-1.0, 1.0, 3.0),
-    (-2.0, 2.0, 5.0),
-    (-3.0, 3.0, 3.0),
-    (1.0, 3.0, 3.0),
-    (-3.0, 4.0, 2.0),
-    (2.0, 4.0, 2.0),
-    (-3.0, 5.0, 1.0),
-    (3.0, 5.0, 1.0),
-];
-
-/// A scroll bar arrow with its point at `c`, pointing up or down.
-fn chevron(ui: &Ui, c: Pos2, up: bool) {
-    let arrow = theme::get().arrow;
-    for &(dx, dy, len) in ARROW_RUNS {
-        let y = if up { c.y + dy } else { c.y - dy };
-        px(ui, c.x + dx, y, len, 1.0, arrow);
-    }
-}
-
 /// A row's 16 x 16 icon square, its top-left at `at`.
 fn icon_rect(at: Pos2) -> Rect {
     Rect::from_min_size(at, vec2(16.0, 16.0))
