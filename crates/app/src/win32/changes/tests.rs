@@ -508,3 +508,13 @@ fn the_32_bit_view_is_asked_for_explicitly() {
         );
     }
 }
+
+#[test]
+fn the_accounts_software_classes_is_a_link_key_and_refused() {
+    // HKCU\Software\Classes is Windows' own link to HKU\<SID>_Classes: the engine names the
+    // real key, and the system refuses the link.
+    let sys = Win32System::new();
+    let classes = RegKey::new(RegRoot::CurrentUser, r"Software\Classes");
+    assert!(sys.reg_link_on_path(&classes.child(".txt")).unwrap());
+    assert_eq!(kind(sys.reg_value(&classes, "")), ErrorKind::Changed);
+}
