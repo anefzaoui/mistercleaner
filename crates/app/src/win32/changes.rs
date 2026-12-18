@@ -205,3 +205,27 @@ const STEP: Relative<'static> = Relative {
     attributes: 0,
     sd: None,
 };
+
+/// A volume's root folder, opened for names to be opened relative to it.
+fn open_root(root: &Path) -> SysResult<OwnedHandle> {
+    super::open_path(
+        root,
+        windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+        super::SHARE_ALL,
+        true,
+    )
+    .map_err(|e| io_error(&e, "its drive couldn't be opened"))
+}
+
+/// `name` opened in the folder open as `here`, as `how` says, without following a link at it;
+/// then `here` is checked to be a plain folder still: one made a link while it was empty is
+/// caught once something is open in it (a folder that holds something can't be made one).
+fn open_in(here: &OwnedHandle, name: &OsStr, how: &Relative<'_>) -> SysResult<OwnedHandle> {
+    let opened = super::open_relative(here, name, how);
+    if super::entry_kind(here).ok() != Some(Kind::Folder) {
+        return Err(changed(
+            "a folder on its way was made a link while it was walked",
+        ));
+    }
+    opened.map_err(|e| io_error(&e, "it couldn't be opened"))
+}
