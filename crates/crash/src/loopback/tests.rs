@@ -414,7 +414,8 @@ fn dumped_process(dump: &Path) -> Option<u32> {
 /// The connection lives on after a dump: a frozen app that asked for one goes on, and what it
 /// says next (its recovery), a second dump (a later crash) and its leaving all still arrive.
 /// Its child is dumped a few milliseconds after it starts, while Windows still loads its DLLs:
-/// about one run in 200 lost a dump that way until such a dump was tried again (#100).
+/// one run in 300 lost a dump that way (one in 12 with the processors busy) until such a dump was
+/// tried again (#100).
 #[test]
 fn the_connection_lives_on_after_a_dump() {
     let dir = tempfile::tempdir().unwrap();
