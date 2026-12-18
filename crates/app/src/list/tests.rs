@@ -44,3 +44,20 @@ struct Harness {
     hidden: bool,
 }
 
+impl Harness {
+    fn new(n: usize) -> Harness {
+        Harness {
+            ctx: Context::default(),
+            st: ListState::default(),
+            rows: (0..n).collect(),
+            levels: Vec::new(),
+            menu: vec![Command::Check, Command::Uncheck, Command::Copy],
+            take_keys: false,
+            bar: BarShow::WhenNeeded,
+            painted: Vec::new(),
+            time: 0.0,
+            other: Id::unique("other control"),
+            hidden: false,
+        }
+    }
+
