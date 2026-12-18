@@ -64,6 +64,8 @@ pub mod icon {
     pub const PROCESSOR: &str = "class:50127dc3-0f36-415e-a6cc-4cb3be910b65";
     /// Network adapters.
     pub const NET: &str = "class:4d36e972-e325-11ce-bfc1-08002be10318";
+    /// Memory devices: memory modules, which Windows lists no device for.
+    pub const MEMORY: &str = "class:5099944a-f6b9-4057-a056-8c550228544c";
 
     /// One device, by its instance id ("SCSI\Disk&Ven_...").
     pub fn device(instance: &str) -> String {
