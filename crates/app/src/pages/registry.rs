@@ -228,6 +228,28 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
     }
 
+    // The issues found: none until Scan for Issues is written; the list takes the keys and the
+    // pointer as every list does.
+    let issues = List {
+        id: egui::Id::unique("registry-issues"),
+        geo: Geometry {
+            area: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
+            rows: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
+            row_h: ROW_H,
+            bar: Some((
+                Rect::from_min_max(at(997.0 - list::BAR_W, 150.0), at(997.0, 571.0)),
+                BarShow::WhenNeeded,
+            )),
+        },
+        rows: &[],
+        levels: &[],
+        check_box: &|_, _| None,
+        name: &|_| String::new(),
+        menu: &[],
+        take_keys: false,
+    };
+    list::show(ui, &mut st.registry_issues, &issues, |_, _| {});
+
     button(
         ui,
         Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0)),
