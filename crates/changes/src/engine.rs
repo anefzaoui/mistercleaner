@@ -365,7 +365,7 @@ pub struct BatchReport {
 pub enum EngineError {
     Journal(JournalError),
     /// Windows couldn't say what the engine needs to know before it starts (the account's SID,
-    /// the control set it started with).
+    /// the control set it started with, whether the registry has a 32-bit view of its own).
     System(SysError),
     /// The engine's folder could be written by other accounts ([`System::secure_dir`]): it isn't
     /// used, nothing in it is read.
@@ -564,7 +564,8 @@ impl<S: System> Engine<S> {
             Ok(_) => return Err(EngineError::System(no_control_set())),
             Err(e) => return Err(EngineError::System(e)),
         };
-        let hives = Hives::new(&sid, control_set);
+        let two_views = sys.two_registry_views().map_err(EngineError::System)?;
+        let hives = Hives::new(&sid, control_set, two_views);
         for k in &config.protected_keys {
             for canon in hives.canon_all(k) {
                 protected.add_key(&canon);
