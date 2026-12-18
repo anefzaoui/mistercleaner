@@ -354,4 +354,19 @@ mod tests {
         assert_eq!(icon("Go"), None);
     }
 
+    #[test]
+    fn a_browsers_heading_names_its_program() {
+        assert_eq!(program_name("Brave Web Browser"), "Brave");
+        assert_eq!(program_name("Genspark Web browser"), "Genspark");
+        assert_eq!(program_name("Thunderbird Email Client"), "Thunderbird");
+        assert_eq!(
+            program_name("360 Secure Browser Web Browser"),
+            "360 Secure Browser"
+        );
+        assert_eq!(program_name("Games"), "Games");
+        assert_eq!(program_name(" Browser"), " Browser");
+        let installed = [entry("Brave", r"C:\Brave\brave.exe,0")];
+        assert!(installed_as(&installed, program_name("Brave Web Browser")).is_some());
+    }
+
 }
