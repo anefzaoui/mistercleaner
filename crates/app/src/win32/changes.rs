@@ -1142,3 +1142,21 @@ fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
     }
     delete_key_handle(h)
 }
+
+/// The key open as `h` given the security descriptor `sddl` exactly (`RegSetKeySecurity`:
+/// owner, group, access rule, set on that key only), the owner with the right to restore when
+/// Windows asks for it.
+fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
+    use windows_sys::Win32::System::Registry::RegSetKeySecurity;
+    let sd = super::Descriptor::of(sddl).map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    // SAFETY: an open key with WRITE_DAC and WRITE_OWNER; `sd` lives until the end.
+    let set = || unsafe { RegSetKeySecurity(h.0, WHOLE_SD, sd.0) };
+    let mut r = set();
+    if owner_refused(r) {
+        r = restoring(set)?;
+    }
+    if r != 0 {
+        return Err(win_error(r, "a key's security couldn't be set"));
+    }
+    Ok(())
+}
