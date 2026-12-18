@@ -1007,14 +1007,8 @@ pub fn language_rows(m: &More) -> Vec<Row> {
         if m.ui_languages.is_empty() {
             Row::missing("Display languages installed", "Windows doesn't say")
         } else {
-            Row::new("Display languages installed", m.ui_languages.join(", "))
+            by_place("Display languages installed", &m.ui_languages, ", ")
         },
-        if m.input_languages.is_empty() {
-            Row::missing("Input languages", "none set for this user")
-        } else {
-            Row::new("Input languages", m.input_languages.join("; "))
-        }
-        .hint("The keyboard languages this user switches between, in order."),
         match m.code_pages {
             (0, 0) => Row::missing("Code pages", "Windows doesn't say"),
             (a, o) => Row::new("Code pages", format!("ANSI {a}, OEM {o}"))
