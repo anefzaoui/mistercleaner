@@ -713,12 +713,13 @@ fn windows_7_says_what_it_cannot_tell() {
 fn slow_facts_waiting_failing_or_timing_out_say_so() {
     let f = win11();
     let facts = os::read(&f);
-    for (got, why) in [
-        (Got::Reading, summary::READING),
-        (Got::Failed, summary::NOT_READ),
-        (Got::TimedOut, summary::TIMED_OUT),
+    for (got, times, why) in [
+        (Got::Reading, Got::Reading, summary::READING),
+        (Got::Failed, Got::Failed, summary::NOT_READ),
+        (Got::TimedOut, Got::TimedOut, summary::TIMED_OUT),
     ] {
-        let p = os::page(Got::Read(&facts), got, Some(&live()));
+        let p = os::page(Got::Read(&facts), got, times, Some(&live()));
+        assert_eq!(value(&p, "Updates", "Last checked"), why);
         assert_eq!(value(&p, "Licence", "Activation"), why);
         assert_eq!(value(&p, "Security", "TPM"), why);
         assert_eq!(value(&p, "Security", "BitLocker"), why);
