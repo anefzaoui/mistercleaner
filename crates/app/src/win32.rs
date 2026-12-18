@@ -771,7 +771,7 @@ fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
     })
 }
 
-/// Each drive letter on a fixed disk, with its size and free space.
+/// Each drive letter on a fixed, removable or RAM drive, with its size and free space.
 fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
     use mcl_sysinfo::live::DriveKind;
     use windows_sys::Win32::Storage::FileSystem::{
