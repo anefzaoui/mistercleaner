@@ -481,6 +481,73 @@ pub fn show(
             }
         }
     }
+    // A selection box, dragged from blank space (below the rows, or right of a row's own
+    // content), as in Explorer: the rows it touches are selected, with Ctrl added to those
+    // selected before; dragged past the top or bottom, the list scrolls (30 rows a second).
+    let blank = |o: Pos2| match row_at(o, st.scroll) {
+        None => true,
+        Some(i) => ends
+            .iter()
+            .find(|(id, _)| *id == list.rows[i])
+            .is_some_and(|(_, end)| o.x > *end),
+    };
+    if !eaten
+        && st.menu.is_none()
+        && resp.drag_started()
+        && let Some(o) = ui.input(|i| i.pointer.press_origin())
+        && g.area.contains(o)
+        && o.x < right
+        && blank(o)
+    {
+        st.marquee = Some(Marquee {
+            x: o.x,
+            row: st.scroll as f32 + (o.y - g.rows.top()) / g.row_h,
+            base: if mods.command {
+                st.sel.ids_in(list.rows)
+            } else {
+                Vec::new()
+            },
+        });
+        st.marquee_rest = 0.0;
+    }
+    let mut marquee_rect = None;
+    if let Some(m) = &st.marquee {
+        if let Some(p) = st.dev_box.or_else(|| ui.input(|i| i.pointer.latest_pos())) {
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            let max_scroll = n.saturating_sub(page);
+            if p.y < g.rows.top() {
+                st.marquee_rest -= 30.0 * dt;
+            } else if p.y > g.rows.bottom() {
+                st.marquee_rest += 30.0 * dt;
+            }
+            let whole = st.marquee_rest.trunc();
+            if whole != 0.0 {
+                st.marquee_rest -= whole;
+                st.scroll = (st.scroll as f32 + whole).clamp(0.0, max_scroll as f32) as usize;
+            }
+            if p.y < g.rows.top() || p.y > g.rows.bottom() {
+                ui.ctx().request_repaint();
+            }
+            let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
+            let (a, b) = (m.row.min(now), m.row.max(now));
+            let touched: Vec<usize> = if b < 0.0 || a >= n as f32 {
+                Vec::new()
+            } else {
+                let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
+                list.rows[lo..=hi].to_vec()
+            };
+            let at = (now.max(0.0) as usize).min(n.saturating_sub(1));
+            st.sel.boxed(&m.base, &touched, list.rows.get(at).copied());
+            // On the screen, from where it started (scrolled with the rows) to the pointer.
+            let top = g.rows.top() + (m.row - st.scroll as f32) * g.row_h;
+            marquee_rect = Some(Rect::from_two_pos(pos2(m.x, top), p));
+        }
+        if st.dev_box.is_none() && !ui.input(|i| i.pointer.primary_down()) {
+            st.marquee = None;
+            marquee_rect = None;
+        }
+    }
+
     // Shift+F10 / the Menu key: the menu under the focused row.
     if (menu_key || std::mem::take(&mut st.dev_menu)) && !list.menu.is_empty() {
         let at = st.sel.focus_in(list.rows).map_or(g.rows.left_top(), |f| {
