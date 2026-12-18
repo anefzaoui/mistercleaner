@@ -43,3 +43,10 @@ pub const PROFILES: [(&str, &str, &str); 3] = [
     ("Public network", "PublicProfile", "PublicProfile"),
 ];
 
+/// A firewall profile: on or off, and whether a policy sets it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Firewall {
+    pub on: Option<bool>,
+    pub by_policy: bool,
+}
+
