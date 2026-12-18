@@ -775,7 +775,7 @@ pub fn page(f: &CpuFacts) -> Page {
             }
             rows.push(r);
         }
-        sections.push(Section::new("Cores").table(Table::new(cols, rows)));
+        sections.push(Section::new("Cores").table(Table::new(cols, rows).source("Windows")));
     }
 
     // ---- Caches ----
