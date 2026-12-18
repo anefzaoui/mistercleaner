@@ -596,9 +596,18 @@ struct Fit {
 /// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); a full-colour one, the
 /// smallest at least `px` wide, else the largest. High-contrast variants are left out.
 pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
-    let rel = PathBuf::from(logo.replace('\\', "/"));
-    let file = folder.join(&rel);
-    let dir = file.parent()?.to_path_buf();
+    // The plain name needn't exist (only its variants may), so its folder is the one checked.
+    let rel = logo.trim().replace('\\', "/");
+    let (sub, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
+    let dir = if sub.is_empty() {
+        folder.to_path_buf()
+    } else {
+        inside(folder, sub)?
+    };
+    if name.contains(':') || name == ".." {
+        return None;
+    }
+    let file = dir.join(name);
     let stem = file.file_stem()?.to_string_lossy().to_lowercase();
     let ext = file.extension()?.to_string_lossy().to_lowercase();
     let mut best: Option<(Fit, PathBuf)> = None;
