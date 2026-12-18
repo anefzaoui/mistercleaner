@@ -21,6 +21,8 @@ mcl-crash = { path = "crates/crash" }
 mcl-settings = { path = "crates/settings" }
 # Custom Clean's items and Analyze.
 mcl-cleaners = { path = "crates/cleaners" }
+# The change engine: preview, journal and undo of every system change (#18).
+mcl-changes = { path = "crates/changes" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
