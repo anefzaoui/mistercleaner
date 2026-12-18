@@ -433,3 +433,21 @@ fn the_wheel_scrolls_by_windows_lines_per_notch() {
         "Ctrl zooms, not this"
     );
 
+    // In the list: over a row, as this PC's Windows is set.
+    let mut h = Harness::new(100);
+    h.frame(vec![Event::PointerMoved(at_row(4, 0, 80.0))]);
+    h.frame(vec![notch(-1.0, line)]);
+    let expected = super::wheel_lines().map_or(10, |l| l as usize);
+    assert_eq!(h.st.scroll, expected);
+    h.frame(vec![notch(1.0, line)]);
+    assert_eq!(h.st.scroll, 0);
+    // Over its bar too.
+    h.frame(vec![Event::PointerMoved(pos2(190.0, 100.0))]);
+    h.frame(vec![notch(-1.0, line)]);
+    assert_eq!(h.st.scroll, expected);
+    // Not elsewhere.
+    h.frame(vec![Event::PointerMoved(pos2(300.0, 100.0))]);
+    h.frame(vec![notch(-1.0, line)]);
+    assert_eq!(h.st.scroll, expected);
+}
+
