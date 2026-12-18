@@ -2363,8 +2363,8 @@ fn check_inside(h: &OwnedHandle, parts: &Parts, rules: &Rules) -> SysResult<()> 
     Ok(())
 }
 
-/// The entry at `parts`, opened by its text without following a link at it (every share mode,
-/// attributes only); none when it is missing.
+/// The entry at `parts`, opened by its text (every share mode, attributes only), a link at it
+/// followed only when `follow`; none when it is missing.
 fn open_present(parts: &Parts, follow: bool) -> SysResult<Option<OwnedHandle>> {
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
     match super::open_path(
