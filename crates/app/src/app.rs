@@ -283,15 +283,7 @@ impl App {
             t.header_sub,
             t.header_bg,
         );
-        text::draw_right(
-            ui,
-            right,
-            top,
-            UPDATE_LINK,
-            LINK,
-            t.link,
-            t.header_bg,
-        );
+        text::draw_right(ui, right, top, UPDATE_LINK, LINK, t.link, t.header_bg);
         crate::icons::size_grip(ui.painter(), r.max, t.grip_light, t.grip_dark);
     }
 }
