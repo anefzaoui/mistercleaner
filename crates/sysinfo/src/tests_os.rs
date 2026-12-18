@@ -1472,3 +1472,30 @@ fn ages_count_on_while_the_page_is_open() {
     }
 }
 
+/// The Windows Subsystem for Android found by its family's key, else in the list of packages.
+#[test]
+fn android_is_found_by_its_family_or_its_package() {
+    let mut f = win11_more();
+    assert_eq!(
+        value(&page_of(&f), "Runtimes", "Windows Subsystem for Android"),
+        "version 2407.40000.4.0"
+    );
+    let repo = r"software\classes\local settings\software\microsoft\windows\currentversion\appmodel\repository";
+    f.keys.retain(|k, _| !k.starts_with(repo));
+    assert_eq!(
+        value(&page_of(&f), "Runtimes", "Windows Subsystem for Android"),
+        "not installed"
+    );
+    f.keys.insert(
+        format!(r"{repo}\packages"),
+        vec![
+            "Some.App_1.0.0.0_x64__abc".into(),
+            "MicrosoftCorporationII.WindowsSubsystemForAndroid_2407.40000.4.0_x64__8wekyb3d8bbwe"
+                .into(),
+        ],
+    );
+    assert_eq!(
+        value(&page_of(&f), "Runtimes", "Windows Subsystem for Android"),
+        "version 2407.40000.4.0"
+    );
+}
