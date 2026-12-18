@@ -484,3 +484,27 @@ fn link_keys_are_found_refused_and_removed_as_links() {
         Some(value(4, &[1, 0, 0, 0]))
     );
 }
+
+#[test]
+fn the_32_bit_view_is_asked_for_explicitly() {
+    // This account's classes (HKU\<SID>_Classes) are the one part of its registry with a
+    // 32-bit view of its own on 64-bit Windows (CLSID and a few other keys, redirected to
+    // WOW6432Node): a value written in one view isn't in the other there.
+    let mut sys = Win32System::new();
+    let name = format!(r"{}_Classes\CLSID\MisterCleanerTest-{}", sid(), unique());
+    let native = RegKey::new(RegRoot::Users, &name);
+    let bits32 = native.clone().in_view(RegView::Bits32);
+    sys.reg_set_value(&bits32, "v", &value(4, &[3, 0, 0, 0]))
+        .unwrap();
+    let seen_native = sys.reg_value(&native, "v").unwrap();
+    let in_32 = sys.reg_value(&bits32, "v").unwrap();
+    sys.reg_delete_key(&bits32).unwrap();
+    let _ = sys.reg_delete_key(&native);
+    assert_eq!(in_32, Some(value(4, &[3, 0, 0, 0])));
+    if cfg!(target_pointer_width = "64") || std::env::var_os("PROCESSOR_ARCHITEW6432").is_some() {
+        assert_eq!(
+            seen_native, None,
+            "the 32-bit view's value showed in the native view"
+        );
+    }
+}
