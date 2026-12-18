@@ -259,3 +259,30 @@ pub fn show(
         st.swallow = false;
     }
 
+    // A press in the list or on its bar gives it the keys.
+    let bar_rect = g.bar.map(|(b, _)| b).filter(|_| g.bar_shown(n));
+    if !eaten
+        && ui.input(|i| i.pointer.any_pressed())
+        && ui.input(|i| i.pointer.press_origin()).is_some_and(|p| {
+            on_top(ui, p) && (g.area.contains(p) || bar_rect.is_some_and(|b| b.contains(p)))
+        })
+    {
+        focus(ui, list.id);
+    }
+    let has_keys = ui.memory(|m| m.has_focus(list.id));
+    let keys_used = keyboard_in_use(ui.ctx());
+    if has_keys {
+        // The arrows and Escape are the list's while it has the keys; Tab moves on.
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                list.id,
+                EventFilter {
+                    tab: false,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                },
+            )
+        });
+    }
+
