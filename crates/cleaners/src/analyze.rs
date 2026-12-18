@@ -891,6 +891,23 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// The files and folders whose presence says `item`'s application is there: its `DetectFile`
+/// paths that exist, wildcards resolved, found the same careful way as [`detect_all`] (without
+/// following reparse points), within `limits`; the first match of each, at most `max`. None for
+/// an item detected by a registry key or a named check only. Where the application's own icon is
+/// looked for starts from these.
+pub fn detected_paths(item: &Item, env: &Env, limits: &Limits, max: usize) -> Vec<PathBuf> {
+    let mut walk = Walk::new(env, *limits);
+    item.detect
+        .iter()
+        .filter_map(|d| match d {
+            Detect::Path(path) if !walk.over() => first_match(&mut walk, path),
+            _ => None,
+        })
+        .take(max)
+        .collect()
+}
+
 /// Whether a Winapp2 path pattern (`DetectFile`) names a file or folder that exists, found
 /// without following reparse points.
 fn exists(walk: &mut Walk, path: &str) -> bool {
