@@ -196,3 +196,30 @@ def programs(paths):
         else:
             out.append(path)
     return out
+
+
+def check(paths, known):
+    """The problems: [(program, dll!function or what, why)]. Delay-loaded imports are checked as
+    well: one Windows 7 lacks doesn't stop the start, but fails where it is first called, which is
+    a bug all the same."""
+    problems = []
+    for path in paths:
+        for what, why in file_problems(read_file(path)):
+            problems.append((path, what, why))
+        for dll, fn, delayed in read_imports(path):
+            name = f"{dll}!{fn}" + (" (delay-loaded)" if delayed else "")
+            module = known.get((dll.lower(), "*"))
+            if module is None:
+                problems.append((path, name, f"{dll} isn't in tools/ci/win7-imports.tsv: add its "
+                                 "row (function *) with the first Windows that has it"))
+                continue
+            if module[0][:2] > WIN7:
+                problems.append((path, name, f"{dll} is new in Windows {module[1]} ({module[2]})"))
+                continue
+            row = known.get((dll.lower(), fn))
+            if row is None:
+                problems.append((path, name, "not in tools/ci/win7-imports.tsv: look up its "
+                                 "\"Minimum supported client\" and add it (win7_imports.py docs)"))
+            elif row[0][:2] > WIN7:
+                problems.append((path, name, f"needs Windows {row[1]} ({row[2]})"))
+    return problems
