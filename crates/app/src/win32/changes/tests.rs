@@ -804,3 +804,30 @@ fn a_move_refuses_anything_but_what_was_checked() {
         ErrorKind::Unsupported
     );
 }
+
+// ---- Files: purge ----
+
+#[test]
+fn a_purge_deletes_everything_and_enters_no_link() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let doomed = s.path().join("doomed");
+    let outside = s.path().join("outside");
+    sample_folder(&doomed, &outside);
+    let id = id_of(&sys, &doomed);
+    // Another item at the path: nothing deleted.
+    let f = doomed.join("a.txt");
+    assert_eq!(kind(sys.delete_tree(&f, id)), ErrorKind::Changed);
+    assert!(f.exists());
+    sys.delete_tree(&doomed, id).unwrap();
+    assert!(!doomed.exists());
+    assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"keep");
+    // A file alone, read-only.
+    let ro = s.path().join("ro");
+    std::fs::write(&ro, b"x").unwrap();
+    let mut perms = std::fs::metadata(&ro).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&ro, perms).unwrap();
+    sys.delete_tree(&ro, id_of(&sys, &ro)).unwrap();
+    assert!(!ro.exists());
+}
