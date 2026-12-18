@@ -533,3 +533,9 @@ fn restoring<T>(f: impl FnOnce() -> T) -> SysResult<T> {
     let _back = Reverted;
     Ok(f())
 }
+
+/// Whether `code` is Windows' answer to an owner the account may not give (`ERROR_INVALID_OWNER`):
+/// tried again with the right to restore ([`restoring`]).
+fn owner_refused(code: u32) -> bool {
+    code == windows_sys::Win32::Foundation::ERROR_INVALID_OWNER
+}
