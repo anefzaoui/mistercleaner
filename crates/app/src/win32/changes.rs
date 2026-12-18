@@ -1067,3 +1067,40 @@ fn stored_name(h: &RegKeyHandle, given: &str) -> String {
         .collect();
     String::from_utf16(&units).unwrap_or_else(|_| given.to_owned())
 }
+
+/// The key open as `h` (named `name`) with every value and subkey under it, each subkey opened
+/// relative to its key as itself (`REG_OPTION_OPEN_LINK`): its values raw, its SDDL, class and
+/// volatile flag. Anything that can't be read whole, and a link key met inside, make the whole
+/// export fail ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back.
+fn export_tree(h: &RegKeyHandle, name: String, view: u32) -> SysResult<RegTree> {
+    use windows_sys::Win32::System::Registry::KEY_READ;
+    let denied = |e: SysError| {
+        let mut d = SysError::new(ErrorKind::AccessDenied, format!("{name}: {}", e.detail));
+        d.code = e.code;
+        d
+    };
+    let flags = key_flags(h).map_err(denied)?;
+    let (class, _) = key_info(h).map_err(denied)?;
+    let values = all_values(h)?;
+    let security = key_sddl(h).map_err(denied)?;
+    let mut subkeys = Vec::new();
+    for sub in subkey_names(h).map_err(denied)? {
+        let s = open_part(h.0, &reg_name(&sub)?, KEY_READ, view)
+            .map_err(|c| denied(win_error(c, "a subkey couldn't be opened")))?;
+        if key_flags(&s).map_err(denied)? & KEY_LINK != 0 {
+            return Err(SysError::new(
+                ErrorKind::AccessDenied,
+                format!("{sub}: a link key inside the key"),
+            ));
+        }
+        subkeys.push(export_tree(&s, sub, view)?);
+    }
+    Ok(RegTree {
+        name,
+        values,
+        subkeys,
+        security: Some(security),
+        class,
+        volatile: flags & KEY_VOLATILE != 0,
+    })
+}
