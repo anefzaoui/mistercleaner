@@ -103,6 +103,13 @@ impl Stock {
 }
 
 /// A kind of program, for our own icon when the system has none of the program's own.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the kinds Custom Clean's and Uninstall's programs are given (#87)"
+    )
+)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Kind {
     Browser,
@@ -118,6 +125,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[cfg(test)]
     pub const ALL: [Kind; 8] = [
         Kind::Browser,
         Kind::GameLauncher,
