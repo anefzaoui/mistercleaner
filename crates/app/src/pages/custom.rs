@@ -623,6 +623,23 @@ fn result_columns(o: Pos2, shift: f32) -> [crate::list::Column; 4] {
     ]
 }
 
+/// A finding's value in results column `col`, for the sort: the item's name, or its size in
+/// bytes, files or registry entries; none for a row whose code isn't written yet.
+fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
+    use crate::list::SortKey;
+    let n = |v: u64| {
+        if f.not_yet {
+            SortKey::Missing
+        } else {
+            SortKey::Num(v as f64)
+        }
+    };
+    match col {
+        0 => SortKey::text(&f.label),
+        1 => n(f.bytes),
+        2 => n(f.files),
+        _ => n(f.registry),
+    }
 }
 
 /// What a row that needs code not written yet says in place of its numbers.
