@@ -594,3 +594,34 @@ fn open_part(parent: HKEY, name: &[u16], access: u32, view: u32) -> Result<RegKe
     }
     Ok(RegKeyHandle(h))
 }
+
+/// The flags of the key open as `h` (`NtQueryKey(KeyFlagsInformation)`): `REG_FLAG_VOLATILE`,
+/// `REG_FLAG_LINK`. The key must be open for `KEY_QUERY_VALUE`.
+fn key_flags(h: &RegKeyHandle) -> SysResult<u32> {
+    use windows_sys::Wdk::System::Registry::{KeyFlagsInformation, NtQueryKey};
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    // KEY_FLAGS_INFORMATION: Wow64Flags, KeyFlags, ControlFlags.
+    let mut info = [0u32; 3];
+    let mut len = 0u32;
+    // SAFETY: an open key; `info` holds the class's 12 bytes and outlives the call.
+    let status = unsafe {
+        NtQueryKey(
+            h.0,
+            KeyFlagsInformation,
+            info.as_mut_ptr().cast(),
+            std::mem::size_of_val(&info) as u32,
+            &mut len,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "a key's flags couldn't be read"));
+    }
+    Ok(info[1])
+}
+
+/// REG_FLAG_VOLATILE: the key lives in memory only.
+const KEY_VOLATILE: u32 = 1;
+/// REG_FLAG_LINK: the key is a symbolic link to another.
+const KEY_LINK: u32 = 2;
