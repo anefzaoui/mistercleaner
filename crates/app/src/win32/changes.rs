@@ -2171,3 +2171,20 @@ const MOVING: Relative<'static> = Relative {
         | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
     ..LISTING
 };
+
+/// How a file is opened to be read (a copy made of it).
+const READING_DATA: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_READ_DATA
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    ..LISTING
+};
+
+/// How a file is opened to be emptied or written back: its data and its times.
+const WRITING_DATA: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_WRITE_DATA
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
+        | windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    ..LISTING
+};
