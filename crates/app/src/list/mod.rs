@@ -322,6 +322,16 @@ pub fn show(
     {
         focus(ui, list.id);
     }
+    // A click on its column headers keeps the keys in the list, as a Windows list view's header
+    // does: egui would give them up on the click, outside the list's own area.
+    if let Some(head) = st.header_rect
+        && ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released())
+        && ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|p| on_top(ui, p) && head.contains(p))
+    {
+        focus(ui, list.id);
+    }
     let has_keys = ui.memory(|m| m.has_focus(list.id));
     let keys_used = keyboard_in_use(ui.ctx());
     if has_keys {
