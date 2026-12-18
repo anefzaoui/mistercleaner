@@ -45,6 +45,8 @@ impl Device {
 pub const LATER: &str = "read in a later step of System Info";
 /// What the CPU's rows say while its facts are read.
 pub const READING: &str = "reading...";
+/// What they say when its reader failed.
+pub const NOT_READ: &str = "couldn't be read (the log says why)";
 
 fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Vec<Row> {
     let or = |label: &str, v: &str, why: &str| {
