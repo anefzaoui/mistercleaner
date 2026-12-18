@@ -1160,3 +1160,45 @@ fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
     }
     Ok(())
 }
+
+/// `tree` written into the key open as `h` (which `made` says this import made): each value over
+/// what is there, each subkey opened or made (its class, volatility and security descriptor), a
+/// link met inside refused ([`ErrorKind::AccessDenied`]). A key this import made is given its
+/// security descriptor exactly at the end, once everything in it is written.
+fn import_tree(h: &RegKeyHandle, made: bool, tree: &RegTree, view: u32) -> SysResult<()> {
+    for v in &tree.values {
+        set_value(h, &v.name, &v.value)?;
+    }
+    for sub in &tree.subkeys {
+        let sd = sub
+            .security
+            .as_deref()
+            .map(super::Descriptor::of)
+            .transpose()
+            .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+        let new = NewKey {
+            class: sub.class.as_deref(),
+            volatile: sub.volatile,
+            sd: sd.as_ref(),
+        };
+        let (s, made) = create_part(h.0, &sub.name, view, IMPORT_RIGHTS, &new, || {
+            SysError::new(ErrorKind::AccessDenied, "a link key inside the key")
+        })?;
+        import_tree(&s, made, sub, view)?;
+    }
+    if made && let Some(sddl) = &tree.security {
+        set_key_sddl(h, sddl)?;
+    }
+    Ok(())
+}
+
+/// What an import opens a key for: to write values and make subkeys; and, for a key it makes, to
+/// set its security descriptor.
+const IMPORT_RIGHTS: (u32, u32) = {
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC, WRITE_OWNER};
+    use windows_sys::Win32::System::Registry::{KEY_CREATE_SUB_KEY, KEY_SET_VALUE};
+    (
+        KEY_SET_VALUE | KEY_CREATE_SUB_KEY,
+        READ_CONTROL | WRITE_DAC | WRITE_OWNER,
+    )
+};
