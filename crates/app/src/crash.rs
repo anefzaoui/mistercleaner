@@ -665,33 +665,54 @@ mod tests {
         assert_eq!(secs, FREEZE / 1000);
     }
 
-    /// The hook records the panic (its message, place and thread) before Rust's own hook runs,
-    /// and the panic goes on.
+    /// The panic hook's time on the window thread isn't a freeze: however long it took (a log
+    /// to flush, a dump to wait for), the stretch counts from after it.
+    #[test]
+    fn the_panic_hooks_time_is_no_freeze() {
+        let mut w = Watch::new(0);
+        let mut now = 0;
+        while now < 3 * FREEZE {
+            now += STEP;
+            assert_eq!(w.tick(now, 1, true), None, "a freeze while the hook ran");
+        }
+        let hook_ended = now;
+        let (at, _) = run(&mut w, now, 20_000, 1).expect("a freeze after the hook");
+        assert!(at >= hook_ended + FREEZE, "{at}");
+    }
+
+    /// The hook records a panic nothing catches (its message, place and thread, no backtrace)
+    /// and the panic goes on; one caught by caught.rs is only logged.
     #[test]
     fn the_panic_hook_records_the_panic() {
         static SEEN: std::sync::Mutex<Vec<Panic>> = std::sync::Mutex::new(Vec::new());
-        static PREVIOUS: AtomicBool = AtomicBool::new(false);
+        static CAUGHT: std::sync::Mutex<Vec<Panic>> = std::sync::Mutex::new(Vec::new());
+        // Only this test's panics: other tests may panic meanwhile.
         fn record(p: Panic) {
-            // Only this test's panic: other tests may panic meanwhile.
             if p.message.contains("hook test 7d1f") {
                 SEEN.lock().unwrap().push(p);
             }
         }
-        let previous: Hook = Box::new(|_| PREVIOUS.store(true, Ordering::SeqCst));
-        std::panic::set_hook(hook(previous, record));
+        fn caught(p: Panic) {
+            if p.message.contains("hook test 7d1f") {
+                CAUGHT.lock().unwrap().push(p);
+            }
+        }
+        std::panic::set_hook(hook(record, caught));
         let ended = std::thread::Builder::new()
             .name("hook-test".into())
             .spawn(|| panic!("hook test 7d1f: on purpose"))
             .unwrap()
             .join();
+        let answered = std::thread::Builder::new()
+            .name("hook-test-caught".into())
+            .spawn(|| crate::caught::catch(|| panic!("hook test 7d1f: caught")).is_err())
+            .unwrap()
+            .join();
         let _ = std::panic::take_hook();
         assert!(ended.is_err(), "the panic didn't go on");
-        assert!(
-            PREVIOUS.load(Ordering::SeqCst),
-            "Rust's own hook didn't run"
-        );
+        assert_eq!(answered.ok(), Some(true), "the caught panic wasn't caught");
         let seen = SEEN.lock().unwrap();
-        assert_eq!(seen.len(), 1);
+        assert_eq!(seen.len(), 1, "{seen:?}");
         assert_eq!(seen[0].message, "hook test 7d1f: on purpose");
         assert_eq!(seen[0].thread, "hook-test");
         assert!(
@@ -699,7 +720,10 @@ mod tests {
             "{}",
             seen[0].location
         );
-        assert!(!seen[0].backtrace.is_empty());
+        assert!(seen[0].backtrace.is_empty(), "a backtrace was resolved");
+        let caught = CAUGHT.lock().unwrap();
+        assert_eq!(caught.len(), 1, "{caught:?}");
+        assert_eq!(caught[0].thread, "hook-test-caught");
     }
 
     #[test]
