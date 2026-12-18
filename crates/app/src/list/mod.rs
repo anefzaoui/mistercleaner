@@ -43,7 +43,9 @@ pub use dev::dev;
 pub use header::{Column, Look, header};
 pub use menu::Command;
 pub use selection::{Pick, Selection};
-pub use sort::{Key as SortKey, text_keys};
+pub use sort::Key as SortKey;
+#[cfg(test)]
+pub use sort::text_keys;
 
 use std::collections::HashMap;
 

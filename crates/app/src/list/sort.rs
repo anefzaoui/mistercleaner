@@ -14,14 +14,14 @@ use std::cmp::Ordering;
 pub enum Key {
     /// A number: sizes in bytes, counts, times.
     Num(f64),
-    /// Text, sorted by its sort key ([`text_keys`]).
+    /// Text, sorted by its sort key ([`text_keys_by`]).
     Text(String),
     /// No value: after every row that has one, in both directions.
     Missing,
 }
 
 impl Key {
-    /// Text, its sort key worked out with the other rows' ([`text_keys`]).
+    /// Text, its sort key worked out with the other rows' ([`text_keys_by`]).
     pub fn text(s: &str) -> Key {
         Key::Text(s.to_owned())
     }
@@ -59,14 +59,16 @@ fn user_key(s: &str) -> Option<Vec<u8>> {
     }
 }
 
-/// The sort keys of `texts`, all made one way: Windows' for the user's language (`win32::
-/// sort_key`) when it makes every one, else ours ([`plain_key`]) for all, so a sort never
-/// compares a key of one kind with one of the other.
+/// The sort keys of `texts` as a sort makes them ([`text_keys_by`] with Windows' key for the
+/// user's language), for tests that check an order.
+#[cfg(test)]
 pub fn text_keys(texts: &[&str]) -> Vec<Vec<u8>> {
     text_keys_by(texts, user_key)
 }
 
-/// [`text_keys`] with `os` for Windows' key.
+/// The sort keys of `texts`, all made one way: `os`'s (Windows' key) when it makes every one,
+/// else ours ([`plain_key`]) for all, so a sort never compares a key of one kind with one of the
+/// other.
 fn text_keys_by(texts: &[&str], os: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<Vec<u8>> {
     texts
         .iter()
