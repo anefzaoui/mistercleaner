@@ -417,3 +417,49 @@ fn held_items(holding: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+#[test]
+#[ignore = "test machines only: changes System32, HKLM and %ProgramData%"]
+fn vm_a_batch_in_the_real_places_round_trips_exactly() {
+    elevated();
+    let world = RealWorld::new();
+    world.fill();
+    let before = world.state();
+    let top = super::super::program_data().unwrap();
+    let config = Config {
+        dir: top.join("Mister Cleaner").join("changes"),
+        protected_paths: vec![top.join("Mister Cleaner")],
+        protected_keys: Vec::new(),
+    };
+    let (mut engine, _) =
+        Engine::open(Probe::new(Win32System::new()), config).expect("engine opens");
+    let preview = engine.preview("Test", world.changes());
+    for item in preview.items() {
+        assert_eq!(item.action, Action::Apply, "{}", item.text());
+    }
+    let report = engine
+        .run(&preview, &mut |_: &mcl_changes::SysError| true)
+        .expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+    // Each held item is the Administrators' and the system's alone while held.
+    let held = held_items(engine.holding_dir());
+    assert!(held.len() >= 3, "{held:?}");
+    let sys = Win32System::new();
+    for item in &held {
+        assert_eq!(sddl(&sys, item), HELD_SECURITY, "{}", item.display());
+    }
+    let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(world.state(), before);
+    // Made again and purged: nothing is left held.
+    let preview = engine.preview("Again", world.changes());
+    let report = engine
+        .run(&preview, &mut |_: &mcl_changes::SysError| true)
+        .expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+    let purged = engine
+        .purge(SystemTime::now() + Duration::from_secs(3600))
+        .expect("purge runs");
+    assert!(purged.failed.is_empty(), "{:?}", purged.failed);
+    assert_eq!(held_items(engine.holding_dir()), Vec::<PathBuf>::new());
+}
