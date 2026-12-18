@@ -2251,6 +2251,31 @@ impl mcl_sysinfo::ram::RamSystem for RamWin {
     }
 }
 
+/// What the Motherboard page asks Windows (mcl-sysinfo's board.rs).
+pub struct BoardWin;
+
+impl mcl_sysinfo::board::BoardSystem for BoardWin {
+    fn build(&self) -> u32 {
+        build_number()
+    }
+
+    fn smbios(&self) -> Option<Vec<u8>> {
+        smbios_table()
+    }
+
+    fn pci_devices(&self) -> Option<Vec<mcl_sysinfo::pci::Device>> {
+        pci_devices()
+    }
+
+    fn firmware(&self) -> mcl_sysinfo::board::Firmware {
+        firmware_kind()
+    }
+
+    fn reg(&self, key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
+        reg_any(key, value)
+    }
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
