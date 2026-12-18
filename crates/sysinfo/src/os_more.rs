@@ -912,7 +912,7 @@ pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool, at: i64) -> Ve
         Row::new(
             "SmartScreen",
             smartscreen_text(m.smartscreen.as_deref(), m.smartscreen_policy)
-                .unwrap_or_else(|| "on (the default)".into()),
+                .unwrap_or_else(|| "on (Windows' default; not set)".into()),
         )
         .hint("Windows' check of programs downloaded from the internet.")
     });
