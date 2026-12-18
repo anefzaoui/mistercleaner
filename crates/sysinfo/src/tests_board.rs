@@ -215,3 +215,96 @@ fn slots_ports_and_built_in_devices_read_from_the_table() {
     assert_eq!((o[0].kind, o[0].enabled), (Some("Video"), true));
     assert_eq!((o[1].kind, o[1].enabled), (Some("Sound"), false));
 }
+
+fn dev(instance: &str, name: &str, hw: &str, cc: &str, bus: u32, dev: u32, func: u32) -> pci::Device {
+    pci::Device {
+        instance: instance.into(),
+        name: name.into(),
+        hardware_ids: vec![hw.into()],
+        compatible_ids: vec![cc.into(), "PCI\\CC_06".into()],
+        bus: Some(bus),
+        address: Some((dev << 16) | func),
+        service: Some("pci".into()),
+        driver_version: Some("10.0.22621.1".into()),
+        ..pci::Device::default()
+    }
+}
+
+fn devices() -> Vec<pci::Device> {
+    vec![
+        pci::Device {
+            link: Some((4, 8)),
+            link_max: Some((4, 16)),
+            kind: Some(2),
+            service: Some("nvlddmkm".into()),
+            driver_version: Some("32.0.15.6094".into()),
+            ..dev(
+                r"PCI\VEN_10DE&DEV_2882&SUBSYS_51601462&REV_A1\4&1",
+                "NVIDIA GeForce RTX 4060",
+                r"PCI\VEN_10DE&DEV_2882&SUBSYS_51601462&REV_A1",
+                r"PCI\CC_030000",
+                1,
+                0,
+                0,
+            )
+        },
+        pci::Device {
+            kind: Some(4),
+            ..dev(
+                r"PCI\VEN_8086&DEV_7A84&SUBSYS_7D251462&REV_11\3&2",
+                "Intel(R) Z690 LPC/eSPI Controller - 7A84",
+                r"PCI\VEN_8086&DEV_7A84&SUBSYS_7D251462&REV_11",
+                r"PCI\CC_060100",
+                0,
+                31,
+                0,
+            )
+        },
+        dev(
+            r"PCI\VEN_8086&DEV_4660&SUBSYS_7D251462&REV_02\3&3",
+            "Intel(R) Host Bridge/DRAM Registers - 4660",
+            r"PCI\VEN_8086&DEV_4660&SUBSYS_7D251462&REV_02",
+            r"PCI\CC_060000",
+            0,
+            0,
+            0,
+        ),
+    ]
+}
+
+#[test]
+fn pci_ids_classes_and_links_read_from_what_windows_lists() {
+    let d = &devices()[0];
+    let ids = pci::ids(d);
+    assert_eq!(ids.vendor, Some(0x10DE));
+    assert_eq!(ids.device, Some(0x2882));
+    assert_eq!(ids.subsystem, Some(0x5160_1462));
+    assert_eq!(ids.revision, Some(0xA1));
+    assert_eq!(ids.class, Some((3, 0, Some(0))));
+    assert_eq!(board::ids_text(&ids).as_deref(), Some("10DE:2882 rev A1"));
+    assert_eq!(pci::class_name(3, 0, Some(0)), "VGA-compatible controller");
+    assert_eq!(pci::class_name(1, 8, Some(2)), "NVMe controller");
+    assert_eq!(pci::class_name(0x0C, 3, Some(0x30)), "USB 3 controller (xHCI)");
+    assert_eq!(pci::link_text(d).as_deref(), Some("4.0 x8 (max 4.0 x16)"));
+    assert_eq!(pci::location(d), Some((1, 0, 0)));
+    assert_eq!(pci::link_speed(5), Some("PCIe 5.0 (32 GT/s)"));
+    // Built into the chipset: no link of its own.
+    assert_eq!(pci::link_text(&devices()[1]), None);
+    assert_eq!(pci::no_link(&devices()[1]), "built in");
+    assert_eq!(pci::no_link(&devices()[2]), "not reported");
+    // Ids that aren't PCI's, or aren't hex, are left alone.
+    let odd = pci::Device {
+        hardware_ids: vec!["USB\\VID_046D".into(), "PCI\\VEN_ZZZZ&DEV_12".into()],
+        ..pci::Device::default()
+    };
+    assert_eq!(pci::ids(&odd), pci::Ids::default());
+}
+
+#[test]
+fn the_chipset_is_the_isa_bridge_and_host_bridge_on_bus_0() {
+    let list = devices();
+    let (lpc, host) = board::chipset(&list);
+    assert_eq!(lpc.unwrap().name, "Intel(R) Z690 LPC/eSPI Controller - 7A84");
+    assert_eq!(host.unwrap().name, "Intel(R) Host Bridge/DRAM Registers - 4660");
+    assert_eq!(board::chipset(&list[..1]), (None, None));
+}
