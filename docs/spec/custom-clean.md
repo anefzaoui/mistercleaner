@@ -62,6 +62,23 @@ Download Manager's list:
   keys are in use; the scroll bar's thumb and arrows lit under the pointer and when held.
 - **Context menu:** Check, Uncheck, Check all in group, Uncheck all in group, for the selected
   rows.
+- **A selection box**, dragged from blank space (below the rows, or right of a name), selects the
+  rows it touches; with Ctrl it adds them to those already selected. Dragged past the list's top
+  or bottom, the list scrolls, 30 rows a second. A click beside a name still selects its row.
+  The box is see-through blue (#3399FF a quarter opaque) with a #3399FF edge, ours, as Mister
+  Download Manager's.
+- **A cut name**, a long name the list's edge (or, in the results, the first number) cuts short,
+  shows whole in a tip laid over it once the pointer rests on it for half a second, as Windows'
+  lists show theirs. The tip is ours: the window's text on its background, a 1 px border.
+- **Ctrl+A on the page** selects all in the tree even when another control has the keys (the tree
+  wasn't clicked), and the tree takes them; not while a text field or another list has the keys.
+- **Screen readers** (UI Automation through AccessKit): the tree is a tree named after its tab
+  (Windows, Applications), each row a tree item with its name, its level (headings 1, items 2),
+  its place among its siblings, whether it is selected, and its check box ticked or not; the
+  focused row is the one said to have the focus while the tree has the keys. A reader can move
+  the focus to the tree or a row (the row is selected and the tree takes the keys), select a row
+  and scroll one into view. The results are a list box named Results, each row read as its
+  cells. Rows out of view are there too, up to 300 around the view.
 - **The results table** has the same selection and keys over whole rows, a scroll bar (17 px, at
   the panel's right edge) whenever its rows don't fit, with the numbers moved left by its width,
   and Copy (Ctrl+C or its menu): the selected rows as text, a line each, the cells apart by tabs,
