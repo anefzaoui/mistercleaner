@@ -48,6 +48,9 @@ pub struct Row {
     pub icon: Option<String>,
     /// A share to show as a bar beside the value (0 to 1): memory in use, space used, load.
     pub bar: Option<f32>,
+    /// What a private value reads when hidden, when not just "[hidden]": a list's count ("3
+    /// [hidden]"), which says how many without naming any.
+    pub masked_as: Option<String>,
 }
 
 /// Keys for an item's own icon, read from Windows at run time: a device by its instance id
