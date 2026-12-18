@@ -61,3 +61,15 @@ pub const SIDEBAR_SEL_SHIFT: f32 = 1.0;
 // Fonts (sizes in pixels), for egui-drawn text not yet moved to GDI (text.rs).
 pub const FONT_UI: f32 = 12.0;
 pub const FONT_HEADING: f32 = 16.0;
+
+// The reference screen's window, whose measured positions the pages use.
+
+/// The reference screen's client area: 1008 x 669. The pages' positions were measured on it.
+pub const REF_CLIENT_W: f32 = 1008.0;
+pub const REF_CLIENT_H: f32 = 669.0;
+
+/// Its content area's size: right of the sidebar, between the header and the bottom bar
+/// (902 x 567).
+pub const REF_CONTENT_W: f32 = REF_CLIENT_W - SIDEBAR_W;
+pub const REF_CONTENT_H: f32 = REF_CLIENT_H - HEADER_H - BOTTOM_H;
+
