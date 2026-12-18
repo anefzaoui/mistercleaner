@@ -439,7 +439,8 @@ says so in its own words, and the tab (or Analyze) tries again; nothing waits fo
 Cleaner stays off until the change engine is wired to the system.
 
 Each row that names a program or a Windows item shows its own icon (`icons.rs`, then
-`appicons.rs`), in the group icons' column: Windows' own programs and stock icons on the Windows
+`appicons.rs`): a group heading's in the left column, an item's between its check box and its
+name ([spec](spec/custom-clean.md)). Windows' own programs and stock icons on the Windows
 tab; on the Applications tab, the browsers' and each application's, from the file or folder its
 detection found (`mcl_cleaners::detected_paths`) and, on this PC's own account, its App Paths and
 Uninstall entries. A group of a kind (System, Utilities) keeps our drawing, and a part of a
