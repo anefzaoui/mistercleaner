@@ -1033,3 +1033,37 @@ fn key_sddl(h: &RegKeyHandle) -> SysResult<String> {
     // SAFETY: the descriptor Windows just wrote in `buf`, alive for the call.
     unsafe { sddl_of(buf.as_mut_ptr().cast()) }
 }
+
+/// The key's own name as Windows keeps it (`NtQueryKey(KeyBasicInformation)`), or `given`
+/// when it can't be read.
+fn stored_name(h: &RegKeyHandle, given: &str) -> String {
+    use windows_sys::Wdk::System::Registry::{KeyBasicInformation, NtQueryKey};
+    // KEY_BASIC_INFORMATION: LastWriteTime (8), TitleIndex (4), NameLength (4), Name.
+    let mut buf = [0u64; 80];
+    let mut len = 0u32;
+    // SAFETY: an open key; `buf` holds 640 bytes (a name of 255 characters fits) and outlives
+    // the call.
+    let status = unsafe {
+        NtQueryKey(
+            h.0,
+            KeyBasicInformation,
+            buf.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buf) as u32,
+            &mut len,
+        )
+    };
+    if status < 0 {
+        return given.to_owned();
+    }
+    let bytes: &[u8] = &buf.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    let n = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    let units: Vec<u16> = bytes
+        .get(16..16 + n)
+        .unwrap_or_default()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    String::from_utf16(&units).unwrap_or_else(|_| given.to_owned())
+}
