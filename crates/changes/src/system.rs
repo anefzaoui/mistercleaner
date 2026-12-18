@@ -276,15 +276,19 @@ pub trait System {
     /// 1. Walks from the volume's root to `path`, opening each folder relative to the one above
     ///    without following a link (`FILE_OPEN_REPARSE_POINT`): a reparse point anywhere on the
     ///    way, `path` included, is [`ErrorKind::AccessDenied`].
-    /// 2. Checks every folder from `%ProgramData%` (the first that standard accounts can't
-    ///    write) down to `path`: owner `SYSTEM`, `Administrators` or `TrustedInstaller`, and no
-    ///    entry granting anyone else a right to write, add, delete, change permissions or take
-    ///    ownership (a `Mister Cleaner` folder a standard program made first under
-    ///    `ProgramData` is its owner's). A missing folder is created on that handle, owned by
-    ///    `BUILTIN\Administrators`, with a protected DACL granting full control to `SYSTEM` and
-    ///    `Administrators` only. For `path` itself, the same for every folder and file in it
-    ///    that doesn't inherit. Anything else is [`ErrorKind::AccessDenied`] and nothing is
-    ///    changed: the engine doesn't open, and a person looks.
+    /// 2. Checks `%ProgramData%` and every folder below it down to `path`. `%ProgramData%`
+    ///    itself, where standard accounts may make files and folders on every Windows: owner
+    ///    `SYSTEM`, `Administrators` or `TrustedInstaller`, and no entry granting anyone else
+    ///    the right to rename or delete it, remove what it holds, change its permissions or
+    ///    take ownership. Each folder below it: the same owners, and no entry (inherit-only
+    ///    ones included) granting anyone else a right to write, add, delete, change
+    ///    permissions or take ownership (a `Mister Cleaner` folder a standard program made
+    ///    first under `ProgramData` is its owner's). A missing folder below it is created on
+    ///    that handle, owned by `BUILTIN\Administrators`, with a protected DACL granting full
+    ///    control to `SYSTEM` and `Administrators` only. For `path` itself, the same for every
+    ///    folder and file directly in it that doesn't only inherit its rule. Anything else is
+    ///    [`ErrorKind::AccessDenied`] and nothing is changed: the engine doesn't open, and a
+    ///    person looks.
     /// 3. Keeps the handles of `path` and of every folder above it open, without
     ///    `FILE_SHARE_DELETE`, for as long as the implementation lives (one per engine): none of
     ///    them can be renamed, removed or replaced by a junction while the engine works. With
