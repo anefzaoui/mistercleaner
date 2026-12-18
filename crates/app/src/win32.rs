@@ -1354,7 +1354,6 @@ fn reg_in(
     }
     // Room for the NUL a string may lack.
     let mut buf = vec![0u8; len as usize + 2];
-    let mut len = len;
     // SAFETY: as above, with `buf` of at least `len` bytes, which outlives the call.
     let r = unsafe {
         RegQueryValueExW(
