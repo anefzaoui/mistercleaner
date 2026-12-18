@@ -65,3 +65,59 @@ impl Harness {
         Id::unique("test list")
     }
 
+    /// One frame with `events`, `dt` seconds after the last.
+    fn frame_after(&mut self, dt: f64, mut events: Vec<Event>) -> Output {
+        self.time += dt;
+        // The keys held, as Windows reports them before the events.
+        events.insert(0, Event::ModifiersChanged(held(&events)));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let mut result = Output::default();
+        let mut painted = Vec::new();
+        let (rows, levels, menu, take_keys, bar, other) = (
+            self.rows.clone(),
+            self.levels.clone(),
+            self.menu.clone(),
+            self.take_keys,
+            self.bar,
+            self.other,
+        );
+        let st = &mut self.st;
+        let hidden = self.hidden;
+        let mut out = self.ctx.run_ui(input, |ui| {
+            if hidden {
+                return;
+            }
+            let list = List {
+                id: Harness::id(),
+                geo: geo(bar),
+                rows: &rows,
+                levels: &levels,
+                // A 12 px box, 2 px in from each row's left edge.
+                check_box: &|_, r: Rect| {
+                    Some(Rect::from_min_size(
+                        r.min + vec2(2.0, 3.0),
+                        vec2(12.0, 12.0),
+                    ))
+                },
+                name: &|id| ["apple", "banana", "cherry", "apricot"][id % 4].to_string(),
+                menu: &menu,
+                take_keys,
+            };
+            result = show(ui, st, &list, |_, v| painted.push(*v));
+            // Another control below the list, for the keyboard's Tab.
+            ui.interact(
+                Rect::from_min_size(pos2(0.0, 250.0), vec2(80.0, 20.0)),
+                other,
+                Sense::click(),
+            );
+        });
+        out.textures_delta.clear();
+        self.painted = painted;
+        result
+    }
+
