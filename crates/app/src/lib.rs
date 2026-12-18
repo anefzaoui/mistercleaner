@@ -313,5 +313,15 @@ mod tests {
         assert_eq!(role(&line("--section custom --dump-icons out")), Role::App);
         // The program's own name is never an argument.
         assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
+        // The restore point helper: in the first place, whatever follows (a command line it
+        // doesn't take ends the helper, never opens the window).
+        let helper = if cfg!(windows) {
+            Role::RestorePoint
+        } else {
+            Role::App
+        };
+        assert_eq!(role(&line("--restore-point Mister Cleaner")), helper);
+        assert_eq!(role(&line("--restore-point")), helper);
+        assert_eq!(role(&line("--section custom --restore-point x")), Role::App);
     }
 }
