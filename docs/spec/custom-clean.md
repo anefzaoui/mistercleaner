@@ -66,6 +66,11 @@ Download Manager's list:
   the panel's right edge) whenever its rows don't fit, with the numbers moved left by its width,
   and Copy (Ctrl+C or its menu): the selected rows as text, a line each, the cells apart by tabs,
   in the order shown.
+  **Our own design, not measured:** the reference's results with more rows than fit were never
+  observed, so this scroll bar, the columns moving left beside it, and the columns' places
+  (Item at x 345, the numbers' right edges at 790, 880 and 985) are ours, not a measured
+  layout. Don't treat them as pixel-exact against the reference; observe that state (in a VM)
+  before matching it.
 
 Untouched, with nothing changed by the pointer or the keys, the page is drawn pixel for pixel as
 before.
