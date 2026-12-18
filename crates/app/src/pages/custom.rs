@@ -586,6 +586,24 @@ fn results_id() -> egui::Id {
     egui::Id::unique("custom-results")
 }
 
+/// A finding's cells as the table shows them: the item (with what it had to leave out), its
+/// size, files and registry entries, or why it has none.
+fn cells(f: &Finding) -> Vec<String> {
+    let mut item = f.label.clone();
+    if f.skipped > 0 {
+        item.push_str(&format!(" ({} skipped)", count_text(f.skipped)));
+    }
+    if f.not_yet {
+        return vec![item, NOT_YET.to_string()];
+    }
+    vec![
+        item,
+        size_text(f.bytes),
+        count_text(f.files),
+        count_text(f.registry),
+    ]
+}
+
     let t = theme::get();
     let summary = match report.stopped {
         None => format!(
