@@ -628,6 +628,15 @@ pub struct License {
     pub channel: Option<String>,
     /// The key's last five characters: identifying.
     pub partial_key: Option<String>,
+    /// An evaluation's end (Windows 8 on), in seconds since 1970 and in local time.
+    pub eval_end: Option<i64>,
+    pub eval_end_local: Option<Stamp>,
+    /// A KMS client's server: the one set ("kms.example:1688") and the one found in DNS.
+    pub kms: Option<String>,
+    pub kms_found: Option<String>,
+    /// Minutes between a KMS client's renewals, and between its tries while not activated.
+    pub renewal_minutes: Option<i64>,
+    pub retry_minutes: Option<i64>,
 }
 
 /// A volume's BitLocker state (`Win32_EncryptableVolume`). Recovery keys are never read.
