@@ -305,8 +305,23 @@ fn a_dump_of_the_app_is_written() {
         .unwrap()
         .len();
     assert!(size > 1000, "a dump of {size} bytes");
+    // Never of this test program: writing a dump stops every other thread of the process it
+    // dumps, the tests running beside this one too (#94).
+    let dumped = dumped_process(&dir.path().join("test.dmp"));
+    assert_ne!(
+        dumped,
+        Some(std::process::id()),
+        "the test program dumped itself"
+    );
     drop(app);
     m.ended();
+}
+
+/// The process a dump was written of, as its own record says.
+fn dumped_process(dump: &Path) -> Option<u32> {
+    let dump = minidump::Minidump::read_path(dump).expect("a dump that reads");
+    let misc = dump.get_stream::<minidump::MinidumpMiscInfo>().ok()?;
+    misc.raw.process_id().copied()
 }
 
 /// A monitor that takes the dump request and never answers (stuck, or gone without closing)
