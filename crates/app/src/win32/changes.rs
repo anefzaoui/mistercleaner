@@ -2533,4 +2533,22 @@ impl System for Win32System {
             None => Ok(None),
         }
     }
+
+    fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>> {
+        let parts = Parts::of(path)?;
+        let mut here = open_root(&parts.root)?;
+        for (i, name) in parts.names.iter().enumerate() {
+            let next = match open_in(&here, name, &STEP) {
+                Ok(h) => h,
+                Err(e) if e.kind == ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            match kind_of(&next)? {
+                Kind::Link => return Ok(Some(parts.joined(i + 1))),
+                Kind::File => return Ok(None),
+                Kind::Folder => here = next,
+            }
+        }
+        Ok(None)
+    }
 }
