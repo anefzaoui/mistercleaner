@@ -14,6 +14,9 @@
 //! - `MCL_LIST_HEADER=<column>,hot|pressed`: that column's header drawn as under the pointer or
 //!   held.
 
+use egui::{Id, Ui};
+
+use super::{ListState, Look, Pick};
 
 fn switch(name: &str) -> Option<String> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
