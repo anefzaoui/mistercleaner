@@ -329,3 +329,12 @@ fn the_keys_keep_the_focused_row_in_view() {
     assert_eq!(h.st.scroll, 1, "one row on, as the focus left the page");
 }
 
+#[test]
+fn ctrl_a_selects_all() {
+    let mut h = Harness::new(6);
+    h.frame(vec![]);
+    h.click(at_row(2, 0, 80.0));
+    h.key_with(Key::A, CTRL);
+    assert_eq!(h.selected(), [0, 1, 2, 3, 4, 5]);
+}
+
