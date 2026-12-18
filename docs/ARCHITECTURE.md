@@ -437,8 +437,10 @@ definition two rows name counts for the first), and what it had to leave out (un
 folders, links, Mister Cleaner's own folders, paths it couldn't use), shown beside the row so a
 "0 bytes" isn't taken for empty. A panic inside either thread is caught and answered as a
 failure, and a thread that ends without an answer counts as one too: the log says why, the page
-says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Run
-Cleaner stays off until the change engine is wired to the system.
+says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Both
+threads, like the icon loader's and System Info's, fail a call on a drive with no media in it
+quietly (`win32::quiet_thread_errors`, for the calling thread only) instead of raising Windows'
+"No Disk" box. Run Cleaner stays off until the change engine is wired to the system.
 
 Each row that names a program or a Windows item shows its own icon (`icons.rs`, then
 `appicons.rs`): a group heading's in the left column, an item's between its check box and its
