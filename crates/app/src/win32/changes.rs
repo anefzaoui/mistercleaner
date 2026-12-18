@@ -1929,3 +1929,11 @@ const AT_TOP: u32 = {
     use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER};
     DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER
 };
+
+// ---- Restore points ----
+
+use windows_sys::Win32::System::Restore::{RESTOREPOINTINFOW, STATEMGRSTATUS};
+
+/// `SRSetRestorePointW`'s signature.
+type SetRestorePoint =
+    unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> i32;
