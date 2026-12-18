@@ -917,3 +917,91 @@ fn win11_more() -> Fake {
     );
     f
 }
+
+#[test]
+fn the_os_page_shows_everything_windows_says_about_itself() {
+    let p = page_of(&win11_more());
+    let v = |s: &str, l: &str| value(&p, s, l);
+    // Windows itself.
+    assert_eq!(v("Windows", "HAL"), "10.0.26100.2605");
+    assert!(v("Installed and started", "Installed").ends_with("days ago)"));
+    // The licence: its time left (10 days, less the 2 h 2 min since it was read at an hour
+    // of uptime),
+    // the evaluation's end, a KMS server (identifying), the key in the firmware.
+    assert_eq!(
+        v("Licence", "Time left"),
+        "9 days 21 h 58 min of the evaluation"
+    );
+    assert!(v("Licence", "Evaluation ends").contains("days left"));
+    assert_eq!(v("Licence", "KMS server"), "kms.corp.example:1688");
+    assert_eq!(v("Licence", "Renews every"), "7 days 0 h 0 min");
+    assert_eq!(
+        v("Licence", "Key in the firmware"),
+        "yes (the key itself is never read)"
+    );
+    // Security.
+    assert_eq!(
+        v("Security", "Antivirus"),
+        "Windows Defender: on, up to date"
+    );
+    assert_eq!(v("Security", "Microsoft Defender"), "on");
+    assert_eq!(v("Security", "Tamper protection"), "off");
+    assert_eq!(
+        v("Security", "Defender signatures"),
+        "1.421.123.0, 2 days old"
+    );
+    assert_eq!(v("Security", "Firewall, domain network"), "on");
+    assert_eq!(v("Security", "Firewall, private network"), "off");
+    assert_eq!(
+        v("Security", "Firewall, public network"),
+        "on (set by a policy)"
+    );
+    assert_eq!(
+        v("Security", "SmartScreen"),
+        "on: warns before unknown programs"
+    );
+    // Updates and servicing.
+    assert!(v("Updates", "Last checked").contains("ago"));
+    assert_eq!(v("Updates", "Servicing stack"), "10.0.26100.2600");
+    // Languages and region.
+    assert_eq!(
+        v("Language and time", "Display languages installed"),
+        "en-US, fr-FR"
+    );
+    assert_eq!(
+        v("Language and time", "Input languages"),
+        "French (0000040c); 00000409"
+    );
+    assert_eq!(v("Language and time", "Code pages"), "ANSI 1252, OEM 850");
+    assert_eq!(v("Language and time", "Country or region"), "Canada");
+    // Platforms.
+    assert_eq!(
+        v("Runtimes", "DirectX"),
+        "DirectX 12 (DirectX 9 runtime 4.09.00.0904)"
+    );
+    assert_eq!(v("Runtimes", "WSL"), "version 2.3.26.0");
+    assert_eq!(
+        v("Runtimes", "Linux distributions"),
+        "Ubuntu (WSL 2, default)"
+    );
+    assert_eq!(v("Runtimes", "Hyper-V"), "installed");
+    assert_eq!(v("Runtimes", "Virtual Machine Platform"), "on");
+    assert_eq!(
+        v("Runtimes", "Windows Subsystem for Android"),
+        "version 2407.40000.4.0"
+    );
+    // Power and recovery.
+    assert_eq!(v("Power and recovery", "Hibernation"), "on");
+    assert_eq!(v("Power and recovery", "Power plan"), "Balanced");
+    assert_eq!(
+        v("Power and recovery", "Crash dump"),
+        "automatic memory dump"
+    );
+    assert_eq!(v("Power and recovery", "System Restore"), "on for C:");
+    // The KMS server identifies the organisation, the region and the distributions' names
+    // the user: hidden from copies.
+    let hidden = copy::page_text(&p, true);
+    for id in ["kms.corp.example", "Canada", "Ubuntu"] {
+        assert!(!hidden.contains(id), "{id} not hidden:\n{hidden}");
+    }
+}
