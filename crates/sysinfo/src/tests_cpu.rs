@@ -824,6 +824,7 @@ fn the_summary_shows_each_items_live_values() {
             link_bps: 1_000_000_000,
             receive: 12.5 * 1024.0,
             send: 3.0 * 1024.0 * 1024.0,
+            device: Some(r"PCI\VEN_10EC&DEV_8125\01".into()),
         }],
         battery: Some(Battery {
             percent: Some(85),
@@ -869,6 +870,24 @@ fn the_summary_shows_each_items_live_values() {
     };
     assert_eq!(bar("In use"), Some(0.375));
     assert_eq!(bar("C: Windows (NTFS)"), Some(0.6));
+    // A connection shows its adapter's own icon, a drive letter its own key.
+    let icon_of = |label: &str| {
+        p.sections
+            .iter()
+            .flat_map(|s| &s.items)
+            .find_map(|i| match i {
+                Item::Row(r) if r.label == label => r.icon.clone(),
+                _ => None,
+            })
+    };
+    assert_eq!(
+        icon_of("Ethernet").as_deref(),
+        Some(r"device:PCI\VEN_10EC&DEV_8125\01")
+    );
+    assert_eq!(
+        icon_of("C: Windows (NTFS)").as_deref(),
+        Some(r"volume:fixed:C:\")
+    );
     // The CPU page's cores table gets a load column.
     let cpu_page = cpu::page(&f);
     let cores = cpu_page
