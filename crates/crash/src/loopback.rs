@@ -550,6 +550,15 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
         );
         return LoopAction::Continue;
     }
+    // Writing a dump stops every other thread of the process it dumps while it works: a dump is
+    // written from outside, never of the monitor's own process (a monitor told it watches
+    // itself, as a test's may be).
+    if req.process_id == std::process::id() {
+        tracing::error!(
+            "crash monitor: a dump of the monitor's own process was asked for: refused"
+        );
+        return LoopAction::Continue;
+    }
     let handler = shared.handler.as_ref();
     let (file, path) = match handler.create_minidump_file() {
         Ok(f) => f,
