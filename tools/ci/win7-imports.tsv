@@ -378,6 +378,7 @@ user32.dll	GetForegroundWindow	5.0	docs: sdk-api-src/content/winuser/nf-winuser-
 user32.dll	GetIconInfo	5.0	docs: sdk-api-src/content/winuser/nf-winuser-geticoninfo.md (Windows 2000 Professional [desktop apps only])
 user32.dll	GetKeyState	5.0	docs: sdk-api-src/content/winuser/nf-winuser-getkeystate.md (Windows 2000 Professional [desktop apps only])
 user32.dll	GetKeyboardLayout	5.0	docs: sdk-api-src/content/winuser/nf-winuser-getkeyboardlayout.md (Windows 2000 Professional [desktop apps only])
+user32.dll	GetKeyboardLayoutList	5.0	docs: sdk-api-src/content/winuser/nf-winuser-getkeyboardlayoutlist.md (Windows 2000 Professional [desktop apps only])
 user32.dll	GetKeyboardState	5.0	docs: sdk-api-src/content/winuser/nf-winuser-getkeyboardstate.md (Windows 2000 Professional [desktop apps only])
 user32.dll	GetMenu	5.0	docs: sdk-api-src/content/winuser/nf-winuser-getmenu.md (Windows 2000 Professional [desktop apps only])
 user32.dll	GetMonitorInfoW	5.0	docs: sdk-api-src/content/winuser/nf-winuser-getmonitorinfoa.md (Windows 2000 Professional [desktop apps only])
