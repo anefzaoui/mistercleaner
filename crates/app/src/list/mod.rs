@@ -168,3 +168,17 @@ pub struct List<'a> {
     pub take_keys: bool,
 }
 
+/// A row as the page paints it this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct RowView {
+    pub id: usize,
+    /// The row's rectangle (its right edge is the bar's left edge while the bar shows).
+    pub rect: Rect,
+    pub selected: bool,
+    /// The list has the keys: its selected rows in the selection colour.
+    pub active: bool,
+    pub hovered: bool,
+    /// Draw the focus mark around it (the focused row, the keyboard in use).
+    pub caret: bool,
+}
+
