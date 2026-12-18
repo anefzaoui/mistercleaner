@@ -1203,7 +1203,18 @@ mod tests {
 
     /// One frame of the page at 100 %, in a window of the app's size, with `events`.
     #[cfg(windows)]
-    fn frame(ctx: &egui::Context, st: &mut PageState, mut events: Vec<egui::Event>) {
+    fn frame(ctx: &egui::Context, st: &mut PageState, events: Vec<egui::Event>) {
+        frame_at(ctx, st, None, events);
+    }
+
+    /// One frame, at `time` seconds if given.
+    #[cfg(windows)]
+    fn frame_at(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        time: Option<f64>,
+        mut events: Vec<egui::Event>,
+    ) {
         // The keys held, as Windows reports them with the events.
         let modifiers = events
             .iter()
@@ -1216,6 +1227,7 @@ mod tests {
         events.insert(0, egui::Event::ModifiersChanged(modifiers));
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+            time,
             events,
             ..Default::default()
         };
