@@ -805,6 +805,34 @@ mod tests {
         assert!(spy.asked().contains(&"App Paths: msedge.exe".to_string()));
     }
 
+    /// A browser's install path under a variable redirected to a network share (HKCU\Environment
+    /// can point `LocalAppData` anywhere) is never touched; the local ones still are.
+    #[test]
+    fn a_variable_redirected_to_a_share_is_never_touched() {
+        let chrome = PROGRAMS
+            .iter()
+            .find(|p| p.group == "Google Chrome")
+            .unwrap();
+        let spy = Spy::default();
+        let env = Env::new()
+            .with("ProgramFiles", r"C:\Program Files")
+            .with("LocalAppData", r"\\203.0.113.5\share");
+        assert_eq!(first_file(chrome.exes, &env, &spy), None);
+        assert_eq!(
+            spy.asked(),
+            [r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
+        );
+        let spy = Spy {
+            files: true,
+            ..Default::default()
+        };
+        let env = Env::new()
+            .with("ProgramFiles", "//203.0.113.5/share")
+            .with("LocalAppData", r"\\?\UNC\203.0.113.5\share");
+        assert_eq!(first_file(chrome.exes, &env, &spy), None);
+        assert!(spy.asked().is_empty());
+    }
+
     /// The Applications tab on a test profile: each application's icon starts from the file its
     /// detection found in the profile, nothing from this PC (no App Paths name, no Uninstall
     /// entry), and the page's browsers' install paths are the profile's.
