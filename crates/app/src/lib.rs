@@ -355,4 +355,32 @@ mod tests {
         // The program's own name is never an argument.
         assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
     }
+
+    #[test]
+    fn the_size_switch_reads_width_by_height() {
+        if !cfg!(any(debug_assertions, feature = "dev")) {
+            assert_eq!(size_switch(Some("1008x669")), None);
+            return;
+        }
+        assert_eq!(size_switch(Some("1008x669")), Some([1008.0, 669.0]));
+        assert_eq!(size_switch(Some(" 1400 X 900 ")), Some([1400.0, 900.0]));
+        for bad in ["", "1008", "1008x", "x669", "wide", "100x669", "1008x5000"] {
+            assert_eq!(size_switch(Some(bad)), None, "{bad:?}");
+        }
+        assert_eq!(size_switch(None), None);
+    }
+
+    #[test]
+    fn the_smallest_size_stays_unless_a_smaller_one_is_asked() {
+        let default = [metrics::CLIENT_W, metrics::CLIENT_H];
+        assert_eq!(window_size(None), (default, default));
+        assert_eq!(
+            window_size(Some([1400.0, 900.0])),
+            ([1400.0, 900.0], default)
+        );
+        assert_eq!(
+            window_size(Some([1008.0, 669.0])),
+            ([1008.0, 669.0], [1008.0, 669.0])
+        );
+    }
 }
