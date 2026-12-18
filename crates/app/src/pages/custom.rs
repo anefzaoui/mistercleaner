@@ -253,18 +253,26 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             Row::Item {
                 label: name, icon, ..
             } => {
-                // The program's or Windows item's own icon, in the group icons' column, left of
-                // the check box; a part of its group's program (Firefox's Cookies) has none.
-                if let Some(k) = icon {
-                    crate::appicons::draw(ui, k, icon_rect(at(113.0, y)));
-                }
+                let layout = item_layout(icon.is_some());
                 let on = states.get(i).copied().unwrap_or(false);
-                px(ui, o.x + 135.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
-                px(ui, o.x + 136.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
+                px(ui, o.x + CHECK_X, o.y + y + 3.0, CHECK_W, CHECK_W, t.box_border);
+                px(
+                    ui,
+                    o.x + CHECK_X + 1.0,
+                    o.y + y + 4.0,
+                    CHECK_W - 2.0,
+                    CHECK_W - 2.0,
+                    t.box_fill,
+                );
                 if on {
                     for &(dx, dy, len) in TICK {
-                        px(ui, o.x + 138.0 + dx, o.y + y + 6.0 + dy, len, 1.0, t.tick);
+                        px(ui, o.x + CHECK_X + 3.0 + dx, o.y + y + 6.0 + dy, len, 1.0, t.tick);
                     }
+                }
+                // The program's or Windows item's own icon, between the check box and the name;
+                // a part of its group's program (Firefox's Cookies) has none.
+                if let (Some(k), Some(x)) = (icon, layout.icon) {
+                    crate::appicons::draw(ui, k, icon_rect(at(x, y)));
                 }
                 let w = text::width(ui, name, UI);
                 let (fg, bg) = if selected {
