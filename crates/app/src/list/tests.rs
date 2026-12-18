@@ -125,3 +125,15 @@ impl Harness {
         self.frame_after(1.0 / 60.0, events)
     }
 
+    fn press(&mut self, p: Pos2, button: PointerButton, modifiers: Modifiers) -> Output {
+        self.frame(vec![
+            Event::PointerMoved(p),
+            Event::PointerButton {
+                pos: p,
+                button,
+                pressed: true,
+                modifiers,
+            },
+        ])
+    }
+
