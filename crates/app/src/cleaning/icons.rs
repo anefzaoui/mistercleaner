@@ -258,3 +258,64 @@ fn program(name: &str, kind: Kind, detected: Option<PathBuf>, installed: &[Insta
     }
 }
 
+/// Gives the Applications tab's rows their icons, on `account`, from the definitions `defs` the
+/// rows were made from: the page's browsers' groups (their App Paths names and install paths on
+/// the account's own PC, their Uninstall entries), other browsers' headings and each application
+/// found (the file or folder its detection found, its Uninstall entry). Reads files and the
+/// registry: on the background thread that finds the applications, never the window's.
+pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installed: &[Installed]) {
+    let by_id: HashMap<&str, &Item> = defs.iter().map(|d| (d.id.as_str(), d)).collect();
+    let limits = Limits::default();
+    let found = |id: &str| -> Option<PathBuf> {
+        let d = by_id.get(id)?;
+        mcl_cleaners::detected_paths(d, &account.env, &limits, 1)
+            .into_iter()
+            .next()
+    };
+    // The detected file of each item row, for its heading's group above it too.
+    let mut first_found: HashMap<String, PathBuf> = HashMap::new();
+    for row in rows.iter_mut() {
+        if let Row::Item {
+            group,
+            label,
+            defs: ids,
+            icon,
+            ..
+        } = row
+            && !PROGRAMS.iter().any(|p| p.group == group)
+            && let [id] = ids.as_slice()
+        {
+            let detected = found(id);
+            if let Some(d) = &detected {
+                first_found
+                    .entry(group.clone())
+                    .or_insert_with(|| d.clone());
+            }
+            // A browser's entries are parts of it (its caches, its cookies): the browser's icon
+            // is on their heading, as on the page's own browser groups.
+            if catalog::kind_of(group) != catalog::Kind::Browser {
+                *icon = Some(program(label, kind_of(group, label), detected, installed));
+            }
+        }
+    }
+    for row in rows.iter_mut() {
+        let Row::Group { name, kind, icon } = row else {
+            continue;
+        };
+        if let Some(p) = PROGRAMS.iter().find(|p| p.group == name) {
+            let mut k = program(p.installed_as, Kind::Browser, None, installed);
+            k.name = name.clone();
+            if account.own {
+                k.app_path = Some(p.app_path.into());
+            }
+            k.exe = first_file(p.exes, &account.env);
+            *icon = Some(k);
+        } else if *kind == catalog::Kind::Browser {
+            let detected = first_found.get(name.as_str()).cloned();
+            let mut k = program(program_name(name), Kind::Browser, detected, installed);
+            k.name = name.clone();
+            *icon = Some(k);
+        }
+    }
+}
+
