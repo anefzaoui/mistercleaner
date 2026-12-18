@@ -3611,8 +3611,9 @@ fn wide_os(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().collect()
 }
 
-/// [`open_as_desktop`]'s COM calls, on the calling thread (made for them).
-fn desktop_shell_execute(target: &windows::core::BSTR) -> windows::core::Result<()> {
+/// [`open_as_desktop`]'s COM calls, on the calling thread (made for them). `target` is only
+/// lent to the COM scope; its error comes back as plain data (#108).
+fn desktop_shell_execute(target: &windows::core::BSTR) -> std::io::Result<()> {
     use windows::Win32::System::Variant::VARIANT;
     with_com(|| {
         let shell = desktop_shell()?;
@@ -3624,8 +3625,10 @@ fn desktop_shell_execute(target: &windows::core::BSTR) -> windows::core::Result<
 }
 
 /// `f` with COM started on this thread (a single-threaded apartment), ended after it: every
-/// interface `f` used is released by then.
-fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
+/// interface `f` used is released by then. Nothing of COM's leaves the scope (#108): `T` is
+/// `Copy`, which no interface, `BSTR` or `VARIANT` is, and an error comes back as plain data
+/// ([`com_error`]), made while COM is still started.
+fn with_com<T: Copy>(f: impl FnOnce() -> windows::core::Result<T>) -> std::io::Result<T> {
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
@@ -3638,9 +3641,23 @@ fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::R
         }
     }
     // SAFETY: no arguments but the apartment's kind; balanced by `Com`.
-    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+        .ok()
+        .map_err(com_error)?;
     let _com = Com;
-    f()
+    // Made plain before `_com` ends COM: a `windows::core::Error` holds the thread's error
+    // object (`IErrorInfo`), and releasing it after `CoUninitialize` can call into a DLL that
+    // is gone (an access violation).
+    f().map_err(com_error)
+}
+
+/// A COM error as plain data, its text and its code, holding no COM object: it can outlive the
+/// COM scope it was made in.
+fn com_error(e: windows::core::Error) -> std::io::Error {
+    let code = e.code().0 as u32;
+    let message = e.message();
+    drop(e);
+    std::io::Error::other(format!("{message} ({code:#010x})"))
 }
 
 /// The desktop's shell (`IShellDispatch2`), through the desktop window's shell view: an error
