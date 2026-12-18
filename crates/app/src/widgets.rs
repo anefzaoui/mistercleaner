@@ -73,8 +73,9 @@ pub fn button(ui: &mut Ui, r: Rect, label: &str, primary: bool, enabled: bool) -
     resp
 }
 
-/// A list view's header row with columns `(title, width)`.
-pub fn list_header(ui: &Ui, r: Rect, cols: &[(&str, f32)]) {
+/// A list view's header row: its background and the line below it, drawn first; its cells may
+/// then be lit or sorted ([`crate::list::header`]) before [`list_header_titles`] draws on them.
+pub fn list_header_back(ui: &Ui, r: Rect) {
     let t = theme::get();
     let p = ui.painter();
     p.rect_filled(r, 0.0, t.content_bg);
