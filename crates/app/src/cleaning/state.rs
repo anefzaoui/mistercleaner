@@ -295,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn ticks_follow_clicks_on_items_only() {
+    fn ticks_are_set_on_items_only() {
         let tmp = tempfile::tempdir().unwrap();
         let mut c = custom(tmp.path());
         let before = c.rows(Tab::Windows).1.to_vec();
