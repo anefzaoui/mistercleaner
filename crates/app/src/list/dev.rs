@@ -73,6 +73,7 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
                 x: x0,
                 row: st.scroll as f32 + (y0 - top) / row_h,
                 base: Vec::new(),
+                ends: Default::default(),
             });
             st.dev_box = Some(egui::pos2(x1, y1));
             super::take_keys(ui, id);

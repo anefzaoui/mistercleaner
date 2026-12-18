@@ -38,6 +38,8 @@ pub use dev::dev;
 pub use menu::Command;
 pub use selection::{Pick, Selection};
 
+use std::collections::HashMap;
+
 use egui::{
     Color32, Event, EventFilter, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Ui, pos2, vec2,
 };
@@ -140,13 +142,15 @@ pub struct ListState {
     dev_rows: (f32, f32),
 }
 
-/// A selection box: where it started (x in points, y in rows from the first row, fractional)
-/// and the rows that stay selected under it (with Ctrl, those selected before).
+/// A selection box: where it started (x in points, y in rows from the first row, fractional),
+/// the rows that stay selected under it (with Ctrl, those selected before), and where the rows'
+/// own content ends, for each row seen while it is dragged.
 #[derive(Clone, Debug)]
 struct Marquee {
     x: f32,
     row: f32,
     base: Vec<usize>,
+    ends: HashMap<usize, f32>,
 }
 
 /// How long the pointer rests on a row before its whole text shows (Windows' hover time).
@@ -511,11 +515,13 @@ pub fn show(
             } else {
                 Vec::new()
             },
+            ends: HashMap::new(),
         });
         st.marquee_rest = 0.0;
     }
     let mut marquee_rect = None;
-    if let Some(m) = &st.marquee {
+    if let Some(m) = &mut st.marquee {
+        m.ends.extend(ends.iter().copied());
         if let Some(p) = st.dev_box.or_else(|| ui.input(|i| i.pointer.latest_pos())) {
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             let max_scroll = n.saturating_sub(page);
