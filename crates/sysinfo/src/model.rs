@@ -223,6 +223,22 @@ impl Column {
         self.hint = Some(hint.into());
         self
     }
+
+    pub fn private(mut self) -> Column {
+        self.private = true;
+        self
+    }
+}
+
+impl Table {
+    pub fn new(columns: Vec<Column>, rows: Vec<Vec<String>>) -> Table {
+        Table {
+            columns,
+            rows,
+            ..Table::default()
+        }
+    }
+
 }
 
 impl Section {
