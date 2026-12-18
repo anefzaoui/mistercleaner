@@ -67,6 +67,35 @@ fn hiding_identifying_details_masks_only_private_values() {
     assert_eq!(text.replace("[hidden]", "ABC-123"), WHOLE);
 }
 
+/// A page with an identifying chip, an identifying cell and a column of them (the Network
+/// page's network names and addresses, the RAM page's module serial numbers).
+fn private_parts() -> Page {
+    Page {
+        id: "network".into(),
+        title: "Network".into(),
+        sections: vec![
+            Section::new("Wi-Fi").chips(
+                "Networks in range",
+                vec![Chip::plain("HomeNet-5G").private(), Chip::plain("802.11ax")],
+            ),
+            Section::new("Modules").table(
+                Table::new(
+                    vec![
+                        Column::new("Slot"),
+                        Column::new("Serial").private(),
+                        Column::new("Address"),
+                    ],
+                    vec![
+                        vec!["A1".into(), "SN-0001".into(), "10.0.0.7".into()],
+                        vec!["B1".into(), "SN-0002".into(), "none".into()],
+                    ],
+                )
+                .private_cell(0, 2),
+            ),
+        ],
+    }
+}
+
 #[test]
 fn a_section_a_row_a_value_and_a_table_row_copy_alone() {
     let p = fixture();
