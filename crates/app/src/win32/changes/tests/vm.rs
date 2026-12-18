@@ -20,7 +20,8 @@ use mcl_changes::{
 
 use super::super::Win32System;
 use super::{
-    Probe, TestKey, id_of, kind, sample_folder, sample_tree, sddl, snapshot, sz, unique, value,
+    Probe, TestKey, as_windows_writes, id_of, kind, sample_folder, sample_tree, sddl, snapshot, sz,
+    unique, value,
 };
 
 /// TrustedInstaller's SID.
@@ -445,8 +446,9 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
     let held = held_items(engine.holding_dir());
     assert!(held.len() >= 3, "{held:?}");
     let sys = Win32System::new();
+    let held_security = as_windows_writes(HELD_SECURITY);
     for item in &held {
-        assert_eq!(sddl(&sys, item), HELD_SECURITY, "{}", item.display());
+        assert_eq!(sddl(&sys, item), held_security, "{}", item.display());
     }
     let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
