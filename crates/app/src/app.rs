@@ -445,10 +445,12 @@ mod tests {
 
     #[test]
     fn the_version_line_is_mcl_versions_with_the_builds_bitness() {
-        let bits = if cfg!(target_pointer_width = "64") {
-            "(64-bit)"
-        } else {
-            "(32-bit)"
+        // Told by the size of a pointer, not by the code's own test: a 32-bit build that says
+        // 64-bit fails here (CI runs these tests in a 32-bit build too).
+        let bits = match std::mem::size_of::<usize>() {
+            8 => "(64-bit)",
+            4 => "(32-bit)",
+            n => panic!("a {n}-byte pointer"),
         };
         assert_eq!(
             version_line(),
@@ -458,12 +460,60 @@ mod tests {
     }
 
     #[test]
-    fn the_bottom_bar_shows_the_headers_version_then_the_link() {
-        let whole = format!("{}{UPDATE_LINK}", bottom_version());
-        assert_eq!(
-            whole,
-            format!("{} · Check for updates", version_line()),
-            "the bottom bar's text"
+    fn a_new_window_shows_the_version_line() {
+        let app = App::new(None, theme::Choice::Light);
+        assert_eq!(app.version, version_line(), "the window's version");
+    }
+
+    /// The strings one frame of the header and the bottom bar draws, in a window of the default
+    /// size, as `ui` lays them out.
+    fn drawn(app: &mut App) -> Vec<text::Seen> {
+        let ctx = egui::Context::default();
+        let size = vec2(m::CLIENT_W, m::CLIENT_H);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        text::take_drawn();
+        let mut out = ctx.run_ui(input, |ui| {
+            app.header(ui, Pos2::ZERO, size.x);
+            let bar = Rect::from_min_max(pos2(m::SIDEBAR_W, size.y - m::BOTTOM_H), size.to_pos2());
+            app.bottom_bar(ui, bar);
+        });
+        // No renderer takes the frame's textures (the texts' and the logo's): let them go.
+        out.textures_delta.clear();
+        text::take_drawn()
+    }
+
+    #[test]
+    fn the_header_and_the_bottom_bar_draw_the_windows_version() {
+        let mut app = App::new(None, theme::Choice::Light);
+        // Not this build's: what is drawn has to come from the window's version.
+        app.version = "v9.8.7-pre.6 (32-bit)".to_owned();
+        let texts = drawn(&mut app);
+        let bar_top = m::CLIENT_H - m::BOTTOM_H;
+        let header: Vec<&str> = texts
+            .iter()
+            .filter(|d| d.pos.y < m::HEADER_H)
+            .map(|d| d.text.as_str())
+            .collect();
+        let bar: Vec<&text::Seen> = texts.iter().filter(|d| d.pos.y >= bar_top).collect();
+        let bar_texts: Vec<&str> = bar.iter().map(|d| d.text.as_str()).collect();
+        assert!(
+            header.contains(&"v9.8.7-pre.6 (32-bit)"),
+            "the header draws {header:?}"
         );
+        assert_eq!(
+            bar_texts,
+            ["v9.8.7-pre.6 (32-bit) · ", "Check for updates"],
+            "the bottom bar draws"
+        );
+        // The version is plain dim text; only Check for updates is underlined, in the link's
+        // colour. The version ends left of the link, on its line.
+        let t = theme::get();
+        assert_eq!((bar[0].style, bar[0].fg), (UI, t.header_sub), "the version");
+        assert_eq!((bar[1].style, bar[1].fg), (LINK, t.link), "the link");
+        assert_eq!(bar[0].pos.y, bar[1].pos.y, "one line");
+        assert!(bar[0].pos.x < bar[1].pos.x, "the version left of the link");
     }
 }
