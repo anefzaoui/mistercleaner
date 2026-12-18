@@ -16,9 +16,15 @@ struct Heard {
 struct Record(Arc<Mutex<Heard>>, PathBuf);
 
 impl Handler for Record {
+    /// A new file for each dump (`test-1.dmp`, `test-2.dmp`...): a file just written may still
+    /// be held open by another program (an antivirus scanning it), so it isn't written over.
     fn create_minidump_file(&self) -> io::Result<(File, PathBuf)> {
-        self.0.lock().unwrap().files += 1;
-        let path = self.1.join("test.dmp");
+        let n = {
+            let mut h = self.0.lock().unwrap();
+            h.files += 1;
+            h.files
+        };
+        let path = self.1.join(format!("test-{n}.dmp"));
         Ok((File::create(&path)?, path))
     }
     fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
@@ -308,7 +314,7 @@ fn a_dump_of_the_app_is_written() {
     let app = m.client();
     app.request_dump(&context(child.id())).unwrap();
     assert_eq!(m.heard.lock().unwrap().dumps, 1);
-    let size = std::fs::metadata(dir.path().join("test.dmp"))
+    let size = std::fs::metadata(dir.path().join("test-1.dmp"))
         .unwrap()
         .len();
     assert!(size > 1000, "a dump of {size} bytes");
@@ -328,12 +334,14 @@ fn the_connection_lives_on_after_a_dump() {
     app.send_message(7, b"after the first dump").unwrap();
     app.ping().unwrap();
     app.request_dump(&context(child.id())).unwrap();
-    {
+    // Read, then checked with the lock released (a failed check doesn't poison it).
+    let (files, dumps, messages, disconnected) = {
         let h = m.heard.lock().unwrap();
-        assert_eq!(h.dumps, 2, "the second dump wasn't written");
-        assert_eq!(h.messages, vec![(7, b"after the first dump".to_vec())]);
-        assert_eq!(h.disconnected, 0, "the connection closed after its dump");
-    }
+        (h.files, h.dumps, h.messages.clone(), h.disconnected)
+    };
+    assert_eq!((files, dumps), (2, 2), "the second dump wasn't written");
+    assert_eq!(messages, vec![(7, b"after the first dump".to_vec())]);
+    assert_eq!(disconnected, 0, "the connection closed after its dump");
     drop(app);
     let h = m.ended();
     let h = h.lock().unwrap();
