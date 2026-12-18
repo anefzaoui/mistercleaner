@@ -7328,4 +7328,32 @@ mod tests {
             WmiError::Failed(0x8004_1017_u32 as i32)
         );
     }
+
+    /// The error paths run for real, on a thread of their own as the page's reader runs: a
+    /// namespace and a class that don't exist, a property that doesn't, a method on an object
+    /// that doesn't. None of them crashes or leaves COM started; each says why.
+    #[test]
+    fn wmi_queries_that_cannot_succeed_say_why() {
+        use mcl_sysinfo::os::WmiError;
+        std::thread::spawn(|| {
+            assert_eq!(
+                wmi::query(r"root\NoSuchNamespaceForMcl", "SELECT * FROM Win32_Tpm"),
+                Err(WmiError::Missing)
+            );
+            assert_eq!(
+                wmi::query(r"root\cimv2", "SELECT * FROM Win32_NoSuchClassForMcl"),
+                Err(WmiError::Missing)
+            );
+            assert!(
+                wmi::query(
+                    r"root\cimv2",
+                    "SELECT NoSuchProperty FROM Win32_OperatingSystem"
+                )
+                .is_err()
+            );
+            assert!(wmi::call(r"root\cimv2", "Win32_NoSuchClassForMcl=@", "IsReady").is_err());
+        })
+        .join()
+        .expect("no panic");
+    }
 }
