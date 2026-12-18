@@ -154,3 +154,7 @@ impl Harness {
         merge(pressed, released)
     }
 
+    fn click(&mut self, p: Pos2) -> Output {
+        self.click_with(p, Modifiers::NONE)
+    }
+
