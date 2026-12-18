@@ -1219,6 +1219,11 @@ pub fn page(f: &BoardFacts) -> Page {
                 ]
             })
             .collect();
+        let icons = f
+            .onboard
+            .iter()
+            .map(|d| Some(onboard_icon(d, f.pci.as_deref())))
+            .collect();
         sections.push(
             Section::new("Built-in devices").table(
                 Table::new(
@@ -1230,6 +1235,7 @@ pub fn page(f: &BoardFacts) -> Page {
                     ],
                     rows,
                 )
+                .icons(icons)
                 .source(FIRMWARE),
             ),
         );
