@@ -34,7 +34,7 @@
 //! connection that asked for a dump stays open, as the app may live on after it (a freeze).
 
 use std::fs::File;
-use std::io::{self, IoSlice, Read, Write};
+use std::io::{self, IoSlice, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -598,6 +598,40 @@ fn transient(e: &io::Error) -> bool {
         e.raw_os_error(),
         Some(c) if [BAD_LENGTH, PARTIAL_COPY, hresult(BAD_LENGTH), hresult(PARTIAL_COPY)].contains(&c)
     )
+}
+
+/// A dump, tried again while it fails for a [`transient`] reason, at most [`DUMP_TRIES`] times in
+/// all, the file emptied before each new try; each failed try is logged. Any other failure, or
+/// the last try's, is the dump's.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn tried(mut file: File, mut once: impl FnMut(&mut File) -> io::Result<()>) -> Result<File, String> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let e = match once(&mut file) {
+            Ok(()) => {
+                if tries > 1 {
+                    tracing::info!("crash monitor: the dump was written at try {tries}");
+                }
+                return Ok(file);
+            }
+            Err(e) => e,
+        };
+        if tries >= DUMP_TRIES || !transient(&e) {
+            return Err(if tries > 1 {
+                format!("{e} (after {tries} tries)")
+            } else {
+                e.to_string()
+            });
+        }
+        tracing::warn!("crash monitor: try {tries} of the dump failed ({e}); trying again");
+        let emptied = file.set_len(0).and_then(|()| file.seek(SeekFrom::Start(0)));
+        if let Err(empty) = emptied {
+            return Err(format!(
+                "{e}, and the file couldn't be emptied for another try: {empty}"
+            ));
+        }
+    }
 }
 
 /// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
