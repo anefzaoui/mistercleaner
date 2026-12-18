@@ -897,7 +897,7 @@ pub fn page(f: &CpuFacts) -> Page {
                 ]
             })
             .collect();
-        s = s.table(Table::new(cols, rows));
+        s = s.table(Table::new(cols, rows).source("Windows"));
         sections.push(s);
     }
 
