@@ -4,6 +4,7 @@
 use egui::{Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
+use crate::metrics::Place;
 use super::custom::{GroupIcon, ROW_H, TICK, button, button_off, group_icon, px};
 use crate::list::{self, BarShow, Command, Geometry, List};
 use crate::text::{self, UI, UI_BOLD};
@@ -169,8 +170,10 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
 
 pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let t = theme::get();
-    let o = r.min - vec2(106.0, 60.0);
-    let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
+    // Measured from the top-left, or kept at their distance from the bottom-right (metrics.rs).
+    let p = Place::new(r);
+    let o = p.origin();
+    let at = |x: f32, y: f32| p.at(x, y);
 
     // Left column: one group, "Registry Cleaner", and its check boxes. The tree sits 2 px right of
     // Custom Clean's.
