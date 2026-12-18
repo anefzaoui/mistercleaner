@@ -98,3 +98,30 @@ pub fn windows(rows: &mut [Row]) {
     }
 }
 
+/// A program the Applications tab has a group of its own for (the page's browsers): its App
+/// Paths name, where it installs, and its name in the Uninstall entries.
+struct Program {
+    group: &'static str,
+    app_path: &'static str,
+    exes: &'static [&'static str],
+    installed_as: &'static str,
+}
+
+const PROGRAMS: &[Program] = &[
+    Program {
+        group: "Firefox",
+        app_path: "firefox.exe",
+        exes: &[r"%ProgramFiles%\Mozilla Firefox\firefox.exe"],
+        installed_as: "Mozilla Firefox",
+    },
+    Program {
+        group: "Google Chrome",
+        app_path: "chrome.exe",
+        exes: &[
+            r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+            r"%LocalAppData%\Google\Chrome\Application\chrome.exe",
+        ],
+        installed_as: "Google Chrome",
+    },
+];
+
