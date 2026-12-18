@@ -442,13 +442,26 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
         .run(&preview, &mut |_: &mcl_changes::SysError| true)
         .expect("batch runs");
     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
-    // Each held item is the Administrators' and the system's alone while held.
+    // Each held item is the Administrators' and the system's alone while held: the two moved
+    // in are given the held security, the truncation's copy the holding folder's rule.
     let held = held_items(engine.holding_dir());
-    assert!(held.len() >= 3, "{held:?}");
+    assert_eq!(held.len(), 3, "{held:?}");
     let sys = Win32System::new();
     let held_security = as_windows_writes(HELD_SECURITY);
-    for item in &held {
-        assert_eq!(sddl(&sys, item), held_security, "{}", item.display());
+    let (moved, copies): (Vec<_>, Vec<_>) = held
+        .iter()
+        .map(|item| (item, sddl(&sys, item)))
+        .partition(|(_, s)| *s == held_security);
+    assert_eq!(moved.len(), 2, "{moved:?} {copies:?}");
+    for (item, s) in &copies {
+        let aces: Vec<&str> = s[s.find("D:").unwrap()..].split('(').skip(1).collect();
+        let admins_only =
+            |a: &&str| a.starts_with("A;ID;") && (a.ends_with(";;;BA)") || a.ends_with(";;;SY)"));
+        assert!(
+            !aces.is_empty() && aces.iter().all(admins_only),
+            "{}: {s}",
+            item.display()
+        );
     }
     let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
