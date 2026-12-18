@@ -24,7 +24,8 @@ struct Fake {
 
 impl Fake {
     fn set(&mut self, key: &str, value: &str, v: RegValue) {
-        self.reg.insert((key.to_lowercase(), value.to_lowercase()), v);
+        self.reg
+            .insert((key.to_lowercase(), value.to_lowercase()), v);
     }
     fn s(&mut self, key: &str, value: &str, v: &str) {
         self.set(key, value, RegValue::Str(v.into()));
@@ -43,10 +44,14 @@ impl OsSystem for Fake {
             View::Native => &self.reg,
             View::Wow32 => &self.reg32,
         };
-        map.get(&(key.to_lowercase(), value.to_lowercase())).cloned()
+        map.get(&(key.to_lowercase(), value.to_lowercase()))
+            .cloned()
     }
     fn subkeys(&self, _view: View, key: &str) -> Vec<String> {
-        self.keys.get(&key.to_lowercase()).cloned().unwrap_or_default()
+        self.keys
+            .get(&key.to_lowercase())
+            .cloned()
+            .unwrap_or_default()
     }
     fn value_names(&self, view: View, key: &str) -> Vec<String> {
         let map = match view {
@@ -134,7 +139,13 @@ impl OsSystem for Fake {
     }
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
         self.asked.borrow_mut().push(format!("{namespace}|{query}"));
-        let class = query.split(" FROM ").nth(1).unwrap_or("").split_whitespace().next().unwrap_or("");
+        let class = query
+            .split(" FROM ")
+            .nth(1)
+            .unwrap_or("")
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
         self.wmi.get(class).cloned().unwrap_or(Ok(Vec::new()))
     }
     fn wmi_call(&self, _namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError> {
@@ -145,7 +156,10 @@ impl OsSystem for Fake {
 }
 
 fn row(props: &[(&str, Wmi)]) -> WmiRow {
-    props.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    props
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 /// A Windows 11 24H2 PC.
@@ -160,18 +174,45 @@ fn win11() -> Fake {
     f.d(CV, "UBR", 2605);
     f.s(CV, "BuildLabEx", "26100.1.amd64fre.ge_release.240331-1435");
     f.s(CV, "InstallationType", "Client");
-    f.set(CV, "InstallTime", RegValue::Qword((1_765_000_000 + 11_644_473_600) * 10_000_000));
+    f.set(
+        CV,
+        "InstallTime",
+        RegValue::Qword((1_765_000_000 + 11_644_473_600) * 10_000_000),
+    );
     f.s(CV, "RegisteredOwner", "Owner Name");
     f.s(CV, "ProductId", "00330-80000-00000-AA111");
     f.keys.insert(
         r"system\setup".into(),
-        vec!["Source OS (Updated on 5/1/2025 10:00:00)".into(), "Status".into()],
+        vec![
+            "Source OS (Updated on 5/1/2025 10:00:00)".into(),
+            "Status".into(),
+        ],
     );
-    f.d(r"SYSTEM\Setup\Source OS (Updated on 5/1/2025 10:00:00)", "InstallDate", 1_700_000_000);
-    f.d(r"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled", 1);
-    f.d(r"SYSTEM\CurrentControlSet\Control\Session Manager\Power", "HiberbootEnabled", 1);
-    f.d(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release", 533_320);
-    f.d(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5", "Install", 1);
+    f.d(
+        r"SYSTEM\Setup\Source OS (Updated on 5/1/2025 10:00:00)",
+        "InstallDate",
+        1_700_000_000,
+    );
+    f.d(
+        r"SYSTEM\CurrentControlSet\Control\SecureBoot\State",
+        "UEFISecureBootEnabled",
+        1,
+    );
+    f.d(
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Power",
+        "HiberbootEnabled",
+        1,
+    );
+    f.d(
+        r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full",
+        "Release",
+        533_320,
+    );
+    f.d(
+        r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5",
+        "Install",
+        1,
+    );
     f.d(r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5", "SP", 1);
     f.reg32.insert(
         (
@@ -187,7 +228,11 @@ fn win11() -> Fake {
         ),
         RegValue::Dword(1),
     );
-    f.s(r"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine", "PowerShellVersion", "5.1.26100.1");
+    f.s(
+        r"SOFTWARE\Microsoft\PowerShell\3\PowerShellEngine",
+        "PowerShellVersion",
+        "5.1.26100.1",
+    );
     f.set(
         r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
         "PagingFiles",
@@ -197,9 +242,21 @@ fn win11() -> Fake {
     f.d(pol, "EnableLUA", 1);
     f.d(pol, "ConsentPromptBehaviorAdmin", 5);
     f.d(pol, "PromptOnSecureDesktop", 1);
-    f.d(r"SYSTEM\CurrentControlSet\Control\CI\Policy", "VerifiedAndReputablePolicyState", 0);
-    f.s(r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters", "NtpServer", "time.windows.com,0x9");
-    f.s(r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters", "Type", "NTP");
+    f.d(
+        r"SYSTEM\CurrentControlSet\Control\CI\Policy",
+        "VerifiedAndReputablePolicyState",
+        0,
+    );
+    f.s(
+        r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters",
+        "NtpServer",
+        "time.windows.com,0x9",
+    );
+    f.s(
+        r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters",
+        "Type",
+        "NTP",
+    );
     f.s(
         &format!(r"{CV}\Time Zones\Romance Standard Time"),
         "Display",
@@ -213,7 +270,10 @@ fn win11() -> Fake {
         "SoftwareLicensingProduct".into(),
         Ok(vec![row(&[
             ("Name", Wmi::Text("Windows(R), Professional edition".into())),
-            ("Description", Wmi::Text("Windows(R) Operating System, RETAIL channel".into())),
+            (
+                "Description",
+                Wmi::Text("Windows(R) Operating System, RETAIL channel".into()),
+            ),
             ("LicenseStatus", Wmi::Int(1)),
             ("GracePeriodRemaining", Wmi::Int(0)),
             ("PartialProductKey", Wmi::Text("3V66T".into())),
@@ -236,13 +296,19 @@ fn win11() -> Fake {
             ("VirtualizationBasedSecurityStatus", Wmi::Int(2)),
             ("SecurityServicesConfigured", Wmi::List(vec![Wmi::Int(2)])),
             ("SecurityServicesRunning", Wmi::List(vec![Wmi::Int(2)])),
-            ("AvailableSecurityProperties", Wmi::List(vec![Wmi::Int(1), Wmi::Int(2), Wmi::Int(3)])),
+            (
+                "AvailableSecurityProperties",
+                Wmi::List(vec![Wmi::Int(1), Wmi::Int(2), Wmi::Int(3)]),
+            ),
         ])]),
     );
     f.wmi.insert(
         "Win32_Tpm".into(),
         Ok(vec![row(&[
-            ("__PATH", Wmi::Text(r"\\PC\root\CIMV2\Security\MicrosoftTpm:Win32_Tpm=@".into())),
+            (
+                "__PATH",
+                Wmi::Text(r"\\PC\root\CIMV2\Security\MicrosoftTpm:Win32_Tpm=@".into()),
+            ),
             ("__RELPATH", Wmi::Text("Win32_Tpm=@".into())),
             ("SpecVersion", Wmi::Text("2.0, 0, 1.59".into())),
             ("ManufacturerIdTxt", Wmi::Text("INTC".into())),
@@ -327,10 +393,16 @@ fn the_os_page_shows_windows_its_install_and_its_start() {
     assert_eq!(value(&p, "Windows", "Build"), "26100.2605");
     assert_eq!(value(&p, "Windows", "Architecture"), "64-bit (x64)");
     assert_eq!(value(&p, "Windows", "Product type"), "48 (0x30)");
-    assert_eq!(value(&p, "Installed and started", "Running for"), "3 h 2 min");
+    assert_eq!(
+        value(&p, "Installed and started", "Running for"),
+        "3 h 2 min"
+    );
     assert_eq!(value(&p, "Installed and started", "Fast Startup"), "on");
     assert_eq!(value(&p, "Installed and started", "Firmware"), "UEFI");
-    assert_eq!(value(&p, "Installed and started", "Waiting for a restart"), "Windows Update");
+    assert_eq!(
+        value(&p, "Installed and started", "Waiting for a restart"),
+        "Windows Update"
+    );
     // The first install is older than the last feature update's.
     let installed = value(&p, "Installed and started", "Installed");
     let first = value(&p, "Installed and started", "First installed");
@@ -346,8 +418,14 @@ fn the_os_page_shows_its_licence_security_and_settings() {
     assert_eq!(value(&p, "Security", "Secure Boot"), "on");
     assert_eq!(value(&p, "Security", "TPM"), "version 2.0, present and on");
     assert_eq!(value(&p, "Security", "TPM ready"), "yes");
-    assert_eq!(value(&p, "Security", "BitLocker on C:"), "on, fully encrypted, XTS-AES 128");
-    assert_eq!(value(&p, "Security", "Virtualization-based security"), "running");
+    assert_eq!(
+        value(&p, "Security", "BitLocker on C:"),
+        "on, fully encrypted, XTS-AES 128"
+    );
+    assert_eq!(
+        value(&p, "Security", "Virtualization-based security"),
+        "running"
+    );
     assert_eq!(value(&p, "Security", "Memory integrity"), "running");
     assert_eq!(value(&p, "Security", "Credential Guard"), "off");
     assert_eq!(value(&p, "Security", "Kernel DMA protection"), "on");
@@ -360,19 +438,46 @@ fn the_os_page_shows_its_licence_security_and_settings() {
         value(&p, "Security", "Data Execution Prevention"),
         "on for Windows' own programs (the default)"
     );
-    assert_eq!(value(&p, "Language and time", "Time zone"), "(UTC+01:00) Brussels, Copenhagen, Madrid, Paris");
-    assert_eq!(value(&p, "Language and time", "Now"), "UTC+01:00, standard time");
-    assert_eq!(value(&p, "Language and time", "Time server"), "time.windows.com");
+    assert_eq!(
+        value(&p, "Language and time", "Time zone"),
+        "(UTC+01:00) Brussels, Copenhagen, Madrid, Paris"
+    );
+    assert_eq!(
+        value(&p, "Language and time", "Now"),
+        "UTC+01:00, standard time"
+    );
+    assert_eq!(
+        value(&p, "Language and time", "Time server"),
+        "time.windows.com"
+    );
     assert_eq!(value(&p, "Folders", "System drive"), "C:");
-    assert_eq!(value(&p, "Runtimes", ".NET Framework"), "4.8.1 (release 533320), 3.5 SP1");
-    assert_eq!(value(&p, "Runtimes", ".NET"), "NETCore 8.0.11 (x64), NETCore 8.0.2 (x64)");
-    assert_eq!(value(&p, "Runtimes", "PowerShell"), "Windows PowerShell 5.1.26100.1");
-    assert_eq!(value(&p, "Page files", "Setting"), "sized by Windows, on every drive");
-    assert_eq!(value(&p, "Page files", r"C:\pagefile.sys"), "1 GB of 8 GB (12 %), peak 2 GB");
+    assert_eq!(
+        value(&p, "Runtimes", ".NET Framework"),
+        "4.8.1 (release 533320), 3.5 SP1"
+    );
+    assert_eq!(
+        value(&p, "Runtimes", ".NET"),
+        "NETCore 8.0.11 (x64), NETCore 8.0.2 (x64)"
+    );
+    assert_eq!(
+        value(&p, "Runtimes", "PowerShell"),
+        "Windows PowerShell 5.1.26100.1"
+    );
+    assert_eq!(
+        value(&p, "Page files", "Setting"),
+        "sized by Windows, on every drive"
+    );
+    assert_eq!(
+        value(&p, "Page files", r"C:\pagefile.sys"),
+        "1 GB of 8 GB (12 %), peak 2 GB"
+    );
     assert_eq!(value(&p, "Updates", "Installed updates"), "2 updates");
     assert_eq!(value(&p, "Running now", "Processes"), "312");
     let text = copy::page_text(&p, false);
-    assert!(text.contains("KB5050002  Security Update  not reported"), "{text}");
+    assert!(
+        text.contains("KB5050002  Security Update  not reported"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -380,7 +485,14 @@ fn identifying_details_are_hidden_from_copies() {
     let p = page_of(&win11());
     let shown = copy::page_text(&p, false);
     let hidden = copy::page_text(&p, true);
-    for id in ["Owner Name", "00330-80000-00000-AA111", "3V66T", "DESKTOP-NAME1", "someone", "WORKGROUP"] {
+    for id in [
+        "Owner Name",
+        "00330-80000-00000-AA111",
+        "3V66T",
+        "DESKTOP-NAME1",
+        "someone",
+        "WORKGROUP",
+    ] {
         assert!(shown.contains(id), "{id} not shown:\n{shown}");
         assert!(!hidden.contains(id), "{id} not hidden:\n{hidden}");
     }
@@ -400,7 +512,11 @@ fn no_query_asks_for_win32_product() {
     let _ = os::read_slow(&f, 26100);
     let asked = f.asked.borrow();
     assert_eq!(asked.len(), 6);
-    assert!(asked.iter().all(|q| !q.to_ascii_lowercase().contains("win32_product")));
+    assert!(
+        asked
+            .iter()
+            .all(|q| !q.to_ascii_lowercase().contains("win32_product"))
+    );
 }
 
 /// A Windows 7 SP1 PC: no Secure Boot, Fast Startup, Device Guard, DMA protection or Smart App
@@ -412,17 +528,26 @@ fn win7() -> Fake {
     };
     f.s(CV, "ProductName", "Windows 7 Professional");
     f.s(CV, "CSDVersion", "Service Pack 1");
-    f.s(CV, "BuildLabEx", "7601.24545.amd64fre.win7sp1_ldr_escrow.200102-1707");
+    f.s(
+        CV,
+        "BuildLabEx",
+        "7601.24545.amd64fre.win7sp1_ldr_escrow.200102-1707",
+    );
     f.d(CV, "InstallDate", 1_400_000_000);
     f.wmi.insert(
         "SoftwareLicensingProduct".into(),
         Ok(vec![row(&[
-            ("Description", Wmi::Text("Windows Operating System, OEM_SLP channel".into())),
+            (
+                "Description",
+                Wmi::Text("Windows Operating System, OEM_SLP channel".into()),
+            ),
             ("LicenseStatus", Wmi::Int(1)),
         ])]),
     );
-    f.wmi.insert("Win32_DeviceGuard".into(), Err(WmiError::Missing));
-    f.wmi.insert("Win32_EncryptableVolume".into(), Err(WmiError::Missing));
+    f.wmi
+        .insert("Win32_DeviceGuard".into(), Err(WmiError::Missing));
+    f.wmi
+        .insert("Win32_EncryptableVolume".into(), Err(WmiError::Missing));
     f
 }
 
@@ -436,17 +561,44 @@ fn windows_7_says_what_it_cannot_tell() {
     assert_eq!(value(&p, "Windows", "Version"), "Service Pack 1");
     assert_eq!(value(&p, "Windows", "Build"), "7601.24545");
     assert_eq!(value(&p, "Licence", "Channel"), "OEM_SLP");
-    assert_eq!(value(&p, "Security", "Secure Boot"), "not supported by Windows 7");
-    assert_eq!(value(&p, "Installed and started", "Fast Startup"), "not available on Windows 7");
-    assert_eq!(value(&p, "Security", "Virtualization-based security"), "not available on Windows 7");
-    assert_eq!(value(&p, "Security", "Kernel DMA protection"), "not available on Windows 7");
-    assert_eq!(value(&p, "Security", "Smart App Control"), "not available before Windows 11 22H2");
-    assert_eq!(value(&p, "Security", "BitLocker"), "not available on this edition of Windows");
-    assert_eq!(value(&p, "Security", "Developer Mode"), "not available before Windows 10");
-    assert_eq!(value(&p, "Windows", "Composition edition"), "not used before Windows 10");
+    assert_eq!(
+        value(&p, "Security", "Secure Boot"),
+        "not supported by Windows 7"
+    );
+    assert_eq!(
+        value(&p, "Installed and started", "Fast Startup"),
+        "not available on Windows 7"
+    );
+    assert_eq!(
+        value(&p, "Security", "Virtualization-based security"),
+        "not available on Windows 7"
+    );
+    assert_eq!(
+        value(&p, "Security", "Kernel DMA protection"),
+        "not available on Windows 7"
+    );
+    assert_eq!(
+        value(&p, "Security", "Smart App Control"),
+        "not available before Windows 11 22H2"
+    );
+    assert_eq!(
+        value(&p, "Security", "BitLocker"),
+        "not available on this edition of Windows"
+    );
+    assert_eq!(
+        value(&p, "Security", "Developer Mode"),
+        "not available before Windows 10"
+    );
+    assert_eq!(
+        value(&p, "Windows", "Composition edition"),
+        "not used before Windows 10"
+    );
     // Windows 7's licence query has no channel property (it would fail there).
     let asked = f.asked.borrow();
-    let lic = asked.iter().find(|q| q.contains("SoftwareLicensingProduct")).unwrap();
+    let lic = asked
+        .iter()
+        .find(|q| q.contains("SoftwareLicensingProduct"))
+        .unwrap();
     assert!(!lic.contains("ProductKeyChannel"), "{lic}");
 }
 
@@ -470,10 +622,17 @@ fn slow_facts_waiting_failing_or_timing_out_say_so() {
     // One query failing leaves only its part saying why.
     let mut f = win11();
     f.wmi.insert("Win32_Tpm".into(), Err(WmiError::Denied));
-    f.wmi.insert("Win32_QuickFixEngineering".into(), Err(WmiError::TimedOut));
+    f.wmi
+        .insert("Win32_QuickFixEngineering".into(), Err(WmiError::TimedOut));
     let p = page_of(&f);
-    assert_eq!(value(&p, "Security", "TPM"), "Windows refused to tell (access denied)");
-    assert_eq!(value(&p, "Updates", "Installed updates"), summary::TIMED_OUT);
+    assert_eq!(
+        value(&p, "Security", "TPM"),
+        "Windows refused to tell (access denied)"
+    );
+    assert_eq!(
+        value(&p, "Updates", "Installed updates"),
+        summary::TIMED_OUT
+    );
     assert_eq!(value(&p, "Licence", "Activation"), "activated");
     // The quick facts still being read.
     let p = os::page(Got::Reading, Got::Reading, None);
@@ -483,12 +642,24 @@ fn slow_facts_waiting_failing_or_timing_out_say_so() {
 
 #[test]
 fn every_row_says_something() {
-    for f in [win11(), win7(), Fake { version: (10, 0, 19045), ..Fake::default() }] {
+    for f in [
+        win11(),
+        win7(),
+        Fake {
+            version: (10, 0, 19045),
+            ..Fake::default()
+        },
+    ] {
         let p = page_of(&f);
         for s in &p.sections {
             for i in &s.items {
                 if let Item::Row(r) = i {
-                    assert!(!r.value.trim().is_empty(), "{}: {} is blank", s.title, r.label);
+                    assert!(
+                        !r.value.trim().is_empty(),
+                        "{}: {} is blank",
+                        s.title,
+                        r.label
+                    );
                 }
             }
         }
@@ -503,19 +674,56 @@ fn values_read_as_people_write_them() {
     assert_eq!(os::utc_offset(-330), "UTC+05:30");
     assert_eq!(os::utc_offset(300), "UTC-05:00");
     assert_eq!(os::utc_offset(0), "UTC+00:00");
-    assert_eq!(os::time_server("time.windows.com,0x9 pool.ntp.org,0x8"), "time.windows.com, pool.ntp.org");
-    assert_eq!(os::paging_text(&[r"C:\pagefile.sys 0 0".into()]), r"C:\pagefile.sys: sized by Windows");
-    assert_eq!(os::paging_text(&[r"D:\pagefile.sys 1024 4096".into()]), r"D:\pagefile.sys: 1024 to 4096 MB");
+    assert_eq!(
+        os::time_server("time.windows.com,0x9 pool.ntp.org,0x8"),
+        "time.windows.com, pool.ntp.org"
+    );
+    assert_eq!(
+        os::paging_text(&[r"C:\pagefile.sys 0 0".into()]),
+        r"C:\pagefile.sys: sized by Windows"
+    );
+    assert_eq!(
+        os::paging_text(&[r"D:\pagefile.sys 1024 4096".into()]),
+        r"D:\pagefile.sys: 1024 to 4096 MB"
+    );
     assert_eq!(os::paging_text(&[]), "no page file");
-    assert_eq!(os::channel_of("Windows(R) Operating System, VOLUME_MAK channel").as_deref(), Some("VOLUME_MAK"));
+    assert_eq!(
+        os::channel_of("Windows(R) Operating System, VOLUME_MAK channel").as_deref(),
+        Some("VOLUME_MAK")
+    );
     assert_eq!(os::channel_of("no channel here"), None);
-    assert_eq!(os::filetime_unix(116_444_736_000_000_000 + 10_000_000), Some(1));
+    assert_eq!(
+        os::filetime_unix(116_444_736_000_000_000 + 10_000_000),
+        Some(1)
+    );
     assert_eq!(os::filetime_unix(0), None);
-    let u = |c, d| os::uac_text(&os::Uac { enabled: Some(1), consent: Some(c), secure_desktop: Some(d) });
+    let u = |c, d| {
+        os::uac_text(&os::Uac {
+            enabled: Some(1),
+            consent: Some(c),
+            secure_desktop: Some(d),
+        })
+    };
     assert_eq!(u(2, 1).as_deref(), Some("always notify"));
     assert_eq!(u(0, 0).as_deref(), Some("never notify"));
-    assert_eq!(os::uac_text(&os::Uac { enabled: Some(0), ..Default::default() }).as_deref(), Some("off"));
-    let lic = |status, grace| os::license_text(&os::License { status: Some(status), grace_minutes: Some(grace), ..Default::default() });
-    assert_eq!(lic(2, 60 * 24 * 30), "not activated yet: in its first grace period (30 days left)");
+    assert_eq!(
+        os::uac_text(&os::Uac {
+            enabled: Some(0),
+            ..Default::default()
+        })
+        .as_deref(),
+        Some("off")
+    );
+    let lic = |status, grace| {
+        os::license_text(&os::License {
+            status: Some(status),
+            grace_minutes: Some(grace),
+            ..Default::default()
+        })
+    };
+    assert_eq!(
+        lic(2, 60 * 24 * 30),
+        "not activated yet: in its first grace period (30 days left)"
+    );
     assert_eq!(lic(0, 0), "not activated");
 }
