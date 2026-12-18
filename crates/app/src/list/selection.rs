@@ -113,3 +113,7 @@ impl Selection {
         }
     }
 
+    pub fn contains(&self, id: usize) -> bool {
+        self.ids.contains(&id)
+    }
+
