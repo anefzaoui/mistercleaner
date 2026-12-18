@@ -1143,7 +1143,7 @@ pub fn power_section(m: &More) -> Section {
     }
     s = s.row(match m.crash.restart {
         Some(r) => Row::new("Restart after a crash", if r != 0 { "yes" } else { "no" }),
-        None => Row::new("Restart after a crash", "yes (the default)"),
+        None => Row::new("Restart after a crash", "yes (Windows' default; not set)"),
     });
     s.row(
         if m.restore_off_by_policy {
