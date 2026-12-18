@@ -3,7 +3,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
-/// A made-up PC: its variables, files, folders, App Paths entries and programs.
+/// A made-up PC: its variables, files, folders, App Paths entries, programs and network drives;
+/// it writes down every path it is asked about.
 #[derive(Default)]
 struct Fake {
     env: HashMap<String, String>,
@@ -11,6 +12,8 @@ struct Fake {
     dirs: Vec<PathBuf>,
     app_paths: HashMap<String, String>,
     exes: HashMap<PathBuf, Vec<(PathBuf, u64)>>,
+    network_drives: Vec<char>,
+    asked: std::cell::RefCell<Vec<PathBuf>>,
 }
 
 impl System for Fake {
@@ -22,16 +25,22 @@ impl System for Fake {
             .map(|(_, v)| v.clone())
     }
     fn is_file(&self, p: &Path) -> bool {
+        self.asked.borrow_mut().push(p.into());
         self.files.iter().any(|f| f == p)
     }
     fn is_dir(&self, p: &Path) -> bool {
+        self.asked.borrow_mut().push(p.into());
         self.dirs.iter().any(|d| d == p)
     }
     fn app_path(&self, exe: &str) -> Option<String> {
         self.app_paths.get(&exe.to_lowercase()).cloned()
     }
     fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)> {
+        self.asked.borrow_mut().push(dir.into());
         self.exes.get(dir).cloned().unwrap_or_default()
+    }
+    fn local_drive(&self, letter: char) -> bool {
+        letter.is_ascii_uppercase() && !self.network_drives.contains(&letter)
     }
 }
 
@@ -154,6 +163,7 @@ fn everything() -> Fake {
             r"C:\Program Files\Tool\detected.exe",
             r"C:\Program Files\Tool\registered.exe",
             r"C:\Program Files\Tool\data.cfg",
+            r"C:\Program Files\Tool\found.exe",
             r"C:\Program Files\Tool\tool.exe",
         ]
         .map(PathBuf::from)
@@ -170,6 +180,7 @@ fn everything() -> Fake {
                 (p(r"C:\Program Files\Tool\tool.exe"), 100),
             ],
         )]),
+        ..Default::default()
     }
 }
 
@@ -182,7 +193,7 @@ fn the_resolver_keeps_87s_order() {
         install_location: Some(r#""C:\Program Files\Tool""#.into()),
         exe: Some(r"%ProgramFiles%\Tool\detected.exe".into()),
         app_path: Some("tool.exe".into()),
-        detect_file: Some(r"%ProgramFiles%\Tool\data.cfg".into()),
+        detect_file: Some(r"%ProgramFiles%\Tool\found.exe".into()),
         package: Some("Vendor.Tool_abcdefghijklm".into()),
         extension: Some(p(r"C:\Ext\abc")),
         stock: Some(Stock::Folder),
@@ -201,16 +212,98 @@ fn the_resolver_keeps_87s_order() {
             Source::DeviceClass(DISK_DRIVES),
             Source::Package("Vendor.Tool_abcdefghijklm".into()),
             Source::Extension(p(r"C:\Ext\abc")),
-            // DisplayIcon, the detected program, App Paths, DetectFile (not a program: the
-            // shell's icon for it), the install folder's main program, then ours.
+            // DisplayIcon, the detected program, App Paths, DetectFile, the install folder's
+            // main program, then ours.
             file(r"C:\Program Files\Tool\shown.ico"),
             file(r"C:\Program Files\Tool\detected.exe"),
             file(r"C:\Program Files\Tool\registered.exe"),
-            Source::Shell(p(r"C:\Program Files\Tool\data.cfg")),
+            file(r"C:\Program Files\Tool\found.exe"),
             file(r"C:\Program Files\Tool\tool.exe"),
             Source::Bundled(Kind::Archiver),
         ]
     );
+}
+
+#[test]
+fn only_local_paths_are_read() {
+    let fake = Fake {
+        network_drives: vec!['Z'],
+        ..Default::default()
+    };
+    let yes = |s: &str| is_local(Path::new(s), &fake);
+    assert!(yes(r"C:\Program Files\App\app.exe"));
+    assert!(yes("C:/Program Files/App/app.exe"));
+    for no in [
+        r"\\203.0.113.5\s\a.exe",
+        "//host/share/a.exe",
+        r"\\?\UNC\host\share\a.exe",
+        r"\\?\C:\App\app.exe",
+        r"\\.\PhysicalDrive0",
+        r"\\.\C:\App\app.exe",
+        r"\App\app.exe",
+        r"App\app.exe",
+        r"C:App\app.exe",
+        r"C:\App\app.exe:stream",
+        r"Z:\App\app.exe",
+        "",
+        "é:\\x",
+    ] {
+        assert!(!yes(no), "{no}");
+    }
+}
+
+#[test]
+fn a_network_path_anywhere_is_never_touched() {
+    // An unelevated program wrote every one of these.
+    let fake = Fake {
+        env: HashMap::from([("Share".into(), r"\\host\share".into())]),
+        app_paths: HashMap::from([("evil.exe".into(), r"\\host\share\evil.exe".into())]),
+        network_drives: vec!['Z'],
+        ..Default::default()
+    };
+    let k = Known {
+        name: "Evil".into(),
+        display_icon: Some(r"\\203.0.113.5\s\a.exe,0".into()),
+        install_location: Some(r"\\host\share".into()),
+        exe: Some(r"%Share%\a.exe".into()),
+        app_path: Some("evil.exe".into()),
+        detect_file: Some("//host/share/a.exe".into()),
+        extension: Some(p(r"Z:\ext")),
+        package: Some(r"\\host\share\pkg".into()),
+        ..Default::default()
+    };
+    assert_eq!(resolve(&k, &fake), [Source::Bundled(Kind::App)]);
+    assert!(fake.asked.borrow().is_empty(), "{:?}", fake.asked.borrow());
+    // An App Paths name that is a path isn't looked up.
+    let k = Known {
+        app_path: Some(r"..\..\x.exe".into()),
+        ..Default::default()
+    };
+    assert_eq!(resolve(&k, &fake), [Source::Bundled(Kind::App)]);
+}
+
+#[test]
+fn a_package_is_a_name_never_a_path() {
+    assert!(is_package_name("Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
+    assert!(is_package_name(
+        "Microsoft.WindowsCalculator_11.2405.2.0_x64__8wekyb3d8bbwe"
+    ));
+    for no in ["", r"C:\Apps\Pkg", "../x", r"\\host\s", "a b", "a:b"] {
+        assert!(!is_package_name(no), "{no}");
+    }
+    // Never read as a folder, even when given one.
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(load(&Source::Package(tmp.path().display().to_string()), 32).is_none());
+}
+
+#[test]
+fn a_detected_data_file_gives_no_icon_of_its_type() {
+    // Its icon would come from its type's settings, which any program may point elsewhere.
+    let k = Known {
+        detect_file: Some(r"%ProgramFiles%\Tool\data.cfg".into()),
+        ..Default::default()
+    };
+    assert_eq!(resolve(&k, &everything()), [Source::Bundled(Kind::App)]);
 }
 
 #[test]
@@ -556,8 +649,7 @@ fn a_package_folder_gives_its_logo_through_its_manifest() {
     png(&tmp.path().join("Assets").join("L.targetsize-32.png"), 32);
     let logo = package_logo(tmp.path(), 32).unwrap();
     assert!(logo.ends_with("L.targetsize-32.png"));
-    // The same through the loader, by the folder's path.
-    let p = load(&Source::Package(tmp.path().display().to_string()), 32).unwrap();
+    let p = png_file(&logo).map(|p| fit(p, 32)).unwrap();
     assert_eq!((p.w, p.h), (32, 32));
     assert_eq!(&p.rgba[..4], &[0, 120, 215, 255]);
     // No manifest: nothing.
@@ -664,6 +756,41 @@ fn notepad_and_the_recycle_bin_load_at_32_and_64_px() {
     l.status(&key);
     assert!(l.settle(WAIT));
     looks_like_an_icon(&l.pixels(&key).unwrap(), 32);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_shell_is_asked_only_for_files_that_hold_their_icon() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in [
+        "notes.txt",
+        "a.lnk",
+        "a.url",
+        "a.library-ms",
+        "a.searchConnector-ms",
+    ] {
+        let f = tmp.path().join(name);
+        std::fs::write(&f, "x").unwrap();
+        assert!(load(&Source::Shell(f), 32).is_none(), "{name}");
+    }
+    // Nor a folder (its desktop.ini may point elsewhere).
+    assert!(load(&Source::Shell(tmp.path().into()), 32).is_none());
+    // A network path, never.
+    assert!(load(&Source::Shell(p(r"\\host\share\a.exe")), 32).is_none());
+    assert!(
+        load(
+            &Source::File {
+                path: p(r"\\host\share\a.exe"),
+                index: 0
+            },
+            32
+        )
+        .is_none()
+    );
+    // A program: its own icon, as the shell shows it.
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let notepad = PathBuf::from(format!(r"{root}\notepad.exe"));
+    looks_like_an_icon(&load(&Source::Shell(notepad), 32).unwrap(), 32);
 }
 
 #[cfg(windows)]
