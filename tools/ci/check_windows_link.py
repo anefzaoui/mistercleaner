@@ -187,3 +187,45 @@ def check_tree(tree, published, arms_allowed):
             problems.append(f"{CRATE_DIR}/{rel} differs from the published crate's")
     return problems
 
+def check_pin(pin):
+    """One pinned commit against its published crate."""
+    problems = []
+    version, rev = pin["version"], pin["rev"]
+    data = fetch(f"https://static.crates.io/crates/windows-link/windows-link-{version}.crate")
+    got = hashlib.sha256(data).hexdigest()
+    if got != pin["sha256"]:
+        return [f"windows-link-{version}.crate's SHA-256 is {got}, Cargo.lock had {pin['sha256']}"]
+    published, refused, _ = files_of(data, f"windows-link-{version}/")
+    problems += refused
+    repo = FORK.removesuffix(".git").removeprefix("https://github.com/")
+    archive = fetch(f"https://codeload.github.com/{repo}/tar.gz/{rev}")
+    tree, refused, comment = files_of(archive, f"windows-link-{rev}/")
+    problems += refused
+    # GitHub writes the archived commit in the archive's header.
+    if comment != rev:
+        problems.append(f"the fork's archive is of commit {comment!r}, not {rev}")
+    problems += check_tree(tree, published, pin["arms"])
+    return [f"windows-link {version}: {p}" for p in problems]
+
+
+def main():
+    def read(name):
+        with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+            return f.read()
+
+    problems = check_pins(read("Cargo.toml"), read("Cargo.lock"))
+    for pin in PINS:
+        problems += check_pin(pin)
+
+    for p in problems:
+        print(p)
+    if problems:
+        return 1
+    for pin in PINS:
+        print(f"windows-link {pin['version']} from {FORK} at {pin['rev']}: the published crate, "
+              "with only the Windows 7 change")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
