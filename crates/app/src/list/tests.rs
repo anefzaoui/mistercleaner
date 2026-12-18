@@ -187,3 +187,7 @@ impl Harness {
         self.key_with(key, Modifiers::NONE)
     }
 
+    fn selected(&self) -> Vec<usize> {
+        self.st.sel.ids_in(&self.rows)
+    }
+
