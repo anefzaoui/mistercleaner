@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 use mcl_cleaners::page::{PageItem, Tab};
 use mcl_cleaners::{Item, Source, WinVer};
 
+use crate::appicons::Known;
+
 /// What kind of group a heading is, for its icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -27,6 +29,9 @@ pub enum Row {
     Group {
         name: String,
         kind: Kind,
+        /// What is known of the program it names (a browser, Windows Explorer), for its own
+        /// icon; none for a group of a kind (System, Utilities), drawn with our group icon.
+        icon: Option<Known>,
     },
     Item {
         /// The group it shows under, for the results ("Firefox - Cookies").
@@ -79,6 +84,7 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             rows.push(Row::Group {
                 name: p.group.to_string(),
                 kind: kind_of(p.group),
+                icon: None,
             });
             last = Some(p.group);
         }
@@ -171,6 +177,7 @@ pub fn app_rows(
         rows.push(Row::Group {
             name: h.to_string(),
             kind: kind_of(h),
+            icon: None,
         });
         for d in items {
             rows.push(Row::Item {
@@ -304,7 +311,7 @@ mod tests {
         assert_eq!(
             rows.iter()
                 .find_map(|r| match r {
-                    Row::Group { name, kind } if name == "Some Web Browser" => Some(*kind),
+                    Row::Group { name, kind, .. } if name == "Some Web Browser" => Some(*kind),
                     _ => None,
                 })
                 .unwrap(),
@@ -381,7 +388,7 @@ mod tests {
         let groups: Vec<(&str, Kind)> = rows
             .iter()
             .filter_map(|r| match r {
-                Row::Group { name, kind } => Some((name.as_str(), *kind)),
+                Row::Group { name, kind, .. } => Some((name.as_str(), *kind)),
                 _ => None,
             })
             .collect();
