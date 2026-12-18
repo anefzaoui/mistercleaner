@@ -100,6 +100,8 @@ pub struct Net {
     /// Bytes per second, since the last sample.
     pub receive: f64,
     pub send: f64,
+    /// The adapter's device instance id, for its own icon (none when Windows doesn't say).
+    pub device: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
