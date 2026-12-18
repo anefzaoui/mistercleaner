@@ -1561,23 +1561,8 @@ fn file_sddl(h: &OwnedHandle) -> SysResult<String> {
 /// given back with the right to restore ([`restoring`]).
 fn set_file_sddl(h: &OwnedHandle, sddl: &str) -> SysResult<()> {
     use windows_sys::Win32::Foundation::GetLastError;
-    use windows_sys::Win32::Security::{
-        GetSecurityDescriptorControl, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED,
-        SetKernelObjectSecurity, SetSecurityDescriptorControl,
-    };
-    let sd = super::Descriptor::of(sddl)
-        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
-    // A rule marked auto-inherited (`D:AI`) keeps the mark only when it is set with
-    // `SE_DACL_AUTO_INHERIT_REQ`; its entries are still the ones given, those marked inherited
-    // included (nothing is taken from the folder above).
-    let (mut control, mut revision) = (0u16, 0u32);
-    // SAFETY: the descriptor just made, alive until the end.
-    unsafe {
-        GetSecurityDescriptorControl(sd.0, &mut control, &mut revision);
-        if control & SE_DACL_AUTO_INHERITED != 0 {
-            SetSecurityDescriptorControl(sd.0, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
-        }
-    }
+    use windows_sys::Win32::Security::SetKernelObjectSecurity;
+    let sd = descriptor_to_set(sddl)?;
     let set = || {
         // SAFETY: an open handle; `sd` lives until the end.
         let ok = unsafe { SetKernelObjectSecurity(h.as_raw_handle(), WHOLE_SD, sd.0) } != 0;
