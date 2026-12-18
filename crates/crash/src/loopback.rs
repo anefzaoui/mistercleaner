@@ -578,6 +578,28 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
     handler.on_minidump_created(write_dump(&req, file).map(|file| (file, path)))
 }
 
+/// Whether a dump failed only because the app changed while it was read: worth another try.
+/// MiniDumpWriteDump gives these as `HRESULT_FROM_WIN32` codes (0x8007xxxx); the plain codes are
+/// taken too.
+/// - `ERROR_BAD_LENGTH` (24): the app's list of modules changed while it was read (a DLL loaded or
+///   unloaded). Seen in 197 of 1000 dumps of a process loading and unloading a DLL, and in 10 of
+///   2000 dumps of a process a few milliseconds old, still loading its DLLs.
+/// - `ERROR_PARTIAL_COPY` (299): memory the dump was reading went away. Seen in 6 of those 2000
+///   young processes' dumps.
+///
+/// Each of those dumps was written within four tries (#100).
+fn transient(e: &io::Error) -> bool {
+    const BAD_LENGTH: i32 = 24;
+    const PARTIAL_COPY: i32 = 299;
+    const fn hresult(code: i32) -> i32 {
+        (0x8007_0000_u32 | code as u32) as i32
+    }
+    matches!(
+        e.raw_os_error(),
+        Some(c) if [BAD_LENGTH, PARTIAL_COPY, hresult(BAD_LENGTH), hresult(PARTIAL_COPY)].contains(&c)
+    )
+}
+
 /// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
 /// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
 /// (minidump-writer opens the app's process for each dump and closes it when the dump is done.)
