@@ -2687,4 +2687,30 @@ impl System for Win32System {
             },
         )
     }
+
+    // ---- Services, scheduled tasks, apps: their own steps, after Run Cleaner (#19) ----
+
+    fn service_start(&self, _service: &str) -> SysResult<Option<StartType>> {
+        Err(not_yet("services"))
+    }
+
+    fn set_service_start(&mut self, _service: &str, _start: StartType) -> SysResult<()> {
+        Err(not_yet("services"))
+    }
+
+    fn task_enabled(&self, _task: &str) -> SysResult<Option<bool>> {
+        Err(not_yet("scheduled tasks"))
+    }
+
+    fn set_task_enabled(&mut self, _task: &str, _enabled: bool) -> SysResult<()> {
+        Err(not_yet("scheduled tasks"))
+    }
+
+    fn package(&self, _package: &PackageId) -> SysResult<Option<PackageInfo>> {
+        Err(not_yet("apps"))
+    }
+
+    fn remove_package(&mut self, _package: &PackageId) -> SysResult<()> {
+        Err(not_yet("apps"))
+    }
 }
