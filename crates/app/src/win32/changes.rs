@@ -1224,13 +1224,34 @@ fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
     delete_key_handle(h)
 }
 
+/// The security descriptor `sddl`, made to be set on a key, file or folder as it is. A rule marked
+/// auto-inherited (`D:AI`) keeps the mark only when it is set with `SE_DACL_AUTO_INHERIT_REQ`
+/// (Windows clears it otherwise); its entries are still the ones given, those marked inherited
+/// included: nothing is taken from the parent.
+fn descriptor_to_set(sddl: &str) -> SysResult<super::Descriptor> {
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorControl, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED,
+        SetSecurityDescriptorControl,
+    };
+    let sd = super::Descriptor::of(sddl)
+        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    let (mut control, mut revision) = (0u16, 0u32);
+    // SAFETY: the descriptor just made, owned by `sd`.
+    unsafe {
+        GetSecurityDescriptorControl(sd.0, &mut control, &mut revision);
+        if control & SE_DACL_AUTO_INHERITED != 0 {
+            SetSecurityDescriptorControl(sd.0, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
+        }
+    }
+    Ok(sd)
+}
+
 /// The key open as `h` given the security descriptor `sddl` exactly (`RegSetKeySecurity`:
 /// owner, group, access rule, set on that key only), the owner with the right to restore when
 /// Windows asks for it.
 fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
     use windows_sys::Win32::System::Registry::RegSetKeySecurity;
-    let sd = super::Descriptor::of(sddl)
-        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    let sd = descriptor_to_set(sddl)?;
     // SAFETY: an open key with WRITE_DAC and WRITE_OWNER; `sd` lives until the end.
     let set = || unsafe { RegSetKeySecurity(h.0, WHOLE_SD, sd.0) };
     let mut r = set();
