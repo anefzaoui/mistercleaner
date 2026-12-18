@@ -1386,6 +1386,7 @@ pub const DISK_DRIVES: u128 = 0x4d36e967_e325_11ce_bfc1_08002be10318;
 #[cfg(windows)]
 pub fn dump(dir: &Path) -> std::io::Result<String> {
     std::fs::create_dir_all(dir)?;
+    let _com = com();
     let sys = Live;
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let file = |p: String| {
