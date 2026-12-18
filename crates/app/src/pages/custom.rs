@@ -1164,7 +1164,32 @@ mod tests {
             &mut st,
             pos2(item_layout(false).text + 10.0, middle(without)),
         );
-        assert_eq!(ticked(&st, without), !before, "a row without an icon");
+        assert_eq!(ticks(&st), before, "a click on a name ticks nothing");
+        assert_eq!(selected(&st), [without]);
+
+        // The box ticks its row, and only it; the selection stays.
+        click(&ctx, &mut st, pos2(CHECK_X + 6.0, middle(with)));
+        let after = ticks(&st);
+        assert_eq!(after[with], !before[with]);
+        assert_eq!(
+            after.iter().zip(&before).filter(|(a, b)| a != b).count(),
+            1,
+            "one row"
+        );
+        assert_eq!(selected(&st), [without]);
+
+        // A heading's icon ticks its group: all on if any is off, then all off.
+        let head = rows
+            .iter()
+            .position(|r| matches!(r, Row::Group { .. }))
+            .unwrap();
+        let group = group_items(&rows, head);
+        click(&ctx, &mut st, pos2(GROUP_ICON_X + 8.0, middle(head)));
+        assert!(group.iter().all(|i| ticks(&st)[*i]), "all on");
+        click(&ctx, &mut st, pos2(GROUP_ICON_X + 8.0, middle(head)));
+        assert!(group.iter().all(|i| !ticks(&st)[*i]), "all off");
+    }
+
     }
 
     /// The group rows don't move: icon in the left column, bold name at the check boxes' x.
