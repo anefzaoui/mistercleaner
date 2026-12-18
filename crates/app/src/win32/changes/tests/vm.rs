@@ -22,3 +22,20 @@ use super::super::Win32System;
 use super::{
     Probe, TestKey, id_of, kind, sample_folder, sample_tree, sddl, snapshot, sz, unique, value,
 };
+
+/// TrustedInstaller's SID.
+const TI: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+
+/// These tests change the system: only elevated, in a test machine.
+fn elevated() {
+    assert_eq!(
+        super::super::super::is_elevated(),
+        Some(true),
+        "the vm_* tests run elevated, in a test machine only"
+    );
+}
+
+/// The system's drive (`C:`).
+fn system_drive() -> String {
+    std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
+}
