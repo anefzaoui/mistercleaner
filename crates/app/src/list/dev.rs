@@ -47,6 +47,15 @@ fn sort(spec: &str) -> Option<(usize, bool)> {
     Some((col.trim().parse().ok()?, asc))
 }
 
+/// A header cell's look as `MCL_LIST_HEADER` names it: `1,hot` or `1,pressed`.
+fn header(spec: &str) -> Option<(usize, Look)> {
+    let (col, look) = spec.split_once(',')?;
+    let look = match look.trim() {
+        "hot" => Look::Hot,
+        "pressed" => Look::Pressed,
+        _ => return None,
+    };
+    Some((col.trim().parse().ok()?, look))
 }
 
 /// Applies the switches to list `name` (id `id`, state `st`), after it was drawn this frame.
