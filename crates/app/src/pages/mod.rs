@@ -90,7 +90,8 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             let (picked, body) = subnav(ui, r, s, page);
             let pg = pages[picked.unwrap_or(page)];
             if s == Section::Tools {
-                tools::tools_page(ui, body, pg);
+                let list = st.tools_lists.entry(pg.id).or_default();
+                tools::tools_page(ui, body, pg, list);
             } else {
                 options::options_page(ui, body, pg, &mut st.theme);
             }
