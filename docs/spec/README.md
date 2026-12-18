@@ -18,5 +18,7 @@ and the raw measurements are private and stay outside this repository.
 
 ## Pages
 
+- [A larger window](resizing.md): what stays where it was measured, what keeps its distance
+  from the bottom and the right, and what stretches.
 - [Custom Clean](custom-clean.md): its list, and its rows' own icons, a deliberate difference
   from the reference.
