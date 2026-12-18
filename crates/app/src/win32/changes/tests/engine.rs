@@ -349,3 +349,18 @@ pub(super) fn run_and_kill(w: &World) {
     child.wait().unwrap();
     std::fs::remove_file(&marker).unwrap();
 }
+
+#[test]
+fn a_batch_cut_by_a_killed_process_is_recovered_and_undone() {
+    let w = World::new();
+    w.fill();
+    let before = w.state();
+    run_and_kill(&w);
+    // The first removal was made; the batch never ended.
+    assert!(!w.work().join("item").exists());
+    let (mut engine, recovery) = Engine::open(w.system(), w.config()).expect("engine opens");
+    assert_eq!(recovery.interrupted, vec![1], "{recovery:?}");
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(w.state(), before);
+}
