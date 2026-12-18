@@ -156,3 +156,34 @@ def check_pins(cargo_toml, cargo_lock, pins=PINS):
         problems.append(f"Cargo.lock: windows-link is {entries!r}, want only {want!r}")
     return problems
 
+def check_tree(tree, published, arms_allowed):
+    """The fork's files (path -> bytes, from the repository's root) against the published crate's."""
+    problems = []
+    want = {k: v for k, v in published.items() if k not in PACKAGING}
+    crate = {}
+    for path, data in tree.items():
+        if path.startswith(CRATE_DIR + "/"):
+            crate[path[len(CRATE_DIR) + 1:]] = data
+        elif path not in BESIDE:
+            problems.append(f"{path}: the fork's commit holds a file beside the crate")
+    for rel in sorted(set(want) - set(crate)):
+        problems.append(f"{CRATE_DIR}/{rel}: in the published crate, not in the fork's")
+    for rel, ours in sorted(crate.items()):
+        if rel not in want:
+            problems.append(f"{CRATE_DIR}/{rel}: isn't in the published crate")
+        elif rel == "src/lib.rs":
+            theirs = want[rel].decode("utf-8")
+            body, arms = without_changes(ours.decode("utf-8"))
+            if body != theirs:
+                problems.append("src/lib.rs differs from the crate's beyond the header comment "
+                                "and the combase.dll arms")
+            if len(arms) != theirs.count("macro_rules! link") - 1:
+                problems.append(f"src/lib.rs has {len(arms)} combase.dll arm(s), want one per "
+                                "Windows link! macro")
+            for arm in arms:
+                if arm not in arms_allowed:
+                    problems.append("a combase.dll arm isn't the one this check allows")
+        elif ours != want[rel]:
+            problems.append(f"{CRATE_DIR}/{rel} differs from the published crate's")
+    return problems
+
