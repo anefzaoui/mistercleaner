@@ -305,7 +305,36 @@ impl Offer {
             cut,
             copied: false,
             reported: false,
+            opening: None,
+            unopened: None,
+            link_copied: false,
         }
+    }
+
+    /// The desktop is opening `what`; `answer` brings whether it did.
+    pub fn opening(&mut self, what: Opened, answer: std::sync::mpsc::Receiver<bool>) {
+        self.opening = Some((what, answer));
+    }
+
+    /// Look for the desktop's answer (each frame): what it couldn't open is said in the window.
+    /// No answer at all (the thread ended without one) is a failure too.
+    pub fn poll(&mut self) {
+        let Some((what, answer)) = &self.opening else {
+            return;
+        };
+        let opened = match answer.try_recv() {
+            Ok(opened) => opened,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+        };
+        if opened {
+            if self.unopened == Some(*what) {
+                self.unopened = None;
+            }
+        } else {
+            self.unopened = Some(*what);
+        }
+        self.opening = None;
     }
 
     /// The folder the report is in.
