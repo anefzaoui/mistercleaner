@@ -534,7 +534,7 @@ pub fn show(
             }
             let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
             let (a, b) = (m.row.min(now), m.row.max(now));
-            let touched: Vec<usize> = if b < 0.0 || a >= n as f32 {
+            let touched: Vec<usize> = if n == 0 || b < 0.0 || a >= n as f32 {
                 Vec::new()
             } else {
                 let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
