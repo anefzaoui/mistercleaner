@@ -458,7 +458,64 @@ pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installe
 mod tests {
     use super::*;
     use crate::cleaning::account::{memory_registry, test_env};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
+
+    /// A PC that notes every path and App Paths name it is asked about; every file is there
+    /// (`files`) or none is.
+    #[derive(Default)]
+    struct Spy {
+        files: bool,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Spy {
+        fn note(&self, s: String) {
+            self.asked.lock().unwrap().push(s);
+        }
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl System for Spy {
+        fn env(&self, name: &str) -> Option<String> {
+            let v = match name.to_ascii_uppercase().as_str() {
+                "SYSTEMROOT" => r"C:\Windows",
+                "PROGRAMFILES" => r"C:\Program Files",
+                "PROGRAMFILES(X86)" => r"C:\Program Files (x86)",
+                _ => return None,
+            };
+            Some(v.into())
+        }
+        fn is_file(&self, p: &Path) -> bool {
+            self.note(p.display().to_string());
+            self.files
+        }
+        fn is_dir(&self, p: &Path) -> bool {
+            self.note(p.display().to_string());
+            false
+        }
+        fn app_path(&self, exe: &str) -> Option<String> {
+            self.note(format!("App Paths: {exe}"));
+            None
+        }
+        fn exes_in(&self, p: &Path) -> Vec<(PathBuf, u64)> {
+            self.note(p.display().to_string());
+            Vec::new()
+        }
+        fn local_drive(&self, _: char) -> bool {
+            true
+        }
+    }
+
+    /// Every row's icon, in order.
+    fn icons(rows: &[Row]) -> Vec<Option<Known>> {
+        rows.iter()
+            .map(|r| match r {
+                Row::Group { icon, .. } | Row::Item { icon, .. } => icon.clone(),
+            })
+            .collect()
+    }
 
     fn entry(name: &str, icon: &str) -> Installed {
         Installed {
@@ -664,6 +721,68 @@ mod tests {
                 if group == "Microsoft Edge" || group == "Internet Explorer")
         });
         assert_eq!(parts.count(), 0);
+    }
+
+    /// Every item of the Windows tab (but a browser's parts, under their browser's icon) shows
+    /// Windows' own icon: its program's or its picture's where they are there, else the shell's
+    /// stock icon that fits; never our generic drawing (none of `GENERIC_USES` is the Windows
+    /// tab's).
+    #[test]
+    fn every_windows_item_shows_windows_own_icon() {
+        let rows = catalog::windows_rows(true);
+        let (with, without) = (
+            Spy {
+                files: true,
+                ..Default::default()
+            },
+            Spy::default(),
+        );
+        let mut items = 0;
+        for row in &rows {
+            let Row::Item {
+                group, label, icon, ..
+            } = row
+            else {
+                continue;
+            };
+            if matches!(group.as_str(), "Microsoft Edge" | "Internet Explorer") {
+                continue;
+            }
+            items += 1;
+            let k = icon
+                .as_ref()
+                .unwrap_or_else(|| panic!("{label} has no icon"));
+            let first = |sys: &Spy| appicons::resolve(k, sys)[0].clone();
+            // Without its program or picture: the stock icon, never ours.
+            assert!(
+                matches!(first(&without), appicons::Source::Stock(_)),
+                "{label}"
+            );
+            // With them: theirs, a file of Windows' own.
+            if k.exe.is_some() || k.display_icon.is_some() {
+                let appicons::Source::File { path, .. } = first(&with) else {
+                    panic!("{label}");
+                };
+                assert!(path.starts_with(r"C:\Windows\System32"), "{label}");
+            }
+        }
+        assert_eq!(items, 28);
+        // The groups that name a program show it, Internet Explorer's and Explorer's with a
+        // stock icon where the program isn't there.
+        for name in ["Internet Explorer", "Windows Explorer"] {
+            let k = icons(&rows)
+                .into_iter()
+                .zip(&rows)
+                .find_map(|(k, r)| {
+                    matches!(r, Row::Group { name: n, .. } if n == name).then_some(k)
+                })
+                .flatten()
+                .unwrap();
+            assert!(matches!(
+                appicons::resolve(&k, &without)[0],
+                appicons::Source::Stock(_)
+            ));
+        }
     }
 
     /// The Applications tab on a test profile: each application's icon starts from the file its
