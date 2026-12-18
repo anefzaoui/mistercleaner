@@ -10,6 +10,7 @@ use mcl_cleaners::{Item, Limits, Options, Progress, Stopped, Target};
 
 use super::account::Account;
 use super::catalog::{self, Row};
+use super::icons;
 
 /// Gives the definitions, on the background thread: reading them all takes a moment.
 pub type Loader = Box<dyn FnOnce() -> &'static [Item] + Send>;
@@ -103,7 +104,7 @@ impl Detecting {
                 // An entry the limits left unchecked is not shown.
                 .map(|f| f.unwrap_or(false))
                 .collect();
-                let rows = catalog::app_rows(
+                let mut rows = catalog::app_rows(
                     PAGE_ITEMS,
                     APP_GROUPS,
                     WINDOWS_TAB_HEADINGS,
@@ -111,6 +112,9 @@ impl Detecting {
                     &found,
                     account.windows,
                 );
+                // Each application's icon: what was found of it, on this thread too.
+                let installed = icons::installed(&account);
+                icons::applications(&mut rows, defs, &account, &installed);
                 tracing::info!(
                     "Custom Clean: {} of {} definitions' applications found, {} rows, in {} ms",
                     found.iter().filter(|f| **f).count(),
