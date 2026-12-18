@@ -1410,7 +1410,7 @@ const CI_TESTSIGN: u32 = 0x02;
 const CI_DEBUGMODE: u32 = 0x80;
 const CI_HVCI_KMCI_ENABLED: u32 = 0x400;
 
-fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+fn security(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
     let mut s = Section::new("Security");
     s = s.row(
         match f.secure_boot {
@@ -1648,7 +1648,8 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
         _ if f.win10() => Row::new("Developer Mode", "off"),
         _ => Row::missing("Developer Mode", "not available before Windows 10"),
     });
-    for r in crate::os_more::security_rows(&f.more, slow, f.win7()) {
+    let at = crate::os_more::now_of(&f.more, now);
+    for r in crate::os_more::security_rows(&f.more, slow, f.win7(), at) {
         s = s.row(r);
     }
     s
@@ -1815,9 +1816,15 @@ fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section
     s
 }
 
-fn updates(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+fn updates(
+    f: &OsFacts,
+    slow: Got<'_, OsSlow>,
+    times: Got<'_, Result<crate::os_more::UpdateTimes, WmiError>>,
+    now: Option<&Live>,
+) -> Section {
     let mut s = Section::new("Updates");
-    for r in crate::os_more::update_rows(&f.more, slow) {
+    let at = crate::os_more::now_of(&f.more, now);
+    for r in crate::os_more::update_rows(&f.more, times, at) {
         s = s.row(r);
     }
     match slow.get().map(|s| &s.hotfixes) {
@@ -1893,7 +1900,7 @@ pub fn page(f: Got<'_, OsFacts>, slow: Got<'_, OsSlow>, now: Option<&Live>) -> P
             started(f, now),
             licence(f, slow, now),
             owner(f, slow),
-            security(f, slow),
+            security(f, slow, now),
             language(f),
             folders(f),
             runtimes(f, slow),
