@@ -159,17 +159,14 @@ impl Kind {
 
 /// Where a list still shows a bundled or generic icon instead of the item's own, and why. It
 /// can only shrink: a test holds its length, so a new use has to be argued in review (REVIEW.md).
-pub const GENERIC_USES: &[(&str, &str)] = &[
-    (
-        "Custom Clean's Windows and Applications tabs",
-        "the group icons stand in for Edge, Internet Explorer, Firefox and the detected \
-         applications until the page draws its items through this module (after #81)",
-    ),
-    (
-        "a program found by a registry key alone, with no file to read",
-        "Bundled(kind): the system has no icon of the program's own",
-    ),
-];
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a list for review, held by a test")
+)]
+pub const GENERIC_USES: &[(&str, &str)] = &[(
+    "a program found by a registry key alone, with no file to read",
+    "Bundled(kind): the system has no icon of the program's own",
+)];
 
 // ---- What a page knows, and the sources it gives. ----
 
