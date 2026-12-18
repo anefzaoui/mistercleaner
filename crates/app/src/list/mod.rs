@@ -73,3 +73,12 @@ impl Geometry {
         }
     }
 
+    /// The rows' right edge for `n` rows: the bar's left edge while it shows beside them.
+    pub fn right(&self, n: usize) -> f32 {
+        match self.bar {
+            Some((bar, BarShow::WhenNeeded)) if self.bar_shown(n) => bar.left(),
+            _ => self.rows.right(),
+        }
+    }
+}
+
