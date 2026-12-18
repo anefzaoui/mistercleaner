@@ -426,13 +426,20 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                     .collect()
                             })
                             .collect();
+                        // A table that lists items with their own icons (#87) keeps room for
+                        // them before its first column's text.
+                        let ix = if tb.icons.iter().any(Option::is_some) {
+                            ICON_ROOM
+                        } else {
+                            0.0
+                        };
                         let widths: Vec<f32> = (0..tb.columns.len())
                             .map(|c| {
                                 let w = cells
                                     .iter()
                                     .map(|r| r[c].size().x)
                                     .fold(heads[c].size().x, f32::max);
-                                (w + 20.0).round()
+                                (w + 20.0 + if c == 0 { ix } else { 0.0 }).round()
                             })
                             .collect();
                         let right = (tx + widths.iter().sum::<f32>()).min(x1 - 16.0);
@@ -443,11 +450,27 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             pos2(right, hrow.max.y - 0.5),
                             t.border,
                         ));
+                        // Each listed item's own icon, before its first cell (rows start under
+                        // the 24 px header).
+                        for r in 0..tb.rows.len() {
+                            if let Some(key) = tb.icon(r) {
+                                let top = y + 24.0 + r as f32 * ROW_H;
+                                l.paints.push(Paint::ItemIcon(
+                                    Rect::from_min_size(
+                                        pos2(tx + 10.0, (top + (ROW_H - 16.0) / 2.0).round()),
+                                        vec2(16.0, 16.0),
+                                    ),
+                                    key.to_string(),
+                                ));
+                            }
+                        }
                         let mut place = |row: usize, gs: &[Arc<Galley>], top: f32, h: f32| {
                             let mut cx = tx;
                             for (c, g) in gs.iter().enumerate() {
                                 let gx = if tb.columns[c].right {
                                     cx + widths[c] - 10.0 - g.size().x
+                                } else if c == 0 {
+                                    cx + 10.0 + ix
                                 } else {
                                     cx + 10.0
                                 };
