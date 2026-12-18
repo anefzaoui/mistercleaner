@@ -824,6 +824,14 @@ fn a_move_refuses_anything_but_what_was_checked() {
         ErrorKind::Changed
     );
     assert!(!work.join("new").exists());
+    // A move Windows refuses once the folders on the way are made (a folder into itself): they
+    // are removed again.
+    let wid = id_of(&sys, &work);
+    assert!(
+        sys.move_path(&work, &work.join("new").join("1"), wid, wid)
+            .is_err()
+    );
+    assert!(!work.join("new").exists());
     assert_eq!(std::fs::read(&f).unwrap(), b"x");
     // Across volumes: not this method's job.
     let other = PathBuf::from(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x");
