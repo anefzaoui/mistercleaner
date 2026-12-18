@@ -3477,6 +3477,27 @@ pub fn quiet_errors() {
     }
 }
 
+/// Makes Windows fail a call on a drive with no media (an empty card reader or removable drive)
+/// instead of showing its "No Disk" box, which would be a window on the user's screen and would
+/// hold the calling thread until dismissed. For the calling thread only: the process's error
+/// mode would be inherited by the programs Mister Cleaner starts. Windows 7 and later.
+pub fn quiet_thread_errors() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetThreadErrorMode,
+    };
+    let mut old = 0;
+    // SAFETY: plain calls on this thread's own error mode; `old` is written.
+    let ok = unsafe {
+        SetThreadErrorMode(
+            GetThreadErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX,
+            &mut old,
+        )
+    };
+    if ok == 0 {
+        tracing::warn!("couldn't quiet this thread's critical-error boxes");
+    }
+}
+
 /// The crash test's access violation (`MCL_CRASH_TEST=crash`, crash.rs): a write through a null
 /// pointer, the kind of crash the reports are about.
 #[inline(never)]
