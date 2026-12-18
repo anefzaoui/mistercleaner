@@ -2137,3 +2137,14 @@ fn not_yet(what: &str) -> SysError {
 fn not_found(what: &str) -> SysError {
     SysError::new(ErrorKind::NotFound, format!("{what} isn't there"))
 }
+
+/// How [`System::folder_is_empty`] opens a folder: to list it, every share mode.
+const LISTING: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: 0,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
