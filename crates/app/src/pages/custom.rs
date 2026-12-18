@@ -1389,6 +1389,30 @@ mod tests {
         st
     }
 
+    /// The results as copied after Ctrl+A and Ctrl+C: their names, in the order shown.
+    #[cfg(windows)]
+    fn copied_names(ctx: &egui::Context, st: &mut PageState) -> Vec<String> {
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(ctx, st, vec![key(egui::Key::A)]);
+        let out = frame(ctx, st, vec![egui::Event::Copy]);
+        let text = out
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .expect("nothing copied");
+        text.split("\r\n")
+            .map(|line| line.split('\t').next().unwrap_or("").to_string())
+            .collect()
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
