@@ -2328,3 +2328,33 @@ fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
     check_inside(&here, parts, rules)?;
     Ok(held)
 }
+
+/// What is directly in the engine's folder (open as `h`, to list) judged as
+/// [`System::secure_dir`] says: no link; each file or folder that doesn't only inherit its rule
+/// (a protected one, or an entry of its own) owned by a trusted account and letting no one else
+/// change it. What is deeper is the engine's own (held items, which keep their rule while held,
+/// inside folders only administrators can change).
+fn check_inside(h: &OwnedHandle, parts: &Parts, rules: &Rules) -> SysResult<()> {
+    let denied = |why: String| SysError::new(ErrorKind::AccessDenied, why);
+    for name in list(h)? {
+        let where_ = parts.joined(parts.names.len()).join(&name);
+        let child = open_in(h, &name, &READING_RULE)?;
+        let kind = kind_of(&child)?;
+        if kind == Kind::Link {
+            return Err(denied(format!(
+                "{}: a link (junction, symbolic link or mount point) in the engine's folder",
+                where_.display()
+            )));
+        }
+        let rule = read_rule(&child)?;
+        let own = rule.protected
+            || rule
+                .dacl
+                .as_ref()
+                .is_none_or(|d| d.iter().any(|a| a.flags & INHERITED == 0));
+        if own && let Some(why) = refusal(&rule, &rules.trusted, BELOW_TOP, kind == Kind::Folder) {
+            return Err(denied(format!("{}: {why}", where_.display())));
+        }
+    }
+    Ok(())
+}
