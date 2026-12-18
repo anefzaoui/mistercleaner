@@ -528,3 +528,34 @@ fn the_arrows_step_and_repeat_while_held() {
     assert_eq!(h.st.scroll, 3, "let go: it stops");
 }
 
+#[test]
+fn a_right_click_opens_the_menu_on_the_selection() {
+    let mut h = Harness::new(6);
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.click_with(at_row(2, 0, 80.0), SHIFT);
+    // Inside the selection: it stays.
+    h.right_click(at_row(2, 0, 80.0));
+    assert_eq!(h.selected(), [1, 2]);
+    assert!(h.st.menu_open());
+    h.frame(vec![]);
+    let menu = h.st.menu_rect().expect("drawn");
+    // The second item: Uncheck.
+    let item = pos2(menu.left() + 30.0, menu.top() + 2.0 + 22.0 + 11.0);
+    let out = h.click(item);
+    assert_eq!(out.command, Some((Command::Uncheck, vec![1, 2])));
+    assert!(!h.st.menu_open());
+    // Outside the selection: that row alone.
+    h.right_click(at_row(4, 0, 80.0));
+    assert_eq!(h.selected(), [4]);
+    // A press elsewhere closes it and does nothing more.
+    let out = h.click(at_row(0, 0, 80.0));
+    assert!(!h.st.menu_open());
+    assert_eq!(
+        h.selected(),
+        [4],
+        "the press that closed the menu selects nothing"
+    );
+    assert_eq!(out, Output::default());
+}
+
