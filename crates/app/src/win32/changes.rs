@@ -683,3 +683,85 @@ struct NewKey<'a> {
     /// Its security descriptor; none: the default one Windows gives.
     sd: Option<&'a super::Descriptor>,
 }
+
+/// The subkey `name` of the key open as `parent`: opened as [`open_part`] opens it (for
+/// `access`) and checked not to be a link, or made where it is missing (`RegCreateKeyExW`, for
+/// `access` and `made`, as `new` says). Made by another program at the same moment: opened and
+/// checked as if it had been there. Whether it was made. A link is `link`'s error.
+fn create_part(
+    parent: HKEY,
+    name: &str,
+    view: u32,
+    rights: (u32, u32),
+    new: &NewKey<'_>,
+    link: fn() -> SysError,
+) -> SysResult<(RegKeyHandle, bool)> {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::System::Registry::{
+        KEY_QUERY_VALUE, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE, REG_OPTION_VOLATILE,
+        RegCreateKeyExW,
+    };
+    let (access, made) = rights;
+    let wide = reg_name(name)?;
+    let opened = |h: RegKeyHandle| -> SysResult<(RegKeyHandle, bool)> {
+        if key_flags(&h)? & KEY_LINK != 0 {
+            return Err(link());
+        }
+        Ok((h, false))
+    };
+    match open_part(parent, &wide, access | KEY_QUERY_VALUE, view) {
+        Ok(h) => return opened(h),
+        Err(ERROR_FILE_NOT_FOUND) => {}
+        Err(c) => return Err(win_error(c, "a key couldn't be opened")),
+    }
+    let class = new.class.map(reg_name).transpose()?;
+    let sa = new.sd.map(|sd| SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: 0,
+    });
+    let options = if new.volatile {
+        REG_OPTION_VOLATILE
+    } else {
+        REG_OPTION_NON_VOLATILE
+    };
+    let create = || {
+        let mut h = std::ptr::null_mut();
+        let mut disposition = 0u32;
+        // SAFETY: an open key, NUL-terminated name and class; `sa` and its descriptor outlive the
+        // call; `h` receives a key, owned right after.
+        let r = unsafe {
+            RegCreateKeyExW(
+                parent,
+                wide.as_ptr(),
+                0,
+                class.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+                options,
+                access | made | KEY_QUERY_VALUE | view,
+                sa.as_ref().map_or(std::ptr::null(), |s| s as *const SECURITY_ATTRIBUTES),
+                &mut h,
+                &mut disposition,
+            )
+        };
+        (r, h, disposition)
+    };
+    let (mut r, mut h, mut disposition) = create();
+    if owner_refused(r) {
+        (r, h, disposition) = restoring(create)?;
+    }
+    if r != 0 {
+        return Err(win_error(r, "a key couldn't be made"));
+    }
+    let h = RegKeyHandle(h);
+    if disposition != REG_CREATED_NEW_KEY {
+        // Another program made it between the two calls: RegCreateKeyExW followed it if it is a
+        // link, so it is opened again as itself and checked.
+        drop(h);
+        return match open_part(parent, &wide, access | KEY_QUERY_VALUE, view) {
+            Ok(h) => opened(h),
+            Err(c) => Err(win_error(c, "a key couldn't be opened")),
+        };
+    }
+    Ok((h, true))
+}
