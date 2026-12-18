@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""windows-link for Windows 7's build comes from the owner's fork, anefzaoui/windows-link, one
+pinned commit per version in the tree (PINS below), patched in through Cargo.toml's
+[patch.crates-io], which can't be limited to one target: it is compiled into every build. A patch
+reaches only the versions semver-compatible with its own, so each version has its own entry (the
+second renamed: `windows-link-0101 = { ..., package = "windows-link" }`). Cargo.lock carries no
+checksum for a git source, so CI checks each pinned commit instead:
+
+- Cargo.toml's patch entries and Cargo.lock's windows-link entries name the fork and the commits
+  below, and no windows-link comes from anywhere else;
+- each published crate (its .crate file from static.crates.io) has the SHA-256 Cargo.lock had for
+  it before the patch;
+- each commit's tree (GitHub's archive of it) holds the crate in crates/libs/link, every file the
+  published crate's byte for byte but src/lib.rs, and nothing else beside it but the README;
+- src/lib.rs differs from the published one only by its header comment (the `//` lines before
+  `#![doc`) and the `"combase.dll"` arm at the top of each Windows `link!` macro, exactly as
+  written below for that version.
+
+The same commits as Mister Download Manager's (its tools/win7/check_windows_link.py, ported here):
+moving a pin changes it here and in Cargo.toml together, in step with Mister Download Manager.
+
+    python tools/ci/check_windows_link.py
+"""
+
+import hashlib
+import io
+import os
+import sys
+import tarfile
+import tomllib
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+FORK = "https://github.com/anefzaoui/windows-link.git"
+# Where the fork keeps the crate (windows-rs's own path for it), and the one file beside it.
+CRATE_DIR = "crates/libs/link"
+BESIDE = {"README.md"}
+# What crates.io adds to a published crate, which the fork leaves out.
+PACKAGING = {".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml.orig"}
+
+# 0.2's arm: windows-link 0.2's macro takes the rest of the declaration as tokens.
+ARM_02 = '''    // Windows 7's build: combase.dll's functions from ole32.dll (see the top of the file).
+    ("combase.dll" $abi:literal $($link_name:literal)? fn $($function:tt)*) => (
+        #[cfg_attr(target_vendor = "win7", link(name = "ole32.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
+        #[cfg_attr(not(target_vendor = "win7"), link(name = "combase.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
+        extern {abi} {{
+            $(#[link_name=$link_name])?
+            pub fn $($function)*;
+        }}
+    );
+'''
+# 0.101's arm: as windows-link 0.101's own, the function and its type alias.
+ARM_0101 = '''    // Windows 7's build: combase.dll's functions from ole32.dll (see the top of the file).
+    ("combase.dll" $abi:literal $($link_name:literal)? fn $name:ident($($params:tt)*) $(-> $ret:ty)?) => (
+        #[cfg_attr(target_vendor = "win7", link(name = "ole32.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
+        #[cfg_attr(not(target_vendor = "win7"), link(name = "combase.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
+        unsafe extern $abi {{
+            $(#[link_name=$link_name])?
+            pub fn $name($($params)*) $(-> $ret)?;
+        }}
+        #[allow(non_camel_case_types)]
+        pub type $name = unsafe extern $abi fn($($params)*) $(-> $ret)?;
+    );
+'''
+X86 = ('', ', import_name_type = "undecorated"')
+
+# Each pinned version: its key in [patch.crates-io], the fork's commit, Cargo.lock's checksum for
+# the published crate (main before the patch), and the arms its `link!` macros may have (x86's
+# import_name_type; for 0.2, the extern ABI the version writes).
+PINS = [
+    {
+        "key": "windows-link",
+        "version": "0.2.1",
+        "rev": "e2d5bea2b4d391d0a430a4fd69c07441c6535126",
+        "sha256": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
+        "arms": {ARM_02.format(attrs=a, abi=abi) for a in X86 for abi in ("$abi", '"C"')},
+    },
+    {
+        "key": "windows-link-0101",
+        "version": "0.101.0",
+        "rev": "0897c4e949e92f18c1419238f69b33a4b3250190",
+        "sha256": "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4",
+        "arms": {ARM_0101.format(attrs=a) for a in X86},
+    },
+]
+
