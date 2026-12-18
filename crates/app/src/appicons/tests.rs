@@ -898,22 +898,23 @@ fn files_and_images_are_read_within_their_limits() {
     // Too many pixels: refused from the header, before decoding.
     let big = tmp.path().join("big.png");
     png(&big, MAX_SIDE + 1);
+    let r = root(tmp.path());
     let t = std::time::Instant::now();
-    assert!(png_file(&big).is_none());
+    assert!(png_file(&r, &big).is_none());
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
     let ok = tmp.path().join("ok.png");
     png(&ok, MAX_SIDE);
     assert_eq!(
-        png_file(&ok).map(|p| (p.w, p.h)),
+        png_file(&r, &ok).map(|p| (p.w, p.h)),
         Some((MAX_SIDE, MAX_SIDE))
     );
     // Too many bytes: never read.
     let huge = tmp.path().join("huge.png");
     std::fs::write(&huge, vec![0u8; MAX_IMAGE_FILE as usize + 1]).unwrap();
-    assert!(png_file(&huge).is_none());
-    assert!(read_capped(&huge, MAX_IMAGE_FILE).is_none());
+    assert!(png_file(&r, &huge).is_none());
+    assert!(r.read(&huge, MAX_IMAGE_FILE).is_none());
     assert_eq!(
-        read_capped(&ok, MAX_IMAGE_FILE).map(|b| b.is_empty()),
+        r.read(&ok, MAX_IMAGE_FILE).map(|b| b.is_empty()),
         Some(false)
     );
     // A manifest larger than any real one: not read.
@@ -922,9 +923,9 @@ fn files_and_images_are_read_within_their_limits() {
     text.push_str(&"x".repeat(MAX_MANIFEST as usize));
     text.push_str("\"}");
     std::fs::write(&m, text).unwrap();
-    assert!(extension_icon(tmp.path(), 16).is_none());
+    assert!(extension_icon(&r, 16).is_none());
     std::fs::write(&m, r#"{"icons": {"16": "ok.png"}}"#).unwrap();
-    assert!(extension_icon(tmp.path(), 16).is_some());
+    assert!(extension_icon(&r, 16).is_some());
 }
 
 #[test]
