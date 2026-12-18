@@ -2,8 +2,8 @@
 
 use crate::board::{self, BoardFacts, BoardSystem, Firmware};
 use crate::copy;
-use crate::model::icon;
 use crate::cpu::RegValue;
+use crate::model::icon;
 use crate::pci;
 use crate::smbios;
 use crate::testdata::{St, rsmb};
@@ -116,7 +116,10 @@ fn table() -> Vec<u8> {
 fn the_firmwares_record_reads_every_field() {
     let t = smbios::parse(&table()).unwrap();
     let b = board::bios(&t).unwrap();
-    assert_eq!(b.vendor.as_deref(), Some("American Megatrends International, LLC."));
+    assert_eq!(
+        b.vendor.as_deref(),
+        Some("American Megatrends International, LLC.")
+    );
     assert_eq!(b.version.as_deref(), Some("1.40"));
     assert_eq!(b.date.as_deref(), Some("05/17/2024"));
     assert_eq!(b.release, Some((5, 27)));
@@ -125,7 +128,14 @@ fn the_firmwares_record_reads_every_field() {
     assert_eq!(b.segment, Some(0xF000));
     assert!(b.uefi);
     assert!(!b.virtual_machine);
-    for f in ["PCI", "Upgradeable (flash)", "Boot from CD", "ACPI", "USB legacy", "UEFI"] {
+    for f in [
+        "PCI",
+        "Upgradeable (flash)",
+        "Boot from CD",
+        "ACPI",
+        "USB legacy",
+        "UEFI",
+    ] {
         assert!(b.features.contains(&f), "{f} not in {:?}", b.features);
     }
     // A small ROM: (n + 1) x 64 KB.
@@ -217,7 +227,15 @@ fn slots_ports_and_built_in_devices_read_from_the_table() {
     assert_eq!((o[1].kind, o[1].enabled), (Some("Sound"), false));
 }
 
-fn dev(instance: &str, name: &str, hw: &str, cc: &str, bus: u32, dev: u32, func: u32) -> pci::Device {
+fn dev(
+    instance: &str,
+    name: &str,
+    hw: &str,
+    cc: &str,
+    bus: u32,
+    dev: u32,
+    func: u32,
+) -> pci::Device {
     pci::Device {
         instance: instance.into(),
         name: name.into(),
@@ -285,7 +303,10 @@ fn pci_ids_classes_and_links_read_from_what_windows_lists() {
     assert_eq!(board::ids_text(&ids).as_deref(), Some("10DE:2882 rev A1"));
     assert_eq!(pci::class_name(3, 0, Some(0)), "VGA-compatible controller");
     assert_eq!(pci::class_name(1, 8, Some(2)), "NVMe controller");
-    assert_eq!(pci::class_name(0x0C, 3, Some(0x30)), "USB 3 controller (xHCI)");
+    assert_eq!(
+        pci::class_name(0x0C, 3, Some(0x30)),
+        "USB 3 controller (xHCI)"
+    );
     assert_eq!(pci::link_text(d).as_deref(), Some("4.0 x8 (max 4.0 x16)"));
     assert_eq!(pci::location(d), Some((1, 0, 0)));
     assert_eq!(pci::link_speed(5), Some("PCIe 5.0 (32 GT/s)"));
@@ -305,8 +326,14 @@ fn pci_ids_classes_and_links_read_from_what_windows_lists() {
 fn the_chipset_is_the_isa_bridge_and_host_bridge_on_bus_0() {
     let list = devices();
     let (lpc, host) = board::chipset(&list);
-    assert_eq!(lpc.unwrap().name, "Intel(R) Z690 LPC/eSPI Controller - 7A84");
-    assert_eq!(host.unwrap().name, "Intel(R) Host Bridge/DRAM Registers - 4660");
+    assert_eq!(
+        lpc.unwrap().name,
+        "Intel(R) Z690 LPC/eSPI Controller - 7A84"
+    );
+    assert_eq!(
+        host.unwrap().name,
+        "Intel(R) Host Bridge/DRAM Registers - 4660"
+    );
     assert_eq!(board::chipset(&list[..1]), (None, None));
 }
 
@@ -348,9 +375,11 @@ fn facts() -> BoardFacts {
 
 /// A row's value by its label, in the section titled `section`.
 fn value(p: &Page, section: &str, label: &str) -> String {
-    let s = p.sections.iter().find(|s| s.title == section).unwrap_or_else(|| {
-        panic!("no section {section:?}")
-    });
+    let s = p
+        .sections
+        .iter()
+        .find(|s| s.title == section)
+        .unwrap_or_else(|| panic!("no section {section:?}"));
     s.items
         .iter()
         .find_map(|i| match i {
@@ -369,9 +398,15 @@ fn the_motherboard_page_shows_every_part() {
         "Micro-Star International Co., Ltd. PRO Z690-A DDR4(MS-7D25)"
     );
     assert_eq!(value(&p, "Board", "Asset tag"), board::NOT_REPORTED);
-    assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Started Windows as"), "UEFI");
+    assert_eq!(
+        value(&p, "Firmware (BIOS/UEFI)", "Started Windows as"),
+        "UEFI"
+    );
     assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Release"), "5.27");
-    assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Firmware chip size"), "32 MB");
+    assert_eq!(
+        value(&p, "Firmware (BIOS/UEFI)", "Firmware chip size"),
+        "32 MB"
+    );
     assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "SMBIOS version"), "3.5");
     assert_eq!(
         value(&p, "Chipset", "Platform controller"),
@@ -407,7 +442,12 @@ fn serials_asset_tags_and_the_uuid_are_hidden_from_copies() {
     let p = board::page(&facts());
     let shown = copy::page_text(&p, false);
     let hidden = copy::page_text(&p, true);
-    for serial in ["BOARD-SERIAL-1", "SYS-SERIAL-1", "CASE-SERIAL-1", "00112233-4455"] {
+    for serial in [
+        "BOARD-SERIAL-1",
+        "SYS-SERIAL-1",
+        "CASE-SERIAL-1",
+        "00112233-4455",
+    ] {
         assert!(shown.contains(serial), "{serial} not shown:\n{shown}");
         assert!(!hidden.contains(serial), "{serial} not hidden:\n{hidden}");
     }
@@ -435,11 +475,20 @@ fn each_pci_device_and_the_chipset_show_their_own_icon() {
     for (r, d) in devices().iter().enumerate() {
         // The table is sorted by bus, device and function: find the row by name.
         let at = t.rows.iter().position(|row| row[0] == d.name).unwrap();
-        assert_eq!(t.icon(at), Some(icon::device(&d.instance).as_str()), "row {r}");
+        assert_eq!(
+            t.icon(at),
+            Some(icon::device(&d.instance).as_str()),
+            "row {r}"
+        );
     }
     let chipset = p.sections.iter().find(|s| s.title == "Chipset").unwrap();
-    let Item::Row(r) = &chipset.items[0] else { panic!() };
-    assert_eq!(r.icon.as_deref(), Some(icon::device(&devices()[1].instance).as_str()));
+    let Item::Row(r) = &chipset.items[0] else {
+        panic!()
+    };
+    assert_eq!(
+        r.icon.as_deref(),
+        Some(icon::device(&devices()[1].instance).as_str())
+    );
 }
 
 #[test]
@@ -455,7 +504,10 @@ fn without_a_table_every_firmware_field_says_why() {
     assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Version"), "REG-1.0");
     assert_eq!(value(&p, "Board", "Maker"), board::NO_TABLE);
     assert_eq!(value(&p, "PC", "UUID"), board::NO_TABLE);
-    assert_eq!(value(&p, "Chipset", "Chipset"), "the device list couldn't be read");
+    assert_eq!(
+        value(&p, "Chipset", "Chipset"),
+        "the device list couldn't be read"
+    );
     // No row is ever blank.
     for s in &p.sections {
         for i in &s.items {
