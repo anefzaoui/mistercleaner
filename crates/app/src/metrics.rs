@@ -4,6 +4,8 @@
 //! pen), worked out from measured ink with `mistercleaner --measure`. A change here is checked
 //! side by side (verify skill §3). Colours are in theme.rs, one table per theme.
 
+use egui::{Pos2, Rect, Vec2, pos2, vec2};
+
 /// The window's client area (inside the system frame). The reference is 1008 x 669 with five
 /// sidebar items; Mister Cleaner's extra section (System Info) adds its item's height, so every
 /// item keeps its measured size.
@@ -73,3 +75,59 @@ pub const REF_CLIENT_H: f32 = 669.0;
 pub const REF_CONTENT_W: f32 = REF_CLIENT_W - SIDEBAR_W;
 pub const REF_CONTENT_H: f32 = REF_CLIENT_H - HEADER_H - BOTTOM_H;
 
+/// Where a page's measured positions go in the content area as it is now, as the reference app
+/// lays out a resized window: what was measured from the top or the left stays where it was;
+/// what sits at the bottom or the right keeps its distance from the content area's bottom or
+/// right edge. A list between the two stretches. At the reference size nothing moves.
+///
+/// Positions are the reference screen's client pixels (the content area starts at x 106, y 60).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// Where the reference screen's client origin falls.
+    origin: Pos2,
+    /// How much larger the content area is than the reference's (never less than nothing).
+    grow: Vec2,
+}
+
+impl Place {
+    /// The place of the measured positions in content area `r`.
+    pub fn new(r: Rect) -> Place {
+        Place {
+            origin: r.min - vec2(SIDEBAR_W, HEADER_H),
+            grow: vec2(
+                (r.width() - REF_CONTENT_W).max(0.0),
+                (r.height() - REF_CONTENT_H).max(0.0),
+            ),
+        }
+    }
+
+    /// The reference screen's client origin, for code that adds its measured positions to it.
+    pub fn origin(self) -> Pos2 {
+        self.origin
+    }
+
+    /// `x` measured from the left: it stays.
+    pub fn x(self, x: f32) -> f32 {
+        self.origin.x + x
+    }
+
+    /// `y` measured from the top: it stays.
+    pub fn y(self, y: f32) -> f32 {
+        self.origin.y + y
+    }
+
+    /// A point measured from the top-left: it stays.
+    pub fn at(self, x: f32, y: f32) -> Pos2 {
+        pos2(self.x(x), self.y(y))
+    }
+
+    /// `x` kept at its measured distance from the content area's right edge.
+    pub fn right(self, x: f32) -> f32 {
+        self.x(x) + self.grow.x
+    }
+
+    /// `y` kept at its measured distance from the content area's bottom edge.
+    pub fn bottom(self, y: f32) -> f32 {
+        self.y(y) + self.grow.y
+    }
+}
