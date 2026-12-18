@@ -894,6 +894,28 @@ fn a_screen_reader_focuses_selects_and_scrolls_to_rows() {
     assert!(all.contains_key(&row(29).accesskit_id()));
 }
 
+/// The focused row is told as the list's active one only while it is there for screen readers
+/// (within reach of the view): scrolled far from it, the list points to no row that isn't there.
+#[test]
+fn the_active_row_told_is_one_screen_readers_can_reach() {
+    let mut h = Harness::new(1000);
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.click(at_row(0, 0, 80.0));
+    let first = access::row_id(Harness::id(), 0).accesskit_id();
+    let active = |h: &Harness| nodes(h)[&Harness::id().accesskit_id()].active_descendant();
+    h.frame(vec![]);
+    assert_eq!(active(&h), Some(first));
+    h.st.scroll = 900;
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert!(!all.contains_key(&first), "row 0 is out of reach");
+    assert_eq!(active(&h), None);
+    h.st.scroll = 0;
+    h.frame(vec![]);
+    assert_eq!(active(&h), Some(first));
+}
+
 #[test]
 fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
     use egui::accesskit::Role;
