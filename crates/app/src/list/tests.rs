@@ -617,3 +617,27 @@ fn copy_gives_the_selected_rows_in_the_order_shown() {
     assert_eq!(h.frame(vec![Event::Copy]).copy, None);
 }
 
+#[test]
+fn tab_moves_the_keys_out_of_the_list_and_back() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    assert!(h.has_keys());
+    // The arrows stay in the list.
+    h.key(Key::ArrowDown);
+    assert!(h.has_keys());
+    h.key(Key::Tab);
+    h.frame(vec![]);
+    assert!(!h.has_keys(), "Tab moved on");
+    assert!(h.ctx.memory(|m| m.has_focus(h.other)));
+    h.key(Key::ArrowDown);
+    assert_eq!(h.selected(), [2], "without the keys, the list doesn't move");
+    h.key_with(Key::Tab, SHIFT);
+    h.frame(vec![]);
+    assert!(h.has_keys(), "Shift+Tab came back");
+    // A press elsewhere takes the keys away; the selection stays, in the quieter colour.
+    h.click(pos2(300.0, 280.0));
+    assert!(!h.has_keys());
+    assert!(h.painted.iter().any(|r| r.selected && !r.active));
+}
+
