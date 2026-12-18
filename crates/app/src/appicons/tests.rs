@@ -691,12 +691,16 @@ fn every_kind_has_its_own_bundled_drawing() {
 
 #[test]
 fn the_generic_icons_uses_only_shrink() {
-    // A new use of a generic or bundled icon in a list has to be added here and argued in
-    // review; a fixed one is removed, and this number lowered with it.
-    const AT_MOST: usize = 2;
-    assert!(
-        GENERIC_USES.len() <= AT_MOST,
-        "a new generic icon use: {GENERIC_USES:#?}"
+    // The exact list: a new use of a generic or bundled icon in a list fails here until it is
+    // added and argued in review; a fixed one is taken out of both.
+    let places: Vec<&str> = GENERIC_USES.iter().map(|(place, _)| *place).collect();
+    assert_eq!(
+        places,
+        [
+            "Custom Clean's Windows and Applications tabs",
+            "a program found by a registry key alone, with no file to read",
+        ],
+        "the generic icon uses changed: {GENERIC_USES:#?}"
     );
     for (place, why) in GENERIC_USES {
         assert!(!place.is_empty() && !why.is_empty());
