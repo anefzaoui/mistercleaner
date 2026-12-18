@@ -1444,3 +1444,207 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
         _ => Row::missing("Developer Mode", "not available before Windows 10"),
     })
 }
+
+fn language(f: &OsFacts) -> Section {
+    let l = &f.locales;
+    let mut s = Section::new("Language and time")
+        .row(row("Display language", l.ui_user.clone().or(l.ui_system.clone()), "Windows doesn't say").hint(
+            "The language Windows' menus and messages are in.",
+        ))
+        .row(row("Windows' install language", l.ui_system.clone(), "Windows doesn't say"))
+        .row(row("Regional format", l.user.clone(), "Windows doesn't say").hint(
+            "How dates, times and numbers are written for this user.",
+        ))
+        .row(row("System locale", l.system.clone(), "Windows doesn't say").hint(
+            "The language older, non-Unicode programs use.",
+        ));
+    s = s.row(if l.keyboards.is_empty() {
+        Row::missing("Keyboard layouts", "Windows doesn't say")
+    } else {
+        Row::new("Keyboard layouts", l.keyboards.join("; "))
+    });
+    s = s.row(match &f.zone {
+        Some(z) => {
+            let name = f.zone_display.clone().unwrap_or_else(|| z.key.clone());
+            Row::new("Time zone", name)
+        }
+        None => Row::missing("Time zone", "Windows doesn't say"),
+    });
+    if let Some(z) = &f.zone {
+        s = s.row(Row::new(
+            "Now",
+            format!(
+                "{}{}",
+                utc_offset(z.bias),
+                match (z.daylight_now, z.dst_off) {
+                    (true, _) => ", daylight saving time",
+                    (false, true) => ", daylight saving time is turned off",
+                    (false, false) => ", standard time",
+                }
+            ),
+        ));
+    }
+    s.row(row(
+        "Time server",
+        f.time_server.as_deref().map(time_server),
+        NOT_SET,
+    ).hint("Where Windows sets its clock from."))
+    .row(row(
+        "Time sync",
+        f.time_sync.as_deref().map(|t| match t {
+            "NTP" => "from the time server (NTP)".to_string(),
+            "NT5DS" => "from the domain".to_string(),
+            "AllSync" => "from the domain or the time server".to_string(),
+            "NoSync" => "off".to_string(),
+            other => other.to_string(),
+        }),
+        NOT_SET,
+    ))
+}
+
+fn folders(f: &OsFacts) -> Section {
+    let drive = f
+        .windows_dir
+        .as_deref()
+        .and_then(|w| w.get(..2))
+        .filter(|d| d.ends_with(':'))
+        .map(String::from);
+    Section::new("Folders")
+        .row(row("Windows folder", f.windows_dir.clone(), "Windows doesn't say"))
+        .row(row("System folder", f.system_dir.clone(), "Windows doesn't say"))
+        .row(row("System drive", drive, "Windows doesn't say"))
+}
+
+fn runtimes(f: &OsFacts) -> Section {
+    let list = |label: &str, v: &[String], none: &str| {
+        if v.is_empty() {
+            Row::new(label, none)
+        } else {
+            Row::new(label, v.join(", "))
+        }
+    };
+    Section::new("Runtimes")
+        .row(list(".NET Framework", &f.dotnet, "none found").hint(
+            "The older .NET many Windows programs need; Windows includes it.",
+        ))
+        .row(list(".NET", &f.dotnet_core, "none installed").hint(
+            "The newer .NET (Core and 5 on): each version programs can run on.",
+        ))
+        .row(list("PowerShell", &f.powershell, "none found").hint(
+            "Windows' command shell for scripts.",
+        ))
+}
+
+fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
+    let mut s = Section::new("Page files").row(Row::new("Setting", paging_text(&f.paging)).hint(
+        "The page file holds memory Windows moves out of RAM; it lets Windows promise programs more memory than the PC has.",
+    ));
+    if let Some(Ok(Some(m))) = slow.get().map(|s| &s.membership)
+        && let Some(managed) = m.managed_page_file
+    {
+        s = s.row(Row::new(
+            "Size managed by Windows",
+            fmt::yes(managed).to_string(),
+        ));
+    }
+    match now {
+        Some(l) if !l.failed => {
+            if l.page_files.is_empty() {
+                s = s.row(Row::new("In use", "no page file"));
+            }
+            for p in &l.page_files {
+                let (text, share) = live::share(p.used, p.size);
+                s = s.row(
+                    Row::new(p.path.clone(), format!("{text}, peak {}", fmt::bytes(live::round_tenth(p.peak))))
+                        .bar(share),
+                );
+            }
+        }
+        Some(_) => s = s.row(Row::missing("In use", summary::NOT_READ)),
+        None => s = s.row(Row::missing("In use", summary::READING)),
+    }
+    s
+}
+
+fn updates(slow: Got<'_, OsSlow>) -> Section {
+    let mut s = Section::new("Updates");
+    match slow.get().map(|s| &s.hotfixes) {
+        Some(Ok(list)) => {
+            s = s.row(Row::new(
+                "Installed updates",
+                fmt::count(list.len(), "update", "updates"),
+            ).hint("Updates Windows lists as installed hotfixes (the monthly updates replace older ones, so the list stays short)."));
+            if !list.is_empty() {
+                let rows = list
+                    .iter()
+                    .map(|h| {
+                        vec![
+                            h.id.clone(),
+                            h.kind.clone().unwrap_or_else(|| "not reported".into()),
+                            h.installed.clone().unwrap_or_else(|| "not reported".into()),
+                        ]
+                    })
+                    .collect();
+                s = s.table(Table::new(
+                    vec![
+                        Column::new("Update"),
+                        Column::new("Kind"),
+                        Column::new("Installed on"),
+                    ],
+                    rows,
+                ));
+            }
+        }
+        Some(Err(e)) => s = s.row(Row::missing("Installed updates", e.why())),
+        None => s = s.row(Row::missing("Installed updates", slow.why())),
+    }
+    s
+}
+
+fn running(now: Option<&Live>) -> Section {
+    let s = Section::new("Running now");
+    match now.and_then(|l| l.perf) {
+        Some(p) => s
+            .row(Row::new("Processes", p.processes.to_string()).hint("Programs and services running."))
+            .row(Row::new("Threads", p.threads.to_string()).hint("Their lines of work running side by side."))
+            .row(Row::new("Handles", p.handles.to_string()).hint("Files, keys and other objects they hold open.")),
+        None => {
+            let why = if now.is_some_and(|l| l.failed) {
+                summary::NOT_READ
+            } else {
+                summary::READING
+            };
+            s.row(Row::missing("Processes", why))
+                .row(Row::missing("Threads", why))
+                .row(Row::missing("Handles", why))
+        }
+    }
+}
+
+/// The Operating System page: quick facts `f`, WMI's `slow` ones and the live values `now`.
+pub fn page(f: Got<'_, OsFacts>, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Page {
+    let sections = match f.get() {
+        Some(f) => vec![
+            windows(f),
+            started(f, now),
+            licence(f, slow),
+            owner(f, slow),
+            security(f, slow),
+            language(f),
+            folders(f),
+            runtimes(f),
+            page_files(f, slow, now),
+            updates(slow),
+            running(now),
+        ],
+        None => vec![
+            Section::new("Windows").row(Row::missing("Name", f.why())),
+            running(now),
+        ],
+    };
+    Page {
+        id: "os".into(),
+        title: "Operating System".into(),
+        sections,
+    }
+}
