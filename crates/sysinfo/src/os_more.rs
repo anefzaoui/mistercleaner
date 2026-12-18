@@ -414,3 +414,7 @@ pub const DEFENDER: (&str, &str) = (
     "SELECT AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, IsTamperProtected, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AMEngineVersion, AMProductVersion FROM MSFT_MpComputerStatus",
 );
 
+fn get<'a>(r: &'a WmiRow, k: &str) -> Option<&'a Wmi> {
+    r.get(k).filter(|v| **v != Wmi::Null)
+}
+
