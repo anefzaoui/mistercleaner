@@ -366,3 +366,24 @@ fn a_key_exported_removed_and_imported_comes_back_exactly() {
     let after = sys.reg_export_key(&made).unwrap().expect("imported");
     assert_eq!(after, before);
 }
+
+#[test]
+fn an_import_leaves_what_isnt_in_the_tree() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let made = key.0.child("made");
+    sample_tree(&mut sys, &made);
+    let tree = sys.reg_export_key(&made).unwrap().unwrap();
+    sys.reg_set_value(&made, "extra", &value(4, &[0; 4]))
+        .unwrap();
+    sys.reg_set_value(&made, "top", &value(4, &[1; 4])).unwrap();
+    sys.reg_import_key(&made, &tree).unwrap();
+    assert_eq!(
+        sys.reg_value(&made, "extra").unwrap(),
+        Some(value(4, &[0; 4]))
+    );
+    assert_eq!(
+        sys.reg_value(&made, "top").unwrap(),
+        Some(value(3, &[1, 2, 3]))
+    );
+}
