@@ -649,8 +649,10 @@ mod tests {
         let adobe = icons[3].clone().unwrap();
         assert_eq!(adobe.display_icon, None, "Adobe isn't After Effects");
         assert_eq!(adobe.install_location, None);
-        // Without the browsers' own entries: our browser icon, never the VPN's.
+        // Without the browsers' own entries: our browser icon, never the cleaner's or the
+        // VPN's.
         let icons = rows(&[all[0].clone(), all[2].clone(), all[4].clone()]);
+        assert_eq!(shown(&icons[0]), None);
         assert_eq!(shown(&icons[1]), None);
         assert_eq!(icons[1].as_ref().map(|k| k.kind), Some(Kind::Browser));
         assert_eq!(
