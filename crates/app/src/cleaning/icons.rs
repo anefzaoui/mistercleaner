@@ -381,4 +381,41 @@ mod tests {
         assert_eq!(kind_of("Internet", "Downloader"), Kind::App);
     }
 
+    /// The Windows tab: Windows' own programs' groups, the items with an icon that fits, and
+    /// none for the parts of a browser or for a group of a kind.
+    #[test]
+    fn the_windows_tab_names_windows_own_programs_and_items() {
+        let rows = catalog::windows_rows();
+        let icon_of = |want: &str| {
+            rows.iter()
+                .find_map(|r| match r {
+                    Row::Group { name, icon, .. } if name == want => Some(icon.clone()),
+                    Row::Item { label, icon, .. } if label == want => Some(icon.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{want} isn't a row"))
+        };
+        let edge = icon_of("Microsoft Edge").unwrap();
+        assert_eq!(edge.app_path.as_deref(), Some("msedge.exe"));
+        assert_eq!(edge.kind, Kind::Browser);
+        let explorer = icon_of("Windows Explorer").unwrap();
+        assert_eq!(explorer.exe.as_deref(), Some(r"%SystemRoot%\explorer.exe"));
+        assert_eq!(
+            icon_of("Empty Recycle Bin").unwrap().stock,
+            Some(Stock::RecycleBin)
+        );
+        assert_eq!(
+            icon_of("Thumbnail Cache").unwrap().stock,
+            Some(Stock::ImageFiles)
+        );
+        assert!(icon_of("System").is_none());
+        assert!(icon_of("Advanced").is_none());
+        // Edge's Cookies are Edge's: no icon of their own.
+        let parts = rows.iter().filter(|r| {
+            matches!(r, Row::Item { group, icon: Some(_), .. }
+                if group == "Microsoft Edge" || group == "Internet Explorer")
+        });
+        assert_eq!(parts.count(), 0);
+    }
+
 }
