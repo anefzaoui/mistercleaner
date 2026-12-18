@@ -709,6 +709,11 @@ fn the_generic_icons_uses_only_shrink() {
 
 // ---- Packaged apps' logos. ----
 
+/// The folder at `d`, to read from.
+fn root(d: &Path) -> Root {
+    Root::new(d).expect("a plain folder")
+}
+
 fn png(path: &Path, size: u32) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     image::RgbaImage::from_pixel(size, size, image::Rgba([0, 120, 215, 255]))
