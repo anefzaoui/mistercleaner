@@ -598,6 +598,77 @@ fn listed_as(sequence: u64) -> Option<String> {
         .map(|(_, text)| text)
 }
 
+/// The app's own program, run as the restore point helper: the test machines' run puts it beside
+/// the test program and names it in `MCL_VM_APP`.
+fn app_exe() -> PathBuf {
+    PathBuf::from(std::env::var_os("MCL_VM_APP").expect("MCL_VM_APP: the app's program"))
+}
+
+/// A system whose restore points are asked of the app's program.
+fn system() -> Win32System {
+    Win32System::new().with_helper(app_exe())
+}
+
+/// System Restore's daily limit (`SystemRestorePointCreationFrequency`, minutes; Windows 8 and
+/// later) set for a test, put back as it was when dropped.
+struct DailyLimit {
+    sys: Win32System,
+    old: Option<mcl_changes::RegValue>,
+}
+
+impl DailyLimit {
+    const NAME: &str = "SystemRestorePointCreationFrequency";
+
+    fn key() -> RegKey {
+        RegKey::new(
+            RegRoot::LocalMachine,
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore",
+        )
+    }
+
+    fn set(minutes: u32) -> DailyLimit {
+        let sys = Win32System::new();
+        let old = sys.reg_value(&Self::key(), Self::NAME).unwrap();
+        let mut limit = DailyLimit { sys, old };
+        limit.to(minutes);
+        limit
+    }
+
+    fn to(&mut self, minutes: u32) {
+        self.sys
+            .reg_set_value(&Self::key(), Self::NAME, &value(4, &minutes.to_le_bytes()))
+            .unwrap();
+    }
+}
+
+impl Drop for DailyLimit {
+    fn drop(&mut self) {
+        let _ = match self.old.take() {
+            Some(old) => self.sys.reg_set_value(&Self::key(), Self::NAME, &old),
+            None => self.sys.reg_delete_value(&Self::key(), Self::NAME),
+        };
+    }
+}
+
+/// A batch run by the engine with a restore point asked for first; what it recorded of it. The
+/// batch is undone after.
+fn engine_restore_point() -> RestorePointRecord {
+    let world = super::engine::World::new();
+    world.fill();
+    let mut probe = world.system();
+    probe.sys.helper = Some(app_exe());
+    probe.points = true;
+    let (mut engine, _) = Engine::open(probe, world.config()).expect("engine opens");
+    let preview = engine.preview("Test", world.changes());
+    let report = engine
+        .run(&preview, &mut |_: &mcl_changes::SysError| true)
+        .expect("batch runs");
+    eprintln!("the engine's restore point: {:?}", report.restore_point);
+    let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    report.restore_point.expect("a restore point record")
+}
+
 #[test]
 #[ignore = "test machines only, with System Restore off (MCL_VM_SR=off)"]
 fn vm_restore_point_with_system_restore_off_is_disabled() {
@@ -606,8 +677,9 @@ fn vm_restore_point_with_system_restore_off_is_disabled() {
         eprintln!("MCL_VM_SR isn't off: skipped");
         return;
     }
-    let mut sys = Win32System::new();
-    let e = sys.create_restore_point("Mister Cleaner test").unwrap_err();
+    let e = system()
+        .create_restore_point("Mister Cleaner test")
+        .unwrap_err();
     eprintln!("restore point, System Restore off: {e}");
     assert_eq!(e.kind, ErrorKind::Disabled, "{e}");
 }
@@ -620,35 +692,55 @@ fn vm_restore_points_are_reported_only_when_made() {
         eprintln!("MCL_VM_SR isn't on: skipped");
         return;
     }
-    let mut sys = Win32System::new();
-    // Windows 8 and later make one restore point a day, counted from the last one (the test
-    // machine's own may be recent): the first is asked for with no wait, the second with a day's.
-    let frequency = RegKey::new(
-        RegRoot::LocalMachine,
-        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore",
-    );
-    const FREQUENCY: &str = "SystemRestorePointCreationFrequency";
-    let minutes = |n: u32| value(4, &n.to_le_bytes());
-    let old = sys.reg_value(&frequency, FREQUENCY).unwrap();
-    sys.reg_set_value(&frequency, FREQUENCY, &minutes(0))
-        .unwrap();
-    let first = sys
+    // No daily limit: each point asked for is made.
+    let _limit = DailyLimit::set(0);
+    let made = system()
         .create_restore_point("Mister Cleaner test")
         .expect("a restore point");
-    eprintln!("restore point made: {first:?}");
+    eprintln!("restore point made: {made:?}");
     assert_eq!(
-        listed_as(first.sequence).as_deref(),
+        listed_as(made.sequence).as_deref(),
         Some("Mister Cleaner test")
     );
-    // A day's wait: the second is never reported as made.
-    sys.reg_set_value(&frequency, FREQUENCY, &minutes(24 * 60))
-        .unwrap();
-    let second = sys.create_restore_point("Mister Cleaner test, again");
+    // The engine's, recorded as made.
+    match engine_restore_point() {
+        RestorePointRecord::Made { point } => {
+            assert!(point.sequence > made.sequence, "{point:?}");
+            assert!(listed_as(point.sequence).is_some());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_the_daily_limit_is_reported_as_skipped() {
+    elevated();
+    if std::env::var("MCL_VM_SR").as_deref() != Ok("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped");
+        return;
+    }
+    let mut limit = DailyLimit::set(0);
+    let first = system()
+        .create_restore_point("Mister Cleaner test")
+        .expect("a restore point");
+    // Windows' own limit: one a day (Windows 8 and later; Windows 7 has none).
+    limit.to(24 * 60);
+    let before = super::super::restore_points().unwrap();
+    let second = system().create_restore_point("Mister Cleaner test, again");
     eprintln!("second restore point: {second:?}");
     if build() >= 9200 {
         let e = second.unwrap_err();
         assert_eq!(e.kind, ErrorKind::Other, "{e}");
-        assert!(e.detail.contains("one a day"), "{e}");
+        assert_eq!(e.detail, super::super::RESTORE_POINT_SKIPPED);
+        assert_eq!(super::super::restore_points().unwrap(), before);
+        match engine_restore_point() {
+            RestorePointRecord::Failed { error, continued } => {
+                assert!(continued);
+                assert!(error.contains("one a day"), "{error}");
+            }
+            other => panic!("{other:?}"),
+        }
     } else {
         let second = second.expect("Windows 7 makes another");
         assert!(second.sequence > first.sequence);
@@ -656,34 +748,5 @@ fn vm_restore_points_are_reported_only_when_made() {
             listed_as(second.sequence).as_deref(),
             Some("Mister Cleaner test, again")
         );
-    }
-    // The engine records what happened, and goes on when told to.
-    let world = super::engine::World::new();
-    world.fill();
-    let mut probe = world.system();
-    probe.points = true;
-    let (mut engine, _) = Engine::open(probe, world.config()).expect("engine opens");
-    let preview = engine.preview("Test", world.changes());
-    let report = engine
-        .run(&preview, &mut |_: &mcl_changes::SysError| true)
-        .expect("batch runs");
-    eprintln!("the engine's restore point: {:?}", report.restore_point);
-    match report.restore_point {
-        Some(RestorePointRecord::Made { point }) => {
-            assert!(listed_as(point.sequence).is_some());
-        }
-        Some(RestorePointRecord::Failed { error, continued }) => {
-            assert!(continued);
-            assert!(error.contains("one a day"), "{error}");
-        }
-        None => panic!("no restore point record"),
-    }
-    let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
-    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
-    match old {
-        Some(old) => sys.reg_set_value(&frequency, FREQUENCY, &old).unwrap(),
-        None => {
-            sys.reg_delete_value(&frequency, FREQUENCY).unwrap();
-        }
     }
 }
