@@ -1527,6 +1527,288 @@ fn computer_name(kind: i32) -> Option<String> {
     (!s.trim().is_empty()).then_some(s)
 }
 
+/// WMI, for the Operating System page's slow facts (#77): one query, or one method that only
+/// reads, at a time, on the calling thread (never the UI's), with COM started for it and ended
+/// after ([`with_com`]). A query's answers are waited for [`wmi::WAIT`] at most. `Win32_Product`
+/// is refused: querying it makes Windows Installer check, and sometimes repair, every package.
+mod wmi {
+    use mcl_sysinfo::os::{Wmi, WmiError, WmiRow};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, SAFEARRAY,
+    };
+    use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayUnaccessData};
+    use windows::Win32::System::Variant::{VARIANT, VariantClear};
+    use windows::Win32::System::Wmi::{
+        IEnumWbemClassObject, IWbemClassObject, IWbemLocator, IWbemServices,
+        WBEM_FLAG_CONNECT_USE_MAX_WAIT, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
+        WBEM_GENERIC_FLAG_TYPE, WBEM_S_TIMEDOUT, WbemLocator,
+    };
+    use windows::core::{BSTR, PCWSTR};
+
+    /// The longest a query's answers are waited for, all together.
+    pub const WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+    /// Objects, properties, list entries and characters kept at most.
+    const MAX_ROWS: usize = 1024;
+    const MAX_PROPS: usize = 256;
+    const MAX_LIST: usize = 256;
+    const MAX_TEXT: usize = 4096;
+
+    /// A query that must never run.
+    pub fn refused(query: &str) -> bool {
+        query.to_ascii_lowercase().contains("win32_product")
+    }
+
+    /// Why a call failed, as the page says it.
+    pub fn error(code: i32) -> WmiError {
+        match code as u32 {
+            // Invalid namespace or class, not found, not supported.
+            0x8004_100E | 0x8004_1010 | 0x8004_1002 | 0x8004_100C => WmiError::Missing,
+            // Access denied (WMI's own, and Windows').
+            0x8004_1003 | 0x8007_0005 => WmiError::Denied,
+            // Timed out (WMI's own, and Windows' wait).
+            0x8004_3001 | 0x8007_0102 => WmiError::TimedOut,
+            _ => WmiError::Failed(code),
+        }
+    }
+
+    fn fail(e: windows::core::Error) -> WmiError {
+        error(e.code().0)
+    }
+
+    /// The namespace's services, allowed to act as this account (impersonation).
+    fn connect(namespace: &str) -> Result<IWbemServices, WmiError> {
+        let none = BSTR::new();
+        // SAFETY: COM calls with their documented arguments, each a local that outlives them;
+        // every interface is released when dropped.
+        unsafe {
+            let locator: IWbemLocator =
+                CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).map_err(fail)?;
+            let services = locator
+                .ConnectServer(
+                    &BSTR::from(namespace),
+                    &none,
+                    &none,
+                    &none,
+                    WBEM_FLAG_CONNECT_USE_MAX_WAIT.0,
+                    &none,
+                    None,
+                )
+                .map_err(fail)?;
+            CoSetProxyBlanket(
+                &services,
+                10, // RPC_C_AUTHN_WINNT
+                0,  // RPC_C_AUTHZ_NONE
+                PCWSTR::null(),
+                RPC_C_AUTHN_LEVEL_CALL,
+                RPC_C_IMP_LEVEL_IMPERSONATE,
+                None,
+                EOAC_NONE,
+            )
+            .map_err(fail)?;
+            Ok(services)
+        }
+    }
+
+    /// Runs `f` with COM started on this thread.
+    fn on_com<T>(f: impl FnOnce() -> Result<T, WmiError>) -> Result<T, WmiError> {
+        match super::with_com(|| Ok(f())) {
+            Ok(r) => r,
+            Err(e) => Err(fail(e)),
+        }
+    }
+
+    /// A WQL query's objects, each with its properties (the system ones too, such as
+    /// `__PATH`).
+    pub fn query(namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
+        if refused(query) {
+            return Err(WmiError::Denied);
+        }
+        on_com(|| {
+            let services = connect(namespace)?;
+            let flags =
+                WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
+            // SAFETY: a COM call with BSTRs that outlive it.
+            let found: IEnumWbemClassObject = unsafe {
+                services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None)
+            }
+            .map_err(fail)?;
+            let deadline = std::time::Instant::now() + WAIT;
+            let mut rows = Vec::new();
+            while rows.len() < MAX_ROWS {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(WmiError::TimedOut);
+                }
+                let mut one: [Option<IWbemClassObject>; 1] = [None];
+                let mut got = 0u32;
+                // SAFETY: room for one object; `got` receives how many came.
+                let hr = unsafe { found.Next(left.as_millis() as i32, &mut one, &mut got) };
+                if hr.0 == WBEM_S_TIMEDOUT.0 {
+                    return Err(WmiError::TimedOut);
+                }
+                hr.ok().map_err(fail)?;
+                match (got, one[0].take()) {
+                    (1, Some(obj)) => rows.push(row(&obj)),
+                    // No more objects (S_FALSE).
+                    _ => break,
+                }
+            }
+            Ok(rows)
+        })
+    }
+
+    /// A method of the object at `path` that only reads (Win32_Tpm's `IsReady`), with no
+    /// arguments: its answers.
+    pub fn call(namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError> {
+        on_com(|| {
+            let services = connect(namespace)?;
+            let mut out: Option<IWbemClassObject> = None;
+            // SAFETY: a COM call with BSTRs that outlive it; `out` receives the answers.
+            unsafe {
+                services.ExecMethod(
+                    &BSTR::from(path),
+                    &BSTR::from(method),
+                    WBEM_GENERIC_FLAG_TYPE(0),
+                    None,
+                    None,
+                    Some(&mut out),
+                    None,
+                )
+            }
+            .map_err(fail)?;
+            out.map(|o| row(&o)).ok_or(WmiError::Failed(0))
+        })
+    }
+
+    /// Every property of an object, by name.
+    fn row(obj: &IWbemClassObject) -> WmiRow {
+        let mut row = WmiRow::new();
+        // SAFETY: COM calls on a live object; each VARIANT is read by its tag, then cleared.
+        unsafe {
+            if obj.BeginEnumeration(0).is_err() {
+                return row;
+            }
+            while row.len() < MAX_PROPS {
+                let mut name = BSTR::new();
+                let mut v = VARIANT::default();
+                let r = obj.Next(
+                    0,
+                    &mut name,
+                    &mut v,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                // WBEM_S_NO_MORE_DATA leaves the name empty.
+                if r.is_err() || name.is_empty() {
+                    let _ = VariantClear(&mut v);
+                    break;
+                }
+                let value = value(&v);
+                let _ = VariantClear(&mut v);
+                row.insert(name.to_string(), value);
+            }
+            let _ = obj.EndEnumeration();
+        }
+        row
+    }
+
+    fn capped(s: String) -> String {
+        if s.len() <= MAX_TEXT {
+            s
+        } else {
+            s.chars().take(MAX_TEXT).collect()
+        }
+    }
+
+    /// A VARIANT's value: nothing, a flag, a number, text, or a list of them.
+    ///
+    /// # Safety
+    /// `v` is a VARIANT as WMI filled it: its type tag says which field holds the value.
+    unsafe fn value(v: &VARIANT) -> Wmi {
+        // SAFETY: the caller's promise; each arm reads the field its tag names.
+        unsafe {
+            let inner = &*v.Anonymous.Anonymous;
+            let u = &inner.Anonymous;
+            let vt = inner.vt.0;
+            if vt & 0x2000 != 0 {
+                return Wmi::List(list(u.parray, vt & 0x0FFF));
+            }
+            match vt {
+                11 => Wmi::Bool(u.boolVal.0 != 0),
+                16 => Wmi::Int(u.cVal as i64),
+                17 => Wmi::Int(u.bVal as i64),
+                2 => Wmi::Int(u.iVal as i64),
+                18 => Wmi::Int(u.uiVal as i64),
+                3 | 22 => Wmi::Int(u.lVal as i64),
+                19 | 23 => Wmi::Int(u.ulVal as i64),
+                20 => Wmi::Int(u.llVal),
+                21 => Wmi::Int(i64::try_from(u.ullVal).unwrap_or(i64::MAX)),
+                4 => Wmi::Text(u.fltVal.to_string()),
+                5 => Wmi::Text(u.dblVal.to_string()),
+                8 => Wmi::Text(capped((*u.bstrVal).to_string())),
+                _ => Wmi::Null,
+            }
+        }
+    }
+
+    /// A one-dimension SAFEARRAY's entries of type `vt`; another shape or type gives none.
+    ///
+    /// # Safety
+    /// `sa` is null or a SAFEARRAY WMI made, of entries of type `vt`.
+    unsafe fn list(sa: *mut SAFEARRAY, vt: u16) -> Vec<Wmi> {
+        let mut out = Vec::new();
+        // SAFETY: the caller's promise; the array's data is locked while read, and every
+        // entry read lies inside its count times its entry size.
+        unsafe {
+            if sa.is_null() || (*sa).cDims != 1 {
+                return out;
+            }
+            let size = (*sa).cbElements as usize;
+            let want = match vt {
+                16 | 17 => 1,
+                2 | 18 | 11 => 2,
+                3 | 19 | 22 | 23 => 4,
+                20 | 21 => 8,
+                8 => std::mem::size_of::<usize>(),
+                _ => return out,
+            };
+            if size != want {
+                return out;
+            }
+            let n = ((*sa).rgsabound[0].cElements as usize).min(MAX_LIST);
+            let mut data = std::ptr::null_mut();
+            if SafeArrayAccessData(sa, &mut data).is_err() || data.is_null() {
+                return out;
+            }
+            let base = data as *const u8;
+            for i in 0..n {
+                let p = base.add(i * size);
+                out.push(match vt {
+                    16 => Wmi::Int(p.cast::<i8>().read() as i64),
+                    17 => Wmi::Int(p.read() as i64),
+                    2 => Wmi::Int(p.cast::<i16>().read_unaligned() as i64),
+                    18 => Wmi::Int(p.cast::<u16>().read_unaligned() as i64),
+                    11 => Wmi::Bool(p.cast::<i16>().read_unaligned() != 0),
+                    3 | 22 => Wmi::Int(p.cast::<i32>().read_unaligned() as i64),
+                    19 | 23 => Wmi::Int(p.cast::<u32>().read_unaligned() as i64),
+                    20 => Wmi::Int(p.cast::<i64>().read_unaligned()),
+                    21 => Wmi::Int(
+                        i64::try_from(p.cast::<u64>().read_unaligned()).unwrap_or(i64::MAX),
+                    ),
+                    // A BSTR entry: borrowed from the array, never freed here.
+                    _ => {
+                        let b = &*p.cast::<std::mem::ManuallyDrop<BSTR>>();
+                        Wmi::Text(capped(b.to_string()))
+                    }
+                });
+            }
+            let _ = SafeArrayUnaccessData(sa);
+        }
+        out
+    }
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
