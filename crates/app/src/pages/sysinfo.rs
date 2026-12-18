@@ -179,6 +179,29 @@ impl Sampler {
     }
 }
 
+/// Samples about once a second, until System Info hasn't been drawn for [`STOP_AFTER`].
+fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
+    let mut sample = make();
+    loop {
+        let idle = shared
+            .seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed();
+        if idle > STOP_AFTER {
+            return;
+        }
+        let now = sample();
+        {
+            let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+            l.0 += 1;
+            l.1 = Some(now);
+        }
+        ctx.request_repaint();
+        std::thread::sleep(SAMPLE_EVERY);
+    }
+}
+
 impl State {
     /// Starts reading, once.
     fn start(&mut self, ctx: &egui::Context) {
