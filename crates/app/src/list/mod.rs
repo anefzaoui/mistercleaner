@@ -125,6 +125,12 @@ pub struct ListState {
     header_rect: Option<Rect>,
 }
 
+/// A sort worked out: kept until the sort or the rows change.
+#[derive(Clone, Debug)]
+struct SortedRows {
+    sort: Option<(usize, bool)>,
+    ids: Vec<usize>,
+    order: Vec<usize>,
 }
 
 impl Default for ListState {
