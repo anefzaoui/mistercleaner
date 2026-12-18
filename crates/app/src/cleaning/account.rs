@@ -20,6 +20,9 @@ pub struct Account {
     pub windows: WinVer,
     /// Folders never listed: Mister Cleaner's own (its data folder, its program's folder).
     pub protected: Vec<PathBuf>,
+    /// The account this copy runs as, on this PC: its programs' App Paths and Uninstall entries
+    /// may be read for their icons. False for a test profile, which shows only what is in it.
+    pub own: bool,
 }
 
 /// The test profile a development copy was pointed at, if any.
@@ -73,6 +76,7 @@ impl Account {
                     // The profile's own Windows version, not this PC's: nothing real is read.
                     windows: test_windows(&read("windows.txt")),
                     protected,
+                    own: false,
                 }
             }
             None => Account {
@@ -80,6 +84,7 @@ impl Account {
                 registry: own_registry(),
                 windows: windows_version(),
                 protected,
+                own: true,
             },
         }
     }
