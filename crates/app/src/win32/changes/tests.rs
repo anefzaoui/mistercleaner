@@ -1043,3 +1043,42 @@ fn the_account_and_the_clock_are_read() {
     let now = sys.now();
     assert!(now > std::time::UNIX_EPOCH);
 }
+
+// ---- The system under test, watched ----
+
+/// What a [`Probe`] calls before a change to files: the method's name and its first path.
+type Hook = Box<dyn FnMut(&str, &Path)>;
+
+/// The system under test with a hook before each change to files (another program's step in
+/// between, or the moment a crash test's process is killed), and restore points either real
+/// (the test machines) or refused (this computer: never a restore point here).
+pub(super) struct Probe {
+    pub(super) sys: Win32System,
+    pub(super) hook: Option<Hook>,
+    pub(super) points: bool,
+    /// What a held item is given in place of [`HELD_SECURITY`] where the tests don't run
+    /// elevated (only an administrator may make the Administrators an item's owner): the same
+    /// rule, owned by this account.
+    held_as: Option<String>,
+}
+
+impl Probe {
+    pub(super) fn new(sys: Win32System) -> Probe {
+        let sid = sid();
+        let elevated = super::super::is_elevated() == Some(true);
+        Probe {
+            sys,
+            hook: None,
+            points: false,
+            held_as: (!elevated).then(|| {
+                format!("O:{sid}G:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+            }),
+        }
+    }
+
+    fn before(&mut self, what: &str, path: &Path) {
+        if let Some(hook) = self.hook.as_mut() {
+            hook(what, path);
+        }
+    }
+}
