@@ -48,6 +48,33 @@ impl Sorted {
     }
 }
 
+/// Windows' sort key for the user's language, where there is one.
+fn user_key(s: &str) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    return crate::win32::sort_key(s, crate::win32::Collation::User);
+    #[cfg(not(windows))]
+    {
+        let _ = s;
+        None
+    }
+}
+
+/// The sort keys of `texts`, all made one way: Windows' for the user's language (`win32::
+/// sort_key`) when it makes every one, else ours ([`plain_key`]) for all, so a sort never
+/// compares a key of one kind with one of the other.
+pub fn text_keys(texts: &[&str]) -> Vec<Vec<u8>> {
+    text_keys_by(texts, user_key)
+}
+
+/// [`text_keys`] with `os` for Windows' key.
+fn text_keys_by(texts: &[&str], os: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<Vec<u8>> {
+    texts
+        .iter()
+        .map(|s| os(s))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_else(|| texts.iter().map(|s| plain_key(s)).collect())
+}
+
 /// A sort key for `s` where Windows can't make one (another system, or Windows refusing): its
 /// letters in lower case (Unicode's, a character at a time) and each run of digits by value
 /// (its length, then its digits, leading zeros left out), digits before letters. Accented
