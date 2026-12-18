@@ -804,54 +804,136 @@ mod tests {
         );
     }
 
-    fn notes(clean: bool, ending: bool) -> Notes {
-        Notes {
-            session: Some(Session::default()),
-            clean,
-            ending,
-            ..Default::default()
+    /// The app the monitor dumps in these tests: the test program itself, started on
+    /// [`idle_child`], with no window and no console (a dump of the tests' own process stops
+    /// every other thread while it is written, and one that held the heap's lock deadlocks the
+    /// run). Ended when dropped.
+    struct Idle(std::process::Child);
+
+    impl Idle {
+        fn start() -> Idle {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "crash::tests::idle_child", "--ignored", "-q"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .expect("the idle child");
+            Idle(child)
         }
     }
 
-    /// What the monitor writes after its first dump, by what follows it.
-    fn follows(first: Kind, events: Vec<mcl_crash::monitor::Event>) -> Vec<Kind> {
-        let mut written = Vec::new();
-        follow(first, events.into_iter(), |_, k, _| written.push(k));
-        written
+    impl Drop for Idle {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
 
-    /// A crash's or a panic's end is that crash's: no exit report after it. A freeze the window
-    /// recovered from, then an end without the clean mark, is an exit of its own; a later dump
-    /// is reported too; the session's end and a clean close are nothing.
+    /// [`Idle`]'s side: wait until its standard input closes, a minute at most.
     #[test]
-    fn the_monitor_reports_what_follows_a_dump() {
+    #[ignore = "the dump tests start it as a process of their own"]
+    fn idle_child() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 16];
+            let mut input = std::io::stdin();
+            while matches!(std::io::Read::read(&mut input, &mut buf), Ok(n) if n > 0) {}
+            let _ = done.send(());
+        });
+        let _ = wait.recv_timeout(Duration::from_secs(60));
+    }
+
+    /// A dump of the app `pid`, as the app asks for one.
+    fn dump(app: &mcl_crash::loopback::Client, pid: u32) {
+        app.request_dump(&mcl_crash::crash_handler::CrashContext {
+            exception_pointers: std::ptr::null(),
+            process_id: pid,
+            thread_id: 0,
+            exception_code: 0,
+        })
+        .unwrap();
+    }
+
+    /// The real monitor (mcl-crash's server, on 127.0.0.1) serving an app (a child process,
+    /// [`Idle`], dumped; this test speaks for it): `app` says a session and a freeze, has its
+    /// dump taken, then does the rest with the app's process id. The first dump's kind, and what
+    /// [`follow`] writes after it from the events that really came.
+    fn after_a_freeze(app: impl FnOnce(&mcl_crash::loopback::Client, u32)) -> (Kind, Vec<Kind>) {
+        use mcl_crash::loopback;
         use mcl_crash::monitor::Event;
-        let gone = |clean, ending| Event::Gone {
-            clean,
-            notes: notes(clean, ending),
+        use mcl_crash::protocol::kind;
+        let dir = tempfile::tempdir().unwrap();
+        let child = Idle::start();
+        let pid = child.0.id();
+        let key = loopback::new_key().unwrap();
+        let (events, heard) = std::sync::mpsc::channel();
+        let (told, port) = std::sync::mpsc::channel();
+        let data = dir.path().to_path_buf();
+        let served = std::thread::spawn(move || {
+            mcl_crash::monitor::serve(key, &data, pid, events, move |p| {
+                told.send(p).map_err(std::io::Error::other)
+            })
+        });
+        let port = port.recv_timeout(Duration::from_secs(10)).unwrap();
+        let client = loopback::Client::connect(port, &key).unwrap();
+        let session = serde_json::to_vec(&Session::default()).unwrap();
+        client.send_message(kind::SESSION, session).unwrap();
+        client
+            .send_message(kind::FREEZE, br#"{"ui_thread":7,"seconds":8}"#)
+            .unwrap();
+        client.ping().unwrap();
+        dump(&client, pid);
+        app(&client, pid);
+        drop(client);
+        let next = || heard.recv_timeout(Duration::from_secs(30)).ok();
+        let first = match next() {
+            Some(Event::Dump { kind, .. }) => kind,
+            other => panic!("not a dump first: {other:?}"),
         };
-        assert!(follows(Kind::Crash, vec![gone(false, false)]).is_empty());
-        assert!(follows(Kind::Panic, vec![gone(false, false)]).is_empty());
-        assert!(follows(Kind::Freeze, vec![gone(false, false)]).is_empty());
-        assert_eq!(
-            follows(Kind::Freeze, vec![Event::Recovered, gone(false, false)]),
-            vec![Kind::Exit]
-        );
-        assert!(follows(Kind::Freeze, vec![Event::Recovered, gone(true, false)]).is_empty());
-        assert!(follows(Kind::Freeze, vec![Event::Recovered, gone(false, true)]).is_empty());
-        let crash = Event::Dump {
-            path: "x.dmp".into(),
-            kind: Kind::Crash,
-            notes: notes(false, false),
+        let mut written = Vec::new();
+        follow(first, std::iter::from_fn(next), |_, k, _| written.push(k));
+        served.join().unwrap().unwrap();
+        (first, written)
+    }
+
+    /// What the monitor writes after a freeze's dump, from what the real monitor sends: a later
+    /// crash is a report of its own; leaving without the clean mark after the window recovered
+    /// is an exit; a clean close, or the session's end, is nothing; and the freeze's own end
+    /// (the app ended while still stuck) adds nothing to the freeze's report.
+    #[test]
+    fn the_monitor_reports_what_follows_a_freeze() {
+        use mcl_crash::protocol::kind;
+        let recovered = |app: &mcl_crash::loopback::Client, _: u32| {
+            app.send_message(kind::RECOVERED, b"null").unwrap();
+            app.ping().unwrap();
         };
         assert_eq!(
-            follows(
-                Kind::Freeze,
-                vec![Event::Recovered, crash, gone(false, false)]
-            ),
-            vec![Kind::Crash]
+            after_a_freeze(|app, pid| {
+                recovered(app, pid);
+                dump(app, pid);
+            }),
+            (Kind::Freeze, vec![Kind::Crash])
         );
-        // Nothing after the app is gone.
-        assert!(follows(Kind::Freeze, vec![Event::ParentGone, Event::Recovered]).is_empty());
+        assert_eq!(after_a_freeze(recovered), (Kind::Freeze, vec![Kind::Exit]));
+        assert_eq!(
+            after_a_freeze(|app, pid| {
+                recovered(app, pid);
+                app.send_message(kind::CLEAN, b"null").unwrap();
+            }),
+            (Kind::Freeze, vec![])
+        );
+        assert_eq!(
+            after_a_freeze(|app, pid| {
+                recovered(app, pid);
+                app.send_message(kind::ENDING, b"true").unwrap();
+            }),
+            (Kind::Freeze, vec![])
+        );
+        assert_eq!(after_a_freeze(|_, _| {}), (Kind::Freeze, vec![]));
     }
 }
