@@ -117,6 +117,9 @@ pub struct Table {
     /// Each row's own icon (#87), by its index in `rows`: an [`icon`] key drawn before the
     /// row's first cell (a PCI device's, a memory module's). Never part of a copy.
     pub icons: Vec<Option<String>>,
+    /// Who gave the table's facts ("this PC's firmware", "Windows"): named when a cell says a
+    /// fact is missing ([`Table::missing`]).
+    pub source: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -272,6 +275,34 @@ impl Table {
     /// Whether the cell in row `r` (of `rows`) and column `c` identifies this PC or its owner.
     pub fn is_private(&self, r: usize, c: usize) -> bool {
         self.columns.get(c).is_some_and(|col| col.private) || self.private.contains(&(r, c))
+    }
+
+    /// Names who gave the table's facts, for the reason a missing cell gives.
+    pub fn source(mut self, source: impl Into<String>) -> Table {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// Why the cell in row `r` (of `rows`) and column `c` has no fact, when its words say it
+    /// has none ("not reported", "none", "unknown", nothing at all): a sentence for its
+    /// explanation. `None` for a cell with a fact, or past the table's end.
+    pub fn missing(&self, r: usize, c: usize) -> Option<String> {
+        let text = self.rows.get(r)?.get(c)?.trim();
+        let from = self.source.as_deref().unwrap_or("Windows or the firmware");
+        let lower = text.to_lowercase();
+        Some(match lower.as_str() {
+            "" => "Nothing to show here.".to_string(),
+            "not reported" => format!("Not reported by {from}."),
+            "none" => format!("None: {from} lists nothing here."),
+            "unknown" => format!("Unknown: {from} gives a value with no known meaning."),
+            "?" | "-" | "\u{2014}" | "n/a" => "Not known.".to_string(),
+            t if t.starts_with("not ") => {
+                let mut c = text.chars();
+                let first = c.next().map(|f| f.to_uppercase().collect::<String>());
+                format!("{}{}.", first.unwrap_or_default(), c.as_str())
+            }
+            _ => return None,
+        })
     }
 }
 
