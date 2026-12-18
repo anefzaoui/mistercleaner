@@ -7294,4 +7294,22 @@ mod tests {
         // SAFETY: as above.
         assert_eq!(unsafe { GetThreadErrorMode() }, before);
     }
+
+    // ---- System Info's OS, RAM and Motherboard readers (#77). ----
+
+    /// `Win32_Product` is refused before any COM call, however it is spelled.
+    #[test]
+    fn wmi_never_queries_win32_product() {
+        for q in [
+            "SELECT * FROM Win32_Product",
+            "select Name from win32_product where Name like '%'",
+        ] {
+            assert!(wmi::refused(q), "{q}");
+            assert_eq!(
+                wmi::query(r"root\cimv2", q),
+                Err(mcl_sysinfo::os::WmiError::Denied)
+            );
+        }
+        assert!(!wmi::refused("SELECT * FROM Win32_OperatingSystem"));
+    }
 }
