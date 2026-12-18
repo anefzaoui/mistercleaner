@@ -1063,3 +1063,78 @@ fn windows_7_says_what_the_rest_of_the_page_cannot_tell() {
             .any(|q| q.contains("MSFT_MpComputerStatus"))
     );
 }
+
+#[test]
+fn the_rest_of_the_page_reads_its_formats() {
+    use os_more::*;
+    // WMI dates, with their minutes from UTC; WMI's empty dates are none.
+    assert_eq!(wmi_time("19700101000000.000000+000"), Some(0));
+    assert_eq!(wmi_time("19700101010000.000000+060"), Some(0));
+    assert_eq!(wmi_time("20000301000000.000000-000"), Some(951_868_800));
+    assert_eq!(wmi_time("16010101000000.000000-000"), None);
+    assert_eq!(wmi_time("00000000000000.000000+000"), None);
+    assert_eq!(wmi_time("2025"), None);
+    assert_eq!(wmi_time("20251399000000.000000+000"), None);
+    // OLE dates: 1970-01-01 is day 25569.
+    assert_eq!(ole_date(25569.0), Some(0));
+    assert_eq!(ole_date(0.0), None);
+    assert_eq!(ole_date(f64::NAN), None);
+    assert_eq!(
+        restore_drives(&[
+            r"\\?\Volume{a}\:(D%3A)".into(),
+            r"\\?\Volume{b}\:(c%3a)".into(),
+            "nonsense".into(),
+            "(%3A)".into(),
+        ]),
+        ["C:", "D:"]
+    );
+    assert_eq!(
+        newest_version(&["10.0.2.9".into(), "10.0.10.1".into(), "(Default)".into()]),
+        Some("10.0.10.1".into())
+    );
+    assert_eq!(
+        true_version("6.2.26100.2605", (10, 0, 26100)),
+        "10.0.26100.2605"
+    );
+    assert_eq!(true_version("6.2.9200.1", (6, 2, 9200)), "6.2.9200.1");
+    assert_eq!(true_version("6.1.7601.1", (6, 1, 7601)), "6.1.7601.1");
+    assert_eq!(true_version("odd", (10, 0, 26100)), "odd");
+    assert_eq!(package_version("Other_1.0_x64", "Mine"), None);
+    assert_eq!(
+        package_version("Mine_1.2.3.4_x64__abc", "Mine"),
+        Some("1.2.3.4".into())
+    );
+    assert_eq!(antivirus_text(0x61100), "on, up to date");
+    assert_eq!(antivirus_text(0x60110), "off, out of date");
+    assert_eq!(age(30), "less than an hour");
+    assert_eq!(age(7200), "2 hours");
+    assert_eq!(age(3 * 86400), "3 days");
+    assert_eq!(filetime_bytes(&[1, 2, 3]), None);
+    let ft = (11_644_473_600u64 + 60) * 10_000_000;
+    assert_eq!(filetime_bytes(&ft.to_le_bytes()), Some(60));
+    let crash = |kind, filter| CrashDump {
+        kind: Some(kind),
+        filter_pages: filter,
+        ..CrashDump::default()
+    };
+    assert_eq!(
+        crash_text(&crash(1, Some(1))).as_deref(),
+        Some("active memory dump")
+    );
+    assert_eq!(
+        crash_text(&crash(1, None)).as_deref(),
+        Some("complete memory dump")
+    );
+    assert_eq!(
+        crash_text(&crash(3, None)).as_deref(),
+        Some("small memory dump (256 KB)")
+    );
+    assert_eq!(
+        smartscreen_text(Some("Off"), Some(1)).as_deref(),
+        Some("on (set by a policy)")
+    );
+    assert_eq!(
+        smartscreen_text(Some("RequireAdmin"), None).as_deref(),
+        Some("on: an administrator approves unknown programs")
+    );
+}
