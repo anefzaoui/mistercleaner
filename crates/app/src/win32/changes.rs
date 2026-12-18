@@ -1119,3 +1119,26 @@ fn delete_key_handle(h: &RegKeyHandle) -> SysResult<()> {
     }
     Ok(())
 }
+
+/// The key open as `h` and everything under it deleted, deepest first, each subkey opened
+/// relative to its key as itself (`REG_OPTION_OPEN_LINK`) and deleted by handle: a link subkey
+/// goes as a link, its target never entered (`RegDeleteTreeW` would follow it). May stop partway.
+fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
+    for sub in subkey_names(h)? {
+        let s = open_part(
+            h.0,
+            &reg_name(&sub)?,
+            DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE,
+            view,
+        )
+        .map_err(|c| win_error(c, "a subkey couldn't be opened"))?;
+        if key_flags(&s)? & KEY_LINK != 0 {
+            delete_key_handle(&s)?;
+        } else {
+            delete_key_tree(&s, view)?;
+        }
+    }
+    delete_key_handle(h)
+}
