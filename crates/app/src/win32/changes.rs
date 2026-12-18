@@ -561,3 +561,14 @@ fn hive(root: RegRoot) -> SysResult<HKEY> {
         )),
     }
 }
+
+/// The view every open of a key in `view` asks for, explicitly: the 64-bit one
+/// (`KEY_WOW64_64KEY`, the system's own) or the 32-bit programs' (`KEY_WOW64_32KEY`). 32-bit
+/// Windows has one view and ignores both.
+fn view_flag(view: RegView) -> u32 {
+    use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+    match view {
+        RegView::Native => KEY_WOW64_64KEY,
+        RegView::Bits32 => KEY_WOW64_32KEY,
+    }
+}
