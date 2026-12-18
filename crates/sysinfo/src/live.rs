@@ -23,6 +23,10 @@ pub struct Live {
     pub gpus: Vec<Gpu>,
     pub nets: Vec<Net>,
     pub battery: Option<Battery>,
+    /// Memory's finer counts and the processes running (`GetPerformanceInfo`).
+    pub perf: Option<Perf>,
+    /// Each page file: its size and use now.
+    pub page_files: Vec<PageFile>,
     /// The live values couldn't be read and won't be (their reader failed and was given up):
     /// the rows waiting for them say so instead of "reading...". The other fields are empty.
     pub failed: bool,
@@ -36,6 +40,31 @@ pub struct Memory {
     /// Memory promised to programs, and the most it can promise (memory plus the page file).
     pub committed: u64,
     pub commit_limit: u64,
+}
+
+/// Memory's finer counts and what runs, as `GetPerformanceInfo` gives them (bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Perf {
+    /// The most memory promised to programs since Windows started.
+    pub commit_peak: u64,
+    /// Files kept in memory (the system cache).
+    pub cache: u64,
+    /// The kernel's memory, and its paged and non-paged pools.
+    pub kernel: u64,
+    pub paged: u64,
+    pub nonpaged: u64,
+    pub handles: u32,
+    pub processes: u32,
+    pub threads: u32,
+}
+
+/// A page file: where it is, and its size, use and peak use now (bytes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageFile {
+    pub path: String,
+    pub size: u64,
+    pub used: u64,
+    pub peak: u64,
 }
 
 /// What kind of drive a letter is on, for its icon.
