@@ -286,3 +286,19 @@ pub fn show(
         });
     }
 
+    let row_at = |pos: Pos2, scroll: usize| -> Option<usize> {
+        if !g.area.contains(pos)
+            || pos.x >= right
+            || pos.y < g.rows.top()
+            || pos.y >= g.rows.bottom()
+        {
+            return None;
+        }
+        let idx = scroll + ((pos.y - g.rows.top()) / g.row_h).floor() as usize;
+        (idx < n).then_some(idx)
+    };
+    let row_rect = |idx: usize, scroll: usize| {
+        let top = g.rows.top() + (idx as f32 - scroll as f32) * g.row_h;
+        Rect::from_min_max(pos2(g.rows.left(), top), pos2(right, top + g.row_h))
+    };
+
