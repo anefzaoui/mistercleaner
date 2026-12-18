@@ -685,3 +685,9 @@ pub fn keyboard_in_use(ctx: &egui::Context) -> bool {
     on
 }
 
+/// Turns the focus marks on, as if a key had been pressed (development switches: a screenshot of
+/// the focused row's mark).
+pub fn show_focus_marks(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::unique("mcl-keyboard-in-use"), true));
+}
+
