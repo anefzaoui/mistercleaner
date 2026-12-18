@@ -270,3 +270,12 @@ fn ctrl_shift_and_ctrl_shift_clicks_extend_the_selection() {
     assert_eq!(h.selected(), [6, 7], "Ctrl+click takes a row out");
 }
 
+#[test]
+fn a_click_on_blank_space_clears_the_selection() {
+    let mut h = Harness::new(3);
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.click(at_row(6, 0, 80.0));
+    assert!(h.selected().is_empty());
+}
+
