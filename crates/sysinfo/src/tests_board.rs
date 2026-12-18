@@ -2,6 +2,7 @@
 
 use crate::board::{self, BoardFacts, BoardSystem, Firmware};
 use crate::copy;
+use crate::model::icon;
 use crate::cpu::RegValue;
 use crate::pci;
 use crate::smbios;
@@ -307,4 +308,179 @@ fn the_chipset_is_the_isa_bridge_and_host_bridge_on_bus_0() {
     assert_eq!(lpc.unwrap().name, "Intel(R) Z690 LPC/eSPI Controller - 7A84");
     assert_eq!(host.unwrap().name, "Intel(R) Host Bridge/DRAM Registers - 4660");
     assert_eq!(board::chipset(&list[..1]), (None, None));
+}
+
+struct Fake {
+    build: u32,
+    table: Option<Vec<u8>>,
+    pci: Option<Vec<pci::Device>>,
+}
+
+impl BoardSystem for Fake {
+    fn build(&self) -> u32 {
+        self.build
+    }
+    fn smbios(&self) -> Option<Vec<u8>> {
+        self.table.clone()
+    }
+    fn pci_devices(&self) -> Option<Vec<pci::Device>> {
+        self.pci.clone()
+    }
+    fn firmware(&self) -> Firmware {
+        Firmware::Uefi
+    }
+    fn reg(&self, _key: &str, value: &str) -> Option<RegValue> {
+        match value {
+            "BaseBoardProduct" => Some(RegValue::Str("REG-BOARD".into())),
+            "BIOSVersion" => Some(RegValue::Str("REG-1.0".into())),
+            _ => None,
+        }
+    }
+}
+
+fn facts() -> BoardFacts {
+    board::read(&Fake {
+        build: 22631,
+        table: Some(table()),
+        pci: Some(devices()),
+    })
+}
+
+/// A row's value by its label, in the section titled `section`.
+fn value(p: &Page, section: &str, label: &str) -> String {
+    let s = p.sections.iter().find(|s| s.title == section).unwrap_or_else(|| {
+        panic!("no section {section:?}")
+    });
+    s.items
+        .iter()
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == label => Some(r.value.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no row {label:?} in {section:?}"))
+}
+
+#[test]
+fn the_motherboard_page_shows_every_part() {
+    let p = board::page(&facts());
+    assert_eq!(p.id, "motherboard");
+    assert_eq!(
+        value(&p, "Board", "Model"),
+        "Micro-Star International Co., Ltd. PRO Z690-A DDR4(MS-7D25)"
+    );
+    assert_eq!(value(&p, "Board", "Asset tag"), board::NOT_REPORTED);
+    assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Started Windows as"), "UEFI");
+    assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Release"), "5.27");
+    assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Firmware chip size"), "32 MB");
+    assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "SMBIOS version"), "3.5");
+    assert_eq!(
+        value(&p, "Chipset", "Platform controller"),
+        "Intel(R) Z690 LPC/eSPI Controller - 7A84 (8086:7A84 rev 11)"
+    );
+    assert_eq!(value(&p, "Chipset", "PCI buses"), "2 in use (0, 1)");
+    assert_eq!(value(&p, "Chipset", "PCI devices"), "3 devices");
+    assert_eq!(value(&p, "Expansion slots", "Slots"), "2 slots, 1 in use");
+    assert_eq!(value(&p, "Case", "Type"), "Desktop");
+    assert_eq!(value(&p, "Sensors", "Fans"), NEEDS_DRIVER);
+    let text = copy::page_text(&p, false);
+    assert!(
+        text.lines()
+            .any(|l| l.starts_with("Device ") && l.contains("Class") && l.contains("Link")),
+        "no table header in:\n{text}"
+    );
+    for want in [
+        "NVIDIA GeForce RTX 4060",
+        "4.0 x8 (max 4.0 x16)",
+        "nvlddmkm 32.0.15.6094",
+        "built in",
+        "PCI_E1",
+        "M.2 Socket 3 (key M)",
+        "Onboard LAN",
+        "USB 3.2",
+    ] {
+        assert!(text.contains(want), "{want:?} not in:\n{text}");
+    }
+}
+
+#[test]
+fn serials_asset_tags_and_the_uuid_are_hidden_from_copies() {
+    let p = board::page(&facts());
+    let shown = copy::page_text(&p, false);
+    let hidden = copy::page_text(&p, true);
+    for serial in ["BOARD-SERIAL-1", "SYS-SERIAL-1", "CASE-SERIAL-1", "00112233-4455"] {
+        assert!(shown.contains(serial), "{serial} not shown:\n{shown}");
+        assert!(!hidden.contains(serial), "{serial} not hidden:\n{hidden}");
+    }
+    assert!(hidden.contains("Serial number: [hidden]"));
+    assert!(hidden.contains("UUID: [hidden]"));
+    let masked = copy::page_text(&copy::masked(&p), false);
+    assert_eq!(masked, hidden);
+}
+
+#[test]
+fn each_pci_device_and_the_chipset_show_their_own_icon() {
+    let p = board::page(&facts());
+    let t = p
+        .sections
+        .iter()
+        .find(|s| s.title == "PCI devices")
+        .and_then(|s| {
+            s.items.iter().find_map(|i| match i {
+                Item::Table(t) => Some(t.clone()),
+                _ => None,
+            })
+        })
+        .unwrap();
+    assert_eq!(t.rows.len(), 3);
+    for (r, d) in devices().iter().enumerate() {
+        // The table is sorted by bus, device and function: find the row by name.
+        let at = t.rows.iter().position(|row| row[0] == d.name).unwrap();
+        assert_eq!(t.icon(at), Some(icon::device(&d.instance).as_str()), "row {r}");
+    }
+    let chipset = p.sections.iter().find(|s| s.title == "Chipset").unwrap();
+    let Item::Row(r) = &chipset.items[0] else { panic!() };
+    assert_eq!(r.icon.as_deref(), Some(icon::device(&devices()[1].instance).as_str()));
+}
+
+#[test]
+fn without_a_table_every_firmware_field_says_why() {
+    let f = board::read(&Fake {
+        build: 7601,
+        table: None,
+        pci: None,
+    });
+    let p = board::page(&f);
+    // Windows' own copy of the names still tells the model and version.
+    assert_eq!(value(&p, "Board", "Model"), "REG-BOARD");
+    assert_eq!(value(&p, "Firmware (BIOS/UEFI)", "Version"), "REG-1.0");
+    assert_eq!(value(&p, "Board", "Maker"), board::NO_TABLE);
+    assert_eq!(value(&p, "PC", "UUID"), board::NO_TABLE);
+    assert_eq!(value(&p, "Chipset", "Chipset"), "the device list couldn't be read");
+    // No row is ever blank.
+    for s in &p.sections {
+        for i in &s.items {
+            if let Item::Row(r) = i {
+                assert!(!r.value.trim().is_empty(), "{} is blank", r.label);
+            }
+        }
+    }
+}
+
+#[test]
+fn windows_7_says_it_doesnt_report_pci_express_links() {
+    let mut list = devices();
+    for d in &mut list {
+        d.link = None;
+        d.link_max = None;
+        d.kind = None;
+    }
+    let p = board::page(&board::read(&Fake {
+        build: 7601,
+        table: Some(table()),
+        pci: Some(list),
+    }));
+    assert_eq!(
+        value(&p, "PCI devices", "PCI Express links"),
+        "not reported on Windows 7"
+    );
 }
