@@ -825,3 +825,182 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
         membership,
     }
 }
+
+// ---- How the facts read ----
+
+/// Windows' name: `ProductName`, with "Windows 11" for builds from 22000 on (Windows 11 still
+/// writes "Windows 10" there).
+pub fn product(f: &OsFacts) -> Option<String> {
+    let name = f.product_name.clone()?;
+    Some(if f.build() >= 22000 {
+        name.replacen("Windows 10", "Windows 11", 1)
+    } else {
+        name
+    })
+}
+
+/// The release: "24H2", "1909", "Service Pack 1", or "8.1" from the version.
+pub fn release(f: &OsFacts) -> Option<String> {
+    f.display_version
+        .clone()
+        .or_else(|| f.release_id.clone().filter(|_| f.win10()))
+        .or_else(|| f.csd_version.clone())
+        .or_else(|| (f.version.0, f.version.1).eq(&(6, 3)).then(|| "8.1".into()))
+}
+
+/// The build with its revision: "26100.2605"; Windows 7 and 8.1 keep the revision in
+/// `BuildLabEx` ("7601.24545.amd64fre...").
+pub fn build_text(f: &OsFacts) -> String {
+    let rev = f.ubr.or_else(|| {
+        let lab = f.build_lab.as_deref()?;
+        let mut parts = lab.split('.');
+        let b: u32 = parts.next()?.parse().ok()?;
+        (b == f.build()).then(|| parts.next()?.parse().ok())?
+    });
+    match rev {
+        Some(r) => format!("{}.{r}", f.build()),
+        None => f.build().to_string(),
+    }
+}
+
+/// The User Account Control level, as its slider names it.
+pub fn uac_text(u: &Uac) -> Option<String> {
+    if u.enabled == Some(0) {
+        return Some("off".into());
+    }
+    Some(match (u.consent?, u.secure_desktop.unwrap_or(1)) {
+        (2, 1) => "always notify".into(),
+        (5, 1) => "notify when apps make changes (the default)".into(),
+        (5, 0) => "notify when apps make changes, without dimming the desktop".into(),
+        (0, _) => "never notify".into(),
+        (c, d) => format!("custom (prompt {c}, secure desktop {d})"),
+    })
+}
+
+/// Data Execution Prevention's system policy.
+pub fn dep_text(p: u32) -> &'static str {
+    match p {
+        0 => "off for every program",
+        1 => "on for every program",
+        2 => "on for Windows' own programs (the default)",
+        3 => "on for every program but those excluded",
+        _ => "unknown",
+    }
+}
+
+/// A licence's state.
+pub fn license_text(l: &License) -> String {
+    let days = l.grace_minutes.filter(|&m| m > 0).map(|m| m / (60 * 24));
+    let grace = |what: &str| match days {
+        Some(d) => format!("{what} ({d} days left)"),
+        None => what.to_string(),
+    };
+    match l.status {
+        Some(0) => "not activated".into(),
+        Some(1) => "activated".into(),
+        Some(2) => grace("not activated yet: in its first grace period"),
+        Some(3) => grace("needs activating again: in a grace period (hardware changed)"),
+        Some(4) => grace("in a grace period: not genuine"),
+        Some(5) => "not activated (notification mode)".into(),
+        Some(6) => grace("in an extended grace period"),
+        Some(n) => format!("unknown state ({n})"),
+        None => "not reported".into(),
+    }
+}
+
+/// A volume's BitLocker state: "on, fully encrypted, XTS-AES 128".
+pub fn bitlocker_text(e: &Encryption) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    parts.push(
+        match e.protection {
+            Some(0) => "off",
+            Some(1) => "on",
+            Some(2) => "locked",
+            _ => "unknown",
+        }
+        .into(),
+    );
+    if let Some(c) = e.conversion {
+        parts.push(
+            match c {
+                0 => "not encrypted",
+                1 => "fully encrypted",
+                2 => "encrypting",
+                3 => "decrypting",
+                4 => "encryption paused",
+                5 => "decryption paused",
+                _ => "unknown progress",
+            }
+            .into(),
+        );
+    }
+    if let Some(m) = e.method.filter(|&m| m != 0) {
+        parts.push(
+            match m {
+                1 => "AES 128 with diffuser",
+                2 => "AES 256 with diffuser",
+                3 => "AES 128",
+                4 => "AES 256",
+                5 => "the drive's own hardware encryption",
+                6 => "XTS-AES 128",
+                7 => "XTS-AES 256",
+                _ => "another method",
+            }
+            .into(),
+        );
+    }
+    parts.join(", ")
+}
+
+/// A Device Guard security service's name.
+pub fn guard_service(n: i64) -> Option<&'static str> {
+    Some(match n {
+        1 => "Credential Guard",
+        2 => "Memory integrity (HVCI)",
+        3 => "System Guard Secure Launch",
+        4 => "SMM firmware measurement",
+        5 => "Kernel stack protection",
+        6 => "Kernel stack protection (audit)",
+        7 => "Paging translation protection",
+        _ => return None,
+    })
+}
+
+/// A UTC offset in Windows' bias (minutes to add for UTC): "UTC+01:00".
+pub fn utc_offset(bias: i32) -> String {
+    let off = -bias;
+    let sign = if off < 0 { '-' } else { '+' };
+    let a = off.unsigned_abs();
+    format!("UTC{sign}{:02}:{:02}", a / 60, a % 60)
+}
+
+/// The time server without its flags: "time.windows.com,0x9" reads "time.windows.com".
+pub fn time_server(s: &str) -> String {
+    s.split_whitespace()
+        .map(|p| p.split(',').next().unwrap_or(p))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The page files' setting in words.
+pub fn paging_text(list: &[String]) -> String {
+    if list.is_empty() {
+        return "no page file".into();
+    }
+    list.iter()
+        .map(|e| {
+            let mut p = e.split_whitespace();
+            let path = p.next().unwrap_or("");
+            let (min, max) = (p.next(), p.next());
+            if path.starts_with("?:") {
+                return "sized by Windows, on every drive".to_string();
+            }
+            match (min, max) {
+                (Some("0"), Some("0")) | (None, None) => format!("{path}: sized by Windows"),
+                (Some(a), Some(b)) => format!("{path}: {a} to {b} MB"),
+                _ => path.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
