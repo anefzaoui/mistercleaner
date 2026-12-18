@@ -39,6 +39,10 @@ impl Fake {
     fn d(&mut self, key: &str, value: &str, v: u32) {
         self.set(key, value, RegValue::Dword(v));
     }
+    fn u(&mut self, key: &str, value: &str, v: RegValue) {
+        self.regu
+            .insert((key.to_lowercase(), value.to_lowercase()), v);
+    }
 }
 
 impl OsSystem for Fake {
