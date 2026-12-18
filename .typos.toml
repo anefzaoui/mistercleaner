@@ -26,7 +26,14 @@ extend-ignore-re = [
   # Windows' short name for Plug and Play, as its registry values spell it (`PnPInstanceId`,
   # crates/app/src/win32.rs).
   "PnP",
+  # An SDDL owner or group given by its account alias, `O:BA` for the Administrators
+  # (crates/app/src/win32/changes.rs and its tests).
+  "\\b[OG]:[A-Z]{2}\\b",
 ]
+
+[default.extend-identifiers]
+# Windows' own name for this error code, misspelt there (winerror.h).
+ERROR_FILENAME_EXCED_RANGE = "ERROR_FILENAME_EXCED_RANGE"
 
 [default.extend-words]
 # A product name or term spelled on purpose (example):
