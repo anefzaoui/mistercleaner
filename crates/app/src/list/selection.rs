@@ -93,3 +93,10 @@ impl Selection {
         }
     }
 
+    /// Just this row, focused and the anchor.
+    pub fn set(&mut self, id: usize) {
+        self.ids = vec![id];
+        self.focus = Some(id);
+        self.anchor = Some(id);
+    }
+
