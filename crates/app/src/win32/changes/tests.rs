@@ -865,3 +865,49 @@ fn a_folder_swapped_for_a_junction_during_a_purge_is_removed_as_the_junction() {
     assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"keep");
     assert_eq!(std::fs::read(moved.join("x")).unwrap(), b"x");
 }
+
+// ---- Files: copies, truncation, write-back ----
+
+#[test]
+fn a_truncation_round_trips_through_its_copy() {
+    use std::os::windows::fs::MetadataExt;
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let f = s.path().join("work").join("log.txt");
+    std::fs::create_dir(f.parent().unwrap()).unwrap();
+    std::fs::write(&f, b"a long log").unwrap();
+    let meta = std::fs::metadata(&f).unwrap();
+    let id = id_of(&sys, &f);
+    let rule = sddl(&sys, &f);
+    let copy = s.path().join("hold").join("b").join("1");
+    sys.copy_file(&f, &copy, id).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), b"a long log");
+    let kept = std::fs::metadata(&copy).unwrap();
+    assert_eq!(kept.last_write_time(), meta.last_write_time());
+    assert_eq!(kept.creation_time(), meta.creation_time());
+    sys.truncate_file(&f, id).unwrap();
+    assert_eq!(std::fs::metadata(&f).unwrap().len(), 0);
+    assert_eq!(id_of(&sys, &f), id);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    sys.write_back(&copy, &f, id).unwrap();
+    assert_eq!(std::fs::read(&f).unwrap(), b"a long log");
+    assert_eq!(id_of(&sys, &f), id);
+    assert_eq!(sddl(&sys, &f), rule);
+    assert_eq!(
+        std::fs::metadata(&f).unwrap().last_write_time(),
+        meta.last_write_time()
+    );
+    // A copy never replaces what is there; a failed one leaves nothing.
+    assert_eq!(kind(sys.copy_file(&f, &copy, id)), ErrorKind::AlreadyExists);
+    let elsewhere = s.path().join("hold").join("c").join("1");
+    let other = id_of(&sys, &copy);
+    assert_eq!(
+        kind(sys.copy_file(&f, &elsewhere, other)),
+        ErrorKind::Changed
+    );
+    assert!(!elsewhere.parent().unwrap().exists());
+    // A folder isn't a file to copy or empty.
+    let dir = f.parent().unwrap();
+    let dir_id = id_of(&sys, dir);
+    assert_eq!(kind(sys.truncate_file(dir, dir_id)), ErrorKind::Invalid);
+}
