@@ -147,9 +147,12 @@ pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
 /// Where reports go: a new issue on the project's bug form (`.github/ISSUE_TEMPLATE/bug.yml`).
 pub const REPO: &str = "anefzaoui/mistercleaner";
 
-/// GitHub turns away very long addresses: the form's address is kept under this, the report cut
-/// at a line to fit (the whole one is the `.txt` to attach).
-pub const URL_BUDGET: usize = 7000;
+/// The form's address is kept under this, the report cut at a line to fit (the whole one is the
+/// `.txt` to attach). The desktop's shell opens it (win32.rs, `open_as_desktop`), and Windows'
+/// shell and URL functions are documented for addresses of up to 2083 characters
+/// (`INTERNET_MAX_URL_LENGTH`, Windows 7 too); GitHub takes longer ones, but a longer address
+/// may not reach the browser whole.
+pub const URL_BUDGET: usize = 2000;
 
 /// `s` for a URL's query: every byte but the unreserved ones (RFC 3986) as `%XX`.
 fn enc(s: &str) -> String {
