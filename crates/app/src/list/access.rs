@@ -123,7 +123,8 @@ pub fn expose(
         let rid = row_id(node.list, id);
         rows_ui.interact(bounds, rid, Sense::hover());
         // A tree row's place is among its siblings: the headings, or its heading's rows.
-        let (place, size) = if tree {
+        // (A row past the levels given, as a page still filling them, is placed as a flat one.)
+        let (place, size) = if tree && i < node.levels.len() {
             siblings(node.levels, i)
         } else {
             (i, n)
