@@ -1130,16 +1130,17 @@ mod tests {
         frame(ctx, st, vec![button(false)]);
     }
 
-    /// A click on a row's own icon, or on its name now right of the icon, ticks or unticks it
-    /// as a click on its name did before; so does a click on a row without an icon. The page
-    /// runs headless (no window), on the Windows tab, which needs no search.
+    /// #112: a click on a row's name or its own icon selects the row and ticks nothing; only its
+    /// check box ticks it, and leaves the selection where it was. A heading's icon ticks its whole
+    /// group. Replaces #109's test, which checked the old rule (a click anywhere on a row ticked
+    /// it). The page runs headless (no window), on the Windows tab, which needs no search.
     #[cfg(windows)]
     #[test]
-    fn a_click_on_a_rows_icon_or_its_name_toggles_it() {
+    fn a_click_on_a_name_or_icon_selects_and_only_the_box_ticks() {
         let ctx = egui::Context::default();
         let mut st = PageState::default();
         frame(&ctx, &mut st, Vec::new());
-        let (rows, _) = st.custom.rows(Tab::Windows);
+        let rows = st.custom.rows(Tab::Windows).0.to_vec();
         let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H) as usize;
         let first = |icon: bool| {
             rows.iter()
