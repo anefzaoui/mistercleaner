@@ -24,3 +24,16 @@ impl Key {
         Key::Text(s.to_lowercase())
     }
 
+    /// Two keys of rows that both have a value: numbers by value, text by its letters; a
+    /// number before text, should a column hold both.
+    fn cmp_present(&self, other: &Key) -> Ordering {
+        match (self, other) {
+            (Key::Num(a), Key::Num(b)) => a.total_cmp(b),
+            (Key::Text(a), Key::Text(b)) => a.cmp(b),
+            (Key::Num(_), Key::Text(_)) => Ordering::Less,
+            (Key::Text(_), Key::Num(_)) => Ordering::Greater,
+            _ => Ordering::Equal,
+        }
+    }
+}
+
