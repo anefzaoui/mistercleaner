@@ -12,6 +12,8 @@ struct Heard {
     disconnected: usize,
     dumps: usize,
     files: usize,
+    /// Why each dump that failed did (a failure then says why, #100).
+    failed: Vec<String>,
 }
 
 struct Record(Arc<Mutex<Heard>>, PathBuf);
@@ -29,8 +31,10 @@ impl Handler for Record {
         Ok((File::create(&path)?, path))
     }
     fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
-        if result.is_ok() {
-            self.0.lock().unwrap().dumps += 1;
+        let mut h = self.0.lock().unwrap();
+        match result {
+            Ok(_) => h.dumps += 1,
+            Err(e) => h.failed.push(e),
         }
         LoopAction::Continue
     }
@@ -415,11 +419,11 @@ fn the_connection_lives_on_after_a_dump() {
     app.ping().unwrap();
     app.request_dump(&context(child.id())).unwrap();
     // Read, then checked with the lock released (a failed check doesn't poison it).
-    let (files, dumps, messages, disconnected) = {
+    let (files, dumps, failed, messages, disconnected) = {
         let h = m.heard.lock().unwrap();
-        (h.files, h.dumps, h.messages.clone(), h.disconnected)
+        (h.files, h.dumps, h.failed.clone(), h.messages.clone(), h.disconnected)
     };
-    assert_eq!((files, dumps), (2, 2), "the second dump wasn't written");
+    assert_eq!((files, dumps), (2, 2), "a dump wasn't written: {failed:?}");
     assert_eq!(messages, vec![(7, b"after the first dump".to_vec())]);
     assert_eq!(disconnected, 0, "the connection closed after its dump");
     drop(app);
