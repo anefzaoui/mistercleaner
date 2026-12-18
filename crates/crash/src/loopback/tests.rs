@@ -1,4 +1,5 @@
 use super::*;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -361,6 +362,8 @@ fn a_dump_of_the_app_is_written() {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
+        // A console program: no console window of its own.
+        .creation_flags(0x0800_0000)
         .spawn()
         .expect("the app's process starts");
     let app_id = app.id();
