@@ -697,6 +697,9 @@ pub struct Membership {
     pub in_domain: Option<bool>,
     pub workgroup: Option<String>,
     pub managed_page_file: Option<bool>,
+    /// A hypervisor runs under Windows (Hyper-V, or Windows in a virtual machine; Windows 8
+    /// on).
+    pub hypervisor: Option<bool>,
 }
 
 /// Everything WMI gives the page: each part read, or why not.
