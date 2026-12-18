@@ -109,6 +109,11 @@ pub struct ListState {
     dev_menu: bool,
     /// Development switches: applied (they set the selection once).
     dev_done: bool,
+    /// Select the first row once there is one (a page's list that opens on its first row).
+    select_first: bool,
+    /// The rows (ids) in the order shown at the last frame, for what reads rows by their place
+    /// (the development switches).
+    shown: Vec<usize>,
 }
 
 impl Default for ListState {
@@ -133,6 +138,17 @@ impl ListState {
             dev_hover: None,
             dev_menu: false,
             dev_done: false,
+            select_first: false,
+            shown: Vec::new(),
+        }
+    }
+
+    /// A list that opens with its first row selected and focused, whatever its id, as the
+    /// reference's lists open.
+    pub fn first_selected() -> ListState {
+        ListState {
+            select_first: true,
+            ..ListState::default()
         }
     }
 
@@ -231,6 +247,10 @@ pub fn show(
     let right = g.right(n);
     // Rows no longer shown leave the selection (a list still being filled keeps it).
     if n > 0 {
+        if st.select_first {
+            st.select_first = false;
+            st.sel = Selection::one(list.rows[0]);
+        }
         st.sel.retain(list.rows);
     }
 
