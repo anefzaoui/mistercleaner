@@ -112,6 +112,9 @@ pub struct Table {
     /// when the user hides identifying details, like a private [`Row`]. A whole column of them
     /// is marked on the [`Column`] instead.
     pub private: Vec<(usize, usize)>,
+    /// Each row's own icon (#87), by its index in `rows`: an [`icon`] key drawn before the
+    /// row's first cell (a PCI device's, a memory module's). Never part of a copy.
+    pub icons: Vec<Option<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -243,6 +246,17 @@ impl Table {
     pub fn private_cell(mut self, r: usize, c: usize) -> Table {
         self.private.push((r, c));
         self
+    }
+
+    /// Gives each row its own icon, by its index in `rows` (none past the list's end).
+    pub fn icons(mut self, icons: Vec<Option<String>>) -> Table {
+        self.icons = icons;
+        self
+    }
+
+    /// Row `r`'s own icon key (of `rows`), if it has one.
+    pub fn icon(&self, r: usize) -> Option<&str> {
+        self.icons.get(r).and_then(|i| i.as_deref())
     }
 
     /// Whether the cell in row `r` (of `rows`) and column `c` identifies this PC or its owner.
