@@ -55,8 +55,11 @@ const HEADER_TICK: &[(f32, f32, f32)] = &[
 /// The checks' list: the group heading (row 0), then a row per check, on the shared list
 /// ([`crate::list`]). A click on a name selects; a check box (or Space) ticks, the heading's icon
 /// ticks every check.
-fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
+fn checks(ui: &mut Ui, p: Place, st: &mut PageState) {
     let t = theme::get();
+    let o = p.origin();
+    // The list reaches as close to the bottom as on the reference.
+    let bottom = p.bottom(621.0);
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
     let top = 68.0;
     let ids: Vec<usize> = (0..=REGISTRY.len()).collect();
@@ -88,8 +91,8 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
         id: egui::Id::unique("registry-checks"),
         label: title,
         geo: Geometry {
-            area: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
-            rows: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
+            area: Rect::from_min_max(at(106.0, top), pos2(p.x(326.0), bottom)),
+            rows: Rect::from_min_max(at(106.0, top), pos2(p.x(326.0), bottom)),
             row_h: ROW_H,
             bar: None,
         },
@@ -178,7 +181,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // Left column: one group, "Registry Cleaner", and its check boxes. The tree sits 2 px right of
     // Custom Clean's.
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
-    checks(ui, o, st);
+    checks(ui, p, st);
 
     // The issues list: a 1 px frame, a 34 px header with column dividers, and an empty body.
     let list = Rect::from_min_max(at(330.0, 115.0), at(998.0, 572.0));
