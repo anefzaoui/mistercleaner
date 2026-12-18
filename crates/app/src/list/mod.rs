@@ -253,6 +253,8 @@ pub fn show(
         }
         st.sel.retain(list.rows);
     }
+    st.shown.clear();
+    st.shown.extend_from_slice(list.rows);
 
     let resp = ui.interact(g.area, list.id, Sense::click());
     let pass = ui.ctx().cumulative_frame_nr();
