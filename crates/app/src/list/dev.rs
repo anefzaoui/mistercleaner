@@ -103,4 +103,15 @@ mod tests {
         assert_eq!(super::rows(" 1 , x, 2-2"), [1, 2]);
         assert!(super::rows("").is_empty());
     }
+
+    #[test]
+    fn sorts_and_header_looks_are_read() {
+        use super::Look;
+        assert_eq!(super::sort("2"), Some((2, true)));
+        assert_eq!(super::sort(" 1 , desc"), Some((1, false)));
+        assert_eq!(super::sort("1,sideways"), None);
+        assert_eq!(super::header("3,hot"), Some((3, Look::Hot)));
+        assert_eq!(super::header("0,pressed"), Some((0, Look::Pressed)));
+        assert_eq!(super::header("0"), None);
+    }
 }
