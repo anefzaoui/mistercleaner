@@ -723,8 +723,8 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
                 pos2(cell.max.x + 6.0, o.y + y + 2.0),
                 &format!("({} skipped)", count_text(f.skipped)),
                 UI,
-                t.panel_dim,
-                t.content_bg,
+                dim,
+                bg,
             );
         }
         ui.set_clip_rect(clip);
