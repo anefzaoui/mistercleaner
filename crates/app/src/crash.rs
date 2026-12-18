@@ -429,6 +429,9 @@ pub enum Test {
     Freeze,
     /// The window thread runs for 12 s, then answers again (`spin`).
     Spin,
+    /// `spin`, then a crash a few seconds after the window answered again (`spin-crash`): a
+    /// second problem in the same run, a second report.
+    SpinThenCrash,
     /// The report window, shown at once from a made-up report (`report`): nothing crashes.
     Report,
 }
@@ -440,6 +443,7 @@ impl Test {
             "panic" => Test::Panic,
             "freeze" => Test::Freeze,
             "spin" => Test::Spin,
+            "spin-crash" => Test::SpinThenCrash,
             "report" => Test::Report,
             _ => return None,
         })
@@ -739,6 +743,7 @@ mod tests {
         assert_eq!(Test::parse(" panic "), Some(Test::Panic));
         assert_eq!(Test::parse("freeze"), Some(Test::Freeze));
         assert_eq!(Test::parse("spin"), Some(Test::Spin));
+        assert_eq!(Test::parse("spin-crash"), Some(Test::SpinThenCrash));
         assert_eq!(Test::parse("report"), Some(Test::Report));
         assert_eq!(Test::parse("1"), None);
         assert_eq!(Test::parse(""), None);
