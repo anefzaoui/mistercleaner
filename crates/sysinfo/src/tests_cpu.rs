@@ -395,6 +395,30 @@ fn smbios_gives_the_socket_and_the_firmwares_view() {
 }
 
 #[test]
+fn a_cut_off_last_string_set_drops_only_that_structure() {
+    // The processor's structure whole, then a memory device whose strings the table's end cuts
+    // off (no closing NULs).
+    let raw = rsmb();
+    let mut table = raw[8..raw.len() - 6].to_vec();
+    table.extend([17, 4, 0x11, 0x00]);
+    table.extend(b"SN-cut");
+    let mut cut = raw[..4].to_vec();
+    cut.extend((table.len() as u32).to_le_bytes());
+    cut.extend(table);
+    let t = smbios::parse(&cut).expect("the structures before the cut stand");
+    assert_eq!(t.structures.len(), 1);
+    assert_eq!(t.structures[0].kind, 4);
+    assert_eq!(
+        smbios::sockets(&t)[0].designation.as_deref(),
+        Some("LGA1700")
+    );
+    assert!(smbios::modules(&t).is_empty());
+    // Cut inside the first structure's strings: an empty table, not none.
+    let first = smbios::parse(&raw[..8 + 0x32 + 3]).expect("a table, even an empty one");
+    assert!(first.structures.is_empty());
+}
+
+#[test]
 fn the_microcode_revision_reads_from_four_or_eight_bytes() {
     let b = |v: &[u8]| RegValue::Binary(v.to_vec());
     // Windows 10 and 11: the revision itself.
