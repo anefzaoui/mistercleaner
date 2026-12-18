@@ -176,3 +176,15 @@ const ARROW_RUNS: &[(f32, f32, f32)] = &[
     (3.0, 5.0, 1.0),
 ];
 
+/// A scroll bar arrow with its point at `c`, pointing up or down.
+fn chevron(ui: &Ui, c: Pos2, up: bool, ink: egui::Color32) {
+    for &(dx, dy, len) in ARROW_RUNS {
+        let y = if up { c.y + dy } else { c.y - dy };
+        crate::widgets::fill_px(
+            ui,
+            Rect::from_min_size(pos2(c.x + dx, y), vec2(len, 1.0)),
+            ink,
+        );
+    }
+}
+
