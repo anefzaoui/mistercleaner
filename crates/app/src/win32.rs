@@ -2234,6 +2234,23 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
     }
 }
 
+/// What the RAM page asks Windows (mcl-sysinfo's ram.rs).
+pub struct RamWin;
+
+impl mcl_sysinfo::ram::RamSystem for RamWin {
+    fn smbios(&self) -> Option<Vec<u8>> {
+        smbios_table()
+    }
+
+    fn installed(&self) -> Option<u64> {
+        use windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory;
+        let mut kb = 0u64;
+        // SAFETY: `kb` receives the size.
+        (unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) } != 0)
+            .then(|| kb.saturating_mul(1024))
+    }
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
