@@ -1,0 +1,16 @@
+[package]
+name = "mcl-sysinfo"
+description = "Mister Cleaner's System Info: what each category shows (sections, rows, chips, tables), its readers and its plain-text copy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# None: the readers ask Windows through the traits in this crate, which the app's win32.rs
+# answers (the only module allowed `unsafe`); CPUID is read with the standard library.
+[dependencies]
+
+[lints]
+workspace = true

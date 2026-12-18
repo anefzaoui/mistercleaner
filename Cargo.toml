@@ -19,6 +19,8 @@ mcl-version = { path = "crates/version" }
 mcl-crash = { path = "crates/crash" }
 # The settings on disk (settings.json: backups, migrations, written on a thread of its own).
 mcl-settings = { path = "crates/settings" }
+# System Info's facts: what each category shows, its readers and its plain-text copy (#77).
+mcl-sysinfo = { path = "crates/sysinfo" }
 # Custom Clean's items and Analyze.
 mcl-cleaners = { path = "crates/cleaners" }
 
@@ -66,6 +68,15 @@ windows-sys = { version = "0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_System_IO",
+    # System Info (#77): each processor's clock and the live values from the performance
+    # counters, the code integrity state (memory integrity, virtualization-based security), the
+    # adapters' load, memory and temperature, network rates and the battery.
+    "Win32_System_Performance",
+    "Wdk_System_SystemInformation",
+    "Wdk_Graphics_Direct3D",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_System_Power",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the

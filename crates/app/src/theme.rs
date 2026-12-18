@@ -91,18 +91,6 @@ pub struct Icons {
     pub bulb: Color32,
 }
 
-/// System Info's look: inset panels in Speccy's style.
-pub struct SysInfo {
-    pub bg: Color32,
-    pub panel: Color32,
-    /// The inset border, outside in: one highlight line, then four steps to the panel's colour.
-    pub rings: [Color32; 5],
-    pub heading: Color32,
-    pub value: Color32,
-    pub dim: Color32,
-    pub hover: Color32,
-}
-
 /// One theme: every colour the window draws with.
 pub struct Theme {
     // Header band and bottom bar.
@@ -174,8 +162,12 @@ pub struct Theme {
     // Health Check.
     pub health_ring: Color32,
 
+    /// A light tint of the accent: a feature chip that is on (System Info).
+    pub tint: Color32,
+    /// Behind selected text (System Info's facts).
+    pub text_select: Color32,
+
     pub icons: Icons,
-    pub sysinfo: SysInfo,
 }
 
 /// The measured colours of the reference screens.
@@ -234,27 +226,13 @@ pub static LIGHT: Theme = Theme {
     progress: rgb(0x6FCC9F),
     progress_track: rgb(0xF7F3F7),
     health_ring: rgb(0xDDE6F4),
+    tint: rgb(0xDDE6F4),
+    text_select: rgb(0xC5DCF5),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x3474D0),
         // The reference's bulb.
         bulb: rgb(0x4F80DA),
-    },
-    // Our own light variant of System Info's panels (the reference has only the dark one).
-    sysinfo: SysInfo {
-        bg: rgb(0xE8E8E8),
-        panel: rgb(0xFBFBFB),
-        rings: [
-            rgb(0xF8F8F8),
-            rgb(0xC4C4C4),
-            rgb(0xD4D4D4),
-            rgb(0xE4E4E4),
-            rgb(0xF2F2F2),
-        ],
-        heading: rgb(0x1760B8),
-        value: rgb(0x1E1E1E),
-        dim: rgb(0x6E6E6E),
-        hover: rgb(0xE3E3E3),
     },
 };
 
@@ -313,26 +291,12 @@ pub static DARK: Theme = Theme {
     progress: rgb(0x4CAF84),
     progress_track: rgb(0x2E2E2E),
     health_ring: rgb(0x2C3B52),
+    tint: rgb(0x2C3B52),
+    text_select: rgb(0x264F78),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x6AA7F5),
         bulb: rgb(0x6AA7F5),
-    },
-    // Speccy-style dark panels, as System Info has shown them from the start.
-    sysinfo: SysInfo {
-        bg: rgb(0x505050),
-        panel: rgb(0x515151),
-        rings: [
-            rgb(0x646464),
-            rgb(0x404040),
-            rgb(0x464646),
-            rgb(0x4A4A4A),
-            rgb(0x4E4E4E),
-        ],
-        heading: rgb(0x87CEFA),
-        value: rgb(0xFFFFFF),
-        dim: rgb(0xB0B0B0),
-        hover: rgb(0x5C5C5C),
     },
 };
 
@@ -418,7 +382,6 @@ mod tests {
     #[test]
     fn dark_text_is_readable_on_what_it_is_drawn_on() {
         let t = &DARK;
-        let s = &t.sysinfo;
         // Text people read: at least 4.5:1 (WCAG AA).
         let text = [
             ("header title", t.header_title, t.header_bg),
@@ -442,13 +405,24 @@ mod tests {
             ("action button", t.action_text, t.action),
             ("button", t.text, t.button_bg),
             ("button, hovered", t.text, t.button_hover_bg),
-            ("System Info value", s.value, s.panel),
+            ("System Info label", t.panel_dim, t.content_bg),
+            ("System Info label, hovered", t.panel_dim, t.left_bg),
+            ("System Info value, hovered", t.panel_text, t.left_bg),
+            ("System Info link", t.group_text, t.content_bg),
+            ("System Info section heading", t.text, t.left_bg),
+            ("System Info chip", t.text, t.left_bg),
+            ("System Info chip, on", t.text, t.tint),
+            ("System Info selected text", t.panel_text, t.text_select),
+            ("System Info missing value", t.panel_dim, t.content_bg),
+            ("System Info missing value, hovered", t.panel_dim, t.left_bg),
+            ("System Info chip, off", t.panel_dim, t.content_bg),
+            ("System Info copied note", t.panel_dim, t.content_bg),
         ];
         for (what, fg, bg) in text {
             let r = contrast(fg, bg);
             assert!(r >= 4.5, "{what}: {r:.2}:1");
         }
-        // Hints, disabled controls, headings on Speccy's panels and the marks of controls: 3:1.
+        // Hints, disabled controls and the marks of controls: 3:1.
         let marks = [
             ("hint", t.text_dim, t.content_bg),
             ("disabled button", t.action_off_text, t.action_off_bg),
@@ -456,8 +430,12 @@ mod tests {
             ("check box border", t.box_border, t.left_bg),
             ("tick", t.tick, t.box_fill),
             ("scroll bar arrow", t.arrow, t.track),
-            ("System Info heading", s.heading, s.panel),
-            ("System Info placeholder", s.dim, s.panel),
+            ("System Info explanation mark", t.text_dim, t.content_bg),
+            (
+                "System Info explanation mark, hovered",
+                t.text_dim,
+                t.left_bg,
+            ),
         ];
         for (what, fg, bg) in marks {
             let r = contrast(fg, bg);
@@ -470,12 +448,23 @@ mod tests {
 
     #[test]
     fn system_info_light_text_is_readable() {
-        let s = &LIGHT.sysinfo;
+        let t = &LIGHT;
         for (what, fg, bg, min) in [
-            ("heading", s.heading, s.panel, 4.5),
-            ("value", s.value, s.panel, 4.5),
-            ("placeholder", s.dim, s.panel, 4.5),
-            ("heading, hovered", s.heading, s.hover, 4.5),
+            ("label", t.panel_dim, t.content_bg, 4.5),
+            ("label, hovered", t.panel_dim, t.left_bg, 4.5),
+            ("value", t.panel_text, t.content_bg, 4.5),
+            ("value, hovered", t.panel_text, t.left_bg, 4.5),
+            ("link", t.group_text, t.content_bg, 4.5),
+            ("section heading", t.text, t.left_bg, 4.5),
+            ("chip, on", t.text, t.tint, 4.5),
+            ("selected text", t.panel_text, t.text_select, 4.5),
+            ("missing value", t.panel_dim, t.content_bg, 4.5),
+            ("missing value, hovered", t.panel_dim, t.left_bg, 4.5),
+            ("chip, off", t.panel_dim, t.content_bg, 4.5),
+            ("copied note", t.panel_dim, t.content_bg, 4.5),
+            // Marks: the explanation's "i" and the copy button, 3:1.
+            ("explanation mark", t.text_dim, t.content_bg, 3.0),
+            ("explanation mark, hovered", t.text_dim, t.left_bg, 3.0),
         ] {
             let r = contrast(fg, bg);
             assert!(r >= min, "{what}: {r:.2}:1");

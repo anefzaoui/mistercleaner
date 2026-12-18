@@ -1,0 +1,23 @@
+//! System Info's facts (#77): what each category shows, as a [`Page`] of sections, rows, chips
+//! and tables, and its plain-text copy. The app draws every page with one view (facts.rs); a
+//! category only builds its page. The readers ask Windows through small traits the app's
+//! win32.rs answers, so they run on fixtures in tests.
+
+pub mod copy;
+pub mod cpu;
+pub mod cpuid;
+pub mod fmt;
+pub mod live;
+pub mod model;
+pub mod select;
+pub mod smbios;
+pub mod summary;
+pub mod topology;
+
+pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, Section, Table};
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod tests_cpu;
