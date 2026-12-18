@@ -1024,3 +1024,42 @@ fn the_grace_time_counts_down_with_the_uptime() {
     assert_eq!(at(3600 + 86_400), "9 days 0 h 0 min of the evaluation");
     assert_eq!(at(3600 + 20 * 86_400), "0 min of the evaluation");
 }
+
+#[test]
+fn windows_7_says_what_the_rest_of_the_page_cannot_tell() {
+    let mut f = win7();
+    let sig = r"SOFTWARE\Microsoft\Windows Defender\Signature Updates";
+    f.s(sig, "ASSignatureVersion", "1.95.191.0");
+    f.s(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\Results\Detect",
+        "LastSuccessTime",
+        "2020-01-14 10:00:00",
+    );
+    f.updates = Some(Err(WmiError::Failed(-2147467259)));
+    let p = page_of(&f);
+    let v = |s: &str, l: &str| value(&p, s, l);
+    assert!(v("Security", "SmartScreen").contains("Windows 7"));
+    assert_eq!(
+        v("Security", "Microsoft Defender"),
+        "installed (antispyware only on Windows 7)"
+    );
+    assert_eq!(v("Security", "Defender signatures"), "1.95.191.0");
+    assert_eq!(v("Updates", "Last checked"), "2020-01-14 10:00:00 (UTC)");
+    assert_eq!(v("Runtimes", "WSL"), "not before Windows 10");
+    assert_eq!(
+        v("Runtimes", "Virtual Machine Platform"),
+        "not available on Windows 7"
+    );
+    assert_eq!(
+        v("Runtimes", "Windows Subsystem for Android"),
+        "Windows 11 only"
+    );
+    assert!(v("Runtimes", "DirectX").starts_with("DirectX 11"));
+    // Defender's WMI isn't asked before Windows 8.
+    assert!(
+        !f.asked
+            .borrow()
+            .iter()
+            .any(|q| q.contains("MSFT_MpComputerStatus"))
+    );
+}
