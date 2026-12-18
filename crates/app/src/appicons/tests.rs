@@ -1005,6 +1005,41 @@ fn a_link_swapped_in_after_the_check_leads_nowhere() {
     assert!(Root::new(&link).is_none());
 }
 
+/// An extension's folder must be its profile's own: a junction put in its place (to anywhere,
+/// even to another of the profile's folders' outside), or a profile reached through a link the
+/// account's programs made, gives no icon.
+#[cfg(windows)]
+#[test]
+fn an_extension_folder_that_is_a_link_gives_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path().join("profile");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(profile.join("Extensions")).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(
+        elsewhere.join("manifest.json"),
+        r#"{"icons": {"16": "a.png"}}"#,
+    )
+    .unwrap();
+    png(&elsewhere.join("a.png"), 16);
+    junction(&profile.join("Extensions").join("abc"), &elsewhere);
+    assert!(extension_root(&profile, "abc").is_none());
+    // The same files in a real folder of the profile: read.
+    let own = profile.join("Extensions").join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::copy(elsewhere.join("manifest.json"), own.join("manifest.json")).unwrap();
+    png(&own.join("a.png"), 16);
+    assert!(extension_root(&profile, "own").is_some());
+    // The profile reached through a junction the account's programs made (in their own
+    // folder): nothing, even though the extension's folder is real.
+    let via = tmp.path().join("via");
+    junction(&via, &profile);
+    assert!(extension_root(&via, "own").is_none());
+    // A link further up the way: the same.
+    let up = tmp.path().join("up");
+    junction(&up, tmp.path());
+    assert!(up.join("profile").join("Extensions").join("own").is_dir());
+    assert!(extension_root(&up.join("profile"), "own").is_none());
 }
 
 // ---- The system's own icons, read for real (Windows). ----
