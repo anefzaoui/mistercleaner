@@ -77,6 +77,16 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_System_Power",
+    # System Info's Operating System, RAM and Motherboard pages (#77): the true version, the
+    # firmware's kind, locales and keyboard layouts, the time zone, the user's name, memory and
+    # page file use, and the PCI devices. Every function they bring is in kernel32, advapi32,
+    # user32 or ntdll, as on Windows 7 SP1.
+    "Wdk_System_SystemServices",
+    "Win32_Globalization",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Time",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Input_KeyboardAndMouse",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the
@@ -86,6 +96,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_UI_Shell",
+    # WMI, for the Operating System page's licence, BitLocker, Device Guard, TPM and updates
+    # (win32.rs `wmi`, #77): ole32 and oleaut32, which the line above already brings.
+    "Win32_System_Wmi",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"
