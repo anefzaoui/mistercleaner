@@ -402,3 +402,18 @@ impl Drop for RealWorld {
         }
     }
 }
+
+/// What is directly in each batch folder of the holding area: the held items.
+fn held_items(holding: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for batch in std::fs::read_dir(holding).into_iter().flatten().flatten() {
+        for item in std::fs::read_dir(batch.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            out.push(item.path());
+        }
+    }
+    out
+}
