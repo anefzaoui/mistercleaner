@@ -819,6 +819,11 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
             list::focus_mark(ui, row.rect, fg);
         }
     });
+    // The pointer rests on a cut name: the whole name, over it.
+    if let Some(&(id, pos)) = cut.iter().find(|c| Some(c.0) == out.tip) {
+        let whole = cells(&report.findings[id]).swap_remove(0);
+        list::tip(ui, pos, &whole, UI);
+    }
     list::dev(ui, st, "results", list.id);
     if let Some(rows) = out.copy {
         let text = list::copy_text(&rows, |id| cells(&report.findings[id]));
