@@ -63,6 +63,11 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
     "Win32_System_LibraryLoader",
+    # The data folder's walk (win32.rs `walk`, #83): each folder opened relative to the one held
+    # before it (NtCreateFile), and a kept link's target read from the link itself.
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_System_IO",
     # System Info (#77): each processor's clock and the live values from the performance
     # counters, the code integrity state (memory integrity, virtualization-based security), the
     # adapters' load, memory and temperature, network rates and the battery.

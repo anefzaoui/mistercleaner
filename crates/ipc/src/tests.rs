@@ -338,7 +338,7 @@ fn a_data_folder_made_now_is_told_from_one_that_was_there() {
 /// it is a portable copy's is kept as such, not told from how its path is written.
 #[test]
 fn the_data_folder_is_the_path_it_was_taken_by() {
-    let held = |p: &Path| Ok(PathBuf::from("held").join(p));
+    let held = |p: &Path| Ok::<_, String>(PathBuf::from("held").join(p));
     let got = choose_data_dir(
         None,
         || Some(PathBuf::from("portable")),
@@ -871,4 +871,173 @@ fn tokens_are_random() {
         .map(|h| h.join().unwrap())
         .collect();
     assert_eq!(firsts.len(), 16);
+}
+
+/// Two copies starting at the same moment (#84): the first is setting the profile's folder aside
+/// (open without sharing delete), so the second's hold meets it busy. The second tries again,
+/// waiting a moment each time, and takes the same folder once the first is done, rather than
+/// passing over to the next place. Deterministic: the busy folder is a hook, and so are the
+/// pauses (nothing sleeps).
+#[test]
+fn a_place_another_copy_holds_for_a_moment_is_waited_for() {
+    let roaming = PathBuf::from("roaming");
+    let local = PathBuf::from("local");
+    let places = || vec![roaming.clone(), local.clone()];
+    let tries = std::cell::Cell::new(0);
+    // Busy for the first two tries: the other copy's set-aside.
+    let take = |p: &Path| {
+        if p != roaming {
+            return Ok(p.to_owned());
+        }
+        tries.set(tries.get() + 1);
+        if tries.get() <= 2 {
+            Err(Refused {
+                why: "roaming is open in another program: not used".into(),
+                busy: true,
+            })
+        } else {
+            Ok(p.to_owned())
+        }
+    };
+    let pauses = std::cell::Cell::new(0);
+    let pause = || {
+        pauses.set(pauses.get() + 1);
+        true
+    };
+    let got = choose_waiting(None, || None, places, take, writes, no_aside, pause);
+    assert_eq!(got.dir, Some(roaming), "{:?}", got.refused);
+    assert_eq!(tries.get(), 3);
+    assert_eq!(pauses.get(), 2, "one pause before each new try");
+    assert!(got.refused.is_empty(), "{:?}", got.refused);
+}
+
+/// A place still busy when the wait is over (one of the account's programs holding it without
+/// sharing, for good): refused as before, why kept for the log, and the next place used. Only the
+/// profile's places wait: `MCL_DATA_DIR` and a portable folder are refused at once.
+#[test]
+fn a_place_busy_for_longer_than_the_wait_is_passed_over() {
+    let roaming = PathBuf::from("roaming");
+    let local = PathBuf::from("local");
+    let places = || vec![roaming.clone(), local.clone()];
+    let busy = |p: &Path| {
+        if p == local {
+            Ok(p.to_owned())
+        } else {
+            Err(Refused {
+                why: format!("{} is open in another program: not used", p.display()),
+                busy: true,
+            })
+        }
+    };
+    let pauses = std::cell::Cell::new(0);
+    let pause = || {
+        pauses.set(pauses.get() + 1);
+        pauses.get() <= 3
+    };
+    let got = choose_waiting(None, || None, places, busy, writes, no_aside, pause);
+    assert_eq!(got.dir, Some(local.clone()));
+    assert_eq!(pauses.get(), 4, "three pauses, then no more");
+    assert_eq!(
+        got.refused,
+        ["roaming is open in another program: not used"]
+    );
+
+    let never = || -> bool { panic!("a pause for a place that isn't the profile's") };
+    let got = choose_waiting(
+        Some("chosen".into()),
+        || None,
+        Vec::new,
+        busy,
+        writes,
+        no_aside,
+        never,
+    );
+    assert_eq!(got.dir, None);
+    let got = choose_waiting(
+        None,
+        || Some(PathBuf::from("portable")),
+        Vec::new,
+        busy,
+        writes,
+        no_aside,
+        never,
+    );
+    assert_eq!(got.dir, None);
+}
+
+/// The first copy set the folder aside while this one's take after its own set-aside attempt
+/// found it busy: that take waits too, and the folder made new is taken.
+#[test]
+fn the_take_after_a_set_aside_waits_for_a_busy_place_too() {
+    let roaming = PathBuf::from("roaming");
+    let tries = std::cell::Cell::new(0);
+    let take = |p: &Path| {
+        tries.set(tries.get() + 1);
+        match tries.get() {
+            1 => Err(Refused::from(
+                "roaming was made by a program that wasn't elevated: not used".to_string(),
+            )),
+            2 => Err(Refused {
+                why: "roaming is open in another program: not used".into(),
+                busy: true,
+            }),
+            _ => Ok(p.to_owned()),
+        }
+    };
+    // The other copy has it open to set it aside: this one's set-aside can't open it.
+    let left = |_: &Path| Some(Err("roaming can't be opened to be renamed".to_string()));
+    let pauses = std::cell::Cell::new(0);
+    let pause = || {
+        pauses.set(pauses.get() + 1);
+        true
+    };
+    let got = choose_waiting(
+        None,
+        || None,
+        || vec![roaming.clone()],
+        take,
+        writes,
+        left,
+        pause,
+    );
+    assert_eq!(got.dir, Some(roaming));
+    assert_eq!(pauses.get(), 1);
+}
+
+/// The real pause: none once its time is over (here at once, so nothing sleeps).
+#[test]
+fn the_pause_for_a_busy_place_ends() {
+    let mut pause = pause_while_busy(Duration::ZERO);
+    assert!(!pause());
+    assert!(!pause());
+}
+
+/// The profile's application data folders (#83): fixed places in the profile when the app knows
+/// it, whatever the account's settings say (those are never asked then); none when the profile
+/// can't be found (never the account's settings in its place); the system's own answer only in a
+/// copy that doesn't know the profile (tests, tools).
+#[test]
+fn the_profiles_places_are_fixed_places_in_it() {
+    let profile = PathBuf::from(r"C:\Users\someone");
+    let elsewhere = || -> Vec<PathBuf> { panic!("the account's settings asked") };
+    assert_eq!(
+        app_data(&Profile::In(profile.clone()), elsewhere),
+        [
+            profile.join("AppData").join("Roaming"),
+            profile.join("AppData").join("Local")
+        ]
+    );
+    assert_eq!(
+        profile_places(&Profile::In(profile.clone())),
+        [
+            profile.join("AppData").join("Roaming").join(FOLDER),
+            profile.join("AppData").join("Local").join(FOLDER)
+        ]
+    );
+    assert!(app_data(&Profile::Unknown("no list".into()), elsewhere).is_empty());
+    let known = || vec![PathBuf::from(r"D:\Elsewhere")];
+    assert_eq!(
+        app_data(&Profile::Known, known),
+        [PathBuf::from(r"D:\Elsewhere")]
+    );
 }
