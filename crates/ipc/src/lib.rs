@@ -2,16 +2,17 @@
 //!
 //! The data folder ([`data_dir`]) is `MCL_DATA_DIR` when it is set (development and test builds
 //! only), else the `data` folder beside a portable copy (one with [`PORTABLE_MARKER`] beside the
-//! program), else `%APPDATA%\MisterCleaner`, else `%LOCALAPPDATA%\MisterCleaner`. Mister Cleaner
-//! runs as administrator, so a place that is or passes through a link (junction, symbolic link,
-//! mount point) an administrator doesn't keep is refused ([`trust`]), and the app holds the
-//! folder it takes for the run ([`take_dir`]); a profile's folder an elevated copy refuses only
-//! for who made it or who can change it is set aside and made new ([`set_folder_set_aside`]),
-//! rather than lost for good. The running app holds `instance.lock` there
-//! ([`instance_lock`]) and listens on a loopback port ([`serve`]), written with a random token to
-//! `ipc.json`; a second launch sends its command line ([`parse_args`]) there as one JSON line
-//! carrying the token ([`Handover`]), and ends. Only connections from 127.0.0.1 with the right
-//! token are taken.
+//! program), else the profile's `AppData\Roaming\MisterCleaner`, else its
+//! `AppData\Local\MisterCleaner` (fixed places in the profile the app finds,
+//! [`set_profile_folder`]). Mister Cleaner runs as administrator, so a place that is or passes
+//! through a link (junction, symbolic link, mount point) an administrator doesn't keep is refused
+//! ([`trust`]), and the app holds the folder it takes for the run ([`take_dir`]); a profile's
+//! folder an elevated copy refuses only for who made it or who can change it is set aside and made
+//! new ([`set_folder_set_aside`]), rather than lost for good. The running app holds
+//! `instance.lock` there ([`instance_lock`]) and listens on a loopback port ([`serve`]), written
+//! with a random token to `ipc.json`; a second launch sends its command line ([`parse_args`])
+//! there as one JSON line carrying the token ([`Handover`]), and ends. Only connections from
+//! 127.0.0.1 with the right token are taken.
 
 pub mod trust;
 pub mod writable;
@@ -158,10 +159,13 @@ fn full(dir: PathBuf) -> PathBuf {
 ///    with its own settings and channel (tests, screenshots). Refused, there is no data folder:
 ///    a test copy never falls back on the installed copy's;
 /// 2. the `data` folder beside a portable copy ([`PORTABLE_MARKER`]), when it can be written;
-/// 3. `%APPDATA%\MisterCleaner`, then `%LOCALAPPDATA%\MisterCleaner`. One an elevated copy
-///    refuses only for who made it or who can change it is set aside (renamed
-///    `MisterCleaner.refused-<n>`) and made new, with nothing of the old one's, rather than passed
-///    over for the next: settings never split between the two ([`set_folder_set_aside`]).
+/// 3. the profile's `AppData\Roaming\MisterCleaner`, then its `AppData\Local\MisterCleaner`:
+///    fixed places in the profile folder the app finds ([`set_profile_folder`]), not where the
+///    account's own settings say (#83). One busy only for a moment (another copy setting it
+///    aside) is waited for, up to a second (#84). One an elevated copy refuses only for who made
+///    it or who can change it is set aside (renamed `MisterCleaner.refused-<n>`) and made new,
+///    with nothing of the old one's, rather than passed over for the next: settings never split
+///    between the two ([`set_folder_set_aside`]).
 ///
 /// Why a place was passed over is kept for the app's log ([`data_dir_refused`]), and so is what
 /// was set aside ([`data_dir_set_aside`]) and whether the folder was made now
@@ -220,15 +224,49 @@ pub fn data_dir_made() -> bool {
 fn resolved() -> Resolved {
     static RESOLVED: OnceLock<Resolved> = OnceLock::new();
     once(&RESOLVED, || {
-        choose_data_dir(
+        let profile = profile();
+        // The profile's places were looked for, and there was no profile to look in.
+        let lost = std::cell::Cell::new(None);
+        let mut resolved = choose_waiting(
             chosen_dir(),
             || portable_folder(&program_dir()?),
-            profile_places,
-            take_dir,
+            || {
+                if let Profile::Unknown(why) = &profile {
+                    lost.set(Some(why.clone()));
+                }
+                profile_places(&profile)
+            },
+            take,
             writable::probe,
             set_aside,
-        )
+            pause_while_busy(BUSY_WAIT),
+        );
+        if let Some(why) = lost.take() {
+            resolved.refused.push(format!(
+                "the account's profile folder can't be found ({why}): its places aren't used"
+            ));
+        }
+        resolved
     })
+}
+
+/// How long a copy waits, in all, for a profile's place that another program holds without
+/// sharing it (another copy setting it aside at that very moment: a matter of microseconds),
+/// before it passes over to the next place (#84).
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+
+/// A pause between two tries of a busy place ([`choose_waiting`]): a short sleep, as long as
+/// `wait` hasn't passed since the first; false once it has.
+fn pause_while_busy(wait: Duration) -> impl FnMut() -> bool {
+    let mut until = None;
+    move || {
+        let until = *until.get_or_insert_with(|| std::time::Instant::now() + wait);
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        true
+    }
 }
 
 /// `MCL_DATA_DIR`, when it is read in this build ([`DATA_DIR_VAR_READ`]), set and not empty.
@@ -241,28 +279,112 @@ fn chosen_from(var: Option<std::ffi::OsString>, read: bool) -> Option<PathBuf> {
     var.filter(|d| read && !d.is_empty()).map(PathBuf::from)
 }
 
-/// Mister Cleaner's folder in the profile's application data, Roaming then Local.
-fn profile_places() -> Vec<PathBuf> {
-    let mut places: Vec<PathBuf> = [dirs::data_dir(), dirs::data_local_dir()]
+/// Read like [`DATA_DIR_VAR`] (development and test builds only): a folder that stands for the
+/// account's profile in a test copy, so the profile's places (`<it>\AppData\Roaming\MisterCleaner`
+/// and the others) can be checked without touching the account's own.
+pub const PROFILE_DIR_VAR: &str = "MCL_PROFILE_DIR";
+
+/// How the account's profile folder is found ([`set_profile_folder`]): the folder, or why not.
+type ProfileFolder = fn() -> Result<PathBuf, String>;
+
+static PROFILE: OnceLock<ProfileFolder> = OnceLock::new();
+
+/// How the account's profile folder is found from now on: set once, by the app at its start
+/// (Windows: from the machine's list of profiles, which only administrators can change). The
+/// profile's places ([`data_dir`]'s and [`writable::app_places`]'s) are then fixed folders in it
+/// (`AppData\Roaming`, `AppData\Local`), whatever the account's own settings say: those can be
+/// pointed anywhere by any of its programs, unelevated, and Mister Cleaner runs as administrator
+/// (#83). Unset (tests, tools): the folders the system gives for the account. False when one was
+/// set already.
+pub fn set_profile_folder(find: ProfileFolder) -> bool {
+    PROFILE.set(find).is_ok()
+}
+
+/// Where the profile's places are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Profile {
+    /// In this profile folder, at fixed places.
+    In(PathBuf),
+    /// Nowhere: the profile folder can't be found (why, for the log).
+    Unknown(String),
+    /// Where the system says for the account (tests, tools).
+    Known,
+}
+
+/// Where the profile's places are in this copy: [`PROFILE_DIR_VAR`] when read and set, else the
+/// app's way of finding the profile ([`set_profile_folder`]), else the system's folders.
+pub(crate) fn profile() -> Profile {
+    if let Some(dir) = chosen_from(std::env::var_os(PROFILE_DIR_VAR), DATA_DIR_VAR_READ) {
+        return Profile::In(full(dir));
+    }
+    match PROFILE.get() {
+        Some(find) => find().map_or_else(Profile::Unknown, Profile::In),
+        None => Profile::Known,
+    }
+}
+
+/// The profile's application data folders, Roaming then Local: under `profile`'s folder at the
+/// places Windows makes them (`AppData\Roaming`, `AppData\Local`), none when it is unknown, or
+/// `known()` (the system's, tests and tools).
+pub(crate) fn app_data(profile: &Profile, known: impl FnOnce() -> Vec<PathBuf>) -> Vec<PathBuf> {
+    match profile {
+        Profile::In(dir) => vec![
+            dir.join("AppData").join("Roaming"),
+            dir.join("AppData").join("Local"),
+        ],
+        Profile::Unknown(_) => Vec::new(),
+        Profile::Known => known(),
+    }
+}
+
+/// The account's application data folders as the system gives them, Roaming then Local.
+pub(crate) fn known_app_data() -> Vec<PathBuf> {
+    [dirs::data_dir(), dirs::data_local_dir()]
         .into_iter()
         .flatten()
+        .collect()
+}
+
+/// Mister Cleaner's folder in the profile's application data, Roaming then Local ([`app_data`]).
+fn profile_places(profile: &Profile) -> Vec<PathBuf> {
+    let mut places: Vec<PathBuf> = app_data(profile, known_app_data)
+        .into_iter()
         .map(|d| d.join(FOLDER))
         .collect();
     places.dedup();
     places
 }
 
+/// [`choose_waiting`] that never waits for a busy place (the order's own tests).
+#[cfg(test)]
+fn choose_data_dir<E: Into<Refused>>(
+    chosen: Option<PathBuf>,
+    portable: impl FnOnce() -> Option<PathBuf>,
+    profile: impl FnOnce() -> Vec<PathBuf>,
+    take: impl Fn(&Path) -> Result<PathBuf, E>,
+    probe: impl Fn(&Path) -> Result<(), String>,
+    set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
+) -> Resolved {
+    choose_waiting(chosen, portable, profile, take, probe, set_aside, || false)
+}
+
 /// [`data_dir`]'s order: the folder chosen with `MCL_DATA_DIR`, else the portable one, else the
 /// first of the profile's places, each used only when `take` accepts it (and, the portable one,
 /// when `probe` can write in it), by the path `take` gives. Each later place is looked for only
 /// when the earlier ones aren't there or were refused.
-fn choose_data_dir(
+///
+/// A profile's place refused only for being busy ([`Refused::busy`]: another copy starting at the
+/// same moment is setting it aside) is tried again for as long as `pause` says yes (it waits a
+/// moment each time), so that the two copies don't end up in different folders (#84); then it is
+/// refused as any other.
+fn choose_waiting<E: Into<Refused>>(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
     profile: impl FnOnce() -> Vec<PathBuf>,
-    take: impl Fn(&Path) -> Result<PathBuf, String>,
+    take: impl Fn(&Path) -> Result<PathBuf, E>,
     probe: impl Fn(&Path) -> Result<(), String>,
     set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
+    mut pause: impl FnMut() -> bool,
 ) -> Resolved {
     let mut refused = Vec::new();
     let mut aside = Vec::new();
@@ -276,8 +398,16 @@ fn choose_data_dir(
     // Taken, and whether it was made now (it wasn't there before).
     let take = |dir: &Path| {
         let there = std::fs::symlink_metadata(dir).is_ok();
-        take(dir).map(|held| (held, !there))
+        take(dir).map(|held| (held, !there)).map_err(Into::into)
     };
+    // A profile's place, tried again while it is busy and `pause` says to.
+    let mut take_waiting = |dir: &Path| loop {
+        match take(dir) {
+            Err(refused) if refused.busy && pause() => {}
+            taken => break taken.map_err(|refused| refused.why),
+        }
+    };
+    let take = |dir: &Path| take(dir).map_err(|refused| refused.why);
     if let Some(dir) = chosen {
         return match take(&full(dir)) {
             Ok(dir) => found(dir, refused, false, aside),
@@ -297,7 +427,7 @@ fn choose_data_dir(
         }
     }
     for dir in profile() {
-        match take(&dir) {
+        match take_waiting(&dir) {
             Ok(dir) => return found(dir, refused, false, aside),
             Err(why) => refused.push(why),
         }
@@ -316,8 +446,8 @@ fn choose_data_dir(
             Err(why) => refused.push(why),
         }
         // Taken again: made new once set aside, or, when it wasn't, the new folder another copy
-        // starting at the same time made in its place.
-        match take(&dir) {
+        // starting at the same time made in its place (once its set-aside is over).
+        match take_waiting(&dir) {
             Ok(dir) => return found(dir, refused, false, aside),
             Err(why) if was_set => refused.push(why),
             Err(_) => {}
@@ -348,18 +478,42 @@ pub fn set_folder_maker(make: FolderMaker) -> bool {
     MAKER.set(make).is_ok()
 }
 
-/// How a folder of Mister Cleaner's own is held for the run once made ([`set_folder_hold`]):
-/// checked and kept from being moved, its path to use from then on given back, or why it is
-/// refused.
-type FolderHold = fn(&Path) -> Result<PathBuf, String>;
+/// Why a folder wasn't taken ([`take_dir`]), in words for the log; `busy` when it was only because
+/// another program had it open without sharing it (Windows' sharing violation), which passes once
+/// that program lets go of it: another copy of Mister Cleaner setting it aside at that very moment
+/// (#84), or one of the account's own programs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    pub why: String,
+    pub busy: bool,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Refused {
+        Refused { why, busy: false }
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+/// How a folder of Mister Cleaner's own is made and held for the run ([`set_folder_hold`]):
+/// reached and checked through handles, kept from being moved, its path to use from then on given
+/// back, or why it is refused.
+type FolderHold = fn(&Path) -> Result<PathBuf, Refused>;
 
 static HOLD: OnceLock<FolderHold> = OnceLock::new();
 
-/// How the data folder is held from now on ([`take_dir`]): set once, by the app at its start
-/// (Windows: opened so that it can't be renamed, removed or replaced while the app runs, and
-/// checked through that handle: a folder, not a link and, when elevated, one the user's
-/// unelevated programs neither made nor can change). Unset (tests, tools): a folder is taken as
-/// it is, and not made. False when one was set already.
+/// How the data folder is made and held from now on ([`take_dir`]): set once, by the app at its
+/// start (Windows: reached from its drive through held handles, each folder on the way judged
+/// through its own handle, never through a link an administrator doesn't keep, whenever it was put
+/// there, and made where it is missing, #83; then opened so that it can't be renamed, removed or
+/// replaced while the app runs, and checked through that handle: a folder, not a link and, when
+/// elevated, one the user's unelevated programs neither made nor can change). Unset (tests,
+/// tools): a folder is taken as it is, and not made. False when one was set already.
 pub fn set_folder_hold(hold: FolderHold) -> bool {
     HOLD.set(hold).is_ok()
 }
@@ -387,15 +541,20 @@ fn set_aside(dir: &Path) -> Option<Result<PathBuf, String>> {
 }
 
 /// The folder `dir` taken as a data folder: `Ok` with the path to use for it, or why not (in
-/// words for the log). It must be trusted ([`trust::trusted`]); in the app ([`set_folder_hold`])
-/// it is then made ([`private_dir`]) and held for the rest of the run, and the path the hold
-/// gives is the one to use (links resolved). Without a hold, `dir` is given back as it is.
+/// words for the log). It must be trusted ([`trust::trusted`]: the path's text, a first look);
+/// in the app ([`set_folder_hold`]) it is then made and held for the rest of the run by the hold,
+/// which judges what it really opens, and the path the hold gives is the one to use (links
+/// resolved). Without a hold, `dir` is given back as it is.
 pub fn take_dir(dir: &Path) -> Result<PathBuf, String> {
+    take(dir).map_err(|refused| refused.why)
+}
+
+/// [`take_dir`], saying whether a refusal was only because the folder was busy ([`Refused`]).
+fn take(dir: &Path) -> Result<PathBuf, Refused> {
     trust::trusted(dir)?;
     let Some(hold) = HOLD.get() else {
         return Ok(dir.to_owned());
     };
-    private_dir(dir).map_err(|e| format!("{} can't be made ({e}): not used", dir.display()))?;
     hold(dir)
 }
 
