@@ -930,3 +930,85 @@ pub fn language_rows(m: &More) -> Vec<Row> {
     ]
 }
 
+/// DirectX, WSL, Hyper-V and the Windows Subsystem for Android.
+pub fn platform_rows(m: &More, slow: Got<'_, OsSlow>, version: (u32, u32, u32)) -> Vec<Row> {
+    let win7 = (version.0, version.1) == (6, 1);
+    let win10 = version.0 >= 10;
+    let mut rows = vec![
+        Row::new(
+            "DirectX",
+            match &m.directx_runtime {
+                Some(r) => format!("{} (DirectX 9 runtime {r})", directx(version)),
+                None => directx(version).to_string(),
+            },
+        )
+        .hint("The graphics programming interfaces Windows includes."),
+    ];
+    let distros = m
+        .distros
+        .iter()
+        .map(|d| {
+            let v = d.version.map_or(String::new(), |v| format!("WSL {v}"));
+            let def = if d.default { "default" } else { "" };
+            let tags: Vec<&str> = [v.as_str(), def]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect();
+            if tags.is_empty() {
+                d.name.clone()
+            } else {
+                format!("{} ({})", d.name, tags.join(", "))
+            }
+        })
+        .collect::<Vec<_>>();
+    rows.push(
+        match (&m.wsl_package, m.wsl_inbox) {
+            _ if !win10 => Row::missing("WSL", "not before Windows 10"),
+            (Some(v), _) => Row::new("WSL", format!("version {v}")),
+            (None, true) => Row::new("WSL", "Windows' own (an optional feature)"),
+            (None, false) => Row::new("WSL", "not installed"),
+        }
+        .hint("The Windows Subsystem for Linux: Linux programs on Windows."),
+    );
+    if win10 {
+        rows.push(if distros.is_empty() {
+            Row::new("Linux distributions", "none for this user")
+        } else {
+            // Their names are the user's own choice: identifying.
+            Row::new("Linux distributions", distros.join(", ")).private()
+        });
+    }
+    let running = match slow.get().map(|s| &s.membership) {
+        Some(Ok(Some(ms))) => ms.hypervisor,
+        _ => None,
+    };
+    rows.push(
+        Row::new(
+            "Hyper-V",
+            match (m.hyperv, running) {
+                (true, Some(true)) => "installed, its hypervisor runs",
+                (true, Some(false)) => "installed, its hypervisor isn't running",
+                (true, None) => "installed",
+                (false, Some(true)) => "not installed; a hypervisor runs (virtualization-based security, or Windows runs in a virtual machine)",
+                (false, _) => "not installed",
+            },
+        )
+        .hint("Windows' own virtual machines."),
+    );
+    rows.push(if win7 {
+        Row::missing("Virtual Machine Platform", NO_WIN7)
+    } else {
+        Row::new(
+            "Virtual Machine Platform",
+            if m.vm_platform { "on" } else { "off" },
+        )
+        .hint("The part of Hyper-V that WSL 2 and the Android subsystem use.")
+    });
+    rows.push(match (&m.wsa, version.2 >= 22000) {
+        (Some(v), _) => Row::new("Windows Subsystem for Android", format!("version {v}")),
+        (None, true) => Row::new("Windows Subsystem for Android", "not installed"),
+        (None, false) => Row::missing("Windows Subsystem for Android", "Windows 11 only"),
+    });
+    rows
+}
+
