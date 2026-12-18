@@ -109,7 +109,8 @@ enum Role {
     /// text "Copy page" gives, identifying details hidden: to check the readers on a Windows
     /// with no screen to look at (a test VM). No window.
     DumpSysinfo,
-    /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`).
+    /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
+    /// `MCL_SIZE`).
     App,
 }
 
