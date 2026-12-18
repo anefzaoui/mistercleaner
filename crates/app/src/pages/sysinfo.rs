@@ -108,9 +108,18 @@ fn live_reader() -> Box<dyn FnMut() -> Live> {
 }
 
 /// The live values' thread: started when System Info is drawn, stopped once it is not.
-#[derive(Default)]
 struct Sampler {
     shared: Arc<LiveShared>,
+    make: MakeReader,
+}
+
+impl Default for Sampler {
+    fn default() -> Self {
+        Sampler {
+            shared: Arc::default(),
+            make: live_reader,
+        }
+    }
 }
 
 impl Sampler {
