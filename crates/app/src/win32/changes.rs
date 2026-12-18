@@ -2713,4 +2713,54 @@ impl System for Win32System {
     fn remove_package(&mut self, _package: &PackageId) -> SysResult<()> {
         Err(not_yet("apps"))
     }
+
+    // ---- Restore points ----
+
+    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
+        use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
+        use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
+        let set = restore_point_call().ok_or_else(|| {
+            SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore")
+        })?;
+        let listed = || {
+            restore_points().map_err(|e| {
+                SysError::new(
+                    ErrorKind::Other,
+                    format!("System Restore's list couldn't be read: {}", e.message()),
+                )
+                .with_code(i64::from(e.code().0))
+            })
+        };
+        let before = listed()?;
+        let (ok, code, sequence) = restore_point_event(set, BEGIN_SYSTEM_CHANGE, 0, description);
+        if !ok {
+            return Err(if code == ERROR_SERVICE_DISABLED {
+                SysError::new(ErrorKind::Disabled, "System Restore is off")
+                    .with_code(i64::from(code))
+            } else {
+                win_error(code, "the restore point couldn't be made")
+            });
+        }
+        let none_new = || {
+            SysError::new(
+                ErrorKind::Other,
+                "Windows made no new restore point (one a day)",
+            )
+        };
+        if before.iter().any(|&n| i64::from(n) == sequence) {
+            return Err(none_new());
+        }
+        let (ok, code, _) = restore_point_event(set, END_SYSTEM_CHANGE, sequence, description);
+        if !ok {
+            return Err(win_error(code, "the restore point couldn't be finished"));
+        }
+        let after = listed()?;
+        if after.iter().any(|&n| i64::from(n) == sequence) {
+            Ok(RestorePoint {
+                sequence: sequence as u64,
+            })
+        } else {
+            Err(none_new())
+        }
+    }
 }
