@@ -921,3 +921,31 @@ fn memory_modules_read_from_the_firmware() {
     assert_eq!(crate::live::link(2_500_000_000), "2.5 Gbit/s");
     assert_eq!(crate::live::rate(0.0), "0 KB/s");
 }
+
+/// Numbers a driver or the firmware gives can be anything: the largest ones neither overflow
+/// nor panic.
+#[test]
+fn the_largest_numbers_never_overflow() {
+    // Within a tenth of a terabyte (its unit) of the largest number.
+    assert!(u64::MAX - crate::live::round_tenth(u64::MAX) < (1 << 40) / 10);
+    assert_eq!(
+        crate::live::round_tenth(u64::MAX - 1),
+        crate::live::round_tenth(u64::MAX)
+    );
+    assert_eq!(crate::summary::round_gb(u64::MAX), u64::MAX);
+    assert_eq!(crate::summary::round_gb(1), 1 << 30);
+    assert_eq!(
+        crate::fmt::ranges(vec![u32::MAX, u32::MAX - 1, 0]),
+        format!("0, {}, {}", u32::MAX - 1, u32::MAX)
+    );
+    let (text, share) = crate::live::share(u64::MAX, u64::MAX);
+    assert!(text.ends_with("(100 %)"), "{text}");
+    assert_eq!(share, 1.0);
+    let v = crate::live::Volume {
+        letter: "C:".into(),
+        total: u64::MAX,
+        free: u64::MAX,
+        ..Default::default()
+    };
+    assert!(crate::live::volume(&v).0.contains("(0 %)"));
+}
