@@ -1413,6 +1413,41 @@ mod tests {
             .collect()
     }
 
+    /// #111: a click on Size sorts the results by their bytes (not by the text shown), again the
+    /// other way, a third time back to Analyze's order; the row that has no size comes last both
+    /// ways; Copy gives the rows in the order shown.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_sort_by_size_in_bytes_with_missing_values_last() {
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        frame(&ctx, &mut st, vec![]);
+        // A click in the table gives it the keys.
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        let size = result_columns(Pos2::ZERO, 0.0)[1].rect.center();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        click(&ctx, &mut st, size);
+        assert_eq!(st.custom_results.sort, Some((1, true)));
+        // The header's click left the keys in the table.
+        assert!(ctx.memory(|m| m.has_focus(results_id())));
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["a - ten bytes", "b - nine KB", "d - 1.5 MB", "C - not yet"])
+        );
+        click(&ctx, &mut st, size);
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["d - 1.5 MB", "b - nine KB", "a - ten bytes", "C - not yet"])
+        );
+        click(&ctx, &mut st, size);
+        assert_eq!(st.custom_results.sort, None);
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["b - nine KB", "C - not yet", "a - ten bytes", "d - 1.5 MB"])
+        );
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
