@@ -25,7 +25,10 @@ use egui::{Rect, Ui};
 use mcl_sysinfo::Page;
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
-use mcl_sysinfo::summary::{self, Basics, Cpu};
+use mcl_sysinfo::board::{self, BoardFacts};
+use mcl_sysinfo::os::{self, OsFacts, OsSlow};
+use mcl_sysinfo::ram::{self, RamFacts};
+use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
 use super::PageState;
 use crate::appicons::{Known, Stock};
@@ -203,6 +206,175 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
         }
         ctx.request_repaint();
         std::thread::sleep(SAMPLE_EVERY);
+    }
+}
+
+/// How long a one-time read may take before its page says it took too long: the quick reads,
+/// and WMI's (six queries, each given up to 15 s).
+const READ_LIMIT: Duration = Duration::from_secs(20);
+const WMI_LIMIT: Duration = Duration::from_secs(60);
+
+/// A one-time read as its thread has it.
+enum Slot<T> {
+    /// Not asked for on this visit.
+    Idle,
+    /// Being read since then.
+    Reading(Instant),
+    Read(Arc<T>),
+    /// Its reader panicked (or couldn't start); the log says why.
+    Failed,
+}
+
+impl<T> Clone for Slot<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Slot::Idle => Slot::Idle,
+            Slot::Reading(t) => Slot::Reading(*t),
+            Slot::Read(f) => Slot::Read(f.clone()),
+            Slot::Failed => Slot::Failed,
+        }
+    }
+}
+
+impl<T> Slot<T> {
+    /// The facts as a page takes them: a read still going after `limit` took too long.
+    fn got(&self, limit: Duration) -> Got<'_, T> {
+        match self {
+            Slot::Idle => Got::Reading,
+            Slot::Reading(since) if since.elapsed() > limit => Got::TimedOut,
+            Slot::Reading(_) => Got::Reading,
+            Slot::Read(f) => Got::Read(f),
+            Slot::Failed => Got::Failed,
+        }
+    }
+
+    /// The state a page shows, as a number: the pages are built again when it changes.
+    fn stamp(&self, limit: Duration) -> u8 {
+        match self.got(limit) {
+            Got::Reading => 1,
+            Got::TimedOut => 2,
+            Got::Read(_) => 3,
+            Got::Failed => 4,
+        }
+    }
+}
+
+/// Facts read once per visit to System Info, on a thread of their own, the first time a page
+/// that shows them is drawn. Nothing runs before that, or after the facts arrive.
+struct Once<T> {
+    slot: Arc<Mutex<Slot<T>>>,
+}
+
+impl<T> Default for Once<T> {
+    fn default() -> Self {
+        Once {
+            slot: Arc::new(Mutex::new(Slot::Idle)),
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> Once<T> {
+    /// What has been read so far.
+    fn now(&self) -> Slot<T> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Starts reading `name` (for the log and the thread's name) with `read`, unless this visit
+    /// already did. A panic is caught as the crash reports know (caught.rs): logged, no report,
+    /// and the page says the facts couldn't be read.
+    fn start(
+        &self,
+        ctx: &egui::Context,
+        name: &'static str,
+        read: impl FnOnce() -> T + Send + 'static,
+    ) {
+        {
+            let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(*s, Slot::Idle) {
+                return;
+            }
+            *s = Slot::Reading(Instant::now());
+        }
+        let slot = self.slot.clone();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("sysinfo-{}", name.replace(' ', "-")))
+            .spawn(move || {
+                // Firmware, drive and device queries fail quietly, never with a box.
+                #[cfg(windows)]
+                crate::win32::quiet_thread_errors();
+                let got = match crate::caught::catch(read) {
+                    Ok(f) => Slot::Read(Arc::new(f)),
+                    Err(payload) => {
+                        tracing::error!(
+                            "System Info: reading the {name} failed: a panic ({})",
+                            crate::caught::text(payload.as_ref())
+                        );
+                        Slot::Failed
+                    }
+                };
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = got;
+                ctx.request_repaint();
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("System Info couldn't start reading the {name}: {e}");
+            *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Slot::Failed;
+        }
+    }
+
+    /// A new visit: facts read on the last one are read again when asked for. A read still
+    /// running carries on.
+    fn forget(&self) {
+        let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*s, Slot::Read(_) | Slot::Failed) {
+            *s = Slot::Idle;
+        }
+    }
+}
+
+/// This PC's readers for the one-time facts.
+#[cfg(windows)]
+mod readers {
+    use super::*;
+
+    pub fn os() -> OsFacts {
+        os::read(&crate::win32::OsWin)
+    }
+
+    pub fn os_slow() -> OsSlow {
+        use mcl_sysinfo::os::OsSystem;
+        let w = crate::win32::OsWin;
+        os::read_slow(&w, w.version().2)
+    }
+
+    pub fn ram() -> RamFacts {
+        ram::read(&crate::win32::RamWin)
+    }
+
+    pub fn board() -> BoardFacts {
+        board::read(&crate::win32::BoardWin)
+    }
+}
+
+/// Mister Cleaner reads Windows only: elsewhere the pages say the facts couldn't be read.
+#[cfg(not(windows))]
+mod readers {
+    use super::*;
+
+    pub fn os() -> OsFacts {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn os_slow() -> OsSlow {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn ram() -> RamFacts {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn board() -> BoardFacts {
+        panic!("System Info reads Windows only")
     }
 }
 
