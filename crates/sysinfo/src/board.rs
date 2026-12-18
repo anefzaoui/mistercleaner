@@ -163,7 +163,10 @@ pub fn system(t: &Smbios) -> Option<System> {
         product: s.string(0x05),
         version: s.string(0x06),
         serial: s.string(0x07),
-        uuid: s.data.get(0x08..0x18).and_then(|b| uuid(b, (t.major, t.minor))),
+        uuid: s
+            .data
+            .get(0x08..0x18)
+            .and_then(|b| uuid(b, (t.major, t.minor))),
         wake: s.byte(0x18).and_then(|v| {
             Some(match v {
                 0x03 => "APM timer",
@@ -202,7 +205,11 @@ pub fn uuid(b: &[u8], version: (u8, u8)) -> Option<String> {
         )
     };
     let rest: String = b[8..].iter().map(|x| format!("{x:02X}")).collect();
-    Some(format!("{d1:08X}-{d2:04X}-{d3:04X}-{}-{}", &rest[..4], &rest[4..]))
+    Some(format!(
+        "{d1:08X}-{d2:04X}-{d3:04X}-{}-{}",
+        &rest[..4],
+        &rest[4..]
+    ))
 }
 
 /// The board (type 2).
@@ -854,7 +861,9 @@ pub fn page(f: &BoardFacts) -> Page {
     };
     sec = sec
         .row(match model {
-            Some(m) => Row::new("Model", m).hint("The motherboard: the main board every part plugs into."),
+            Some(m) => {
+                Row::new("Model", m).hint("The motherboard: the main board every part plugs into.")
+            }
             None => match &f.reg_board {
                 Some(r) => Row::new("Model", r.clone()),
                 None => Row::missing("Model", why),
@@ -978,11 +987,8 @@ pub fn page(f: &BoardFacts) -> Page {
                     b.dedup();
                     b.len()
                 };
-                Row::new(
-                    "PCI buses",
-                    format!("{n} in use ({})", fmt::ranges(buses)),
-                )
-                .hint("Each bridge starts a bus of its own; devices are numbered by bus.")
+                Row::new("PCI buses", format!("{n} in use ({})", fmt::ranges(buses)))
+                    .hint("Each bridge starts a bus of its own; devices are numbered by bus.")
             });
             sec = sec.row(Row::new(
                 "PCI devices",
@@ -999,7 +1005,10 @@ pub fn page(f: &BoardFacts) -> Page {
             let ids = pci::ids(d);
             let class = match ids.class {
                 Some((b, s, p)) => pci::class_name(b, s, p).to_string(),
-                None => d.class_name.clone().unwrap_or_else(|| "not reported".into()),
+                None => d
+                    .class_name
+                    .clone()
+                    .unwrap_or_else(|| "not reported".into()),
             };
             let driver = match (&d.service, &d.driver_version) {
                 (Some(s), Some(v)) => format!("{s} {v}"),
@@ -1012,7 +1021,11 @@ pub fn page(f: &BoardFacts) -> Page {
                 _ => driver,
             };
             rows.push(vec![
-                if d.name.is_empty() { "unnamed".into() } else { d.name.clone() },
+                if d.name.is_empty() {
+                    "unnamed".into()
+                } else {
+                    d.name.clone()
+                },
                 class,
                 ids_text(&ids).unwrap_or_else(|| "not reported".into()),
                 place(d),
@@ -1025,10 +1038,10 @@ pub fn page(f: &BoardFacts) -> Page {
             Table::new(
                 vec![
                     Column::new("Device"),
-                    Column::new("Class").hint("What kind of device it is, from its PCI class code."),
-                    Column::new("Vendor:device").hint(
-                        "The maker's and the device's PCI ids, and the chip's revision.",
-                    ),
+                    Column::new("Class")
+                        .hint("What kind of device it is, from its PCI class code."),
+                    Column::new("Vendor:device")
+                        .hint("The maker's and the device's PCI ids, and the chip's revision."),
                     Column::new("Bus:dev.fn")
                         .hint("Where it sits: bus, device and function, as Windows numbers them."),
                     Column::new("Link").hint(
@@ -1110,17 +1123,15 @@ pub fn page(f: &BoardFacts) -> Page {
                 ]
             })
             .collect();
-        sections.push(
-            Section::new("Ports").table(Table::new(
-                vec![
-                    Column::new("Port"),
-                    Column::new("Outside label"),
-                    Column::new("On the board"),
-                    Column::new("Connector"),
-                ],
-                rows,
-            )),
-        );
+        sections.push(Section::new("Ports").table(Table::new(
+            vec![
+                Column::new("Port"),
+                Column::new("Outside label"),
+                Column::new("On the board"),
+                Column::new("Connector"),
+            ],
+            rows,
+        )));
     }
 
     if !f.onboard.is_empty() {
@@ -1140,17 +1151,15 @@ pub fn page(f: &BoardFacts) -> Page {
                 ]
             })
             .collect();
-        sections.push(
-            Section::new("Built-in devices").table(Table::new(
-                vec![
-                    Column::new("Device"),
-                    Column::new("Kind"),
-                    Column::new("On"),
-                    Column::new("Bus:dev.fn"),
-                ],
-                rows,
-            )),
-        );
+        sections.push(Section::new("Built-in devices").table(Table::new(
+            vec![
+                Column::new("Device"),
+                Column::new("Kind"),
+                Column::new("On"),
+                Column::new("Bus:dev.fn"),
+            ],
+            rows,
+        )));
     }
 
     // ---- The PC and its case ----
@@ -1161,7 +1170,10 @@ pub fn page(f: &BoardFacts) -> Page {
             .row(row("Model", sys.product.clone(), why))
             .row(row("Version", sys.version.clone(), why))
             .row(row("Family", sys.family.clone(), why))
-            .row(row("SKU", sys.sku.clone(), why).hint("The maker's number for this exact configuration."))
+            .row(
+                row("SKU", sys.sku.clone(), why)
+                    .hint("The maker's number for this exact configuration."),
+            )
             .row(private_row("Serial number", sys.serial.clone(), why))
             .row(
                 private_row("UUID", sys.uuid.clone(), why)
@@ -1178,7 +1190,10 @@ pub fn page(f: &BoardFacts) -> Page {
             .row(private_row("Serial number", c.serial.clone(), why))
             .row(private_row("Asset tag", c.asset_tag.clone(), why))
             .row(row("SKU", c.sku.clone(), why))
-            .row(Row::new("Lock", if c.lock { "present" } else { "none reported" }))
+            .row(Row::new(
+                "Lock",
+                if c.lock { "present" } else { "none reported" },
+            ))
             .row(row("At power-on", s(c.boot_state), why))
             .row(row("Power supply at power-on", s(c.power_state), why))
             .row(row("Cooling at power-on", s(c.thermal_state), why))
