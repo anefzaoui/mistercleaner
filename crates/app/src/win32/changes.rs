@@ -2614,4 +2614,46 @@ impl System for Win32System {
         }
         mark_deleted(&h)
     }
+
+    fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+        let (from, to) = (Parts::of(from)?, Parts::of(to)?);
+        let name = to.name().ok_or_else(|| invalid("a drive's own folder"))?;
+        let source = reach(&from, &READING_DATA)?;
+        let info = verify(&source, &from, expected, false)?;
+        plain_file(&source)?;
+        let (folder, made) = destination(&to, None)?;
+        let copy = match open_in(&folder, name, &NEW_FILE) {
+            Ok(h) => h,
+            Err(e) => {
+                drop(folder);
+                made.undo();
+                return Err(e);
+            }
+        };
+        let attributes = info.dwFileAttributes & COPIED_ATTRIBUTES;
+        let written = copy_content(&source, &copy).and_then(|_| {
+            set_basic(
+                &copy,
+                Basic {
+                    created: time(info.ftCreationTime),
+                    accessed: time(info.ftLastAccessTime),
+                    written: time(info.ftLastWriteTime),
+                    attributes: if attributes == 0 {
+                        FILE_ATTRIBUTE_NORMAL
+                    } else {
+                        attributes
+                    },
+                },
+            )
+        });
+        if let Err(e) = written {
+            let _ = mark_deleted(&copy);
+            drop(copy);
+            drop(folder);
+            made.undo();
+            return Err(e);
+        }
+        Ok(())
+    }
 }
