@@ -835,27 +835,38 @@ mod tests {
                 }
                 Row::Item { .. } => None,
             };
-            if let Some(p) = icon {
+            // x from the column's left edge, as the page places them.
+            let col = |x: f32| (x - 106.0) as i64;
+            let (icon_x, text_x) = match row {
+                Row::Group { .. } => (Some(GROUP_ICON_X), GROUP_TEXT_X),
+                Row::Item { icon, .. } => {
+                    let l = item_layout(icon.is_some());
+                    (l.icon, l.text)
+                }
+            };
+            if let (Some(p), Some(x)) = (icon, icon_x) {
                 let p = image::RgbaImage::from_raw(p.w, p.h, p.rgba).unwrap();
-                image::imageops::overlay(&mut im, &p, 7, i64::from(y));
+                image::imageops::overlay(&mut im, &p, col(x), i64::from(y));
             }
             match row {
                 Row::Group { name, .. } => {
-                    label_at(&mut im, 29, i64::from(y) + 2, name, UI_BOLD, t.group_text);
+                    label_at(&mut im, col(text_x), i64::from(y) + 2, name, UI_BOLD, t.group_text);
                 }
                 Row::Item {
                     label, default_on, ..
                 } => {
-                    fill(&mut im, 29, y + 3, 12, 12, t.box_border);
-                    fill(&mut im, 30, y + 4, 10, 10, t.box_fill);
+                    let bx = col(CHECK_X) as u32;
+                    let side = CHECK_W as u32;
+                    fill(&mut im, bx, y + 3, side, side, t.box_border);
+                    fill(&mut im, bx + 1, y + 4, side - 2, side - 2, t.box_fill);
                     if *default_on {
                         for &(dx, dy, len) in TICK {
-                            let x = (32.0 + dx) as u32;
+                            let x = (bx as f32 + 3.0 + dx) as u32;
                             fill(&mut im, x, y + 6 + dy as u32, len as u32, 1, t.tick);
                         }
                     }
                     let fg = if *default_on { t.item_on } else { t.item_off };
-                    label_at(&mut im, 49, i64::from(y) + 2, label, UI, fg);
+                    label_at(&mut im, col(text_x), i64::from(y) + 2, label, UI, fg);
                 }
             }
         }
