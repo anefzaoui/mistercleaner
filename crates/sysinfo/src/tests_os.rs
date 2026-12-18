@@ -401,3 +401,120 @@ fn no_query_asks_for_win32_product() {
     assert_eq!(asked.len(), 6);
     assert!(asked.iter().all(|q| !q.to_ascii_lowercase().contains("win32_product")));
 }
+
+/// A Windows 7 SP1 PC: no Secure Boot, Fast Startup, Device Guard, DMA protection or Smart App
+/// Control, its revision in BuildLabEx, its channel in the licence's description.
+fn win7() -> Fake {
+    let mut f = Fake {
+        version: (6, 1, 7601),
+        ..Fake::default()
+    };
+    f.s(CV, "ProductName", "Windows 7 Professional");
+    f.s(CV, "CSDVersion", "Service Pack 1");
+    f.s(CV, "BuildLabEx", "7601.24545.amd64fre.win7sp1_ldr_escrow.200102-1707");
+    f.d(CV, "InstallDate", 1_400_000_000);
+    f.wmi.insert(
+        "SoftwareLicensingProduct".into(),
+        Ok(vec![row(&[
+            ("Description", Wmi::Text("Windows Operating System, OEM_SLP channel".into())),
+            ("LicenseStatus", Wmi::Int(1)),
+        ])]),
+    );
+    f.wmi.insert("Win32_DeviceGuard".into(), Err(WmiError::Missing));
+    f.wmi.insert("Win32_EncryptableVolume".into(), Err(WmiError::Missing));
+    f
+}
+
+#[test]
+fn windows_7_says_what_it_cannot_tell() {
+    let f = win7();
+    let facts = os::read(&f);
+    let slow = os::read_slow(&f, facts.build());
+    let p = os::page(Got::Read(&facts), Got::Read(&slow), Some(&live()));
+    assert_eq!(value(&p, "Windows", "Name"), "Windows 7 Professional");
+    assert_eq!(value(&p, "Windows", "Version"), "Service Pack 1");
+    assert_eq!(value(&p, "Windows", "Build"), "7601.24545");
+    assert_eq!(value(&p, "Licence", "Channel"), "OEM_SLP");
+    assert_eq!(value(&p, "Security", "Secure Boot"), "not supported by Windows 7");
+    assert_eq!(value(&p, "Installed and started", "Fast Startup"), "not available on Windows 7");
+    assert_eq!(value(&p, "Security", "Virtualization-based security"), "not available on Windows 7");
+    assert_eq!(value(&p, "Security", "Kernel DMA protection"), "not available on Windows 7");
+    assert_eq!(value(&p, "Security", "Smart App Control"), "not available before Windows 11 22H2");
+    assert_eq!(value(&p, "Security", "BitLocker"), "not available on this edition of Windows");
+    assert_eq!(value(&p, "Security", "Developer Mode"), "not available before Windows 10");
+    assert_eq!(value(&p, "Windows", "Composition edition"), "not used before Windows 10");
+    // Windows 7's licence query has no channel property (it would fail there).
+    let asked = f.asked.borrow();
+    let lic = asked.iter().find(|q| q.contains("SoftwareLicensingProduct")).unwrap();
+    assert!(!lic.contains("ProductKeyChannel"), "{lic}");
+}
+
+#[test]
+fn slow_facts_waiting_failing_or_timing_out_say_so() {
+    let f = win11();
+    let facts = os::read(&f);
+    for (got, why) in [
+        (Got::Reading, summary::READING),
+        (Got::Failed, summary::NOT_READ),
+        (Got::TimedOut, summary::TIMED_OUT),
+    ] {
+        let p = os::page(Got::Read(&facts), got, Some(&live()));
+        assert_eq!(value(&p, "Licence", "Activation"), why);
+        assert_eq!(value(&p, "Security", "TPM"), why);
+        assert_eq!(value(&p, "Security", "BitLocker"), why);
+        assert_eq!(value(&p, "Updates", "Installed updates"), why);
+        // The kernel's own flags still tell memory integrity.
+        assert_eq!(value(&p, "Security", "Memory integrity"), "running");
+    }
+    // One query failing leaves only its part saying why.
+    let mut f = win11();
+    f.wmi.insert("Win32_Tpm".into(), Err(WmiError::Denied));
+    f.wmi.insert("Win32_QuickFixEngineering".into(), Err(WmiError::TimedOut));
+    let p = page_of(&f);
+    assert_eq!(value(&p, "Security", "TPM"), "Windows refused to tell (access denied)");
+    assert_eq!(value(&p, "Updates", "Installed updates"), summary::TIMED_OUT);
+    assert_eq!(value(&p, "Licence", "Activation"), "activated");
+    // The quick facts still being read.
+    let p = os::page(Got::Reading, Got::Reading, None);
+    assert_eq!(value(&p, "Windows", "Name"), summary::READING);
+    assert_eq!(value(&p, "Running now", "Processes"), summary::READING);
+}
+
+#[test]
+fn every_row_says_something() {
+    for f in [win11(), win7(), Fake { version: (10, 0, 19045), ..Fake::default() }] {
+        let p = page_of(&f);
+        for s in &p.sections {
+            for i in &s.items {
+                if let Item::Row(r) = i {
+                    assert!(!r.value.trim().is_empty(), "{}: {} is blank", s.title, r.label);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn values_read_as_people_write_them() {
+    assert_eq!(os::dotnet4(528_372), "4.8");
+    assert_eq!(os::dotnet4(378_389), "4.5");
+    assert_eq!(os::dotnet4(1), "4.0");
+    assert_eq!(os::utc_offset(-330), "UTC+05:30");
+    assert_eq!(os::utc_offset(300), "UTC-05:00");
+    assert_eq!(os::utc_offset(0), "UTC+00:00");
+    assert_eq!(os::time_server("time.windows.com,0x9 pool.ntp.org,0x8"), "time.windows.com, pool.ntp.org");
+    assert_eq!(os::paging_text(&[r"C:\pagefile.sys 0 0".into()]), r"C:\pagefile.sys: sized by Windows");
+    assert_eq!(os::paging_text(&[r"D:\pagefile.sys 1024 4096".into()]), r"D:\pagefile.sys: 1024 to 4096 MB");
+    assert_eq!(os::paging_text(&[]), "no page file");
+    assert_eq!(os::channel_of("Windows(R) Operating System, VOLUME_MAK channel").as_deref(), Some("VOLUME_MAK"));
+    assert_eq!(os::channel_of("no channel here"), None);
+    assert_eq!(os::filetime_unix(116_444_736_000_000_000 + 10_000_000), Some(1));
+    assert_eq!(os::filetime_unix(0), None);
+    let u = |c, d| os::uac_text(&os::Uac { enabled: Some(1), consent: Some(c), secure_desktop: Some(d) });
+    assert_eq!(u(2, 1).as_deref(), Some("always notify"));
+    assert_eq!(u(0, 0).as_deref(), Some("never notify"));
+    assert_eq!(os::uac_text(&os::Uac { enabled: Some(0), ..Default::default() }).as_deref(), Some("off"));
+    let lic = |status, grace| os::license_text(&os::License { status: Some(status), grace_minutes: Some(grace), ..Default::default() });
+    assert_eq!(lic(2, 60 * 24 * 30), "not activated yet: in its first grace period (30 days left)");
+    assert_eq!(lic(0, 0), "not activated");
+}
