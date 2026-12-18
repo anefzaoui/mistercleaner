@@ -693,3 +693,26 @@ fn the_row_under_the_pointer_is_lit() {
     assert!(h.painted.iter().all(|r| !r.hovered));
 }
 
+#[test]
+fn a_rows_colours_follow_its_state() {
+    let t = theme::get();
+    let row = |selected, active, hovered| RowView {
+        id: 0,
+        rect: Rect::ZERO,
+        selected,
+        active,
+        hovered,
+        caret: false,
+    };
+    let (fg, bg) = (Color32::BLACK, Color32::WHITE);
+    assert_eq!(row(false, true, false).colors(fg, bg), (fg, bg));
+    assert_eq!(
+        row(true, true, false).colors(fg, bg),
+        (t.select_text, t.select)
+    );
+    assert_eq!(
+        row(true, false, true).colors(fg, bg),
+        (t.select_off_text, t.select_off)
+    );
+    assert_eq!(row(false, false, true).colors(fg, bg), (fg, t.row_hover));
+}
