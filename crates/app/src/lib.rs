@@ -202,6 +202,32 @@ fn zoom() -> f32 {
         .unwrap_or(1.0)
 }
 
+/// `MCL_SIZE=WxH` (debug and `dev` builds): the window's client size at 100 %, in points, for
+/// shots of the pages at another size than the default one: the reference screen's 1008x669, a
+/// larger window. Each side from 200 to 4000; anything else is ignored.
+fn size_switch(v: Option<&str>) -> Option<[f32; 2]> {
+    if !cfg!(any(debug_assertions, feature = "dev")) {
+        return None;
+    }
+    let (w, h) = v?.trim().split_once(['x', 'X'])?;
+    let side = |s: &str| {
+        s.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|n| (200.0..=4000.0).contains(n))
+    };
+    Some([side(w)?, side(h)?])
+}
+
+/// The window's client size and its smallest size, at 100 %: the default one, or `asked`
+/// (`MCL_SIZE`). A size under the default lowers the smallest size to it, for that run only, so
+/// a test copy can show the reference screen's size.
+fn window_size(asked: Option<[f32; 2]>) -> ([f32; 2], [f32; 2]) {
+    let default = [metrics::CLIENT_W, metrics::CLIENT_H];
+    let size = asked.unwrap_or(default);
+    (size, [default[0].min(size[0]), default[1].min(size[1])])
+}
+
 /// The main window, unless another copy runs: then this launch hands it its command line
 /// (instance.rs) and ends. With the running copy's lock, for the caller to let go of.
 fn app() -> (eframe::Result, Option<instance::Instance>) {
@@ -225,12 +251,12 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     let inbox = instance.serve();
     let start = start_section().or_else(|| instance.start());
     let zoom = zoom();
-    let size = [metrics::CLIENT_W * zoom, metrics::CLIENT_H * zoom];
+    let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Mister Cleaner")
         .with_icon(Arc::new(window_icon()))
-        .with_inner_size(size)
-        .with_min_inner_size(size);
+        .with_inner_size([size[0] * zoom, size[1] * zoom])
+        .with_min_inner_size([min[0] * zoom, min[1] * zoom]);
     // MCL_POS=x,y: where a test copy's window opens (tools/dev/shot.ps1 opens it off every
     // screen, not activated, so screenshots never disturb the desktop).
     if let Some((x, y)) = std::env::var("MCL_POS").ok().and_then(|v| {
