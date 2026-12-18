@@ -193,7 +193,9 @@ one: what happened, the report to read, select and copy, Open folder, and Report
 opens the bug form filled in. The link and the folder are opened by the desktop's own shell
 (`IShellDispatch2::ShellExecute` of the desktop's shell view, found through `IShellWindows`: the
 documented way to start something as the signed-in user, unelevated); with no desktop shell nothing
-is started, and the window offers to copy the link instead. The address is kept under 2000
+is started, and the window offers to copy the link instead. Nothing of COM's leaves the calls'
+COM scope: a failed call's error is turned into plain text and code before COM ends on the
+thread, since releasing its error object later could reach a DLL already unloaded. The address is kept under 2000
 characters (the shell's documented limit for URLs is 2083), each field cut short and the report cut
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
