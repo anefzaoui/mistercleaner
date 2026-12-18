@@ -821,6 +821,24 @@ fn place(d: &pci::Device) -> String {
     }
 }
 
+/// The Motherboard page as the window has it: from the facts once read, else one line per
+/// part saying why there is nothing yet (still reading, failed, or timed out).
+pub fn page_of(f: crate::summary::Got<'_, BoardFacts>) -> Page {
+    match f.get() {
+        Some(facts) => page(facts),
+        None => Page {
+            id: "motherboard".into(),
+            title: "Motherboard".into(),
+            sections: vec![
+                Section::new("Board")
+                    .row(Row::missing("Model", f.why()))
+                    .row(Row::missing("Firmware", f.why()))
+                    .row(Row::missing("PCI devices", f.why())),
+            ],
+        },
+    }
+}
+
 /// The Motherboard page.
 pub fn page(f: &BoardFacts) -> Page {
     let why = if f.has_table { NOT_REPORTED } else { NO_TABLE };
