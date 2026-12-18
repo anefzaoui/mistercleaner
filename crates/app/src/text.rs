@@ -202,8 +202,46 @@ pub fn width(ui: &Ui, s: &str, st: Style) -> f32 {
     }
 }
 
+/// A string a test saw drawn: its text, its pen, its style and colour.
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    pub text: String,
+    pub pos: Pos2,
+    pub style: Style,
+    pub fg: Color32,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: every string drawn on this thread since the last [`take_drawn`]. The images GDI
+    /// makes can't be read back as text, so a test checks what a frame shows by this list.
+    static DRAWN: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tests: the strings drawn on this thread since the last call, in the order they were drawn.
+#[cfg(test)]
+pub fn take_drawn() -> Vec<Drawn> {
+    DRAWN.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+/// Tests: notes a drawn string for [`take_drawn`].
+#[cfg(test)]
+fn record(pos: Pos2, s: &str, st: Style, fg: Color32) {
+    DRAWN.with(|d| {
+        d.borrow_mut().push(Drawn {
+            text: s.to_owned(),
+            pos,
+            style: st,
+            fg,
+        })
+    });
+}
+
 /// Draws `s` with its text cell's top-left at `pos` on background `bg`; returns the cell.
 pub fn draw(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
+    #[cfg(test)]
+    record(pos, s, st, fg);
     #[cfg(windows)]
     {
         // Clipped at the pen on the left, as a control sized to its text clips it: the
@@ -224,6 +262,8 @@ pub fn draw(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) ->
 pub fn draw_unclipped(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
     #[cfg(windows)]
     {
+        #[cfg(test)]
+        record(pos, s, st, fg);
         paint(ui, pos, s, st, fg, bg, false)
     }
     #[cfg(not(windows))]
