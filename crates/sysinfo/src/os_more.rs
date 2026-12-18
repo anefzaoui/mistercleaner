@@ -369,3 +369,13 @@ pub fn read(sys: &impl OsSystem) -> More {
     }
 }
 
+// ---- The slow facts ----
+
+/// An antivirus Windows' Security Center knows (`root\SecurityCenter2`, client editions).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Antivirus {
+    pub name: String,
+    /// Security Center's `productState`.
+    pub state: Option<i64>,
+}
+
