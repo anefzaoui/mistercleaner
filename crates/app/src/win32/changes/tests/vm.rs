@@ -496,3 +496,23 @@ impl Drop for Vhd {
         let _ = std::fs::remove_file(&self.file);
     }
 }
+
+/// `script` run by diskpart, which must succeed.
+fn diskpart(script: &str) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let path = std::env::temp_dir().join(format!("mcl-diskpart-{}.txt", unique()));
+    std::fs::write(&path, script).unwrap();
+    let out = std::process::Command::new("diskpart")
+        .arg("/s")
+        .arg(&path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert!(
+        out.status.success(),
+        "diskpart: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
