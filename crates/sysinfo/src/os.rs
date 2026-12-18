@@ -506,6 +506,15 @@ pub fn hotfix_date(s: &str) -> String {
     t.to_string()
 }
 
+/// Whether a time server is one of Windows' own (time.windows.com, as Windows sets it): the
+/// only ones that say nothing about where this PC is or whose it is.
+pub fn windows_time_server(s: &str) -> bool {
+    !s.trim().is_empty()
+        && s.split([',', ' '])
+            .filter(|p| !p.is_empty() && !p.starts_with("0x"))
+            .all(|p| p.eq_ignore_ascii_case("time.windows.com"))
+}
+
 /// Reads every quick fact.
 pub fn read(sys: &impl OsSystem) -> OsFacts {
     let n = View::Native;
