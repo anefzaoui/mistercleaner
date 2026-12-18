@@ -707,7 +707,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
             title,
             UI_BOLD,
             t.panel_text,
-            t.content_bg,
+            cell.bg(t.content_bg),
         );
     }
     text::draw(
