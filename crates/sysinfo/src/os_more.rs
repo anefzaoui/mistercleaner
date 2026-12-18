@@ -180,3 +180,11 @@ pub fn filetime_bytes(b: &[u8]) -> Option<i64> {
     crate::os::filetime_unix(u64::from_le_bytes(b))
 }
 
+/// The WSA package's version from its folder name
+/// ("MicrosoftCorporationII.WindowsSubsystemForAndroid_2407.40000.4.0_x64__8wekyb3d8bbwe").
+pub fn package_version(name: &str, family: &str) -> Option<String> {
+    let rest = name.strip_prefix(family)?.strip_prefix('_')?;
+    let v = rest.split('_').next()?;
+    (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| v.to_string())
+}
+
