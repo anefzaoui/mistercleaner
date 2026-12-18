@@ -498,6 +498,39 @@ fn the_number_of_entries_is_bounded_too() {
     assert!(l.lock().entries.len() <= 3);
 }
 
+fn failing_spawn(_: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    Err(std::io::Error::other("no threads left"))
+}
+
+#[test]
+fn a_thread_that_wont_start_leaves_our_own_icons_and_no_deadlock() {
+    // In a thread of its own, so a deadlock fails the test instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let l = Loader::new(fake_load, BUDGET, 100).spawning_with(failing_spawn);
+        let key = Key {
+            source: Source::Stock(Stock::Folder),
+            px: 32,
+        };
+        let first = l.status(&key);
+        let then = l.status(&key);
+        let k = Known {
+            name: "A program".into(),
+            kind: Kind::App,
+            ..Default::default()
+        };
+        let sources = (l.sources(&k), l.sources(&k));
+        tx.send((first, then, sources, l.loads())).unwrap();
+    });
+    let (first, then, (before, after), loads) = rx.recv_timeout(WAIT).expect("a deadlock");
+    assert_eq!(first, Status::Loading);
+    // Nothing will read it: shown as having none, so the list goes on to our own icon.
+    assert_eq!(then, Status::Missing);
+    assert_eq!(before, None);
+    assert_eq!(after.as_deref(), Some(&vec![Source::Bundled(Kind::App)]));
+    assert_eq!(loads, 0);
+}
+
 #[test]
 fn an_icon_lands_one_texel_on_each_physical_pixel() {
     for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
