@@ -820,6 +820,69 @@ mod tests {
         assert_eq!(offer.more, 2);
     }
 
+    /// What the desktop couldn't open is said in the window; for the link, Report on GitHub
+    /// then copies it instead. An answer that never comes (its thread gone) counts as not
+    /// opened; a later success clears it.
+    #[test]
+    fn what_couldnt_be_opened_is_said_and_the_link_offered_to_copy() {
+        let mut offer = Offer::new(report("2026-12-17_09-41-07-freeze.txt", 3), 0);
+        let Effect::OpenUrl(url) = offer.act(Action::Report) else {
+            panic!("not the browser");
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        offer.opening(Opened::Link, rx);
+        offer.poll();
+        assert_eq!(offer.unopened, None, "no answer yet");
+        tx.send(false).unwrap();
+        offer.poll();
+        assert_eq!(offer.unopened, Some(Opened::Link));
+        assert!(!offer.link_copied);
+        assert_eq!(offer.act(Action::Report), Effect::Copy(url));
+        assert!(offer.link_copied);
+        // The folder: its thread ended without a word.
+        let (tx, rx) = std::sync::mpsc::channel::<bool>();
+        offer.opening(Opened::Folder, rx);
+        drop(tx);
+        offer.poll();
+        assert_eq!(offer.unopened, Some(Opened::Folder));
+        let (tx, rx) = std::sync::mpsc::channel();
+        offer.opening(Opened::Folder, rx);
+        tx.send(true).unwrap();
+        offer.poll();
+        assert_eq!(offer.unopened, None);
+        // With the browser opening again, Report on GitHub opens it.
+        assert!(matches!(offer.act(Action::Report), Effect::OpenUrl(_)));
+    }
+
+    /// A report's fields are kept short whatever the file holds (a line of 100 kB, characters
+    /// of several bytes), and the address stays within its budget even then.
+    #[test]
+    fn huge_fields_stay_within_the_address() {
+        let long = "é€x".repeat(20_000);
+        let text = format!(
+            "Time: {long}\nDescription: {long}\nSignature: freeze in {long}\nMister Cleaner: {long}\nSystem: {long}\n"
+        );
+        let name = format!("2026-{}.txt", "9".repeat(250));
+        let r = Report::parse(PathBuf::from(r"E:\data\crashes").join(name), text);
+        for f in [&r.description, &r.signature, &r.version, &r.system, &r.time] {
+            assert!(!f.is_empty() && f.len() <= MAX_FIELD, "{}", f.len());
+        }
+        assert!(r.file_name().len() <= MAX_FIELD);
+        let (url, cut) = new_issue_url(&r);
+        assert!(cut);
+        assert!(url.len() <= URL_BUDGET, "{}", url.len());
+    }
+
+    /// A list of offered reports of any size is read only so far.
+    #[test]
+    fn the_offered_list_is_read_only_so_far() {
+        let tmp = tempfile::tempdir().unwrap();
+        let line = "2026-12-17_09-41-07-panic.txt\r\n";
+        std::fs::write(tmp.path().join(OFFERED), line.repeat(100_000)).unwrap();
+        let read: usize = offered(tmp.path()).iter().map(|l| l.len() + 2).sum();
+        assert!(read <= MAX_OFFERED as usize + line.len(), "{read}");
+    }
+
     /// The newest report not offered before is offered, with how many more wait (offered with
     /// it, in the folder); each is offered once; half-written files and other files aren't
     /// reports.
