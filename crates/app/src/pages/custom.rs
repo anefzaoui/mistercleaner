@@ -1448,6 +1448,29 @@ mod tests {
         );
     }
 
+    /// #111: the Item column sorts by name without regard to case, and a new Analyze keeps the
+    /// sort.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_sort_by_name_and_a_new_analyze_keeps_the_sort() {
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        frame(&ctx, &mut st, vec![]);
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        click(
+            &ctx,
+            &mut st,
+            result_columns(Pos2::ZERO, 0.0)[0].rect.center(),
+        );
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            ["a - ten bytes", "b - nine KB", "C - not yet", "d - 1.5 MB"]
+        );
+        let renewed = st.custom_results.renewed();
+        assert_eq!(renewed.sort, Some((0, true)));
+        assert_eq!(renewed.scroll, 0);
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
