@@ -423,7 +423,7 @@ fn the_os_page_shows_windows_its_install_and_its_start() {
     assert_eq!(value(&p, "Windows", "Version"), "24H2");
     assert_eq!(value(&p, "Windows", "Build"), "26100.2605");
     assert_eq!(value(&p, "Windows", "Architecture"), "64-bit (x64)");
-    assert_eq!(value(&p, "Windows", "Product type"), "48 (0x30)");
+    assert_eq!(value(&p, "Windows", "Product type"), "48 (0x30): Pro");
     assert_eq!(
         value(&p, "Installed and started", "Running for"),
         "3 h 2 min"
