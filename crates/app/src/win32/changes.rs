@@ -581,3 +581,16 @@ fn reg_name(name: &str) -> SysResult<Vec<u16>> {
     }
     Ok(name.encode_utf16().chain(Some(0)).collect())
 }
+
+/// The subkey `name` of the key open as `parent`, opened itself even when it is a link
+/// (`REG_OPTION_OPEN_LINK`), in the view `view`, for `access`; else Windows' error code.
+fn open_part(parent: HKEY, name: &[u16], access: u32, view: u32) -> Result<RegKeyHandle, u32> {
+    let mut h = std::ptr::null_mut();
+    // SAFETY: a key open as `parent` (or a predefined one), a NUL-terminated name; `h` receives a
+    // key, owned right after.
+    let r = unsafe { RegOpenKeyExW(parent, name.as_ptr(), REG_OPTION_OPEN_LINK, access | view, &mut h) };
+    if r != 0 {
+        return Err(r);
+    }
+    Ok(RegKeyHandle(h))
+}
