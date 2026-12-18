@@ -41,6 +41,9 @@ pub enum Row {
         /// The definition items that do its job, by id; empty when it needs Mister Cleaner's
         /// own code, which isn't written yet.
         defs: Vec<String>,
+        /// What is known of the program or Windows item it names, for its own icon; none for
+        /// a part of its group's program (Firefox's Cookies), under that program's icon.
+        icon: Option<Known>,
     },
 }
 
@@ -93,6 +96,7 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             label: p.label.to_string(),
             default_on: p.default_on,
             defs: p.definitions.iter().map(|d| d.to_string()).collect(),
+            icon: None,
         });
     }
     rows
@@ -186,6 +190,7 @@ pub fn app_rows(
                 // An entry that warns starts unticked whatever it says.
                 default_on: d.default_on && d.warning.is_none(),
                 defs: vec![d.id.clone()],
+                icon: None,
             });
         }
     }
