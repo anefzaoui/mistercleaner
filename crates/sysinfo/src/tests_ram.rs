@@ -126,6 +126,8 @@ fn jedec_codes_name_the_maker() {
     assert_eq!(jedec::parse("0x80CE"), Some((0, 0xCE)));
     assert_eq!(jedec::parse("859B0000"), Some((5, 0x9B)));
     assert_eq!(jedec::parse("Kingston"), None);
+    // A maker string with a wide character where a cut would fall: no code, no panic.
+    assert_eq!(jedec::parse("80Cé0000"), None);
     assert_eq!(jedec::code(0, 0xCE), "80CE");
     assert_eq!(jedec::code(1, 0x98), "0198");
     assert_eq!(jedec::code(5, 0x9B), "859B");
