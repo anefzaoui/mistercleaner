@@ -146,3 +146,11 @@ impl Harness {
         }])
     }
 
+    /// A click at `p` with `modifiers`: what the release frame gave, and the press's too.
+    fn click_with(&mut self, p: Pos2, modifiers: Modifiers) -> Output {
+        self.frame(vec![Event::PointerMoved(p)]);
+        let pressed = self.press(p, PointerButton::Primary, modifiers);
+        let released = self.release(p, PointerButton::Primary, modifiers);
+        merge(pressed, released)
+    }
+
