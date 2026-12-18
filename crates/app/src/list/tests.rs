@@ -312,3 +312,20 @@ fn the_arrows_home_end_and_the_page_keys_move_the_selection() {
     assert_eq!(h.selected(), [0], "no further than the first row");
 }
 
+#[test]
+fn the_keys_keep_the_focused_row_in_view() {
+    let mut h = Harness::new(30);
+    h.frame(vec![]);
+    h.click(at_row(0, 0, 80.0));
+    h.key(Key::End);
+    h.frame(vec![]);
+    assert_eq!(h.st.scroll, 20, "the last row at the bottom");
+    assert!(h.painted.iter().any(|r| r.id == 29));
+    h.key(Key::Home);
+    assert_eq!(h.st.scroll, 0);
+    for _ in 0..10 {
+        h.key(Key::ArrowDown);
+    }
+    assert_eq!(h.st.scroll, 1, "one row on, as the focus left the page");
+}
+
