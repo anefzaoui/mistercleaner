@@ -476,3 +476,8 @@ fn on_top(ui: &Ui, p: Pos2) -> bool {
         .is_none_or(|top| top == ui.layer_id())
 }
 
+/// Gives list `id` the keys (a tab of its page was clicked, the page opened on it).
+pub fn take_keys(ui: &Ui, id: Id) {
+    focus(ui, id);
+}
+
