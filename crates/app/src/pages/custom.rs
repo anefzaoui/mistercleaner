@@ -272,6 +272,13 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     );
 }
 
+/// The list of a tab (0: Windows, 1: Applications): its keyboard focus is kept by this id.
+fn tree_id(tab: usize) -> egui::Id {
+    egui::Id::unique(("custom-tree", tab))
+}
+
+}
+
 /// The panel before any Analyze: the bulb and two lines.
 fn empty_state(ui: &Ui, o: Pos2) {
     let t = theme::get();
