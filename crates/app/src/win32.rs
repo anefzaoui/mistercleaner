@@ -2050,6 +2050,29 @@ pub mod icon {
         info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) == 0
     }
 
+    /// The final path of the folder `dir` (as Windows gives it for an open handle, every link
+    /// resolved), when it is a plain folder (not a link itself) and every link on its way is one
+    /// the account's unelevated programs can't have made, changed or moved there
+    /// ([`super::link_kept_by_admin`]: Windows' own, or an administrator's kept from them).
+    /// Files are then read from under it with [`open_under`]. None otherwise: a folder a user's
+    /// program could point anywhere.
+    pub fn real_dir(dir: &Path) -> Option<PathBuf> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        let h = super::open_entry(dir, super::SHARE_ALL).ok()?;
+        super::plain_folder(&h).ok()?;
+        // The folders above it, the drive's root aside.
+        for above in dir.ancestors().skip(1).filter(|a| a.parent().is_some()) {
+            let md = std::fs::symlink_metadata(above).ok()?;
+            if md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                && !super::link_kept_by_admin(above)
+            {
+                return None;
+            }
+        }
+        super::final_path(&h).ok()
+    }
+
     /// Whether drive `letter` is on this PC (a fixed, removable, optical or RAM disk): never a
     /// network drive, whose files would be read from another computer.
     pub fn is_local_drive(letter: char) -> bool {
