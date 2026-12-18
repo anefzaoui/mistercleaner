@@ -291,6 +291,21 @@ pub(super) fn group_items(rows: &[Row], i: usize) -> Vec<usize> {
         .collect()
 }
 
+/// The items rows `ids` stand for: an item itself, a heading every item of its group.
+fn items_of(rows: &[Row], ids: &[usize]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for &i in ids {
+        match rows.get(i) {
+            Some(Row::Item { .. }) => out.push(i),
+            Some(Row::Group { .. }) => out.extend(group_items(rows, i)),
+            None => {}
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 }
 
 /// The panel before any Analyze: the bulb and two lines.
