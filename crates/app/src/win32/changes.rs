@@ -934,51 +934,70 @@ fn key_info(h: &RegKeyHandle) -> SysResult<(Option<String>, KeyInfo)> {
     }
 }
 
-/// Every value of the key open as `h`, raw, in the order Windows lists them (`RegEnumValueW`).
-/// A name that isn't valid Unicode is [`ErrorKind::Invalid`]: what couldn't be written back is
-/// never recorded.
+/// Every value of the key open as `h`, raw as [`query_value`] reads them, in the order Windows
+/// lists them (`NtEnumerateValueKey`). A name that isn't valid Unicode is
+/// [`ErrorKind::Invalid`]: what couldn't be written back is never recorded.
 fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
-    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
-    use windows_sys::Win32::System::Registry::RegEnumValueW;
+    use windows_sys::Wdk::System::Registry::{KeyValueFullInformation, NtEnumerateValueKey};
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    const NO_MORE: i32 = 0x8000_001A_u32 as i32;
+    const OVERFLOW: i32 = 0x8000_0005_u32 as i32;
+    const TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
     let mut out = Vec::new();
-    let mut name = vec![0u16; 16_384];
-    let mut data = vec![0u8; 4096];
+    // KEY_VALUE_FULL_INFORMATION: TitleIndex, Type, DataOffset, DataLength, NameLength, Name;
+    // the data at DataOffset.
+    let mut buf = vec![0u64; 512];
     let mut i = 0u32;
     loop {
-        let mut name_len = name.len() as u32;
-        let mut data_len = data.len() as u32;
-        let mut kind = 0u32;
-        // SAFETY: an open key; `name` holds `name_len` characters and `data` `data_len` bytes.
-        let r = unsafe {
-            RegEnumValueW(
+        let mut len = 0u32;
+        // SAFETY: an open key; `buf` holds its length in bytes and outlives the call.
+        let status = unsafe {
+            NtEnumerateValueKey(
                 h.0,
                 i,
-                name.as_mut_ptr(),
-                &mut name_len,
-                std::ptr::null(),
-                &mut kind,
-                data.as_mut_ptr(),
-                &mut data_len,
+                KeyValueFullInformation,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                &mut len,
             )
         };
-        match r {
-            0 => {
-                let text = String::from_utf16(&name[..name_len as usize])
-                    .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
-                out.push(NamedValue {
-                    name: text,
-                    value: RegValue {
-                        kind,
-                        data: data[..data_len as usize].to_vec(),
-                    },
-                });
-                i += 1;
+        match status {
+            NO_MORE => return Ok(out),
+            OVERFLOW | TOO_SMALL => {
+                buf.resize((len as usize).div_ceil(8).max(buf.len() * 2), 0);
+                continue;
             }
-            // The data didn't fit (the name always does: 16,383 characters at most).
-            ERROR_MORE_DATA => data.resize((data_len as usize).max(data.len() * 2), 0),
-            ERROR_NO_MORE_ITEMS => return Ok(out),
-            c => return Err(win_error(c, "a key's values couldn't be listed")),
+            s if s < 0 => {
+                // SAFETY: converts a status code, nothing else.
+                let code = unsafe { RtlNtStatusToDosError(s) };
+                return Err(win_error(code, "a key's values couldn't be listed"));
+            }
+            _ => {}
         }
+        let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let word = |at: usize| {
+            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
+        };
+        let (kind, offset, n, name_len) = (word(4) as u32, word(8), word(12), word(16));
+        let units: Vec<u16> = bytes
+            .get(20..20 + name_len)
+            .ok_or_else(|| invalid("a value's name was cut short"))?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        let name = String::from_utf16(&units)
+            .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
+        let data = bytes
+            .get(offset..offset + n)
+            .ok_or_else(|| invalid("a value's data was cut short"))?
+            .to_vec();
+        out.push(NamedValue {
+            name,
+            value: RegValue { kind, data },
+        });
+        i += 1;
     }
 }
 
