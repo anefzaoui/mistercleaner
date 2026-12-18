@@ -249,3 +249,24 @@ fn only_the_check_box_ticks_and_the_selection_stays() {
     assert_eq!(h.st.sel.focus(), Some(3), "the focus moves to it");
 }
 
+#[test]
+fn ctrl_shift_and_ctrl_shift_clicks_extend_the_selection() {
+    let mut h = Harness::new(8);
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.click_with(at_row(3, 0, 80.0), CTRL);
+    assert_eq!(h.selected(), [1, 3]);
+    h.click_with(at_row(5, 0, 80.0), SHIFT);
+    assert_eq!(
+        h.selected(),
+        [3, 4, 5],
+        "Shift from the anchor, the last Ctrl+click"
+    );
+    h.click(at_row(0, 0, 80.0));
+    h.click_with(at_row(6, 0, 80.0), CTRL);
+    h.click_with(at_row(7, 0, 80.0), ctrl_shift());
+    assert_eq!(h.selected(), [0, 6, 7], "Ctrl+Shift adds the range");
+    h.click_with(at_row(0, 0, 80.0), CTRL);
+    assert_eq!(h.selected(), [6, 7], "Ctrl+click takes a row out");
+}
+
