@@ -215,7 +215,8 @@ pub trait System {
     fn user_sid(&self) -> SysResult<String>;
 
     /// A value; `Ok(None)` when the value or its key is missing. Raw type and bytes exactly
-    /// (`RegQueryValueExW`), with no expansion of `REG_EXPAND_SZ`.
+    /// (`NtQueryValueKey`: `RegQueryValueExW` drops the last byte of a string of odd length),
+    /// with no expansion of `REG_EXPAND_SZ`.
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>>;
 
     /// Whether a link key (`REG_LINK`, made with `REG_OPTION_CREATE_LINK`) is on the key's way,
