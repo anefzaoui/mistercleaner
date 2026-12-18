@@ -2656,4 +2656,17 @@ impl System for Win32System {
         }
         Ok(())
     }
+
+    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let h = reach(&parts, &WRITING_DATA)?;
+        verify(&h, &parts, expected, true)?;
+        plain_file(&h)?;
+        let file = std::fs::File::from(
+            h.try_clone()
+                .map_err(|e| io_error(&e, "its handle couldn't be copied"))?,
+        );
+        file.set_len(0)
+            .map_err(|e| io_error(&e, "it couldn't be emptied"))
+    }
 }
