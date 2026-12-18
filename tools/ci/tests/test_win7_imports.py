@@ -234,6 +234,23 @@ class TheReaderOnProgramsMadeHere(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.read(b"#!/bin/sh\n")
 
+    def test_an_old_style_delay_table_is_refused(self):
+        # VC6's delay tables hold addresses, not offsets: read as offsets they would name
+        # anything, so the reader stops instead of guessing.
+        data = bytearray(program([], [("x.dll", ["F"])]))
+        attrs = 0x400 + 20  # the delay table's first entry: the section's start, past the imports' end
+        self.assertEqual(struct.unpack_from("<I", data, attrs)[0], 1)
+        struct.pack_into("<I", data, attrs, 0)
+        with self.assertRaises(ValueError):
+            self.read(bytes(data))
+
+    def test_a_table_outside_every_section_is_an_error(self):
+        data = bytearray(program([("kernel32.dll", ["CreateFileW"])]))
+        dirs = 0x40 + 24 + 112
+        struct.pack_into("<I", data, dirs + 8, 0x9000)  # the import table moved off the map
+        with self.assertRaises(ValueError):
+            self.read(bytes(data))
+
     def test_the_check_reads_the_file_itself(self):
         known = {("kernel32.dll", "*"): ((5, 0), "5.0", "t"),
                  ("kernel32.dll", "CreateFileW"): ((5, 0), "5.0", "t")}
