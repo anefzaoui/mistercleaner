@@ -5,6 +5,7 @@ use crate::jedec;
 use crate::live::{Live, Memory, Perf};
 use crate::model::icon;
 use crate::ram::{self, RamSystem};
+use crate::summary;
 use crate::smbios;
 use crate::summary::Got;
 use crate::testdata::{St, rsmb};
@@ -176,4 +177,172 @@ fn formats_read_as_people_write_them() {
     assert_eq!(ram::volts(1350), "1.35 V");
     assert_eq!(ram::volts(1100), "1.1 V");
     assert_eq!(ram::rank_text(2), "2 (dual rank)");
+}
+
+struct Fake(Option<Vec<u8>>);
+
+impl RamSystem for Fake {
+    fn smbios(&self) -> Option<Vec<u8>> {
+        self.0.clone()
+    }
+    fn installed(&self) -> Option<u64> {
+        Some(32 * GB)
+    }
+}
+
+fn live() -> Live {
+    Live {
+        memory: Some(Memory {
+            total: 31 * GB + GB / 2,
+            available: 20 * GB,
+            committed: 16 * GB,
+            commit_limit: 40 * GB,
+        }),
+        perf: Some(Perf {
+            commit_peak: 25 * GB,
+            cache: 9 * GB,
+            kernel: GB,
+            paged: GB / 2,
+            nonpaged: GB / 4,
+            handles: 100_000,
+            processes: 300,
+            threads: 4000,
+        }),
+        ..Live::default()
+    }
+}
+
+fn value(p: &Page, section: &str, label: &str) -> String {
+    let s = p
+        .sections
+        .iter()
+        .find(|s| s.title == section)
+        .unwrap_or_else(|| panic!("no section {section:?}"));
+    s.items
+        .iter()
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == label => Some(r.value.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no row {label:?} in {section:?}"))
+}
+
+fn bar(p: &Page, section: &str, label: &str) -> Option<f32> {
+    p.sections
+        .iter()
+        .find(|s| s.title == section)?
+        .items
+        .iter()
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == label => r.bar,
+            _ => None,
+        })
+}
+
+#[test]
+fn the_ram_page_shows_usage_slots_channels_and_modules() {
+    let f = ram::read(&Fake(Some(table())));
+    let now = live();
+    let p = ram::page(Got::Read(&f), Some(&now));
+    assert_eq!(p.id, "ram");
+    assert_eq!(value(&p, "Usage", "Installed"), "32 GB");
+    assert_eq!(value(&p, "Usage", "Usable by Windows"), "31.5 GB");
+    assert_eq!(value(&p, "Usage", "Reserved for hardware"), "512 MB");
+    assert_eq!(value(&p, "Usage", "In use"), "11.5 GB of 31.5 GB (37 %)");
+    assert!(bar(&p, "Usage", "In use").is_some_and(|b| (b - 0.365).abs() < 0.01));
+    assert_eq!(value(&p, "Usage", "Committed"), "16 GB of 40 GB (40 %)");
+    assert_eq!(value(&p, "Usage", "Cached"), "9 GB");
+    assert_eq!(value(&p, "Usage", "Non-paged pool"), "256 MB");
+    assert_eq!(value(&p, "Slots and channels", "Slots"), "2 of 4 used");
+    assert_eq!(
+        value(&p, "Slots and channels", "Channels"),
+        "Dual channel (inferred from the slot names)"
+    );
+    assert_eq!(
+        value(&p, "Slots and channels", "Modules and speed"),
+        "2 x 16 GB DDR4, 3200 MT/s (rated 3600 MT/s)"
+    );
+    assert_eq!(
+        value(&p, "Slots and channels", "Most it takes"),
+        "128 GB (as the firmware declares it)"
+    );
+    assert_eq!(
+        value(&p, "Module in DIMM_A2", "Speed now"),
+        "3200 MT/s (DDR4-3200, 1600 MHz)"
+    );
+    assert_eq!(value(&p, "Module in DIMM_A2", "Maker"), "Kingston (JEDEC 0198)");
+    assert_eq!(value(&p, "Module in DIMM_A2", "Width"), "64 bits");
+    assert_eq!(value(&p, "Module in DIMM_A2", "Voltage range"), "1.2 V to 1.35 V");
+    assert_eq!(value(&p, "Timings", "Timings"), NEEDS_DRIVER);
+    let text = copy::page_text(&p, false);
+    assert!(text.contains("DIMM_A1"), "{text}");
+    assert!(text.contains("empty"), "{text}");
+    assert!(text.contains("0x7FFFFFFF"), "the address map's end: {text}");
+}
+
+#[test]
+fn module_serials_are_hidden_cell_by_cell_and_row_by_row() {
+    let f = ram::read(&Fake(Some(table())));
+    let p = ram::page(Got::Read(&f), Some(&live()));
+    let shown = copy::page_text(&p, false);
+    let hidden = copy::page_text(&p, true);
+    for s in ["SERIAL-A2", "SERIAL-B2"] {
+        assert!(shown.contains(s), "{shown}");
+        assert!(!hidden.contains(s), "{s} in:\n{hidden}");
+    }
+    // Only the cells with a serial are identifying: an empty slot's cell isn't.
+    let t = p
+        .sections
+        .iter()
+        .find(|s| s.title == "Speed and maker")
+        .and_then(|s| match &s.items[0] {
+            Item::Table(t) => Some(t.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let serial_col = t.columns.iter().position(|c| c.title == "Serial number").unwrap();
+    assert!(!t.columns[serial_col].private, "masked cell by cell, not the column");
+    for (r, row) in t.rows.iter().enumerate() {
+        assert_eq!(t.is_private(r, serial_col), row[serial_col].starts_with("SERIAL"), "{row:?}");
+    }
+}
+
+#[test]
+fn filled_modules_show_the_memory_class_icon() {
+    let f = ram::read(&Fake(Some(table())));
+    let p = ram::page(Got::Read(&f), None);
+    let t = p
+        .sections
+        .iter()
+        .find(|s| s.title == "Modules")
+        .and_then(|s| match &s.items[0] {
+            Item::Table(t) => Some(t.clone()),
+            _ => None,
+        })
+        .unwrap();
+    for (r, row) in t.rows.iter().enumerate() {
+        let filled = row[2] != "empty";
+        assert_eq!(t.icon(r), filled.then_some(icon::MEMORY), "{row:?}");
+    }
+}
+
+#[test]
+fn before_its_readers_answer_the_ram_page_says_why() {
+    let p = ram::page(Got::Reading, None);
+    assert_eq!(value(&p, "Usage", "In use"), summary::READING);
+    assert_eq!(value(&p, "Slots and channels", "Modules"), summary::READING);
+    let failed = Live {
+        failed: true,
+        ..Live::default()
+    };
+    let p = ram::page(Got::Failed, Some(&failed));
+    assert_eq!(value(&p, "Usage", "In use"), summary::NOT_READ);
+    assert_eq!(value(&p, "Slots and channels", "Modules"), summary::NOT_READ);
+    // No table at all: every module field says so.
+    let f = ram::read(&Fake(None));
+    let p = ram::page(Got::Read(&f), Some(&live()));
+    assert_eq!(
+        value(&p, "Slots and channels", "Slots"),
+        "the firmware's table (SMBIOS) couldn't be read"
+    );
 }
