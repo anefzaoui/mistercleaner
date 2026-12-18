@@ -225,6 +225,8 @@ fn a_slow_disk_slows_only_the_logs_thread() {
     // 40 lines are 2 s of writing; logging them takes a fraction of one write.
     let took = log_from_another_thread(&log, 40);
     assert!(took < Duration::from_millis(500), "{took:?}");
+    // Five times the writing's time. No test of this program stops its threads meanwhile: the
+    // dumps the tests write are of other processes (one of this one stopped it 9 s once, #94).
     assert!(log.flush_within(Duration::from_secs(10)));
     let text = String::from_utf8(out.lock().unwrap().clone()).unwrap();
     assert_eq!(text.lines().count(), 40);
