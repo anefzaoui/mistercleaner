@@ -189,6 +189,19 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "its device class's icon: Windows gives processors no icon of their own, so the class's \
          is the one Device Manager shows for each",
     ),
+    (
+        "System Info's memory modules",
+        "the Memory device class's icon: a memory module is no device to Windows (the firmware \
+         lists it, Plug and Play doesn't), so it has no icon of its own; the class's is the one \
+         Windows has for memory",
+    ),
+    (
+        "System Info's built-in devices Windows lists no device for",
+        "the device class's icon for the device's kind (sound, network, storage...): the \
+         firmware names a device that Windows doesn't list at its address (turned off, or no \
+         driver), so there is no device to take an icon from; the class's is the one Device \
+         Manager shows for that kind",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----

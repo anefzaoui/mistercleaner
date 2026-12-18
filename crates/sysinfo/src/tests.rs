@@ -266,3 +266,94 @@ fn a_selection_tells_each_piece_its_range() {
     };
     assert_eq!(sel.range(1, 4), Some(0..4));
 }
+
+/// A masked page (what a published screenshot shows) has every identifying value hidden: a
+/// private row, chip, cell and column; the rest stays.
+#[test]
+fn a_masked_page_hides_every_identifying_value_and_nothing_else() {
+    let m = copy::masked(&private_parts());
+    let text = copy::page_text(&m, false);
+    assert_eq!(text, copy::page_text(&private_parts(), true));
+    let page = copy::masked(&fixture());
+    let text = copy::page_text(&page, false);
+    assert!(text.contains("Serial number: [hidden]"), "{text}");
+    assert!(text.contains("Name: Example 8-Core"), "{text}");
+}
+
+#[test]
+fn a_table_cell_without_a_fact_says_why_and_still_copies_its_words() {
+    let t = Table::new(
+        vec![
+            Column::new("Port"),
+            Column::new("Label"),
+            Column::new("Clock"),
+        ],
+        vec![
+            vec!["not reported".into(), "none".into(), "not read".into()],
+            vec!["USB".into(), "".into(), "unknown".into()],
+            vec!["Serial".into(), "COM A".into(), "?".into()],
+        ],
+    )
+    .source("this PC's firmware");
+    assert_eq!(
+        t.missing(0, 0).as_deref(),
+        Some("Not reported by this PC's firmware.")
+    );
+    assert_eq!(
+        t.missing(0, 1).as_deref(),
+        Some("None: this PC's firmware lists nothing here.")
+    );
+    assert_eq!(t.missing(0, 2).as_deref(), Some("Not read."));
+    assert_eq!(t.missing(1, 1).as_deref(), Some("Nothing to show here."));
+    assert!(
+        t.missing(1, 2)
+            .is_some_and(|w| w.starts_with("Unknown: this PC's firmware"))
+    );
+    assert_eq!(t.missing(2, 2).as_deref(), Some("Not known."));
+    // Facts, and places past the table's end, have no reason.
+    for (r, c) in [(1, 0), (2, 0), (2, 1), (3, 0), (0, 3)] {
+        assert_eq!(t.missing(r, c), None, "({r}, {c})");
+    }
+    // Without a source, the reason names both.
+    let plain = Table::new(vec![Column::new("A")], vec![vec!["not reported".into()]]);
+    assert_eq!(
+        plain.missing(0, 0).as_deref(),
+        Some("Not reported by Windows or the firmware.")
+    );
+    // Copies keep the words.
+    let page = Page {
+        id: "x".into(),
+        title: "X".into(),
+        sections: vec![Section::new("Ports").table(t)],
+    };
+    let text = copy::page_text(&page, false);
+    assert!(text.contains("not reported"), "{text}");
+    assert!(text.contains("none"), "{text}");
+}
+
+#[test]
+fn a_table_cell_can_carry_the_number_it_sorts_by() {
+    let t = Table::new(
+        vec![Column::new("Cache"), Column::new("Size").right()],
+        vec![
+            vec!["L1".into(), "48 KB".into()],
+            vec!["L2".into(), "2 MB".into()],
+            vec!["L3".into(), "not reported".into()],
+        ],
+    )
+    .column_keys(1, [Some(49152.0), Some(2097152.0), None]);
+    assert_eq!(t.sort_key(0, 1), Some(49152.0));
+    assert_eq!(t.sort_key(1, 1), Some(2097152.0));
+    // A cell without a number, a column without keys, and places past the end.
+    assert_eq!(t.sort_key(2, 1), None);
+    assert_eq!(t.sort_key(0, 0), None);
+    assert_eq!(t.sort_key(9, 1), None);
+    assert_eq!(t.sort_key(0, 9), None);
+    // Keys never reach a copy.
+    let page = Page {
+        id: "x".into(),
+        title: "X".into(),
+        sections: vec![Section::new("Caches").table(t)],
+    };
+    assert!(!copy::page_text(&page, false).contains("49152"));
+}

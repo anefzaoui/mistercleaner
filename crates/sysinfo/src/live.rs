@@ -23,6 +23,10 @@ pub struct Live {
     pub gpus: Vec<Gpu>,
     pub nets: Vec<Net>,
     pub battery: Option<Battery>,
+    /// Memory's finer counts and the processes running (`GetPerformanceInfo`).
+    pub perf: Option<Perf>,
+    /// Each page file: its size and use now.
+    pub page_files: Vec<PageFile>,
     /// The live values couldn't be read and won't be (their reader failed and was given up):
     /// the rows waiting for them say so instead of "reading...". The other fields are empty.
     pub failed: bool,
@@ -36,6 +40,31 @@ pub struct Memory {
     /// Memory promised to programs, and the most it can promise (memory plus the page file).
     pub committed: u64,
     pub commit_limit: u64,
+}
+
+/// Memory's finer counts and what runs, as `GetPerformanceInfo` gives them (bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Perf {
+    /// The most memory promised to programs since Windows started.
+    pub commit_peak: u64,
+    /// Files kept in memory (the system cache).
+    pub cache: u64,
+    /// The kernel's memory, and its paged and non-paged pools.
+    pub kernel: u64,
+    pub paged: u64,
+    pub nonpaged: u64,
+    pub handles: u32,
+    pub processes: u32,
+    pub threads: u32,
+}
+
+/// A page file: where it is, and its size, use and peak use now (bytes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageFile {
+    pub path: String,
+    pub size: u64,
+    pub used: u64,
+    pub peak: u64,
 }
 
 /// What kind of drive a letter is on, for its icon.
@@ -191,9 +220,12 @@ pub fn round_tenth(n: u64) -> u64 {
     if unit == 1 {
         return n;
     }
-    let tenth = unit / 10;
-    // A size can come from a driver (an adapter's memory, a counter's sum): never past u64.
-    n.saturating_add(tenth / 2) / tenth * tenth
+    // In tenths of the unit, exactly: a tenth of 1024^k isn't a whole number of bytes, and
+    // rounding with one would land just under the unit (1 GB would read "1024 MB"). A size can
+    // come from a driver (an adapter's memory, a counter's sum): never past u64.
+    let (n, unit) = (n as u128, unit as u128);
+    let tenths = (n * 10 + unit / 2) / unit;
+    u64::try_from(tenths * unit / 10).unwrap_or(u64::MAX)
 }
 
 /// Drive letters that answered "not ready" (an empty card reader or removable drive): asked
@@ -223,4 +255,60 @@ impl NotReady {
     pub fn ready(&mut self, root: &str) {
         self.since.remove(root);
     }
+}
+
+/// The page files in `NtQuerySystemInformation(SystemPageFileInformation)`'s buffer: entries of
+/// next-entry offset, size, use and peak (in pages of `page` bytes), and the file's name as a
+/// counted string whose text pointer points into the same buffer, which starts at address
+/// `base`. Pointers are `ptr` bytes (8 on 64-bit Windows, 4 on 32-bit). Every offset and pointer
+/// is checked against the buffer: what doesn't fit ends the list.
+pub fn page_files(buf: &[u8], base: usize, ptr: usize, page: u64) -> Vec<PageFile> {
+    use crate::topology::{u16_at, u32_at};
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    // A PC has a page file per drive at most.
+    for _ in 0..26 {
+        let (Some(next), Some(size), Some(used), Some(peak)) = (
+            u32_at(buf, at),
+            u32_at(buf, at + 4),
+            u32_at(buf, at + 8),
+            u32_at(buf, at + 12),
+        ) else {
+            break;
+        };
+        // The name's counted string: length in bytes, then (aligned) the text's address.
+        let name = (|| {
+            let len = u16_at(buf, at + 16)? as usize;
+            let p_at = at + 16 + ptr;
+            let p = match ptr {
+                8 => u64::from_le_bytes(buf.get(p_at..p_at + 8)?.try_into().ok()?) as usize,
+                _ => u32_at(buf, p_at)? as usize,
+            };
+            let start = p.checked_sub(base)?;
+            let bytes = buf.get(start..start.checked_add(len)?)?;
+            let w: Vec<u16> = bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
+                .collect();
+            Some(String::from_utf16_lossy(&w))
+        })()
+        .unwrap_or_default();
+        let path = name.strip_prefix(r"\??\").unwrap_or(&name).to_string();
+        out.push(PageFile {
+            path,
+            size: size as u64 * page,
+            used: used as u64 * page,
+            peak: peak as u64 * page,
+        });
+        if next == 0 {
+            break;
+        }
+        let Some(n) = at.checked_add(next as usize).filter(|&n| n < buf.len()) else {
+            break;
+        };
+        at = n;
+    }
+    out
 }
