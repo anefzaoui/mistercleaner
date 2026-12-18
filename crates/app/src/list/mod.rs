@@ -142,3 +142,10 @@ impl ListState {
         self.menu.is_some()
     }
 
+    /// Where the open menu was drawn, for tests that click its items.
+    #[cfg(test)]
+    pub fn menu_rect(&self) -> Option<Rect> {
+        self.menu.as_ref().and_then(|m| m.rect)
+    }
+}
+
