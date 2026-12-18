@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 
 pub use analyze::{
     Analysis, ItemReport, Limits, Options, Progress, Skipped, Stopped, Target, analyze, detect_all,
-    real_path,
+    detected_paths, real_path,
 };
 pub use env::Env;
 pub use model::{Detect, Exclude, FileRule, FolderPolicy, Item, Rule, WinVer, WindowsRange};
