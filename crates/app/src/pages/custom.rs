@@ -213,7 +213,14 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 }
                 text::draw(ui, at(135.0, y + 2.0), name, UI_BOLD, fg, bg);
             }
-            Row::Item { label: name, .. } => {
+            Row::Item {
+                label: name, icon, ..
+            } => {
+                // The program's or Windows item's own icon, in the group icons' column, left of
+                // the check box; a part of its group's program (Firefox's Cookies) has none.
+                if let Some(k) = icon {
+                    crate::appicons::draw(ui, k, icon_rect(at(113.0, y)));
+                }
                 let on = states.get(i).copied().unwrap_or(false);
                 px(ui, o.x + 135.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
                 px(ui, o.x + 136.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
