@@ -1329,3 +1329,22 @@ fn where_the_pc_is_hides_with_the_identifying_details() {
     assert_eq!(os_more::locale_hidden("fr-FR"), "[hidden]");
 }
 
+/// Without a session's own list (a remote command), the user's settings give the layouts.
+#[test]
+fn keyboard_layouts_fall_back_on_the_users_settings() {
+    let mut f = win11_more();
+    f.keyboards = Some(Vec::new());
+    let p = page_of(&f);
+    assert_eq!(
+        value(&p, "Language and time", "Keyboard layouts"),
+        "French (0000040c); 00000409"
+    );
+    assert!(rows_of(&p, "Input languages").is_empty());
+    let mut f = win11();
+    f.keyboards = Some(Vec::new());
+    assert_eq!(
+        value(&page_of(&f), "Language and time", "Keyboard layouts"),
+        "none set for this user"
+    );
+}
+
