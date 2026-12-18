@@ -236,18 +236,32 @@ mod tests {
         }
     }
 
-    /// Windows' key for the user's language: an accented letter sorts with its plain one, not
-    /// after z (as its bytes would).
+    /// Windows' key: an accented letter sorts with its plain one, not after z (as its bytes
+    /// would). With the invariant rules, so the test reads the same in every language.
     #[cfg(windows)]
     #[test]
     fn accented_letters_sort_with_their_plain_ones() {
-        let names = ["zebra", "Éclair", "echo", "apple", "Ecrire"];
-        let key = |id: usize, _| Key::text(names[id]);
-        let sorted: Vec<&str> = order(&[0, 1, 2, 3, 4], Some((0, true)), key)
-            .into_iter()
-            .map(|i| names[i])
-            .collect();
-        assert_eq!(sorted, ["apple", "echo", "Éclair", "Ecrire", "zebra"]);
+        assert_eq!(
+            sorted(&["zebra", "Éclair", "echo", "apple", "Ecrire"], invariant),
+            ["apple", "echo", "Éclair", "Ecrire", "zebra"]
+        );
+    }
+
+    /// Windows failing on one text: every row of that sort takes our key, not a mix of the two
+    /// kinds (which don't compare).
+    #[test]
+    fn one_text_windows_cant_key_puts_the_whole_sort_on_ours() {
+        // A stand-in for Windows whose keys run backwards, and fail on "cherry".
+        let os = |s: &str| (s != "cherry").then(|| s.bytes().map(|b| 255 - b).collect());
+        let names = ["banana", "cherry", "apple", "date"];
+        assert_eq!(sorted(&names, os), ["apple", "banana", "cherry", "date"]);
+        // Without the failure, its keys are used: backwards.
+        let os = |s: &str| Some(s.bytes().map(|b| 255 - b).collect());
+        assert_eq!(sorted(&names, os), ["date", "cherry", "banana", "apple"]);
+        assert_eq!(
+            text_keys_by(&names, |s| (s != "cherry").then(Vec::new)),
+            names.map(plain_key)
+        );
     }
 
     #[test]
