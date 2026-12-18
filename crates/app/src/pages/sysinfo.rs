@@ -7,6 +7,13 @@
 //! each), the CPU's on a thread of its own (pinning a thread to each processor and sampling the
 //! clocks take a few hundred milliseconds), so the window never waits.
 //!
+//! The Operating System, RAM and Motherboard pages' facts are read once per visit, each on a
+//! thread of its own started the first time its page is drawn ([`Once`]): the registry and a
+//! few calls, the firmware's tables, SetupAPI's PCI devices, and WMI (activation, BitLocker,
+//! Device Guard, TPM, updates), which can take seconds. Until they arrive the page says
+//! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
+//! says so. Leaving System Info and coming back reads them again.
+//!
 //! Each item's values (a drive's free space, memory in use, the cores' clocks and loads, an
 //! adapter's load and memory, a connection's rates) are read again about once a second by a
 //! thread of their own, only while System Info is on screen, and the pages are built again from
@@ -23,9 +30,9 @@ use std::time::{Duration, Instant};
 
 use egui::{Rect, Ui};
 use mcl_sysinfo::Page;
+use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
-use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::os::{self, OsFacts, OsSlow};
 use mcl_sysinfo::ram::{self, RamFacts};
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
@@ -48,6 +55,14 @@ pub struct State {
     live: Sampler,
     /// The live sample the pages were built from.
     live_in_pages: u64,
+    /// The Operating System (quick facts, then WMI's), RAM and Motherboard pages' facts, read
+    /// once per visit; the states the pages were built from; when System Info was last drawn.
+    os: Once<OsFacts>,
+    os_slow: Once<OsSlow>,
+    ram: Once<RamFacts>,
+    board: Once<BoardFacts>,
+    once_in_pages: [u8; 4],
+    drawn: Option<Instant>,
     pub view: facts::View,
 }
 
@@ -447,6 +462,39 @@ impl State {
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
         self.start(ctx);
         self.live.seen(ctx);
+        // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
+        if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
+            self.os.forget();
+            self.os_slow.forget();
+            self.ram.forget();
+            self.board.forget();
+        }
+        self.drawn = Some(Instant::now());
+        match id {
+            "os" => {
+                self.os.start(ctx, "operating system", readers::os);
+                self.os_slow.start(ctx, "operating system's WMI facts", readers::os_slow);
+            }
+            "ram" => self.ram.start(ctx, "memory", readers::ram),
+            "motherboard" => self.board.start(ctx, "motherboard", readers::board),
+            _ => {}
+        }
+        let (os_now, slow_now, ram_now, board_now) = (
+            self.os.now(),
+            self.os_slow.now(),
+            self.ram.now(),
+            self.board.now(),
+        );
+        let stamps = [
+            os_now.stamp(READ_LIMIT),
+            slow_now.stamp(WMI_LIMIT),
+            ram_now.stamp(READ_LIMIT),
+            board_now.stamp(READ_LIMIT),
+        ];
+        if stamps != self.once_in_pages {
+            self.pages.clear();
+            self.once_in_pages = stamps;
+        }
         let mut read = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if !matches!(read, CpuRead::Reading) && !self.cpu_in_pages {
             self.pages.clear();
@@ -475,6 +523,13 @@ impl State {
                         Some(f) => cpu::page(f),
                         None => waiting("cpu", "CPU", cpu.missing()),
                     },
+                    "os" => os::page(
+                        os_now.got(READ_LIMIT),
+                        slow_now.got(WMI_LIMIT),
+                        live.as_ref(),
+                    ),
+                    "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
+                    "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
