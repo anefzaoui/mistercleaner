@@ -5,6 +5,7 @@ use egui::{Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
 use super::custom::{GroupIcon, ROW_H, TICK, button, button_off, group_icon, px};
+use crate::list::{self, BarShow, Command, Geometry, List};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 
@@ -50,6 +51,122 @@ const HEADER_TICK: &[(f32, f32, f32)] = &[
     (3.0, 6.0, 1.0),
 ];
 
+/// The checks' list: the group heading (row 0), then a row per check, on the shared list
+/// ([`crate::list`]). A click on a name selects; a check box (or Space) ticks, the heading's icon
+/// ticks every check.
+fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
+    let t = theme::get();
+    let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
+    let top = 68.0;
+    let ids: Vec<usize> = (0..=REGISTRY.len()).collect();
+    let levels: Vec<u8> = ids.iter().map(|i| u8::from(*i > 0)).collect();
+    let check_box = |id: usize, r: Rect| {
+        Some(if id == 0 {
+            Rect::from_min_max(pos2(o.x + 114.0, r.top()), pos2(o.x + 132.0, r.bottom()))
+        } else {
+            Rect::from_min_max(pos2(o.x + 136.0, r.top()), pos2(o.x + 150.0, r.bottom()))
+        })
+    };
+    let title = "Registry Cleaner";
+    let name = |id: usize| {
+        if id == 0 {
+            title.to_string()
+        } else {
+            REGISTRY[id - 1].to_string()
+        }
+    };
+    let all_on = st.registry.iter().all(|on| *on);
+    let checked = |id: usize| {
+        if id == 0 {
+            Some(all_on)
+        } else {
+            st.registry.get(id - 1).copied()
+        }
+    };
+    let list = List {
+        id: egui::Id::unique("registry-checks"),
+        label: title,
+        geo: Geometry {
+            area: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
+            rows: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
+            row_h: ROW_H,
+            bar: None,
+        },
+        rows: &ids,
+        levels: &levels,
+        check_box: &check_box,
+        checked: &checked,
+        name: &name,
+        menu: &[Command::Check, Command::Uncheck],
+        take_keys: true,
+    };
+    let ticks = &st.registry;
+    let out = list::show(ui, &mut st.registry_list, &list, |ui, row| {
+        let y = row.rect.top() - o.y;
+        if row.id == 0 {
+            group_icon(ui, at(115.0, y), GroupIcon::Registry);
+            let (fg, bg) = row.colors(t.group_text, t.left_bg);
+            let lit = Rect::from_min_size(
+                at(135.0, y),
+                vec2(text::width(ui, title, UI_BOLD) + 4.0, ROW_H),
+            );
+            row.fill(ui, lit, bg);
+            text::draw(ui, at(137.0, y + 2.0), title, UI_BOLD, fg, bg);
+            if row.caret {
+                list::focus_mark(ui, lit, fg);
+            }
+            row.ends_at(ui, lit.right());
+            return;
+        }
+        let name = REGISTRY[row.id - 1];
+        let on = ticks[row.id - 1];
+        px(ui, o.x + 137.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
+        px(ui, o.x + 138.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
+        if on {
+            for &(dx, dy, len) in TICK {
+                px(ui, o.x + 140.0 + dx, o.y + y + 6.0 + dy, len, 1.0, t.tick);
+            }
+        }
+        let ink = if on { t.item_on } else { t.item_off };
+        let (fg, bg) = row.colors(ink, t.left_bg);
+        let lit = Rect::from_min_size(at(155.0, y), vec2(text::width(ui, name, UI) + 4.0, ROW_H));
+        row.fill(ui, lit, bg);
+        text::draw_unclipped(ui, at(157.0, y + 2.0), name, UI, fg, bg);
+        if row.caret {
+            list::focus_mark(ui, lit, fg);
+        }
+        row.ends_at(ui, lit.right());
+    });
+    list::dev(ui, &mut st.registry_list, "registry", list.id);
+    // The checks a box, Space or the menu ticks: the heading stands for every check.
+    let checks_of = |ids: &[usize]| -> Vec<usize> {
+        if ids.contains(&0) {
+            (0..REGISTRY.len()).collect()
+        } else {
+            ids.iter().map(|i| i - 1).collect()
+        }
+    };
+    let all_on = |cs: &[usize]| cs.iter().all(|c| st.registry[*c]);
+    let set = if let Some(id) = out.box_clicked {
+        let cs = checks_of(&[id]);
+        let on = !all_on(&cs);
+        Some((cs, on))
+    } else if let Some(ids) = &out.space {
+        let cs = checks_of(ids);
+        let on = !all_on(&cs);
+        Some((cs, on))
+    } else if let Some((command, ids)) = &out.command {
+        Some((checks_of(ids), *command == Command::Check))
+    } else {
+        None
+    };
+    if let Some((cs, on)) = set {
+        for c in cs {
+            st.registry[c] = on;
+        }
+    }
+}
+
 pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let t = theme::get();
     let o = r.min - vec2(106.0, 60.0);
@@ -58,71 +175,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // Left column: one group, "Registry Cleaner", and its check boxes. The tree sits 2 px right of
     // Custom Clean's.
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
-    let top = 68.0;
-    group_icon(ui, at(115.0, top), GroupIcon::Registry);
-    let title = "Registry Cleaner";
-    let sel = st.registry_sel.is_none();
-    let (fg, bg) = if sel {
-        (t.select_text, t.select)
-    } else {
-        (t.group_text, t.left_bg)
-    };
-    if sel {
-        px(
-            ui,
-            o.x + 135.0,
-            o.y + top,
-            text::width(ui, title, UI_BOLD) + 4.0,
-            ROW_H,
-            t.select,
-        );
-    }
-    let head = Rect::from_min_size(at(106.0, top), vec2(220.0, ROW_H));
-    if ui
-        .interact(head, ui.scope_id().with("reg-head"), Sense::click())
-        .clicked()
-    {
-        st.registry_sel = None;
-    }
-    text::draw(ui, at(137.0, top + 2.0), title, UI_BOLD, fg, bg);
-    for (i, name) in REGISTRY.iter().enumerate() {
-        let y = top + ROW_H * (i as f32 + 1.0);
-        let row = Rect::from_min_size(at(106.0, y), vec2(220.0, ROW_H));
-        if ui
-            .interact(row, ui.scope_id().with(("reg", i)), Sense::click())
-            .clicked()
-        {
-            st.registry[i] = !st.registry[i];
-            st.registry_sel = Some(i);
-        }
-        let on = st.registry[i];
-        px(ui, o.x + 137.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
-        px(ui, o.x + 138.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
-        if on {
-            for &(dx, dy, len) in TICK {
-                px(ui, o.x + 140.0 + dx, o.y + y + 6.0 + dy, len, 1.0, t.tick);
-            }
-        }
-        let selected = st.registry_sel == Some(i);
-        let (fg, bg) = if selected {
-            (t.select_text, t.select)
-        } else if on {
-            (t.item_on, t.left_bg)
-        } else {
-            (t.item_off, t.left_bg)
-        };
-        if selected {
-            px(
-                ui,
-                o.x + 155.0,
-                o.y + y,
-                text::width(ui, name, UI) + 4.0,
-                ROW_H,
-                t.select,
-            );
-        }
-        text::draw_unclipped(ui, at(157.0, y + 2.0), name, UI, fg, bg);
-    }
+    checks(ui, o, st);
 
     // The issues list: a 1 px frame, a 34 px header with column dividers, and an empty body.
     let list = Rect::from_min_max(at(330.0, 115.0), at(998.0, 572.0));
@@ -182,6 +235,30 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
             );
         }
     }
+
+    // The issues found: none until Scan for Issues is written; the list takes the keys and the
+    // pointer as every list does.
+    let issues = List {
+        id: egui::Id::unique("registry-issues"),
+        label: "Issues",
+        geo: Geometry {
+            area: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
+            rows: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
+            row_h: ROW_H,
+            bar: Some((
+                Rect::from_min_max(at(997.0 - list::BAR_W, 150.0), at(997.0, 571.0)),
+                BarShow::WhenNeeded,
+            )),
+        },
+        rows: &[],
+        levels: &[],
+        check_box: &|_, _| None,
+        checked: &|_| None,
+        name: &|_| String::new(),
+        menu: &[],
+        take_keys: false,
+    };
+    list::show(ui, &mut st.registry_issues, &issues, |_, _| {});
 
     button(
         ui,

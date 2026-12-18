@@ -88,14 +88,16 @@ impl Custom {
         }
     }
 
-    /// Ticks or unticks row `i` of `tab` (a group row has no tick).
-    pub fn toggle(&mut self, tab: Tab, i: usize) {
-        let (rows, on) = match tab {
+    /// Ticks or unticks rows `ids` of `tab` (group rows have no tick and are left alone).
+    pub fn set(&mut self, tab: Tab, ids: &[usize], on: bool) {
+        let (rows, ticks) = match tab {
             Tab::Windows => (&self.windows[..], &mut self.windows_on),
             Tab::Applications => (self.apps.as_deref().unwrap_or(&[]), &mut self.apps_on),
         };
-        if let (Some(Row::Item { .. }), Some(t)) = (rows.get(i), on.get_mut(i)) {
-            *t = !*t;
+        for &i in ids {
+            if let (Some(Row::Item { .. }), Some(t)) = (rows.get(i), ticks.get_mut(i)) {
+                *t = on;
+            }
         }
     }
 
@@ -293,19 +295,24 @@ mod tests {
     }
 
     #[test]
-    fn ticks_follow_clicks_on_items_only() {
+    fn ticks_are_set_on_items_only() {
         let tmp = tempfile::tempdir().unwrap();
         let mut c = custom(tmp.path());
         let before = c.rows(Tab::Windows).1.to_vec();
         // Row 0 is a group: nothing to tick.
-        c.toggle(Tab::Windows, 0);
+        c.set(Tab::Windows, &[0], !before[0]);
         assert_eq!(c.rows(Tab::Windows).1, before);
-        c.toggle(Tab::Windows, 1);
+        c.set(Tab::Windows, &[1], !before[1]);
         assert_eq!(c.rows(Tab::Windows).1[1], !before[1]);
         // Past the end, or on a tab with no rows yet: nothing.
-        c.toggle(Tab::Windows, 10_000);
-        c.toggle(Tab::Applications, 0);
+        c.set(Tab::Windows, &[10_000], true);
+        c.set(Tab::Applications, &[0], true);
         assert_eq!(c.selected().len(), 20);
+        // Several at once, on or off.
+        c.set(Tab::Windows, &[1, 2], true);
+        assert!(c.rows(Tab::Windows).1[1] && c.rows(Tab::Windows).1[2]);
+        c.set(Tab::Windows, &[1, 2], false);
+        assert!(!c.rows(Tab::Windows).1[1] && !c.rows(Tab::Windows).1[2]);
     }
 
     #[test]

@@ -445,6 +445,7 @@ user32.dll	SetWindowTextW	5.0	docs: sdk-api-src/content/winuser/nf-winuser-setwi
 user32.dll	ShowCursor	5.0	docs: sdk-api-src/content/winuser/nf-winuser-showcursor.md (Windows 2000 Professional [desktop apps only])
 user32.dll	ShowWindow	5.0	docs: sdk-api-src/content/winuser/nf-winuser-showwindow.md (Windows 2000 Professional [desktop apps only])
 user32.dll	SystemParametersInfoA	5.0	docs: sdk-api-src/content/winuser/nf-winuser-systemparametersinfoa.md (Windows 2000 Professional [desktop apps only])
+user32.dll	SystemParametersInfoW	5.0	docs: sdk-api-src/content/winuser/nf-winuser-systemparametersinfoa.md (Windows 2000 Professional [desktop apps only])
 user32.dll	ToUnicodeEx	5.0	docs: sdk-api-src/content/winuser/nf-winuser-tounicodeex.md (Windows 2000 Professional [desktop apps only])
 user32.dll	TrackMouseEvent	5.0	docs: sdk-api-src/content/winuser/nf-winuser-trackmouseevent.md (Windows 2000 Professional [desktop apps only])
 user32.dll	TranslateMessage	5.0	docs: sdk-api-src/content/winuser/nf-winuser-translatemessage.md (Windows 2000 Professional [desktop apps only])

@@ -114,6 +114,22 @@ Added as misses show up, each under the paths or kinds of change that trigger it
   - [ ] Checked side by side with the reference screen at 100 % scale (verify skill §3): no
         unexplained pixel difference in the changed area.
 
+### Lists, trees and tables
+
+- **Triggered by:** a new or changed list, tree or table (one that shows rows a person picks,
+  ticks, scrolls or sorts).
+  - [ ] It is drawn with the shared list (`crates/app/src/list/`), never a list of its own, and
+        has the full standard behaviour, each part proven by a headless test: scrolling (the
+        wheel, the scroll bar's thumb, track and arrows, the keys keeping the focused row in
+        view), selection separate from ticking (a click selects; only a check box or Space
+        ticks), the keys (arrows, Home, End, Page Up and Down, Shift and Ctrl, Ctrl+A), sorting
+        where it has columns, its context menu, and the keyboard focus (a click, Tab, a focus
+        mark). (Missed twice: Custom Clean's tree and its results table each shipped with dead or
+        missing scrolling and no selection, #112.)
+  - [ ] It names itself and its rows for screen readers (`label`, `name`, `checked`), keeps its
+        selection by a row id that stays with the row when the rows change (not by place), and a
+        page with cut names marks them (`RowView::ends_at`, `list::tip`).
+
 ### Paths compared as text
 
 - **Triggered by:** code that decides whether a Windows path is inside, outside, equal to or under

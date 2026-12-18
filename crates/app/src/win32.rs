@@ -353,6 +353,25 @@ pub fn apps_use_dark_theme() -> bool {
     r == 0 && val == 0
 }
 
+/// The lines one notch of the mouse wheel scrolls, as Windows is set (Mouse settings, "Choose how
+/// many lines to scroll each time"); `None` for "One screen at a time". Read when the wheel
+/// turns, so a change of the setting applies at once. Adapted from Mister Download Manager's.
+pub fn wheel_lines() -> Option<f32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    };
+    let mut lines: u32 = 3;
+    // SAFETY: a plain query into a u32 it writes.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, (&raw mut lines).cast(), 0) };
+    match lines {
+        _ if ok == 0 => Some(3.0),
+        // WHEEL_PAGESCROLL
+        u32::MAX => None,
+        n => Some(n as f32),
+    }
+}
+
 // ---- System Info's readers (#77): read-only, nothing here writes. ----
 
 /// The quick facts the Summary shows for categories without their own readers yet: the
