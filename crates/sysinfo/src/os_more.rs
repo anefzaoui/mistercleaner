@@ -188,3 +188,5 @@ pub fn package_version(name: &str, family: &str) -> Option<String> {
     (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| v.to_string())
 }
 
+const WSA: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid";
+
