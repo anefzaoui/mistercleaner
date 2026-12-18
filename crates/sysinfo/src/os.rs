@@ -1267,7 +1267,7 @@ fn started(f: &OsFacts, now: Option<&Live>) -> Section {
     s
 }
 
-fn licence(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+fn licence(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
     let windows = |s: &OsSlow| -> Option<License> {
         s.licenses
             .as_ref()
@@ -1296,7 +1296,13 @@ fn licence(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
             .row(private_row("Partial product key", l.partial_key.as_ref().map(|k| format!("...-{k}")), "not reported").hint(
                 "The key's last five characters only: Mister Cleaner never reads the whole key.",
             ));
+        if let Some(sl) = slow.get() {
+            for r in crate::os_more::licence_rows(l, sl, now, f.more.read_at) {
+                s = s.row(r);
+            }
+        }
     }
+    s = s.row(crate::os_more::firmware_key_row(&f.more));
     s.row(
         private_row("Product ID", f.product_id.clone(), "Windows doesn't say")
             .hint("Windows' install number (not the product key)."),
@@ -1805,7 +1811,7 @@ pub fn page(f: Got<'_, OsFacts>, slow: Got<'_, OsSlow>, now: Option<&Live>) -> P
         Some(f) => vec![
             windows(f),
             started(f, now),
-            licence(f, slow),
+            licence(f, slow, now),
             owner(f, slow),
             security(f, slow),
             language(f),
