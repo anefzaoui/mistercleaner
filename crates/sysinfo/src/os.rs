@@ -1668,14 +1668,17 @@ fn updates(slow: Got<'_, OsSlow>) -> Section {
                         ]
                     })
                     .collect();
-                s = s.table(Table::new(
-                    vec![
-                        Column::new("Update"),
-                        Column::new("Kind"),
-                        Column::new("Installed on"),
-                    ],
-                    rows,
-                ));
+                s = s.table(
+                    Table::new(
+                        vec![
+                            Column::new("Update"),
+                            Column::new("Kind"),
+                            Column::new("Installed on"),
+                        ],
+                        rows,
+                    )
+                    .source("Windows"),
+                );
             }
         }
         Some(Err(e)) => s = s.row(Row::missing("Installed updates", e.why())),
