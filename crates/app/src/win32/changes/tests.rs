@@ -417,6 +417,42 @@ fn an_import_leaves_what_isnt_in_the_tree() {
     );
 }
 
+/// A retried import (the first one stopped partway) finds keys of the tree already there with the
+/// security Windows gave them: each is given the tree's own, exactly.
+#[test]
+fn keys_an_earlier_import_left_get_the_trees_security() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let sid = sid();
+    let own = |n: &str| format!("O:{sid}G:{sid}D:P(A;CI;KA;;;{sid})(A;CI;KR;;;SY)(A;;KR;;;{n})");
+    let tree = RegTree {
+        name: "left".to_owned(),
+        values: Vec::new(),
+        subkeys: vec![RegTree {
+            name: "sub".to_owned(),
+            values: Vec::new(),
+            subkeys: Vec::new(),
+            security: Some(own("BU")),
+            class: None,
+            volatile: false,
+        }],
+        security: Some(own("WD")),
+        class: None,
+        volatile: false,
+    };
+    let left = key.0.child("left");
+    // What the first try left: both keys, with the security they inherit here.
+    sys.reg_set_value(&left.child("sub"), "x", &value(4, &[0; 4]))
+        .unwrap();
+    sys.reg_import_key(&left, &tree).unwrap();
+    let got = sys.reg_export_key(&left).unwrap().unwrap();
+    assert_eq!(got.security, Some(as_windows_writes(&own("WD"))));
+    assert_eq!(got.subkeys[0].security, Some(as_windows_writes(&own("BU"))));
+    // Imported again: nothing differs, nothing is set.
+    sys.reg_import_key(&left, &tree).unwrap();
+    assert_eq!(sys.reg_export_key(&left).unwrap().unwrap(), got);
+}
+
 /// A link key at `link` (made with `REG_OPTION_CREATE_LINK`) to `target`, both in this account's
 /// hive. Windows may refuse it to a standard account: then `None`, and the test says so (the
 /// test machines repeat it in HKLM, elevated).

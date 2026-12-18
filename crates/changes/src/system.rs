@@ -268,8 +268,11 @@ pub trait System {
     /// Writes an exported tree back at `key`: creates each key that is missing (`RegCreateKeyExW`
     /// with the tree's class, `REG_OPTION_VOLATILE` for a volatile one, and its security
     /// descriptor), writes each value of the tree over what is there.
-    /// Values and keys that are there but not in the tree are left. After an import of an export
-    /// into a key that is missing, the key is exactly the export.
+    /// Values and keys that are there but not in the tree are left. A key of the tree that is
+    /// already there (left by an earlier try that stopped partway) is given the tree's security
+    /// descriptor too, where it differs; its class and volatility can't change. After an import of
+    /// an export into a key that is missing, the key is exactly the export; after a retry of one
+    /// that stopped partway, too, but for those two.
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
 
     // ---- Files and folders ----

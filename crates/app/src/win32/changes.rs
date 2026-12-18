@@ -1284,9 +1284,17 @@ fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
 
 /// `tree` written into the key open as `h` (which `made` says this import made): each value over
 /// what is there, each subkey opened or made (its class, volatility and security descriptor), a
-/// link met inside refused ([`ErrorKind::AccessDenied`]). A key this import made is given its
-/// security descriptor exactly at the end, once everything in it is written.
-fn import_tree(h: &RegKeyHandle, made: bool, tree: &RegTree, view: u32) -> SysResult<()> {
+/// link met inside refused ([`ErrorKind::AccessDenied`]). Each key is given its security
+/// descriptor exactly at the end, once everything in it is written: one this import made on its
+/// handle; one that was there (an earlier try's) only where its own differs, opened again for it
+/// by `reopen`.
+fn import_tree(
+    h: &RegKeyHandle,
+    made: bool,
+    tree: &RegTree,
+    view: u32,
+    reopen: &dyn Fn(u32) -> SysResult<RegKeyHandle>,
+) -> SysResult<()> {
     for v in &tree.values {
         set_value(h, &v.name, &v.value)?;
     }
@@ -1305,22 +1313,53 @@ fn import_tree(h: &RegKeyHandle, made: bool, tree: &RegTree, view: u32) -> SysRe
         let (s, made) = create_part(h.0, &sub.name, view, IMPORT_RIGHTS, &new, || {
             SysError::new(ErrorKind::AccessDenied, "a link key inside the key")
         })?;
-        import_tree(&s, made, sub, view)?;
+        let name = reg_name(&sub.name)?;
+        let reopen = |access: u32| {
+            open_part(h.0, &name, access, view)
+                .map_err(|c| win_error(c, "a key couldn't be opened to set its security"))
+        };
+        import_tree(&s, made, sub, view, &reopen)?;
     }
-    if made && let Some(sddl) = &tree.security {
-        set_key_sddl(h, sddl)?;
+    if let Some(sddl) = &tree.security {
+        if made {
+            set_key_sddl(h, sddl)?;
+        } else {
+            give_security(h, sddl, reopen)?;
+        }
     }
     Ok(())
 }
 
-/// What an import opens a key for: to write values and make subkeys; and, for a key it makes, to
-/// set its security descriptor.
+/// The key open as `h` (opened by an import, not made by it) given `sddl` exactly where its own
+/// security differs: opened again by `reopen` for that, checked to be no link, and set.
+fn give_security(
+    h: &RegKeyHandle,
+    sddl: &str,
+    reopen: &dyn Fn(u32) -> SysResult<RegKeyHandle>,
+) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC, WRITE_OWNER};
+    use windows_sys::Win32::System::Registry::KEY_QUERY_VALUE;
+    let wanted = super::Descriptor::of(sddl)
+        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    // SAFETY: the descriptor just made, owned by `wanted`.
+    if key_sddl(h)? == unsafe { sddl_of(wanted.0) }? {
+        return Ok(());
+    }
+    let w = reopen(READ_CONTROL | WRITE_DAC | WRITE_OWNER | KEY_QUERY_VALUE)?;
+    if key_flags(&w)? & KEY_LINK != 0 {
+        return Err(changed("the key became a link key"));
+    }
+    set_key_sddl(&w, sddl)
+}
+
+/// What an import opens a key for: to write values, make subkeys and read its security
+/// descriptor; and, for a key it makes, to set it.
 const IMPORT_RIGHTS: (u32, u32) = {
     use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC, WRITE_OWNER};
     use windows_sys::Win32::System::Registry::{KEY_CREATE_SUB_KEY, KEY_SET_VALUE};
     (
-        KEY_SET_VALUE | KEY_CREATE_SUB_KEY,
-        READ_CONTROL | WRITE_DAC | WRITE_OWNER,
+        KEY_SET_VALUE | KEY_CREATE_SUB_KEY | READ_CONTROL,
+        WRITE_DAC | WRITE_OWNER,
     )
 };
 
@@ -2941,7 +2980,8 @@ impl System for Win32System {
             sd: sd.as_ref(),
         };
         let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
-        import_tree(&h, made, tree, view_flag(key.view))
+        let reopen = |access: u32| open_key(key, access)?.ok_or_else(|| changed("the key is gone"));
+        import_tree(&h, made, tree, view_flag(key.view), &reopen)
     }
 
     // ---- Files and folders ----
