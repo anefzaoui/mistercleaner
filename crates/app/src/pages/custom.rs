@@ -1149,18 +1149,16 @@ mod tests {
                 .expect("such a row on the first page")
         };
         let (with, without) = (first(true), first(false));
-        let ticked = |st: &PageState, i: usize| st.custom.rows(Tab::Windows).1[i];
+        let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
+        let selected =
+            |st: &PageState| st.custom_lists[0].sel.ids_in(&(0..200).collect::<Vec<_>>());
         let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
         let l = item_layout(true);
 
-        let before = ticked(&st, with);
+        let before = ticks(&st);
         click(&ctx, &mut st, pos2(l.icon.unwrap() + 8.0, middle(with)));
-        assert_eq!(ticked(&st, with), !before, "a click on the icon");
-        click(&ctx, &mut st, pos2(l.text + 10.0, middle(with)));
-        assert_eq!(ticked(&st, with), before, "a click on the name");
-        assert_eq!(st.custom_sel, Some(with));
-
-        let before = ticked(&st, without);
+        assert_eq!(ticks(&st), before, "a click on the icon ticks nothing");
+        assert_eq!(selected(&st), [with]);
         click(
             &ctx,
             &mut st,
