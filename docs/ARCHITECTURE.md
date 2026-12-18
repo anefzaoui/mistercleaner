@@ -363,7 +363,28 @@ implementation is reviewed against, point by point, each with a VM test. Tests u
 (feature `fake`), an in-memory Windows
 with failures, crashes and other programs' steps (`before_op`, `after_op`) on demand.
 
-Still to do on the Windows side, by that contract: the `win32.rs` implementation itself; a
+**`Win32System`** (`crates/app/src/win32/changes.rs`, a part of `win32.rs`'s module kept in a
+file of its own) is that implementation. Files and folders are reached from their volume's root
+one name at a time, each opened relative to the folder above (`NtCreateFile` with a root
+directory) without following a link, so a junction swapped in anywhere on the way is refused
+rather than entered; every change is then made through the handle that was checked against the
+engine's file id (id, volume, final path, hard links): a move is a rename by handle into a
+destination reached the same way, a purge lists and deletes by handle, deepest first, links as
+links. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
+each part checked not to be a link key; values are read and written raw (`NtQueryValueKey`,
+`NtSetValueKey`: the `Reg*` calls change a string without its NUL), keys removed by handle
+deepest first. A security descriptor is set on the item alone (`SetKernelObjectSecurity`, an
+owner given back with the right to restore), so a held item's rule comes back exactly. The
+engine's folder is checked from `%ProgramData%` down (for `%ProgramData%` itself, only that
+others can't rename it or remove what it holds), made where missing for the Administrators and
+the system only, and held open without delete sharing while the engine lives. A restore point
+is reported only when System Restore's own list (WMI) has a new one. Its tests run on this PC
+in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%ProgramData%`,
+restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
+with the rest of the module.
+
+Still to do on the Windows side: services, scheduled tasks and app removal (they answer
+`Unsupported`, "not supported yet", so the engine refuses those changes in the preview); a
 holding folder per volume (admin-only) so files on other drives can be taken; running an
 account's uninstaller de-elevated instead of refusing it.
 
