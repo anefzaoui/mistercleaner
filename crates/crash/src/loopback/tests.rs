@@ -54,13 +54,18 @@ struct Monitor {
 }
 
 fn monitor(dir: &Path) -> Monitor {
+    monitor_of(dir, std::process::id())
+}
+
+/// The same, watching the app `app` (another process).
+fn monitor_of(dir: &Path, app: u32) -> Monitor {
     let heard = Arc::new(Mutex::new(Heard::default()));
     let key = new_key().unwrap();
     let (told, port) = mpsc::channel();
     let served = {
         let handler = Box::new(Record(heard.clone(), dir.to_path_buf()));
         std::thread::spawn(move || {
-            serve(key, std::process::id(), handler, move |p| {
+            serve(key, app, handler, move |p| {
                 told.send(p).map_err(io::Error::other)
             })
         })
