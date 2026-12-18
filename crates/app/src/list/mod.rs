@@ -155,6 +155,13 @@ impl ListState {
             dev_hover: None,
             dev_menu: false,
             dev_done: false,
+            sort: None,
+            sorted: None,
+            dev_header: None,
+            header_rect: None,
+        }
+    }
+
         }
     }
 
