@@ -393,8 +393,8 @@ pub struct Antivirus {
     pub name: String,
     /// Security Center's `productState`.
     pub state: Option<i64>,
-    /// Its signed program (`pathToSignedProductExe`), for its own icon: a path, or Defender's
-    /// `windowsdefender://` link.
+    /// Its signed program (`pathToSignedProductExe`), for its own icon; for Defender, which
+    /// names a link there, Windows Security's program.
     pub exe: Option<String>,
 }
 
@@ -445,11 +445,23 @@ pub fn read_antivirus(sys: &impl OsSystem) -> Result<Vec<Antivirus>, WmiError> {
                 Some(Antivirus {
                     name: get(r, "displayName").and_then(Wmi::text)?,
                     state: get(r, "productState").and_then(Wmi::int),
-                    exe: get(r, "pathToSignedProductExe").and_then(Wmi::text),
+                    exe: get(r, "pathToSignedProductExe")
+                        .and_then(Wmi::text)
+                        .map(|p| security_program(&p)),
                 })
             })
             .collect()
     })
+}
+
+/// A product's program as Security Center names it; Defender names a link
+/// (`windowsdefender://`), its program being Windows Security's own (in the notification area).
+pub fn security_program(path: &str) -> String {
+    if path.to_ascii_lowercase().starts_with("windowsdefender:") {
+        r"%SystemRoot%\System32\SecurityHealthSystray.exe".into()
+    } else {
+        path.to_string()
+    }
 }
 
 pub fn read_defender(sys: &impl OsSystem) -> Result<Option<Defender>, WmiError> {
