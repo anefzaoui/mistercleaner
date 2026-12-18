@@ -165,3 +165,21 @@ impl Harness {
         merge(pressed, released)
     }
 
+    fn key_with(&mut self, key: Key, modifiers: Modifiers) -> Output {
+        let out = self.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }]);
+        self.frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers,
+        }]);
+        out
+    }
+
