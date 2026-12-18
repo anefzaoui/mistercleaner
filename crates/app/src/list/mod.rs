@@ -64,3 +64,12 @@ impl Geometry {
         ((self.rows.height() / self.row_h).floor() as usize).max(1)
     }
 
+    /// Whether the scroll bar shows for `n` rows.
+    pub fn bar_shown(&self, n: usize) -> bool {
+        match self.bar {
+            Some((_, BarShow::Always)) => true,
+            Some((_, BarShow::WhenNeeded)) => n > self.page(),
+            None => false,
+        }
+    }
+
