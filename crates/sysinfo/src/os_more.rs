@@ -624,3 +624,19 @@ pub fn smartscreen_text(setting: Option<&str>, policy: Option<u32>) -> Option<St
     )
 }
 
+// ---- The page's rows ----
+
+use crate::live::{self, Live};
+use crate::model::{Row, Section};
+use crate::os::{License, OsSlow, Stamp};
+use crate::summary::Got;
+
+const NO_WIN7: &str = "not available on Windows 7";
+
+fn row(label: &str, v: Option<String>, why: &str) -> Row {
+    match v {
+        Some(v) if !v.is_empty() => Row::new(label, v),
+        _ => Row::missing(label, why),
+    }
+}
+
