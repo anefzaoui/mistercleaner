@@ -630,3 +630,29 @@ fn links_on_a_path_are_found_and_resolved() {
     assert_eq!((file.dir, file.size), (false, 1));
     assert!(file.modified > 0);
 }
+
+#[test]
+fn an_empty_folder_is_told_on_its_checked_handle() {
+    let s = scratch();
+    let sys = Win32System::new();
+    let d = s.path().join("d");
+    std::fs::create_dir(&d).unwrap();
+    let id = id_of(&sys, &d);
+    assert!(sys.folder_is_empty(&d, id).unwrap());
+    std::fs::write(d.join(".hidden"), b"").unwrap();
+    assert!(!sys.folder_is_empty(&d, id).unwrap());
+    let f = d.join(".hidden");
+    assert_eq!(
+        kind(sys.folder_is_empty(&f, id_of(&sys, &f))),
+        ErrorKind::Invalid
+    );
+    assert_eq!(
+        kind(sys.folder_is_empty(&s.path().join("missing"), id)),
+        ErrorKind::NotFound
+    );
+    // Another folder at the path now: Changed.
+    std::fs::remove_file(&f).unwrap();
+    std::fs::remove_dir(&d).unwrap();
+    std::fs::create_dir(&d).unwrap();
+    assert_eq!(kind(sys.folder_is_empty(&d, id)), ErrorKind::Changed);
+}
