@@ -156,7 +156,13 @@ pub fn render(
                         .enumerate()
                         .filter_map(|(k, chip)| {
                             let (part, whole) = get(Piece::Chip(s, i, k))?;
-                            Some(if whole { chip.copy_text() } else { part })
+                            Some(if hide_private && chip.private {
+                                HIDDEN.to_string()
+                            } else if whole {
+                                chip.copy_text()
+                            } else {
+                                part
+                            })
                         })
                         .collect();
                     match (label, chips.is_empty()) {
