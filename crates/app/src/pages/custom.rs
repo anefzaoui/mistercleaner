@@ -986,6 +986,29 @@ mod tests {
         assert_eq!(GROUP_TEXT_X, CHECK_X);
     }
 
+    /// Every row of the Windows tab, drawn as the page draws them at 100 % (light and dark), into
+    /// the folder `MCL_ROW_RENDERS` names, for a person to look at, and for a pull request's
+    /// before and after: the tab lists Windows' own items with Windows' own icons, the same on
+    /// every PC (unlike the Applications tab's render above). No window opens. Run by hand:
+    /// `MCL_ROW_RENDERS=<folder> cargo test -p mcl-app windows_tab_rows -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes images of the Windows tab's rows for a person to look at"]
+    fn windows_tab_rows() {
+        let Some(dir) = std::env::var_os("MCL_ROW_RENDERS") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rows = crate::cleaning::catalog::windows_rows(true);
+        for (name, t) in [("light", &theme::LIGHT), ("dark", &theme::DARK)] {
+            render_rows(&rows, t)
+                .save(dir.join(format!("windows-tab-{name}.png")))
+                .unwrap();
+        }
+        println!("{} Windows tab rows", rows.len());
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
