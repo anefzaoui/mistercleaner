@@ -474,4 +474,19 @@ mod tests {
             assert!(r >= min, "{what}: {r:.2}:1");
         }
     }
+
+    #[test]
+    fn table_rules_show_and_stay_fainter_than_borders() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for bg in [t.content_bg, t.left_bg] {
+                let rule = contrast(t.table_rule, bg);
+                let border = contrast(t.border, bg);
+                assert!(rule >= 1.1, "{name}: the rule doesn't show ({rule:.2}:1)");
+                assert!(
+                    rule < border,
+                    "{name}: the rule is no fainter than a border"
+                );
+            }
+        }
+    }
 }
