@@ -251,7 +251,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let analyze = Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0));
     if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
         if !busy {
-            st.custom_results_scroll = 0;
+            st.custom_results = crate::list::ListState::default();
         }
         st.custom.analyze(&wake);
     }
