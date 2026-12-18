@@ -797,3 +797,21 @@ fn a_header_click_sorts_then_the_other_way_then_unsorts() {
     assert_eq!(h.st.sort, Some((1, true)));
 }
 
+#[test]
+fn the_sorted_header_is_highlighted_and_says_its_direction() {
+    let t = crate::theme::get();
+    let mut h = Head::new();
+    h.frame(vec![]);
+    assert!(h.cells.iter().all(|c| c.sorted.is_none()));
+    assert_eq!(h.cells[0].bg(t.content_bg), t.content_bg, "at rest");
+    h.click(pos2(30.0, 10.0));
+    // The pointer leaves: only the sort shows.
+    h.frame(vec![Event::PointerMoved(pos2(300.0, 200.0))]);
+    assert_eq!(h.cells[0].sorted, Some(true));
+    assert_eq!(h.cells[0].bg(t.content_bg), t.header_sorted);
+    assert_eq!(h.cells[1].sorted, None);
+    h.click(pos2(30.0, 10.0));
+    h.frame(vec![Event::PointerMoved(pos2(300.0, 200.0))]);
+    assert_eq!(h.cells[0].sorted, Some(false));
+}
+
