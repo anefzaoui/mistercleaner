@@ -763,3 +763,157 @@ fn values_read_as_people_write_them() {
     );
     assert_eq!(lic(0, 0), "not activated");
 }
+
+/// A Windows 11 PC with everything the rest of the page reads: a KMS evaluation licence, a
+/// key in the firmware, Defender, a firewall policy, WSL, Hyper-V, crash dumps and restore.
+fn win11_more() -> Fake {
+    let mut f = win11();
+    f.acpi = Some(true);
+    f.files.insert(
+        r"c:\windows\system32\hal.dll".into(),
+        "10.0.26100.2605".into(),
+    );
+    f.files
+        .insert(r"c:\program files\wsl\wsl.exe".into(), "2.3.26.0".into());
+    f.s(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion",
+        "ProgramFilesDir",
+        r"C:\Program Files",
+    );
+    f.wmi.insert(
+        "SoftwareLicensingProduct".into(),
+        Ok(vec![row(&[
+            (
+                "Name",
+                Wmi::Text("Windows(R), EnterpriseEval edition".into()),
+            ),
+            (
+                "Description",
+                Wmi::Text("Windows(R) Operating System, TIMEBASED_EVAL channel".into()),
+            ),
+            ("LicenseStatus", Wmi::Int(1)),
+            // 10 days.
+            ("GracePeriodRemaining", Wmi::Int(14_400)),
+            ("PartialProductKey", Wmi::Text("ABCDE".into())),
+            ("ProductKeyChannel", Wmi::Text("Volume:GVLK".into())),
+            (
+                "EvaluationEndDate",
+                Wmi::Text("20251227120000.000000+000".into()),
+            ),
+            (
+                "KeyManagementServiceMachine",
+                Wmi::Text("kms.corp.example".into()),
+            ),
+            ("KeyManagementServicePort", Wmi::Int(1688)),
+            ("VLRenewalInterval", Wmi::Int(10_080)),
+            ("VLActivationInterval", Wmi::Int(120)),
+        ])]),
+    );
+    f.wmi.insert(
+        "AntiVirusProduct".into(),
+        Ok(vec![row(&[
+            ("displayName", Wmi::Text("Windows Defender".into())),
+            ("productState", Wmi::Int(397_568)),
+        ])]),
+    );
+    f.wmi.insert(
+        "MSFT_MpComputerStatus".into(),
+        Ok(vec![row(&[
+            ("AMServiceEnabled", Wmi::Bool(true)),
+            ("AntivirusEnabled", Wmi::Bool(true)),
+            ("RealTimeProtectionEnabled", Wmi::Bool(true)),
+            ("IsTamperProtected", Wmi::Bool(false)),
+            ("AntivirusSignatureVersion", Wmi::Text("1.421.123.0".into())),
+            // Two days before "now" (1_766_000_000).
+            (
+                "AntivirusSignatureLastUpdated",
+                Wmi::Text("20251215193320.000000+000".into()),
+            ),
+            ("AMEngineVersion", Wmi::Text("1.1.24090.11".into())),
+            ("AMProductVersion", Wmi::Text("4.18.24090.11".into())),
+        ])]),
+    );
+    f.updates = Some(Ok(os_more::UpdateTimes {
+        checked: Some(1_765_990_000),
+        installed: Some(1_765_000_000),
+        ..Default::default()
+    }));
+    f.d(
+        r"SOFTWARE\Policies\Microsoft\WindowsFirewall\PublicProfile",
+        "EnableFirewall",
+        1,
+    );
+    let fw = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
+    f.d(&format!(r"{fw}\DomainProfile"), "EnableFirewall", 1);
+    f.d(&format!(r"{fw}\StandardProfile"), "EnableFirewall", 0);
+    f.s(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer",
+        "SmartScreenEnabled",
+        "Warn",
+    );
+    let cbs = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Version";
+    f.s(cbs, "10.0.26100.1150", r"%SystemRoot%\WinSxS\a");
+    f.s(cbs, "10.0.26100.2600", r"%SystemRoot%\WinSxS\b");
+    f.s(cbs, "10.0.26100.999", r"%SystemRoot%\WinSxS\c");
+    f.keys.insert(
+        r"system\currentcontrolset\control\mui\uilanguages".into(),
+        vec!["fr-FR".into(), "en-US".into()],
+    );
+    f.u(
+        r"Keyboard Layout\Preload",
+        "1",
+        RegValue::Str("0000040c".into()),
+    );
+    f.u(
+        r"Keyboard Layout\Preload",
+        "2",
+        RegValue::Str("00000409".into()),
+    );
+    f.s(
+        r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040c",
+        "Layout Text",
+        "French",
+    );
+    f.s(r"SOFTWARE\Microsoft\DirectX", "Version", "4.09.00.0904");
+    let lxss = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    f.keys
+        .insert(lxss.to_lowercase(), vec!["{11111111-1111}".into()]);
+    f.u(
+        lxss,
+        "DefaultDistribution",
+        RegValue::Str("{11111111-1111}".into()),
+    );
+    f.u(
+        &format!(r"{lxss}\{{11111111-1111}}"),
+        "DistributionName",
+        RegValue::Str("Ubuntu".into()),
+    );
+    f.u(
+        &format!(r"{lxss}\{{11111111-1111}}"),
+        "Version",
+        RegValue::Dword(2),
+    );
+    f.d(r"SYSTEM\CurrentControlSet\Services\vmms", "Start", 2);
+    f.d(r"SYSTEM\CurrentControlSet\Services\vmcompute", "Start", 3);
+    f.keys.insert(
+        r"software\classes\local settings\software\microsoft\windows\currentversion\appmodel\repository\packages".into(),
+        vec!["MicrosoftCorporationII.WindowsSubsystemForAndroid_2407.40000.4.0_x64__8wekyb3d8bbwe".into()],
+    );
+    f.d(
+        r"SYSTEM\CurrentControlSet\Control\Power",
+        "HibernateEnabled",
+        1,
+    );
+    let cc = r"SYSTEM\CurrentControlSet\Control\CrashControl";
+    f.d(cc, "CrashDumpEnabled", 7);
+    f.s(cc, "DumpFile", r"%SystemRoot%\MEMORY.DMP");
+    f.d(cc, "AutoReboot", 1);
+    f.set(
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SPP\Clients",
+        "{09F7EDC5-294E-4180-AF6A-FB0E6A0E9513}",
+        RegValue::Multi(vec![
+            r"\\?\Volume{0a1b2c3d-0000-0000-0000-100000000000}\:(C%3A)".into(),
+        ]),
+    );
+    f
+}
