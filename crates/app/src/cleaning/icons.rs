@@ -685,16 +685,16 @@ mod tests {
             "Brave",
             r#""C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",0"#,
         )];
-        let data = Path::new(r"C:\Users\a\AppData\Local\BraveSoftware\Brave-Browser\User Data");
+        let data = Path::new(r"C:\Profile\AppData\Local\BraveSoftware\Brave-Browser\User Data");
         assert!(browser_installed_as(&brave, "Brave Web Browser", Some(data)).is_some());
         assert!(browser_installed_as(&brave, "Brave Web Browser", None).is_none());
-        let elsewhere = Path::new(r"C:\Users\a\AppData\Local\Other\User Data");
+        let elsewhere = Path::new(r"C:\Profile\AppData\Local\Other\User Data");
         assert!(browser_installed_as(&brave, "Brave Web Browser", Some(elsewhere)).is_none());
         let cleaner = [entry(
             "CCleaner",
             r"C:\Program Files\CCleaner\CCleaner64.exe",
         )];
-        let browser_data = Path::new(r"C:\Users\a\AppData\Local\CCleaner Browser\User Data");
+        let browser_data = Path::new(r"C:\Profile\AppData\Local\CCleaner Browser\User Data");
         assert!(
             browser_installed_as(&cleaner, "CCleaner Web Browser", Some(browser_data)).is_none()
         );
