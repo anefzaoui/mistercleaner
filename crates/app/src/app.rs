@@ -443,3 +443,32 @@ fn system_lines() -> (String, String) {
     // Not built for other systems yet: Mister Cleaner is Windows-only for now.
     (String::new(), String::new())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_line_is_mcl_versions_with_the_builds_bitness() {
+        let bits = if cfg!(target_pointer_width = "64") {
+            "(64-bit)"
+        } else {
+            "(32-bit)"
+        };
+        assert_eq!(
+            version_line(),
+            format!("v{} {bits}", mcl_version::VERSION),
+            "the version line"
+        );
+    }
+
+    #[test]
+    fn the_bottom_bar_shows_the_headers_version_then_the_link() {
+        let whole = format!("{}{UPDATE_LINK}", bottom_version());
+        assert_eq!(
+            whole,
+            format!("{} · Check for updates", version_line()),
+            "the bottom bar's text"
+        );
+    }
+}
