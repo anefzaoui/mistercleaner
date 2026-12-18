@@ -662,3 +662,13 @@ fn walk_key(key: &RegKey, access: u32) -> SysResult<KeyWalk> {
     }
     Ok(KeyWalk::Key(here))
 }
+
+/// [`walk_key`] for a method that acts on the key: a link on the way is
+/// [`ErrorKind::Changed`]; a missing key `None`.
+fn open_key(key: &RegKey, access: u32) -> SysResult<Option<RegKeyHandle>> {
+    match walk_key(key, access)? {
+        KeyWalk::Key(h) => Ok(Some(h)),
+        KeyWalk::Missing => Ok(None),
+        KeyWalk::Link => Err(changed("a link key is on the key's way")),
+    }
+}
