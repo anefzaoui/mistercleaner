@@ -2245,3 +2245,86 @@ fn within(inner: &Parts, outer: &Parts) -> bool {
             .zip(&outer.names)
             .all(|(a, b)| same(a, b))
 }
+
+/// The engine's folder and the ones above it walked, checked and made as
+/// [`System::secure_dir`] says; the handles to hold.
+fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
+    let top = match &rules.top {
+        Some(top) => top.clone(),
+        None => program_data()?,
+    };
+    let top = Parts::of(&top)?;
+    if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
+        return Err(SysError::new(
+            ErrorKind::AccessDenied,
+            "the engine's folder must be inside %ProgramData%",
+        ));
+    }
+    let denied = |why: String| SysError::new(ErrorKind::AccessDenied, why);
+    let make = super::Descriptor::of(&rules.make)
+        .map_err(|e| io_error(&e, "the new folder's access rule isn't valid"))?;
+    let mut held = Vec::new();
+    let mut here = open_root(&parts.root)?;
+    for (i, name) in parts.names.iter().enumerate() {
+        let depth = i + 1;
+        let where_ = parts.joined(depth);
+        let opened = super::open_beneath(&here, name, None);
+        let next = match opened {
+            Ok(h) => h,
+            Err(e)
+                if depth > top.names.len()
+                    && e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) =>
+            {
+                match super::open_beneath(&here, name, Some(&make)) {
+                    Ok(h) => h,
+                    // Made by another program at the same moment: judged as if it had been there.
+                    Err(e) if e.raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) => {
+                        super::open_beneath(&here, name, None)
+                            .map_err(|e| io_error(&e, "the engine's folder couldn't be opened"))?
+                    }
+                    Err(e) => return Err(io_error(&e, "the engine's folder couldn't be made")),
+                }
+            }
+            Err(e) => {
+                return Err(io_error(
+                    &e,
+                    "a folder on the engine folder's way couldn't be opened",
+                ));
+            }
+        };
+        match kind_of(&next)? {
+            Kind::Folder => {}
+            Kind::Link => {
+                return Err(denied(format!(
+                    "{}: a link (junction, symbolic link or mount point) on the engine folder's way",
+                    where_.display()
+                )));
+            }
+            Kind::File => {
+                return Err(denied(format!(
+                    "{}: a file, not a folder",
+                    where_.display()
+                )));
+            }
+        }
+        if depth >= top.names.len() {
+            let rule = read_rule(&next)?;
+            let refused = if depth == top.names.len() {
+                refusal(&rule, &rules.trusted, AT_TOP, false)
+            } else {
+                refusal(&rule, &rules.trusted, BELOW_TOP, true)
+            };
+            if let Some(why) = refused {
+                return Err(denied(format!("{}: {why}", where_.display())));
+            }
+        }
+        held.push(
+            next.try_clone()
+                .map_err(|e| io_error(&e, "a folder's handle couldn't be copied"))?,
+        );
+        here = next;
+    }
+    check_inside(&here, parts, rules)?;
+    Ok(held)
+}
