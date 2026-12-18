@@ -1,3 +1,16 @@
+# Windows 7 SP1's build (docs/windows-7.md): Rust's win7 targets, built with a pinned nightly and
+# -Zbuild-std by tools/win7/cargo.ps1. The C runtime is built into the program: a Windows 7 SP1
+# without Microsoft's Visual C++ runtime and the Universal C Runtime update (KB2999226) has neither
+# VCRUNTIME140.dll nor the api-ms-win-crt DLLs, and couldn't start it.
+# windows_slim_errors: windows-rs's errors without their WinRT error info, which it reports through
+# Windows 8's RoOriginateErrorW (api-ms-win-core-winrt-error-l1-1-0.dll, an import that keeps a
+# program from starting on Windows 7); the error codes and messages stay.
+[target.x86_64-win7-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "--cfg", "windows_slim_errors"]
+
+[target.i686-win7-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "--cfg", "windows_slim_errors"]
+
 [env]
 # Every system: the TLS library (AWS-LC, through rustls; crates/update's update check) seeds its
 # random numbers from the system's own generator alone, not also from CPU timing jitter. On some
