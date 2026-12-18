@@ -699,3 +699,32 @@ fn an_items_security_is_set_on_it_alone_and_comes_back_exactly() {
     // The held security is valid SDDL (setting it needs an administrator: the test machines).
     assert!(super::super::Descriptor::of(HELD_SECURITY).is_ok());
 }
+
+// ---- Files: moves ----
+
+/// A folder with what a move must keep: files, a hidden one, a read-only one, a subfolder, a
+/// stream, a junction (moved as a link).
+fn sample_folder(at: &Path, outside: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::create_dir_all(at.join("sub")).unwrap();
+    std::fs::write(at.join("a.txt"), b"alpha").unwrap();
+    std::fs::write(at.join("sub").join("b.bin"), [0u8, 1, 2]).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .attributes(0x2) // hidden
+        .open(at.join("hidden.txt"))
+        .unwrap();
+    std::fs::write(at.join("ro.txt"), b"ro").unwrap();
+    let mut perms = std::fs::metadata(at.join("ro.txt")).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(at.join("ro.txt"), perms).unwrap();
+    std::fs::write(
+        PathBuf::from(format!("{}:stream", at.join("a.txt").display())),
+        b"s",
+    )
+    .unwrap();
+    std::fs::create_dir_all(outside).unwrap();
+    std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    junction(&at.join("link"), outside);
+}
