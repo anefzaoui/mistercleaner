@@ -483,6 +483,29 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// A hotfix's "installed on" as the rest of the page writes dates ("2026-12-06"): Windows gives
+/// it as month/day/year, or on some systems as a FILETIME in hex. Anything else stays as it is.
+pub fn hotfix_date(s: &str) -> String {
+    let t = s.trim();
+    let mdy: Vec<&str> = t.split('/').collect();
+    if let [m, d, y] = mdy[..]
+        && let (Ok(m), Ok(d), Ok(y)) = (m.parse::<u32>(), d.parse::<u32>(), y.parse::<u32>())
+        && (1..=12).contains(&m)
+        && (1..=31).contains(&d)
+        && (1601..=9999).contains(&y)
+    {
+        return format!("{y:04}-{m:02}-{d:02}");
+    }
+    if t.len() == 16
+        && t.bytes().all(|b| b.is_ascii_hexdigit())
+        && let Some(unix) = u64::from_str_radix(t, 16).ok().and_then(filetime_unix)
+    {
+        let (y, m, d) = civil_from_days(unix.div_euclid(86_400));
+        return format!("{y:04}-{m:02}-{d:02}");
+    }
+    t.to_string()
+}
+
 /// Reads every quick fact.
 pub fn read(sys: &impl OsSystem) -> OsFacts {
     let n = View::Native;
