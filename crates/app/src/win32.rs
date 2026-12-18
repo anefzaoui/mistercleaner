@@ -1255,15 +1255,18 @@ fn missing(e: &std::io::Error) -> bool {
 /// rule (SDDL) to make it with: every check is made on the handle of what was really opened,
 /// never on a second look at the path's text (#83).
 ///
-/// From the root of `dir` (its drive or share), each folder on the way is opened by the path
-/// Windows gives the folder before it followed by the next name ([`beneath`]), the link not
-/// followed, and held ([`open_dir`]) until the walk is over: once held, neither it nor a folder
-/// above it can be renamed, so nothing on the way can be replaced by a link. A link on the way is
-/// judged through its own handle and its folder's ([`link_kept`]): followed when an administrator
-/// made it and keeps it, else refused, whenever it was put there (a junction swapped in after
-/// the path's text was checked is caught here). A file on the way is refused. A missing folder is
-/// made in the folder held before it, with `make`'s rule; one made at the same moment by another
-/// copy is taken and judged as any other.
+/// From the root of `dir` (its drive or share), each name on the way is opened relative to the
+/// handle of the folder before it ([`open_beneath`]: only the name is looked up, in that very
+/// folder, so no link above it is followed), a link not followed, and held until the walk is over:
+/// once held, neither it nor a folder above it can be renamed, so nothing on the way can be
+/// replaced by a link. A folder held while it is empty could still be made a link itself; once
+/// the next one is opened in it, it can't be, and it is checked again then: still a plain folder,
+/// with the next one in it ([`is_in`]). A link on the way is judged through its own handle and its
+/// folder's ([`link_kept`]): followed when an administrator made it and keeps it, else refused,
+/// whenever it was put there (a junction swapped in after the path's text was checked is caught
+/// here). A file on the way is refused. A missing folder is made in the folder held before it,
+/// relative to its handle, with `make`'s rule; one made at the same moment by another copy is
+/// taken and judged as any other.
 ///
 /// `step` is called with each path once it is held and, before the last, judged (tests: something
 /// tried meanwhile). The handle given is the last folder's, opened with a link not followed and not
@@ -1274,107 +1277,177 @@ fn walk(
     make: Option<&str>,
     step: &mut dyn FnMut(&std::path::Path),
 ) -> Result<std::os::windows::io::OwnedHandle, mcl_ipc::Refused> {
-    use std::path::Component;
     let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
-    let refused = |why: String| mcl_ipc::Refused {
-        why: format!("{} {why}: not used", full.display()),
-        busy: false,
+    let mut walk = Walk {
+        full: &full,
+        rule: None,
+        step,
+        way: Vec::new(),
     };
-    let rule = make
+    walk.rule = make
         .map(Descriptor::of)
         .transpose()
-        .map_err(|e| refused(format!("can't be made (its access rule: {e})")))?;
-    let mut parts = full.components().peekable();
-    let mut root = std::path::PathBuf::new();
-    for _ in 0..2 {
-        match parts.next() {
-            Some(part @ (Component::Prefix(_) | Component::RootDir)) => root.push(part),
-            _ => return Err(refused("is not a full path".into())),
+        .map_err(|e| walk.refused(format!("can't be made (its access rule: {e})")))?;
+    walk.to(&full, true)
+}
+
+/// A walk to a folder through held handles ([`walk`]).
+struct Walk<'a> {
+    /// The path asked for, as the log shows it.
+    full: &'a std::path::Path,
+    /// The rule a missing folder is made with; none: nothing is made.
+    rule: Option<Descriptor>,
+    step: &'a mut dyn FnMut(&std::path::Path),
+    /// What the walk has opened on the way, held until it is over.
+    way: Vec<std::os::windows::io::OwnedHandle>,
+}
+
+impl Walk<'_> {
+    fn refused(&self, why: String) -> mcl_ipc::Refused {
+        mcl_ipc::Refused {
+            why: format!("{} {why}: not used", self.full.display()),
+            busy: false,
         }
     }
-    let reached = |at: &std::path::Path, last: bool, e: &std::io::Error| mcl_ipc::Refused {
-        why: if last {
-            format!("{} {}: not used", full.display(), not_opened(e))
-        } else {
-            format!(
-                "{} can't be reached: {} {}: not used",
-                full.display(),
-                at.display(),
-                not_opened(e)
-            )
-        },
-        busy: busy(e),
-    };
-    let mut here = open_dir(&root, true).map_err(|e| reached(&root, false, &e))?;
-    // The folders on the way, held until the walk is over.
-    let mut way = Vec::new();
-    while let Some(part) = parts.next() {
-        let Component::Normal(name) = part else {
-            return Err(refused("has `.` or `..` in its path".into()));
-        };
-        let last = parts.peek().is_none();
-        let at = beneath(&here, name)
-            .map_err(|e| refused(format!("can't be reached (a folder on its way: {e})")))?;
-        // As the log shows it: without `\\?\`.
-        let shown = {
-            use std::os::windows::ffi::{OsStrExt, OsStringExt};
-            let wide: Vec<u16> = at.as_os_str().encode_wide().collect();
-            std::path::PathBuf::from(std::ffi::OsString::from_wide(&plain(&wide)))
-        };
-        let next = match open_dir(&at, false) {
-            Err(e) if missing(&e) && rule.is_some() => {
-                if let Some(rule) = &rule {
-                    make_one(&at, rule).map_err(|e| {
-                        refused(format!("can't be made ({}: {e})", shown.display()))
-                    })?;
-                }
-                open_dir(&at, false)
-            }
-            opened => opened,
+
+    fn reached(&self, at: &std::path::Path, last: bool, e: &std::io::Error) -> mcl_ipc::Refused {
+        mcl_ipc::Refused {
+            why: if last {
+                format!("{} {}: not used", self.full.display(), not_opened(e))
+            } else {
+                format!(
+                    "{} can't be reached: {} {}: not used",
+                    self.full.display(),
+                    at.display(),
+                    not_opened(e)
+                )
+            },
+            busy: busy(e),
         }
-        .map_err(|e| reached(&shown, last, &e))?;
-        let next = if last {
-            next
-        } else {
-            match entry_kind(&next) {
-                Ok(Kind::Folder) => next,
-                Ok(Kind::Link) if link_kept(&next, Some(&here)) => {
-                    let followed = open_dir(&at, true).map_err(|e| reached(&shown, false, &e))?;
-                    if entry_kind(&followed).ok() != Some(Kind::Folder) {
-                        return Err(refused(format!(
-                            "passes through a link at {} that leads to no folder",
+    }
+
+    /// The folder at `path` (a full path), from its root, each name opened relative to the folder
+    /// held before it ([`open_beneath`]) and made there where it is missing. When `end`, `path` is
+    /// the folder asked for: its last entry is given as opened, not judged. Else (a link's target)
+    /// every folder on it is judged, the last too.
+    fn to(
+        &mut self,
+        path: &std::path::Path,
+        end: bool,
+    ) -> Result<std::os::windows::io::OwnedHandle, mcl_ipc::Refused> {
+        use std::os::windows::ffi::OsStrExt;
+        use std::path::Component;
+        use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        let mut parts = path.components().peekable();
+        let mut root = std::path::PathBuf::new();
+        for _ in 0..2 {
+            match parts.next() {
+                Some(part @ (Component::Prefix(_) | Component::RootDir)) => root.push(part),
+                _ if end => return Err(self.refused("is not a full path".into())),
+                _ => {
+                    return Err(self.refused(format!(
+                        "passes through a link that leads to {}, not a full path",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        let mut here = open_dir(&root, true).map_err(|e| self.reached(&root, false, &e))?;
+        while let Some(part) = parts.next() {
+            let Component::Normal(name) = part else {
+                return Err(self.refused("has `.` or `..` in its path".into()));
+            };
+            if name.encode_wide().any(|c| c == u16::from(b':')) {
+                return Err(self.refused("has a `:` in a folder's name".into()));
+            }
+            let last = end && parts.peek().is_none();
+            let at = beneath(&here, name).map_err(|e| {
+                self.refused(format!("can't be reached (a folder on its way: {e})"))
+            })?;
+            // As the log shows it: without `\\?\`.
+            let shown = {
+                use std::os::windows::ffi::OsStringExt;
+                let wide: Vec<u16> = at.as_os_str().encode_wide().collect();
+                std::path::PathBuf::from(std::ffi::OsString::from_wide(&plain(&wide)))
+            };
+            // The folder held is still a plain folder, and what was opened is in it: a link put on
+            // it while it was empty is caught here, whether the name could then be opened in it or
+            // not (once something is in it, no link can be put on it).
+            let changed = |walk: &Self| {
+                walk.refused(format!(
+                    "can't be reached: {} was changed into a link while it was walked",
+                    shown.parent().unwrap_or(&shown).display()
+                ))
+            };
+            let still = |next: Option<&std::os::windows::io::OwnedHandle>| {
+                entry_kind(&here).ok() == Some(Kind::Folder) && next.is_none_or(|n| is_in(n, &here))
+            };
+            let next = match open_beneath(&here, name, None) {
+                Err(e) if missing(&e) && self.rule.is_some() => {
+                    match open_beneath(&here, name, self.rule.as_ref()) {
+                        // Made at the same moment by another copy: taken and judged as any other.
+                        Err(e) if e.raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) => {
+                            open_beneath(&here, name, None)
+                        }
+                        Err(_) if !still(None) => return Err(changed(self)),
+                        Err(e) => {
+                            return Err(
+                                self.refused(format!("can't be made ({}: {e})", shown.display()))
+                            );
+                        }
+                        made => made,
+                    }
+                }
+                opened => opened,
+            };
+            let next = match next {
+                Ok(next) if still(Some(&next)) => next,
+                Err(e) if still(None) => return Err(self.reached(&shown, last, &e)),
+                _ => return Err(changed(self)),
+            };
+            let next = if last {
+                next
+            } else {
+                match entry_kind(&next) {
+                    Ok(Kind::Folder) => next,
+                    Ok(Kind::Link) if link_kept(&next, Some(&here)) => {
+                        let followed =
+                            open_dir(&at, true).map_err(|e| self.reached(&shown, false, &e))?;
+                        if entry_kind(&followed).ok() != Some(Kind::Folder) {
+                            return Err(self.refused(format!(
+                                "passes through a link at {} that leads to no folder",
+                                shown.display()
+                            )));
+                        }
+                        self.way.push(next);
+                        followed
+                    }
+                    Ok(Kind::Link) => {
+                        return Err(self.refused(format!(
+                            "passes through a link at {} (a junction, symbolic link or mount \
+                             point) an administrator doesn't keep",
                             shown.display()
                         )));
                     }
-                    way.push(next);
-                    followed
+                    Ok(Kind::File) => {
+                        return Err(self.refused(format!(
+                            "passes through {}, which is not a folder",
+                            shown.display()
+                        )));
+                    }
+                    Err(e) => {
+                        return Err(self.refused(format!(
+                            "can't be reached: {} can't be looked at ({e})",
+                            shown.display()
+                        )));
+                    }
                 }
-                Ok(Kind::Link) => {
-                    return Err(refused(format!(
-                        "passes through a link at {} (a junction, symbolic link or mount point) \
-                         an administrator doesn't keep",
-                        shown.display()
-                    )));
-                }
-                Ok(Kind::File) => {
-                    return Err(refused(format!(
-                        "passes through {}, which is not a folder",
-                        shown.display()
-                    )));
-                }
-                Err(e) => {
-                    return Err(refused(format!(
-                        "can't be reached: {} can't be looked at ({e})",
-                        shown.display()
-                    )));
-                }
-            }
-        };
-        step(&at);
-        way.push(std::mem::replace(&mut here, next));
+            };
+            (self.step)(&at);
+            self.way.push(std::mem::replace(&mut here, next));
+        }
+        Ok(here)
     }
-    drop(way);
-    Ok(here)
 }
 
 /// The folders this copy holds ([`hold_dir`]), open until it ends.
