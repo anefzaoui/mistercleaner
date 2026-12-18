@@ -728,3 +728,29 @@ fn sample_folder(at: &Path, outside: &Path) {
     std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
     junction(&at.join("link"), outside);
 }
+
+#[test]
+fn a_move_by_handle_round_trips_everything() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let from = s.path().join("work").join("item");
+    sample_folder(&from, &s.path().join("outside"));
+    let before = snapshot(&sys, &from);
+    let to = s.path().join("hold").join("b1").join("1");
+    let id = id_of(&sys, &from);
+    let top = id_of(&sys, s.path());
+    sys.move_path(&from, &to, id, top).unwrap();
+    assert!(!from.exists());
+    assert_eq!(id_of(&sys, &to), id);
+    assert_eq!(snapshot(&sys, &to), before);
+    let stream = PathBuf::from(format!("{}:stream", to.join("a.txt").display()));
+    assert_eq!(std::fs::read(stream).unwrap(), b"s");
+    // And back.
+    let work = id_of(&sys, &s.path().join("work"));
+    sys.move_path(&to, &from, id, work).unwrap();
+    assert_eq!(snapshot(&sys, &from), before);
+    assert_eq!(
+        std::fs::read(s.path().join("outside").join("keep.txt")).unwrap(),
+        b"keep"
+    );
+}
