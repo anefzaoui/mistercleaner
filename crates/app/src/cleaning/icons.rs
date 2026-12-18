@@ -418,4 +418,110 @@ mod tests {
         assert_eq!(parts.count(), 0);
     }
 
+    /// The Applications tab on a test profile: each application's icon starts from the file its
+    /// detection found in the profile, nothing from this PC (no App Paths name, no Uninstall
+    /// entry), and the page's browsers' install paths are the profile's.
+    #[test]
+    fn the_applications_tab_on_a_test_profile_uses_only_the_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        let account = Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            own: false,
+        };
+        let seven = root.join(r"Program Files\7-Zip");
+        std::fs::create_dir_all(&seven).unwrap();
+        std::fs::write(seven.join("7zFM.exe"), b"MZ").unwrap();
+        let firefox = root.join(r"Program Files\Mozilla Firefox\firefox.exe");
+        std::fs::create_dir_all(firefox.parent().unwrap()).unwrap();
+        std::fs::write(&firefox, b"MZ").unwrap();
+        let ini = "[7-Zip *]\nLangSecRef=3024\nDetectFile=%ProgramFiles%\\7-Zip\nFileKey1=%AppData%\\7z|*.log\n\
+                   [Brave Cache *]\nSection=Brave Browser\nDetectFile=%LocalAppData%\\Brave\nFileKey1=%LocalAppData%\\Brave|*.tmp\n";
+        let defs = mcl_cleaners::winapp2::parse("fixture.ini", ini).items;
+        let mut rows = vec![
+            Row::Group {
+                name: "Firefox".into(),
+                kind: catalog::Kind::Browser,
+                icon: None,
+            },
+            Row::Item {
+                group: "Firefox".into(),
+                label: "Cookies".into(),
+                default_on: true,
+                defs: vec!["bleachbit/firefox/cookies".into()],
+                icon: None,
+            },
+            Row::Group {
+                name: "Brave Browser".into(),
+                kind: catalog::Kind::Browser,
+                icon: None,
+            },
+            Row::Item {
+                group: "Brave Browser".into(),
+                label: "Brave Cache".into(),
+                default_on: false,
+                defs: vec![defs[1].id.clone()],
+                icon: None,
+            },
+            Row::Group {
+                name: "Utilities".into(),
+                kind: catalog::Kind::Utilities,
+                icon: None,
+            },
+            Row::Item {
+                group: "Utilities".into(),
+                label: "7-Zip".into(),
+                default_on: true,
+                defs: vec![defs[0].id.clone()],
+                icon: None,
+            },
+        ];
+        // Installed programs are passed, but a test profile never reads them (`installed`).
+        assert!(installed(&account).is_empty());
+        applications(&mut rows, &defs, &account, &[]);
+        let icons: Vec<Option<Known>> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Group { icon, .. } | Row::Item { icon, .. } => icon.clone(),
+            })
+            .collect();
+        let ff = icons[0].clone().unwrap();
+        assert_eq!(ff.app_path, None, "no App Paths on a test profile");
+        assert_eq!(
+            ff.exe.as_deref(),
+            Some(firefox.display().to_string().as_str())
+        );
+        assert_eq!(ff.kind, Kind::Browser);
+        assert!(icons[1].is_none(), "Firefox's Cookies are Firefox's");
+        // Brave isn't in the profile: our browser icon, nothing of this PC's; its entries are
+        // its parts, under its icon.
+        let brave = icons[2].clone().unwrap();
+        assert_eq!((brave.kind, brave.detect_file), (Kind::Browser, None));
+        assert!(icons[3].is_none(), "Brave's caches are Brave's");
+        assert!(
+            icons[4].is_none(),
+            "a heading of a kind keeps our group icon"
+        );
+        let seven_zip = icons[5].clone().unwrap();
+        assert_eq!(seven_zip.kind, Kind::Archiver);
+        assert_eq!(
+            seven_zip.detect_file.as_deref(),
+            Some(seven.display().to_string().as_str())
+        );
+        assert_eq!(seven_zip.display_icon, None);
+        // Resolved on the loader's thread: the profile's own program, then ours.
+        assert_eq!(
+            appicons::resolve(&seven_zip, &appicons::Live),
+            [
+                appicons::Source::File {
+                    path: seven.join("7zFM.exe"),
+                    index: 0
+                },
+                appicons::Source::Bundled(Kind::Archiver),
+            ]
+        );
+    }
 }
