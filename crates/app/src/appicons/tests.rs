@@ -615,6 +615,20 @@ fn a_read_that_panics_counts_as_no_icon_and_the_thread_goes_on() {
 }
 
 #[test]
+fn resolved_items_are_bounded_too() {
+    let l = Loader::new(fake_load, BUDGET, 3).resolving_with(|k| vec![Source::Bundled(k.kind)]);
+    for i in 0..10 {
+        l.sources(&Known {
+            name: format!("Program {i}"),
+            kind: Kind::App,
+            ..Default::default()
+        });
+        assert!(l.settle(WAIT));
+    }
+    assert!(l.lock().chains.len() <= 3);
+}
+
+#[test]
 fn an_icon_lands_one_texel_on_each_physical_pixel() {
     for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
         for x in [0.0, 3.2, 10.5, 101.25] {
