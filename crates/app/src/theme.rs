@@ -422,7 +422,7 @@ mod tests {
             let r = contrast(fg, bg);
             assert!(r >= 4.5, "{what}: {r:.2}:1");
         }
-        // Hints, disabled controls, missing values and the marks of controls: 3:1.
+        // Hints, disabled controls and the marks of controls: 3:1.
         let marks = [
             ("hint", t.text_dim, t.content_bg),
             ("disabled button", t.action_off_text, t.action_off_bg),
@@ -430,8 +430,12 @@ mod tests {
             ("check box border", t.box_border, t.left_bg),
             ("tick", t.tick, t.box_fill),
             ("scroll bar arrow", t.arrow, t.track),
-            ("System Info missing value", t.text_dim, t.content_bg),
-            ("System Info chip, off", t.text_dim, t.content_bg),
+            ("System Info explanation mark", t.text_dim, t.content_bg),
+            (
+                "System Info explanation mark, hovered",
+                t.text_dim,
+                t.left_bg,
+            ),
         ];
         for (what, fg, bg) in marks {
             let r = contrast(fg, bg);
