@@ -914,7 +914,13 @@ mod tests {
             ..OsFacts::default()
         }));
         let slow: Slot<OsSlow> = Slot::Reading(Instant::now());
-        let p = os::page(quick.got(READ_LIMIT), slow.got(WMI_LIMIT), None);
+        let updates: Slot<Result<UpdateTimes, WmiError>> = Slot::Reading(Instant::now());
+        let p = os::page(
+            quick.got(READ_LIMIT),
+            slow.got(WMI_LIMIT),
+            updates.got(UPDATES_LIMIT),
+            None,
+        );
         let text = mcl_sysinfo::copy::page_text(&p, false);
         assert!(text.contains("Windows 11 Pro"), "{text}");
         assert!(text.contains(summary::READING), "{text}");
