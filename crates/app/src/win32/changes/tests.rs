@@ -177,3 +177,23 @@ fn parts_refuse_what_isnt_one_files_full_path() {
         assert_eq!(e.kind, ErrorKind::Invalid, "{bad}: {e}");
     }
 }
+
+#[test]
+fn parts_read_a_path_as_windows_does() {
+    let p = Parts::of(Path::new(r"c:/Users\Profile\notes. . \x.txt")).unwrap();
+    assert_eq!(p.root, PathBuf::from(r"C:\"));
+    assert_eq!(p.names, ["Users", "Profile", "notes", "x.txt"]);
+    assert_eq!(
+        p.verbatim(),
+        PathBuf::from(r"\\?\C:\Users\Profile\notes\x.txt")
+    );
+    // A `\\?\` path is taken as written: its trailing dot stays.
+    let v = Parts::of(Path::new(r"\\?\C:\Profile\odd.")).unwrap();
+    assert_eq!(v.names, ["Profile", "odd."]);
+    // A `.` in the middle is this folder, as Windows reads it.
+    let dot = Parts::of(Path::new(r"C:\a\.\b")).unwrap();
+    assert_eq!(dot.names, ["a", "b"]);
+    let unc = Parts::of(Path::new(r"\\server\share\dir\f")).unwrap();
+    assert_eq!(unc.root, PathBuf::from(r"\\server\share\"));
+    assert_eq!(unc.verbatim(), PathBuf::from(r"\\?\UNC\server\share\dir\f"));
+}
