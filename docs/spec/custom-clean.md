@@ -26,7 +26,8 @@ so an item that names one has its icon between its check box and its name:
   keeps the reference's layout: check box, then name at x 155.
 - Group headings keep the reference's layout: their icon stays in the left column, so the outline
   of headings and indented items reads as it does there.
-- A click anywhere on the row, the icon and the name included, ticks or unticks it, as before.
+- A click on the name or the icon selects the row; only the check box ticks it
+  ([#112](https://github.com/anefzaoui/mistercleaner/issues/112), below).
 
 ## Checking it against the reference
 
@@ -35,3 +36,77 @@ above is expected in the rows with an icon of their own only, from the check box
 (x 147) to the row's end (x 303): leave those out with one `--ignore 147,<top>,303,<top + 18>`
 per such row. Every other pixel of the list, its group headings and rows without an icon
 included, is compared as before.
+
+## Selection, keys and scrolling (#112)
+
+Every list of the window shares one behaviour (`crates/app/src/list/`), learned from Mister
+Download Manager's list:
+
+- **Selection is separate from ticking.** A click on a name selects its row; Ctrl+click adds or
+  takes out a row, Shift+click selects from the anchor, Ctrl+Shift+click adds that range; a click
+  on blank space clears the selection. Only an item's check box (x 134 to 148, the whole row's
+  height) ticks it, and it leaves the selection as it is; a heading's icon (x 112 to 130) ticks
+  its whole group: all on if any is off, else all off.
+- **Keys**, while the list has them (a click in it, Tab, or the page opening): Up and Down,
+  Home and End, Page Up and Page Down move the selection, Shift extends it, Ctrl moves only the
+  focus; Ctrl+A selects all; Space ticks the selected rows (all on if any is off); Ctrl+Space puts
+  the focused row in or out; Left goes to a row's heading, Right to a heading's first row (the
+  groups don't fold); letters typed select the next name starting with them; Shift+F10 or the
+  Menu key opens the context menu.
+- **Scrolling** by whole rows: the wheel by the lines Windows is set to, the scroll bar's thumb,
+  track (a page) and arrows (a row, repeating while held), and the keys keep the focused row in
+  view.
+- **Looks** (ours: the reference's states beyond rest weren't measured): the selected names in
+  the selection blue while the list has the keys, in grey when another control has them; the
+  name under the pointer on a light blue; a dotted focus mark around the focused name once the
+  keys are in use; the scroll bar's thumb and arrows lit under the pointer and when held.
+- **Context menu:** Check, Uncheck, Check all in group, Uncheck all in group, for the selected
+  rows.
+- **A selection box**, dragged from blank space (below the rows, or right of a name), selects the
+  rows whose box, icon or name it reaches (passing beside a name selects nothing); with Ctrl it
+  adds them to those already selected. Dragged past the list's top or bottom, the list scrolls,
+  30 rows a second. A click beside a name still selects its row.
+  The box is see-through blue (#3399FF a quarter opaque) with a #3399FF edge, ours, as Mister
+  Download Manager's.
+- **A cut name**, a long name the list's edge (or, in the results, the first number) cuts short,
+  shows whole in a tip laid over it once the pointer rests on it for half a second, as Windows'
+  lists show theirs. The tip is ours: the window's text on its background, a 1 px border.
+- **Ctrl+A on the page** selects all in the tree even when another control has the keys (the tree
+  wasn't clicked), and the tree takes them; not while a text field or another list has the keys.
+- **Screen readers** (UI Automation through AccessKit): the tree is a tree named after its tab
+  (Windows, Applications), each row a tree item with its name, its level (headings 1, items 2),
+  its place among its siblings, whether it is selected, and its check box ticked or not; the
+  focused row is the one said to have the focus while the tree has the keys. A reader can move
+  the focus to the tree or a row (the row is selected and the tree takes the keys), select a row
+  and scroll one into view. The results are a list box named Results, each row read as its
+  cells. Rows out of view are there too, up to 300 around the view.
+- **The results table** has the same selection and keys over whole rows, a scroll bar (17 px, at
+  the panel's right edge) whenever its rows don't fit, with the numbers moved left by its width,
+  and Copy (Ctrl+C or its menu): the selected rows as text, a line each, the cells apart by tabs,
+  in the order shown.
+  **Our own design, not measured:** the reference's results with more rows than fit were never
+  observed, so this scroll bar, the columns moving left beside it, and the columns' places
+  (Item at x 345, the numbers' right edges at 790, 880 and 985) are ours, not a measured
+  layout. Don't treat them as pixel-exact against the reference; observe that state (in a VM)
+  before matching it.
+
+- **Sorting (#111).** A click on a results header (Item, Size, Files, Registry) sorts by that
+  column, ascending; a second click sorts descending, a third goes back to Analyze's own order.
+  Sizes sort by their bytes and counts by their value, not by the text shown; names as Windows
+  sorts text in the user's language (Explorer's order): without regard to case, accented
+  letters with their plain ones (É with E), numbers inside a name by value ("Item 2" before
+  "Item 10"); where Windows can't key one name, the whole sort uses our own key (case aside,
+  numbers by value, accented letters after the plain ones), never a mix of the two; rows that
+  need their own code (no numbers yet) come last both ways; rows with equal values keep
+  Analyze's order. The sorted header is filled with a pale tint and has a
+  chevron 7 px from its right edge (up: ascending); a header under the pointer is lit, darker
+  while the mouse button is held on it (ours: the reference wasn't measured in these states).
+  Each header cell runs from y 154 to the line under the titles (y 178), Item from x 331 to
+  700, each number column to 16 px right of its title (Registry to the panel's edge), all moved
+  left with the numbers while the scroll bar shows. A click on a header leaves the keys in the
+  table; the selection stays on its rows through a sort, the focused row is scrolled into view
+  where the sort put it, and Copy gives the rows in the order shown. A new Analyze keeps the
+  sort.
+
+Untouched, with nothing changed by the pointer or the keys, the page is drawn pixel for pixel as
+before.

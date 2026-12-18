@@ -353,6 +353,83 @@ pub fn apps_use_dark_theme() -> bool {
     r == 0 && val == 0
 }
 
+/// The lines one notch of the mouse wheel scrolls, as Windows is set (Mouse settings, "Choose how
+/// many lines to scroll each time"); `None` for "One screen at a time". Read when the wheel
+/// turns, so a change of the setting applies at once. Adapted from Mister Download Manager's.
+pub fn wheel_lines() -> Option<f32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
+    };
+    let mut lines: u32 = 3;
+    // SAFETY: a plain query into a u32 it writes.
+    let ok =
+        unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, (&raw mut lines).cast(), 0) };
+    match lines {
+        _ if ok == 0 => Some(3.0),
+        // WHEEL_PAGESCROLL
+        u32::MAX => None,
+        n => Some(n as f32),
+    }
+}
+
+/// Whose rules a sort key follows: the user's language (the lists), or the same on every PC
+/// (tests).
+#[derive(Clone, Copy, Debug)]
+pub enum Collation {
+    User,
+    // Only the tests sort by it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Invariant,
+}
+
+/// `s`'s sort key as the language `by` names sorts text (#111): letters without regard to case,
+/// accented letters with their own (É with E, not after Z), and the numbers inside a name by
+/// value ("Item 2" before "Item 10"), as Explorer sorts names. Keys compare byte by byte.
+/// `LCMapStringW` has been there since Windows 2000, `SORT_DIGITSASNUMBERS` since Windows 7;
+/// `None` if Windows can't make the key.
+pub fn sort_key(s: &str, by: Collation) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Globalization::{
+        LCMAP_SORTKEY, LCMapStringW, LOCALE_USER_DEFAULT, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
+    };
+    // The invariant locale, MAKELCID(LANG_INVARIANT, SORT_DEFAULT) (windows-sys has no name for
+    // it).
+    const LOCALE_INVARIANT: u32 = 0x007F;
+    let locale = match by {
+        Collation::User => LOCALE_USER_DEFAULT,
+        Collation::Invariant => LOCALE_INVARIANT,
+    };
+    let wide: Vec<u16> = s.encode_utf16().collect();
+    if wide.is_empty() {
+        return Some(Vec::new());
+    }
+    let len = i32::try_from(wide.len()).ok()?;
+    let flags = LCMAP_SORTKEY | NORM_IGNORECASE | SORT_DIGITSASNUMBERS;
+    // SAFETY: the source is `len` UTF-16 units; with no destination Windows only counts the
+    // key's bytes.
+    let need = unsafe { LCMapStringW(locale, flags, wide.as_ptr(), len, std::ptr::null_mut(), 0) };
+    if need <= 0 {
+        return None;
+    }
+    let mut key = vec![0u8; need as usize];
+    // SAFETY: a sort key is written as bytes into the `need` bytes given (the destination's
+    // size counts bytes for LCMAP_SORTKEY).
+    let got = unsafe {
+        LCMapStringW(
+            locale,
+            flags,
+            wide.as_ptr(),
+            len,
+            key.as_mut_ptr().cast(),
+            need,
+        )
+    };
+    if got <= 0 {
+        return None;
+    }
+    key.truncate(got as usize);
+    Some(key)
+}
+
 // ---- System Info's readers (#77): read-only, nothing here writes. ----
 
 /// The quick facts the Summary shows for categories without their own readers yet: the

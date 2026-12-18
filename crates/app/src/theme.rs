@@ -139,6 +139,23 @@ pub struct Theme {
     pub track: Color32,
     pub thumb: Color32,
     pub arrow: Color32,
+    /// The scroll bar's thumb under the pointer, and held or dragged.
+    pub thumb_hot: Color32,
+    pub thumb_press: Color32,
+    /// A scroll bar arrow's box under the pointer; held down, its box and its arrow.
+    pub arrow_hot_bg: Color32,
+    pub arrow_press_bg: Color32,
+    pub arrow_press: Color32,
+    /// A list's selected rows while another control has the keys, and their text.
+    pub select_off: Color32,
+    pub select_off_text: Color32,
+    /// The row under the pointer, and its edge (which tells it from both the tree's grey and
+    /// white).
+    pub row_hover: Color32,
+    pub row_hover_border: Color32,
+    /// A selection box dragged over a list (see-through) and its edge.
+    pub marquee: Color32,
+    pub marquee_border: Color32,
     pub subnav_sel: Color32,
     pub subnav_hover: Color32,
     pub subnav_text: Color32,
@@ -150,6 +167,11 @@ pub struct Theme {
     /// The header check box of a list: its border and its bottom line.
     pub header_box_border: Color32,
     pub header_box_bottom: Color32,
+    /// A list's column header under the pointer, held, and sorted by; the sort chevron.
+    pub header_hot: Color32,
+    pub header_press: Color32,
+    pub header_sorted: Color32,
+    pub sort_arrow: Color32,
     pub action: Color32,
     pub action_hover: Color32,
     pub action_text: Color32,
@@ -211,6 +233,19 @@ pub static LIGHT: Theme = Theme {
     track: rgb(0xF0F0F0),
     thumb: rgb(0xCDCDCD),
     arrow: rgb(0x636163),
+    // Ours: the reference's states beyond rest weren't measured.
+    thumb_hot: rgb(0xA6A6A6),
+    thumb_press: rgb(0x606060),
+    arrow_hot_bg: rgb(0xDADADA),
+    arrow_press_bg: rgb(0x606060),
+    arrow_press: rgb(0xFFFFFF),
+    select_off: rgb(0xD9D9D9),
+    select_off_text: rgb(0x000000),
+    row_hover: rgb(0xE8F4FE),
+    row_hover_border: rgb(0x99C9F0),
+    // Ours, as Mister Download Manager's: Windows' selection blue, a quarter opaque.
+    marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
+    marquee_border: rgb(0x3399FF),
     subnav_sel: rgb(0xFFFFFF),
     subnav_hover: rgb(0xE8E8E8),
     subnav_text: rgb(0x000000),
@@ -219,6 +254,11 @@ pub static LIGHT: Theme = Theme {
     panel_dim: rgb(0x6D6D6D),
     header_box_border: rgb(0xC3C3C3),
     header_box_bottom: rgb(0xCBCBCB),
+    // Ours: the reference's headers weren't measured lit, held or sorted.
+    header_hot: rgb(0xD9EBF9),
+    header_press: rgb(0xBCDCF4),
+    header_sorted: rgb(0xEAF3FB),
+    sort_arrow: rgb(0x5A5A5A),
     action: rgb(0x3474D0),
     action_hover: rgb(0x2B65BB),
     action_text: rgb(0xFFFFFF),
@@ -278,6 +318,17 @@ pub static DARK: Theme = Theme {
     track: rgb(0x2E2E2E),
     thumb: rgb(0x646464),
     arrow: rgb(0xA8A8A8),
+    thumb_hot: rgb(0x7E7E7E),
+    thumb_press: rgb(0xA0A0A0),
+    arrow_hot_bg: rgb(0x3E3E3E),
+    arrow_press_bg: rgb(0x6A6A6A),
+    arrow_press: rgb(0xFFFFFF),
+    select_off: rgb(0x3D3D3D),
+    select_off_text: rgb(0xE8E8E8),
+    row_hover: rgb(0x233142),
+    row_hover_border: rgb(0x3A5F86),
+    marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
+    marquee_border: rgb(0x3399FF),
     subnav_sel: rgb(0x1E1E1E),
     subnav_hover: rgb(0x333333),
     subnav_text: rgb(0xE8E8E8),
@@ -286,6 +337,10 @@ pub static DARK: Theme = Theme {
     panel_dim: rgb(0x9E9E9E),
     header_box_border: rgb(0x7A7A7A),
     header_box_bottom: rgb(0x808080),
+    header_hot: rgb(0x33414F),
+    header_press: rgb(0x3F5468),
+    header_sorted: rgb(0x2A2F36),
+    sort_arrow: rgb(0xB0B0B0),
     action: rgb(0x3474D0),
     action_hover: rgb(0x2B65BB),
     action_text: rgb(0xFFFFFF),
@@ -448,6 +503,77 @@ mod tests {
         // The scroll bar's thumb on its track: 2:1 (the reference's light one has 1.3:1).
         let r = contrast(t.thumb, t.track);
         assert!(r >= 2.0, "scroll bar thumb: {r:.2}:1");
+    }
+
+    /// The lists' states (#112, #111), in both themes, with our own colours: text reads at 4.5:1
+    /// selected (the one exception: white on the light theme's selection blue, Windows' own
+    /// colour measured from the reference, 4.499:1), in the context menu, hovered, and in a
+    /// header lit, held or sorted; a hovered row's text whose measured colour reads below 4.5:1
+    /// at rest must read at least as well hovered. The scroll bar's lit and held arrows read at
+    /// 3:1, its thumbs at 2:1, a header's sort chevron at 3:1.
+    #[test]
+    fn list_states_are_readable_in_both_themes() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            let selected = if name == "light" { 4.49 } else { 4.5 };
+            for (what, fg, bg, min) in [
+                ("selected", t.select_text, t.select, selected),
+                (
+                    "selected, keys elsewhere",
+                    t.select_off_text,
+                    t.select_off,
+                    4.5,
+                ),
+                ("menu item", t.text, t.content_bg, 4.5),
+                ("menu shortcut", t.panel_dim, t.content_bg, 4.5),
+                ("menu item, lit", t.select_text, t.select, selected),
+            ] {
+                let r = contrast(fg, bg);
+                assert!(r >= min, "{name} {what}: {r:.3}:1");
+            }
+            for (what, fg, rest) in [
+                ("item, ticked", t.item_on, t.left_bg),
+                ("item, unticked", t.item_off, t.left_bg),
+                ("group", t.group_text, t.left_bg),
+                ("result", t.panel_text, t.content_bg),
+                ("result, dim", t.panel_dim, t.content_bg),
+            ] {
+                let r = contrast(fg, t.row_hover);
+                let want = contrast(fg, rest).min(4.5);
+                assert!(r >= want, "{name} {what}, hovered: {r:.3}:1 < {want:.3}:1");
+            }
+            for (what, fg, bg, min) in [
+                ("arrow, hovered", t.arrow, t.arrow_hot_bg, 3.0),
+                ("arrow, held", t.arrow_press, t.arrow_press_bg, 3.0),
+                ("thumb, hovered", t.thumb_hot, t.track, 2.0),
+                ("thumb, held", t.thumb_press, t.track, 2.0),
+                // #111: the column headers' titles and the sort chevron on each state.
+                ("header title, hovered", t.panel_text, t.header_hot, 4.5),
+                ("header title, held", t.panel_text, t.header_press, 4.5),
+                ("header title, sorted", t.panel_text, t.header_sorted, 4.5),
+                ("Tools header title, hovered", t.text, t.header_hot, 4.5),
+                ("Tools header title, held", t.text, t.header_press, 4.5),
+                ("Tools header title, sorted", t.text, t.header_sorted, 4.5),
+                ("sort chevron, sorted", t.sort_arrow, t.header_sorted, 3.0),
+                ("sort chevron, hovered", t.sort_arrow, t.header_hot, 3.0),
+                ("sort chevron, held", t.sort_arrow, t.header_press, 3.0),
+            ] {
+                let r = contrast(fg, bg);
+                assert!(r >= min, "{name} {what}: {r:.2}:1");
+            }
+        }
+    }
+
+    /// A hovered row stands out on the tree's grey and on the results' white, in both themes: its
+    /// edge at 1.5:1 to either (the fill alone can't, being kept light for the text on it).
+    #[test]
+    fn a_hovered_row_stands_out_on_grey_and_white() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (what, bg) in [("tree", t.left_bg), ("results", t.content_bg)] {
+                let r = contrast(t.row_hover_border, bg);
+                assert!(r >= 1.5, "{name} {what}: hover edge {r:.2}:1");
+                assert_ne!(t.row_hover, bg, "{name} {what}: hover fill");
+            }
+        }
     }
 
     #[test]
