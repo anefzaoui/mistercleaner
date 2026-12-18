@@ -48,7 +48,36 @@ pub const READING: &str = "reading...";
 /// What they say when its reader failed.
 pub const NOT_READ: &str = "couldn't be read (the log says why)";
 
-fn rows_for(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Vec<Row> {
+/// The CPU's facts as the pages have them: still being read, read, or not read (its reader
+/// failed, and the log says why).
+#[derive(Clone, Copy, Debug)]
+pub enum Cpu<'a> {
+    Reading,
+    Read(&'a CpuFacts),
+    Failed,
+}
+
+impl<'a> Cpu<'a> {
+    pub fn facts(self) -> Option<&'a CpuFacts> {
+        match self {
+            Cpu::Read(f) => Some(f),
+            Cpu::Reading | Cpu::Failed => None,
+        }
+    }
+
+    /// What a row the CPU's facts fill says without them.
+    pub fn missing(self) -> &'static str {
+        match self {
+            Cpu::Failed => NOT_READ,
+            Cpu::Reading | Cpu::Read(_) => READING,
+        }
+    }
+}
+
+fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> {
+    // Live values that failed are none, except to the rows that would wait for them.
+    let failed = now.is_some_and(|l| l.failed);
+    let now = now.filter(|l| !l.failed);
     let or = |label: &str, v: &str, why: &str| {
         if v.is_empty() {
             Row::missing(label, why)
