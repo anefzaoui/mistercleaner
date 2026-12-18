@@ -1175,7 +1175,10 @@ fn windows(f: &OsFacts) -> Section {
         .row(
             row(
                 "Product type",
-                f.product_type.map(|t| format!("{t} (0x{t:X})")),
+                f.product_type.map(|t| match crate::os_more::sku_name(t) {
+                    Some(name) => format!("{t} (0x{t:X}): {name}"),
+                    None => format!("{t} (0x{t:X})"),
+                }),
                 "Windows doesn't say",
             )
             .hint("Windows' own number for its edition (GetProductInfo)."),
