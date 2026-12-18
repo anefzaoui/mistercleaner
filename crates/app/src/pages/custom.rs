@@ -9,7 +9,7 @@ use std::sync::Arc;
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
-use crate::cleaning::task::Report;
+use crate::cleaning::task::{Finding, Report};
 use crate::cleaning::{Kind, Row, Run, Tab, Wake};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
