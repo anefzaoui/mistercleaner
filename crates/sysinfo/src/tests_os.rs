@@ -111,7 +111,12 @@ impl OsSystem for Fake {
             user: Some("fr-FR: French (France)".into()),
             ui_system: Some("en-US: English (United States)".into()),
             ui_user: Some("en-US: English (United States)".into()),
-            keyboards: vec!["French (France): French".into()],
+            keyboards: self.keyboards.clone().unwrap_or_else(|| {
+                vec![
+                    "French (France): French".into(),
+                    "Arabic (Tunisia): Arabic (102)".into(),
+                ]
+            }),
         }
     }
     fn zone(&self) -> Option<Zone> {
