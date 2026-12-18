@@ -345,10 +345,17 @@ impl<T: Send + Sync + 'static> Once<T> {
     }
 
     /// A new visit: facts read on the last one are read again when asked for. A read still
-    /// running carries on.
-    fn forget(&self) {
+    /// running carries on, unless it has gone past `limit`: then it is given up on (its thread
+    /// may still be stuck in Windows; its answer, if it comes, is dropped) and read anew, so
+    /// one call that hangs can't keep the page saying "didn't answer in time" until restart.
+    fn forget(&self, limit: Duration) {
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*s, Slot::Read(_) | Slot::Failed) {
+        let done = match *s {
+            Slot::Read(_) | Slot::Failed => true,
+            Slot::Reading(since) => since.elapsed() > limit,
+            Slot::Idle => false,
+        };
+        if done {
             *s = Slot::Idle;
         }
     }
