@@ -968,12 +968,24 @@ fn open_with(
     share: u32,
     follow: bool,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, READ_CONTROL};
+    open_path(path, READ_CONTROL | FILE_READ_ATTRIBUTES | more, share, follow)
+}
+
+/// The file or folder at `path` opened by its text (CreateFileW, a folder too) for the rights
+/// `access` alone, others allowed `share`; a link at `path` itself followed when `follow`, else
+/// opened as the link.
+fn open_path(
+    path: &std::path::Path,
+    access: u32,
+    share: u32,
+    follow: bool,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, OPEN_EXISTING, READ_CONTROL,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
     };
     let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let flags = if follow {
@@ -985,7 +997,7 @@ fn open_with(
     let h = unsafe {
         CreateFileW(
             wide_path.as_ptr(),
-            READ_CONTROL | FILE_READ_ATTRIBUTES | more,
+            access,
             share,
             std::ptr::null(),
             OPEN_EXISTING,
