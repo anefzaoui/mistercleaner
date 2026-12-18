@@ -38,6 +38,10 @@ fn spawn<T: Send + 'static>(
     let spawned = std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
+            // Detection and Analyze walk folders that can sit on a removable or optical drive:
+            // one with no media fails quietly, never with Windows' "No Disk" box (#101).
+            #[cfg(windows)]
+            crate::win32::quiet_thread_errors();
             // Caught as the crash reports know (caught.rs): a failure here, no report.
             let answer = crate::caught::catch(work).map_err(|payload| panic_text(payload.as_ref()));
             if let Err(why) = &answer {
