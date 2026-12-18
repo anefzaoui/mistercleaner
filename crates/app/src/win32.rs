@@ -1125,6 +1125,101 @@ fn beneath(
     )))
 }
 
+/// The entry `name` in the folder open as `here`, opened relative to that handle (NtCreateFile with
+/// the handle as its root directory): only the name is looked up, in that very folder, so no path
+/// text is read again and no link above it (one put on a held folder since, say) is followed. A
+/// link at `name` itself is opened as the link. Held as [`open_dir`] holds (listed, shared for
+/// reading and writing, not for deleting). `make`: the folder is made, with that security
+/// descriptor, and fails as `ERROR_ALREADY_EXISTS` when something has the name already.
+fn open_beneath(
+    here: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+    make: Option<&Descriptor>,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    };
+    use windows_sys::Win32::Foundation::{
+        OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL, SYNCHRONIZE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    let mut wide: Vec<u16> = name.encode_wide().collect();
+    let bytes = u16::try_from(wide.len() * 2)
+        .map_err(|_| std::io::Error::other("a name too long for a folder"))?;
+    let object = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: here.as_raw_handle(),
+        ObjectName: &object,
+        Attributes: OBJ_CASE_INSENSITIVE,
+        SecurityDescriptor: make.map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
+        SecurityQualityOfService: std::ptr::null(),
+    };
+    let (disposition, options, kind) = match make {
+        Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
+        None => (FILE_OPEN, 0, 0),
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut h = std::ptr::null_mut();
+    // SAFETY: `attributes`, the name and the descriptor it points to outlive the call; `h`
+    // receives a handle, owned right after.
+    let status = unsafe {
+        NtCreateFile(
+            &mut h,
+            READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | SYNCHRONIZE,
+            &attributes,
+            &mut status_block,
+            std::ptr::null(),
+            kind,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            disposition,
+            options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(std::io::Error::from_raw_os_error(code as i32));
+    }
+    // SAFETY: a handle just opened, owned once.
+    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// Whether the entry open as `child` is right in the folder open as `parent`, by the paths Windows
+/// gives both now (the same form for both: with a drive letter, or the volume's GUID).
+fn is_in(
+    child: &std::os::windows::io::OwnedHandle,
+    parent: &std::os::windows::io::OwnedHandle,
+) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{VOLUME_NAME_DOS, VOLUME_NAME_GUID};
+    let slash = u16::from(b'\\');
+    for volume in [VOLUME_NAME_DOS, VOLUME_NAME_GUID] {
+        if let (Ok(c), Ok(p)) = (final_path_as(child, volume), final_path_as(parent, volume)) {
+            let p = p.strip_suffix(&[slash]).unwrap_or(&p);
+            return c.len() > p.len() + 1
+                && c.starts_with(p)
+                && c[p.len()] == slash
+                && !c[p.len() + 1..].contains(&slash);
+        }
+    }
+    false
+}
+
 /// The folder `path` made, with the security descriptor `sd`; one there already (made at the
 /// same moment by another copy) is left as it is.
 fn make_one(path: &std::path::Path, sd: &Descriptor) -> std::io::Result<()> {
