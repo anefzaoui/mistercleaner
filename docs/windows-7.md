@@ -51,6 +51,11 @@ runs it for x64 and x86 whenever Rust code changes. A new import fails it until 
 added (`win7_imports.py docs` fills the rows from a checkout of
 [MicrosoftDocs/sdk-api](https://github.com/MicrosoftDocs/sdk-api)).
 
+CI builds its release programs without link-time optimisation and with 16 code units, to build
+faster. Less unused code is dropped then, so they import more than a full release build; the list
+holds those imports too. To see what CI sees, build with `CARGO_PROFILE_RELEASE_LTO=off` and
+`CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`.
+
 A function only newer Windows has is never imported: it is looked up when it is needed
 (`GetProcAddress`), with Windows 7's way beside it, as `win32.rs` does for packaged apps.
 
