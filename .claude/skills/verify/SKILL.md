@@ -43,6 +43,14 @@ and say why.
 `cargo run -p mcl-app -- --section <id>` opens the app on the section a change touches. Click
 through it; check every state the change adds.
 
+The change engine's Windows side (`crates/app/src/win32/changes.rs`) is run by its tests: on the
+PC they use a test folder in the temporary folder (on a disk with access rules: point `TMP` and
+`TEMP` at one) and `HKCU\Software\MisterCleanerTest`, and remove both. Its `vm_*` tests (HKLM,
+System32, `%ProgramData%`, restore points, FAT and exFAT disks) run only in a VM: build the test
+binary (`cargo test -p mcl-app --lib --no-run`; for Windows 7, its Windows 7 build), copy it in,
+run `<binary> win32::changes --include-ignored --test-threads=1` elevated, first with System
+Restore off and `MCL_VM_SR=off`, then with it on and `MCL_VM_SR=on`, and revert the VM after.
+
 ## 3. Side by side with the reference (every visible change)
 
 The reference screens and the measured spec are private, outside the repository
