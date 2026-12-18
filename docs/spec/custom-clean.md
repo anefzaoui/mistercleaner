@@ -91,16 +91,19 @@ Download Manager's list:
 
 - **Sorting (#111).** A click on a results header (Item, Size, Files, Registry) sorts by that
   column, ascending; a second click sorts descending, a third goes back to Analyze's own order.
-  Sizes sort by their bytes and counts by their value, not by the text shown; names without
-  regard to case; rows that need their own code (no numbers yet) come last both ways; rows with
+  Sizes sort by their bytes and counts by their value, not by the text shown; names as Windows
+  sorts text in the user's language (Explorer's order): without regard to case, accented
+  letters with their plain ones (É with E), numbers inside a name by value ("Item 2" before
+  "Item 10"); rows that need their own code (no numbers yet) come last both ways; rows with
   equal values keep Analyze's order. The sorted header is filled with a pale tint and has a
   chevron 7 px from its right edge (up: ascending); a header under the pointer is lit, darker
   while the mouse button is held on it (ours: the reference wasn't measured in these states).
   Each header cell runs from y 154 to the line under the titles (y 178), Item from x 331 to
   700, each number column to 16 px right of its title (Registry to the panel's edge), all moved
   left with the numbers while the scroll bar shows. A click on a header leaves the keys in the
-  table; the selection stays on its rows through a sort, and Copy gives them in the order
-  shown. A new Analyze keeps the sort.
+  table; the selection stays on its rows through a sort, the focused row is scrolled into view
+  where the sort put it, and Copy gives the rows in the order shown. A new Analyze keeps the
+  sort.
 
 Untouched, with nothing changed by the pointer or the keys, the page is drawn pixel for pixel as
 before.
