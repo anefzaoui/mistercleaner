@@ -189,6 +189,11 @@ fn parts_refuse_what_isnt_one_files_full_path() {
         let e = Parts::of(Path::new(bad)).expect_err(bad);
         assert_eq!(e.kind, ErrorKind::Invalid, "{bad}: {e}");
     }
+    // A name with an unpaired surrogate: not Unicode, never written back.
+    use std::os::windows::ffi::OsStringExt;
+    let unpaired = std::ffi::OsString::from_wide(&[0x43, 0x3A, 0x5C, 0x61, 0xD800]);
+    let e = Parts::of(Path::new(&unpaired)).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
 }
 
 #[test]
