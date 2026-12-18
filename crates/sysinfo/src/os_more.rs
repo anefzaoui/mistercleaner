@@ -82,3 +82,49 @@ pub struct Distro {
     pub default: bool,
 }
 
+/// Everything quick the rest of the page needs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct More {
+    /// The firmware holds a Windows key (the ACPI `MSDM` table); the key is never read.
+    pub firmware_key: Option<bool>,
+    /// hal.dll's version.
+    pub hal: Option<String>,
+    pub firewall: Vec<Firewall>,
+    /// Explorer's setting ("RequireAdmin", "Warn", "Off"...) and the policy's (0 off, 1 on).
+    pub smartscreen: Option<String>,
+    pub smartscreen_policy: Option<u32>,
+    pub defender: DefenderReg,
+    /// The servicing stack's version: the newest under `Component Based Servicing\Version`.
+    pub servicing_stack: Option<String>,
+    /// Windows Update's last successful check and install (Windows 7 and 8's registry, UTC
+    /// "2016-03-04 05:06:07").
+    pub update_checked: Option<String>,
+    pub update_installed: Option<String>,
+    /// The display languages installed (`en-US`...).
+    pub ui_languages: Vec<String>,
+    /// The signed-in user's input languages (`Keyboard Layout\Preload`), by name.
+    pub input_languages: Vec<String>,
+    /// The ANSI and OEM code pages.
+    pub code_pages: (u32, u32),
+    pub region: Option<String>,
+    /// `SOFTWARE\Microsoft\DirectX`'s version (the DirectX 9 runtime's number).
+    pub directx_runtime: Option<String>,
+    /// WSL: the Store or MSI package's version, Windows' own wsl.exe, the distributions.
+    pub wsl_package: Option<String>,
+    pub wsl_inbox: bool,
+    pub distros: Vec<Distro>,
+    /// Hyper-V's management service and the virtual machine platform's compute service.
+    pub hyperv: bool,
+    pub vm_platform: bool,
+    /// The Windows Subsystem for Android's package version.
+    pub wsa: Option<String>,
+    pub hibernation: Option<bool>,
+    pub power_plan: Option<String>,
+    pub crash: CrashDump,
+    /// The drives System Restore protects (`C:`), and whether a policy turns it off.
+    pub restore_drives: Vec<String>,
+    pub restore_off_by_policy: bool,
+    /// When the page read this (seconds since 1970), for ages.
+    pub read_at: i64,
+}
+
