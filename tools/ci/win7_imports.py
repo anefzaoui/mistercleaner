@@ -155,3 +155,26 @@ def header_versions(data):
     os_major, os_minor = struct.unpack_from("<HH", data, opt + 40)
     sub_major, sub_minor = struct.unpack_from("<HH", data, opt + 48)
     return (os_major, os_minor), (sub_major, sub_minor)
+
+
+# What a program for Windows 7 must not name: Windows 8's random number function, and its DLL.
+# No import table shows them: BoringSSL and AWS-LC load ProcessPrng by name and end the program
+# without it, so either name means a library was built its Windows 8 way.
+FORBIDDEN = ("ProcessPrng", "bcryptprimitives")
+
+
+def file_problems(data):
+    """What a program's bytes say against Windows 7: [(what, why)]."""
+    problems = []
+    os_version, subsystem = header_versions(data)
+    for what, version in (("operating system version", os_version), ("subsystem version", subsystem)):
+        if version > WIN7:
+            problems.append((f"header's {what} {version[0]}.{version[1]}",
+                             "above Windows 7's 6.1: Windows 7 refuses to start it"))
+    for name in FORBIDDEN:
+        for encoding in ("ascii", "utf-16-le"):
+            if name.encode(encoding) in data:
+                problems.append((f"the name {name} ({encoding})",
+                                 "Windows 8's random numbers loaded by name: a library built its "
+                                 "Windows 8 way, which ends the program on Windows 7"))
+    return problems
