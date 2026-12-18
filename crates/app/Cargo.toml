@@ -35,12 +35,16 @@ tracing.workspace = true
 windows-sys.workspace = true
 # The window's handle, to keep its title bar light (win32.rs).
 raw-window-handle.workspace = true
+# The desktop's shell over COM, to open links and folders unelevated (win32.rs).
+windows.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 # Embeds the program's icon and version info (build.rs).
 mcl-version = { workspace = true, features = ["winres"] }
 
 [dev-dependencies]
+# The crash tests speak to the real monitor as the app does.
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

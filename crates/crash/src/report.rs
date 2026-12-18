@@ -851,19 +851,25 @@ fn window_thread<'a>(a: &'a Analysis, f: &crate::protocol::Freeze) -> Option<&'a
 }
 
 /// A freeze whose window thread was already back in the event loop's wait (or in eframe's pause
-/// after a frame) when the dump was taken: a frame in progress never has that on its stack, so the
-/// frame had ended. The dump follows the watchdog's request, and came 7 s after it on a stalled
-/// computer (Mister Download Manager #355).
+/// after a frame) when the dump was taken: the frame had ended. The dump follows the watchdog's
+/// request, and came 7 s after it on a stalled computer (Mister Download Manager #355).
 fn over_before_snapshot(kind: Kind, input: &Input) -> bool {
     kind == Kind::Freeze
         && input.notes.freeze.is_some()
-        && key_thread(kind, input).is_some_and(|t| {
-            t.frames.iter().any(|f| {
-                f.function
-                    .as_deref()
-                    .is_some_and(|n| n.contains("wait_for_messages"))
-            }) || in_sleep_after_a_frame(&t.frames)
-        })
+        && key_thread(kind, input)
+            .is_some_and(|t| in_event_loop_wait(&t.frames) || in_sleep_after_a_frame(&t.frames))
+}
+
+/// The window thread waits in winit's event loop (`wait_for_messages`) with nothing of a frame
+/// above it: the first Rust function on the stack is that wait, only the system's calls above
+/// it. On Windows a frame runs inside the same wait (the window's messages are handled from it),
+/// so the wait deep under a frame's own code is no sign the frame ended.
+fn in_event_loop_wait(frames: &[Frame]) -> bool {
+    frames
+        .iter()
+        .filter_map(|f| f.function.as_deref())
+        .find(|n| trim_function(n).contains("::"))
+        .is_some_and(|n| n.contains("wait_for_messages"))
 }
 
 /// The window thread in eframe's pause after a frame of a hidden or minimized window

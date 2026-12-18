@@ -1,4 +1,5 @@
 use super::*;
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -16,9 +17,15 @@ struct Heard {
 struct Record(Arc<Mutex<Heard>>, PathBuf);
 
 impl Handler for Record {
+    /// A new file for each dump (`test-1.dmp`, `test-2.dmp`...): a file just written may still
+    /// be held open by another program (an antivirus scanning it), so it isn't written over.
     fn create_minidump_file(&self) -> io::Result<(File, PathBuf)> {
-        self.0.lock().unwrap().files += 1;
-        let path = self.1.join("test.dmp");
+        let n = {
+            let mut h = self.0.lock().unwrap();
+            h.files += 1;
+            h.files
+        };
+        let path = self.1.join(format!("test-{n}.dmp"));
         Ok((File::create(&path)?, path))
     }
     fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
@@ -355,6 +362,8 @@ fn a_dump_of_the_app_is_written() {
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
+        // A console program: no console window of its own.
+        .creation_flags(0x0800_0000)
         .spawn()
         .expect("the app's process starts");
     let app_id = app.id();
@@ -372,12 +381,12 @@ fn a_dump_of_the_app_is_written() {
         "the app ran: {said}"
     );
     assert_eq!(m.ended().lock().unwrap().dumps, 1);
-    let size = std::fs::metadata(dir.path().join("test.dmp"))
+    let size = std::fs::metadata(dir.path().join("test-1.dmp"))
         .unwrap()
         .len();
     assert!(size > 1000, "a dump of {size} bytes");
     // Of the app, never of this test program.
-    let dumped = dumped_process(&dir.path().join("test.dmp"));
+    let dumped = dumped_process(&dir.path().join("test-1.dmp"));
     assert_ne!(
         dumped,
         Some(std::process::id()),
@@ -391,6 +400,32 @@ fn dumped_process(dump: &Path) -> Option<u32> {
     let dump = minidump::Minidump::read_path(dump).expect("a dump that reads");
     let misc = dump.get_stream::<minidump::MinidumpMiscInfo>().ok()?;
     misc.raw.process_id().copied()
+}
+
+/// The connection lives on after a dump: a frozen app that asked for one goes on, and what it
+/// says next (its recovery), a second dump (a later crash) and its leaving all still arrive.
+#[test]
+fn the_connection_lives_on_after_a_dump() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = monitor_of(dir.path(), child.id());
+    let app = m.client();
+    app.request_dump(&context(child.id())).unwrap();
+    app.send_message(7, b"after the first dump").unwrap();
+    app.ping().unwrap();
+    app.request_dump(&context(child.id())).unwrap();
+    // Read, then checked with the lock released (a failed check doesn't poison it).
+    let (files, dumps, messages, disconnected) = {
+        let h = m.heard.lock().unwrap();
+        (h.files, h.dumps, h.messages.clone(), h.disconnected)
+    };
+    assert_eq!((files, dumps), (2, 2), "the second dump wasn't written");
+    assert_eq!(messages, vec![(7, b"after the first dump".to_vec())]);
+    assert_eq!(disconnected, 0, "the connection closed after its dump");
+    drop(app);
+    let h = m.ended();
+    let h = h.lock().unwrap();
+    assert_eq!((h.connected, h.disconnected), (1, 1));
 }
 
 /// A monitor that takes the dump request and never answers (stuck, or gone without closing)

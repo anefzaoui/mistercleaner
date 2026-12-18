@@ -327,14 +327,25 @@ impl Shell {
 }
 
 impl eframe::App for Shell {
+    // Each part of a frame is timed for the freeze watchdog (crash.rs).
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        crate::crash::logic_begin();
         self.take_all(ctx);
         self.come_forward(ctx, frame);
         self.app.logic(ctx, frame);
+        #[cfg(windows)]
+        crate::crash::test_tick(ctx);
+        #[cfg(windows)]
+        crate::crash::logic_end();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        crate::crash::frame_begin();
         self.app.ui(ui, frame);
+        #[cfg(windows)]
+        crate::crash::frame_end();
     }
 
     // The rest is the window's, as it says.
