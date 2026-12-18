@@ -13,3 +13,10 @@ use egui::{Id, Ui};
 
 use super::{ListState, Pick};
 
+fn switch(name: &str) -> Option<String> {
+    if !cfg!(any(debug_assertions, feature = "dev")) {
+        return None;
+    }
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
