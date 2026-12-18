@@ -1155,6 +1155,9 @@ fn windows(f: &OsFacts) -> Section {
                 "Windows' internal version number: 6.1 is Windows 7, 10.0 is Windows 10 and 11.",
             ),
         )
+        .row(row("HAL", f.more.hal.clone(), "Windows doesn't say").hint(
+            "The hardware abstraction layer: the part of Windows between its kernel and the board.",
+        ))
         .row(Row::new("Architecture", arch))
         .row(row("Edition", f.edition_id.clone(), "Windows doesn't say"))
         .row(
