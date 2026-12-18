@@ -564,17 +564,7 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
     }
 
     fn smbios(&self) -> Option<Vec<u8>> {
-        use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
-        let rsmb = u32::from_be_bytes(*b"RSMB");
-        // SAFETY: asks for the size only (no buffer).
-        let len = unsafe { GetSystemFirmwareTable(rsmb, 0, std::ptr::null_mut(), 0) };
-        if len == 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; len as usize];
-        // SAFETY: `buf` is `len` bytes long and outlives the call.
-        let got = unsafe { GetSystemFirmwareTable(rsmb, 0, buf.as_mut_ptr(), len) };
-        (got == len).then_some(buf)
+        smbios_table()
     }
 
     fn on_processor(&self, lp: mcl_sysinfo::topology::Lp, f: &mut (dyn FnMut() + Send)) -> bool {
@@ -611,22 +601,43 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
     }
 
     fn code_integrity(&self) -> Option<u32> {
-        use windows_sys::Wdk::System::SystemInformation::{
-            NtQuerySystemInformation, SystemCodeIntegrityInformation,
-        };
-        // SYSTEM_CODEINTEGRITY_INFORMATION: its length, then the options.
-        let mut info = [8u32, 0];
-        // SAFETY: `info` is the 8-byte structure the class fills, and outlives the call.
-        let st = unsafe {
-            NtQuerySystemInformation(
-                SystemCodeIntegrityInformation,
-                info.as_mut_ptr().cast(),
-                8,
-                std::ptr::null_mut(),
-            )
-        };
-        (st >= 0).then_some(info[1])
+        code_integrity_options()
     }
+}
+
+/// The firmware's SMBIOS tables as Windows keeps them (`GetSystemFirmwareTable('RSMB')`).
+fn smbios_table() -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+    let rsmb = u32::from_be_bytes(*b"RSMB");
+    // SAFETY: asks for the size only (no buffer).
+    let len = unsafe { GetSystemFirmwareTable(rsmb, 0, std::ptr::null_mut(), 0) };
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize];
+    // SAFETY: `buf` is `len` bytes long and outlives the call.
+    let got = unsafe { GetSystemFirmwareTable(rsmb, 0, buf.as_mut_ptr(), len) };
+    (got == len).then_some(buf)
+}
+
+/// The code integrity options (`SystemCodeIntegrityInformation`): test signing, memory
+/// integrity and the others.
+fn code_integrity_options() -> Option<u32> {
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemCodeIntegrityInformation,
+    };
+    // SYSTEM_CODEINTEGRITY_INFORMATION: its length, then the options.
+    let mut info = [8u32, 0];
+    // SAFETY: `info` is the 8-byte structure the class fills, and outlives the call.
+    let st = unsafe {
+        NtQuerySystemInformation(
+            SystemCodeIntegrityInformation,
+            info.as_mut_ptr().cast(),
+            8,
+            std::ptr::null_mut(),
+        )
+    };
+    (st >= 0).then_some(info[1])
 }
 
 /// Each processor's effective clock from the performance counters (`\Processor Information`),
