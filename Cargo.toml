@@ -50,23 +50,38 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
-    # System Info's CPU page (#77): each processor's clock from the performance counters, and
-    # the code integrity state (memory integrity, virtualization-based security).
+    # Crash reports (win32.rs, crash.rs, #15): Windows' error boxes kept off in a crash test, and
+    # the report copied to the clipboard.
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    # Programs', Windows items' and devices' own icons (win32.rs `icon`, #87): the shell's icons
+    # and images, COM for the shell's image factory, SetupAPI's class and device icons, and
+    # GetProcAddress for what Windows 7 lacks (packaged apps).
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_System_LibraryLoader",
+    # System Info (#77): each processor's clock and the live values from the performance
+    # counters, the code integrity state (memory integrity, virtualization-based security), the
+    # adapters' load, memory and temperature, network rates and the battery.
     "Win32_System_Performance",
     "Wdk_System_SystemInformation",
-    # The own icon of each device System Info lists (#87): SetupAPI's device and class icons.
-    "Win32_Devices_DeviceAndDriverInstallation",
-    # System Info's live values (#77): adapters' load, memory and temperature, network rates,
-    # the battery, drive letters' icons, and a function looked up at run time.
     "Wdk_Graphics_Direct3D",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_System_Power",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Com",
-    "Win32_UI_Shell",
 ] }
 raw-window-handle = "0.6"
+# COM, for one job: opening a web address or a folder as the desktop's own user from the
+# elevated app (the desktop's IShellDispatch2, win32.rs, #15). The version eframe already brings.
+windows = { version = "0.62.2", default-features = false, features = [
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

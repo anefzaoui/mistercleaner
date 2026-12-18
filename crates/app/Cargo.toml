@@ -29,18 +29,24 @@ mcl-ipc.workspace = true
 mcl-version.workspace = true
 # System Info's pages: their facts, readers and copies.
 mcl-sysinfo.workspace = true
+# Browser extensions' manifest.json, for their icons (appicons.rs).
+serde_json.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 # The window's handle, to keep its title bar light (win32.rs).
 raw-window-handle.workspace = true
+# The desktop's shell over COM, to open links and folders unelevated (win32.rs).
+windows.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 # Embeds the program's icon and version info (build.rs).
 mcl-version = { workspace = true, features = ["winres"] }
 
 [dev-dependencies]
+# The crash tests speak to the real monitor as the app does.
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

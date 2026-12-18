@@ -37,8 +37,8 @@ fn spawn<T: Send + 'static>(
     let spawned = std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
-            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-                .map_err(|payload| panic_text(payload.as_ref()));
+            // Caught as the crash reports know (caught.rs): a failure here, no report.
+            let answer = crate::caught::catch(work).map_err(|payload| panic_text(payload.as_ref()));
             if let Err(why) = &answer {
                 tracing::error!("Custom Clean: {what} failed: a panic ({why})");
             }

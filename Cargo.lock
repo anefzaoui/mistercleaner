@@ -2292,8 +2292,10 @@ dependencies = [
  "mcl-sysinfo",
  "mcl-version",
  "raw-window-handle",
+ "serde_json",
  "tempfile",
  "tracing",
+ "windows",
  "windows-sys 0.61.2",
 ]
 
