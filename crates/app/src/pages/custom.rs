@@ -693,11 +693,13 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
     } else {
         0.0
     };
-    for (title, right) in [
+    // The headers sort (#111): a click sorts by a column, then the other way, then not at all.
+    let heads = list::header(ui, results_id(), &result_columns(o, shift), st);
+    for (cell, (title, right)) in heads.iter().skip(1).zip([
         ("Size", COL_SIZE),
         ("Files", COL_FILES),
         ("Registry", COL_REGISTRY),
-    ] {
+    ]) {
         text::draw_right(
             ui,
             o.x + right - shift,
