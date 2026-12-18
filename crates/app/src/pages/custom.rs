@@ -209,7 +209,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::StrokeKind::Inside,
     );
     match &st.custom.run {
-        Run::Idle => empty_state(ui, o),
+        Run::Idle => empty_state(ui, p),
         Run::Finding => {
             progress_bar(ui, o, 0.0);
             panel_line(ui, o, 0, "Looking for installed applications...", true);
@@ -564,9 +564,15 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     }
 }
 
-/// The panel before any Analyze: the bulb and two lines.
-fn empty_state(ui: &Ui, o: Pos2) {
+/// The panel before any Analyze: the bulb and two lines, in the middle of the panel however
+/// large it is (whole pixels).
+fn empty_state(ui: &Ui, p: Place) {
     let t = theme::get();
+    let o = p.origin()
+        + vec2(
+            ((p.right(998.0) - p.x(998.0)) / 2.0).round(),
+            ((p.bottom(572.0) - p.y(572.0)) / 2.0).round(),
+        );
     // The reference's bulb ink is at (657, 295), 14 x 21; ours sits 5 px and 1 px into its box.
     crate::icons::draw(
         ui,
