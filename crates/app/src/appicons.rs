@@ -929,7 +929,8 @@ struct Chain {
 
 /// The loader thread's work: an item to resolve, or one icon to read.
 enum Job {
-    Resolve(Known),
+    /// Boxed: a `Known` is several times the size of a `Key`.
+    Resolve(Box<Known>),
     Load(Key),
 }
 
@@ -1086,7 +1087,7 @@ impl Loader {
                 used: now,
             },
         );
-        self.enqueue(s, Job::Resolve(k.clone()));
+        self.enqueue(s, Job::Resolve(Box::new(k.clone())));
         None
     }
 
@@ -1217,7 +1218,7 @@ fn work(
                 };
                 let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
                 s.resolves += 1;
-                if let Some(c) = s.chains.get_mut(&k) {
+                if let Some(c) = s.chains.get_mut(&*k) {
                     c.sources = Some(Arc::new(got));
                 }
                 evict(&mut s, budget, max_entries, None);
