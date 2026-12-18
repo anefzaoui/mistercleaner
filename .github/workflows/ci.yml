@@ -239,6 +239,32 @@ jobs:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-win7-cargo-registry-${{ hashFiles('Cargo.lock') }}
 
+  # windows-link patched into every build for Windows 7's (Cargo.toml [patch.crates-io]): the owner's
+  # fork anefzaoui/windows-link, pinned by commit. Cargo.lock carries no checksum for a git source:
+  # each pinned commit's crate is checked against the published crate (the checksum Cargo.lock had),
+  # with only its Windows 7 change, and Cargo.toml and Cargo.lock against the commits
+  # (tools/ci/check_windows_link.py; its own tests run in the analyzer's job). The crate is
+  # compiled into every Rust build: checked whenever the Rust jobs run.
+  windows-link:
+    name: windows-link fork
+    needs: plan
+    if: needs.plan.outputs.rust != 'false'
+    runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The pinned commits hold the published crate with only the Windows 7 change
+        shell: bash
+        run: |
+          py=
+          for c in python3 python; do
+            "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break
+          done
+          [ -n "$py" ] || { echo "::error::No Python 3.11 or later on this runner (tried python3, python)."; exit 1; }
+          "$py" -I tools/ci/check_windows_link.py
+
   ci-ok:
     name: ci-ok
     needs: [plan, analyzer, build]
