@@ -282,10 +282,12 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 } else {
                     (t.item_off, t.left_bg)
                 };
+                // The selection covers the name only, 2 px around it, as without an icon.
                 if selected {
-                    px(ui, o.x + 153.0, o.y + y, w + 4.0, ROW_H, t.select);
+                    px(ui, o.x + layout.text - 2.0, o.y + y, w + 4.0, ROW_H, t.select);
                 }
-                text::draw_unclipped(ui, at(155.0, y + 2.0), name, UI, fg, bg);
+                // A long name is cut at the list's edge (its clip), as before.
+                text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
             }
         }
     }
