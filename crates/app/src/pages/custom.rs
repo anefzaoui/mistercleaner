@@ -581,8 +581,11 @@ const COL_SIZE: f32 = 790.0;
 const COL_FILES: f32 = 880.0;
 const COL_REGISTRY: f32 = 985.0;
 
-/// What Analyze found: a summary, then each ticked item's files, size and registry entries.
-fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
+/// The results list's id (its keyboard focus is kept by it).
+fn results_id() -> egui::Id {
+    egui::Id::unique("custom-results")
+}
+
     let t = theme::get();
     let summary = match report.stopped {
         None => format!(
