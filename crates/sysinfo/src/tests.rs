@@ -330,3 +330,30 @@ fn a_table_cell_without_a_fact_says_why_and_still_copies_its_words() {
     assert!(text.contains("not reported"), "{text}");
     assert!(text.contains("none"), "{text}");
 }
+
+#[test]
+fn a_table_cell_can_carry_the_number_it_sorts_by() {
+    let t = Table::new(
+        vec![Column::new("Cache"), Column::new("Size").right()],
+        vec![
+            vec!["L1".into(), "48 KB".into()],
+            vec!["L2".into(), "2 MB".into()],
+            vec!["L3".into(), "not reported".into()],
+        ],
+    )
+    .column_keys(1, [Some(49152.0), Some(2097152.0), None]);
+    assert_eq!(t.sort_key(0, 1), Some(49152.0));
+    assert_eq!(t.sort_key(1, 1), Some(2097152.0));
+    // A cell without a number, a column without keys, and places past the end.
+    assert_eq!(t.sort_key(2, 1), None);
+    assert_eq!(t.sort_key(0, 0), None);
+    assert_eq!(t.sort_key(9, 1), None);
+    assert_eq!(t.sort_key(0, 9), None);
+    // Keys never reach a copy.
+    let page = Page {
+        id: "x".into(),
+        title: "X".into(),
+        sections: vec![Section::new("Caches").table(t)],
+    };
+    assert!(!copy::page_text(&page, false).contains("49152"));
+}
