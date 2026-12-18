@@ -4304,7 +4304,11 @@ mod tests {
     }
 
     /// A link an administrator made and keeps on the way (a profile moved to another disk) is
-    /// followed, and the held folder's own path given. Elevated runs only (CI): a run that isn't
+    /// followed, and the held folder's own path given, to an elevated copy too. A link owned by
+    /// the Administrators, as an elevated program of an account with a split token makes it, is
+    /// one; a link owned by the account itself, as the built-in Administrator (CI's runner) or an
+    /// account with UAC turned off makes it, is one only where the account has no unelevated
+    /// programs (#83, found in the review of #96). Elevated runs only (CI): a run that isn't
     /// elevated can't make a link the account's programs can't change.
     #[test]
     fn a_link_an_administrator_keeps_on_the_way_is_followed() {
@@ -4320,16 +4324,41 @@ mod tests {
             &format!("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;{sid})"),
         )
         .unwrap();
-        let disk = tmp.path().join("disk").join("Ann");
-        std::fs::create_dir_all(disk.join("AppData")).unwrap();
-        let moved = users.join("Ann");
-        junction(&moved, &disk);
-        owned_by_admins(&moved);
-        assert!(link_kept_by_admin(&moved), "{:?}", link_owner(&moved));
-        let dir = moved.join("AppData").join("MisterCleaner");
-        let rule = private_rule(&sid, false);
-        let (_, path) = hold_with(&dir, false, Some(&rule), &mut |_| {}).unwrap();
-        assert_eq!(path, canonical(&disk.join("AppData").join("MisterCleaner")));
+        // The data folder as an elevated copy makes it, which an elevated copy holds.
+        let rule = format!("{ADMINS_OWN}{}", private_rule(&sid, true));
+        for (name, admins) in [("Ann", true), ("Bob", false)] {
+            let target = tmp.path().join("disk").join(name);
+            std::fs::create_dir_all(target.join("AppData")).unwrap();
+            let moved = users.join(name);
+            junction(&moved, &target);
+            if admins {
+                owned_by_admins(&moved);
+            }
+            let kept = admins || admin_without_split_token();
+            assert_eq!(
+                link_kept_by_admin(&moved),
+                kept,
+                "{name}: {:?}",
+                link_owner(&moved)
+            );
+            let dir = moved.join("AppData").join("MisterCleaner");
+            match hold_with(&dir, true, Some(&rule), &mut |_| {}) {
+                Ok((_, path)) => {
+                    assert!(kept, "{name}: followed");
+                    assert_eq!(
+                        path,
+                        canonical(&target.join("AppData").join("MisterCleaner"))
+                    );
+                }
+                Err(refused) => {
+                    assert!(!kept, "{name}: {refused}");
+                    assert!(
+                        refused.why.contains("an administrator doesn't keep"),
+                        "{refused}"
+                    );
+                }
+            }
+        }
     }
 
     /// A kept link's target is walked as the path asked for is (#83, found in the review of #96):
