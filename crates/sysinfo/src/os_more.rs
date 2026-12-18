@@ -459,3 +459,44 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
+/// A WMI date and time ("20270315093000.000000+060": local time and its minutes from UTC) in
+/// seconds since 1970. None for the empty dates WMI gives (year 1601 or 0) and for text that
+/// isn't one.
+pub fn wmi_time(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let digits = s.get(..14)?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = |a: usize, b: usize| digits[a..b].parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (
+        n(0, 4)?,
+        n(4, 6)?,
+        n(6, 8)?,
+        n(8, 10)?,
+        n(10, 12)?,
+        n(12, 14)?,
+    );
+    if y <= 1601
+        || !(1..=12).contains(&mo)
+        || !(1..=31).contains(&d)
+        || h > 23
+        || mi > 59
+        || se > 60
+    {
+        return None;
+    }
+    // "+060" or "-300" after the fraction: the local time's minutes from UTC.
+    let offset = s
+        .get(21..25)
+        .and_then(|o| {
+            let sign = match o.as_bytes().first()? {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            o[1..].parse::<i64>().ok().map(|m| sign * m)
+        })
+        .unwrap_or(0);
+    Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset * 60)
+}
