@@ -239,6 +239,12 @@ impl Table {
         }
     }
 
+    /// Marks the cell in row `r` (of `rows`) and column `c` as identifying.
+    pub fn private_cell(mut self, r: usize, c: usize) -> Table {
+        self.private.push((r, c));
+        self
+    }
+
 }
 
 impl Section {
