@@ -196,3 +196,16 @@ impl Harness {
     }
 }
 
+/// The modifier keys held during `events`: those of its first key or button.
+fn held(events: &[Event]) -> Modifiers {
+    events
+        .iter()
+        .find_map(|e| match e {
+            Event::Key { modifiers, .. } | Event::PointerButton { modifiers, .. } => {
+                Some(*modifiers)
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
