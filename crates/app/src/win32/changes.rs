@@ -1366,3 +1366,8 @@ fn set_basic(h: &OwnedHandle, basic: Basic) -> SysResult<()> {
     }
     Ok(())
 }
+
+/// A `FILETIME` as one number (100 ns since 1601).
+fn time(t: windows_sys::Win32::Foundation::FILETIME) -> i64 {
+    ((i64::from(t.dwHighDateTime)) << 32) | i64::from(t.dwLowDateTime)
+}
