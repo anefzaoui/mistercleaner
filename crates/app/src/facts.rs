@@ -147,6 +147,10 @@ struct Run {
     piece: usize,
     pos: Pos2,
     galley: Arc<Galley>,
+    /// The piece's own length in characters when the galley shows a stand-in for it (a dim
+    /// dash for a table cell without a fact): a place in the stand-in is the piece's start or
+    /// end, and any part of it selected selects it whole.
+    whole: Option<usize>,
 }
 
 enum HotKind {
@@ -257,6 +261,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
             piece: idx[&Piece::Heading(s)],
             pos: pos2(tx, ty),
             galley: g,
+            whole: None,
         });
         l.hots.push(Hot {
             s,
@@ -302,6 +307,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             piece: idx[&Piece::Label(s, i)],
                             pos: label.min,
                             galley: lg,
+                            whole: None,
                         });
                         if let Some(key) = &r.icon {
                             l.paints.push(Paint::ItemIcon(
@@ -328,6 +334,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             piece: idx[&Piece::Value(s, i)],
                             pos: pos2(vx + ix, y + pad),
                             galley: vg,
+                            whole: None,
                         });
                         l.hots.push(Hot {
                             s,
@@ -356,6 +363,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             piece: idx[&Piece::Label(s, i)],
                             pos: label.min,
                             galley: lg,
+                            whole: None,
                         });
                         let (mut cx, mut cy) = (vx, y + 1.0);
                         for (k, chip) in c.chips.iter().enumerate() {
@@ -376,6 +384,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 piece: idx[&Piece::Chip(s, i, k)],
                                 pos: pos2(cx + 8.0, (cy + (CHIP_H - g.size().y) / 2.0).round()),
                                 galley: g,
+                                whole: None,
                             });
                             l.hots.push(Hot {
                                 s,
@@ -627,7 +636,7 @@ fn hit(l: &Layout, p: Pos2) -> Option<Caret> {
             .unwrap_or(std::cmp::Ordering::Equal)
     })?;
     let c = run.galley.cursor_from_pos(p - run.pos);
-    Some(Caret::new(run.piece, c.index.0))
+    Some(Caret::new(run.piece, piece_place(c.index.0, run.whole)))
 }
 
 /// What the page asks of its caller.
@@ -1141,8 +1150,13 @@ pub fn show(
     // The selection, under its text.
     if let Some(sel) = v.sel {
         for run in &l.runs {
-            let len = run.galley.text().chars().count();
-            if let Some(range) = sel.range(run.piece, len) {
+            let shown = run.galley.text().chars().count();
+            if let Some(range) = sel.range(run.piece, run.whole.unwrap_or(shown)) {
+                // A stand-in is selected whole, however little of its piece is.
+                let range = match run.whole {
+                    Some(_) if range.start < range.end => 0..shown,
+                    _ => range,
+                };
                 for rc in range_rects(&run.galley, range) {
                     painter.rect_filled(
                         rc.translate(to_screen(run.pos).to_vec2()),
