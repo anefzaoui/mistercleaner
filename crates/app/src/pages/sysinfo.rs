@@ -252,8 +252,9 @@ impl State {
                 let spawned = std::thread::Builder::new()
                     .name("sysinfo-cpu".into())
                     .spawn(move || {
-                        let f = cpu::read(&crate::win32::CpuWin, &mcl_sysinfo::cpuid::Native);
-                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+                        read_cpu(&slot, || {
+                            cpu::read(&crate::win32::CpuWin, &mcl_sysinfo::cpuid::Native)
+                        });
                         ctx.request_repaint();
                     });
                 if let Err(e) = spawned {
