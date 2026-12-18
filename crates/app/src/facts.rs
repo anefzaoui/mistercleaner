@@ -445,7 +445,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         } else {
                             0.0
                         };
-                        let widths: Vec<f32> = (0..tb.columns.len())
+                        let natural: Vec<f32> = (0..tb.columns.len())
                             .map(|c| {
                                 let w = cells
                                     .iter()
@@ -454,7 +454,10 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 (w + 20.0 + if c == 0 { ix } else { 0.0 }).round()
                             })
                             .collect();
+                        // The card's width, inside the same insets as its rows.
+                        let widths = table_widths(&natural, &tb.columns, x1 - 16.0 - tx);
                         let right = (tx + widths.iter().sum::<f32>()).min(x1 - 16.0);
+                        let top = y;
                         let hrow = Rect::from_min_max(pos2(tx, y), pos2(right, y + 24.0));
                         l.paints.push(Paint::Fill(hrow, t.left_bg));
                         l.paints.push(Paint::Line(
