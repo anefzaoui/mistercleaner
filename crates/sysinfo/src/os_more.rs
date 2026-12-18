@@ -35,3 +35,11 @@ fn dword(sys: &impl OsSystem, view: View, key: &str, value: &str) -> Option<u32>
 }
 
 const N: View = View::Native;
+
+/// The firewall's three profiles, as Windows names them in its settings.
+pub const PROFILES: [(&str, &str, &str); 3] = [
+    ("Domain network", "DomainProfile", "DomainProfile"),
+    ("Private network", "StandardProfile", "PrivateProfile"),
+    ("Public network", "PublicProfile", "PublicProfile"),
+];
+
