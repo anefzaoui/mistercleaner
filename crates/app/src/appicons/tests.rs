@@ -169,7 +169,7 @@ fn everything() -> Fake {
         ]
         .map(PathBuf::from)
         .into(),
-        dirs: vec![p(r"C:\Program Files\Tool"), p(r"C:\Ext\abc")],
+        dirs: vec![p(r"C:\Program Files\Tool"), p(r"C:\Profile\Extensions\abc")],
         app_paths: HashMap::from([(
             "tool.exe".into(),
             r#""%ProgramFiles%\Tool\registered.exe""#.into(),
@@ -196,7 +196,7 @@ fn the_resolver_keeps_87s_order() {
         app_path: Some("tool.exe".into()),
         detect_file: Some(r"%ProgramFiles%\Tool\found.exe".into()),
         package: Some("Vendor.Tool_abcdefghijklm".into()),
-        extension: Some(p(r"C:\Ext\abc")),
+        extension: Some((p(r"C:\Profile"), "abc".into())),
         stock: Some(Stock::Folder),
         device: Some(r"USB\VID_0000".into()),
         device_class: Some(DISK_DRIVES),
@@ -212,7 +212,10 @@ fn the_resolver_keeps_87s_order() {
             Source::Device(r"USB\VID_0000".into()),
             Source::DeviceClass(DISK_DRIVES),
             Source::Package("Vendor.Tool_abcdefghijklm".into()),
-            Source::Extension(p(r"C:\Ext\abc")),
+            Source::Extension {
+                profile: p(r"C:\Profile"),
+                id: "abc".into(),
+            },
             // DisplayIcon, the detected program, App Paths, DetectFile, the install folder's
             // main program, then ours.
             file(r"C:\Program Files\Tool\shown.ico"),
@@ -269,7 +272,7 @@ fn a_network_path_anywhere_is_never_touched() {
         exe: Some(r"%Share%\a.exe".into()),
         app_path: Some("evil.exe".into()),
         detect_file: Some("//host/share/a.exe".into()),
-        extension: Some(p(r"Z:\ext")),
+        extension: Some((p(r"Z:\profile"), "abc".into())),
         package: Some(r"\\host\share\pkg".into()),
         ..Default::default()
     };
