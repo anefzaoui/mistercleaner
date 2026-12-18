@@ -426,6 +426,34 @@ fn fake_load(s: &Source, px: u32) -> Option<Pixels> {
 
 const WAIT: Duration = Duration::from_secs(10);
 
+/// Whether the last [`quiet_load`] ran on a thread whose drive errors are quiet: 0 not yet, 1
+/// quiet, 2 not.
+#[cfg(windows)]
+static LOADED_QUIETLY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// [`fake_load`], noting its thread's error mode.
+#[cfg(windows)]
+fn quiet_load(s: &Source, px: u32) -> Option<Pixels> {
+    let quiet = crate::win32::thread_errors_are_quiet();
+    LOADED_QUIETLY.store(if quiet { 1 } else { 2 }, Ordering::SeqCst);
+    fake_load(s, px)
+}
+
+/// The loader's thread reads with both of the quiet flags set: a program on a drive with no
+/// media gives no icon, never Windows' "No Disk" box (#101).
+#[cfg(windows)]
+#[test]
+fn the_loaders_thread_fails_a_drive_without_media_quietly() {
+    let l = Loader::new(quiet_load, BUDGET, 100);
+    let key = Key {
+        source: Source::Stock(Stock::Folder),
+        px: 16,
+    };
+    assert_eq!(l.status(&key), Status::Loading);
+    assert!(l.settle(WAIT));
+    assert_eq!(LOADED_QUIETLY.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn each_size_is_read_once_and_kept_apart() {
     let l = Loader::new(fake_load, BUDGET, 100);

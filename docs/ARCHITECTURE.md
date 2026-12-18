@@ -193,7 +193,9 @@ one: what happened, the report to read, select and copy, Open folder, and Report
 opens the bug form filled in. The link and the folder are opened by the desktop's own shell
 (`IShellDispatch2::ShellExecute` of the desktop's shell view, found through `IShellWindows`: the
 documented way to start something as the signed-in user, unelevated); with no desktop shell nothing
-is started, and the window offers to copy the link instead. The address is kept under 2000
+is started, and the window offers to copy the link instead. Nothing of COM's leaves the calls'
+COM scope: a failed call's error is turned into plain text and code before COM ends on the
+thread, since releasing its error object later could reach a DLL already unloaded. The address is kept under 2000
 characters (the shell's documented limit for URLs is 2083), each field cut short and the report cut
 at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
 read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
@@ -435,12 +437,15 @@ definition two rows name counts for the first), and what it had to leave out (un
 folders, links, Mister Cleaner's own folders, paths it couldn't use), shown beside the row so a
 "0 bytes" isn't taken for empty. A panic inside either thread is caught and answered as a
 failure, and a thread that ends without an answer counts as one too: the log says why, the page
-says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Run
-Cleaner stays off until the change engine is wired to the system.
+says so in its own words, and the tab (or Analyze) tries again; nothing waits forever. Both
+threads, like the icon loader's and System Info's, fail a call on a drive with no media in it
+quietly (`win32::quiet_thread_errors`, for the calling thread only) instead of raising Windows'
+"No Disk" box. Run Cleaner stays off until the change engine is wired to the system.
 
 Each row that names a program or a Windows item shows its own icon (`icons.rs`, then
-`appicons.rs`), in the group icons' column: Windows' own programs and stock icons on the Windows
-tab; on the Applications tab, the browsers' and each application's, from the file or folder its
+`appicons.rs`): a group heading's in the left column, an item's between its check box and its
+name ([spec](spec/custom-clean.md)). The icons are Windows' own programs' and stock icons on
+the Windows tab; on the Applications tab, the browsers' and each application's, from the file or folder its
 detection found (`mcl_cleaners::detected_paths`) and, on this PC's own account, its App Paths and
 Uninstall entries. A group of a kind (System, Utilities) keeps our drawing, and a part of a
 program's group (Firefox's Cookies) shows none under its program's icon.
