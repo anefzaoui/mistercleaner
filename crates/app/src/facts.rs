@@ -1047,9 +1047,18 @@ pub fn show(
                     });
                 }
             }
-            HotKind::TableRow { i, r } => {
+            HotKind::TableRow { i, r, gaps } => {
                 if hovered {
                     hovered_row = Some((n, rect.intersect(view)));
+                    // A cell without a fact says why.
+                    let at = pointer.map(content);
+                    if let Some((g, why)) = gaps
+                        .iter()
+                        .find(|(g, _)| forced || at.is_some_and(|p| g.contains(p)))
+                    {
+                        hint_shown =
+                            Some((to_screen(g.left_bottom()) + vec2(0.0, 4.0), why.clone()));
+                    }
                 }
                 if resp.secondary_clicked() {
                     context = Some(Target::Item {
