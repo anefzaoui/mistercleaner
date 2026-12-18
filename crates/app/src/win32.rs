@@ -1354,7 +1354,8 @@ fn missing(e: &std::io::Error) -> bool {
 /// with the next one in it ([`is_in`]). A link on the way is judged through its own handle and its
 /// folder's ([`link_kept`]): followed when an administrator made it and keeps it, else refused,
 /// whenever it was put there (a junction swapped in after the path's text was checked is caught
-/// here). A file on the way is refused. A missing folder is made in the folder held before it,
+/// here). A kept link is followed by walking its target ([`link_target`], read from the link) the
+/// same way, from its root, each folder on it held and judged. A file on the way is refused. A missing folder is made in the folder held before it,
 /// relative to its handle, with `make`'s rule; one made at the same moment by another copy is
 /// taken and judged as any other.
 ///
@@ -1373,6 +1374,7 @@ fn walk(
         rule: None,
         step,
         way: Vec::new(),
+        links: 0,
     };
     walk.rule = make
         .map(Descriptor::of)
@@ -1380,6 +1382,10 @@ fn walk(
         .map_err(|e| walk.refused(format!("can't be made (its access rule: {e})")))?;
     walk.to(&full, true)
 }
+
+/// The most links a walk follows, one leading to another included (a data folder needs one at
+/// most: a profile moved to another disk).
+const MOST_LINKS: u32 = 8;
 
 /// A walk to a folder through held handles ([`walk`]).
 struct Walk<'a> {
@@ -1390,6 +1396,8 @@ struct Walk<'a> {
     step: &'a mut dyn FnMut(&std::path::Path),
     /// What the walk has opened on the way, held until it is over.
     way: Vec<std::os::windows::io::OwnedHandle>,
+    /// The links followed so far.
+    links: u32,
 }
 
 impl Walk<'_> {
@@ -1501,16 +1509,18 @@ impl Walk<'_> {
                 match entry_kind(&next) {
                     Ok(Kind::Folder) => next,
                     Ok(Kind::Link) if link_kept(&next, Some(&here)) => {
-                        let followed =
-                            open_dir(&at, true).map_err(|e| self.reached(&shown, false, &e))?;
-                        if entry_kind(&followed).ok() != Some(Kind::Folder) {
-                            return Err(self.refused(format!(
-                                "passes through a link at {} that leads to no folder",
-                                shown.display()
-                            )));
+                        self.links += 1;
+                        if self.links > MOST_LINKS {
+                            return Err(self.refused("passes through too many links".into()));
                         }
+                        let target = link_target(&next).map_err(|e| {
+                            self.refused(format!(
+                                "passes through a link at {} that isn't followed ({e})",
+                                shown.display()
+                            ))
+                        })?;
                         self.way.push(next);
-                        followed
+                        self.to(&target, false)?
                     }
                     Ok(Kind::Link) => {
                         return Err(self.refused(format!(
