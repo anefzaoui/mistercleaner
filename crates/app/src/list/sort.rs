@@ -74,3 +74,14 @@ pub fn order(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_header_click_cycles_ascending_descending_unsorted() {
+        let s = cycle(None, 2);
+        assert_eq!(s, Some((2, true)));
+        let s = cycle(s, 2);
+        assert_eq!(s, Some((2, false)));
+        assert_eq!(cycle(s, 2), None);
+        // Another column starts again at ascending.
+        assert_eq!(cycle(Some((2, false)), 1), Some((1, true)));
+    }
+
