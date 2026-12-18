@@ -20,3 +20,14 @@ fn switch(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// Rows as `3,5-7` names them.
+fn rows(spec: &str) -> Vec<usize> {
+    spec.split(',')
+        .filter_map(|part| match part.split_once('-') {
+            Some((a, b)) => Some((a.trim().parse().ok()?..=b.trim().parse().ok()?).collect()),
+            None => part.trim().parse().ok().map(|r| vec![r]),
+        })
+        .flatten()
+        .collect()
+}
+
