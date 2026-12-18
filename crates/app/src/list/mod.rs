@@ -230,6 +230,8 @@ pub struct List<'a> {
 /// A row as the page paints it this frame.
 #[derive(Clone, Copy, Debug)]
 pub struct RowView {
+    /// The list it is a row of.
+    pub list: Id,
     pub id: usize,
     /// The row's rectangle (its right edge is the bar's left edge while the bar shows).
     pub rect: Rect,
@@ -260,6 +262,16 @@ impl RowView {
     /// Whether the row has a background of its own (selected or under the pointer).
     pub fn lit(&self) -> bool {
         self.selected || self.hovered
+    }
+
+    /// The row's own content (its box, icon and name) ends at `x`: right of it is blank space,
+    /// where a drag starts a selection box (a click still selects the row), as in Explorer's
+    /// details view. Without it, the whole row is the row's own.
+    pub fn ends_at(&self, ui: &Ui, x: f32) {
+        ui.ctx().data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<(usize, f32)>>(ends_key(self.list))
+                .push((self.id, x));
+        });
     }
 }
 
@@ -487,6 +499,7 @@ pub fn show(
     let end = (st.scroll + in_view).min(n);
     for (idx, &id) in list.rows.iter().enumerate().take(end).skip(st.scroll) {
         let view = RowView {
+            list: list.id,
             id,
             rect: row_rect(idx, st.scroll),
             selected: st.sel.contains(id),
