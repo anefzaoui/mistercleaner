@@ -139,6 +139,18 @@ pub struct Theme {
     pub track: Color32,
     pub thumb: Color32,
     pub arrow: Color32,
+    /// The scroll bar's thumb under the pointer, and held or dragged.
+    pub thumb_hot: Color32,
+    pub thumb_press: Color32,
+    /// A scroll bar arrow's box under the pointer; held down, its box and its arrow.
+    pub arrow_hot_bg: Color32,
+    pub arrow_press_bg: Color32,
+    pub arrow_press: Color32,
+    /// A list's selected rows while another control has the keys, and their text.
+    pub select_off: Color32,
+    pub select_off_text: Color32,
+    /// The row under the pointer.
+    pub row_hover: Color32,
     pub subnav_sel: Color32,
     pub subnav_hover: Color32,
     pub subnav_text: Color32,
