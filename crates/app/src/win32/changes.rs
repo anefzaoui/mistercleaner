@@ -1634,3 +1634,26 @@ thread_local! {
     static LISTED: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
         const { std::cell::RefCell::new(None) };
 }
+
+/// What is in the plain folder open as `h` (to list) deleted, deepest first: each entry listed on
+/// the folder's handle and opened relative to it as itself ([`open_doomed`]), a link deleted as
+/// the link, its target never entered; everything by handle ([`mark_deleted`]). May stop partway
+/// (an entry in use, or kept from administrators).
+fn delete_in(h: &OwnedHandle) -> SysResult<()> {
+    let names = list(h)?;
+    #[cfg(test)]
+    LISTED.with(|hook| {
+        if let (Some(f), Ok(here)) = (hook.borrow_mut().as_mut(), super::final_path(h)) {
+            f(&here);
+        }
+    });
+    for name in names {
+        let (child, kind) = open_doomed(|how| open_in(h, &name, how))?;
+        if kind == Kind::Folder {
+            delete_in(&child)?;
+        }
+        mark_deleted(&child)?;
+        drop(child);
+    }
+    Ok(())
+}
