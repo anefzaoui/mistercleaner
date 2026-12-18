@@ -1237,20 +1237,66 @@ fn open_beneath(
     name: &std::ffi::OsStr,
     make: Option<&Descriptor>,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use windows_sys::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL,
+    };
+    let (disposition, options, attributes) = match make {
+        Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
+        None => (FILE_OPEN, 0, 0),
+    };
+    open_relative(
+        here,
+        name,
+        &Relative {
+            access: READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
+            share: FILE_SHARE_READ | FILE_SHARE_WRITE,
+            options,
+            disposition,
+            attributes,
+            sd: make,
+        },
+    )
+}
+
+/// How [`open_relative`] opens an entry.
+struct Relative<'a> {
+    /// The rights asked for (`SYNCHRONIZE` is added).
+    access: u32,
+    /// What others may do while the handle lives.
+    share: u32,
+    /// NtCreateFile's options (`FILE_DIRECTORY_FILE`, `FILE_NON_DIRECTORY_FILE`, ...);
+    /// `FILE_OPEN_REPARSE_POINT` and `FILE_SYNCHRONOUS_IO_NONALERT` are always added.
+    options: u32,
+    /// `FILE_OPEN`, `FILE_CREATE`, ...
+    disposition: u32,
+    /// The attributes of an entry made (`FILE_ATTRIBUTE_DIRECTORY` for a folder).
+    attributes: u32,
+    /// The security descriptor of an entry made; none: the one its folder passes on.
+    sd: Option<&'a Descriptor>,
+}
+
+/// The entry `name` in the folder open as `here`, opened (or made) relative to that handle, as
+/// `how` says: NtCreateFile with the handle as its root directory, a link at `name` itself opened
+/// as the link (`FILE_OPEN_REPARSE_POINT`). Only the name is looked up, in that very folder: no
+/// path text is read again and no link above it is followed. A failure is Windows' error code
+/// for the NT status.
+fn open_relative(
+    here: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+    how: &Relative<'_>,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
-        FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+        FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
     use windows_sys::Win32::Foundation::{
         OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
     };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, READ_CONTROL, SYNCHRONIZE,
-    };
+    use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     let mut wide: Vec<u16> = name.encode_wide().collect();
     let bytes = u16::try_from(wide.len() * 2)
@@ -1265,12 +1311,8 @@ fn open_beneath(
         RootDirectory: here.as_raw_handle(),
         ObjectName: &object,
         Attributes: OBJ_CASE_INSENSITIVE,
-        SecurityDescriptor: make.map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
+        SecurityDescriptor: how.sd.map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
         SecurityQualityOfService: std::ptr::null(),
-    };
-    let (disposition, options, kind) = match make {
-        Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
-        None => (FILE_OPEN, 0, 0),
     };
     // SAFETY: a plain structure, all zeros until the call fills it.
     let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
@@ -1280,14 +1322,14 @@ fn open_beneath(
     let status = unsafe {
         NtCreateFile(
             &mut h,
-            READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | SYNCHRONIZE,
+            how.access | SYNCHRONIZE,
             &attributes,
             &mut status_block,
             std::ptr::null(),
-            kind,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            disposition,
-            options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            how.attributes,
+            how.share,
+            how.disposition,
+            how.options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             std::ptr::null(),
             0,
         )
