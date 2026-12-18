@@ -5948,7 +5948,7 @@ pub mod icon {
             SIID_APPLICATION, SIID_DOCNOASSOC, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET,
             SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_IMAGEFILES, SIID_KEY,
             SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS,
-            SIID_USERS, SIID_WARNING, SIID_WORLD,
+            SIID_SHIELD, SIID_USERS, SIID_WARNING, SIID_WORLD,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
@@ -6202,6 +6202,7 @@ pub mod icon {
             assert_eq!(Stock::ImageFiles.siid(), SIID_IMAGEFILES);
             assert_eq!(Stock::Key.siid(), SIID_KEY);
             assert_eq!(Stock::World.siid(), SIID_WORLD);
+            assert_eq!(Stock::Shield.siid(), SIID_SHIELD);
             assert_eq!(Stock::Network.siid(), SIID_MYNETWORK);
             assert_eq!(Stock::Application.siid(), SIID_APPLICATION);
             assert_eq!(Stock::DriveRemovable.siid(), SIID_DRIVEREMOVE);
