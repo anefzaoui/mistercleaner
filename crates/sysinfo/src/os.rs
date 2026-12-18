@@ -200,8 +200,13 @@ pub trait OsSystem {
     fn region(&self) -> Option<String>;
     /// The active power plan's name.
     fn power_plan(&self) -> Option<String>;
-    /// Windows Update's last successful check and install (its COM object), with a time limit.
+    /// Windows Update's last successful check and install (its COM object). It has no time
+    /// limit of its own: it is read on a thread of its own, the page's limit applying.
     fn update_times(&self) -> Result<crate::os_more::UpdateTimes, WmiError>;
+    /// Whether the service `name` is running (the service manager); none when it can't say.
+    fn service_running(&self, name: &str) -> Option<bool>;
+    /// Hibernation as the power manager has it: possible on this PC, and on (its file there).
+    fn hibernation(&self) -> Option<(bool, bool)>;
     /// A WMI query in `namespace` (`root\cimv2`), with a time limit.
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError>;
     /// A WMI method that only reads (Win32_Tpm's `IsReady`), on the object at `path`.
