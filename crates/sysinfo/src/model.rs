@@ -87,6 +87,12 @@ pub mod icon {
         format!("device:{instance}")
     }
 
+    /// A security program by its program file (an antivirus' `pathToSignedProductExe`): the
+    /// program's own icon, or the shell's shield when there is no file to read it from.
+    pub fn security_program(exe: Option<&str>) -> String {
+        format!("security:{}", exe.unwrap_or(""))
+    }
+
     /// A drive letter ("C:") on a kind of drive.
     pub fn volume(letter: &str, kind: crate::live::DriveKind) -> String {
         format!("volume:{}:{letter}\\", kind.name())
