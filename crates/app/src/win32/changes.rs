@@ -1736,3 +1736,26 @@ struct Rule {
 const INHERIT_ONLY: u8 = 0x08;
 /// INHERITED_ACE: the entry was passed on by the folder above.
 const INHERITED: u8 = 0x10;
+
+/// `mask` with its generic rights as a file's (`FILE_GENERIC_*`, `FILE_ALL_ACCESS`).
+fn file_rights(mask: u32) -> u32 {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    };
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const GENERIC_EXECUTE: u32 = 0x2000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    let mut out = mask & !(GENERIC_ALL | GENERIC_EXECUTE | GENERIC_WRITE | GENERIC_READ);
+    for (bit, rights) in [
+        (GENERIC_ALL, FILE_ALL_ACCESS),
+        (GENERIC_EXECUTE, FILE_GENERIC_EXECUTE),
+        (GENERIC_WRITE, FILE_GENERIC_WRITE),
+        (GENERIC_READ, FILE_GENERIC_READ),
+    ] {
+        if mask & bit != 0 {
+            out |= rights;
+        }
+    }
+    out
+}
