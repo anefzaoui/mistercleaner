@@ -98,3 +98,21 @@ pub fn header(ui: &mut Ui, id: Id, cols: &[Column], st: &mut ListState) -> Vec<C
     cells
 }
 
+/// The sort chevron at a cell's right edge, centred on its height: 7 px wide, 4 high, pointing
+/// up for ascending.
+fn chevron(ui: &Ui, r: Rect, asc: bool, c: Color32) {
+    let cx = r.right() - 7.0;
+    let top = (r.center().y - 2.0).floor();
+    for i in 0..4 {
+        let y = top + if asc { i as f32 } else { 3.0 - i as f32 };
+        let half = i as f32;
+        fill_px(
+            ui,
+            Rect::from_min_max(
+                egui::pos2(cx - half, y),
+                egui::pos2(cx + half + 1.0, y + 1.0),
+            ),
+            c,
+        );
+    }
+}
