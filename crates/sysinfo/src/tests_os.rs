@@ -707,6 +707,19 @@ fn values_read_as_people_write_them() {
         os::time_server("time.windows.com,0x9 pool.ntp.org,0x8"),
         "time.windows.com, pool.ntp.org"
     );
+    assert!(os::windows_time_server("time.windows.com,0x9"));
+    assert!(os::windows_time_server("TIME.WINDOWS.COM"));
+    assert!(!os::windows_time_server(
+        "time.windows.com,0x9 pool.ntp.org,0x8"
+    ));
+    assert!(!os::windows_time_server(""));
+    // Hotfix dates as the rest of the page writes them.
+    assert_eq!(os::hotfix_date("12/6/2026"), "2026-12-06");
+    assert_eq!(os::hotfix_date(" 1/31/2011 "), "2011-01-31");
+    // A FILETIME in hex (2011-01-31 00:00 UTC).
+    assert_eq!(os::hotfix_date("01cbc0d9cd994000"), "2011-01-31");
+    assert_eq!(os::hotfix_date("13/1/2026"), "13/1/2026");
+    assert_eq!(os::hotfix_date("soon"), "soon");
     assert_eq!(
         os::paging_text(&[r"C:\pagefile.sys 0 0".into()]),
         r"C:\pagefile.sys: sized by Windows"
