@@ -1,8 +1,9 @@
 //! A list's sort (#111), adapted from Mister Download Manager's (`view_items` and `sort_key`):
 //! a click on a column's header sorts by it, ascending, then descending, then not at all (the
 //! list's own order). Each row's key is worked out once per sort, not at every comparison: a
-//! number where the column shows one (sizes in bytes, counts, dates), else the text in lower
-//! case. Rows without a value ("needs its own code, not yet", "not reported") come last in both
+//! number where the column shows one (sizes in bytes, counts, dates), else the text's sort key
+//! as the user's language sorts text: without regard to case, accented letters with their own,
+//! and numbers inside a name by value, as Explorer sorts names. Rows without a value ("needs its own code, not yet", "not reported") come last in both
 //! directions, and rows with equal keys keep their own order (a stable sort).
 
 use std::cmp::Ordering;
@@ -12,16 +13,21 @@ use std::cmp::Ordering;
 pub enum Key {
     /// A number: sizes in bytes, counts, times.
     Num(f64),
-    /// Text, compared in lower case.
-    Text(String),
+    /// Text, as its sort key ([`Key::text`]), compared byte by byte.
+    Text(Vec<u8>),
     /// No value: after every row that has one, in both directions.
     Missing,
 }
 
 impl Key {
-    /// Text as it sorts: lower-cased once, here.
+    /// Text as it sorts, its key worked out once, here: Windows' sort key for the user's
+    /// language (`win32::sort_key`), else ours ([`plain_key`]).
     pub fn text(s: &str) -> Key {
-        Key::Text(s.to_lowercase())
+        #[cfg(windows)]
+        if let Some(key) = crate::win32::sort_key(s) {
+            return Key::Text(key);
+        }
+        Key::Text(plain_key(s))
     }
 
     /// Two keys of rows that both have a value: numbers by value, text by its letters; a
