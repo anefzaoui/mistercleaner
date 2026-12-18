@@ -2203,6 +2203,10 @@ mod wmi {
             let inner = &*v.Anonymous.Anonymous;
             let u = &inner.Anonymous;
             let vt = inner.vt.0;
+            // A reference (VT_BYREF) points elsewhere: WMI gives none; read as nothing.
+            if vt & 0x4000 != 0 {
+                return Wmi::Null;
+            }
             if vt & 0x2000 != 0 {
                 return Wmi::List(list(u.parray, vt & 0x0FFF));
             }
