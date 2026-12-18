@@ -198,7 +198,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     } else {
         Tab::Applications
     };
-    tree(ui, o, st, tab);
+    tree(ui, p, st, tab);
 
     // Results panel and buttons (white area right of the list).
     let panel = Rect::from_min_max(at(330.0, 103.0), at(998.0, 572.0));
@@ -344,9 +344,12 @@ fn tick_all(ticks: &[bool], items: &[usize]) -> bool {
 /// The tab's tree: its rows from the shared list ([`crate::list`]), painted as the reference
 /// draws them, with its own scroll bar. A click on a name selects; only a check box (or Space)
 /// ticks, and a heading's icon ticks its whole group.
-fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
+fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
+    let o = p.origin();
+    // The tree stretches: its bottom keeps the reference's distance from the window's.
+    let bottom = p.bottom(TREE_BOTTOM);
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
     let tab_ix = st.custom_tab;
     let (rows, ticks) = st.custom.rows(tab);
@@ -360,11 +363,11 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         .map(|r| u8::from(matches!(r, Row::Item { .. })))
         .collect();
     let geo = Geometry {
-        area: Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM)),
-        rows: Rect::from_min_max(at(106.0, TREE_TOP), at(SB_X, TREE_BOTTOM)),
+        area: Rect::from_min_max(at(106.0, 96.0), pos2(p.x(SB_X), bottom)),
+        rows: Rect::from_min_max(at(106.0, TREE_TOP), pos2(p.x(SB_X), bottom)),
         row_h: ROW_H,
         bar: Some((
-            Rect::from_min_max(at(SB_X, TREE_TOP), at(SB_X + SB_W, TREE_BOTTOM)),
+            Rect::from_min_max(at(SB_X, TREE_TOP), pos2(p.x(SB_X + SB_W), bottom)),
             BarShow::Always,
         )),
     };
