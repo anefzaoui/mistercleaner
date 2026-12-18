@@ -778,3 +778,22 @@ impl Head {
     }
 }
 
+#[test]
+fn a_header_click_sorts_then_the_other_way_then_unsorts() {
+    let mut h = Head::new();
+    h.frame(vec![]);
+    h.click(pos2(30.0, 10.0));
+    assert_eq!(h.st.sort, Some((0, true)));
+    h.click(pos2(30.0, 10.0));
+    assert_eq!(h.st.sort, Some((0, false)));
+    h.click(pos2(30.0, 10.0));
+    assert_eq!(h.st.sort, None);
+    // Another column starts at ascending, and the sort moves to it.
+    h.click(pos2(30.0, 10.0));
+    h.click(pos2(90.0, 10.0));
+    assert_eq!(h.st.sort, Some((1, true)));
+    // A column that doesn't sort ignores clicks.
+    h.click(pos2(150.0, 10.0));
+    assert_eq!(h.st.sort, Some((1, true)));
+}
+
