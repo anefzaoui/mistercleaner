@@ -1263,6 +1263,20 @@ impl LiveReader {
     }
 }
 
+// ---- System Info's Operating System, RAM and Motherboard pages (#77): what their readers in
+// mcl-sysinfo (os.rs, ram.rs, board.rs) ask Windows. Only reads. Every call is in a DLL and
+// export Windows 7 SP1 has, but GetFirmwareType and IsWow64Process2, looked up at run time. ----
+
+/// Windows' build number from the registry (7601 is Windows 7 SP1).
+fn build_number() -> u32 {
+    reg_string(
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "CurrentBuildNumber",
+    )
+    .and_then(|b| b.parse().ok())
+    .unwrap_or(0)
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
@@ -3768,7 +3782,7 @@ pub mod icon {
         s.encode_wide().chain(Some(0)).collect()
     }
 
-    fn until_nul(buf: &[u16]) -> String {
+    pub(super) fn until_nul(buf: &[u16]) -> String {
         let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         String::from_utf16_lossy(&buf[..n])
     }
@@ -4338,7 +4352,7 @@ pub mod icon {
     }
 
     /// A device information set, destroyed when dropped.
-    struct DevList(HDEVINFO);
+    pub(super) struct DevList(pub(super) HDEVINFO);
     impl Drop for DevList {
         fn drop(&mut self) {
             // SAFETY: the set is ours and used no more.
@@ -4346,7 +4360,7 @@ pub mod icon {
         }
     }
 
-    fn dev_list(set: HDEVINFO) -> Option<DevList> {
+    pub(super) fn dev_list(set: HDEVINFO) -> Option<DevList> {
         (set != INVALID_HANDLE_VALUE as HDEVINFO && set != 0).then_some(DevList(set))
     }
 
@@ -4419,7 +4433,7 @@ pub mod icon {
 
     /// A function of kernel32 that Windows 7 lacks, found at run time: None where it isn't there.
     /// Never imported, so the program starts on every Windows it supports.
-    fn late(name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
+    pub(super) fn late(name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
         let k = wide(OsStr::new("kernel32.dll"));
         // SAFETY: kernel32 is loaded in every process; the name is NUL-terminated.
         let m: HMODULE = unsafe { GetModuleHandleW(k.as_ptr()) };
