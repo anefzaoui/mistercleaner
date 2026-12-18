@@ -247,7 +247,14 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                     (t.group_text, t.left_bg)
                 };
                 if selected {
-                    px(ui, o.x + GROUP_TEXT_X - 2.0, o.y + y, w + 4.0, ROW_H, t.select);
+                    px(
+                        ui,
+                        o.x + GROUP_TEXT_X - 2.0,
+                        o.y + y,
+                        w + 4.0,
+                        ROW_H,
+                        t.select,
+                    );
                 }
                 text::draw(ui, at(GROUP_TEXT_X, y + 2.0), name, UI_BOLD, fg, bg);
             }
@@ -256,7 +263,14 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             } => {
                 let layout = item_layout(icon.is_some());
                 let on = states.get(i).copied().unwrap_or(false);
-                px(ui, o.x + CHECK_X, o.y + y + 3.0, CHECK_W, CHECK_W, t.box_border);
+                px(
+                    ui,
+                    o.x + CHECK_X,
+                    o.y + y + 3.0,
+                    CHECK_W,
+                    CHECK_W,
+                    t.box_border,
+                );
                 px(
                     ui,
                     o.x + CHECK_X + 1.0,
@@ -267,7 +281,14 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 );
                 if on {
                     for &(dx, dy, len) in TICK {
-                        px(ui, o.x + CHECK_X + 3.0 + dx, o.y + y + 6.0 + dy, len, 1.0, t.tick);
+                        px(
+                            ui,
+                            o.x + CHECK_X + 3.0 + dx,
+                            o.y + y + 6.0 + dy,
+                            len,
+                            1.0,
+                            t.tick,
+                        );
                     }
                 }
                 // The program's or Windows item's own icon, between the check box and the name;
@@ -285,7 +306,14 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 };
                 // The selection covers the name only, 2 px around it, as without an icon.
                 if selected {
-                    px(ui, o.x + layout.text - 2.0, o.y + y, w + 4.0, ROW_H, t.select);
+                    px(
+                        ui,
+                        o.x + layout.text - 2.0,
+                        o.y + y,
+                        w + 4.0,
+                        ROW_H,
+                        t.select,
+                    );
                 }
                 // A long name is cut at the list's edge (its clip), as before.
                 text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
@@ -850,7 +878,14 @@ mod tests {
             }
             match row {
                 Row::Group { name, .. } => {
-                    label_at(&mut im, col(text_x), i64::from(y) + 2, name, UI_BOLD, t.group_text);
+                    label_at(
+                        &mut im,
+                        col(text_x),
+                        i64::from(y) + 2,
+                        name,
+                        UI_BOLD,
+                        t.group_text,
+                    );
                 }
                 Row::Item {
                     label, default_on, ..
@@ -987,7 +1022,11 @@ mod tests {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ctx, |ui| {
-                    custom(ui, Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0)), st);
+                    custom(
+                        ui,
+                        Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0)),
+                        st,
+                    );
                 });
         });
     }
@@ -1035,7 +1074,11 @@ mod tests {
         assert_eq!(st.custom_sel, Some(with));
 
         let before = ticked(&st, without);
-        click(&ctx, &mut st, pos2(item_layout(false).text + 10.0, middle(without)));
+        click(
+            &ctx,
+            &mut st,
+            pos2(item_layout(false).text + 10.0, middle(without)),
+        );
         assert_eq!(ticked(&st, without), !before, "a row without an icon");
     }
 
