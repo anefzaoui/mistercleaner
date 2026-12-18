@@ -243,7 +243,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         Run::Done(report) => {
             progress_bar(ui, o, 1.0);
-            results(ui, o, report, &mut st.custom_results_scroll);
+            results(ui, o, report, &mut st.custom_results);
         }
     }
 
