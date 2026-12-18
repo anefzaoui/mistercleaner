@@ -58,3 +58,9 @@ pub struct Geometry {
     pub bar: Option<(Rect, BarShow)>,
 }
 
+impl Geometry {
+    /// How many whole rows fit.
+    pub fn page(&self) -> usize {
+        ((self.rows.height() / self.row_h).floor() as usize).max(1)
+    }
+
