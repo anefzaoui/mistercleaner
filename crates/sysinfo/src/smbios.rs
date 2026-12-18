@@ -40,7 +40,10 @@ impl Structure {
     /// Filled By O.E.M.", "Default string"...) read as none.
     pub fn string(&self, o: usize) -> Option<String> {
         let n = self.byte(o)? as usize;
-        let s = self.strings.get(n.checked_sub(1)?)?.trim();
+        let s = self.strings.get(n.checked_sub(1)?)?;
+        // The firmware's text can be anything: at most 256 characters, no control characters.
+        let s: String = s.chars().filter(|c| !c.is_control()).take(256).collect();
+        let s = s.trim();
         (!placeholder(s)).then(|| s.to_string())
     }
 }
