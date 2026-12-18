@@ -1825,6 +1825,23 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         })
     }
 
+    fn acpi_table(&self, sig: [u8; 4]) -> Option<bool> {
+        use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
+        use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+        // The provider as Windows spells it ('ACPI'), the table by its signature in memory
+        // order. Asks for the size only: the table's contents (a key) are never read.
+        let acpi = u32::from_be_bytes(*b"ACPI");
+        // SAFETY: no buffer, a zero size: the call only answers how big the table is.
+        let len = unsafe {
+            GetSystemFirmwareTable(acpi, u32::from_le_bytes(sig), std::ptr::null_mut(), 0)
+        };
+        if len > 0 {
+            return Some(true);
+        }
+        // SAFETY: reads this thread's last error, right after the call.
+        (unsafe { GetLastError() } == ERROR_NOT_FOUND).then_some(false)
+    }
+
     fn wmi(
         &self,
         namespace: &str,
