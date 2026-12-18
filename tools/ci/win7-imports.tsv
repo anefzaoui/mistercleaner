@@ -41,6 +41,8 @@ gdi32.dll	CreateCompatibleDC	5.0	docs: sdk-api-src/content/wingdi/nf-wingdi-crea
 gdi32.dll	CreateDIBSection	5.0	docs: sdk-api-src/content/wingdi/nf-wingdi-createdibsection.md (Windows 2000 Professional [desktop apps only])
 gdi32.dll	CreateFontW	5.0	docs: sdk-api-src/content/wingdi/nf-wingdi-createfonta.md (Windows 2000 Professional [desktop apps only])
 gdi32.dll	CreateRectRgn	5.0	docs: sdk-api-src/content/wingdi/nf-wingdi-createrectrgn.md (Windows 2000 Professional [desktop apps only])
+gdi32.dll	D3DKMTCloseAdapter	6.0	the driver docs (github.com/MicrosoftDocs/windows-driver-docs-ddi, wdk-ddi-src/content/d3dkmthk/nf-d3dkmthk-d3dkmtcloseadapter.md): Windows Vista, Gdi32.dll
+gdi32.dll	D3DKMTQueryAdapterInfo	6.0	the driver docs (github.com/MicrosoftDocs/windows-driver-docs-ddi, wdk-ddi-src/content/d3dkmthk/nf-d3dkmthk-d3dkmtqueryadapterinfo.md): Windows Vista (WDDM 1.0), Gdi32.dll
 gdi32.dll	DeleteDC	5.0	docs: sdk-api-src/content/wingdi/nf-wingdi-deletedc.md (Windows 2000 Professional [desktop apps only])
 gdi32.dll	DeleteObject	5.0	docs: sdk-api-src/content/wingdi/nf-wingdi-deleteobject.md (Windows 2000 Professional [desktop apps only])
 gdi32.dll	DescribePixelFormat	5.0	docs: sdk-api-src/content/wingdi/nf-wingdi-describepixelformat.md (Windows 2000 Professional [desktop apps only])
