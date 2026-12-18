@@ -151,7 +151,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             st.custom.find_apps(&wake);
         }
         if let Some(row) = dev_switch("MCL_CUSTOM_SCROLL").and_then(|v| v.parse().ok()) {
-            st.custom_scroll = row;
+            st.custom_lists[st.custom_tab].scroll = row;
         }
         if allowed && analyze {
             st.custom.analyze(&wake);
