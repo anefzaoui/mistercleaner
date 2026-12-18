@@ -105,8 +105,9 @@ impl Parts {
     /// `path`'s parts, as Windows reads the path: a `\\?\` path as it is written; any other with
     /// `/` as `\` and each name's trailing dots and spaces dropped, as Windows drops them.
     /// Refused ([`ErrorKind::Invalid`]): a path that isn't full or isn't valid Unicode (an unpaired
-    /// surrogate), a `.` or `..` part, a device's name (`\\.\…`), an empty name, and a `:` in a
-    /// name: a stream's spelling (`name:stream`, `name::$DATA`) is never taken for the file.
+    /// surrogate), a `.` or `..` part, a device's name (`\\.\…`), an empty name, a NUL (Windows
+    /// would read the name only up to it), and a `:` in a name: a stream's spelling
+    /// (`name:stream`, `name::$DATA`) is never taken for the file.
     fn of(path: &Path) -> SysResult<Parts> {
         if path.to_str().is_none() {
             return Err(invalid("a path that isn't valid Unicode"));
@@ -159,6 +160,9 @@ impl Parts {
             }
             if name.contains(':') {
                 return Err(invalid("a stream's name, not a file's"));
+            }
+            if name.contains('\0') {
+                return Err(invalid("a name with a NUL in it"));
             }
             names.push(OsString::from(name));
         }
