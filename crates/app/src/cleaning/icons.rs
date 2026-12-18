@@ -29,6 +29,7 @@ fn windows_group(name: &str, own: bool) -> Option<Known> {
         kind,
         app_path: app_path.filter(|_| own).map(Into::into),
         exe: Some(exe.into()),
+        stock,
         ..Default::default()
     };
     Some(match name {
@@ -36,13 +37,21 @@ fn windows_group(name: &str, own: bool) -> Option<Known> {
             Kind::Browser,
             Some("msedge.exe"),
             r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+            None,
         ),
+        // Windows 11 has no Internet Explorer: the internet's stock icon then.
         "Internet Explorer" => program(
             Kind::Browser,
             Some("IEXPLORE.EXE"),
             r"%ProgramFiles%\Internet Explorer\iexplore.exe",
+            Some(Stock::World),
         ),
-        "Windows Explorer" => program(name, Kind::SystemTool, None, r"%SystemRoot%\explorer.exe"),
+        "Windows Explorer" => program(
+            Kind::SystemTool,
+            None,
+            r"%SystemRoot%\explorer.exe",
+            Some(Stock::Folder),
+        ),
         _ => return None,
     })
 }
