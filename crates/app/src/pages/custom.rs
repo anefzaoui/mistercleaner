@@ -975,6 +975,70 @@ mod tests {
         assert_eq!(super::super::SUBNAV_TEXT_X - 12.0 - 16.0, 8.0);
     }
 
+    /// One frame of the page at 100 %, in a window of the app's size, with `events`.
+    #[cfg(windows)]
+    fn frame(ctx: &egui::Context, st: &mut PageState, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    custom(ui, Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0)), st);
+                });
+        });
+    }
+
+    /// A left click at `p`: pressed in one frame, let go in the next (egui's click).
+    #[cfg(windows)]
+    fn click(ctx: &egui::Context, st: &mut PageState, p: Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(ctx, st, vec![egui::Event::PointerMoved(p), button(true)]);
+        frame(ctx, st, vec![button(false)]);
+    }
+
+    /// A click on a row's own icon, or on its name now right of the icon, ticks or unticks it
+    /// as a click on its name did before; so does a click on a row without an icon. The page
+    /// runs headless (no window), on the Windows tab, which needs no search.
+    #[cfg(windows)]
+    #[test]
+    fn a_click_on_a_rows_icon_or_its_name_toggles_it() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        frame(&ctx, &mut st, Vec::new());
+        let (rows, _) = st.custom.rows(Tab::Windows);
+        let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H) as usize;
+        let first = |icon: bool| {
+            rows.iter()
+                .take(visible)
+                .position(|r| matches!(r, Row::Item { icon: i, .. } if i.is_some() == icon))
+                .expect("such a row on the first page")
+        };
+        let (with, without) = (first(true), first(false));
+        let ticked = |st: &PageState, i: usize| st.custom.rows(Tab::Windows).1[i];
+        let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
+        let l = item_layout(true);
+
+        let before = ticked(&st, with);
+        click(&ctx, &mut st, pos2(l.icon.unwrap() + 8.0, middle(with)));
+        assert_eq!(ticked(&st, with), !before, "a click on the icon");
+        click(&ctx, &mut st, pos2(l.text + 10.0, middle(with)));
+        assert_eq!(ticked(&st, with), before, "a click on the name");
+        assert_eq!(st.custom_sel, Some(with));
+
+        let before = ticked(&st, without);
+        click(&ctx, &mut st, pos2(item_layout(false).text + 10.0, middle(without)));
+        assert_eq!(ticked(&st, without), !before, "a row without an icon");
+    }
+
     /// The group rows don't move: icon in the left column, bold name at the check boxes' x.
     #[test]
     fn group_rows_keep_their_place() {
