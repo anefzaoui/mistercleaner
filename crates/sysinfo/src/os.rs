@@ -1749,8 +1749,11 @@ fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section
     s
 }
 
-fn updates(slow: Got<'_, OsSlow>) -> Section {
+fn updates(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
     let mut s = Section::new("Updates");
+    for r in crate::os_more::update_rows(&f.more, slow) {
+        s = s.row(r);
+    }
     match slow.get().map(|s| &s.hotfixes) {
         Some(Ok(list)) => {
             s = s.row(Row::new(
