@@ -907,3 +907,26 @@ pub fn update_rows(m: &More, slow: Got<'_, OsSlow>) -> Vec<Row> {
     ]
 }
 
+/// Languages installed, the user's input languages, code pages and region.
+pub fn language_rows(m: &More) -> Vec<Row> {
+    vec![
+        if m.ui_languages.is_empty() {
+            Row::missing("Display languages installed", "Windows doesn't say")
+        } else {
+            Row::new("Display languages installed", m.ui_languages.join(", "))
+        },
+        if m.input_languages.is_empty() {
+            Row::missing("Input languages", "none set for this user")
+        } else {
+            Row::new("Input languages", m.input_languages.join("; "))
+        }
+        .hint("The keyboard languages this user switches between, in order."),
+        match m.code_pages {
+            (0, 0) => Row::missing("Code pages", "Windows doesn't say"),
+            (a, o) => Row::new("Code pages", format!("ANSI {a}, OEM {o}"))
+                .hint("The character sets older programs and the command prompt use."),
+        },
+        row("Country or region", m.region.clone(), "Windows doesn't say").private(),
+    ]
+}
+
