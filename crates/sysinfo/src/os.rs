@@ -1225,3 +1225,222 @@ fn owner(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
             "none (not joined to a domain)",
         ))
 }
+
+// Code integrity's options (SYSTEM_CODEINTEGRITY_INFORMATION).
+const CI_TESTSIGN: u32 = 0x02;
+const CI_DEBUGMODE: u32 = 0x80;
+const CI_HVCI_KMCI_ENABLED: u32 = 0x400;
+
+fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+    let mut s = Section::new("Security");
+    s = s.row(match f.secure_boot {
+        _ if f.win7() => Row::missing("Secure Boot", "not supported by Windows 7"),
+        _ if f.firmware == Firmware::Bios => {
+            Row::new("Secure Boot", "off (it needs UEFI firmware)")
+        }
+        Some(on) => Row::new("Secure Boot", if on { "on" } else { "off" }),
+        None => Row::missing("Secure Boot", "not supported by this firmware"),
+    }
+    .hint("The firmware starts only signed boot programs, so malware can't load before Windows."));
+
+    // ---- TPM ----
+    s = s.row(slow_row(
+        "TPM",
+        slow,
+        |s| &s.tpm,
+        |t| match t {
+            None => Row::new("TPM", "none found"),
+            Some(t) => {
+                let ver = t
+                    .spec
+                    .as_deref()
+                    .and_then(|v| v.split(',').next())
+                    .map(|v| v.trim().to_string());
+                let state = match (t.enabled, t.activated) {
+                    (Some(false), _) => "present, off in the firmware",
+                    (_, Some(false)) => "present, not activated",
+                    _ => "present and on",
+                };
+                Row::new(
+                    "TPM",
+                    match ver {
+                        Some(v) => format!("version {v}, {state}"),
+                        None => state.to_string(),
+                    },
+                )
+                .hint("A security chip (or the processor's firmware) that keeps keys: BitLocker and Windows 11 use it.")
+            }
+        },
+    ));
+    if let Some(Ok(Some(t))) = slow.get().map(|s| &s.tpm) {
+        s = s
+            .row(Row::new(
+                "TPM ready",
+                match t.ready {
+                    Some(true) => "yes",
+                    Some(false) => "no",
+                    None => "not reported",
+                },
+            ).hint("Ready for Windows to use: on, activated and taken by Windows."))
+            .row(row("TPM maker", t.maker.clone(), "not reported"))
+            .row(row("TPM firmware", t.maker_version.clone(), "not reported"))
+            .row(row("TPM specification", t.spec.clone(), "not reported"))
+            .row(Row::new(
+                "TPM owned by Windows",
+                match t.owned {
+                    Some(true) => "yes",
+                    Some(false) => "no",
+                    None => "not reported",
+                },
+            ));
+    }
+
+    // ---- BitLocker ----
+    match slow.get().map(|s| &s.bitlocker) {
+        Some(Ok(list)) if !list.is_empty() => {
+            for e in list {
+                let label = match &e.letter {
+                    Some(l) => format!("BitLocker on {l}"),
+                    None => "BitLocker on a volume without a letter".into(),
+                };
+                s = s.row(Row::new(label, bitlocker_text(e)));
+            }
+        }
+        Some(Ok(_)) => s = s.row(Row::new("BitLocker", "no volume can use it")),
+        Some(Err(WmiError::Missing)) => {
+            s = s.row(Row::missing(
+                "BitLocker",
+                "not available on this edition of Windows",
+            ))
+        }
+        Some(Err(e)) => s = s.row(Row::missing("BitLocker", e.why())),
+        None => s = s.row(Row::missing("BitLocker", slow.why())),
+    }
+
+    // ---- Virtualization-based security ----
+    let ci = f.code_integrity.unwrap_or(0);
+    match slow.get().map(|s| &s.device_guard) {
+        _ if f.win7() => {
+            s = s.row(Row::missing("Virtualization-based security", NO_WIN7));
+        }
+        Some(Ok(Some(g))) => {
+            let state = match g.vbs {
+                Some(0) => "off",
+                Some(1) => "on, not running",
+                Some(2) => "running",
+                _ => "not reported",
+            };
+            s = s.row(Row::new("Virtualization-based security", state).hint(
+                "Windows keeps its most sensitive parts in a part of memory the hypervisor walls off.",
+            ));
+            let on = |n: i64| {
+                if g.running.contains(&n) {
+                    "running"
+                } else if g.configured.contains(&n) {
+                    "on, not running"
+                } else {
+                    "off"
+                }
+            };
+            s = s
+                .row(Row::new("Memory integrity", on(2)).hint(
+                    "Hypervisor-protected code integrity (HVCI): only signed drivers can run in the kernel.",
+                ))
+                .row(Row::new("Credential Guard", on(1)).hint(
+                    "Keeps sign-in secrets where malware can't read them.",
+                ))
+                .row(Row::new("System Guard", on(3)));
+            let others: Vec<Chip> = g
+                .running
+                .iter()
+                .filter(|n| !matches!(n, 1..=3))
+                .filter_map(|n| guard_service(*n))
+                .map(|n| Chip::on_off(n, true))
+                .collect();
+            if !others.is_empty() {
+                s = s.chips("Other services running", others);
+            }
+            let avail: Vec<Chip> = g
+                .available
+                .iter()
+                .filter_map(|n| {
+                    Some(Chip::plain(match n {
+                        1 => "Hypervisor support",
+                        2 => "Secure Boot",
+                        3 => "DMA protection",
+                        4 => "Secure memory overwrite",
+                        5 => "NX protections",
+                        6 => "SMM mitigations",
+                        7 => "MBEC/GMET",
+                        8 => "APIC virtualization",
+                        _ => return None,
+                    }))
+                })
+                .collect();
+            if !avail.is_empty() {
+                s = s
+                    .chips("Hardware offers", avail)
+                    .chips_hint("What this PC's hardware gives virtualization-based security.");
+            }
+        }
+        other => {
+            // No WMI answer: the kernel's own flags still tell memory integrity.
+            let why = match other {
+                Some(Ok(None)) => "not reported".to_string(),
+                Some(Err(e)) => e.why(),
+                _ => slow.why().to_string(),
+            };
+            s = s.row(Row::missing("Virtualization-based security", why));
+            s = s.row(Row::new(
+                "Memory integrity",
+                if ci & CI_HVCI_KMCI_ENABLED != 0 {
+                    "running"
+                } else {
+                    "off"
+                },
+            ));
+        }
+    }
+    s = s.row(match f.dma_protection {
+        Some(on) => Row::new("Kernel DMA protection", if on { "on" } else { "off" }).hint(
+            "Stops devices plugged in (Thunderbolt, USB4) from reading memory before Windows allows them.",
+        ),
+        None if f.win7() => Row::missing("Kernel DMA protection", NO_WIN7),
+        None => Row::missing("Kernel DMA protection", "not available before Windows 10 1803"),
+    });
+    s = s.row(match f.lsa_protection {
+        Some(0) => Row::new("LSA protection", "off"),
+        Some(_) => Row::new("LSA protection", "on"),
+        None => Row::new("LSA protection", "off (not set)"),
+    }
+    .hint("Runs the process that checks passwords as a protected one."));
+    s = s.row(match f.smart_app_control {
+        Some(0) => Row::new("Smart App Control", "off"),
+        Some(1) => Row::new("Smart App Control", "on"),
+        Some(2) => Row::new("Smart App Control", "evaluation"),
+        Some(n) => Row::new("Smart App Control", format!("unknown state ({n})")),
+        None if f.build() >= 22621 => Row::new("Smart App Control", "off (not set)"),
+        None => Row::missing("Smart App Control", "not available before Windows 11 22H2"),
+    });
+    s = s.row(row("User Account Control", uac_text(&f.uac), "not reported").hint(
+        "How Windows asks before a program makes changes as administrator.",
+    ));
+    s = s.row(row(
+        "Data Execution Prevention",
+        f.dep.map(|d| dep_text(d).to_string()),
+        "not reported",
+    ).hint("Stops code from running from memory meant for data."));
+    s = s.row(Row::new(
+        "Test signing",
+        if ci & CI_TESTSIGN != 0 { "on" } else { "off" },
+    ).hint("On, Windows loads drivers signed with test certificates."));
+    s = s.row(Row::new(
+        "Kernel debugging",
+        if ci & CI_DEBUGMODE != 0 { "on" } else { "off" },
+    ));
+    s.row(match f.developer_mode {
+        Some(1) => Row::new("Developer Mode", "on"),
+        _ if f.win10() => Row::new("Developer Mode", "off"),
+        _ => Row::missing("Developer Mode", "not available before Windows 10"),
+    })
+}
