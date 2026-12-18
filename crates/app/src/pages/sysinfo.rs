@@ -398,4 +398,29 @@ mod tests {
     fn quiet() -> Box<dyn FnMut() -> Live> {
         Box::new(Live::default)
     }
+
+    /// A live reader that panics is caught (so the crash reports log it and report nothing),
+    /// its thread lets go of `running`, and the next frame starts a new one that reads.
+    #[test]
+    fn a_live_reader_that_panics_is_started_again() {
+        let s = Sampler {
+            shared: Arc::default(),
+            make: panics_once,
+        };
+        let ctx = egui::Context::default();
+        s.seen(&ctx);
+        wait("the failure", || {
+            s.shared.failures.load(Ordering::SeqCst) == 1
+                && !s.shared.running.load(Ordering::SeqCst)
+        });
+        assert!(
+            CAUGHT.load(Ordering::SeqCst),
+            "the panic wasn't caught: it would be reported as a crash"
+        );
+        assert_eq!(s.latest().0, 0);
+        s.seen(&ctx);
+        wait("a sample from the new thread", || s.latest().0 >= 1);
+        assert_eq!(s.latest().1.and_then(|l| l.uptime_s), Some(7));
+        unseen(&s);
+    }
 }
