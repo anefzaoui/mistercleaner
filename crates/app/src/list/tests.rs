@@ -916,6 +916,19 @@ fn the_active_row_told_is_one_screen_readers_can_reach() {
     assert_eq!(active(&h), Some(first));
 }
 
+/// A tree whose levels run short of its rows (a page still filling them) is told without harm.
+#[test]
+fn a_tree_with_fewer_levels_than_rows_is_told_without_harm() {
+    let mut h = Harness::new(3);
+    h.levels = vec![0, 1];
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let all = nodes(&h);
+    let last = &all[&access::row_id(Harness::id(), 2).accesskit_id()];
+    assert_eq!(last.position_in_set(), Some(2));
+}
+
 #[test]
 fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
     use egui::accesskit::Role;
