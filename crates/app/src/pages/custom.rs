@@ -251,7 +251,11 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     }
 
     let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
-    let analyze = Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0));
+    // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
+    let analyze = Rect::from_min_max(
+        pos2(p.x(330.0), p.bottom(582.0)),
+        pos2(p.x(451.0), p.bottom(614.0)),
+    );
     if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
         if !busy {
             // A new Analyze: new rows, the same sort.
@@ -262,13 +266,16 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
     button_off(
         ui,
-        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
+        Rect::from_min_max(
+            pos2(p.right(877.0), p.bottom(582.0)),
+            pos2(p.right(998.0), p.bottom(614.0)),
+        ),
         "Run Cleaner",
     );
     text::draw_right(
         ui,
-        o.x + 867.0,
-        o.y + 591.0,
+        p.right(867.0),
+        p.bottom(591.0),
         "Run Cleaner isn't available yet.",
         UI,
         t.panel_dim,
