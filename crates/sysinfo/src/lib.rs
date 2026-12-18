@@ -10,6 +10,7 @@ pub mod fmt;
 pub mod jedec;
 pub mod live;
 pub mod model;
+pub mod pci;
 pub mod select;
 pub mod smbios;
 pub mod summary;
