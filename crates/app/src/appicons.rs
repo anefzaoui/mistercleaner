@@ -620,6 +620,13 @@ pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
         else {
             continue;
         };
+        // A plain file of a sane size: never a link (it could lead anywhere) or a huge file.
+        let Ok(md) = std::fs::symlink_metadata(e.path()) else {
+            continue;
+        };
+        if !md.is_file() || md.len() > MAX_IMAGE_FILE {
+            continue;
+        }
         let q: Vec<&str> = middle.split('_').filter(|q| !q.is_empty()).collect();
         if q.iter()
             .any(|q| q.starts_with("contrast-") && *q != "contrast-standard")
