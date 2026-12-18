@@ -755,6 +755,8 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         menu: &[Command::Copy],
         take_keys: false,
     };
+    // The rows whose names stop short of the numbers: where each name starts.
+    let mut cut: Vec<(usize, Pos2)> = Vec::new();
     let out = list::show(ui, st, &list, |ui, row| {
         let f = &report.findings[row.id];
         let y = row.rect.top() - o.y;
@@ -774,19 +776,26 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
             .intersect(clip),
         );
         let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, bg);
+        let mut end = cell.max.x;
         // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
         // be short, and a "0 bytes" may not mean empty.
         if f.skipped > 0 {
-            text::draw(
+            end = text::draw(
                 ui,
                 pos2(cell.max.x + 6.0, o.y + y + 2.0),
                 &format!("({} skipped)", count_text(f.skipped)),
                 UI,
                 dim,
                 bg,
-            );
+            )
+            .max
+            .x;
         }
         ui.set_clip_rect(clip);
+        row.ends_at(ui, end.min(o.x + COL_SIZE - shift - 80.0));
+        if end > o.x + COL_SIZE - shift - 80.0 {
+            cut.push((row.id, o + vec2(345.0, y + 2.0)));
+        }
         if f.not_yet {
             text::draw_right(
                 ui,
