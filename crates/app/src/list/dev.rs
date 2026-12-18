@@ -7,11 +7,14 @@
 //! - `MCL_LIST_HOVER=<row>`: that row drawn as under the pointer;
 //! - `MCL_LIST_KEYS=marks`: the list has the keys and shows its focus mark, as after a key;
 //!   `off`: another control has the keys (the quieter selection);
-//! - `MCL_LIST_MENU=1`: the context menu open on the focused row, the list having the keys.
+//! - `MCL_LIST_MENU=1`: the context menu open on the focused row, the list having the keys;
+//! - `MCL_LIST_TIP=1`: the whole text of the row `MCL_LIST_HOVER` names, if the page cut it;
+//! - `MCL_LIST_BOX=x0,y0,x1,y1`: a selection box dragged from (x0, y0) to (x1, y1), in window
+//!   points, held there.
 
 use egui::{Id, Ui};
 
-use super::{ListState, Pick};
+use super::{ListState, Marquee, Pick};
 
 fn switch(name: &str) -> Option<String> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
@@ -54,6 +57,18 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
             }
         }
         st.dev_menu = switch("MCL_LIST_MENU").as_deref() == Some("1");
+        st.dev_tip = switch("MCL_LIST_TIP").as_deref() == Some("1");
+        if let Some([x0, y0, x1, y1]) = switch("MCL_LIST_BOX").and_then(|v| points(&v)) {
+            // As a press on blank space and a drag: rows counted from the list's first row.
+            let (top, row_h) = st.dev_rows;
+            st.marquee = Some(Marquee {
+                x: x0,
+                row: st.scroll as f32 + (y0 - top) / row_h,
+                base: Vec::new(),
+            });
+            st.dev_box = Some(egui::pos2(x1, y1));
+            super::take_keys(ui, id);
+        }
         if st.dev_menu || switch("MCL_LIST_KEYS").as_deref() == Some("marks") {
             // As a right-click or a key does: the list has the keys.
             super::take_keys(ui, id);
@@ -68,6 +83,15 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     }
 }
 
+/// Four numbers as `x0,y0,x1,y1` give them.
+fn points(spec: &str) -> Option<[f32; 4]> {
+    let v: Vec<f32> = spec
+        .split(',')
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    v.try_into().ok()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -75,5 +99,11 @@ mod tests {
         assert_eq!(super::rows("3,5-7"), [3, 5, 6, 7]);
         assert_eq!(super::rows(" 1 , x, 2-2"), [1, 2]);
         assert!(super::rows("").is_empty());
+    }
+
+    #[test]
+    fn a_box_is_read_as_four_numbers() {
+        assert_eq!(super::points("1, 2,3,4.5"), Some([1.0, 2.0, 3.0, 4.5]));
+        assert_eq!(super::points("1,2,3"), None);
     }
 }
