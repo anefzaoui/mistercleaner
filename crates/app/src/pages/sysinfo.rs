@@ -296,7 +296,7 @@ impl State {
                     "summary" => summary::page(&basics, cpu, live.as_ref()),
                     "cpu" => match cpu.facts() {
                         Some(f) => cpu::page(f),
-                        None => reading("cpu", "CPU"),
+                        None => waiting("cpu", "CPU", cpu.missing()),
                     },
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
@@ -305,14 +305,13 @@ impl State {
     }
 }
 
-/// A page whose facts are still being read.
-fn reading(id: &str, title: &str) -> Page {
+/// A page whose facts are still being read, or couldn't be: `why` says which.
+fn waiting(id: &str, title: &str, why: &str) -> Page {
     Page {
         id: id.into(),
         title: title.into(),
         sections: vec![
-            mcl_sysinfo::Section::new("Overview")
-                .row(mcl_sysinfo::Row::missing("Processor", summary::READING)),
+            mcl_sysinfo::Section::new("Overview").row(mcl_sysinfo::Row::missing("Processor", why)),
         ],
     }
 }
