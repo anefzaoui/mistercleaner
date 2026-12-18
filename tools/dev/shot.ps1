@@ -12,6 +12,15 @@
 param([Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)][string]$Out,
   [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog, [string]$Size = "")
 $ErrorActionPreference = "Stop"
+# The window, frame and all, has to stay on the test monitor (1920x1080 at 100 %): a larger one
+# would reach onto the monitors next to it, where people work. Checked before anything is set up.
+if ($Size) {
+  $z = if ($env:MCL_ZOOM) { [double]$env:MCL_ZOOM } else { 1.0 }
+  $wh = @($Size -split "[xX]" | ForEach-Object { [double]$_.Trim() })
+  if ($wh.Count -ne 2 -or $wh[0] * $z -gt 1880 -or $wh[1] * $z -gt 1000) {
+    throw "-Size $Size at zoom $z doesn't fit the test monitor (at most 1880x1000 pixels)"
+  }
+}
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $PSScriptRoot "env.ps1")
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root "target" }
@@ -53,16 +62,7 @@ $env:MCL_DATA_DIR = $data
 # never brought forward by a second launch.
 $env:MCL_POS = "-1900,-1060"
 $env:MCL_NO_FOREGROUND = "1"
-if ($Size) {
-  # The window, frame and all, has to stay on the test monitor (1920x1080 at 100 %): a larger one
-  # would reach onto the monitors next to it, where people work.
-  $z = if ($env:MCL_ZOOM) { [double]$env:MCL_ZOOM } else { 1.0 }
-  $wh = @($Size -split "[xX]" | ForEach-Object { [double]$_.Trim() })
-  if ($wh.Count -ne 2 -or $wh[0] * $z -gt 1880 -or $wh[1] * $z -gt 1000) {
-    throw "-Size $Size at zoom $z doesn't fit the test monitor (at most 1880x1000 pixels)"
-  }
-  $env:MCL_SIZE = $Size
-}
+if ($Size) { $env:MCL_SIZE = $Size }
 $p = $null
 try {
   $p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru
