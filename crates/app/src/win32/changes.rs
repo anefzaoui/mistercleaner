@@ -1486,3 +1486,19 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     target.set_len(n).map_err(fail)?;
     Ok(n)
 }
+
+/// The folders a move or a copy made on its way to its destination, held (with `DELETE`) to be
+/// removed again if it fails: a method that fails leaves things as it found them.
+#[derive(Default)]
+struct Made(Vec<OwnedHandle>);
+
+impl Made {
+    /// What was made removed again, deepest first (best effort: a folder something was put in
+    /// meanwhile stays).
+    fn undo(self) {
+        for h in self.0.into_iter().rev() {
+            let _ = mark_deleted(&h);
+            drop(h);
+        }
+    }
+}
