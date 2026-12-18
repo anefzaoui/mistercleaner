@@ -21,6 +21,9 @@ pub struct Live {
     pub gpus: Vec<Gpu>,
     pub nets: Vec<Net>,
     pub battery: Option<Battery>,
+    /// The live values couldn't be read and won't be (their reader failed and was given up):
+    /// the rows waiting for them say so instead of "reading...". The other fields are empty.
+    pub failed: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
