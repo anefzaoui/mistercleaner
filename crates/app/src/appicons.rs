@@ -884,6 +884,15 @@ pub fn bundled(kind: Kind, px: u32) -> Pixels {
     }
 }
 
+/// COM on this thread while the guard lives (win32.rs `icon::Com`).
+#[cfg(windows)]
+fn com() -> crate::win32::icon::Com {
+    crate::win32::icon::Com::init()
+}
+
+#[cfg(not(windows))]
+fn com() {}
+
 // ---- The cache and the loader's thread. ----
 
 /// One icon in the cache: a source at a size in physical pixels.
@@ -1187,6 +1196,9 @@ fn work(
     budget: usize,
     max_entries: usize,
 ) {
+    // COM for the shell's calls, from the thread's start until its work returns: on this stack,
+    // so it ends here and not in a thread-local's destructor.
+    let _com = com();
     loop {
         let job = {
             let Some(sh) = shared.upgrade() else {
