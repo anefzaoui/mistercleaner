@@ -84,3 +84,46 @@ PINS = [
     },
 ]
 
+
+
+def fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "mcl-ci-check"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def files_of(data, prefix):
+    """A .tar.gz's regular files under `prefix`, by their path below it; other entries refused."""
+    files, problems = {}, []
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        for m in tar.getmembers():
+            if m.isdir() and m.name + "/" == prefix:
+                continue
+            if not m.name.startswith(prefix):
+                problems.append(f"{m.name}: outside {prefix}")
+            elif m.isfile():
+                files[m.name[len(prefix):]] = tar.extractfile(m).read()
+            elif not m.isdir():
+                problems.append(f"{m.name}: neither a file nor a folder")
+        comment = tar.pax_headers.get("comment")
+    return files, problems, comment
+
+
+def without_changes(text):
+    """lib.rs without the fork's header comment and arms; the arms taken out, in order."""
+    lines = text.splitlines(keepends=True)
+    i = 0
+    while i < len(lines) and lines[i].startswith("//"):
+        i += 1
+    if i and i < len(lines) and lines[i].strip() == "":
+        i += 1
+    body = "".join(lines[i:])
+    taken = []
+    marker = "    // Windows 7's build: combase.dll's functions from ole32.dll"
+    while marker in body:
+        start = body.index(marker)
+        end = body.index("    );\n", start) + len("    );\n")
+        taken.append(body[start:end])
+        body = body[:start] + body[end:]
+    return body, taken
+
