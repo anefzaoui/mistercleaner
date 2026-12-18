@@ -238,3 +238,14 @@ fn a_click_on_a_name_selects_the_row_and_ticks_nothing() {
     assert!(h.has_keys(), "the click gave the list the keys");
 }
 
+#[test]
+fn only_the_check_box_ticks_and_the_selection_stays() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    let out = h.click(at_row(3, 0, 8.0));
+    assert_eq!(out.box_clicked, Some(3));
+    assert_eq!(h.selected(), [1], "the box doesn't select");
+    assert_eq!(h.st.sel.focus(), Some(3), "the focus moves to it");
+}
+
