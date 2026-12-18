@@ -490,6 +490,55 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
 
 // ---- Reading files: packaged apps' logos and browser extensions' icons. ----
 
+/// The largest manifest read (`AppxManifest.xml`, `manifest.json`): real ones are a few KiB.
+const MAX_MANIFEST: u64 = 1 << 20;
+/// The largest image file read: a 1024 px PNG is well under it.
+const MAX_IMAGE_FILE: u64 = 4 << 20;
+/// The largest image side decoded: more than any list asks (256 px), with room to reduce from.
+const MAX_SIDE: u32 = 1024;
+
+/// A file's bytes, or None when it is larger than `cap` (or can't be read): nothing reads a
+/// file without bound.
+fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(path).ok()?;
+    if f.metadata().ok()?.len() > cap {
+        return None;
+    }
+    let mut out = Vec::new();
+    f.take(cap + 1).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= cap).then_some(out)
+}
+
+/// A manifest's text, its size capped, a byte-order mark taken off.
+fn read_manifest(path: &Path) -> Option<String> {
+    let bytes = read_capped(path, MAX_MANIFEST)?;
+    let text = String::from_utf8_lossy(&bytes);
+    Some(text.trim_start_matches('\u{feff}').to_string())
+}
+
+/// `rel`, a path a manifest names relative to its folder, joined to `dir`; None when it could
+/// lead out of it: an absolute path or a drive, a UNC or device prefix, a `:` (a drive or a
+/// stream), a `..`. One leading `/` is allowed (Chrome's "/icons/a.png" means the extension's
+/// own root). The joined path, its links resolved, must still be under `dir`.
+pub fn inside(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let rel = rel.trim();
+    let rel = rel.strip_prefix(['/', '\\']).unwrap_or(rel);
+    if rel.is_empty()
+        || rel.starts_with(['/', '\\'])
+        || rel.contains(':')
+        || rel.split(['/', '\\']).any(|c| c == "..")
+    {
+        return None;
+    }
+    let joined = dir.join(rel);
+    let (d, j) = (
+        std::fs::canonicalize(dir).ok()?,
+        std::fs::canonicalize(&joined).ok()?,
+    );
+    j.starts_with(&d).then_some(joined)
+}
+
 /// The value of the first `name="…"` attribute in `xml` (a whole attribute name, not the end of
 /// a longer one).
 fn attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
