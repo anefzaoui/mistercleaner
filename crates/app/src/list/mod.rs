@@ -495,6 +495,7 @@ pub fn show(
             .is_some_and(|(_, end)| o.x > *end),
     };
     if !eaten
+        && n > 0
         && st.menu.is_none()
         && resp.drag_started()
         && let Some(o) = ui.input(|i| i.pointer.press_origin())
