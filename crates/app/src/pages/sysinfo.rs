@@ -33,7 +33,8 @@ use mcl_sysinfo::Page;
 use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
-use mcl_sysinfo::os::{self, OsFacts, OsSlow};
+use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
+use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
