@@ -38,7 +38,9 @@ cargo test --workspace
 A change to Windows calls (`win32.rs`), a dependency or the build's settings is also built for
 Windows 7 ([docs/windows-7.md](../../../docs/windows-7.md)): its x86 check compiles 32-bit, where
 a reference into a struct only 32-bit Windows packs is an error, and the import check fails on a
-function Windows 7 SP1 lacks (CI's `windows-7` job runs both).
+function Windows 7 SP1 lacks (CI's `windows-7` job runs both). CI builds without link-time
+optimisation (`CARGO_PROFILE_RELEASE_LTO=off`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`), which
+keeps more imports: set both to check what CI checks.
 
 ```
 tools/win7/cargo.ps1 -Arch x86 check --locked --workspace --all-targets
