@@ -379,3 +379,17 @@ pub struct Antivirus {
     pub state: Option<i64>,
 }
 
+/// Defender's status (`MSFT_MpComputerStatus`, Windows 8 on).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Defender {
+    pub service: Option<bool>,
+    pub antivirus: Option<bool>,
+    pub realtime: Option<bool>,
+    pub tamper: Option<bool>,
+    pub signatures: Option<String>,
+    /// When its signatures were last updated (seconds since 1970).
+    pub updated: Option<i64>,
+    pub engine: Option<String>,
+    pub product: Option<String>,
+}
+
