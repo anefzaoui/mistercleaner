@@ -2389,3 +2389,23 @@ fn key_names(key: &RegKey) -> SysResult<Vec<&str>> {
     }
     Ok(names)
 }
+
+impl System for Win32System {
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    fn user_sid(&self) -> SysResult<String> {
+        super::user_sid()
+            .ok_or_else(|| SysError::new(ErrorKind::Other, "the account's SID couldn't be read"))
+    }
+
+    // ---- Registry ----
+
+    fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {
+        match open_key(key, 0)? {
+            Some(h) => query_value(&h, name),
+            None => Ok(None),
+        }
+    }
+}
