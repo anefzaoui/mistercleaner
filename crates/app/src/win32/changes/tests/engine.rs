@@ -167,3 +167,47 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
     }
     out
 }
+
+#[test]
+fn a_batch_is_made_undone_exactly_and_purged() {
+    let w = World::new();
+    w.fill();
+    let before = w.state();
+    let (mut engine, recovery) = Engine::open(w.system(), w.config()).expect("engine opens");
+    assert!(recovery.found.is_empty() && recovery.interrupted.is_empty());
+    let preview = engine.preview("Test", w.changes());
+    for item in preview.items() {
+        assert_eq!(item.action, Action::Apply, "{}", item.text());
+    }
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+    let work = w.work();
+    assert!(!work.join("item").exists() && !work.join("a.txt").exists());
+    assert_eq!(std::fs::metadata(work.join("t.log")).unwrap().len(), 0);
+    let sys = Win32System::new();
+    assert_eq!(sys.reg_value(&w.key, "gone").unwrap(), None);
+    assert_eq!(sys.reg_key(&w.key.child("tree")).unwrap(), None);
+    assert_eq!(
+        sys.reg_value(&w.key, "new").unwrap(),
+        Some(value(1, &sz("new")))
+    );
+    // Undone: everything exactly as it was, rights, times and attributes included.
+    let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(w.state(), before);
+    // Made again, then purged: the holding area keeps nothing.
+    let preview = engine.preview("Again", w.changes());
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
+    let purged = engine
+        .purge(SystemTime::now() + Duration::from_secs(3600))
+        .expect("purge runs");
+    assert!(purged.failed.is_empty(), "{:?}", purged.failed);
+    assert!(!purged.purged.is_empty());
+    assert_eq!(files_in(engine.holding_dir()), Vec::<PathBuf>::new());
+    // Nothing outside was touched through the junction the removed folder held.
+    assert_eq!(
+        std::fs::read(w.root().join("outside").join("keep.txt")).unwrap(),
+        b"keep"
+    );
+}
