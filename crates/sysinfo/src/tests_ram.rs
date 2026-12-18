@@ -6,8 +6,8 @@ use crate::jedec;
 use crate::live::{Live, Memory, Perf};
 use crate::model::icon;
 use crate::ram::{self, RamSystem};
-use crate::summary;
 use crate::smbios;
+use crate::summary;
 use crate::summary::Got;
 use crate::testdata::{St, rsmb};
 use crate::*;
@@ -70,7 +70,10 @@ fn table() -> Vec<u8> {
             module("DIMM_B2", "BANK 1", "SERIAL-B2"),
             empty("DIMM_B1", "BANK 1"),
             // A graphics card's memory: not the PC's.
-            St::new(16, 0x17).handle(0x30).byte(0x05, 0x04).word(0x0D, 1),
+            St::new(16, 0x17)
+                .handle(0x30)
+                .byte(0x05, 0x04)
+                .word(0x0D, 1),
             St::new(19, 0x1F)
                 .dword(0x04, 0)
                 .dword(0x08, 32 * 1024 * 1024 - 1)
@@ -90,8 +93,15 @@ fn a_modules_record_reads_every_field() {
     assert_eq!(m.form, Some("DIMM"));
     assert_eq!((m.speed, m.configured_speed), (Some(3600), Some(3200)));
     assert_eq!(m.rank, Some(2));
-    assert_eq!((m.voltage_min, m.voltage_max, m.voltage), (Some(1200), Some(1350), Some(1350)));
-    assert_eq!(m.part_number.as_deref(), Some("KF3600C18D4/16GX"), "padding trimmed");
+    assert_eq!(
+        (m.voltage_min, m.voltage_max, m.voltage),
+        (Some(1200), Some(1350), Some(1350))
+    );
+    assert_eq!(
+        m.part_number.as_deref(),
+        Some("KF3600C18D4/16GX"),
+        "padding trimmed"
+    );
     assert_eq!(m.array, Some(0x10));
     let a = &smbios::arrays(&t)[0];
     assert_eq!(a.max_capacity, Some(128 * GB), "the 2.7 extended field");
@@ -144,7 +154,10 @@ fn jedec_codes_name_the_maker() {
         jedec::name(None, Some((0, 0x2C))).as_deref(),
         Some("Micron (JEDEC 802C)")
     );
-    assert_eq!(jedec::name(None, Some((9, 0x01))).as_deref(), Some("JEDEC 8901"));
+    assert_eq!(
+        jedec::name(None, Some((9, 0x01))).as_deref(),
+        Some("JEDEC 8901")
+    );
     assert_eq!(jedec::name(None, None), None);
 }
 
@@ -158,7 +171,10 @@ fn channels_are_inferred_from_the_slot_names() {
     };
     assert_eq!(ram::channel(&m("DIMM_A1", "BANK 0")).as_deref(), Some("A"));
     assert_eq!(ram::channel(&m("DIMMB2", "BANK 1")).as_deref(), Some("B"));
-    assert_eq!(ram::channel(&m("DIMM 0", "P0 CHANNEL A")).as_deref(), Some("A"));
+    assert_eq!(
+        ram::channel(&m("DIMM 0", "P0 CHANNEL A")).as_deref(),
+        Some("A")
+    );
     assert_eq!(
         ram::channel(&m("Controller1-ChannelB-DIMM0", "BANK 0")).as_deref(),
         Some("1-B")
@@ -168,13 +184,20 @@ fn channels_are_inferred_from_the_slot_names() {
     let b = m("ChannelB-DIMM0", "BANK 2");
     let c = m("ChannelA-DIMM1", "BANK 1");
     assert_eq!(ram::channels(&[&a, &b, &c]), Some(2));
-    assert_eq!(ram::channels(&[&a, &m("DIMM 0", "BANK 0")]), None, "every slot must say");
+    assert_eq!(
+        ram::channels(&[&a, &m("DIMM 0", "BANK 0")]),
+        None,
+        "every slot must say"
+    );
     assert_eq!(ram::channel_mode(2), "Dual channel");
 }
 
 #[test]
 fn formats_read_as_people_write_them() {
-    assert_eq!(ram::speed_text(3200, Some("DDR4")), "3200 MT/s (DDR4-3200, 1600 MHz)");
+    assert_eq!(
+        ram::speed_text(3200, Some("DDR4")),
+        "3200 MT/s (DDR4-3200, 1600 MHz)"
+    );
     assert_eq!(ram::speed_text(1333, Some("SDRAM")), "1333 MT/s");
     assert_eq!(ram::volts(1200), "1.2 V");
     assert_eq!(ram::volts(1350), "1.35 V");
@@ -273,9 +296,15 @@ fn the_ram_page_shows_usage_slots_channels_and_modules() {
         value(&p, "Module in DIMM_A2", "Speed now"),
         "3200 MT/s (DDR4-3200, 1600 MHz)"
     );
-    assert_eq!(value(&p, "Module in DIMM_A2", "Maker"), "Kingston (JEDEC 0198)");
+    assert_eq!(
+        value(&p, "Module in DIMM_A2", "Maker"),
+        "Kingston (JEDEC 0198)"
+    );
     assert_eq!(value(&p, "Module in DIMM_A2", "Width"), "64 bits");
-    assert_eq!(value(&p, "Module in DIMM_A2", "Voltage range"), "1.2 V to 1.35 V");
+    assert_eq!(
+        value(&p, "Module in DIMM_A2", "Voltage range"),
+        "1.2 V to 1.35 V"
+    );
     assert_eq!(value(&p, "Timings", "Timings"), NEEDS_DRIVER);
     let text = copy::page_text(&p, false);
     assert!(text.contains("DIMM_A1"), "{text}");
@@ -303,10 +332,21 @@ fn module_serials_are_hidden_cell_by_cell_and_row_by_row() {
             _ => None,
         })
         .unwrap();
-    let serial_col = t.columns.iter().position(|c| c.title == "Serial number").unwrap();
-    assert!(!t.columns[serial_col].private, "masked cell by cell, not the column");
+    let serial_col = t
+        .columns
+        .iter()
+        .position(|c| c.title == "Serial number")
+        .unwrap();
+    assert!(
+        !t.columns[serial_col].private,
+        "masked cell by cell, not the column"
+    );
     for (r, row) in t.rows.iter().enumerate() {
-        assert_eq!(t.is_private(r, serial_col), row[serial_col].starts_with("SERIAL"), "{row:?}");
+        assert_eq!(
+            t.is_private(r, serial_col),
+            row[serial_col].starts_with("SERIAL"),
+            "{row:?}"
+        );
     }
 }
 
@@ -340,7 +380,10 @@ fn before_its_readers_answer_the_ram_page_says_why() {
     };
     let p = ram::page(Got::Failed, Some(&failed));
     assert_eq!(value(&p, "Usage", "In use"), summary::NOT_READ);
-    assert_eq!(value(&p, "Slots and channels", "Modules"), summary::NOT_READ);
+    assert_eq!(
+        value(&p, "Slots and channels", "Modules"),
+        summary::NOT_READ
+    );
     // No table at all: every module field says so.
     let f = ram::read(&Fake(None));
     let p = ram::page(Got::Read(&f), Some(&live()));
