@@ -758,3 +758,5 @@ pub fn copy_text(ids: &[usize], cells: impl Fn(usize) -> Vec<String>) -> String 
         .join("\r\n")
 }
 
+#[cfg(test)]
+mod tests;
