@@ -161,7 +161,7 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
 }
 
 /// Memory: how much, how much in use now, and the modules.
-fn ram_rows(b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Vec<Row> {
+fn ram_rows(b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> {
     let mut v = vec![match b.ram_total {
         Some(t) => Row::new("Installed", fmt::bytes(round_gb(t))),
         None => Row::missing("Installed", "not read"),
@@ -188,8 +188,8 @@ fn ram_rows(b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Vec<Row> 
             }
         }
     }
-    v.push(match cpu {
-        None => Row::missing("Modules and speed", READING),
+    v.push(match cpu.facts() {
+        None => Row::missing("Modules and speed", cpu.missing()),
         Some(c) => modules_row(&c.modules),
     });
     v
