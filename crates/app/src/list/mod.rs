@@ -22,6 +22,13 @@
 //!   by it, ascending, descending, then the list's own order; numbers by value, text in lower
 //!   case, rows without a value last ([`sort`]).
 
+mod dev;
+mod header;
+mod menu;
+mod scrollbar;
+mod selection;
+mod sort;
+
 
 use egui::{Color32, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Ui, pos2, vec2};
 
