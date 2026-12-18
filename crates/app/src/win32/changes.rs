@@ -979,3 +979,37 @@ fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
     }
     Ok(out)
 }
+
+/// The owner, group and access rule of a security descriptor, as SDDL.
+///
+/// # Safety
+/// `sd` is a valid security descriptor, alive for the call.
+unsafe fn sddl_of(sd: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR) -> SysResult<String> {
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    let mut s = std::ptr::null_mut();
+    // SAFETY: as the caller promises; `s` receives a LocalAlloc'd string.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            WHOLE_SD,
+            &mut s,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(last_error("a security descriptor couldn't be written as text"));
+    }
+    // SAFETY: the string just allocated, used only here.
+    Ok(unsafe { super::take_local_string(s) })
+}
+
+/// What of a security descriptor the engine reads and sets: owner, group, access rule (DACL).
+const WHOLE_SD: u32 = {
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+    };
+    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+};
