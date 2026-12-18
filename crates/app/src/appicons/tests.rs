@@ -813,7 +813,7 @@ fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
         png(&v.join("i").join(format!("{s}.png")), s);
     }
     let name = |d: &Path, px| {
-        extension_icon(d, px)
+        extension_icon(&root(d), px)
             .unwrap()
             .file_name()
             .unwrap()
@@ -841,9 +841,9 @@ fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
         r#"{"icons": {"16": "gone.png"}}"#,
     )
     .unwrap();
-    assert!(extension_icon(&old, 16).is_none());
+    assert!(extension_icon(&root(&old), 16).is_none());
     std::fs::write(old.join("manifest.json"), "not json").unwrap();
-    assert!(extension_icon(&old, 16).is_none());
+    assert!(extension_icon(&root(&old), 16).is_none());
 }
 
 #[test]
@@ -881,8 +881,8 @@ fn a_manifests_path_never_leads_out_of_its_folder() {
         ),
     )
     .unwrap();
-    assert!(extension_icon(&ext, 16).is_none());
-    assert!(extension_icon(&ext, 32).is_none());
+    assert!(extension_icon(&root(&ext), 16).is_none());
+    assert!(extension_icon(&root(&ext), 32).is_none());
     // A package's logo in a folder outside the package: none either.
     std::fs::write(
         ext.join("AppxManifest.xml"),
