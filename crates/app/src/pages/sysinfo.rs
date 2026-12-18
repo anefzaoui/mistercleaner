@@ -17,7 +17,7 @@
 //! at the display's pixel size and keeps it.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -63,7 +63,11 @@ struct LiveShared {
     latest: Mutex<(u64, Option<Live>)>,
     /// When System Info was last drawn.
     seen: Mutex<Instant>,
+    /// A thread is reading. Put back by the thread however it ends ([`Running`]), so a reader
+    /// that panicked is started again.
     running: AtomicBool,
+    /// How many times the reader panicked.
+    failures: AtomicU32,
 }
 
 impl Default for LiveShared {
@@ -72,6 +76,7 @@ impl Default for LiveShared {
             latest: Mutex::new((0, None)),
             seen: Mutex::new(Instant::now()),
             running: AtomicBool::new(false),
+            failures: AtomicU32::new(0),
         }
     }
 }
