@@ -266,3 +266,19 @@ fn reach(parts: &Parts, last: &Relative<'_>) -> SysResult<OwnedHandle> {
     let folder = through(parts, parts.names.len() - 1)?;
     open_in(&folder, name, last)
 }
+
+// ---- Identity: what the engine compares a handle with ----
+
+/// What `GetFileInformationByHandle` says of the entry open as `h`.
+fn by_handle(
+    h: &OwnedHandle,
+) -> SysResult<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+        return Err(last_error("its information couldn't be read"));
+    }
+    Ok(info)
+}
