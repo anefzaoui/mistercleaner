@@ -437,10 +437,7 @@ pub fn basics() -> mcl_sysinfo::summary::Basics {
 
 /// Any value under HKEY_LOCAL_MACHINE: a string, a number or bytes.
 fn reg_any(key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
-    use mcl_sysinfo::cpu::RegValue;
-    use windows_sys::Win32::System::Registry::{
-        REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY,
-    };
+    use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_ANY};
     let (k, v) = (wide(key), wide(value));
     let mut kind = 0u32;
     let mut len = 0u32;
@@ -477,20 +474,44 @@ fn reg_any(key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
         return None;
     }
     buf.truncate(len as usize);
+    reg_decode(kind, buf)
+}
+
+/// A registry value's bytes as what they hold, by their type: text (one or a list), a 32- or
+/// 64-bit number, or bytes. A list stops at 256 entries.
+fn reg_decode(kind: u32, buf: Vec<u8>) -> Option<mcl_sysinfo::cpu::RegValue> {
+    use mcl_sysinfo::cpu::RegValue;
+    use windows_sys::Win32::System::Registry::{
+        REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_QWORD, REG_SZ,
+    };
+    let units = || -> Vec<u16> {
+        buf.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect()
+    };
     match kind {
         REG_SZ | REG_EXPAND_SZ => {
-            let w: Vec<u16> = buf
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&c| u16::from_le_bytes(c))
-                .take_while(|&c| c != 0)
-                .collect();
+            let w: Vec<u16> = units().into_iter().take_while(|&c| c != 0).collect();
             Some(RegValue::Str(String::from_utf16_lossy(&w)))
         }
+        REG_MULTI_SZ => Some(RegValue::Multi(
+            units()
+                .split(|&c| c == 0)
+                .filter(|s| !s.is_empty())
+                .take(256)
+                .map(String::from_utf16_lossy)
+                .collect(),
+        )),
         REG_DWORD if buf.len() >= 4 => Some(RegValue::Dword(u32::from_le_bytes([
             buf[0], buf[1], buf[2], buf[3],
         ]))),
+        REG_QWORD if buf.len() >= 8 => {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&buf[..8]);
+            Some(RegValue::Qword(u64::from_le_bytes(b)))
+        }
         REG_BINARY => Some(RegValue::Binary(buf)),
         _ => None,
     }
