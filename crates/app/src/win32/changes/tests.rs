@@ -275,3 +275,12 @@ fn values_and_empty_keys_are_removed_as_the_contract_says() {
     assert_eq!(kind(sys.reg_delete_empty_key(&hive)), ErrorKind::Invalid);
     assert_eq!(kind(sys.reg_delete_key(&hive)), ErrorKind::Invalid);
 }
+
+#[test]
+fn hkcr_and_hkcc_are_refused_as_views_of_other_keys() {
+    let sys = Win32System::new();
+    for root in [RegRoot::ClassesRoot, RegRoot::CurrentConfig] {
+        let e = sys.reg_value(&RegKey::new(root, "x"), "v").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid, "{root:?}");
+    }
+}
