@@ -82,3 +82,32 @@ impl Geometry {
     }
 }
 
+/// A list's state across frames.
+#[derive(Clone, Debug)]
+pub struct ListState {
+    /// The first row shown (lists scroll by whole rows, as Windows' do).
+    pub scroll: usize,
+    pub sel: Selection,
+    /// Bring this row (as shown) into view on the next frame.
+    scroll_to: Option<usize>,
+    /// Wheel movement short of a whole row (a touchpad's), kept for the next.
+    wheel_rest: f32,
+    /// The context menu, while it is open.
+    menu: Option<menu::Open>,
+    /// The frame this list was last drawn in: shown again after a gap, a page's main list
+    /// takes the keys.
+    drawn: Option<u64>,
+    /// The press that closed the menu: its click does nothing more.
+    swallow: bool,
+    /// Type-ahead: the letters typed so far, and when the last one came (seconds).
+    typed: String,
+    typed_at: f64,
+    /// Development switches (debug builds and the `dev` feature): this row (as shown) is drawn
+    /// as under the pointer, for a screenshot of that state without a mouse.
+    pub dev_hover: Option<usize>,
+    /// Development switches: open the context menu on the focused row, once.
+    dev_menu: bool,
+    /// Development switches: applied (they set the selection once).
+    dev_done: bool,
+}
+
