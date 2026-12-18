@@ -130,6 +130,13 @@ class WindowsSevenJob(unittest.TestCase):
         self.assertIn("\"$py\" -I tools/ci/win7_imports.py check \"target/$TARGET/release\"",
                       self.job("windows-7"))
 
+    def test_tests_run_from_bash_as_the_rust_jobs(self):
+        # Who owns what the tests make follows the shell (#104): the same one as the rust job's.
+        job = self.job("windows-7")
+        step = job[job.index("- name: Tests"):]
+        self.assertIn("shell: bash", step[:step.index("run:")])
+        self.assertIn("run: pwsh -NoProfile -File tools/win7/cargo.ps1", step)
+
     def test_ci_ok_needs_both_windows_7_jobs(self):
         self.assertRegex(self.job("ci-ok"), r"needs: \[[^\]]*\bwindows-7\b[^\]]*\bwindows-link\b")
 
