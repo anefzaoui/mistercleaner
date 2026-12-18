@@ -2135,6 +2135,17 @@ fn desktop_shell() -> windows::core::Result<windows::Win32::UI::Shell::IShellDis
 mod tests {
     use super::*;
 
+    /// The desktop's shell is found the way the crash report opens its link and folder, and
+    /// nothing is opened. Needs a signed-in desktop with Explorer (none on a build server).
+    #[test]
+    #[ignore = "needs a signed-in desktop with Explorer as its shell"]
+    fn the_desktop_shell_is_found() {
+        let found = std::thread::spawn(|| with_com(|| desktop_shell().map(drop)))
+            .join()
+            .unwrap();
+        assert!(found.is_ok(), "{found:?}");
+    }
+
     /// Windows' own version key: there on every Windows, read for its presence only.
     #[test]
     fn the_live_registry_sees_keys_and_values_without_changing_them() {
