@@ -929,11 +929,7 @@ mod tests {
                 .save(dir.join(format!("applications-{name}.png")))
                 .unwrap();
         }
-        // And the Windows tab, the same on every PC.
-        let windows = catalog::windows_rows(true);
-        render_rows(&windows, &theme::LIGHT)
-            .save(dir.join("windows-light.png"))
-            .unwrap();
+        // The Windows tab, the same on every PC, is `windows_tab_rows`'s.
         println!(
             "{} application rows, {} programs installed",
             rows.len(),
