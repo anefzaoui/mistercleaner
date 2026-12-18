@@ -128,3 +128,17 @@ pub struct More {
     pub read_at: i64,
 }
 
+/// The newest of version-like names ("10.0.19041.3990").
+pub fn newest_version(names: &[String]) -> Option<String> {
+    let key = |v: &str| -> Vec<u64> {
+        v.split('.')
+            .map(|p| p.trim().parse::<u64>().unwrap_or(0))
+            .collect()
+    };
+    names
+        .iter()
+        .filter(|n| n.chars().next().is_some_and(|c| c.is_ascii_digit()) && n.contains('.'))
+        .max_by_key(|n| key(n))
+        .map(|n| crate::board::clean(n))
+}
+
