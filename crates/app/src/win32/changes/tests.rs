@@ -332,6 +332,16 @@ fn sample_tree(sys: &mut Win32System, key: &RegKey) {
                 volatile: false,
             },
             RegTree {
+                name: "Inherited".to_owned(),
+                values: Vec::new(),
+                subkeys: Vec::new(),
+                security: Some(format!(
+                    "O:{sid}G:{sid}D:AI(A;CIID;KA;;;{sid})(A;CIID;KR;;;SY)"
+                )),
+                class: None,
+                volatile: false,
+            },
+            RegTree {
                 name: "Volatile".to_owned(),
                 values: vec![mcl_changes::NamedValue {
                     name: "m".to_owned(),
@@ -358,12 +368,14 @@ fn a_key_exported_removed_and_imported_comes_back_exactly() {
     sample_tree(&mut sys, &made);
     let before = sys.reg_export_key(&made).unwrap().expect("exported");
     assert_eq!(before.name, "made");
-    assert_eq!(before.subkeys.len(), 3);
+    assert_eq!(before.subkeys.len(), 4);
     let classy = &before.subkeys[0];
     assert_eq!(classy.class.as_deref(), Some("SomeClass"));
-    assert!(before.subkeys[2].volatile);
+    assert!(before.subkeys[3].volatile);
     assert!(before.subkeys.iter().all(|s| s.security.is_some()));
-    let ruled = before.subkeys[1].security.as_deref().unwrap();
+    let inherited = before.subkeys[1].security.as_deref().unwrap();
+    assert!(inherited.contains("D:AI("), "{inherited}");
+    let ruled = before.subkeys[2].security.as_deref().unwrap();
     assert!(ruled.contains("D:P"), "{ruled}");
     sys.reg_delete_key(&made).unwrap();
     assert_eq!(sys.reg_key(&made).unwrap(), None);
