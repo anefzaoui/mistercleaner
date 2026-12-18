@@ -95,3 +95,69 @@ struct Parts {
 }
 
 impl Parts {
+    /// `path`'s parts, as Windows reads the path: a `\\?\` path as it is written; any other with
+    /// `/` as `\` and each name's trailing dots and spaces dropped, as Windows drops them.
+    /// Refused ([`ErrorKind::Invalid`]): a path that isn't full or isn't valid Unicode (an unpaired
+    /// surrogate), a `.` or `..` part, a device's name (`\\.\…`), an empty name, and a `:` in a
+    /// name: a stream's spelling (`name:stream`, `name::$DATA`) is never taken for the file.
+    fn of(path: &Path) -> SysResult<Parts> {
+        if path.to_str().is_none() {
+            return Err(invalid("a path that isn't valid Unicode"));
+        }
+        if !path.is_absolute() {
+            return Err(invalid("not a full path"));
+        }
+        let text = |s: &OsStr| s.to_string_lossy().into_owned();
+        let mut parts = path.components();
+        let (root, verbatim_root, verbatim) = match parts.next() {
+            Some(Component::Prefix(p)) => match p.kind() {
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
+                    let d = char::from(d).to_ascii_uppercase();
+                    (
+                        format!("{d}:\\"),
+                        format!(r"\\?\{d}:\"),
+                        matches!(p.kind(), Prefix::VerbatimDisk(_)),
+                    )
+                }
+                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => (
+                    format!(r"\\{}\{}\", text(server), text(share)),
+                    format!(r"\\?\UNC\{}\{}\", text(server), text(share)),
+                    matches!(p.kind(), Prefix::VerbatimUNC(..)),
+                ),
+                Prefix::Verbatim(name) => (
+                    format!(r"\\?\{}\", text(name)),
+                    format!(r"\\?\{}\", text(name)),
+                    true,
+                ),
+                Prefix::DeviceNS(_) => return Err(invalid("a device's name, not a file's path")),
+            },
+            _ => return Err(invalid("not a full path")),
+        };
+        if parts.next() != Some(Component::RootDir) {
+            return Err(invalid("not a full path"));
+        }
+        let mut names = Vec::new();
+        for part in parts {
+            let Component::Normal(name) = part else {
+                return Err(invalid("a `.` or `..` part in the path"));
+            };
+            let name = text(name);
+            let name = if verbatim {
+                name.as_str()
+            } else {
+                name.trim_end_matches(['.', ' '])
+            };
+            if name.is_empty() || name == "." || name == ".." {
+                return Err(invalid("an empty, `.` or `..` name in the path"));
+            }
+            if name.contains(':') {
+                return Err(invalid("a stream's name, not a file's"));
+            }
+            names.push(OsString::from(name));
+        }
+        Ok(Parts {
+            root: PathBuf::from(root),
+            verbatim_root,
+            names,
+        })
+    }
