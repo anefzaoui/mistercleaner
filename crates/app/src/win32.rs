@@ -771,9 +771,13 @@ fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
     })
 }
 
-/// Each drive letter on a fixed, removable or RAM drive, with its size and free space.
-fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
+/// Each drive letter on a fixed, removable or RAM drive, with its size and free space. A drive
+/// with no media (an empty card reader) answers "not ready" and is asked again only every
+/// [`NotReady::RETRY`](mcl_sysinfo::live::NotReady::RETRY); the calling thread fails such calls
+/// quietly ([`quiet_thread_errors`]) instead of showing Windows' "No Disk" box.
+fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo::live::Volume> {
     use mcl_sysinfo::live::DriveKind;
+    use windows_sys::Win32::Foundation::{ERROR_NOT_READY, GetLastError};
     use windows_sys::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
     };
@@ -786,8 +790,13 @@ fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
     if n == 0 || n > buf.len() {
         return Vec::new();
     }
+    let now = std::time::Instant::now();
     let mut out = Vec::new();
     for root in buf[..n].split(|&c| c == 0).filter(|r| !r.is_empty()) {
+        let name = String::from_utf16_lossy(root);
+        if not_ready.skip(&name, now) {
+            continue;
+        }
         let mut w = root.to_vec();
         w.push(0);
         // Fixed, removable and RAM drives. Never a network drive (its space would be asked of
@@ -1070,7 +1079,7 @@ impl LiveReader {
                 unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000,
             ),
             memory: live_memory(),
-            volumes: live_volumes(),
+            volumes: live_volumes(&mut self.not_ready),
             battery: live_battery(),
             ..Live::default()
         };
