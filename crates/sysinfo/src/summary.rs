@@ -279,7 +279,7 @@ fn device_row(label: &str, d: &Device, class: &str) -> Row {
 
 /// Bytes Windows reports as installed memory, rounded to the GB the modules add up to
 /// (Windows keeps some for the hardware).
-fn round_gb(b: u64) -> u64 {
+pub(crate) fn round_gb(b: u64) -> u64 {
     let gb = 1u64 << 30;
     b.div_ceil(gb).saturating_mul(gb)
 }
