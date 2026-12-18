@@ -880,8 +880,8 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
         // A name only: Windows says where the package is, and that place is checked too.
         Source::Package(name) if is_package_name(name) => package_folder(name)
             .filter(|f| local(f))
-            .and_then(|f| package_logo(&f, px))
-            .and_then(|f| png_file(&f)),
+            .and_then(|f| Root::new(&f))
+            .and_then(|r| png_file(&r, &package_logo(&r, px)?)),
         Source::Package(_) => None,
         Source::Extension { profile, id } => {
             extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
