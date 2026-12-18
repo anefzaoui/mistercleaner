@@ -211,11 +211,11 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     match &st.custom.run {
         Run::Idle => empty_state(ui, p),
         Run::Finding => {
-            progress_bar(ui, o, 0.0);
+            progress_bar(ui, p, 0.0);
             panel_line(ui, o, 0, "Looking for installed applications...", true);
         }
         Run::Running(a) => {
-            progress_bar(ui, o, a.fraction());
+            progress_bar(ui, p, a.fraction());
             let title = if a.is_cancelled() {
                 "Stopping..."
             } else {
@@ -245,7 +245,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             );
         }
         Run::Done(report) => {
-            progress_bar(ui, o, 1.0);
+            progress_bar(ui, p, 1.0);
             results(ui, o, report, &mut st.custom_results);
         }
     }
@@ -601,17 +601,20 @@ fn empty_state(ui: &Ui, p: Place) {
 }
 
 /// The bar above the panel (the reference's, measured while it analyzes: 628 x 12 at (330, 76))
-/// and the share done, in bold, right of it.
-fn progress_bar(ui: &Ui, o: Pos2, fraction: f32) {
+/// and the share done, in bold, right of it. In a wider window the bar grows and the share keeps
+/// its distance from the right edge.
+fn progress_bar(ui: &Ui, p: Place, fraction: f32) {
     let t = theme::get();
-    let (x, y, w, h) = (330.0, 76.0, 628.0, 12.0);
+    let o = p.origin();
+    let (x, y, h) = (330.0, 76.0, 12.0);
+    let w = p.right(x + 628.0) - p.x(x);
     let done = (w * fraction.clamp(0.0, 1.0)).round();
     px(ui, o.x + x, o.y + y, done, h, t.progress);
     px(ui, o.x + x + done, o.y + y, w - done, h, t.progress_track);
     let pct = format!("{}%", (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32);
     text::draw_right(
         ui,
-        o.x + 990.0,
+        p.right(990.0),
         o.y + 77.0,
         &pct,
         UI_BOLD,
