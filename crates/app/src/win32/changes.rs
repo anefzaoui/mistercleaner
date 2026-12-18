@@ -1202,3 +1202,74 @@ const IMPORT_RIGHTS: (u32, u32) = {
         READ_CONTROL | WRITE_DAC | WRITE_OWNER,
     )
 };
+
+// ---- Files: listing, deleting, renaming and copying through handles ----
+
+/// The names in the folder open as `h` (`NtQueryDirectoryFile` on that handle, never a second
+/// lookup of its path), `.` and `..` left out. The handle is open to list (`FILE_LIST_DIRECTORY`).
+fn list(h: &OwnedHandle) -> SysResult<Vec<OsString>> {
+    use windows_sys::Wdk::Storage::FileSystem::{FileNamesInformation, NtQueryDirectoryFile};
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    const NO_MORE_FILES: i32 = 0x8000_0006_u32 as i32;
+    const NO_SUCH_FILE: i32 = 0xC000_000F_u32 as i32;
+    let mut buf = vec![0u64; 8 * 1024];
+    let mut out = Vec::new();
+    let mut first = true;
+    loop {
+        // SAFETY: a plain structure, all zeros until the call fills it.
+        let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        // SAFETY: a folder open to list, synchronously; `buf` holds its length in bytes and
+        // outlives the call; no event, routine or name pattern.
+        let status = unsafe {
+            NtQueryDirectoryFile(
+                h.as_raw_handle(),
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null(),
+                &mut status_block,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                FileNamesInformation,
+                false,
+                std::ptr::null(),
+                first,
+            )
+        };
+        first = false;
+        if status == NO_MORE_FILES || status == NO_SUCH_FILE {
+            return Ok(out);
+        }
+        if status < 0 {
+            // SAFETY: converts a status code, nothing else.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            return Err(win_error(code, "a folder couldn't be listed"));
+        }
+        // FILE_NAMES_INFORMATION entries: NextEntryOffset, FileIndex, FileNameLength, FileName.
+        let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let at = |i: usize| {
+            bytes
+                .get(i..i + 4)
+                .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) as usize
+        };
+        let mut off = 0;
+        loop {
+            let (next, len) = (at(off), at(off + 8));
+            let units: Vec<u16> = bytes
+                .get(off + 12..off + 12 + len)
+                .ok_or_else(|| invalid("a folder's list was cut short"))?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            if units != [u16::from(b'.')] && units != [u16::from(b'.'); 2] {
+                out.push(OsString::from_wide(&units));
+            }
+            if next == 0 {
+                break;
+            }
+            off += next;
+        }
+    }
+}
