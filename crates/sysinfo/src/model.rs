@@ -128,6 +128,8 @@ pub struct Column {
     /// Every cell under it identifies this PC or its owner (a module's serial number, an
     /// address): masked in copies when the user hides identifying details. Never the heading.
     pub private: bool,
+    /// It takes the room a table has left over in its card (else its widest text column does).
+    pub fill: bool,
 }
 
 /// What a row says when the fact needs a kernel driver, which Mister Cleaner doesn't install.
@@ -231,6 +233,12 @@ impl Column {
 
     pub fn private(mut self) -> Column {
         self.private = true;
+        self
+    }
+
+    /// The column takes the table's leftover width.
+    pub fn fill(mut self) -> Column {
+        self.fill = true;
         self
     }
 }
