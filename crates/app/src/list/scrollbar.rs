@@ -220,3 +220,17 @@ fn auto_repeat(ui: &Ui, resp: &Response) -> bool {
 mod tests {
     use super::*;
 
+    /// Custom Clean's tree: 519 px of band, 28 whole rows in view.
+    #[test]
+    fn the_thumb_is_sized_and_placed_as_win32_does() {
+        // 100 rows: the arrows' 485 px span times 28 / 100.
+        assert_eq!(thumb(519.0, 100.0, 28.0, 0.0), (135.0, 17.0));
+        // At the end, the thumb touches the lower arrow.
+        let (length, start) = thumb(519.0, 100.0, 28.0, 72.0);
+        assert_eq!(start + length, 519.0 - 17.0);
+        // Fewer rows than a page: the thumb fills the span.
+        assert_eq!(thumb(519.0, 10.0, 28.0, 0.0), (485.0, 17.0));
+        // Very many: never shorter than 8 px.
+        assert_eq!(thumb(519.0, 100_000.0, 28.0, 0.0).0, 8.0);
+    }
+}
