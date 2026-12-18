@@ -18,16 +18,10 @@
 //!   quieter one when it hasn't, the row under the pointer, and a dotted focus mark on the
 //!   focused row once the keyboard is in use.
 //! - **A context menu** ([`Command`]) over the selection.
+//! - **Sorting** (#111), where a list has column headers ([`header`]): a click on a title sorts
+//!   by it, ascending, descending, then the list's own order; numbers by value, text in lower
+//!   case, rows without a value last ([`sort`]).
 
-mod dev;
-mod menu;
-mod scrollbar;
-mod selection;
-
-pub use dev::dev;
-
-pub use menu::Command;
-pub use selection::{Pick, Selection};
 
 use egui::{Color32, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Ui, pos2, vec2};
 
