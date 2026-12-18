@@ -820,35 +820,59 @@ fn create_key(
 
 // ---- Registry: values, sizes, exports ----
 
-/// The value `name` of the key open as `h`, raw (`RegQueryValueExW`: type and bytes as stored,
-/// nothing expanded or added); `None` when there is no such value.
+/// The value `name` of the key open as `h`, raw (`NtQueryValueKey`: type and bytes as stored,
+/// nothing expanded, added or cut; `RegQueryValueExW` drops the last byte of a string of odd
+/// length); `None` when there is no such value.
 fn query_value(h: &RegKeyHandle, name: &str) -> SysResult<Option<RegValue>> {
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
-    use windows_sys::Win32::System::Registry::RegQueryValueExW;
-    let wide = reg_name(name)?;
-    let mut data = vec![0u8; 256];
+    use windows_sys::Wdk::System::Registry::{KeyValuePartialInformation, NtQueryValueKey};
+    use windows_sys::Win32::Foundation::{RtlNtStatusToDosError, UNICODE_STRING};
+    const NOT_FOUND: i32 = 0xC000_0034_u32 as i32;
+    const OVERFLOW: i32 = 0x8000_0005_u32 as i32;
+    const TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
+    let mut wide = reg_name(name)?;
+    wide.pop();
+    let bytes = u16::try_from(wide.len() * 2).map_err(|_| invalid("a value's name too long"))?;
+    let unicode = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: wide.as_mut_ptr(),
+    };
+    // KEY_VALUE_PARTIAL_INFORMATION: TitleIndex, Type, DataLength, Data.
+    let mut buf = vec![0u64; 64];
     loop {
-        let mut kind = 0u32;
-        let mut len = data.len() as u32;
-        // SAFETY: an open key, a NUL-terminated name; `data` holds `len` bytes.
-        let r = unsafe {
-            RegQueryValueExW(
+        let mut len = 0u32;
+        // SAFETY: an open key; `unicode` points into `wide`, alive for the call; `buf` holds its
+        // length in bytes.
+        let status = unsafe {
+            NtQueryValueKey(
                 h.0,
-                wide.as_ptr(),
-                std::ptr::null(),
-                &mut kind,
-                data.as_mut_ptr(),
+                &unicode,
+                KeyValuePartialInformation,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
                 &mut len,
             )
         };
-        match r {
-            0 => {
-                data.truncate(len as usize);
+        match status {
+            NOT_FOUND => return Ok(None),
+            OVERFLOW | TOO_SMALL => buf.resize((len as usize).div_ceil(8).max(buf.len() * 2), 0),
+            s if s < 0 => {
+                // SAFETY: converts a status code, nothing else.
+                let code = unsafe { RtlNtStatusToDosError(s) };
+                return Err(win_error(code, "a value couldn't be read"));
+            }
+            _ => {
+                let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+                let word = |i: usize| {
+                    u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
+                };
+                let (kind, n) = (word(4), word(8) as usize);
+                let data = bytes
+                    .get(12..12 + n)
+                    .ok_or_else(|| invalid("a value's data was cut short"))?
+                    .to_vec();
                 return Ok(Some(RegValue { kind, data }));
             }
-            ERROR_MORE_DATA => data.resize((len as usize).max(data.len() * 2), 0),
-            ERROR_FILE_NOT_FOUND => return Ok(None),
-            c => return Err(win_error(c, "a value couldn't be read")),
         }
     }
 }
