@@ -388,3 +388,17 @@ pub fn show(
         }
     }
 
+    // ---- scrolled into view, kept in range ---------------------------------------------------
+    let max_scroll = n.saturating_sub(page);
+    if let Some(row) = st.scroll_to.take() {
+        if row < st.scroll {
+            st.scroll = row;
+        } else if row >= st.scroll + page {
+            st.scroll = row + 1 - page;
+        }
+    }
+    // A list still being filled keeps a scroll asked for its rows (a development switch).
+    if n > 0 {
+        st.scroll = st.scroll.min(max_scroll);
+    }
+
