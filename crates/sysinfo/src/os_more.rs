@@ -640,3 +640,12 @@ fn row(label: &str, v: Option<String>, why: &str) -> Row {
     }
 }
 
+/// "2026-12-05 13:44 (13 days ago)".
+pub fn when(stamp: Option<Stamp>, at: Option<i64>, now: i64) -> Option<String> {
+    let s = stamp?.text();
+    Some(match at {
+        Some(t) if now >= t => format!("{s} ({} ago)", age(now - t)),
+        _ => s,
+    })
+}
+
