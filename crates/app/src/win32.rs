@@ -1220,6 +1220,94 @@ fn is_in(
     false
 }
 
+/// Where the link open as `h` (itself) leads, read from the link (its reparse data, not a path
+/// looked up again): a full path. A junction or mount point leads to a folder by its full path
+/// (`\??\C:\…`, or a volume by its GUID); a symbolic link may too. Refused: a link of another
+/// kind, a symbolic link to a place relative to its own, a target given by a device's name.
+fn link_target(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const FSCTL_GET_REPARSE_POINT: u32 = 0x0009_00A8;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+    const SYMLINK_FLAG_RELATIVE: u32 = 1;
+    let other = |why: &str| std::io::Error::other(why.to_owned());
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut got = 0u32;
+    // SAFETY: an open handle; `buf` outlives the call and its length is given; no input.
+    let ok = unsafe {
+        DeviceIoControl(
+            h.as_raw_handle(),
+            FSCTL_GET_REPARSE_POINT,
+            std::ptr::null(),
+            0,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut got,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    buf.truncate(got as usize);
+    let u16_at = |i: usize| buf.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |i: usize| {
+        buf.get(i..i + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let short = || other("its reparse data is cut short");
+    let names = match u32_at(0).ok_or_else(short)? {
+        IO_REPARSE_TAG_MOUNT_POINT => 16,
+        IO_REPARSE_TAG_SYMLINK => {
+            if u32_at(16).ok_or_else(short)? & SYMLINK_FLAG_RELATIVE != 0 {
+                return Err(other("a symbolic link to a place relative to its own"));
+            }
+            20
+        }
+        _ => return Err(other("a link of a kind that isn't followed")),
+    };
+    let start = names + usize::from(u16_at(8).ok_or_else(short)?);
+    let len = usize::from(u16_at(10).ok_or_else(short)?);
+    let name: Vec<u16> = buf
+        .get(start..start + len)
+        .ok_or_else(short)?
+        .chunks_exact(2)
+        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .collect();
+    let path = nt_to_full(&name).ok_or_else(|| other("a target given by a device's name"))?;
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &path,
+    )))
+}
+
+/// A link's target as Windows keeps it (`\??\C:\…`, `\??\UNC\server\share\…`,
+/// `\??\Volume{…}\…`) as a full path a program opens (`C:\…`, `\\server\share\…`,
+/// `\\?\Volume{…}\…`); None for another form (a device's name).
+fn nt_to_full(name: &[u16]) -> Option<Vec<u16>> {
+    let text: Vec<u16> = r"\??\".encode_utf16().collect();
+    let rest = name.strip_prefix(text.as_slice())?;
+    let lower = |c: u16| u8::try_from(c).map_or(c, |b| u16::from(b.to_ascii_lowercase()));
+    let starts = |with: &str| {
+        let with: Vec<u16> = with.encode_utf16().collect();
+        rest.len() >= with.len() && rest.iter().zip(&with).all(|(a, b)| lower(*a) == lower(*b))
+    };
+    let full = if starts(r"UNC\") {
+        r"\\"
+            .encode_utf16()
+            .chain(rest[4..].iter().copied())
+            .collect()
+    } else if starts("Volume{") {
+        r"\\?\".encode_utf16().chain(rest.iter().copied()).collect()
+    } else if rest.len() >= 3 && rest[1] == u16::from(b':') && rest[2] == u16::from(b'\\') {
+        rest.to_vec()
+    } else {
+        return None;
+    };
+    Some(full)
+}
+
 /// The folder `path` made, with the security descriptor `sd`; one there already (made at the
 /// same moment by another copy) is left as it is.
 fn make_one(path: &std::path::Path, sd: &Descriptor) -> std::io::Result<()> {
@@ -4146,6 +4234,42 @@ mod tests {
         let refused = got.unwrap_err();
         assert!(!refused.busy, "{refused}");
         assert!(refused.why.contains("changed into a link"), "{refused}");
+    }
+
+    /// A link's target is read from the link itself (#83, found in the review of #96): a
+    /// junction's, as it was made; Windows' forms of a target become paths a program opens, and a
+    /// device's name, or a link's own folder alone, isn't one.
+    #[test]
+    fn a_links_target_is_read_from_the_link() {
+        let tmp = scratch();
+        let target = tmp.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = tmp.path().join("link");
+        junction(&link, &target);
+        let read = link_target(&open_entry(&link, SHARE_ALL).unwrap()).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(&read).unwrap(),
+            std::fs::canonicalize(&target).unwrap()
+        );
+        assert!(
+            link_target(&open_entry(&target, SHARE_ALL).unwrap()).is_err(),
+            "a folder that is no link"
+        );
+        let full = |nt: &str| {
+            nt_to_full(&nt.encode_utf16().collect::<Vec<_>>())
+                .map(|w| String::from_utf16(&w).unwrap())
+        };
+        assert_eq!(full(r"\??\C:\Data\x").as_deref(), Some(r"C:\Data\x"));
+        assert_eq!(
+            full(r"\??\UNC\server\share\x").as_deref(),
+            Some(r"\\server\share\x")
+        );
+        assert_eq!(
+            full(r"\??\Volume{1234}\x").as_deref(),
+            Some(r"\\?\Volume{1234}\x")
+        );
+        assert_eq!(full(r"\Device\HarddiskVolume2\x"), None);
+        assert_eq!(full(r"\??\C:"), None);
     }
 
     /// A link an administrator made and keeps on the way (a profile moved to another disk) is
