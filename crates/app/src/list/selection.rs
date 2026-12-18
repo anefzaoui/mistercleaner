@@ -39,3 +39,57 @@ impl Selection {
         s
     }
 
+    /// `rows`: the ids of the list's rows as shown.
+    pub fn apply(&mut self, pick: Pick, rows: &[usize]) {
+        let at = |i: usize| rows.get(i).copied();
+        match pick {
+            Pick::Only(i) => {
+                if let Some(id) = at(i) {
+                    self.set(id);
+                }
+            }
+            Pick::Toggle(i) => {
+                if let Some(id) = at(i) {
+                    if self.contains(id) {
+                        self.ids.retain(|s| *s != id);
+                    } else {
+                        self.ids.push(id);
+                    }
+                    self.focus = Some(id);
+                    self.anchor = Some(id);
+                }
+            }
+            Pick::Range { to, add } => {
+                let Some(id) = at(to) else { return };
+                let from = self
+                    .anchor
+                    .and_then(|a| rows.iter().position(|r| *r == a))
+                    .unwrap_or(to);
+                let (lo, hi) = (from.min(to), from.max(to));
+                if !add {
+                    self.ids.clear();
+                }
+                let mut chosen: HashSet<usize> = self.ids.iter().copied().collect();
+                for r in &rows[lo..=hi] {
+                    if chosen.insert(*r) {
+                        self.ids.push(*r);
+                    }
+                }
+                self.focus = Some(id);
+                self.anchor.get_or_insert(id);
+            }
+            Pick::Focus(i) => {
+                if let Some(id) = at(i) {
+                    self.focus = Some(id);
+                }
+            }
+            Pick::All => {
+                self.ids = rows.to_vec();
+                if self.focus.is_none_or(|f| !rows.contains(&f)) {
+                    self.focus = rows.first().copied();
+                }
+            }
+            Pick::Clear => self.ids.clear(),
+        }
+    }
+
