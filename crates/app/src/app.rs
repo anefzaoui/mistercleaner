@@ -25,6 +25,8 @@ pub struct App {
     applied: Option<bool>,
     /// The crash report offered at this start (crashui.rs), until the person closes it.
     pub crash_report: Option<crate::crashui::Offer>,
+    /// The version the header and the bottom bar show ([`version_line`]).
+    version: String,
 }
 
 /// The running version as people read it, with the build's bitness: `v0.1.0 (64-bit)`, or
@@ -44,8 +46,8 @@ const UPDATE_LINK: &str = "Check for updates";
 
 /// The bottom bar's dim text left of the link: the version line and a middle dot between them
 /// (`v0.1.0 (64-bit) · `). Our addition to the reference's bottom bar (docs/spec/bottom-bar.md).
-fn bottom_version() -> String {
-    format!("{} · ", version_line())
+fn bottom_version(version: &str) -> String {
+    format!("{version} · ")
 }
 
 /// Debug builds: each change of section in the log, with its cause (the command line, a click,
@@ -69,6 +71,7 @@ impl App {
             seen_system: None,
             applied: None,
             crash_report: None,
+            version: version_line(),
         };
         app.state.theme = choice;
         let cause = if start.is_some() {
@@ -162,7 +165,7 @@ impl App {
         text::draw(
             ui,
             o + vec2(m::VERSION_POS.0, m::VERSION_POS.1),
-            &version_line(),
+            &self.version,
             UI,
             t.header_sub,
             bg,
@@ -278,7 +281,7 @@ impl App {
             ui,
             link_left,
             top,
-            &bottom_version(),
+            &bottom_version(&self.version),
             UI,
             t.header_sub,
             t.header_bg,
