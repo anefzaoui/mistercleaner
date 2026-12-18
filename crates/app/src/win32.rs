@@ -1459,6 +1459,26 @@ fn lcid_tag(lcid: u32) -> Option<String> {
     })
 }
 
+/// A keyboard layout's name ("French") by its id (`0000040C`).
+fn layout_text(klid: &str) -> Option<String> {
+    let key = format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{klid}");
+    match reg_in(mcl_sysinfo::os::View::Native, &key, "Layout Text") {
+        Some(mcl_sysinfo::cpu::RegValue::Str(s)) if !s.trim().is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+/// The id of the layout whose "Layout Id" is `id` (a layout word of `0xFnnn` names it so).
+fn layout_by_id(id: u32) -> Option<String> {
+    let layouts = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
+    let native = mcl_sysinfo::os::View::Native;
+    let id = format!("{id:04x}");
+    reg_names(native, layouts, false).into_iter().find(|k| {
+        matches!(reg_in(native, &format!(r"{layouts}\{k}"), "Layout Id"),
+            Some(mcl_sysinfo::cpu::RegValue::Str(s)) if s.trim().eq_ignore_ascii_case(&id))
+    })
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
