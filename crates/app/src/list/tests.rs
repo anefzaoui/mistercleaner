@@ -980,6 +980,18 @@ fn a_box_starts_beside_a_rows_content_and_a_click_there_still_selects() {
 }
 
 #[test]
+fn a_box_in_an_empty_list_up_past_its_top_selects_nothing() {
+    let mut h = Harness::new(0);
+    h.frame(vec![]);
+    h.drag(at_row(5, 0, 60.0), pos2(60.0, 4.0), 6, Modifiers::NONE);
+    assert!(h.selected().is_empty());
+    let below = pos2(60.0, TOP + 10.0 * ROW_H + 15.0);
+    h.drag(at_row(5, 0, 60.0), below, 6, Modifiers::NONE);
+    assert!(h.selected().is_empty());
+    assert_eq!(h.st.scroll, 0);
+}
+
+#[test]
 fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     let mut h = Harness::new(40);
     h.ends = Some(60.0);
