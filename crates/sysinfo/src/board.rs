@@ -1059,10 +1059,12 @@ pub fn page(f: &BoardFacts) -> Page {
                     ],
                     what,
                 )
-                .icons(icons),
+                .icons(icons)
+                .source("Windows"),
             )
-            .table(Table::new(
-                vec![
+            .table(
+                Table::new(
+                    vec![
                     at(),
                     Column::new("Vendor:device")
                         .hint("The maker's and the device's PCI ids, and the chip's revision."),
@@ -1071,8 +1073,10 @@ pub fn page(f: &BoardFacts) -> Page {
                     ),
                     Column::new("Driver").hint("The driver's service and version."),
                 ],
-                how,
-            ));
+                    how,
+                )
+                .source("Windows"),
+            );
         if f.build < 9200 && list.iter().all(|d| d.link.is_none()) {
             sec = sec.row(Row::missing(
                 "PCI Express links",
