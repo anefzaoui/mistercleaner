@@ -1348,3 +1348,47 @@ fn keyboard_layouts_fall_back_on_the_users_settings() {
     );
 }
 
+/// Each antivirus on its own row with its program's icon; one without a program file gets the
+/// shield.
+#[test]
+fn each_antivirus_shows_with_its_own_icon() {
+    let mut f = win11_more();
+    f.wmi.insert(
+        "AntiVirusProduct".into(),
+        Ok(vec![
+            row(&[
+                ("displayName", Wmi::Text("Windows Defender".into())),
+                ("productState", Wmi::Int(393_472)),
+                (
+                    "pathToSignedProductExe",
+                    Wmi::Text("windowsdefender://".into()),
+                ),
+            ]),
+            row(&[
+                ("displayName", Wmi::Text("Other Antivirus".into())),
+                ("productState", Wmi::Int(397_312)),
+                (
+                    "pathToSignedProductExe",
+                    Wmi::Text(r"C:\Program Files\Other\other.exe".into()),
+                ),
+            ]),
+            row(&[("displayName", Wmi::Text("Old Antivirus".into()))]),
+        ]),
+    );
+    let p = page_of(&f);
+    let rows = rows_of(&p, "Antivirus");
+    assert_eq!(rows.len(), 3);
+    assert!(rows[0].value.starts_with("Windows Defender: "));
+    assert!(rows[1].value.starts_with("Other Antivirus: "));
+    assert_eq!(rows[2].value, "Old Antivirus");
+    let icons: Vec<_> = rows.iter().map(|r| r.icon.clone().unwrap()).collect();
+    assert_eq!(
+        icons,
+        [
+            r"security:%SystemRoot%\System32\SecurityHealthSystray.exe",
+            r"security:C:\Program Files\Other\other.exe",
+            "security:",
+        ]
+    );
+}
+
