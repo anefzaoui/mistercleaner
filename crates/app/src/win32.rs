@@ -4305,6 +4305,56 @@ mod tests {
         assert_eq!(path, canonical(&disk.join("AppData").join("MisterCleaner")));
     }
 
+    /// A kept link's target is walked as the path asked for is (#83, found in the review of #96):
+    /// each folder on it held and judged, never followed by its text alone. Here the folder above
+    /// the target is one a program that isn't an administrator's may rename: it is moved away and
+    /// a link of that program's put in its place, leading to a folder of its own. Walked, the
+    /// target is refused at that link, and nothing is made where it leads. Elevated runs only
+    /// (CI): a link an administrator keeps can't be made otherwise.
+    #[test]
+    fn a_kept_links_target_is_walked_and_judged_too() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = scratch();
+        let sid = user_sid().unwrap();
+        let users = tmp.path().join("Users");
+        make_dirs_ruled(
+            &users,
+            &format!("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;{sid})"),
+        )
+        .unwrap();
+        let disk = tmp.path().join("disk");
+        std::fs::create_dir_all(disk.join("Ann").join("AppData")).unwrap();
+        let moved = users.join("Ann");
+        junction(&moved, &disk.join("Ann"));
+        owned_by_admins(&moved);
+        assert!(link_kept_by_admin(&moved), "{:?}", link_owner(&moved));
+        // Theirs: a folder of the same names elsewhere, and their link in the target's way.
+        let theirs = tmp.path().join("theirs");
+        std::fs::create_dir_all(theirs.join("Ann").join("AppData")).unwrap();
+        as_unelevated(|| std::fs::rename(&disk, tmp.path().join("disk.old")).expect("a rename"));
+        junction(&disk, &theirs);
+        set_owner_restoring(&disk, "S-1-5-32-545").unwrap();
+        assert!(!link_kept_by_admin(&disk), "{:?}", link_owner(&disk));
+        let dir = moved.join("AppData").join("MisterCleaner");
+        let rule = private_rule(&sid, false);
+        let refused = hold_with(&dir, false, Some(&rule), &mut |_| {})
+            .map(|(_, path)| path)
+            .unwrap_err();
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+        assert_eq!(
+            std::fs::read_dir(theirs.join("Ann").join("AppData"))
+                .unwrap()
+                .count(),
+            0,
+            "nothing made where their link leads"
+        );
+    }
+
     /// One of the account's own programs holding the folder open, sharing nothing (while the app
     /// isn't running): the hold fails, as busy (it passes), and the log says so in words, not by a
     /// number alone; once it lets go, the folder is held again.
