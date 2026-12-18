@@ -176,10 +176,9 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             if i == 1 {
                 st.custom.find_apps(&wake);
             }
-            if st.custom_tab != i {
-                st.custom_tab = i;
-                st.custom_scroll = 0;
-            }
+            // Each tab keeps its own list's scroll and selection; the list takes the keys.
+            st.custom_tab = i;
+            crate::list::take_keys(ui, tree_id(i));
         }
         let on = st.custom_tab == i;
         let bg = if on { t.left_bg } else { t.tab_off };
