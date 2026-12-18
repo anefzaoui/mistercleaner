@@ -492,6 +492,12 @@ class Analyze(unittest.TestCase):
     def test_toolchain_runs_everything(self):
         self.assertEqual(affected.analyze(["rust-toolchain.toml"], chain()).mode, "full")
 
+    def test_windows_7s_toolchain_runs_everything(self):
+        # The pinned nightly and its cargo script build every crate, for CI's windows-7 job.
+        for f in ("tools/win7/toolchain.txt", "tools/win7/cargo.ps1"):
+            d = affected.analyze([f], chain())
+            self.assertEqual((d.mode, d.reason), ("full", f"root file {f}"), f)
+
     def test_ci_workflow_runs_everything_other_workflows_nothing(self):
         self.assertEqual(affected.analyze([".github/workflows/ci.yml"], chain()).mode, "full")
         d = affected.analyze([".github/workflows/docs.yml"], chain())
