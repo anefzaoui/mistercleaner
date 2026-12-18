@@ -150,7 +150,12 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
                             live::rate(n.send)
                         ),
                     )
-                    .icon(icon::NET)
+                    // The adapter's own icon; its class's when the device isn't known.
+                    .icon(
+                        n.device
+                            .as_deref()
+                            .map_or(icon::NET.to_string(), icon::device),
+                    )
                 })
                 .collect(),
             Some(_) => vec![Row::new("Connections", "none is up")],
