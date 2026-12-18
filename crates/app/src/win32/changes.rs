@@ -1886,3 +1886,12 @@ fn read_rule(h: &OwnedHandle) -> SysResult<Rule> {
         protected,
     })
 }
+
+/// The system, the Administrators and TrustedInstaller, then CREATOR OWNER and OWNER RIGHTS,
+/// which stand for the owner (judged on its own).
+fn trusted_sid(sid: &str, more: &[String]) -> bool {
+    super::ADMIN_OWNERS.contains(&sid)
+        || sid == "S-1-3-0"
+        || sid == "S-1-3-4"
+        || more.iter().any(|m| m == sid)
+}
