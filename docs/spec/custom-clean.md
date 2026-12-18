@@ -95,8 +95,10 @@ Download Manager's list:
   Sizes sort by their bytes and counts by their value, not by the text shown; names as Windows
   sorts text in the user's language (Explorer's order): without regard to case, accented
   letters with their plain ones (É with E), numbers inside a name by value ("Item 2" before
-  "Item 10"); rows that need their own code (no numbers yet) come last both ways; rows with
-  equal values keep Analyze's order. The sorted header is filled with a pale tint and has a
+  "Item 10"); where Windows can't key one name, the whole sort uses our own key (case aside,
+  numbers by value, accented letters after the plain ones), never a mix of the two; rows that
+  need their own code (no numbers yet) come last both ways; rows with equal values keep
+  Analyze's order. The sorted header is filled with a pale tint and has a
   chevron 7 px from its right edge (up: ascending); a header under the pointer is lit, darker
   while the mouse button is held on it (ours: the reference wasn't measured in these states).
   Each header cell runs from y 154 to the line under the titles (y 178), Item from x 331 to
