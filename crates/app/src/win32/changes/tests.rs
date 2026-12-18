@@ -754,3 +754,53 @@ fn a_move_by_handle_round_trips_everything() {
         b"keep"
     );
 }
+
+#[test]
+fn a_move_refuses_anything_but_what_was_checked() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let work = s.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let f = work.join("f.txt");
+    std::fs::write(&f, b"x").unwrap();
+    let g = work.join("g.txt");
+    std::fs::write(&g, b"y").unwrap();
+    let (fid, gid) = (id_of(&sys, &f), id_of(&sys, &g));
+    let top = id_of(&sys, s.path());
+    let to = s.path().join("hold").join("b").join("1");
+    // Another file at the path.
+    assert_eq!(kind(sys.move_path(&f, &to, gid, top)), ErrorKind::Changed);
+    // The destination's folder isn't the one checked: nothing made is left.
+    assert_eq!(kind(sys.move_path(&f, &to, fid, gid)), ErrorKind::Changed);
+    assert!(!s.path().join("hold").exists());
+    // What is at the destination is never replaced; the folders made for it are removed again.
+    let taken = s.path().join("hold2").join("1");
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, b"there").unwrap();
+    let hold2 = id_of(&sys, taken.parent().unwrap());
+    assert_eq!(
+        kind(sys.move_path(&f, &taken, fid, hold2)),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&taken).unwrap(), b"there");
+    // A junction on the source's way: the walk never enters it.
+    let j = s.path().join("j");
+    junction(&j, &work);
+    assert_eq!(
+        kind(sys.move_path(&j.join("f.txt"), &to, fid, top)),
+        ErrorKind::Changed
+    );
+    // A junction on the destination's way.
+    assert_eq!(
+        kind(sys.move_path(&f, &j.join("new").join("1"), fid, top)),
+        ErrorKind::Changed
+    );
+    assert!(!work.join("new").exists());
+    assert_eq!(std::fs::read(&f).unwrap(), b"x");
+    // Across volumes: not this method's job.
+    let other = PathBuf::from(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x");
+    assert_eq!(
+        kind(sys.move_path(&f, &other, fid, top)),
+        ErrorKind::Unsupported
+    );
+}
