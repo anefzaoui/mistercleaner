@@ -907,7 +907,22 @@ pub fn page(f: &CpuFacts) -> Page {
                 ]
             })
             .collect();
-        s = s.table(Table::new(cols, rows).source("Windows"));
+        type Group = (Key, Vec<Vec<u32>>);
+        let key = |f: &dyn Fn(&Group) -> f64| -> Vec<Option<f64>> {
+            groups.iter().map(|g| Some(f(g))).collect()
+        };
+        s = s.table(
+            Table::new(cols, rows)
+                .source("Windows")
+                .column_keys(
+                    0,
+                    key(&|((level, order, ..), _)| f64::from(*level) * 10.0 + f64::from(*order)),
+                )
+                .column_keys(1, key(&|(_, cores)| cores.len() as f64))
+                .column_keys(2, key(&|((_, _, size, ..), _)| f64::from(*size)))
+                .column_keys(3, key(&|((_, _, _, ways, ..), _)| f64::from(*ways)))
+                .column_keys(4, key(&|((_, _, _, _, line, ..), _)| f64::from(*line))),
+        );
         sections.push(s);
     }
 
