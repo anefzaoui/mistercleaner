@@ -14,6 +14,7 @@ changelog says.
 
 - 🔄 First UI: every section and sub-page laid out pixel for pixel, with placeholder content ([#1](https://github.com/anefzaoui/mistercleaner/issues/1))
   - ✅ Header, sidebar, bottom bar, Custom Clean, Registry, the logo
+  - ✅ The pages fill a larger window: Custom Clean's and Registry's lists, panels and scroll bars stretch, their buttons keep their distance from the bottom ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
   - ✅ System Info, with this PC's facts
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
   - 🔄 One list behind every list, tree and table, its behaviour from Mister Download Manager's ([#112](https://github.com/anefzaoui/mistercleaner/issues/112))
