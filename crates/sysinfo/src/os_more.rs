@@ -18,3 +18,20 @@
 
 use crate::cpu::RegValue;
 use crate::os::{OsSystem, View, Wmi, WmiError, WmiRow};
+
+/// A string value under HKLM, cleaned; none when empty.
+fn text(sys: &impl OsSystem, view: View, key: &str, value: &str) -> Option<String> {
+    match sys.reg(view, key, value)? {
+        RegValue::Str(s) => Some(crate::board::clean(&s)).filter(|s| !s.is_empty()),
+        _ => None,
+    }
+}
+
+fn dword(sys: &impl OsSystem, view: View, key: &str, value: &str) -> Option<u32> {
+    match sys.reg(view, key, value)? {
+        RegValue::Dword(d) => Some(d),
+        _ => None,
+    }
+}
+
+const N: View = View::Native;
