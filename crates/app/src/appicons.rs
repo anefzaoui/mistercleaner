@@ -129,6 +129,7 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[cfg(test)]
     pub const ALL: [Kind; 8] = [
         Kind::Browser,
         Kind::GameLauncher,
