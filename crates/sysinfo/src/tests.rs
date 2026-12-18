@@ -97,6 +97,73 @@ fn private_parts() -> Page {
 }
 
 #[test]
+fn hiding_identifying_details_masks_private_chips_and_cells() {
+    let p = private_parts();
+    let shown = copy::page_text(&p, false);
+    for fact in ["HomeNet-5G", "SN-0001", "SN-0002", "10.0.0.7"] {
+        assert!(shown.contains(fact), "{shown}");
+    }
+    let hidden = copy::page_text(&p, true);
+    assert_eq!(
+        hidden,
+        "\
+Network
+=======
+
+Wi-Fi
+-----
+Networks in range: [hidden], 802.11ax
+
+Modules
+-------
+Slot  Serial    Address
+A1    [hidden]  [hidden]
+B1    [hidden]  none"
+    );
+    // A chip, a cell and a row copied alone are masked too; a heading never is.
+    assert_eq!(
+        copy::piece_text(&p, Piece::Chip(0, 0, 0), true),
+        copy::HIDDEN
+    );
+    assert_eq!(copy::piece_text(&p, Piece::Chip(0, 0, 1), true), "802.11ax");
+    assert_eq!(
+        copy::piece_text(&p, Piece::Cell(1, 0, 1, 2), true),
+        copy::HIDDEN
+    );
+    assert_eq!(copy::piece_text(&p, Piece::Cell(1, 0, 2, 2), true), "none");
+    assert_eq!(
+        copy::piece_text(&p, Piece::Cell(1, 0, 0, 1), true),
+        "Serial"
+    );
+    assert_eq!(
+        copy::table_row_text(&p, 1, 0, 2, true),
+        "Slot  Serial    Address\nB1    [hidden]  none"
+    );
+}
+
+#[test]
+fn a_selection_inside_a_private_chip_or_cell_copies_masked() {
+    let p = private_parts();
+    let all = copy::pieces(&p);
+    let at = |piece: Piece| all.iter().position(|(q, _)| *q == piece).unwrap();
+    // Three characters inside the network's name, then inside a serial number.
+    for piece in [Piece::Chip(0, 0, 0), Piece::Cell(1, 0, 1, 1)] {
+        let sel = Selection {
+            anchor: Caret {
+                piece: at(piece),
+                char: 1,
+            },
+            focus: Caret {
+                piece: at(piece),
+                char: 4,
+            },
+        };
+        assert_eq!(sel.text(&p, true), copy::HIDDEN, "{piece:?}");
+        assert_ne!(sel.text(&p, false), copy::HIDDEN, "{piece:?}");
+    }
+}
+
+#[test]
 fn a_section_a_row_a_value_and_a_table_row_copy_alone() {
     let p = fixture();
     assert_eq!(
