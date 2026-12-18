@@ -1437,3 +1437,38 @@ fn hibernation_is_what_the_power_manager_says() {
     assert_eq!(at(None, None), "on (Windows' default; not set)");
 }
 
+/// Ages count with the live clock while the page is open, not frozen when read.
+#[test]
+fn ages_count_on_while_the_page_is_open() {
+    let f = win11_more();
+    let facts = os::read(&f);
+    let slow = os::read_slow(&f, facts.build());
+    let times = os_more::read_updates(&f);
+    let at = |now: Option<i64>| {
+        let l = Live { now, ..live() };
+        os::page(
+            Got::Read(&facts),
+            Got::Read(&slow),
+            Got::Read(&times),
+            Some(&l),
+        )
+    };
+    // Read at 1_766_000_000; the signatures date from two days before.
+    let then = at(None);
+    let later = at(Some(1_766_000_000 + 86_400));
+    assert_eq!(
+        value(&then, "Security", "Defender signatures"),
+        "1.421.123.0, 2 days old"
+    );
+    assert_eq!(
+        value(&later, "Security", "Defender signatures"),
+        "1.421.123.0, 3 days old"
+    );
+    for (s, l) in [
+        ("Updates", "Last checked"),
+        ("Installed and started", "Installed"),
+    ] {
+        assert_ne!(value(&then, s, l), value(&later, s, l), "{l}");
+    }
+}
+
