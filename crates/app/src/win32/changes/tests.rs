@@ -130,10 +130,14 @@ fn sddl(sys: &Win32System, path: &Path) -> String {
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// A file or folder as [`snapshot`] records it: its path below the folder, content,
+/// attributes, write time and security descriptor.
+type Entry = (PathBuf, Vec<u8>, u32, u64, String);
+
 /// Every file and folder under `dir` (itself included) with what a change must keep: its path
 /// below `dir`, content, attributes, write time and security descriptor. Links are listed as
 /// links, never entered.
-fn snapshot(sys: &Win32System, dir: &Path) -> Vec<(PathBuf, Vec<u8>, u32, u64, String)> {
+fn snapshot(sys: &Win32System, dir: &Path) -> Vec<Entry> {
     use std::os::windows::fs::MetadataExt;
     let mut out = Vec::new();
     let mut todo = vec![dir.to_owned()];
@@ -682,7 +686,7 @@ fn an_items_security_is_set_on_it_alone_and_comes_back_exactly() {
     sys.set_file_security(&d, id, &held).unwrap();
     assert_eq!(sddl(&sys, &d), held);
     // Nothing passed on to what it holds.
-    let inside = |snap: &[(PathBuf, Vec<u8>, u32, u64, String)]| {
+    let inside = |snap: &[Entry]| {
         snap.iter()
             .filter(|e| e.0.starts_with("d") && e.0 != Path::new("d"))
             .cloned()

@@ -13,7 +13,7 @@ use mcl_changes::{
 
 use super::super::super::tests::{Scratch, junction, scratch};
 use super::super::Win32System;
-use super::{Probe, TestKey, rules, sample_folder, sample_tree, snapshot, sz, value};
+use super::{Entry, Probe, TestKey, rules, sample_folder, sample_tree, snapshot, sz, value};
 
 /// A test's world: its folder (`data` stands for `%ProgramData%`, `work` holds what the changes
 /// touch) and its registry key. Owned by the test that made it, or borrowed by a crash test's
@@ -130,7 +130,7 @@ impl World {
     /// `work` (not `work` itself, whose write time its entries' comings and goings move), and
     /// the key's tree, values and subkeys in name order (Windows lists a value written back
     /// last).
-    pub(super) fn state(&self) -> (Vec<(PathBuf, Vec<u8>, u32, u64, String)>, Option<RegTree>) {
+    pub(super) fn state(&self) -> (Vec<Entry>, Option<RegTree>) {
         let sys = Win32System::new();
         let mut files = snapshot(&sys, &self.work());
         files.retain(|e| !e.0.as_os_str().is_empty());
