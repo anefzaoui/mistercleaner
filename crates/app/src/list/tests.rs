@@ -726,3 +726,13 @@ struct Head {
     cells: Vec<super::header::Cell>,
 }
 
+impl Head {
+    fn new() -> Head {
+        Head {
+            ctx: Context::default(),
+            st: ListState::default(),
+            time: 0.0,
+            cells: Vec::new(),
+        }
+    }
+
