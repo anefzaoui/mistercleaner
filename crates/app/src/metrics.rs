@@ -131,3 +131,51 @@ impl Place {
         self.y(y) + self.grow.y
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The content area of a window whose client area is `w` x `h`, its origin at `o`.
+    fn content(o: Pos2, w: f32, h: f32) -> Rect {
+        Rect::from_min_max(o + vec2(SIDEBAR_W, HEADER_H), o + vec2(w, h - BOTTOM_H))
+    }
+
+    #[test]
+    fn at_the_reference_size_nothing_moves() {
+        let p = Place::new(content(Pos2::ZERO, REF_CLIENT_W, REF_CLIENT_H));
+        assert_eq!(p.at(330.0, 103.0), pos2(330.0, 103.0));
+        assert_eq!(p.right(998.0), 998.0, "a right edge");
+        assert_eq!(p.bottom(572.0), 572.0, "a bottom edge");
+    }
+
+    #[test]
+    fn a_larger_window_keeps_the_distance_from_the_bottom_and_the_right() {
+        for (w, h) in [(CLIENT_W, CLIENT_H), (1400.0, 900.0), (1920.0, 1040.0)] {
+            let r = content(Pos2::ZERO, w, h);
+            let p = Place::new(r);
+            // From the top and the left: where it was measured.
+            assert_eq!(p.at(330.0, 103.0), pos2(330.0, 103.0), "{w}x{h}");
+            // From the bottom and the right: as far from the edge as on the reference.
+            let ref_bottom = REF_CLIENT_H - BOTTOM_H;
+            assert_eq!(r.max.y - p.bottom(572.0), ref_bottom - 572.0, "{w}x{h}");
+            assert_eq!(r.max.x - p.right(998.0), REF_CLIENT_W - 998.0, "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn positions_follow_the_content_areas_origin() {
+        let o = pos2(-1900.0, -1060.0);
+        let p = Place::new(content(o, 1400.0, 900.0));
+        assert_eq!(p.origin(), o);
+        assert_eq!(p.at(330.0, 103.0), o + vec2(330.0, 103.0));
+        assert_eq!(p.bottom(572.0), o.y + 572.0 + (900.0 - REF_CLIENT_H));
+    }
+
+    #[test]
+    fn a_smaller_window_never_pulls_edges_over_what_is_above_them() {
+        let p = Place::new(content(Pos2::ZERO, 900.0, 600.0));
+        assert_eq!(p.right(998.0), 998.0);
+        assert_eq!(p.bottom(572.0), 572.0);
+    }
+}
