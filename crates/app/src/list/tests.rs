@@ -1010,3 +1010,63 @@ fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     h.release(above, PointerButton::Primary, Modifiers::NONE);
     assert_eq!(h.selected(), [0, 1, 2]);
 }
+
+// ---- tips and Ctrl+A ---------------------------------------------------------------------------
+
+#[test]
+fn the_pointer_resting_on_a_row_asks_for_its_tip() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    let out = h.frame(vec![Event::PointerMoved(at_row(1, 0, 80.0))]);
+    assert_eq!(out.tip, None, "not at once");
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(1));
+    // Another row: its own wait.
+    let out = h.frame(vec![Event::PointerMoved(at_row(3, 0, 80.0))]);
+    assert_eq!(out.tip, None);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(3));
+    // A press hides it; off the rows, none.
+    let out = h.press(at_row(3, 0, 80.0), PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(out.tip, None);
+    h.release(at_row(3, 0, 80.0), PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::PointerMoved(at_row(8, 0, 80.0))]);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, None);
+}
+
+fn ctrl_a() -> Vec<Event> {
+    vec![Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: CTRL,
+    }]
+}
+
+#[test]
+fn ctrl_a_on_the_page_selects_all_in_its_main_list() {
+    let mut h = Harness::new(4);
+    h.take_keys = true;
+    h.text = Some(Id::unique("a text field"));
+    h.second = Some(ListState::default());
+    h.frame(vec![]);
+    // Another control has the keys (the list wasn't clicked): Ctrl+A still selects all in the
+    // page's main list, which takes the keys.
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    h.frame(ctrl_a());
+    assert_eq!(h.selected(), [0, 1, 2, 3]);
+    assert!(h.has_keys());
+    // A text field has the keys: Ctrl+A is its own.
+    h.click(at_row(0, 0, 80.0));
+    h.ctx
+        .memory_mut(|m| m.request_focus(Id::unique("a text field")));
+    h.frame(vec![]);
+    h.frame(ctrl_a());
+    assert_eq!(h.selected(), [0]);
+    // Another list has the keys: Ctrl+A selects all in that one.
+    h.click(pos2(250.0, 9.0));
+    h.frame(ctrl_a());
+    assert_eq!(h.selected(), [0]);
+    let rows2 = [0, 1, 2];
+    assert_eq!(h.second.as_ref().unwrap().sel.ids_in(&rows2), rows2);
+}
