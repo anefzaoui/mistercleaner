@@ -467,6 +467,10 @@ const TEST_AFTER: u64 = 3_000;
 /// error handling, with no report.
 const TEST_GIVE_UP: u64 = 30_000;
 static TEST_DONE: AtomicBool = AtomicBool::new(false);
+/// `spin-crash`: when its crash comes (ms since the start; 0: not yet set).
+static CRASH_AT: AtomicU64 = AtomicU64::new(0);
+/// How long after the spin `spin-crash` crashes.
+const CRASH_AFTER_SPIN: u64 = 4_000;
 
 /// The crash test, once its time came (each frame's logic): the monitor connected and
 /// [`TEST_AFTER`] past the start. Until then the window asks for frames to come back.
@@ -475,6 +479,15 @@ pub fn test_tick(ctx: &egui::Context) {
         return;
     };
     if TEST_DONE.load(Ordering::Acquire) {
+        let at = CRASH_AT.load(Ordering::Acquire);
+        if at != 0 {
+            if now_ms() >= at {
+                tracing::warn!("crash test: the crash after the spin, on purpose");
+                mcl_crash::logs::flush(LOG_FOR_A_REPORT);
+                crate::win32::crash_now();
+            }
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         return;
     }
     let connected = REPORTER.get().is_some_and(|r| r.connected());
@@ -496,6 +509,11 @@ pub fn test_tick(ctx: &egui::Context) {
         Test::Panic => panic!("crash test: a panic on purpose"),
         Test::Freeze => test_freeze(),
         Test::Spin => test_spin(Duration::from_secs(12)),
+        Test::SpinThenCrash => {
+            test_spin(Duration::from_secs(12));
+            CRASH_AT.store(now_ms() + CRASH_AFTER_SPIN, Ordering::Release);
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         Test::Report => {}
     }
 }
