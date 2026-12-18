@@ -1,0 +1,7 @@
+//! A list's column headers (#111), adapted from Mister Download Manager's: a click on a column's
+//! title sorts by it (ascending, descending, unsorted); the title under the pointer is lit, and
+//! darker while the mouse button is held on it; the sorted column's header is highlighted, with
+//! a chevron at its right edge (pointing up ascending, down descending). The page draws its own
+//! titles, in its own places, on the colour each cell returns, so a header nobody touched keeps
+//! its pixels.
+
