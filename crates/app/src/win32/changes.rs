@@ -2490,4 +2490,13 @@ impl System for Win32System {
         let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
         import_tree(&h, made, tree, view_flag(key.view))
     }
+
+    // ---- Files and folders ----
+
+    fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let held = secure_walk(&parts, &self.rules)?;
+        self.held.extend(held);
+        Ok(())
+    }
 }
