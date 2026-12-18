@@ -25,6 +25,8 @@ use crate::cpu::RegValue;
 pub enum View {
     Native,
     Wow32,
+    /// HKEY_CURRENT_USER: the signed-in user's own settings (the system's view).
+    User,
 }
 
 /// A WMI property's value.
