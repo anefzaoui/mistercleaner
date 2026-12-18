@@ -271,6 +271,25 @@ impl RowView {
         self.selected || self.hovered
     }
 
+    /// Fills `r` (the row's lit part, from [`RowView::colors`]'s `bg`) when the row is lit; under
+    /// the pointer (not selected, no focus mark), with an edge too, which tells it from both a
+    /// grey and a white list.
+    pub fn fill(&self, ui: &Ui, r: Rect, bg: Color32) {
+        if !self.lit() {
+            return;
+        }
+        crate::widgets::fill_px(ui, r, bg);
+        if self.edged() {
+            edge(ui, r, theme::get().row_hover_border);
+        }
+    }
+
+    /// Whether [`RowView::fill`] draws the pointer's edge: hovered, neither selected (the
+    /// selection's colour tells it) nor framed by the focus mark.
+    pub fn edged(&self) -> bool {
+        self.hovered && !self.selected && !self.caret
+    }
+
     /// The row's own content (its box, icon and name) ends at `x`: right of it is blank space,
     /// where a drag starts a selection box (a click still selects the row), as in Explorer's
     /// details view. Without it, the whole row is the row's own.
