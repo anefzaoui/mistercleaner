@@ -184,3 +184,16 @@ egui-winit = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc
 egui_glow = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
 eframe = { git = "https://github.com/anefzaoui/egui.git", rev = "719d7c0cdcc5f48b8526aa2302d19bd5cb186f53" }
 winit = { git = "https://github.com/anefzaoui/winit.git", rev = "1743232236b0f92a95b87f016f59385e64690e71" }
+# Windows 7's build (docs/windows-7.md): windows-link, through which windows-rs (windows-core,
+# windows-result...) names each function's DLL, with one change that acts on Rust's win7 targets
+# only: what it links from Windows 8's combase.dll (CoTaskMemFree, CoCreateFreeThreadedMarshaler for
+# AccessKit's screen reader objects) comes from ole32.dll, which has them since Windows 2000. The
+# same two pinned commits of the owner's fork anefzaoui/windows-link as Mister Download Manager's
+# (the published crate, then the patch): 0.2.1 (branch mdm-win7) for windows-rs's crates, 0.101.0
+# (branch mdm-win7-0.101) for windows-sys 0.101. A patch reaches only the versions
+# semver-compatible with its own, hence one entry per version (the second renamed, as Cargo asks).
+# A [patch] can't be limited to one target: it is compiled into every build, where the macro
+# expands as windows-link's own. CI checks that each pinned commit's crate is the published one with
+# that one change and nothing else (tools/ci/check_windows_link.py, which names the same commits).
+windows-link = { git = "https://github.com/anefzaoui/windows-link.git", rev = "e2d5bea2b4d391d0a430a4fd69c07441c6535126" }
+windows-link-0101 = { git = "https://github.com/anefzaoui/windows-link.git", rev = "0897c4e949e92f18c1419238f69b33a4b3250190", package = "windows-link" }

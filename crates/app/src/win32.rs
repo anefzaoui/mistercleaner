@@ -5334,7 +5334,9 @@ pub mod icon {
     /// Where the shell takes `path`'s icon from: a file and an index, as for `from_file`.
     pub fn shell_icon_location(path: &Path) -> Option<(PathBuf, i32)> {
         let fi = file_info(path, SHGFI_ICONLOCATION)?;
-        let file = until_nul(&fi.szDisplayName);
+        // A copy first: SHFILEINFOW is packed on 32-bit Windows, where a reference to its field
+        // may be unaligned (E0793).
+        let file = until_nul(&{ fi.szDisplayName });
         (!file.is_empty()).then(|| (PathBuf::from(file), fi.iIcon))
     }
 
@@ -5358,7 +5360,8 @@ pub mod icon {
     /// its SIID number) lives: a file and an index, for `from_file` at any size.
     pub fn stock_location(siid: i32) -> Option<(PathBuf, i32)> {
         let s = stock_info(siid, SHGSI_ICONLOCATION)?;
-        let file = until_nul(&s.szPath);
+        // A copy first: SHSTOCKICONINFO is packed on 32-bit Windows (E0793), as above.
+        let file = until_nul(&{ s.szPath });
         (!file.is_empty()).then(|| (PathBuf::from(file), s.iIcon))
     }
 
@@ -5455,7 +5458,8 @@ pub mod icon {
         if unsafe { SetupDiOpenDeviceInfoW(list.0, id.as_ptr(), null_mut(), 0, &mut d) } == 0 {
             return (None, None);
         }
-        let class = Some(guid_u128(&d.ClassGuid)).filter(|&c| c != 0);
+        // A copy first: SP_DEVINFO_DATA is packed on 32-bit Windows (E0793).
+        let class = Some(guid_u128(&{ d.ClassGuid })).filter(|&c| c != 0);
         let px = px.clamp(1, MAX);
         let mut h: HICON = null_mut();
         // SAFETY: d is a member of the set; the icon is ours to destroy.
