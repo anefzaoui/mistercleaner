@@ -1502,3 +1502,16 @@ impl Made {
         }
     }
 }
+
+/// How a missing folder on the way to a destination is made: by name, relative to the folder
+/// above, with the security that folder passes on; held to be removed again ([`Made`]).
+const MAKE_FOLDER: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::DELETE
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
+        | windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
+    attributes: windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY,
+    sd: None,
+};
