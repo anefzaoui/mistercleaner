@@ -286,6 +286,9 @@ pub struct Output {
     pub command: Option<(Command, Vec<usize>)>,
     /// Ctrl+C: copy these rows (the selected ones, as shown).
     pub copy: Option<Vec<usize>>,
+    /// The pointer has rested on row `id`: if the page cut its text short, it shows the whole
+    /// text ([`tip`]).
+    pub tip: Option<usize>,
 }
 
 /// Draws list `list` with `paint` for each row in view, and runs its pointer, wheel and keys.
