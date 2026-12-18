@@ -457,6 +457,77 @@ mod tests {
         );
     }
 
+    /// A row named like the start of another program's name gets that other program's icon
+    /// never: CCleaner's browser isn't CCleaner, Mullvad's browser isn't Mullvad VPN, and Adobe's
+    /// row isn't After Effects.
+    #[test]
+    fn a_row_never_takes_a_neighbours_icon() {
+        let account = Account {
+            env: test_env(Path::new(r"C:\profile")),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            own: false,
+        };
+        let group = |name: &str, kind| Row::Group {
+            name: name.into(),
+            kind,
+            icon: None,
+        };
+        let rows = |installed: &[Installed]| {
+            let mut rows = vec![
+                group("CCleaner Web Browser", catalog::Kind::Browser),
+                group("Mullvad Web Browser", catalog::Kind::Browser),
+                group("Adobe", catalog::Kind::Applications),
+                Row::Item {
+                    group: "Adobe".into(),
+                    label: "Adobe".into(),
+                    default_on: false,
+                    defs: vec!["winapp2/adobe".into()],
+                    icon: None,
+                },
+            ];
+            applications(&mut rows, &[], &account, installed);
+            rows.into_iter()
+                .map(|r| match r {
+                    Row::Group { icon, .. } | Row::Item { icon, .. } => icon,
+                })
+                .collect::<Vec<_>>()
+        };
+        let shown = |k: &Option<Known>| k.as_ref().and_then(|k| k.display_icon.clone());
+        let all = [
+            entry("CCleaner", r"C:\CCleaner\CCleaner64.exe"),
+            entry("CCleaner Browser", r"C:\CCleaner Browser\browser.exe"),
+            entry("Mullvad VPN", r"C:\Mullvad VPN\Mullvad VPN.exe"),
+            entry("Mullvad Browser", r"C:\Mullvad Browser\mullvadbrowser.exe"),
+            entry("Adobe After Effects 2024", r"C:\Adobe\AfterFX.exe"),
+        ];
+        let icons = rows(&all);
+        assert_eq!(
+            shown(&icons[0]).as_deref(),
+            Some(r"C:\CCleaner Browser\browser.exe")
+        );
+        assert_eq!(
+            shown(&icons[1]).as_deref(),
+            Some(r"C:\Mullvad Browser\mullvadbrowser.exe")
+        );
+        assert!(
+            icons[2].is_none(),
+            "a heading of a kind keeps our group icon"
+        );
+        let adobe = icons[3].clone().unwrap();
+        assert_eq!(adobe.display_icon, None, "Adobe isn't After Effects");
+        assert_eq!(adobe.install_location, None);
+        // Without the browsers' own entries: our browser icon, never the VPN's.
+        let icons = rows(&[all[0].clone(), all[2].clone(), all[4].clone()]);
+        assert_eq!(shown(&icons[1]), None);
+        assert_eq!(icons[1].as_ref().map(|k| k.kind), Some(Kind::Browser));
+        assert_eq!(
+            appicons::resolve(icons[1].as_ref().unwrap(), &appicons::Live),
+            [appicons::Source::Bundled(Kind::Browser)]
+        );
+    }
+
     #[test]
     fn a_browsers_heading_names_its_program() {
         assert_eq!(program_name("Brave Web Browser"), "Brave");
