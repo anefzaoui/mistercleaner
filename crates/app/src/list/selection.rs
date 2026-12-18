@@ -117,3 +117,8 @@ impl Selection {
         self.ids.contains(&id)
     }
 
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+
