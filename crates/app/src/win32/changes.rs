@@ -2131,52 +2131,62 @@ unsafe fn restore_wmi() -> windows::core::Result<windows::Win32::System::Wmi::IW
     }
 }
 
+/// A failed COM call as plain data (its `HRESULT`, its message). A `windows::core::Error` holds
+/// the thread's COM error object: it must never outlive the COM scope it came from, or its
+/// release runs code COM has unloaded meanwhile (an access violation, seen in the Windows 10 test
+/// machine).
+type ComFailure = (i32, String);
+
 /// Every restore point System Restore lists (WMI's `SystemRestore` class).
-fn restore_points() -> windows::core::Result<Vec<Point>> {
+fn restore_points() -> Result<Vec<Point>, ComFailure> {
     use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4};
     use windows::Win32::System::Wmi::{
         WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE,
     };
     use windows::core::{BSTR, w};
     let _com = super::icon::Com::init();
-    let mut out = Vec::new();
-    // SAFETY: COM started above, alive until every interface here is dropped; COM calls with
-    // their documented arguments, every pointer a local that outlives its call; a VARIANT's
-    // field is read only for the type it says it holds.
-    unsafe {
-        let services = restore_wmi()?;
-        let rows = services.ExecQuery(
-            &BSTR::from("WQL"),
-            &BSTR::from("SELECT SequenceNumber, Description FROM SystemRestore"),
-            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-            None,
-        )?;
-        loop {
-            let mut row = [None];
-            let mut got = 0u32;
-            rows.Next(WBEM_INFINITE, &mut row, &mut got).ok()?;
-            let Some(point) = row[0].take() else {
-                break;
-            };
-            let mut number = VARIANT::default();
-            point.Get(w!("SequenceNumber"), 0, &mut number, None, None)?;
-            let mut text = VARIANT::default();
-            point.Get(w!("Description"), 0, &mut text, None, None)?;
-            if number.Anonymous.Anonymous.vt != VT_I4 {
-                continue;
+    let read = || -> windows::core::Result<Vec<Point>> {
+        let mut out = Vec::new();
+        // SAFETY: COM started above, alive until every interface here is dropped; COM calls
+        // with their documented arguments, every pointer a local that outlives its call; a
+        // VARIANT's field is read only for the type it says it holds.
+        unsafe {
+            let services = restore_wmi()?;
+            let rows = services.ExecQuery(
+                &BSTR::from("WQL"),
+                &BSTR::from("SELECT SequenceNumber, Description FROM SystemRestore"),
+                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+                None,
+            )?;
+            loop {
+                let mut row = [None];
+                let mut got = 0u32;
+                rows.Next(WBEM_INFINITE, &mut row, &mut got).ok()?;
+                let Some(point) = row[0].take() else {
+                    break;
+                };
+                let mut number = VARIANT::default();
+                point.Get(w!("SequenceNumber"), 0, &mut number, None, None)?;
+                let mut text = VARIANT::default();
+                point.Get(w!("Description"), 0, &mut text, None, None)?;
+                if number.Anonymous.Anonymous.vt != VT_I4 {
+                    continue;
+                }
+                let description = if text.Anonymous.Anonymous.vt == VT_BSTR {
+                    text.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
+                } else {
+                    String::new()
+                };
+                out.push((
+                    number.Anonymous.Anonymous.Anonymous.lVal as u32,
+                    description,
+                ));
             }
-            let description = if text.Anonymous.Anonymous.vt == VT_BSTR {
-                text.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
-            } else {
-                String::new()
-            };
-            out.push((
-                number.Anonymous.Anonymous.Anonymous.lVal as u32,
-                description,
-            ));
         }
-    }
-    Ok(out)
+        Ok(out)
+    };
+    // Made plain data while COM is still started.
+    read().map_err(|e| (e.code().0, e.message()))
 }
 
 // ---- Restore points: the helper ----
@@ -3093,17 +3103,16 @@ impl System for Win32System {
         let unsupported =
             || SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore");
         let listed = || {
-            restore_points().map_err(|e| {
-                if e.code().0 == WBEM_E_INVALID_CLASS.0 || e.code().0 == WBEM_E_INVALID_NAMESPACE.0
-                {
+            restore_points().map_err(|(code, message)| {
+                if code == WBEM_E_INVALID_CLASS.0 || code == WBEM_E_INVALID_NAMESPACE.0 {
                     unsupported()
                 } else {
                     SysError::new(
                         ErrorKind::Other,
-                        format!("System Restore's list couldn't be read: {}", e.message()),
+                        format!("System Restore's list couldn't be read: {message}"),
                     )
                 }
-                .with_code(i64::from(e.code().0))
+                .with_code(i64::from(code))
             })
         };
         let exe = self.helper.clone().ok_or_else(|| {
