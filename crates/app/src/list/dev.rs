@@ -64,3 +64,12 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rows_are_read_as_lists_and_ranges() {
+        assert_eq!(super::rows("3,5-7"), [3, 5, 6, 7]);
+        assert_eq!(super::rows(" 1 , x, 2-2"), [1, 2]);
+        assert!(super::rows("").is_empty());
+    }
+}
