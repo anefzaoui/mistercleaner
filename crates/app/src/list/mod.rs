@@ -450,3 +450,22 @@ pub fn show(
         }
     }
 
+    // ---- the context menu --------------------------------------------------------------------
+    if let Some(open) = &mut st.menu {
+        match menu::show(ui, list.id, open, list.menu) {
+            menu::Menu::Stays => {}
+            menu::Menu::Closed => st.menu = None,
+            menu::Menu::Picked(c) => {
+                st.menu = None;
+                let rows = st.sel.ids_in(list.rows);
+                if c == Command::Copy {
+                    out.copy = Some(rows);
+                } else {
+                    out.command = Some((c, rows));
+                }
+            }
+        }
+    }
+    out
+}
+
