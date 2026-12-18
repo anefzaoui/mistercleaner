@@ -90,6 +90,9 @@ impl Drop for Running {
     }
 }
 
+/// Makes the live values' reader, on the thread that uses it (its handles stay there).
+type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
+
 /// The live values' thread: started when System Info is drawn, stopped once it is not.
 #[derive(Default)]
 struct Sampler {
