@@ -1,6 +1,7 @@
 //! What only the test machines may run: changes an administrator makes (HKLM, owners given back,
-//! the real `%ProgramData%`, System32, restore points, disks of other file systems). Each test is
-//! `#[ignore]`d and named `vm_*`. In a test machine, elevated, the whole module runs (its other
+//! the real `%ProgramData%`, System32, restore points, disks of other file systems), and what
+//! reaches outside a test's own folder and key (the account's own CLSID key, a hive's own key).
+//! Each test is `#[ignore]`d and named `vm_*`. In a test machine, elevated, the whole module runs (its other
 //! tests then run elevated too: held items get their real security, owners are given back):
 //!
 //! ```text
