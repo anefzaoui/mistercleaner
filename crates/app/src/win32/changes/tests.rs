@@ -435,3 +435,52 @@ fn link_key(link: &RegKey, target: &RegKey) -> Option<()> {
     assert_eq!(r, 0, "the link's target couldn't be written");
     Some(())
 }
+
+#[test]
+fn link_keys_are_found_refused_and_removed_as_links() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let target = key.0.child("target");
+    sys.reg_set_value(&target.child("deep"), "kept", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    let link = key.0.child("link");
+    if link_key(&link, &target).is_none() {
+        return;
+    }
+    // Found on the way, the key itself included; a missing part ends the walk.
+    assert!(sys.reg_link_on_path(&link).unwrap());
+    assert!(sys.reg_link_on_path(&link.child("deep")).unwrap());
+    assert!(!sys.reg_link_on_path(&target.child("deep")).unwrap());
+    assert!(
+        !sys.reg_link_on_path(&key.0.child("missing").child("x"))
+            .unwrap()
+    );
+    // Nothing is read or written through it.
+    let through = link.child("deep");
+    assert_eq!(kind(sys.reg_value(&through, "kept")), ErrorKind::Changed);
+    assert_eq!(
+        kind(sys.reg_set_value(&through, "new", &value(4, &[0; 4]))),
+        ErrorKind::Changed
+    );
+    assert_eq!(
+        kind(sys.reg_delete_value(&through, "kept")),
+        ErrorKind::Changed
+    );
+    assert_eq!(kind(sys.reg_delete_key(&through)), ErrorKind::Changed);
+    assert_eq!(kind(sys.reg_export_key(&through)), ErrorKind::Changed);
+    // A key holding a link isn't exported (it couldn't come back exactly).
+    assert_eq!(kind(sys.reg_export_key(&key.0)), ErrorKind::AccessDenied);
+    // Removing the key that holds it removes the link, never what it leads to.
+    let holder = key.0.child("holder");
+    let inner = holder.child("link");
+    sys.reg_set_value(&holder, "v", &value(4, &[0; 4])).unwrap();
+    if link_key(&inner, &target).is_none() {
+        return;
+    }
+    sys.reg_delete_key(&holder).unwrap();
+    assert_eq!(sys.reg_key(&holder).unwrap(), None);
+    assert_eq!(
+        sys.reg_value(&target.child("deep"), "kept").unwrap(),
+        Some(value(4, &[1, 0, 0, 0]))
+    );
+}
