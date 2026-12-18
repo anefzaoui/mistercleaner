@@ -57,8 +57,9 @@ pub enum Source {
     Device(String),
     /// A packaged (Store) app's logo, by its family name, full name or install folder.
     Package(String),
-    /// A browser extension's icon, from its folder's `manifest.json`.
-    Extension(PathBuf),
+    /// A browser extension's icon, from its `manifest.json`: the browser profile's folder it
+    /// is in, and its id (its folder is `<profile>\\Extensions\\<id>`).
+    Extension { profile: PathBuf, id: String },
     /// Our own icon for a kind of program, where the system has none of the program's own.
     Bundled(Kind),
 }
@@ -181,8 +182,8 @@ pub struct Known {
     pub detect_file: Option<String>,
     /// A packaged app's family name or full name (never a path).
     pub package: Option<String>,
-    /// A browser extension's folder.
-    pub extension: Option<PathBuf>,
+    /// A browser extension: its browser profile's folder and its id.
+    pub extension: Option<(PathBuf, String)>,
     /// A Windows item's stock icon.
     pub stock: Option<Stock>,
     /// A device's instance id.
@@ -272,6 +273,16 @@ pub fn is_package_name(s: &str) -> bool {
         && s.len() <= 256
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '~'))
+}
+
+/// Whether `s` is a browser extension's id (Chrome's and Edge's are 32 letters), a folder's
+/// plain name, never a path.
+pub fn is_extension_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.starts_with('.')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@'))
 }
 
 /// Whether `s` is a program's file name as App Paths keys them (`firefox.exe`), never a path.
@@ -427,12 +438,15 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     {
         out.push(Source::Package(p.to_string()));
     }
-    if let Some(e) = k
-        .extension
-        .as_ref()
-        .filter(|e| is_local(e, sys) && sys.is_dir(e))
-    {
-        out.push(Source::Extension(e.clone()));
+    if let Some((profile, id)) = k.extension.as_ref().filter(|(profile, id)| {
+        is_local(profile, sys)
+            && is_extension_id(id)
+            && sys.is_dir(&profile.join("Extensions").join(id))
+    }) {
+        out.push(Source::Extension {
+            profile: profile.clone(),
+            id: id.clone(),
+        });
     }
     if let Some((p, i)) = k
         .display_icon
@@ -1427,7 +1441,7 @@ fn kind_of(s: &Source) -> String {
         Source::DeviceClass(_) => "device class".into(),
         Source::Device(_) => "device".into(),
         Source::Package(_) => "package logo".into(),
-        Source::Extension(_) => "extension icon".into(),
+        Source::Extension { .. } => "extension icon".into(),
         Source::Bundled(k) => format!("bundled {k:?}"),
     }
 }
