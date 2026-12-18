@@ -772,3 +772,9 @@ impl Head {
         ]);
     }
 
+    fn click(&mut self, p: Pos2) {
+        self.button(p, true);
+        self.button(p, false);
+    }
+}
+
