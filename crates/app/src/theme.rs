@@ -534,6 +534,19 @@ mod tests {
         }
     }
 
+    /// A hovered row stands out on the tree's grey and on the results' white, in both themes: its
+    /// edge at 1.5:1 to either (the fill alone can't, being kept light for the text on it).
+    #[test]
+    fn a_hovered_row_stands_out_on_grey_and_white() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (what, bg) in [("tree", t.left_bg), ("results", t.content_bg)] {
+                let r = contrast(t.row_hover_border, bg);
+                assert!(r >= 1.5, "{name} {what}: hover edge {r:.2}:1");
+                assert_ne!(t.row_hover, bg, "{name} {what}: hover fill");
+            }
+        }
+    }
+
     #[test]
     fn system_info_light_text_is_readable() {
         let t = &LIGHT;
