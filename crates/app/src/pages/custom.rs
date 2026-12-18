@@ -1020,7 +1020,9 @@ mod tests {
         };
         // The content area, as the window gives it to the page.
         let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
-        let _ = ctx.run_ui(input, |ui| custom(ui, area, st));
+        let mut out = ctx.run_ui(input, |ui| custom(ui, area, st));
+        // No renderer takes the frame's textures (the labels' and icons'): let them go.
+        out.textures_delta.clear();
     }
 
     /// A left click at `p`: pressed in one frame, let go in the next (egui's click).
