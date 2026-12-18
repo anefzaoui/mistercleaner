@@ -356,6 +356,45 @@ pub fn show(
     {
         focus(ui, list.id);
     }
+
+    // A screen reader moves the focus to the list or a row (the row is selected and the list
+    // takes the keys), selects a row (its click) or asks for one to be scrolled into view.
+    let a11y = access::on(ui, list.id);
+    if a11y && n > 0 {
+        use egui::accesskit::Action;
+        let reach = access::reachable(n, st.scroll, page);
+        let ask =
+            |actions: &[Action]| access::asked(ui, list.id, list.rows, reach.clone(), actions);
+        if let Some(i) = ask(&[Action::Focus]) {
+            st.sel.apply(Pick::Only(i), list.rows);
+            st.scroll_to = Some(i);
+            focus(ui, list.id);
+        } else if let Some(i) = ask(&[Action::Click]) {
+            st.sel.apply(Pick::Only(i), list.rows);
+            st.scroll_to = Some(i);
+        } else if let Some(i) = ask(&[Action::ScrollIntoView]) {
+            st.scroll_to = Some(i);
+        }
+    }
+    if a11y && access::list_asked(ui, list.id) {
+        focus(ui, list.id);
+    }
+
+    // Ctrl+A on the page selects all in its main list, even before the list was clicked (the
+    // list then takes the keys), unless a text field or another list has them.
+    if list.take_keys
+        && n > 0
+        && st.menu.is_none()
+        && !ui.memory(|m| m.has_focus(list.id))
+        && !ui.ctx().text_edit_focused()
+        && !ui
+            .memory(|m| m.focused())
+            .is_some_and(|f| known(ui.ctx()).contains(&f))
+        && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A))
+    {
+        st.sel.apply(Pick::All, list.rows);
+        focus(ui, list.id);
+    }
     let has_keys = ui.memory(|m| m.has_focus(list.id));
     let keys_used = keyboard_in_use(ui.ctx());
     if has_keys {
