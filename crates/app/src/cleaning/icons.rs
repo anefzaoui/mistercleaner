@@ -48,3 +48,33 @@ fn windows_group(name: &str) -> Option<Known> {
     })
 }
 
+/// A Windows item's own icon, where Windows has one that fits it: a stock icon, or the icon of
+/// the Windows program that shows the same thing. The others show none.
+fn windows_item(label: &str) -> Option<Known> {
+    let stock = |s: Stock| Known {
+        name: label.into(),
+        kind: Kind::SystemTool,
+        stock: Some(s),
+        ..Default::default()
+    };
+    let program = |exe: &str| Known {
+        name: label.into(),
+        kind: Kind::SystemTool,
+        exe: Some(exe.into()),
+        ..Default::default()
+    };
+    Some(match label {
+        "Empty Recycle Bin" => stock(Stock::RecycleBin),
+        "Temporary Files" => program(r"%SystemRoot%\System32\cleanmgr.exe"),
+        "Thumbnail Cache" => stock(Stock::ImageFiles),
+        "Recent Documents" => stock(Stock::Document),
+        "Network Passwords" => stock(Stock::Key),
+        "DNS Cache" => stock(Stock::World),
+        "Windows Event Logs" => program(r"%SystemRoot%\System32\eventvwr.exe"),
+        "Font Cache" => program(r"%SystemRoot%\System32\fontview.exe"),
+        "Wipe Free Space" => stock(Stock::DriveFixed),
+        "Custom Files and Folders" => stock(Stock::Folder),
+        _ => return None,
+    })
+}
+
