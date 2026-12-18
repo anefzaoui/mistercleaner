@@ -419,8 +419,8 @@ pub fn show(
         .intersect(clip),
     );
     let in_view = (g.rows.height() / g.row_h).ceil() as usize;
-    for idx in st.scroll..(st.scroll + in_view).min(n) {
-        let id = list.rows[idx];
+    let end = (st.scroll + in_view).min(n);
+    for (idx, &id) in list.rows.iter().enumerate().take(end).skip(st.scroll) {
         let view = RowView {
             id,
             rect: row_rect(idx, st.scroll),
