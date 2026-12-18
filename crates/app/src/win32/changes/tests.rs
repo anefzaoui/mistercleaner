@@ -284,3 +284,62 @@ fn hkcr_and_hkcc_are_refused_as_views_of_other_keys() {
         assert_eq!(e.kind, ErrorKind::Invalid, "{root:?}");
     }
 }
+
+/// A tree with what an export must keep: values of several types, subkeys, a class, a volatile
+/// subkey, a subkey with a rule of its own.
+fn sample_tree(sys: &mut Win32System, key: &RegKey) {
+    let sid = sid();
+    let tree = RegTree {
+        name: "made".to_owned(),
+        values: vec![mcl_changes::NamedValue {
+            name: "top".to_owned(),
+            value: value(3, &[1, 2, 3]),
+        }],
+        subkeys: vec![
+            RegTree {
+                name: "Classy".to_owned(),
+                values: vec![mcl_changes::NamedValue {
+                    name: "".to_owned(),
+                    value: value(1, &sz("default")),
+                }],
+                subkeys: Vec::new(),
+                security: None,
+                class: Some("SomeClass".to_owned()),
+                volatile: false,
+            },
+            RegTree {
+                name: "Ruled".to_owned(),
+                values: Vec::new(),
+                subkeys: vec![RegTree {
+                    name: "Inside".to_owned(),
+                    values: vec![mcl_changes::NamedValue {
+                        name: "q".to_owned(),
+                        value: value(11, &5u64.to_le_bytes()),
+                    }],
+                    subkeys: Vec::new(),
+                    security: None,
+                    class: None,
+                    volatile: false,
+                }],
+                security: Some(format!("O:{sid}G:{sid}D:P(A;CI;KA;;;{sid})(A;CI;KR;;;SY)")),
+                class: None,
+                volatile: false,
+            },
+            RegTree {
+                name: "Volatile".to_owned(),
+                values: vec![mcl_changes::NamedValue {
+                    name: "m".to_owned(),
+                    value: value(7, &[sz("x"), vec![0, 0]].concat()),
+                }],
+                subkeys: Vec::new(),
+                security: None,
+                class: None,
+                volatile: true,
+            },
+        ],
+        security: None,
+        class: None,
+        volatile: false,
+    };
+    sys.reg_import_key(key, &tree).unwrap();
+}
