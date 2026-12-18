@@ -14,6 +14,26 @@ const OFFERED: &str = "offered.txt";
 /// A report bigger than this is read cut (no report of ours comes near it).
 const MAX_TEXT: u64 = 1024 * 1024;
 
+/// The list of reports offered is read this far at most (a few hundred names).
+const MAX_OFFERED: u64 = 64 * 1024;
+
+/// A field read from a report (its description, signature, version, system, time) is kept to
+/// this many bytes, cut at a character: the window draws it on one line and the issue's address
+/// carries it, which a file of any length mustn't break.
+const MAX_FIELD: usize = 160;
+
+/// `s` cut to at most `max` bytes, at a character.
+fn clip(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 /// A saved report, and what its first lines say.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
