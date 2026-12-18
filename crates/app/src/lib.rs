@@ -3,6 +3,7 @@
 //! Manager's does. `main.rs` only calls it.
 
 mod app;
+mod appicons;
 mod cleaning;
 mod icons;
 mod instance;
@@ -84,6 +85,9 @@ pub const CRASH_MONITOR: &str = "--crash-monitor";
 /// What `--crash-monitor` exits with until the monitor exists: nothing starts one yet.
 pub const CRASH_MONITOR_NOT_BUILT: u8 = 3;
 
+/// The developer's switch that writes the icons of a fixed list of sources (appicons.rs `dump`).
+const DUMP_ICONS: &str = "--dump-icons";
+
 /// What a run of the program is, chosen from its command line before anything else starts.
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -91,6 +95,10 @@ enum Role {
     Measure,
     /// `--crash-monitor ...`: the crash monitor; never becomes the app.
     CrashMonitor,
+    /// `--dump-icons <folder>` (Windows; debug and `dev` builds): writes the icons of a fixed
+    /// list of programs and Windows items as PNG files, at 100 % to 200 % (appicons.rs). No
+    /// window.
+    DumpIcons,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`).
     App,
 }
@@ -101,6 +109,11 @@ fn role(args: &[String]) -> Role {
         Role::Measure
     } else if args.iter().skip(1).any(|a| a == CRASH_MONITOR) {
         Role::CrashMonitor
+    } else if cfg!(all(windows, any(debug_assertions, feature = "dev")))
+        && args.get(1).map(String::as_str) == Some(DUMP_ICONS)
+        && args.len() >= 3
+    {
+        Role::DumpIcons
     } else {
         Role::App
     }
@@ -118,6 +131,13 @@ pub fn main() -> std::process::ExitCode {
                 args[4] == "1",
                 &args[5..].join(" "),
             );
+            std::process::ExitCode::SUCCESS
+        }
+        Role::DumpIcons => {
+            #[cfg(windows)]
+            if appicons::dump(std::path::Path::new(&args[2])).is_err() {
+                return std::process::ExitCode::FAILURE;
+            }
             std::process::ExitCode::SUCCESS
         }
         // A stub: the crash monitor (issue #5's crash watcher) takes this role over.
@@ -243,6 +263,15 @@ mod tests {
             role(&line("--section custom --crash-monitor")),
             Role::CrashMonitor
         );
+        // The icon dump: a developer's switch, in the first place, with its folder.
+        let dump = if cfg!(all(windows, any(debug_assertions, feature = "dev"))) {
+            Role::DumpIcons
+        } else {
+            Role::App
+        };
+        assert_eq!(role(&line("--dump-icons out")), dump);
+        assert_eq!(role(&line("--dump-icons")), Role::App);
+        assert_eq!(role(&line("--section custom --dump-icons out")), Role::App);
         // The program's own name is never an argument.
         assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
     }

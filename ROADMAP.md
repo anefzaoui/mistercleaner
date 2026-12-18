@@ -46,7 +46,10 @@ changelog says.
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
     - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
-  - 📋 Each program's own icon in Custom Clean's lists, the generic icons as the fallback
+  - 🔄 Every program, browser, device and Windows item MCL lists shows its own icon, our own drawings only where the system has none ([#87](https://github.com/anefzaoui/mistercleaner/issues/87))
+    - ✅ The icon source layer: programs' files, the shell, stock icons, devices, packaged apps and browser extensions, read in the background and cached by size; Windows 7 to 11
+    - 📋 With the first page that draws its items' icons, the source layer's `expect(dead_code)` is taken out
+    - 📋 Custom Clean's lists (after [#81](https://github.com/anefzaoui/mistercleaner/pull/81)), then Uninstall and Startup, System Info's lists and the rest
 
 ## Later
 
