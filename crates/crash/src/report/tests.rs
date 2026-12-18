@@ -348,6 +348,45 @@ fn a_freeze_over_before_the_snapshot_says_so() {
     assert!(!t.contains("one frame never finished"), "{t}");
 }
 
+/// On Windows a frame runs inside winit's wait (the window's messages are handled from it): a
+/// window thread stuck in a lock in its own frame has `wait_for_messages` far below, and that is
+/// still a deadlock in the frame, not a frame that ended (as Mister Cleaner's own freeze test
+/// showed: a lock taken twice in the frame's logic).
+#[test]
+fn a_frame_stuck_inside_the_event_loops_wait_is_still_a_freeze() {
+    let system = |name: &str| Frame {
+        function: Some(name.into()),
+        file: None,
+        line: None,
+        module: Some("ntdll.dll".into()),
+        offset: 0x1000,
+    };
+    let mut a = frozen();
+    a.threads[0].frames = vec![
+        system("NtWaitForAlertByThreadId"),
+        system("WaitOnAddress"),
+        frame("std::sys::sync::futex::windows::futex_wait()"),
+        frame("std::sys::sync::mutex::futex::Mutex::lock_contended()"),
+        frame("mistercleaner::crash::test_freeze()"),
+        frame("mistercleaner::instance::impl$3::logic(mistercleaner::instance::Shell*)"),
+        frame("eframe::native::glow_integration::GlowWinitRunning::run_ui_and_paint()"),
+        frame(
+            "winit::platform_impl::windows::event_loop::EventLoop<enum2$<eframe::native::winit_integration::UserEvent> >::wait_for_messages<enum2$<eframe::native::winit_integration::UserEvent> >(enum2$<core::option::Option<core::time::Duration> >)",
+        ),
+        frame("eframe::run_native()"),
+        frame("mistercleaner::main()"),
+    ];
+    let input = freeze_with(&a, 0);
+    assert_ne!(verdict_of(Kind::Freeze, &input), Verdict::Over);
+    assert_eq!(
+        signature(Kind::Freeze, &input),
+        "freeze in mistercleaner::crash::test_freeze"
+    );
+    let t = text(&input, &nobody());
+    assert!(!t.contains("back to waiting for events"), "{t}");
+    assert!(t.contains("one frame never finished"), "{t}");
+}
+
 /// The dump came when the window answered again, and found its thread in eframe's 10 ms pause
 /// after the frame: not "a deadlock in mistercleaner::app" nor "in ntdll.dll".
 #[test]

@@ -5,6 +5,8 @@
 
 use mcl_crash::logs;
 use std::fs;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -43,6 +45,9 @@ fn run_child(filter: Option<&str>) -> (String, String) {
         .env("USERPROFILE", &home)
         .env("HOME", &home)
         .env_remove(logs::FILTER_VAR);
+    // A console program: no console window of its own.
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     if let Some(f) = filter {
         cmd.env(logs::FILTER_VAR, f);
     }

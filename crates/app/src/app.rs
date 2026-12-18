@@ -23,6 +23,8 @@ pub struct App {
     seen_system: Option<egui::Theme>,
     /// The theme the window and its title bar were last set to.
     applied: Option<bool>,
+    /// The crash report offered at this start (crashui.rs), until the person closes it.
+    pub crash_report: Option<crate::crashui::Offer>,
 }
 
 /// Debug builds: each change of section in the log, with its cause (the command line, a click,
@@ -45,6 +47,7 @@ impl App {
             system_dark: system_dark(),
             seen_system: None,
             applied: None,
+            crash_report: None,
         };
         app.state.theme = choice;
         let cause = if start.is_some() {
@@ -285,7 +288,110 @@ impl eframe::App for App {
         if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
             self.page[s as usize] = new;
         }
+        if let Some(offer) = &mut self.crash_report {
+            offer.poll();
+            if let Some(effect) = crate::crashui::show(ui, full, offer) {
+                self.run(ui.ctx(), effect);
+            }
+        }
+        copy_requests(ui.ctx());
+        #[cfg(windows)]
+        crate::crash::state(
+            &self.section_id(),
+            self.crash_report.is_some(),
+            ui.ctx().pixels_per_point(),
+        );
     }
+}
+
+impl App {
+    /// The open section's id for the crash report, with its sub-page's ("tools/startup").
+    fn section_id(&self) -> String {
+        let s = self.section;
+        match s.pages().get(self.page[s as usize]) {
+            Some(p) => format!("{}/{}", s.id(), p.id),
+            None => s.id().to_owned(),
+        }
+    }
+
+    /// What the person asked of the crash report window: the browser, the clipboard, Explorer,
+    /// or closing it. Nothing is sent by Mister Cleaner itself.
+    fn run(&mut self, ctx: &egui::Context, effect: crate::crashui::Effect) {
+        use crate::crashui::{Effect, Opened};
+        let (what, target) = match effect {
+            Effect::Close => {
+                self.crash_report = None;
+                return;
+            }
+            Effect::Copy(text) => {
+                #[cfg(windows)]
+                if !crate::win32::copy_text(&text) {
+                    tracing::warn!("crash report: the clipboard was busy; nothing copied");
+                }
+                #[cfg(not(windows))]
+                let _ = text;
+                return;
+            }
+            Effect::OpenUrl(url) => (Opened::Link, std::ffi::OsString::from(url)),
+            Effect::OpenFolder(dir) => (Opened::Folder, dir.into_os_string()),
+        };
+        // The desktop's shell opens it, on a thread of its own: the window never waits for
+        // Explorer. Its answer comes back to the window (crashui.rs, Offer::poll).
+        let (answer, answered) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("crash report: open".into())
+            .spawn(move || {
+                let opened = open_as_desktop(what, &target);
+                let _ = answer.send(opened);
+                ctx.request_repaint();
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("crash report: no thread to open {what:?} ({e})");
+        }
+        // A thread that didn't start dropped its sender: the window reads that as not opened.
+        if let Some(offer) = &mut self.crash_report {
+            offer.opening(what, answered);
+        }
+    }
+}
+
+/// Open the crash report's link or folder as the desktop's user (win32.rs); true when the
+/// desktop's shell took it.
+fn open_as_desktop(what: crate::crashui::Opened, target: &std::ffi::OsStr) -> bool {
+    #[cfg(windows)]
+    match crate::win32::open_as_desktop(target) {
+        Ok(()) => {
+            tracing::info!("crash report: {what:?} opened by the desktop");
+            true
+        }
+        Err(e) => {
+            tracing::warn!("crash report: {what:?} not opened ({e})");
+            false
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (what, target);
+        false
+    }
+}
+
+/// Text egui asked to copy this frame (Ctrl+C in a selectable text, the crash report's), put on
+/// the clipboard by Windows: egui's own clipboard isn't built in.
+fn copy_requests(ctx: &egui::Context) {
+    ctx.output_mut(|o| {
+        o.commands.retain(|c| match c {
+            egui::OutputCommand::CopyText(text) => {
+                #[cfg(windows)]
+                crate::win32::copy_text(text);
+                #[cfg(not(windows))]
+                let _ = text;
+                false
+            }
+            _ => true,
+        })
+    });
 }
 
 /// Whether Windows' apps are dark (light where Windows has no such setting).

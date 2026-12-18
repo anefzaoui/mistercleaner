@@ -62,9 +62,70 @@ impl MonitorArgs {
     }
 }
 
+/// A process for the dump tests to dump: the test program itself, started on its idle test
+/// (`tests::idle_child`), with no window and no console. A dump of the tests' own process
+/// instead stops every other thread while it is written, and a test thread that held the heap's
+/// lock then deadlocks the whole run.
+#[cfg(all(test, windows))]
+pub(crate) mod test_child {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command, Stdio};
+    use std::time::Duration;
+
+    /// The child, ended when dropped.
+    pub(crate) struct Idle(Child);
+
+    impl Idle {
+        pub(crate) fn start() -> Idle {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::idle_child", "--ignored", "-q"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .expect("the idle child");
+            Idle(child)
+        }
+
+        pub(crate) fn id(&self) -> u32 {
+            self.0.id()
+        }
+    }
+
+    impl Drop for Idle {
+        fn drop(&mut self) {
+            drop(self.0.stdin.take());
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The child's side: wait until its standard input closes, a minute at most.
+    pub(crate) fn idle() {
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 16];
+            let mut input = std::io::stdin();
+            while matches!(std::io::Read::read(&mut input, &mut buf), Ok(n) if n > 0) {}
+            let _ = done.send(());
+        });
+        let _ = wait.recv_timeout(Duration::from_secs(60));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dump tests' child process (`test_child`); never run on its own.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "the dump tests start it as a process of their own"]
+    fn idle_child() {
+        test_child::idle();
+    }
 
     #[test]
     fn monitor_arguments_round_trip() {

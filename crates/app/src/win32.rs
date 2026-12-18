@@ -217,6 +217,9 @@ static TITLE_BAR_DARK: AtomicBool = AtomicBool::new(false);
 /// The main window's own window procedure, which [`keep_title_bar`] hands every message to; 0
 /// until it is in place.
 static WINDOW_PROC: AtomicIsize = AtomicIsize::new(0);
+/// The main window's handle once [`title_bar`] has seen it (0 before): the clipboard's owner when
+/// the report is copied ([`copy_text`]).
+static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
 
 /// Draws the main window's title bar dark or light, as the app's theme, and keeps it so
 /// ([`keep_title_bar`]). Windows 10 1809+ and 11 only: Windows 7 and 8 have no dark title bar and
@@ -227,6 +230,7 @@ pub fn title_bar(h: &impl raw_window_handle::HasWindowHandle, dark: bool) {
         return;
     };
     TITLE_BAR_DARK.store(dark, Ordering::Relaxed);
+    MAIN_WINDOW.store(w as isize, Ordering::Relaxed);
     set_title_bar(w, dark);
     if WINDOW_PROC.load(Ordering::Relaxed) == 0 {
         let new: KeepTitleBar = keep_title_bar;
@@ -262,6 +266,10 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// settings (`WM_SETTINGCHANGE`, sent for many settings, not only the theme), where it themes the
 /// window as Windows' app mode again and asks for no new frame, the title bar is set back to the
 /// app's theme. A real change of Windows' theme then reaches the app as a new frame (app.rs).
+///
+/// It also hears the session's end for the crash monitor ([`on_session_end`]): Windows asks
+/// (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
+/// (`WM_ENDSESSION` with no). winit answers neither itself; the answer stays winit's.
 unsafe extern "system" fn keep_title_bar(
     w: windows_sys::Win32::Foundation::HWND,
     msg: u32,
@@ -269,8 +277,14 @@ unsafe extern "system" fn keep_title_bar(
     lp: windows_sys::Win32::Foundation::LPARAM,
 ) -> windows_sys::Win32::Foundation::LRESULT {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, DefWindowProcW, WM_SETTINGCHANGE, WNDPROC,
+        CallWindowProcW, DefWindowProcW, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
+        WNDPROC,
     };
+    match msg {
+        WM_QUERYENDSESSION => session_ending(true),
+        WM_ENDSESSION if wp == 0 => session_ending(false),
+        _ => {}
+    }
     let prev = WINDOW_PROC.load(Ordering::Relaxed);
     // SAFETY: `prev` is the procedure SetWindowLongPtrW returned for this window, a WNDPROC.
     let r = unsafe {
@@ -285,6 +299,22 @@ unsafe extern "system" fn keep_title_bar(
         set_title_bar(w, TITLE_BAR_DARK.load(Ordering::Relaxed));
     }
     r
+}
+
+/// Who hears that Windows is ending the session (`true`) or called it off (`false`).
+static SESSION_END: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+
+/// Tell `told` when Windows is about to end the session (log off, restart, shut down: `true`)
+/// and when that was called off (`false`), from the main window's procedure. The crash monitor
+/// then takes the app's end for the session's, not for an unexplained exit.
+pub fn on_session_end(told: fn(bool)) {
+    let _ = SESSION_END.set(told);
+}
+
+fn session_ending(ending: bool) {
+    if let Some(told) = SESSION_END.get() {
+        told(ending);
+    }
 }
 
 /// Whether a window's title bar is drawn dark (DWM attribute 20, as [`title_bar`] sets it), read
@@ -2584,6 +2614,236 @@ pub fn windows_version() -> String {
     }
 }
 
+// ---- Crash reports (crash.rs, mcl-crash) -------------------------------------------------------
+
+static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
+    std::sync::OnceLock::new();
+
+/// Catch native crashes (access violations, stack overflows: Windows' structured exceptions) and
+/// have `reporter`'s monitor dump this process when one comes. False when it can't attach.
+pub fn attach_crash_handler(reporter: std::sync::Arc<mcl_crash::client::Reporter>) -> bool {
+    use mcl_crash::crash_handler::{CrashEventResult, CrashHandler, make_crash_event};
+    // SAFETY: the closure runs in the exception's context; it only asks the monitor for the dump
+    // over the connection already open (no lock, no allocation: `Reporter::dump`); before the
+    // connection is made the dump is refused and the process ends Windows' way.
+    let event = unsafe { make_crash_event(move |cc| CrashEventResult::Handled(reporter.dump(cc))) };
+    match CrashHandler::attach(event) {
+        Ok(h) => CRASH_HANDLER.set(h).is_ok(),
+        Err(e) => {
+            tracing::warn!("crash handler not attached: {e}");
+            false
+        }
+    }
+}
+
+/// Have the monitor dump this process now (a panic, a freeze): every thread, this one asking.
+/// The process goes on. False when no dump was written.
+pub fn dump_now() -> bool {
+    CRASH_HANDLER.get().is_some_and(|h| {
+        matches!(
+            h.simulate_exception(None),
+            mcl_crash::crash_handler::CrashEventResult::Handled(true)
+        )
+    })
+}
+
+/// This thread's id as Windows (and so the dump) knows it.
+pub fn thread_id() -> u32 {
+    // SAFETY: a plain query.
+    unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() }
+}
+
+/// The processor time thread `tid` has had so far (user and kernel), in ms: the freeze
+/// watchdog's measure of a loop against a wait. None when Windows doesn't say.
+pub fn thread_cpu_ms(tid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetThreadTimes, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+    };
+    // 100 ns units to ms.
+    let ms =
+        |t: FILETIME| ((u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime)) / 10_000;
+    // SAFETY: the handle is checked and closed; the out-parameters are locals of the right type.
+    unsafe {
+        let h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, tid);
+        if h.is_null() {
+            return None;
+        }
+        let z = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut created, mut exited, mut kernel, mut user) = (z, z, z, z);
+        let ok = GetThreadTimes(h, &mut created, &mut exited, &mut kernel, &mut user) != 0;
+        CloseHandle(h);
+        ok.then(|| ms(kernel) + ms(user))
+    }
+}
+
+/// No error box of Windows' own for this process and the programs it starts (they inherit the
+/// mode): no "stopped working" box for a crash the handler misses, no "insert a disk" box. For
+/// the crash tests only (crash.rs): a crash made on purpose opens nothing on anyone's screen.
+pub fn quiet_errors() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX, SetErrorMode,
+    };
+    // SAFETY: a plain call that sets this process's error mode.
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    }
+}
+
+/// The crash test's access violation (`MCL_CRASH_TEST=crash`, crash.rs): a write through a null
+/// pointer, the kind of crash the reports are about.
+#[inline(never)]
+pub fn crash_now() {
+    // SAFETY: none, on purpose: the crash reports' own test, in debug and `dev` builds only.
+    unsafe { std::ptr::write_volatile(std::ptr::null_mut::<u32>(), 1) };
+}
+
+/// Put `s` on the clipboard as text, owned by the main window. False when the clipboard was
+/// busy (another program holds it open) or refused it.
+pub fn copy_text(s: &str) -> bool {
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+    };
+    /// Windows' standard format for UTF-16 text.
+    const CF_UNICODETEXT: u32 = 13;
+    let text = wide(s);
+    let owner = MAIN_WINDOW.load(Ordering::Relaxed) as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: the clipboard is opened and closed here; the memory handed over is a movable global
+    // block holding exactly `text` (NUL included), which the clipboard owns once it is set and is
+    // freed here otherwise.
+    unsafe {
+        if OpenClipboard(owner) == 0 {
+            return false;
+        }
+        let mut set = false;
+        if EmptyClipboard() != 0 {
+            let mem = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
+            if !mem.is_null() {
+                let p = GlobalLock(mem).cast::<u16>();
+                if !p.is_null() {
+                    std::ptr::copy_nonoverlapping(text.as_ptr(), p, text.len());
+                    GlobalUnlock(mem);
+                    set = !SetClipboardData(CF_UNICODETEXT, mem).is_null();
+                }
+                if !set {
+                    GlobalFree(mem);
+                }
+            }
+        }
+        CloseClipboard();
+        set
+    }
+}
+
+/// Open `target` (a web address, a folder) as the desktop's own user, unelevated: the desktop's
+/// shell runs it (`IShellDispatch2::ShellExecute` of the desktop window's shell view, found
+/// through `IShellWindows`), the documented way for an elevated program to start something as
+/// the signed-in user. Mister Cleaner runs elevated, and a browser or a folder window started
+/// from it directly would be elevated too. With no desktop shell (Explorer not running, or
+/// replaced) nothing is started: an error, and the window offers the link to copy instead.
+/// Blocks until the shell answered: call it on a thread of its own (it starts COM there).
+pub fn open_as_desktop(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    let target = windows::core::BSTR::from_wide(&wide_os(target));
+    desktop_shell_execute(&target)
+        .map_err(|e| std::io::Error::other(format!("the desktop's shell: {e}")))
+}
+
+/// `s` as UTF-16, without a terminating nul.
+fn wide_os(s: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.encode_wide().collect()
+}
+
+/// [`open_as_desktop`]'s COM calls, on the calling thread (made for them).
+fn desktop_shell_execute(target: &windows::core::BSTR) -> windows::core::Result<()> {
+    use windows::Win32::System::Variant::VARIANT;
+    with_com(|| {
+        let shell = desktop_shell()?;
+        let empty = VARIANT::default();
+        // No arguments, folder or verb (the default one: open), shown as it normally is.
+        // SAFETY: a COM call with its documented arguments, each a local that outlives it.
+        unsafe { shell.ShellExecute(target, &empty, &empty, &empty, &empty) }
+    })
+}
+
+/// `f` with COM started on this thread (a single-threaded apartment), ended after it: every
+/// interface `f` used is released by then.
+fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    /// Undoes this thread's COM start when dropped.
+    struct Com;
+    impl Drop for Com {
+        fn drop(&mut self) {
+            // SAFETY: paired with the successful CoInitializeEx below, on the same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+    // SAFETY: no arguments but the apartment's kind; balanced by `Com`.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
+    let _com = Com;
+    f()
+}
+
+/// The desktop's shell (`IShellDispatch2`), through the desktop window's shell view: an error
+/// when there is no desktop shell (Explorer not running, or another shell). COM started.
+fn desktop_shell() -> windows::core::Result<windows::Win32::UI::Shell::IShellDispatch2> {
+    use windows::Win32::System::Com::{
+        CLSCTX_LOCAL_SERVER, CoCreateInstance, IDispatch, IServiceProvider,
+    };
+    use windows::Win32::System::Variant::{VARIANT, VT_I4};
+    use windows::Win32::UI::Shell::{
+        CSIDL_DESKTOP, IShellBrowser, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser,
+        SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+    };
+    use windows::core::Interface;
+    // Each step's failure says which step it was, for the log.
+    fn at<T>(r: windows::core::Result<T>, step: &str) -> windows::core::Result<T> {
+        r.map_err(|e| windows::core::Error::new(e.code(), format!("{step}: {}", e.message())))
+    }
+    // SAFETY: COM calls with their documented arguments; every pointer handed over is a local
+    // that outlives its call, and each interface is released when dropped.
+    unsafe {
+        let windows: IShellWindows = at(
+            CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER),
+            "the shell's windows",
+        )?;
+        let mut desktop = VARIANT::default();
+        (*desktop.Anonymous.Anonymous).vt = VT_I4;
+        (*desktop.Anonymous.Anonymous).Anonymous.lVal = CSIDL_DESKTOP as i32;
+        let empty = VARIANT::default();
+        let mut hwnd = 0i32;
+        let found: IDispatch = at(
+            windows.FindWindowSW(&desktop, &empty, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH),
+            "the desktop's window",
+        )?;
+        let services = at(found.cast::<IServiceProvider>(), "the desktop's services")?;
+        let browser: IShellBrowser = at(
+            services.QueryService(&SID_STopLevelBrowser),
+            "the desktop's browser",
+        )?;
+        let view = at(browser.QueryActiveShellView(), "the desktop's view")?;
+        let background: IDispatch = at(
+            view.GetItemObject(SVGIO_BACKGROUND),
+            "the view's background",
+        )?;
+        let folder = at(
+            background.cast::<IShellFolderViewDual>(),
+            "the view's folder",
+        )?;
+        let app = at(folder.Application(), "the shell's application")?;
+        at(app.cast(), "the shell's dispatch")
+    }
+}
+
 // ---- The own icons of what MCL lists: programs, files, Windows items, devices and packaged apps
 // (appicons.rs, #87). Read-only: nothing here writes, launches or changes anything. Every call
 // newer than Windows 7 is looked up at run time (`late`), never imported, so the program still
@@ -3816,6 +4076,17 @@ mod tests {
         let made = made.expect("the scratch folder was made");
         assert!(!made.exists(), "{} left behind", made.display());
         assert!(kept.is_dir(), "a junction's target is left as it is");
+    }
+
+    /// The desktop's shell is found the way the crash report opens its link and folder, and
+    /// nothing is opened. Needs a signed-in desktop with Explorer (none on a build server).
+    #[test]
+    #[ignore = "needs a signed-in desktop with Explorer as its shell"]
+    fn the_desktop_shell_is_found() {
+        let found = std::thread::spawn(|| with_com(|| desktop_shell().map(drop)))
+            .join()
+            .unwrap();
+        assert!(found.is_ok(), "{found:?}");
     }
 
     /// Windows' own version key: there on every Windows, read for its presence only.
