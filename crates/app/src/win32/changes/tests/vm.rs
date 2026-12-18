@@ -56,3 +56,36 @@ fn sorted(mut tree: RegTree) -> RegTree {
     tree.subkeys.sort_by_key(|k| k.name.to_lowercase());
     tree
 }
+
+/// A tree whose keys are owned by the system and by TrustedInstaller, as Windows' own are:
+/// written back only with the right to restore.
+fn owned_tree() -> RegTree {
+    let key = |name: &str, security: String| RegTree {
+        name: name.to_owned(),
+        values: vec![NamedValue {
+            name: "v".to_owned(),
+            value: value(2, &sz(r"%SystemRoot%\system32")),
+        }],
+        subkeys: Vec::new(),
+        security: Some(security),
+        class: None,
+        volatile: false,
+    };
+    RegTree {
+        name: "owned".to_owned(),
+        values: Vec::new(),
+        subkeys: vec![
+            key(
+                "ByInstaller",
+                format!("O:{TI}G:SYD:P(A;CI;KA;;;{TI})(A;CI;KA;;;BA)(A;CI;KR;;;SY)"),
+            ),
+            key(
+                "BySystem",
+                "O:SYG:SYD:P(A;CI;KA;;;SY)(A;CI;KA;;;BA)".to_owned(),
+            ),
+        ],
+        security: None,
+        class: None,
+        volatile: false,
+    }
+}
