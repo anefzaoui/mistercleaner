@@ -279,3 +279,36 @@ fn a_click_on_blank_space_clears_the_selection() {
     assert!(h.selected().is_empty());
 }
 
+#[test]
+fn the_arrows_home_end_and_the_page_keys_move_the_selection() {
+    let mut h = Harness::new(30);
+    h.frame(vec![]);
+    h.click(at_row(2, 0, 80.0));
+    h.key(Key::ArrowDown);
+    assert_eq!(h.selected(), [3]);
+    h.key(Key::ArrowUp);
+    h.key(Key::ArrowUp);
+    assert_eq!(h.selected(), [1]);
+    h.key_with(Key::ArrowDown, SHIFT);
+    h.key_with(Key::ArrowDown, SHIFT);
+    assert_eq!(h.selected(), [1, 2, 3], "Shift extends from the anchor");
+    h.key_with(Key::ArrowDown, CTRL);
+    assert_eq!(h.selected(), [1, 2, 3], "Ctrl moves the focus only");
+    assert_eq!(h.st.sel.focus(), Some(4));
+    // Page Down: first to the last row in view, then a page on.
+    h.key(Key::PageDown);
+    assert_eq!(h.selected(), [9]);
+    h.key(Key::PageDown);
+    assert_eq!(h.selected(), [19]);
+    h.key(Key::PageUp);
+    assert_eq!(h.selected(), [10], "the first row in view");
+    h.key(Key::End);
+    assert_eq!(h.selected(), [29]);
+    h.key_with(Key::Home, SHIFT);
+    assert_eq!(h.selected().len(), 30);
+    h.key(Key::Home);
+    assert_eq!(h.selected(), [0]);
+    h.key(Key::ArrowUp);
+    assert_eq!(h.selected(), [0], "no further than the first row");
+}
+
