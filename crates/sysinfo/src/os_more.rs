@@ -418,3 +418,17 @@ fn get<'a>(r: &'a WmiRow, k: &str) -> Option<&'a Wmi> {
     r.get(k).filter(|v| **v != Wmi::Null)
 }
 
+pub fn read_antivirus(sys: &impl OsSystem) -> Result<Vec<Antivirus>, WmiError> {
+    sys.wmi(ANTIVIRUS.0, ANTIVIRUS.1).map(|rows| {
+        rows.iter()
+            .take(16)
+            .filter_map(|r| {
+                Some(Antivirus {
+                    name: get(r, "displayName").and_then(Wmi::text)?,
+                    state: get(r, "productState").and_then(Wmi::int),
+                })
+            })
+            .collect()
+    })
+}
+
