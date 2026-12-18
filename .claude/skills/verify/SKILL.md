@@ -60,9 +60,15 @@ The change engine's Windows side (`crates/app/src/win32/changes.rs`) is run by i
 PC they use a test folder in the temporary folder (on a disk with access rules: point `TMP` and
 `TEMP` at one) and `HKCU\Software\MisterCleanerTest`, and remove both. Its `vm_*` tests (HKLM,
 System32, `%ProgramData%`, restore points, FAT and exFAT disks) run only in a VM: build the test
-binary (`cargo test -p mcl-app --lib --no-run`; for Windows 7, its Windows 7 build), copy it in,
-run `<binary> win32::changes --include-ignored --test-threads=1` elevated, first with System
-Restore off and `MCL_VM_SR=off`, then with it on and `MCL_VM_SR=on`, and revert the VM after.
+binary (`cargo test -p mcl-app --lib --no-run`; for Windows 7, its Windows 7 build) and the app
+(the restore point helper), copy both in, set `MCL_VM_APP` to the app's path there, and run
+elevated: `<binary> win32::changes --include-ignored --test-threads=1 --skip
+win32::changes::tests::vm::`, then each `vm_*` test on its own (`--exact --include-ignored
+--nocapture`, so each prints its own failure), first with System Restore off and
+`MCL_VM_SR=off`, then with it on, `MCL_VM_SR=on` and the VM's
+`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\SystemRestorePointCreationFrequency`
+set to 0 (DWORD; in the VM only: Windows allows one restore point a day). Stop Windows Update in
+the VM first (`wuauserv`, `UsoSvc`): it installs and restarts during a run. Revert the VM after.
 
 ## 3. Side by side with the reference (every visible change)
 
