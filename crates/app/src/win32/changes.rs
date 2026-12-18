@@ -2026,3 +2026,35 @@ fn restore_points() -> windows::core::Result<Vec<u32>> {
     }
     Ok(out)
 }
+
+/// A call of `SRSetRestorePointW`: the event (`BEGIN_SYSTEM_CHANGE`, `END_SYSTEM_CHANGE`), the
+/// sequence number it ends, the description. Its answer: whether it succeeded, Windows' status
+/// and the sequence number System Restore gave. The structures are packed: their fields are
+/// copied out, never borrowed.
+fn restore_point_event(
+    set: SetRestorePoint,
+    event: u32,
+    sequence: i64,
+    description: &str,
+) -> (bool, u32, i64) {
+    use windows_sys::Win32::System::Restore::MODIFY_SETTINGS;
+    let mut text = [0u16; 256];
+    for (to, from) in text.iter_mut().zip(description.encode_utf16().take(255)) {
+        *to = from;
+    }
+    let info = RESTOREPOINTINFOW {
+        dwEventType: event,
+        dwRestorePtType: MODIFY_SETTINGS,
+        llSequenceNumber: sequence,
+        szDescription: text,
+    };
+    let mut status = STATEMGRSTATUS {
+        nStatus: 0,
+        llSequenceNumber: 0,
+    };
+    // SAFETY: both structures are locals that outlive the call; the description is
+    // NUL-terminated within its 256 characters.
+    let ok = unsafe { set(&info, &mut status) } != 0;
+    let (code, number) = (status.nStatus, status.llSequenceNumber);
+    (ok, code, number)
+}
