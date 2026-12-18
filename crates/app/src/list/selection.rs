@@ -100,3 +100,16 @@ impl Selection {
         self.anchor = Some(id);
     }
 
+    /// The list as shown now (another tab's rows, fewer rows): what isn't shown stops being
+    /// selected, so no command acts on a row out of sight.
+    pub fn retain(&mut self, rows: &[usize]) {
+        let shown: HashSet<usize> = rows.iter().copied().collect();
+        self.ids.retain(|id| shown.contains(id));
+        if self.focus.is_some_and(|f| !shown.contains(&f)) {
+            self.focus = None;
+        }
+        if self.anchor.is_some_and(|a| !shown.contains(&a)) {
+            self.anchor = None;
+        }
+    }
+
