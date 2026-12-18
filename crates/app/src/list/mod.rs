@@ -111,3 +111,9 @@ pub struct ListState {
     dev_done: bool,
 }
 
+impl Default for ListState {
+    fn default() -> Self {
+        ListState::with(Selection::default())
+    }
+}
+
