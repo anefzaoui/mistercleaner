@@ -56,25 +56,34 @@ pub enum Source {
     Bundled(Kind),
 }
 
-/// The shell's stock icons MCL's lists use: Windows' own items and drives.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the drives, printers and network of the pages still to come (#87: System Info)"
-    )
-)]
+/// The shell's stock icons MCL's lists use: Windows' own items and drives. The ones no list
+/// shows yet say which list will.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stock {
     RecycleBin,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the Recycle Bin's row while it holds files, once the page knows (#87)"
+        )
+    )]
     RecycleBinFull,
     Folder,
     DriveFixed,
+    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's drives (#87)"))]
     DriveRemovable,
+    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's drives (#87)"))]
     DriveCd,
+    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's drives (#87)"))]
     DriveNet,
+    /// A RAM drive's chip: memory.
+    DriveRam,
+    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's printers (#87)"))]
     Printer,
+    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's network (#87)"))]
     Network,
+    /// A window: a program.
     Application,
     Users,
     Settings,
@@ -99,6 +108,7 @@ impl Stock {
             Stock::DriveRemovable => 7,
             Stock::DriveCd => 11,
             Stock::DriveNet => 9,
+            Stock::DriveRam => 12,
             Stock::Printer => 16,
             Stock::Network => 17,
             Stock::Application => 2,
