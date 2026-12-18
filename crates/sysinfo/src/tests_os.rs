@@ -43,6 +43,7 @@ impl OsSystem for Fake {
         let map = match view {
             View::Native => &self.reg,
             View::Wow32 => &self.reg32,
+            View::User => &self.regu,
         };
         map.get(&(key.to_lowercase(), value.to_lowercase()))
             .cloned()
@@ -57,6 +58,7 @@ impl OsSystem for Fake {
         let map = match view {
             View::Native => &self.reg,
             View::Wow32 => &self.reg32,
+            View::User => &self.regu,
         };
         map.keys()
             .filter(|(k, _)| *k == key.to_lowercase())
