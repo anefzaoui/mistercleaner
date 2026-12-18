@@ -47,11 +47,28 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         w::frame(ui, list);
         let hdr = Rect::from_min_size(list.min + vec2(1.0, 1.0), vec2(list.width() - 2.0, 24.0));
         w::list_header(ui, hdr, cols);
-        w::list_body(
-            ui,
-            Rect::from_min_max(pos2(list.min.x + 1.0, hdr.max.y), list.max - vec2(1.0, 1.0)),
-            "Placeholder: nothing listed yet.",
-        );
+        let body = Rect::from_min_max(pos2(list.min.x + 1.0, hdr.max.y), list.max - vec2(1.0, 1.0));
+        w::list_body(ui, body, "Placeholder: nothing listed yet.");
+        // Nothing listed yet; the list takes the keys and the pointer as every list does.
+        let rows = List {
+            id: egui::Id::unique(("tools-list", pg.id)),
+            geo: Geometry {
+                area: body,
+                rows: body,
+                row_h: 18.0,
+                bar: Some((
+                    Rect::from_min_max(pos2(body.max.x - list::BAR_W, body.min.y), body.max),
+                    BarShow::WhenNeeded,
+                )),
+            },
+            rows: &[],
+            levels: &[],
+            check_box: &|_, _| None,
+            name: &|_| String::new(),
+            menu: &[],
+            take_keys: false,
+        };
+        list::show(ui, st, &rows, |_, _| {});
     } else {
         w::frame(ui, list);
         w::list_body(
