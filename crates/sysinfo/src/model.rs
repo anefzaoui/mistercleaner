@@ -50,8 +50,9 @@ pub struct Row {
     pub bar: Option<f32>,
 }
 
-/// Keys for an item's own icon, read from Windows at run time: a device by its instance id, or
-/// a device class by its GUID (the icon Device Manager shows for that class).
+/// Keys for an item's own icon, read from Windows at run time: a device by its instance id
+/// (`device:`), a device class by its GUID (`class:`, the icon Device Manager shows for that
+/// class), or a drive letter (`volume:C:\`).
 pub mod icon {
     /// Display adapters.
     pub const DISPLAY: &str = "class:4d36e968-e325-11ce-bfc1-08002be10318";
