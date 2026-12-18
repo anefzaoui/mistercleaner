@@ -540,11 +540,18 @@ pub fn show(
             }
             let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
             let (a, b) = (m.row.min(now), m.row.max(now));
+            // Of the rows it spans, those whose own content it reaches from its left edge (as
+            // in Explorer, a box beside the names selects none); a row not yet seen is whole.
+            let left = m.x.min(p.x);
             let touched: Vec<usize> = if n == 0 || b < 0.0 || a >= n as f32 {
                 Vec::new()
             } else {
                 let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
-                list.rows[lo..=hi].to_vec()
+                list.rows[lo..=hi]
+                    .iter()
+                    .copied()
+                    .filter(|id| m.ends.get(id).is_none_or(|end| left <= *end))
+                    .collect()
             };
             let at = (now.max(0.0) as usize).min(n.saturating_sub(1));
             st.sel.boxed(&m.base, &touched, list.rows.get(at).copied());
