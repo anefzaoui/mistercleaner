@@ -30,3 +30,12 @@ pub enum Look {
     Pressed,
 }
 
+/// A header cell as drawn this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub rect: Rect,
+    pub look: Look,
+    /// Sorted by this column: ascending or not.
+    pub sorted: Option<bool>,
+}
+
