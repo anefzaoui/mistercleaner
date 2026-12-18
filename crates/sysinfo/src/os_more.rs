@@ -731,3 +731,13 @@ pub fn licence_rows(l: &License, slow: &OsSlow, now: Option<&Live>, at: i64) -> 
     rows
 }
 
+/// Whether the firmware holds a Windows key.
+pub fn firmware_key_row(m: &More) -> Row {
+    match m.firmware_key {
+        Some(true) => Row::new("Key in the firmware", "yes (the key itself is never read)"),
+        Some(false) => Row::new("Key in the firmware", "no"),
+        None => Row::missing("Key in the firmware", "the firmware's tables couldn't be read"),
+    }
+    .hint("PCs sold with Windows 8 and later keep their Windows key in the firmware (the MSDM table).")
+}
+
