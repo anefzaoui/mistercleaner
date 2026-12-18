@@ -177,7 +177,15 @@ pub fn render(
                     let rows: Vec<Vec<Option<String>>> = (0..=t.rows.len())
                         .map(|r| {
                             (0..ncols)
-                                .map(|c| get(Piece::Cell(s, i, r, c)).map(|(p, _)| p))
+                                .map(|c| {
+                                    let cell = get(Piece::Cell(s, i, r, c))?.0;
+                                    // Row 0 is the header, never masked.
+                                    Some(if hide_private && r > 0 && t.is_private(r - 1, c) {
+                                        HIDDEN.to_string()
+                                    } else {
+                                        cell
+                                    })
+                                })
                                 .collect::<Vec<_>>()
                         })
                         .filter(|cells: &Vec<Option<String>>| cells.iter().any(Option::is_some))
