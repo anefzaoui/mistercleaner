@@ -1304,6 +1304,18 @@ mod tests {
         }
     }
 
+    /// #112: the wheel over a row of the Windows tab scrolls the list.
+    #[cfg(windows)]
+    #[test]
+    fn the_wheel_over_a_row_scrolls_the_tree() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        let over_row = pos2(200.0, TREE_TOP + 3.0 * ROW_H + ROW_H / 2.0);
+        frame(&ctx, &mut st, vec![egui::Event::PointerMoved(over_row)]);
+        frame(&ctx, &mut st, vec![wheel_down()]);
+        assert!(st.custom_lists[0].scroll > 0, "the tree didn't scroll");
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
