@@ -138,6 +138,9 @@ pub struct Column {
 /// What a row says when the fact needs a kernel driver, which Mister Cleaner doesn't install.
 pub const NEEDS_DRIVER: &str = "not available without a driver";
 
+/// Who gave a table read from the firmware's own tables (SMBIOS), for [`Table::source`].
+pub const FIRMWARE: &str = "this PC's firmware";
+
 impl Row {
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Row {
         Row {
