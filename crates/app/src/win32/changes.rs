@@ -1013,3 +1013,23 @@ const WHOLE_SD: u32 = {
     };
     OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
 };
+
+/// The security descriptor of the key open as `h` (`RegGetKeySecurity`), as SDDL.
+fn key_sddl(h: &RegKeyHandle) -> SysResult<String> {
+    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use windows_sys::Win32::System::Registry::RegGetKeySecurity;
+    let mut len = 0u32;
+    // SAFETY: asks for the size only (no buffer).
+    let r = unsafe { RegGetKeySecurity(h.0, WHOLE_SD, std::ptr::null_mut(), &mut len) };
+    if r != ERROR_INSUFFICIENT_BUFFER {
+        return Err(win_error(r, "a key's security couldn't be read"));
+    }
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: `buf` holds `len` bytes, 8-byte aligned.
+    let r = unsafe { RegGetKeySecurity(h.0, WHOLE_SD, buf.as_mut_ptr().cast(), &mut len) };
+    if r != 0 {
+        return Err(win_error(r, "a key's security couldn't be read"));
+    }
+    // SAFETY: the descriptor Windows just wrote in `buf`, alive for the call.
+    unsafe { sddl_of(buf.as_mut_ptr().cast()) }
+}
