@@ -1079,9 +1079,10 @@ fn the_os_page_shows_everything_windows_says_about_itself() {
         v("Language and time", "Display languages installed"),
         "en-US, fr-FR"
     );
+    // The session's layouts; the user's settings repeat them, shown once.
     assert_eq!(
-        v("Language and time", "Input languages"),
-        "French (0000040c); 00000409"
+        v("Language and time", "Keyboard layouts"),
+        "French (France): French; Arabic (Tunisia): Arabic (102)"
     );
     assert_eq!(v("Language and time", "Code pages"), "ANSI 1252, OEM 850");
     assert_eq!(v("Language and time", "Country or region"), "Canada");
