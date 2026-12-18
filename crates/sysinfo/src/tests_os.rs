@@ -149,6 +149,25 @@ impl OsSystem for Fake {
             minute: (secs % 3600 / 60) as u8,
         })
     }
+    fn acpi_table(&self, sig: [u8; 4]) -> Option<bool> {
+        assert_eq!(&sig, b"MSDM", "only the key's table is asked for");
+        self.acpi
+    }
+    fn file_version(&self, path: &str) -> Option<String> {
+        self.files.get(&path.to_lowercase()).cloned()
+    }
+    fn code_pages(&self) -> (u32, u32) {
+        (1252, 850)
+    }
+    fn region(&self) -> Option<String> {
+        Some("Canada".into())
+    }
+    fn power_plan(&self) -> Option<String> {
+        Some("Balanced".into())
+    }
+    fn update_times(&self) -> Result<os_more::UpdateTimes, WmiError> {
+        self.updates.unwrap_or(Ok(os_more::UpdateTimes::default()))
+    }
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
         self.asked.borrow_mut().push(format!("{namespace}|{query}"));
         let class = query
