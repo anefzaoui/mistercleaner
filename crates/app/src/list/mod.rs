@@ -117,3 +117,22 @@ impl Default for ListState {
     }
 }
 
+impl ListState {
+    /// A list that opens with `sel` selected.
+    pub fn with(sel: Selection) -> ListState {
+        ListState {
+            scroll: 0,
+            sel,
+            scroll_to: None,
+            wheel_rest: 0.0,
+            menu: None,
+            drawn: None,
+            swallow: false,
+            typed: String::new(),
+            typed_at: 0.0,
+            dev_hover: None,
+            dev_menu: false,
+            dev_done: false,
+        }
+    }
+
