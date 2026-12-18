@@ -724,10 +724,18 @@ const WINDOWS_APP: &str = "55c92734-d682-4d71-983e-d6ec3f16059f";
 /// The WMI namespaces and queries the page makes, by name: every one only reads. Never
 /// `Win32_Product` (a test holds it).
 pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
+    let kms = "KeyManagementServiceMachine, KeyManagementServicePort, DiscoveredKeyManagementServiceMachineName, DiscoveredKeyManagementServiceMachinePort, VLRenewalInterval, VLActivationInterval";
     let licence_props = if build >= 9200 {
-        "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey, ProductKeyChannel"
+        format!(
+            "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey, ProductKeyChannel, EvaluationEndDate, {kms}"
+        )
     } else {
-        "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey"
+        format!("Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey, {kms}")
+    };
+    let membership = if build >= 9200 {
+        "SELECT Domain, PartOfDomain, Workgroup, AutomaticManagedPagefile, HypervisorPresent FROM Win32_ComputerSystem"
+    } else {
+        "SELECT Domain, PartOfDomain, Workgroup, AutomaticManagedPagefile FROM Win32_ComputerSystem"
     };
     [
         (
@@ -757,12 +765,7 @@ pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
             r"root\cimv2",
             "SELECT HotFixID, Description, InstalledOn FROM Win32_QuickFixEngineering".into(),
         ),
-        (
-            "membership",
-            r"root\cimv2",
-            "SELECT Domain, PartOfDomain, Workgroup, AutomaticManagedPagefile FROM Win32_ComputerSystem"
-                .into(),
-        ),
+        ("membership", r"root\cimv2", membership.into()),
     ]
 }
 
