@@ -402,6 +402,10 @@ fn modules(f: &RamFacts) -> Vec<Section> {
             m.serial.clone().unwrap_or_else(nr),
         ]);
     }
+    // A number per filled slot, for sorting (an empty slot shows none).
+    let filled = |key: &dyn Fn(&Module) -> Option<f64>| -> Vec<Option<f64>> {
+        slots.iter().map(|m| m.size.and_then(|_| key(m))).collect()
+    };
     let mut speed_table = Table::new(
         vec![
             Column::new("Slot"),
@@ -418,7 +422,9 @@ fn modules(f: &RamFacts) -> Vec<Section> {
         speed,
     )
     .icons(icons.clone())
-    .source(FIRMWARE);
+    .source(FIRMWARE)
+    .column_keys(1, filled(&|m| m.configured_speed.map(f64::from)))
+    .column_keys(2, filled(&|m| m.speed.map(f64::from)));
     for (r, c) in private {
         speed_table = speed_table.private_cell(r, c);
     }
