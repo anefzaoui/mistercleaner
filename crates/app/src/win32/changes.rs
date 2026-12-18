@@ -1626,3 +1626,11 @@ fn open_doomed(
     let kind = super::entry_kind(&h).map_err(|e| io_error(&e, "it couldn't be read"))?;
     Ok((h, kind))
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: called with a folder's path once a purge has listed it, before it opens what is
+    /// in it (another program's step in between, a junction swapped in).
+    static LISTED: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+        const { std::cell::RefCell::new(None) };
+}
