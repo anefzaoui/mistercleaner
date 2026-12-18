@@ -198,3 +198,9 @@ impl RowView {
         }
     }
 
+    /// Whether the row has a background of its own (selected or under the pointer).
+    pub fn lit(&self) -> bool {
+        self.selected || self.hovered
+    }
+}
+
