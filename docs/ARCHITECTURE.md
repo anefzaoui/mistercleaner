@@ -386,7 +386,8 @@ no window, no console): `SRSetRestorePointW` needs its caller's COM security ope
 (`CoInitializeSecurity`, one setting for a whole process, which the app itself never makes).
 The helper stays until the app lets it go: Windows finishes the point's snapshot for the
 process that asked, after it was ended, and drops it if that process is gone. It is reported only when System Restore's own list (WMI) has a new one with its description;
-Windows' one-a-day limit is reported as skipped, never as made. Its tests run on this PC
+Windows' one-a-day limit is reported as skipped, and a point not listed in a few minutes as
+not listed in time, never as made. Its tests run on this PC
 in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%ProgramData%`,
 restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
 with the rest of the module.

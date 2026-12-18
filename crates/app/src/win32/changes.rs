@@ -3257,31 +3257,57 @@ impl System for Win32System {
             }
             Helper::Begun { sequence, .. } => sequence,
         };
-        // Made: listed now, not before, with this description. Windows 8 and later answer a
-        // second request in a day with no new point; a point made is listed once its snapshot
-        // is done, so it is looked for again for up to three minutes.
-        let skipped = || SysError::new(ErrorKind::Other, RESTORE_POINT_SKIPPED);
-        let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
-        if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
-            return Err(skipped());
-        }
-        let looked = std::time::Instant::now();
-        loop {
-            if listed()?.iter().any(|(n, t)| new(*n) && *t == text) {
-                return Ok(RestorePoint {
-                    sequence: sequence as u64,
-                });
-            }
-            if looked.elapsed() >= RESTORE_POINT_LISTED {
-                return Err(skipped());
-            }
-            std::thread::sleep(std::time::Duration::from_secs(2));
-        }
+        // Made: listed now, not before, with this description.
+        listed_in_time(
+            &before,
+            sequence,
+            &text,
+            listed,
+            RESTORE_POINT_LISTED,
+            || std::thread::sleep(std::time::Duration::from_secs(2)),
+        )
     }
 }
 
-/// What a restore point Windows didn't make (its daily limit) is reported with.
+/// The point System Restore numbered `sequence` for `text`, looked for in its list (`listed`)
+/// until it is there, new (not in `before`) and with that description, for up to `wait`,
+/// `pause` between two looks. Windows 8 and later answer a second request in a day with the
+/// number of a point already listed and make none: [`RESTORE_POINT_SKIPPED`]. A point made is
+/// listed once its snapshot is done; one still not listed after `wait` is
+/// [`RESTORE_POINT_NOT_LISTED`], never reported as made.
+fn listed_in_time(
+    before: &[Point],
+    sequence: i64,
+    text: &str,
+    mut listed: impl FnMut() -> SysResult<Vec<Point>>,
+    wait: std::time::Duration,
+    mut pause: impl FnMut(),
+) -> SysResult<RestorePoint> {
+    if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
+        return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_SKIPPED));
+    }
+    let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
+    let looked = std::time::Instant::now();
+    loop {
+        if listed()?.iter().any(|(n, t)| new(*n) && t == text) {
+            return Ok(RestorePoint {
+                sequence: sequence as u64,
+            });
+        }
+        if looked.elapsed() >= wait {
+            return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_NOT_LISTED));
+        }
+        pause();
+    }
+}
+
+/// What a restore point Windows didn't make (its daily limit: it answered with the number of a
+/// point already listed) is reported with.
 pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows one a day";
+
+/// What a restore point Windows numbered but didn't list in time is reported with (Windows 7
+/// has no daily limit; a slow disk may take minutes).
+pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore point in time";
 
 /// How long a restore point Windows made is waited for in its list (its snapshot took about
 /// two minutes in a Windows 10 test machine on a slow disk).

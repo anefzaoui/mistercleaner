@@ -1066,6 +1066,66 @@ fn program_data_is_asked_of_windows() {
 
 // ---- Restore points: the helper (making one only in the test machines) ----
 
+/// What System Restore's list shows (a fake one) decides how a numbered point is reported: made
+/// once listed new with its description; skipped for the daily limit only when Windows answered
+/// with a point already listed; not listed in time otherwise, never made.
+#[test]
+fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
+    use super::{RESTORE_POINT_NOT_LISTED, RESTORE_POINT_SKIPPED, listed_in_time};
+    use std::time::Duration;
+    let before = vec![(7, "Windows Update".to_owned())];
+    let text = "Mister Cleaner: Test";
+    let wait = Duration::from_millis(50);
+    let pause = || std::thread::sleep(Duration::from_millis(5));
+    // Listed on the third look: made.
+    let mut looks = 0;
+    let made = listed_in_time(
+        &before,
+        8,
+        text,
+        || {
+            looks += 1;
+            let mut list = before.clone();
+            if looks >= 3 {
+                list.push((8, text.to_owned()));
+            }
+            Ok(list)
+        },
+        Duration::from_secs(60),
+        || {},
+    );
+    assert_eq!(made.unwrap().sequence, 8);
+    assert_eq!(looks, 3);
+    // Windows answered with a point already listed: its daily limit, without waiting.
+    let e = listed_in_time(&before, 7, text, || panic!("not looked for"), wait, pause).unwrap_err();
+    assert_eq!(
+        (e.kind, e.detail.as_str()),
+        (ErrorKind::Other, RESTORE_POINT_SKIPPED)
+    );
+    // A new number never listed, or listed with another description: not listed in time.
+    for list in [
+        before.clone(),
+        vec![(7, "Windows Update".to_owned()), (8, "other".to_owned())],
+    ] {
+        let e = listed_in_time(&before, 8, text, || Ok(list.clone()), wait, pause).unwrap_err();
+        assert_eq!(
+            (e.kind, e.detail.as_str()),
+            (ErrorKind::Other, RESTORE_POINT_NOT_LISTED)
+        );
+    }
+    // The list unreadable: that error, as it is.
+    let e = listed_in_time(
+        &before,
+        8,
+        text,
+        || Err(SysError::new(ErrorKind::AccessDenied, "denied")),
+        wait,
+        pause,
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::AccessDenied);
+}
+
 #[test]
 fn the_restore_point_helpers_line_is_read_strictly() {
     use super::Helper;

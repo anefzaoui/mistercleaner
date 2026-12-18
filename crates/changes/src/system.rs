@@ -488,9 +488,11 @@ pub trait System {
     /// Restore lists it, new, with its description. Windows 8 and later make at most one restore
     /// point a day (unless
     /// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\SystemRestorePointCreationFrequency`
-    /// says otherwise): a second request that day is reported as skipped, [`ErrorKind::Other`]
-    /// with "restore point skipped: Windows allows one a day", and the caller decides. What the
-    /// person is told: the restore point is an extra; the engine's journal and its exact undo
-    /// are the way back either way.
+    /// says otherwise): Windows answers a second request that day with the number of a point
+    /// already listed, reported as skipped, [`ErrorKind::Other`] with "restore point skipped:
+    /// Windows allows one a day". A new number that System Restore still hasn't listed after
+    /// a few minutes is [`ErrorKind::Other`] with "Windows didn't list the restore point in
+    /// time". Either way the caller decides. What the person is told: the restore point is an
+    /// extra; the engine's journal and its exact undo are the way back either way.
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
 }
