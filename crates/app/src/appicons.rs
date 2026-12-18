@@ -15,14 +15,6 @@
 //!
 //! A generic icon is the last resort: [`GENERIC_USES`] lists where one is still used.
 
-// The pages call this layer as they get real items (#87's order of work: Custom Clean after #81,
-// then Uninstall, Startup and System Info); until the first one does, only the dump and the tests
-// use it. An `expect`, so it fails the build once nothing is unused (ROADMAP, under #87).
-#![expect(
-    dead_code,
-    reason = "unused until the first page draws its items' icons (#87)"
-)]
-
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
@@ -65,6 +57,13 @@ pub enum Source {
 }
 
 /// The shell's stock icons MCL's lists use: Windows' own items and drives.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the drives, printers and network of the pages still to come (#87: System Info)"
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stock {
     RecycleBin,
