@@ -42,8 +42,10 @@ struct Harness {
     other: Id,
     /// Frames without the list (its page isn't shown).
     hidden: bool,
-    /// Where each row's own content ends (`RowView::ends_at`); none: the whole row.
+    /// Where each row's own content ends (`RowView::ends_at`); none: the whole row. The rows of
+    /// `wide` end at 150 instead (a longer name).
     ends: Option<f32>,
+    wide: Vec<usize>,
     /// A text field after the list (this id), and a second list (its state) beside it.
     text: Option<Id>,
     second: Option<ListState>,
@@ -66,6 +68,7 @@ impl Harness {
             other: Id::unique("other control"),
             hidden: false,
             ends: None,
+            wide: Vec::new(),
             text: None,
             second: None,
             update: None,
@@ -100,6 +103,7 @@ impl Harness {
         let st = &mut self.st;
         let hidden = self.hidden;
         let (ends, text) = (self.ends, self.text);
+        let wide = self.wide.clone();
         let second = &mut self.second;
         let mut out = self.ctx.run_ui(input, |ui| {
             if hidden {
@@ -125,7 +129,7 @@ impl Harness {
             };
             result = show(ui, st, &list, |ui, v| {
                 if let Some(x) = ends {
-                    v.ends_at(ui, x);
+                    v.ends_at(ui, if wide.contains(&v.id) { 150.0 } else { x });
                 }
                 painted.push(*v)
             });
