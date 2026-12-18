@@ -158,3 +158,10 @@ impl Harness {
         self.click_with(p, Modifiers::NONE)
     }
 
+    fn right_click(&mut self, p: Pos2) -> Output {
+        self.frame(vec![Event::PointerMoved(p)]);
+        let pressed = self.press(p, PointerButton::Secondary, Modifiers::NONE);
+        let released = self.release(p, PointerButton::Secondary, Modifiers::NONE);
+        merge(pressed, released)
+    }
+
