@@ -7356,4 +7356,32 @@ mod tests {
         .join()
         .expect("no panic");
     }
+
+    /// A query that can succeed gives its objects with their properties, typed, and the system
+    /// ones too (`__RELPATH`, for a method call).
+    #[test]
+    fn wmi_reads_an_object_with_its_properties() {
+        use mcl_sysinfo::os::Wmi;
+        let rows = std::thread::spawn(|| {
+            wmi::query(
+                r"root\cimv2",
+                "SELECT Caption, BuildNumber, OSArchitecture, MUILanguages FROM Win32_OperatingSystem",
+            )
+        })
+        .join()
+        .expect("no panic")
+        .expect("Win32_OperatingSystem answers");
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert!(
+            matches!(r.get("Caption"), Some(Wmi::Text(t)) if t.contains("Windows")),
+            "{r:?}"
+        );
+        assert!(matches!(r.get("BuildNumber"), Some(Wmi::Text(_))), "{r:?}");
+        assert!(
+            matches!(r.get("MUILanguages"), Some(Wmi::List(l)) if !l.is_empty()),
+            "{r:?}"
+        );
+        assert!(matches!(r.get("__RELPATH"), Some(Wmi::Text(_))), "{r:?}");
+    }
 }
