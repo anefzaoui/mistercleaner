@@ -1697,8 +1697,10 @@ mod tests {
             ["a - ten bytes", "b - nine KB", "C - not yet", "d - 1.5 MB"]
         );
 
-        // Analyze again, by its button.
-        click(&ctx, &mut st, pos2(390.0, 598.0));
+        // Analyze again, by its button: measured at y 598 on the reference, it keeps its distance
+        // from the bottom of the test's taller window (#110).
+        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
+        click(&ctx, &mut st, pos2(390.0, Place::new(area).bottom(598.0)));
         assert!(
             !matches!(st.custom.run, Run::Done(_)),
             "the button started a new Analyze"
