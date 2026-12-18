@@ -572,3 +572,17 @@ fn build() -> u32 {
         .collect();
     String::from_utf16_lossy(&units).parse().unwrap()
 }
+
+#[test]
+#[ignore = "test machines only, with System Restore off (MCL_VM_SR=off)"]
+fn vm_restore_point_with_system_restore_off_is_disabled() {
+    elevated();
+    if std::env::var("MCL_VM_SR").as_deref() != Ok("off") {
+        eprintln!("MCL_VM_SR isn't off: skipped");
+        return;
+    }
+    let mut sys = Win32System::new();
+    let e = sys.create_restore_point("Mister Cleaner test").unwrap_err();
+    eprintln!("restore point, System Restore off: {e}");
+    assert_eq!(e.kind, ErrorKind::Disabled, "{e}");
+}
