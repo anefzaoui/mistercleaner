@@ -243,6 +243,11 @@ pub static LIGHT: Theme = Theme {
     panel_dim: rgb(0x6D6D6D),
     header_box_border: rgb(0xC3C3C3),
     header_box_bottom: rgb(0xCBCBCB),
+    // Ours: the reference's headers weren't measured lit, held or sorted.
+    header_hot: rgb(0xD9EBF9),
+    header_press: rgb(0xBCDCF4),
+    header_sorted: rgb(0xEAF3FB),
+    sort_arrow: rgb(0x5A5A5A),
     action: rgb(0x3474D0),
     action_hover: rgb(0x2B65BB),
     action_text: rgb(0xFFFFFF),
