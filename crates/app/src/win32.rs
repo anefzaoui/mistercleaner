@@ -808,11 +808,8 @@ fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo:
             DRIVE_RAMDISK => DriveKind::Ram,
             _ => continue,
         };
-        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
-        // SAFETY: `w` is NUL-terminated; the three numbers are written.
-        if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
-            continue;
-        }
+        // The volume's name first: with no media it fails at once with "not ready", and the
+        // drive is left alone for a while.
         let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
         // SAFETY: both buffers hold 261 characters; the other outputs are optional.
         let ok = unsafe {
@@ -827,6 +824,21 @@ fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo:
                 fs.len() as u32,
             )
         } != 0;
+        // SAFETY: a plain call, right after the one that failed.
+        if !ok && unsafe { GetLastError() } == ERROR_NOT_READY {
+            not_ready.failed(&name, now);
+            continue;
+        }
+        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+        // SAFETY: `w` is NUL-terminated; the three numbers are written.
+        if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
+            // SAFETY: a plain call, right after the one that failed.
+            if unsafe { GetLastError() } == ERROR_NOT_READY {
+                not_ready.failed(&name, now);
+            }
+            continue;
+        }
+        not_ready.ready(&name);
         let text = |b: &[u16]| {
             let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
             String::from_utf16_lossy(&b[..end])
