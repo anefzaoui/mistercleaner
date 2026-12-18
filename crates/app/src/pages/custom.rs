@@ -634,6 +634,25 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         false,
     );
 
+    let ids: Vec<usize> = (0..report.findings.len()).collect();
+    let geo = Geometry {
+        area: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
+        rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
+        row_h: ROW_H,
+        bar: Some((
+            Rect::from_min_max(
+                o + vec2(997.0 - list::BAR_W, RES_TOP),
+                o + vec2(997.0, RES_BOTTOM),
+            ),
+            BarShow::WhenNeeded,
+        )),
+    };
+    // While the scroll bar shows, the numbers move left by its width.
+    let shift = if geo.bar_shown(ids.len()) {
+        list::BAR_W
+    } else {
+        0.0
+    };
     for (title, right) in [
         ("Size", COL_SIZE),
         ("Files", COL_FILES),
