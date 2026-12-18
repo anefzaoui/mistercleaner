@@ -203,6 +203,16 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
     }
 }
 
+/// The CPU's facts as their thread has them.
+#[derive(Clone, Default)]
+enum CpuRead {
+    #[default]
+    Reading,
+    Read(Box<CpuFacts>),
+    /// Its reader panicked; the log says why.
+    Failed,
+}
+
 impl State {
     /// Starts reading, once.
     fn start(&mut self, ctx: &egui::Context) {
