@@ -1593,28 +1593,44 @@ fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
     Ok(n)
 }
 
-/// The folders a move or a copy made on its way to its destination, held (with `DELETE`) to be
-/// removed again if it fails: a method that fails leaves things as it found them.
+/// The folders a move or a copy made on its way to its destination, removed again if it fails:
+/// a method that fails leaves things as it found them. Each is kept as the folder above it (a
+/// handle), its name and its identity, never as a handle that could delete it: Windows 10 and
+/// earlier refuse to rename anything into a folder held open that way (a sharing violation).
 #[derive(Default)]
-struct Made(Vec<OwnedHandle>);
+struct Made(Vec<MadeFolder>);
+
+/// A folder [`Made`] keeps: the folder above it, its name, its identity.
+struct MadeFolder {
+    above: OwnedHandle,
+    name: OsString,
+    id: Option<FileId>,
+}
 
 impl Made {
-    /// What was made removed again, deepest first (best effort: a folder something was put in
-    /// meanwhile stays).
+    /// What was made removed again, deepest first, each only if it is still the folder that was
+    /// made (best effort: a folder something was put in meanwhile stays).
     fn undo(self) {
-        for h in self.0.into_iter().rev() {
-            let _ = mark_deleted(&h);
-            drop(h);
+        for m in self.0.into_iter().rev() {
+            let Ok(h) = open_in(&m.above, &m.name, &DOOMED_FOLDER) else {
+                continue;
+            };
+            let same = |id: Option<FileId>| match (id, m.id) {
+                (Some(a), Some(b)) => a.volume == b.volume && a.id == b.id,
+                (None, None) => true,
+                _ => false,
+            };
+            if super::entry_kind(&h).ok() == Some(Kind::Folder) && identity(&h).is_ok_and(same) {
+                let _ = mark_deleted(&h);
+            }
         }
     }
 }
 
 /// How a missing folder on the way to a destination is made: by name, relative to the folder
-/// above, with the security that folder passes on; held to be removed again ([`Made`]).
+/// above, with the security that folder passes on ([`Made`]).
 const MAKE_FOLDER: Relative<'static> = Relative {
-    access: windows_sys::Win32::Storage::FileSystem::DELETE
-        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
-        | windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
+    access: windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
     share: super::SHARE_ALL,
     options: windows_sys::Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
     disposition: windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
@@ -1674,10 +1690,22 @@ fn destination(to: &Parts, into: Option<FileId>) -> SysResult<(OwnedHandle, Made
                 });
             }
         };
-        made.0.push(
-            next.try_clone()
-                .map_err(|e| io_error(&e, "a folder's handle couldn't be copied"))?,
-        );
+        let id = match identity(&next) {
+            Ok(id) => id,
+            Err(e) => {
+                drop(next);
+                if let Ok(h) = open_in(&here, name, &DOOMED_FOLDER) {
+                    let _ = mark_deleted(&h);
+                }
+                made.undo();
+                return Err(e);
+            }
+        };
+        made.0.push(MadeFolder {
+            above: here,
+            name: name.clone(),
+            id,
+        });
         here = next;
     }
     let ok = if there { checked(&here) } else { Ok(()) }.and_then(|()| {
