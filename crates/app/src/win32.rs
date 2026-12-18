@@ -4466,7 +4466,9 @@ pub mod icon {
         use super::*;
         use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection};
         use windows_sys::Win32::UI::Shell::{
-            SIID_DRIVEFIXED, SIID_FOLDER, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL,
+            SIID_APPLICATION, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET, SIID_DRIVERAM,
+            SIID_DRIVEREMOVE, SIID_FOLDER, SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER,
+            SIID_RECYCLERFULL, SIID_SETTINGS, SIID_USERS,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
@@ -4690,6 +4692,10 @@ pub mod icon {
             assert_eq!(Stock::RecycleBinFull.siid(), SIID_RECYCLERFULL);
             assert_eq!(Stock::Folder.siid(), SIID_FOLDER);
             assert_eq!(Stock::DriveFixed.siid(), SIID_DRIVEFIXED);
+            assert_eq!(Stock::DriveRemovable.siid(), SIID_DRIVEREMOVE);
+            assert_eq!(Stock::DriveCd.siid(), SIID_DRIVECD);
+            assert_eq!(Stock::DriveNet.siid(), SIID_DRIVENET);
+            assert_eq!(Stock::DriveRam.siid(), SIID_DRIVERAM);
             assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
         }
 
