@@ -302,3 +302,9 @@ pub fn show(
         Rect::from_min_max(pos2(g.rows.left(), top), pos2(right, top + g.row_h))
     };
 
+    // ---- keys --------------------------------------------------------------------------------
+    let mut menu_key = false;
+    if has_keys && st.menu.is_none() && n > 0 {
+        menu_key = keyboard(ui, st, list, page, &mut out);
+    }
+
