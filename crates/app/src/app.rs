@@ -27,6 +27,18 @@ pub struct App {
     pub crash_report: Option<crate::crashui::Offer>,
 }
 
+/// The running version as people read it, with the build's bitness: `v0.1.0 (64-bit)`, or
+/// `v0.2.0-pre.1 (32-bit)`. One source (mcl-version) for every place that shows it, so the header
+/// and the bottom bar always agree.
+pub fn version_line() -> String {
+    let bits = if cfg!(target_pointer_width = "64") {
+        "64-bit"
+    } else {
+        "32-bit"
+    };
+    format!("v{} ({bits})", mcl_version::Version::current().display())
+}
+
 /// Debug builds: each change of section in the log, with its cause (the command line, a click,
 /// the keyboard; a second launch's `/show` logs its own line), so a test copy found on another
 /// section than it was started on can be explained.
