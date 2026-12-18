@@ -497,6 +497,49 @@ fn each_pci_device_and_the_chipset_show_their_own_icon() {
     );
 }
 
+/// A built-in device shows the icon of the PCI device Windows lists at its address; one with
+/// none there shows its kind's class icon (Device Manager's), never nothing.
+#[test]
+fn built_in_devices_show_their_device_or_their_kinds_icon() {
+    let at = |kind: &'static str, address| board::Onboard {
+        name: Some(kind.into()),
+        kind: Some(kind),
+        enabled: true,
+        address,
+    };
+    let pci = devices();
+    // The LPC bridge's place (0:31.0): its own icon.
+    let lpc = at("Other", Some((0, 0, 31, 0)));
+    assert_eq!(
+        board::onboard_icon(&lpc, Some(&pci)),
+        icon::device(&pci[1].instance)
+    );
+    // Nothing listed there, or no address, or another segment: the kind's class.
+    let sound = at("Sound", Some((0, 0, 31, 3)));
+    assert_eq!(board::onboard_icon(&sound, Some(&pci)), icon::MEDIA);
+    let lan = at("Ethernet", None);
+    assert_eq!(board::onboard_icon(&lan, Some(&pci)), icon::NET);
+    let far = at("SATA controller", Some((1, 0, 31, 0)));
+    assert_eq!(board::onboard_icon(&far, None), icon::STORAGE);
+    assert_eq!(board::onboard_class_icon(Some("Video")), icon::DISPLAY);
+    assert_eq!(board::onboard_class_icon(None), icon::SYSTEM);
+    // On the page, every built-in device has an icon.
+    let p = board::page(&facts());
+    let t = p
+        .sections
+        .iter()
+        .find(|s| s.title == "Built-in devices")
+        .and_then(|s| {
+            s.items.iter().find_map(|i| match i {
+                Item::Table(t) => Some(t.clone()),
+                _ => None,
+            })
+        })
+        .expect("the built-in devices");
+    assert!(!t.rows.is_empty());
+    assert!((0..t.rows.len()).all(|r| t.icon(r).is_some()));
+}
+
 #[test]
 fn without_a_table_every_firmware_field_says_why() {
     let f = board::read(&Fake {
