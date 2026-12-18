@@ -25,7 +25,7 @@ use egui::{Rect, Ui};
 use mcl_sysinfo::Page;
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
-use mcl_sysinfo::summary::{self, Basics};
+use mcl_sysinfo::summary::{self, Basics, Cpu};
 
 use super::PageState;
 use crate::appicons::{Known, Stock};
@@ -270,8 +270,8 @@ impl State {
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
         self.start(ctx);
         self.live.seen(ctx);
-        let mut cpu = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if cpu.is_some() && !self.cpu_in_pages {
+        let mut read = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !matches!(read, CpuRead::Reading) && !self.cpu_in_pages {
             self.pages.clear();
             self.cpu_in_pages = true;
         }
@@ -280,20 +280,25 @@ impl State {
             self.pages.clear();
             self.live_in_pages = n;
         }
-        if let (Some(f), Some(l)) = (cpu.as_mut(), live.as_ref()) {
+        if let (CpuRead::Read(f), Some(l)) = (&mut read, live.as_ref().filter(|l| !l.failed)) {
             f.apply_live(l);
         }
+        let cpu = match &read {
+            CpuRead::Reading => Cpu::Reading,
+            CpuRead::Read(f) => Cpu::Read(f),
+            CpuRead::Failed => Cpu::Failed,
+        };
         let basics = self.basics.clone().unwrap_or_default();
         self.pages
             .entry(id.to_string())
             .or_insert_with(|| {
                 Arc::new(match id {
-                    "summary" => summary::page(&basics, cpu.as_ref(), live.as_ref()),
-                    "cpu" => match &cpu {
+                    "summary" => summary::page(&basics, cpu, live.as_ref()),
+                    "cpu" => match cpu.facts() {
                         Some(f) => cpu::page(f),
                         None => reading("cpu", "CPU"),
                     },
-                    other => summary::interim_page(other, &basics, cpu.as_ref(), live.as_ref()),
+                    other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
             .clone()
