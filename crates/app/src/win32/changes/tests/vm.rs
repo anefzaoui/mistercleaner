@@ -463,3 +463,36 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
     assert!(purged.failed.is_empty(), "{:?}", purged.failed);
     assert_eq!(held_items(engine.holding_dir()), Vec::<PathBuf>::new());
 }
+
+/// A virtual disk of `fs` (`fat32`, `exfat`) attached at `letter`, made and taken away by
+/// diskpart (no window: it runs without a console of its own).
+struct Vhd {
+    file: PathBuf,
+    root: PathBuf,
+}
+
+impl Vhd {
+    fn new(fs: &str, letter: char) -> Vhd {
+        let file = PathBuf::from(format!(r"{}\MisterCleanerTest-{fs}.vhd", system_drive()));
+        diskpart(&format!(
+            "create vdisk file=\"{f}\" maximum=128 type=expandable\nselect vdisk file=\"{f}\"\n\
+             attach vdisk\ncreate partition primary\nformat fs={fs} quick label=MCLTEST\n\
+             assign letter={letter}\n",
+            f = file.display()
+        ));
+        Vhd {
+            file,
+            root: PathBuf::from(format!(r"{letter}:\")),
+        }
+    }
+}
+
+impl Drop for Vhd {
+    fn drop(&mut self) {
+        diskpart(&format!(
+            "select vdisk file=\"{f}\"\ndetach vdisk\n",
+            f = self.file.display()
+        ));
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
