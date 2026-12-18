@@ -511,15 +511,17 @@ impl State {
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
             _ => {}
         }
-        let (os_now, slow_now, ram_now, board_now) = (
+        let (os_now, slow_now, updates_now, ram_now, board_now) = (
             self.os.now(),
             self.os_slow.now(),
+            self.os_updates.now(),
             self.ram.now(),
             self.board.now(),
         );
         let stamps = [
             os_now.stamp(READ_LIMIT),
             slow_now.stamp(WMI_LIMIT),
+            updates_now.stamp(UPDATES_LIMIT),
             ram_now.stamp(READ_LIMIT),
             board_now.stamp(READ_LIMIT),
         ];
@@ -558,6 +560,7 @@ impl State {
                     "os" => os::page(
                         os_now.got(READ_LIMIT),
                         slow_now.got(WMI_LIMIT),
+                        updates_now.got(UPDATES_LIMIT),
                         live.as_ref(),
                     ),
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
