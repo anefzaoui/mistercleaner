@@ -667,12 +667,12 @@ pub fn show(
         if left < 1.6 || v.demo.copied {
             let g = ui
                 .painter()
-                .layout_no_wrap(msg.clone(), font(TEXT_PX), t.text_dim);
+                .layout_no_wrap(msg.clone(), font(TEXT_PX), t.panel_dim);
             let x = boxr.min.x - 20.0 - g.size().x;
             ui.painter().galley(
                 pos2(x, (boxr.center().y - g.size().y / 2.0).round()),
                 g,
-                t.text_dim,
+                t.panel_dim,
             );
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         } else if !v.demo.copied {
