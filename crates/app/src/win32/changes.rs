@@ -2551,4 +2551,22 @@ impl System for Win32System {
         }
         Ok(None)
     }
+
+    fn folder_is_empty(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        let parts = Parts::of(path)?;
+        let h = reach(&parts, &LISTING)?;
+        verify(&h, &parts, expected, false)?;
+        match kind_of(&h)? {
+            Kind::Folder => Ok(list(&h)?.is_empty()),
+            Kind::File => Err(invalid("a file, not a folder")),
+            Kind::Link => Err(changed("a link, not a folder")),
+        }
+    }
+
+    fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String> {
+        let parts = Parts::of(path)?;
+        let h = reach(&parts, &READING_RULE)?;
+        verify(&h, &parts, expected, false)?;
+        file_sddl(&h)
+    }
 }
