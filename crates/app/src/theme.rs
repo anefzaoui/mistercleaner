@@ -458,7 +458,13 @@ mod tests {
             ("section heading", t.text, t.left_bg, 4.5),
             ("chip, on", t.text, t.tint, 4.5),
             ("selected text", t.panel_text, t.text_select, 4.5),
-            ("missing value", t.text_dim, t.content_bg, 3.0),
+            ("missing value", t.panel_dim, t.content_bg, 4.5),
+            ("missing value, hovered", t.panel_dim, t.left_bg, 4.5),
+            ("chip, off", t.panel_dim, t.content_bg, 4.5),
+            ("copied note", t.panel_dim, t.content_bg, 4.5),
+            // Marks: the explanation's "i" and the copy button, 3:1.
+            ("explanation mark", t.text_dim, t.content_bg, 3.0),
+            ("explanation mark, hovered", t.text_dim, t.left_bg, 3.0),
         ] {
             let r = contrast(fg, bg);
             assert!(r >= min, "{what}: {r:.2}:1");
