@@ -7647,5 +7647,28 @@ mod tests {
         );
         assert!(live_perf().is_some_and(|p| p.processes > 0));
         let _ = live_page_files();
+        // The rest of the Operating System page: a file's version, code pages, the power plan,
+        // the firmware's tables answered (yes or no, never the key), the user's registry.
+        let system = OsWin.system_dir().expect("the system folder");
+        let kernel = OsWin
+            .file_version(&format!(r"{system}\kernel32.dll"))
+            .expect("kernel32's version");
+        // Its major and minor numbers may be Windows' compatibility answer (6.2) for a program
+        // without a manifest, as this test is; four numbers either way.
+        assert_eq!(kernel.split('.').count(), 4, "{kernel}");
+        assert_eq!(
+            OsWin.file_version(&format!(r"{system}\no-such-file.dll")),
+            None
+        );
+        let (ansi, oem) = OsWin.code_pages();
+        assert!(ansi > 0 && oem > 0);
+        assert!(OsWin.acpi_table(*b"MSDM").is_some());
+        assert!(OsWin.power_plan().is_some());
+        assert!(
+            !OsWin
+                .value_names(mcl_sysinfo::os::View::User, r"Control Panel\Desktop")
+                .is_empty(),
+            "the user's own registry"
+        );
     }
 }
