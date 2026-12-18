@@ -402,3 +402,34 @@ pub fn show(
         st.scroll = st.scroll.min(max_scroll);
     }
 
+    // ---- rows --------------------------------------------------------------------------------
+    let hover_pos = resp.hover_pos();
+    let hovered = st
+        .dev_hover
+        .or_else(|| hover_pos.and_then(|p| row_at(p, st.scroll)))
+        .filter(|_| st.menu.is_none());
+    let caret_shown = keys_used && has_keys;
+    let focus_idx = st.sel.focus_in(list.rows);
+    let clip = ui.clip_rect();
+    ui.set_clip_rect(
+        Rect::from_min_max(
+            pos2(g.rows.left(), g.area.top()),
+            pos2(right, g.rows.bottom()),
+        )
+        .intersect(clip),
+    );
+    let in_view = (g.rows.height() / g.row_h).ceil() as usize;
+    for idx in st.scroll..(st.scroll + in_view).min(n) {
+        let id = list.rows[idx];
+        let view = RowView {
+            id,
+            rect: row_rect(idx, st.scroll),
+            selected: st.sel.contains(id),
+            active: has_keys,
+            hovered: hovered == Some(idx),
+            caret: caret_shown && focus_idx == Some(idx),
+        };
+        paint(ui, &view);
+    }
+    ui.set_clip_rect(clip);
+
