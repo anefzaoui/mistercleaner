@@ -4,12 +4,14 @@
 //! - A [`Source`] says where one icon comes from. [`resolve`] turns what a page knows about an
 //!   item (an Uninstall entry's `DisplayIcon` and `InstallLocation`, a detected program, its App
 //!   Paths entry, a Winapp2 `DetectFile`, a package, a device...) into the item's sources, best
-//!   first, in #87's order; the last is always our own icon for its [`Kind`].
+//!   first, in #87's order; the last is always our own icon for its [`Kind`]. It reads files and
+//!   the registry, so it runs on the loader's own thread, never the window's.
 //! - [`load`] reads one source at one size in physical pixels (win32.rs `icon` makes the
-//!   Windows calls), on the loader's own thread: never on the window's.
-//! - [`draw`] shows the first source that has an icon, from a cache keyed by source and size, so
-//!   a change of display scale loads the new size; one texel per physical pixel, snapped to the
-//!   grid, as `icons::draw` draws ours.
+//!   Windows calls), on the loader's thread too.
+//! - [`draw`] takes a [`Known`] as the page has it and shows the first of its sources that has
+//!   an icon, from caches keyed by item and by source and size, so a change of display scale
+//!   loads the new size; one texel per physical pixel, snapped to the grid, as `icons::draw`
+//!   draws ours.
 //!
 //! A generic icon is the last resort: [`GENERIC_USES`] lists where one is still used.
 
