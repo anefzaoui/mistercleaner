@@ -94,6 +94,9 @@ const DUMP_ICONS: &str = "--dump-icons";
 /// a window; win32/changes.rs).
 const RESTORE_POINT: &str = "--restore-point";
 
+/// The developer's switch that writes System Info's pages as text (pages/sysinfo.rs `dump`).
+const DUMP_SYSINFO: &str = "--dump-sysinfo";
+
 /// What a run of the program is, chosen from its command line before anything else starts.
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -109,6 +112,11 @@ enum Role {
     /// says what happened on one line (win32/changes.rs `restore_point_main`), for the change
     /// engine in the app's own process. Never a window.
     RestorePoint,
+    /// `--dump-sysinfo <folder>` (Windows; debug and `dev` builds): reads System Info's
+    /// Operating System, RAM and Motherboard facts as the pages do and writes each page as the
+    /// text "Copy page" gives, identifying details hidden: to check the readers on a Windows
+    /// with no screen to look at (a test VM). No window.
+    DumpSysinfo,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`).
     App,
 }
@@ -125,6 +133,11 @@ fn role(args: &[String]) -> Role {
             if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
         {
             Role::DumpIcons
+        }
+        Some(DUMP_SYSINFO)
+            if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
+        {
+            Role::DumpSysinfo
         }
         _ => Role::App,
     }
@@ -147,6 +160,13 @@ pub fn main() -> std::process::ExitCode {
         Role::DumpIcons => {
             #[cfg(windows)]
             if appicons::dump(std::path::Path::new(&args[2])).is_err() {
+                return std::process::ExitCode::FAILURE;
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Role::DumpSysinfo => {
+            #[cfg(windows)]
+            if pages::sysinfo::dump(std::path::Path::new(&args[2])).is_err() {
                 return std::process::ExitCode::FAILURE;
             }
             std::process::ExitCode::SUCCESS
@@ -308,6 +328,14 @@ mod tests {
         assert_eq!(role(&line("--dump-icons out")), dump);
         assert_eq!(role(&line("--dump-icons")), Role::App);
         assert_eq!(role(&line("--section custom --dump-icons out")), Role::App);
+        // The System Info dump: the same, with its folder.
+        let dump = if cfg!(all(windows, any(debug_assertions, feature = "dev"))) {
+            Role::DumpSysinfo
+        } else {
+            Role::App
+        };
+        assert_eq!(role(&line("--dump-sysinfo out")), dump);
+        assert_eq!(role(&line("--dump-sysinfo")), Role::App);
         // The program's own name is never an argument.
         assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
         // The restore point helper: in the first place, whatever follows (a command line it

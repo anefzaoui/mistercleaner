@@ -29,6 +29,11 @@ extend-ignore-re = [
   # An SDDL owner or group given by its account alias, `O:BA` for the Administrators
   # (crates/app/src/win32/changes.rs and its tests).
   "\\b[OG]:[A-Z]{2}\\b",
+  # Windows' build lab names its builds by architecture and flavour, "amd64fre" (free, the
+  # release build), as `BuildLabEx` spells them (crates/sysinfo, the Operating System page).
+  "amd64fre",
+  # A COM type's name with a plural s: VARIANTs (crates/app/src/win32.rs).
+  "VARIANTs",
 ]
 
 [default.extend-identifiers]
@@ -38,3 +43,6 @@ ERROR_FILENAME_EXCED_RANGE = "ERROR_FILENAME_EXCED_RANGE"
 [default.extend-words]
 # A product name or term spelled on purpose (example):
 # "teh" = "teh"
+# A Windows licence channel: a Multiple Activation Key, as Windows' licensing names it
+# ("VOLUME_MAK", crates/sysinfo, the Operating System page).
+"MAK" = "MAK"

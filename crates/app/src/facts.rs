@@ -45,6 +45,8 @@ const ICON_ROOM: f32 = 22.0;
 const BAR_W: f32 = 120.0;
 const BAR_H: f32 = 8.0;
 const BAR_ROOM: f32 = BAR_W + 16.0;
+/// What a table cell without a fact shows.
+const DASH: &str = "\u{2014}";
 
 /// What the view keeps between frames.
 pub struct View {
@@ -82,10 +84,11 @@ impl Default for View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied` and
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
-/// would.
+/// would. `mask` draws every identifying value as a copy with the switch on has it, for shots
+/// that are published.
 #[derive(Default, Clone)]
 struct Demo {
     scroll: Option<f32>,
@@ -94,6 +97,9 @@ struct Demo {
     hover: bool,
     hint: bool,
     copied: bool,
+    mask: bool,
+    /// A table row's first cell without a fact, hovered: its reason shows.
+    gap: bool,
     applied: HashSet<String>,
 }
 
@@ -113,6 +119,8 @@ impl Demo {
             hover: has("hover"),
             hint: has("hint"),
             copied: has("copied"),
+            mask: has("mask"),
+            gap: has("gap"),
             applied: HashSet::new(),
         }
     }
@@ -144,6 +152,10 @@ struct Run {
     piece: usize,
     pos: Pos2,
     galley: Arc<Galley>,
+    /// The piece's own length in characters when the galley shows a stand-in for it (a dim
+    /// dash for a table cell without a fact): a place in the stand-in is the piece's start or
+    /// end, and any part of it selected selects it whole.
+    whole: Option<usize>,
 }
 
 enum HotKind {
@@ -161,8 +173,13 @@ enum HotKind {
     TableRow {
         i: usize,
         r: usize,
+        /// Its cells without a fact, with the reason each gives on hover.
+        gaps: Vec<(Rect, String)>,
     },
+    /// A table's column heading: its own hit area (one per column: the hot's rect), by its
+    /// table (item `i`).
     Column {
+        i: usize,
         hint: Option<String>,
     },
 }
@@ -254,6 +271,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
             piece: idx[&Piece::Heading(s)],
             pos: pos2(tx, ty),
             galley: g,
+            whole: None,
         });
         l.hots.push(Hot {
             s,
@@ -299,6 +317,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             piece: idx[&Piece::Label(s, i)],
                             pos: label.min,
                             galley: lg,
+                            whole: None,
                         });
                         if let Some(key) = &r.icon {
                             l.paints.push(Paint::ItemIcon(
@@ -325,6 +344,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             piece: idx[&Piece::Value(s, i)],
                             pos: pos2(vx + ix, y + pad),
                             galley: vg,
+                            whole: None,
                         });
                         l.hots.push(Hot {
                             s,
@@ -353,6 +373,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             piece: idx[&Piece::Label(s, i)],
                             pos: label.min,
                             galley: lg,
+                            whole: None,
                         });
                         let (mut cx, mut cy) = (vx, y + 1.0);
                         for (k, chip) in c.chips.iter().enumerate() {
@@ -373,6 +394,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 piece: idx[&Piece::Chip(s, i, k)],
                                 pos: pos2(cx + 8.0, (cy + (CHIP_H - g.size().y) / 2.0).round()),
                                 galley: g,
+                                whole: None,
                             });
                             l.hots.push(Hot {
                                 s,
@@ -415,27 +437,46 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             .iter()
                             .map(|c| text(&c.title, t.panel_dim))
                             .collect();
+                        // A cell without a fact shows a dim dash; copies keep its words, and
+                        // its reason shows on hover.
+                        let gaps: Vec<Vec<Option<String>>> = (0..tb.rows.len())
+                            .map(|r| (0..tb.columns.len()).map(|c| tb.missing(r, c)).collect())
+                            .collect();
                         let cells: Vec<Vec<Arc<Galley>>> = tb
                             .rows
                             .iter()
-                            .map(|r| {
+                            .zip(&gaps)
+                            .map(|(r, gap)| {
                                 (0..tb.columns.len())
-                                    .map(|c| {
-                                        text(r.get(c).map_or("", String::as_str), t.panel_text)
+                                    .map(|c| match gap[c] {
+                                        Some(_) => text(DASH, t.panel_dim),
+                                        None => {
+                                            text(r.get(c).map_or("", String::as_str), t.panel_text)
+                                        }
                                     })
                                     .collect()
                             })
                             .collect();
-                        let widths: Vec<f32> = (0..tb.columns.len())
+                        // A table that lists items with their own icons (#87) keeps room for
+                        // them before its first column's text.
+                        let ix = if tb.icons.iter().any(Option::is_some) {
+                            ICON_ROOM
+                        } else {
+                            0.0
+                        };
+                        let natural: Vec<f32> = (0..tb.columns.len())
                             .map(|c| {
                                 let w = cells
                                     .iter()
                                     .map(|r| r[c].size().x)
                                     .fold(heads[c].size().x, f32::max);
-                                (w + 20.0).round()
+                                (w + 20.0 + if c == 0 { ix } else { 0.0 }).round()
                             })
                             .collect();
+                        // The card's width, inside the same insets as its rows.
+                        let widths = table_widths(&natural, &tb.columns, x1 - 16.0 - tx);
                         let right = (tx + widths.iter().sum::<f32>()).min(x1 - 16.0);
+                        let top = y;
                         let hrow = Rect::from_min_max(pos2(tx, y), pos2(right, y + 24.0));
                         l.paints.push(Paint::Fill(hrow, t.left_bg));
                         l.paints.push(Paint::Line(
@@ -443,11 +484,32 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             pos2(right, hrow.max.y - 0.5),
                             t.border,
                         ));
-                        let mut place = |row: usize, gs: &[Arc<Galley>], top: f32, h: f32| {
+                        // Each listed item's own icon, before its first cell (rows start under
+                        // the 24 px header).
+                        for r in 0..tb.rows.len() {
+                            if let Some(key) = tb.icon(r) {
+                                let top = y + 24.0 + r as f32 * ROW_H;
+                                l.paints.push(Paint::ItemIcon(
+                                    Rect::from_min_size(
+                                        pos2(tx + 10.0, (top + (ROW_H - 16.0) / 2.0).round()),
+                                        vec2(16.0, 16.0),
+                                    ),
+                                    key.to_string(),
+                                ));
+                            }
+                        }
+                        // Places a row's text; `whole` gives a stand-in's piece its own length.
+                        let mut place = |row: usize,
+                                         gs: &[Arc<Galley>],
+                                         whole: &dyn Fn(usize) -> Option<usize>,
+                                         top: f32,
+                                         h: f32| {
                             let mut cx = tx;
                             for (c, g) in gs.iter().enumerate() {
                                 let gx = if tb.columns[c].right {
                                     cx + widths[c] - 10.0 - g.size().x
+                                } else if c == 0 {
+                                    cx + 10.0 + ix
                                 } else {
                                     cx + 10.0
                                 };
@@ -455,17 +517,19 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                     piece: idx[&Piece::Cell(s, i, row, c)],
                                     pos: pos2(gx.round(), (top + (h - g.size().y) / 2.0).round()),
                                     galley: g.clone(),
+                                    whole: whole(c),
                                 });
                                 cx += widths[c];
                             }
                         };
-                        place(0, &heads, y, 24.0);
+                        place(0, &heads, &|_| None, y, 24.0);
                         let mut cx = tx;
                         for (c, col) in tb.columns.iter().enumerate() {
                             l.hots.push(Hot {
                                 s,
                                 rect: Rect::from_min_size(pos2(cx, y), vec2(widths[c], 24.0)),
                                 kind: HotKind::Column {
+                                    i,
                                     hint: col.hint.clone(),
                                 },
                             });
@@ -473,14 +537,48 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         }
                         y += 24.0;
                         for (r, gs) in cells.iter().enumerate() {
-                            place(r + 1, gs, y, ROW_H);
+                            let row = &tb.rows[r];
+                            let gap = &gaps[r];
+                            let whole = |c: usize| {
+                                gap[c]
+                                    .as_ref()
+                                    .map(|_| row.get(c).map_or(0, |x| x.chars().count()))
+                            };
+                            place(r + 1, gs, &whole, y, ROW_H);
+                            if r > 0 {
+                                l.paints.push(Paint::Line(
+                                    pos2(tx + 1.0, y - 0.5),
+                                    pos2(right - 1.0, y - 0.5),
+                                    t.table_rule,
+                                ));
+                            }
+                            let mut cx = tx;
+                            let mut holes = Vec::new();
+                            for (c, why) in gap.iter().enumerate() {
+                                if let Some(why) = why {
+                                    holes.push((
+                                        Rect::from_min_size(pos2(cx, y), vec2(widths[c], ROW_H)),
+                                        why.clone(),
+                                    ));
+                                }
+                                cx += widths[c];
+                            }
                             l.hots.push(Hot {
                                 s,
                                 rect: Rect::from_min_max(pos2(tx, y), pos2(right, y + ROW_H)),
-                                kind: HotKind::TableRow { i, r: r + 1 },
+                                kind: HotKind::TableRow {
+                                    i,
+                                    r: r + 1,
+                                    gaps: holes,
+                                },
                             });
                             y += ROW_H;
                         }
+                        // The table's frame, over its header band and rows.
+                        l.paints.push(Paint::Border(
+                            Rect::from_min_max(pos2(tx, top), pos2(right, y)),
+                            t.border,
+                        ));
                         y += 4.0;
                     }
                 }
@@ -510,6 +608,41 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
     }
     l.height = y;
     l
+}
+
+/// A table's column widths: each column's own (`natural`), with the room left over in `avail`
+/// given to the column marked to fill, else to the widest text column (else the widest). A
+/// table wider than `avail` keeps its own widths.
+fn table_widths(natural: &[f32], columns: &[mcl_sysinfo::Column], avail: f32) -> Vec<f32> {
+    let mut w = natural.to_vec();
+    let total: f32 = w.iter().sum();
+    // The first of equally wide columns.
+    let widest = |text_only: bool| {
+        (0..w.len())
+            .filter(|&c| !text_only || !columns.get(c).is_some_and(|k| k.right))
+            .max_by(|&a, &b| w[a].total_cmp(&w[b]).then(b.cmp(&a)))
+    };
+    let fill = columns
+        .iter()
+        .position(|c| c.fill)
+        .filter(|&c| c < w.len())
+        .or_else(|| widest(true))
+        .or_else(|| widest(false));
+    if let Some(f) = fill
+        && total < avail
+    {
+        w[f] += (avail - total).floor();
+    }
+    w
+}
+
+/// A place in a run's galley as a place in its piece: in a stand-in, its start or its end.
+fn piece_place(galley_index: usize, whole: Option<usize>) -> usize {
+    match whole {
+        Some(n) if galley_index > 0 => n,
+        Some(_) => 0,
+        None => galley_index,
+    }
 }
 
 /// The characters `range` covers in `galley`, as rectangles (one per row it spans).
@@ -566,7 +699,7 @@ fn hit(l: &Layout, p: Pos2) -> Option<Caret> {
             .unwrap_or(std::cmp::Ordering::Equal)
     })?;
     let c = run.galley.cursor_from_pos(p - run.pos);
-    Some(Caret::new(run.piece, c.index.0))
+    Some(Caret::new(run.piece, piece_place(c.index.0, run.whole)))
 }
 
 /// What the page asks of its caller.
@@ -591,6 +724,13 @@ pub fn show(
     item_icon: &dyn Fn(&str) -> Option<crate::appicons::Known>,
 ) -> Option<Asked> {
     let t = theme::get();
+    let masked;
+    let page = if v.demo.mask {
+        masked = copy::masked(page);
+        &masked
+    } else {
+        page
+    };
     let ctx = ui.ctx().clone();
     let now = ui.input(|i| i.time);
     let frame = ctx.cumulative_frame_nr();
@@ -815,6 +955,12 @@ pub fn show(
         l.hots
             .iter()
             .position(|h| matches!(&h.kind, HotKind::Row { hint: Some(_), .. }))
+    } else if v.demo.gap {
+        // The first table row with a cell without a fact, in view.
+        l.hots.iter().position(|h| {
+            matches!(&h.kind, HotKind::TableRow { gaps, .. } if !gaps.is_empty())
+                && view.contains(to_screen(h.rect.center()))
+        })
     } else {
         None
     };
@@ -914,9 +1060,18 @@ pub fn show(
                     });
                 }
             }
-            HotKind::TableRow { i, r } => {
+            HotKind::TableRow { i, r, gaps } => {
                 if hovered {
                     hovered_row = Some((n, rect.intersect(view)));
+                    // A cell without a fact says why.
+                    let at = pointer.map(content);
+                    if let Some((g, why)) = gaps
+                        .iter()
+                        .find(|(g, _)| forced || at.is_some_and(|p| g.contains(p)))
+                    {
+                        hint_shown =
+                            Some((to_screen(g.left_bottom()) + vec2(0.0, 4.0), why.clone()));
+                    }
                 }
                 if resp.secondary_clicked() {
                     context = Some(Target::Item {
@@ -927,11 +1082,20 @@ pub fn show(
                     });
                 }
             }
-            HotKind::Column { hint } => {
+            HotKind::Column { i, hint } => {
                 if let Some(hint) = hint
                     && resp.hovered()
                 {
                     hint_shown = Some((rect.left_bottom() + vec2(0.0, 4.0), hint.clone()));
+                }
+                // The headings are the table's first row: its menu copies them, or the table.
+                if resp.secondary_clicked() {
+                    context = Some(Target::Item {
+                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        s: h.s,
+                        i: *i,
+                        row: Some(0),
+                    });
                 }
             }
         }
@@ -1073,8 +1237,13 @@ pub fn show(
     // The selection, under its text.
     if let Some(sel) = v.sel {
         for run in &l.runs {
-            let len = run.galley.text().chars().count();
-            if let Some(range) = sel.range(run.piece, len) {
+            let shown = run.galley.text().chars().count();
+            if let Some(range) = sel.range(run.piece, run.whole.unwrap_or(shown)) {
+                // A stand-in is selected whole, however little of its piece is.
+                let range = match run.whole {
+                    Some(_) if range.start < range.end => 0..shown,
+                    _ => range,
+                };
                 for rc in range_rects(&run.galley, range) {
                     painter.rect_filled(
                         rc.translate(to_screen(run.pos).to_vec2()),
@@ -1415,4 +1584,54 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
             p.rect_stroke(r, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
             p.galley(pos + vec2(8.0, 5.0), g, t.text);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcl_sysinfo::Column;
+
+    #[test]
+    fn a_table_fills_its_card_through_its_widest_text_column() {
+        let cols = [
+            Column::new("Slot"),
+            Column::new("Width").right(),
+            Column::new("Type"),
+        ];
+        // The widest text column takes the room left; numbers keep their own width.
+        assert_eq!(
+            table_widths(&[60.0, 300.0, 120.0], &cols, 700.0),
+            [60.0, 300.0, 340.0]
+        );
+        // Of two equally wide, the first.
+        assert_eq!(
+            table_widths(&[90.0, 40.0, 90.0], &cols, 300.0),
+            [170.0, 40.0, 90.0]
+        );
+        // A column marked to fill takes it, number or not.
+        let marked = [Column::new("A"), Column::new("B").right().fill()];
+        assert_eq!(table_widths(&[100.0, 50.0], &marked, 400.0), [100.0, 300.0]);
+        // Only numbers: the widest of them.
+        let numbers = [Column::new("Start").right(), Column::new("End").right()];
+        assert_eq!(table_widths(&[80.0, 90.0], &numbers, 200.0), [80.0, 120.0]);
+        // Wider than the card: its own widths.
+        assert_eq!(
+            table_widths(&[400.0, 50.0, 400.0], &cols, 700.0),
+            [400.0, 50.0, 400.0]
+        );
+        // The widths always add up to the room, to the pixel.
+        let w = table_widths(&[61.0, 33.0, 47.0], &cols, 512.0);
+        assert_eq!(w.iter().sum::<f32>(), 512.0);
+        assert!(table_widths(&[], &[], 300.0).is_empty());
+    }
+
+    #[test]
+    fn a_place_in_a_dash_is_its_piece_start_or_end() {
+        // A cell that says "not reported" shows a dash: its left half is the start, its right
+        // half the end, so a click or drag selects the words whole.
+        assert_eq!(piece_place(0, Some(12)), 0);
+        assert_eq!(piece_place(1, Some(12)), 12);
+        assert_eq!(piece_place(5, None), 5);
+        assert_eq!(piece_place(0, Some(0)), 0);
+    }
 }
