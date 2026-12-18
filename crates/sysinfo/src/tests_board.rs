@@ -1,0 +1,136 @@
+//! The Motherboard category: its SMBIOS records, the PCI devices and the page.
+
+use crate::board::{self, BoardFacts, BoardSystem, Firmware};
+use crate::copy;
+use crate::cpu::RegValue;
+use crate::pci;
+use crate::smbios;
+use crate::testdata::{St, rsmb};
+use crate::*;
+
+fn bios_record() -> St {
+    St::new(0, 0x1A)
+        .string(0x04, "American Megatrends International, LLC.")
+        .string(0x05, "1.40")
+        .word(0x06, 0xF000)
+        .string(0x08, "05/17/2024")
+        .byte(0x09, 0xFF)
+        // 32 MB in the extended field.
+        .word(0x18, 32)
+        // PCI, upgradeable, boot from CD, selectable boot.
+        .qword(0x0A, (1 << 7) | (1 << 11) | (1 << 15) | (1 << 16))
+        .byte(0x12, 0b11) // ACPI, USB legacy
+        .byte(0x13, 0b1000) // UEFI
+        .byte(0x14, 5)
+        .byte(0x15, 27)
+        .byte(0x16, 0xFF)
+        .byte(0x17, 0xFF)
+}
+
+fn system_record(uuid: [u8; 16]) -> St {
+    St::new(1, 0x1B)
+        .string(0x04, "Micro-Star International Co., Ltd.")
+        .string(0x05, "MS-7D25")
+        .string(0x06, "1.0")
+        .string(0x07, "SYS-SERIAL-1")
+        .bytes(0x08, &uuid)
+        .byte(0x18, 0x06)
+        .string(0x19, "To be filled by O.E.M.")
+        .string(0x1A, "Desktop family")
+}
+
+fn board_record() -> St {
+    St::new(2, 0x0F)
+        .string(0x04, "Micro-Star International Co., Ltd.")
+        .string(0x05, "PRO Z690-A DDR4(MS-7D25)")
+        .string(0x06, "1.0")
+        .string(0x07, "BOARD-SERIAL-1")
+        .string(0x08, "Default string")
+        .byte(0x09, 0b1001) // hosting board, replaceable
+        .string(0x0A, "Default string")
+        .byte(0x0D, 0x0A)
+}
+
+fn chassis_record() -> St {
+    St::new(3, 0x16)
+        .string(0x04, "Micro-Star International Co., Ltd.")
+        .byte(0x05, 0x03)
+        .string(0x06, "1.0")
+        .string(0x07, "CASE-SERIAL-1")
+        .byte(0x09, 3)
+        .byte(0x0A, 3)
+        .byte(0x0B, 3)
+        .byte(0x0C, 3)
+        .byte(0x13, 0)
+        .byte(0x14, 0)
+        .string(0x15, "CASE-SKU")
+}
+
+fn slot_record(name: &str, kind: u8, usage: u8, bus: u8, df: u8) -> St {
+    St::new(9, 0x11)
+        .string(0x04, name)
+        .byte(0x05, kind)
+        .byte(0x06, 0x0D)
+        .byte(0x07, usage)
+        .byte(0x08, 0x04)
+        .word(0x0D, 0)
+        .byte(0x0F, bus)
+        .byte(0x10, df)
+}
+
+/// A desktop's table: firmware, PC, board, case, two slots, a port and built-in devices.
+fn table() -> Vec<u8> {
+    let uuid = [
+        0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE,
+        0xFF,
+    ];
+    rsmb(
+        3,
+        5,
+        &[
+            bios_record(),
+            system_record(uuid),
+            board_record(),
+            chassis_record(),
+            slot_record("PCI_E1", 0xBD, 0x04, 1, 0),
+            slot_record("M2_1", 0x17, 0x03, 0xFF, 0xFF),
+            St::new(8, 9)
+                .string(0x04, "JUSB1")
+                .byte(0x05, 0xFF)
+                .string(0x06, "USB 3.2")
+                .byte(0x07, 0x12)
+                .byte(0x08, 0x10),
+            St::new(41, 0x0B)
+                .string(0x04, "Onboard LAN")
+                .byte(0x05, 0x85)
+                .byte(0x06, 1)
+                .word(0x07, 0)
+                .byte(0x09, 3)
+                .byte(0x0A, 0),
+        ],
+    )
+}
+
+#[test]
+fn the_firmwares_record_reads_every_field() {
+    let t = smbios::parse(&table()).unwrap();
+    let b = board::bios(&t).unwrap();
+    assert_eq!(b.vendor.as_deref(), Some("American Megatrends International, LLC."));
+    assert_eq!(b.version.as_deref(), Some("1.40"));
+    assert_eq!(b.date.as_deref(), Some("05/17/2024"));
+    assert_eq!(b.release, Some((5, 27)));
+    assert_eq!(b.ec_release, None, "0xFF means no embedded controller");
+    assert_eq!(b.rom_size, Some(32 << 20));
+    assert_eq!(b.segment, Some(0xF000));
+    assert!(b.uefi);
+    assert!(!b.virtual_machine);
+    for f in ["PCI", "Upgradeable (flash)", "Boot from CD", "ACPI", "USB legacy", "UEFI"] {
+        assert!(b.features.contains(&f), "{f} not in {:?}", b.features);
+    }
+    // A small ROM: (n + 1) x 64 KB.
+    let small = smbios::parse(&rsmb(2, 4, &[St::new(0, 0x18).byte(0x09, 0x3F)])).unwrap();
+    assert_eq!(board::bios(&small).unwrap().rom_size, Some(4 << 20));
+    // "Characteristics not supported": nothing else is believed.
+    let none = smbios::parse(&rsmb(2, 4, &[St::new(0, 0x12).qword(0x0A, 0xFFFF_FFFF)])).unwrap();
+    assert!(board::bios(&none).unwrap().features.is_empty());
+}

@@ -26,4 +26,7 @@ mod testdata;
 mod tests;
 
 #[cfg(test)]
+mod tests_board;
+
+#[cfg(test)]
 mod tests_cpu;
