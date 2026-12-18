@@ -732,6 +732,9 @@ fn the_generic_icons_uses_only_shrink() {
             "a program found by a registry key alone, with no file to read",
             "System Info's drive letters",
             "System Info's processor",
+            "System Info's memory modules",
+            "System Info's built-in devices Windows lists no device for",
+            "System Info's antivirus without a program file",
         ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );

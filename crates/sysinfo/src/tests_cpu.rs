@@ -629,6 +629,14 @@ fn the_cpu_page_shows_every_part_of_the_processor() {
         t.rows[1],
         ["1", "Efficient", "3.30 GHz", "x33.0", "16", "2", "0"]
     );
+    // Numbers to sort by: the core, its clock in MHz and multiplier, its efficiency class;
+    // none for text.
+    assert_eq!(t.sort_key(0, 0), Some(0.0));
+    assert_eq!(t.sort_key(0, 1), None);
+    assert_eq!(t.sort_key(0, 2), Some(5400.0));
+    assert!(t.sort_key(0, 3).is_some_and(|m| (m - 54.0).abs() < 1e-9));
+    assert_eq!(t.sort_key(0, 4), None);
+    assert_eq!(t.sort_key(1, 6), Some(0.0));
     // The firmware's asset tag is identifying.
     let text = copy::page_text(&p, true);
     assert!(
@@ -792,6 +800,7 @@ fn the_summary_shows_each_items_live_values() {
     const GB: u64 = 1 << 30;
     let now = Live {
         uptime_s: Some(3 * 86_400 + 4 * 3600 + 12 * 60 + 5),
+        now: None,
         memory: Some(Memory {
             total: 32 * GB,
             available: 20 * GB,
@@ -831,6 +840,8 @@ fn the_summary_shows_each_items_live_values() {
             charging: true,
             on_ac: true,
         }),
+        perf: None,
+        page_files: Vec::new(),
         failed: false,
     };
     f.apply_live(&now);

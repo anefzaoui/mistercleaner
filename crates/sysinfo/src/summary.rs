@@ -48,6 +48,45 @@ pub const READING: &str = "reading...";
 /// What they say when its reader failed.
 pub const NOT_READ: &str = "couldn't be read (the log says why)";
 
+/// What rows waiting for a slow reader (WMI) say when Windows didn't answer in time.
+pub const TIMED_OUT: &str = "Windows didn't answer in time";
+
+/// A category's facts as its pages have them: still being read, read, not read (its reader
+/// failed, and the log says why), or not answered in time.
+#[derive(Debug)]
+pub enum Got<'a, T> {
+    Reading,
+    Read(&'a T),
+    Failed,
+    TimedOut,
+}
+
+impl<T> Clone for Got<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Got<'_, T> {}
+
+impl<'a, T> Got<'a, T> {
+    pub fn get(self) -> Option<&'a T> {
+        match self {
+            Got::Read(f) => Some(f),
+            _ => None,
+        }
+    }
+
+    /// What a row these facts fill says without them.
+    pub fn why(self) -> &'static str {
+        match self {
+            Got::Failed => NOT_READ,
+            Got::TimedOut => TIMED_OUT,
+            Got::Reading | Got::Read(_) => READING,
+        }
+    }
+}
+
 /// The CPU's facts as the pages have them: still being read, read, or not read (its reader
 /// failed, and the log says why).
 #[derive(Clone, Copy, Debug)]
