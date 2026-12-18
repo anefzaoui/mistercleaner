@@ -649,3 +649,85 @@ pub fn when(stamp: Option<Stamp>, at: Option<i64>, now: i64) -> Option<String> {
     })
 }
 
+/// The licence's rows past its state: how long it has left, an evaluation's end, its
+/// description, a KMS client's server and renewals.
+pub fn licence_rows(l: &License, slow: &OsSlow, now: Option<&Live>, at: i64) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let kms = l.channel.as_deref().is_some_and(|c| c.contains("KMS"))
+        || l.kms.is_some()
+        || l.kms_found.is_some();
+    let eval = l.eval_end.is_some()
+        || l.name
+            .as_deref()
+            .is_some_and(|n| n.to_ascii_lowercase().contains("eval"));
+    // The grace time counts down with the uptime since it was read.
+    let left = l.grace_minutes.filter(|&m| m > 0).map(|m| {
+        let gone = now
+            .and_then(|n| n.uptime_s)
+            .map_or(0, |up| up.saturating_sub(slow.read_uptime_s));
+        (m as u64 * 60).saturating_sub(gone)
+    });
+    rows.push(
+        match (l.status, left) {
+            (Some(1), None) => Row::new("Time left", "no limit"),
+            (Some(1), Some(s)) if eval => Row::new(
+                "Time left",
+                format!("{} of the evaluation", live::uptime(s)),
+            ),
+            (Some(1), Some(s)) if kms => Row::new(
+                "Time left",
+                format!(
+                    "{} before it must renew with its KMS server",
+                    live::uptime(s)
+                ),
+            ),
+            (Some(1), Some(s)) => Row::new("Time left", live::uptime(s)),
+            (Some(2..=6), Some(s)) => Row::new(
+                "Time left",
+                format!("{} of the grace period", live::uptime(s)),
+            ),
+            (Some(0 | 5), _) => Row::missing("Time left", "none: Windows isn't activated"),
+            _ => Row::missing("Time left", "Windows doesn't say"),
+        }
+        .hint("How long the licence holds before Windows asks for activation again."),
+    );
+    if let Some(end) = l.eval_end_local {
+        let days = l.eval_end.map(|e| (e - at).max(0) / 86400);
+        rows.push(Row::new(
+            "Evaluation ends",
+            match days {
+                Some(d) => format!(
+                    "{} ({})",
+                    end.text(),
+                    crate::fmt::count(d as usize, "day left", "days left")
+                ),
+                None => end.text(),
+            },
+        ));
+    }
+    rows.push(row("Description", l.description.clone(), "not reported"));
+    if kms {
+        rows.push(
+            match (&l.kms, &l.kms_found) {
+                (Some(k), _) => Row::new("KMS server", k.clone()).private(),
+                (None, Some(f)) => Row::new("KMS server", format!("{f} (found in DNS)")).private(),
+                (None, None) => Row::missing("KMS server", "none set or found yet"),
+            }
+            .hint("The organisation's activation server this copy of Windows renews with."),
+        );
+        let minutes = |m: Option<i64>| m.filter(|&m| m > 0).map(|m| live::uptime(m as u64 * 60));
+        rows.push(row(
+            "Renews every",
+            minutes(l.renewal_minutes),
+            "not reported",
+        ));
+        rows.push(row(
+            "Retries every",
+            minutes(l.retry_minutes),
+            "not reported",
+        ));
+        rows.push(Row::missing("Last activation", "Windows doesn't say"));
+    }
+    rows
+}
+
