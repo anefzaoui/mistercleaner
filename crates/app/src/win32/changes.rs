@@ -2748,10 +2748,10 @@ impl System for Win32System {
 
     fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
         let (from, to) = (Parts::of(from)?, Parts::of(to)?);
-        let copy = reach(&from, &READING_DATA)?;
+        let copy = reach_file(&from, &READING_DATA)?;
         plain_file(&copy)?;
         let kept = by_handle(&copy)?;
-        let h = reach(&to, &WRITING_DATA)?;
+        let h = reach_file(&to, &WRITING_DATA)?;
         verify(&h, &to, expected, true)?;
         plain_file(&h)?;
         copy_content(&copy, &h)?;
