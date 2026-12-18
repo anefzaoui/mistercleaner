@@ -56,6 +56,13 @@ pub enum Source {
 }
 
 /// The shell's stock icons MCL's lists use: Windows' own items and drives.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Windows' own items, printers and the network, for the lists still to come (#87)"
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stock {
     RecycleBin,
