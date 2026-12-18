@@ -240,6 +240,7 @@ mod tests {
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
             protected: Vec::new(),
+            own: false,
         };
         Custom::new(fixture, Some(Arc::new(account)))
     }

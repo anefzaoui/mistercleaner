@@ -350,6 +350,7 @@ mod tests {
             registry: Arc::new(memory_registry(registry)),
             windows: mcl_cleaners::WinVer(10, 0),
             protected: Vec::new(),
+            own: false,
         })
     }
 
@@ -579,6 +580,7 @@ mod tests {
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
             protected: vec![local.join(r"Gamma\own")],
+            own: false,
         });
         let a = Analyzing::start(
             vec![
