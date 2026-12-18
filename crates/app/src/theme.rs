@@ -151,6 +151,9 @@ pub struct Theme {
     pub select_off_text: Color32,
     /// The row under the pointer.
     pub row_hover: Color32,
+    /// A selection box dragged over a list (see-through) and its edge.
+    pub marquee: Color32,
+    pub marquee_border: Color32,
     pub subnav_sel: Color32,
     pub subnav_hover: Color32,
     pub subnav_text: Color32,
@@ -234,7 +237,10 @@ pub static LIGHT: Theme = Theme {
     arrow_press: rgb(0xFFFFFF),
     select_off: rgb(0xD9D9D9),
     select_off_text: rgb(0x000000),
-    row_hover: rgb(0xE5F3FF),
+    row_hover: rgb(0xEAF4FD),
+    // Ours, as Mister Download Manager's: Windows' selection blue, a quarter opaque.
+    marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
+    marquee_border: rgb(0x3399FF),
     subnav_sel: rgb(0xFFFFFF),
     subnav_hover: rgb(0xE8E8E8),
     subnav_text: rgb(0x000000),
@@ -313,7 +319,9 @@ pub static DARK: Theme = Theme {
     arrow_press: rgb(0xFFFFFF),
     select_off: rgb(0x3D3D3D),
     select_off_text: rgb(0xE8E8E8),
-    row_hover: rgb(0x263445),
+    row_hover: rgb(0x233142),
+    marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
+    marquee_border: rgb(0x3399FF),
     subnav_sel: rgb(0x1E1E1E),
     subnav_hover: rgb(0x333333),
     subnav_text: rgb(0xE8E8E8),
@@ -489,22 +497,27 @@ mod tests {
         assert!(r >= 2.0, "scroll bar thumb: {r:.2}:1");
     }
 
-    /// The lists' states (#112, #111), in both themes: a selected row's text reads at 4.5:1; a
-    /// hovered row's text reads as well as on the row at rest, or at 4.5:1; the scroll bar's lit
-    /// and held parts keep their marks' contrast; a header's title reads at 4.5:1 lit, held or
-    /// sorted, and its sort chevron at 3:1.
+    /// The lists' states (#112, #111), in both themes, with our own colours: text reads at 4.5:1
+    /// selected (the one exception: white on the light theme's selection blue, Windows' own
+    /// colour measured from the reference, 4.499:1), in the context menu, hovered, and in a
+    /// header lit, held or sorted; a hovered row's text whose measured colour reads below 4.5:1
+    /// at rest must read at least as well hovered. The scroll bar's lit and held arrows read at
+    /// 3:1, its thumbs at 2:1, a header's sort chevron at 3:1.
     #[test]
     fn list_states_are_readable_in_both_themes() {
         for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            let selected = if name == "light" { 4.49 } else { 4.5 };
             for (what, fg, bg, min) in [
-                // White on Windows' own selection blue, measured from the reference: 4.497:1.
-                ("selected", t.select_text, t.select, 4.49),
+                ("selected", t.select_text, t.select, selected),
                 (
                     "selected, keys elsewhere",
                     t.select_off_text,
                     t.select_off,
                     4.5,
                 ),
+                ("menu item", t.text, t.content_bg, 4.5),
+                ("menu shortcut", t.panel_dim, t.content_bg, 4.5),
+                ("menu item, lit", t.select_text, t.select, selected),
             ] {
                 let r = contrast(fg, bg);
                 assert!(r >= min, "{name} {what}: {r:.3}:1");
@@ -517,8 +530,8 @@ mod tests {
                 ("result, dim", t.panel_dim, t.content_bg),
             ] {
                 let r = contrast(fg, t.row_hover);
-                let want = contrast(fg, rest).min(4.5) * 0.95;
-                assert!(r >= want, "{name} {what}, hovered: {r:.2}:1 < {want:.2}:1");
+                let want = contrast(fg, rest).min(4.5);
+                assert!(r >= want, "{name} {what}, hovered: {r:.3}:1 < {want:.3}:1");
             }
             for (what, fg, bg, min) in [
                 ("arrow, hovered", t.arrow, t.arrow_hot_bg, 3.0),

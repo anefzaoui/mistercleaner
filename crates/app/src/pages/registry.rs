@@ -75,8 +75,17 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
             REGISTRY[id - 1].to_string()
         }
     };
+    let all_on = st.registry.iter().all(|on| *on);
+    let checked = |id: usize| {
+        if id == 0 {
+            Some(all_on)
+        } else {
+            st.registry.get(id - 1).copied()
+        }
+    };
     let list = List {
         id: egui::Id::unique("registry-checks"),
+        label: title,
         geo: Geometry {
             area: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
             rows: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
@@ -86,6 +95,7 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
         rows: &ids,
         levels: &levels,
         check_box: &check_box,
+        checked: &checked,
         name: &name,
         menu: &[Command::Check, Command::Uncheck],
         take_keys: true,
@@ -107,6 +117,7 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
             if row.caret {
                 list::focus_mark(ui, lit, fg);
             }
+            row.ends_at(ui, lit.right());
             return;
         }
         let name = REGISTRY[row.id - 1];
@@ -128,6 +139,7 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
         if row.caret {
             list::focus_mark(ui, lit, fg);
         }
+        row.ends_at(ui, lit.right());
     });
     list::dev(ui, &mut st.registry_list, "registry", list.id);
     // The checks a box, Space or the menu ticks: the heading stands for every check.
@@ -246,6 +258,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // pointer as every list does.
     let issues = List {
         id: issues_id(),
+        label: "Issues",
         geo: Geometry {
             area: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
             rows: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
@@ -258,6 +271,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         rows: &[],
         levels: &[],
         check_box: &|_, _| None,
+        checked: &|_| None,
         name: &|_| String::new(),
         menu: &[],
         take_keys: false,

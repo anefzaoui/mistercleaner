@@ -42,6 +42,13 @@ struct Harness {
     other: Id,
     /// Frames without the list (its page isn't shown).
     hidden: bool,
+    /// Where each row's own content ends (`RowView::ends_at`); none: the whole row.
+    ends: Option<f32>,
+    /// A text field after the list (this id), and a second list (its state) beside it.
+    text: Option<Id>,
+    second: Option<ListState>,
+    /// What the last frame told screen readers, once AccessKit is on.
+    update: Option<egui::accesskit::TreeUpdate>,
 }
 
 impl Harness {
@@ -58,6 +65,10 @@ impl Harness {
             time: 0.0,
             other: Id::unique("other control"),
             hidden: false,
+            ends: None,
+            text: None,
+            second: None,
+            update: None,
         }
     }
 
@@ -88,12 +99,15 @@ impl Harness {
         );
         let st = &mut self.st;
         let hidden = self.hidden;
+        let (ends, text) = (self.ends, self.text);
+        let second = &mut self.second;
         let mut out = self.ctx.run_ui(input, |ui| {
             if hidden {
                 return;
             }
             let list = List {
                 id: Harness::id(),
+                label: "test list",
                 geo: geo(bar),
                 rows: &rows,
                 levels: &levels,
@@ -104,11 +118,46 @@ impl Harness {
                         vec2(12.0, 12.0),
                     ))
                 },
+                checked: &|id| Some(id % 2 == 0),
                 name: &|id| ["apple", "banana", "cherry", "apricot"][id % 4].to_string(),
                 menu: &menu,
                 take_keys,
             };
-            result = show(ui, st, &list, |_, v| painted.push(*v));
+            result = show(ui, st, &list, |ui, v| {
+                if let Some(x) = ends {
+                    v.ends_at(ui, x);
+                }
+                painted.push(*v)
+            });
+            if let Some(id) = text {
+                let mut s = String::new();
+                ui.put(
+                    Rect::from_min_size(pos2(100.0, 250.0), vec2(80.0, 20.0)),
+                    egui::TextEdit::singleline(&mut s).id(id),
+                );
+            }
+            if let Some(st2) = second {
+                let g2 = Geometry {
+                    area: Rect::from_min_max(pos2(210.0, 0.0), pos2(390.0, 100.0)),
+                    rows: Rect::from_min_max(pos2(210.0, 0.0), pos2(390.0, 100.0)),
+                    row_h: ROW_H,
+                    bar: None,
+                };
+                let rows2 = [0, 1, 2];
+                let list2 = List {
+                    id: Id::unique("second list"),
+                    label: "second list",
+                    geo: g2,
+                    rows: &rows2,
+                    levels: &[],
+                    check_box: &|_, _| None,
+                    checked: &|_| None,
+                    name: &|_| String::new(),
+                    menu: &[],
+                    take_keys: false,
+                };
+                show(ui, st2, &list2, |_, _| {});
+            }
             // Another control below the list, for the keyboard's Tab.
             ui.interact(
                 Rect::from_min_size(pos2(0.0, 250.0), vec2(80.0, 20.0)),
@@ -118,6 +167,7 @@ impl Harness {
         });
         out.textures_delta.clear();
         self.painted = painted;
+        self.update = out.platform_output.accesskit_update.take();
         result
     }
 
@@ -215,6 +265,7 @@ fn merge(a: Output, b: Output) -> Output {
         space: a.space.or(b.space),
         command: a.command.or(b.command),
         copy: a.copy.or(b.copy),
+        tip: b.tip.or(a.tip),
     }
 }
 
@@ -697,6 +748,7 @@ fn the_row_under_the_pointer_is_lit() {
 fn a_rows_colours_follow_its_state() {
     let t = theme::get();
     let row = |selected, active, hovered| RowView {
+        list: Harness::id(),
         id: 0,
         rect: Rect::ZERO,
         selected,
@@ -715,6 +767,308 @@ fn a_rows_colours_follow_its_state() {
         (t.select_off_text, t.select_off)
     );
     assert_eq!(row(false, false, true).colors(fg, bg), (fg, t.row_hover));
+}
+
+// ---- screen readers ----------------------------------------------------------------------------
+
+/// A screen reader's request: `action` on node `target`.
+fn ask(target: Id, action: egui::accesskit::Action) -> Event {
+    Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+        action,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        target_node: target.accesskit_id(),
+        data: None,
+    })
+}
+
+/// The nodes of the last frame's tree update, by id.
+fn nodes(h: &Harness) -> std::collections::HashMap<egui::accesskit::NodeId, egui::accesskit::Node> {
+    h.update
+        .as_ref()
+        .expect("AccessKit is on")
+        .nodes
+        .iter()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn screen_readers_read_the_list_its_rows_and_the_focused_row() {
+    use egui::accesskit::{Action, Role, Toggled};
+    let mut h = Harness::new(3);
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.frame(vec![]);
+    let all = nodes(&h);
+    let list = &all[&Harness::id().accesskit_id()];
+    assert_eq!(list.role(), Role::ListBox);
+    assert_eq!(list.label(), Some("test list"));
+    assert_eq!(list.size_of_set(), Some(3));
+    assert!(list.is_multiselectable() && list.supports_action(Action::Focus));
+    let row = |i: usize| &all[&access::row_id(Harness::id(), i).accesskit_id()];
+    for i in 0..3 {
+        let r = row(i);
+        assert_eq!(r.role(), Role::ListBoxOption);
+        assert_eq!(
+            r.label(),
+            Some(["apple", "banana", "cherry"][i]),
+            "its name"
+        );
+        assert_eq!(r.is_selected(), Some(i == 1), "selected or not");
+        assert_eq!(r.position_in_set(), Some(i));
+        assert_eq!(r.size_of_set(), Some(3));
+        assert_eq!(
+            r.toggled(),
+            Some(Toggled::from(i % 2 == 0)),
+            "its check box"
+        );
+        assert!(r.supports_action(Action::Focus) && r.supports_action(Action::Click));
+        assert!(r.bounds().is_some(), "where it is");
+        // Under the list (through the rows' own unnamed container, which readers pass over).
+        let id = access::row_id(Harness::id(), i).accesskit_id();
+        let holder = all
+            .iter()
+            .find(|(_, n)| n.children().contains(&id))
+            .expect("a parent");
+        assert!(
+            *holder.0 == Harness::id().accesskit_id()
+                || (holder.1.label().is_none() && list.children().contains(holder.0)),
+            "the row is the list's"
+        );
+    }
+    // The list has the keys: the reader's focus is the list, the focused row its active one.
+    let u = h.update.as_ref().unwrap();
+    assert_eq!(u.focus, Harness::id().accesskit_id());
+    assert_eq!(
+        list.active_descendant(),
+        Some(access::row_id(Harness::id(), 1).accesskit_id())
+    );
+    // The keys move it.
+    h.key(Key::ArrowDown);
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert_eq!(
+        all[&Harness::id().accesskit_id()].active_descendant(),
+        Some(access::row_id(Harness::id(), 2).accesskit_id())
+    );
+    // Another control has the keys: no row is told as focused.
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert_eq!(all[&Harness::id().accesskit_id()].active_descendant(), None);
+}
+
+#[test]
+fn a_screen_reader_focuses_selects_and_scrolls_to_rows() {
+    use egui::accesskit::Action;
+    let mut h = Harness::new(30);
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    let row = |i: usize| access::row_id(Harness::id(), i);
+    // Its focus on a row: that row alone selected, and the list has the keys.
+    h.frame(vec![ask(row(4), Action::Focus)]);
+    assert_eq!(h.selected(), [4]);
+    assert!(h.has_keys());
+    // Its click (UI Automation's Select): selected, the keys stay where they are.
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    h.frame(vec![ask(row(6), Action::Click)]);
+    assert_eq!(h.selected(), [6]);
+    assert!(!h.has_keys());
+    // Its focus on the list: the list takes the keys.
+    h.frame(vec![ask(Harness::id(), Action::Focus)]);
+    assert!(h.has_keys());
+    // A row out of view, scrolled into view.
+    assert_eq!(h.st.scroll, 0);
+    h.frame(vec![ask(row(25), Action::ScrollIntoView)]);
+    h.frame(vec![]);
+    assert!(h.st.scroll <= 25 && 25 < h.st.scroll + 10, "row 25 in view");
+    assert_eq!(h.selected(), [6], "scrolling selects nothing");
+    // Rows out of view are there too.
+    let all = nodes(&h);
+    assert!(all.contains_key(&row(0).accesskit_id()));
+    assert!(all.contains_key(&row(29).accesskit_id()));
+}
+
+#[test]
+fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
+    use egui::accesskit::Role;
+    let mut h = Harness::new(5);
+    h.levels = vec![0, 1, 1, 0, 1];
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert_eq!(all[&Harness::id().accesskit_id()].role(), Role::Tree);
+    let row = |i: usize| &all[&access::row_id(Harness::id(), i).accesskit_id()];
+    let told: Vec<_> = (0..5)
+        .map(|i| {
+            let r = row(i);
+            (r.role(), r.level(), r.position_in_set(), r.size_of_set())
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Role::TreeItem, Some(1), Some(0), Some(2)),
+            (Role::TreeItem, Some(2), Some(0), Some(2)),
+            (Role::TreeItem, Some(2), Some(1), Some(2)),
+            (Role::TreeItem, Some(1), Some(1), Some(2)),
+            (Role::TreeItem, Some(2), Some(0), Some(1)),
+        ]
+    );
+}
+
+// ---- the selection box -------------------------------------------------------------------------
+
+impl Harness {
+    /// A drag with the left button from `from` to `to`, in `steps` moves, `modifiers` held, then
+    /// let go there.
+    fn drag(&mut self, from: Pos2, to: Pos2, steps: usize, modifiers: Modifiers) {
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.press(from, PointerButton::Primary, modifiers);
+        for k in 1..=steps {
+            let p = from + (to - from) * (k as f32 / steps as f32);
+            // The keys still held while it moves.
+            self.frame(vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerMoved(p),
+            ]);
+        }
+        self.release(to, PointerButton::Primary, modifiers);
+    }
+}
+
+#[test]
+fn a_box_dragged_from_blank_space_selects_the_rows_it_touches() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    // From below the rows up to the third row.
+    h.drag(at_row(8, 0, 60.0), at_row(2, 0, 120.0), 6, Modifiers::NONE);
+    assert_eq!(h.selected(), [2, 3, 4]);
+    assert!(h.has_keys(), "the press gave the list the keys");
+    // With Ctrl, those selected before stay.
+    h.click(at_row(0, 0, 80.0));
+    h.drag(at_row(7, 0, 60.0), at_row(4, 0, 60.0), 4, CTRL);
+    assert_eq!(h.selected(), [0, 4]);
+    // Dragged back down, the box lets go of the rows it no longer touches.
+    h.frame(vec![Event::PointerMoved(at_row(8, 0, 60.0))]);
+    h.press(at_row(8, 0, 60.0), PointerButton::Primary, Modifiers::NONE);
+    for y in [3, 1, 3] {
+        h.frame(vec![Event::PointerMoved(at_row(y, 0, 60.0))]);
+    }
+    assert_eq!(h.selected(), [3, 4]);
+    h.release(at_row(3, 0, 60.0), PointerButton::Primary, Modifiers::NONE);
+}
+
+#[test]
+fn a_box_starts_beside_a_rows_content_and_a_click_there_still_selects() {
+    let mut h = Harness::new(10);
+    h.ends = Some(60.0);
+    h.frame(vec![]);
+    h.drag(at_row(1, 0, 120.0), at_row(4, 0, 120.0), 4, Modifiers::NONE);
+    assert_eq!(h.selected(), [1, 2, 3, 4]);
+    h.click(at_row(6, 0, 120.0));
+    assert_eq!(h.selected(), [6], "a click beside the name selects its row");
+    // From the row's own content (its name), a drag selects nothing new.
+    h.drag(at_row(1, 0, 30.0), at_row(4, 0, 30.0), 4, Modifiers::NONE);
+    assert_eq!(h.selected(), [6]);
+}
+
+#[test]
+fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
+    let mut h = Harness::new(40);
+    h.ends = Some(60.0);
+    h.frame(vec![]);
+    let from = at_row(2, 0, 120.0);
+    let below = pos2(120.0, TOP + 10.0 * ROW_H + 15.0);
+    h.frame(vec![Event::PointerMoved(from)]);
+    h.press(from, PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::PointerMoved(below)]);
+    // Held there half a second: 30 rows a second.
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    assert!(h.st.scroll >= 10, "scrolled: {}", h.st.scroll);
+    let picked = h.selected();
+    assert_eq!(picked.first(), Some(&2));
+    assert!(
+        *picked.last().unwrap() >= h.st.scroll + 9,
+        "down to the last row in view"
+    );
+    // Back up past the top: it scrolls back.
+    let above = pos2(120.0, TOP - 5.0);
+    h.frame(vec![Event::PointerMoved(above)]);
+    for _ in 0..60 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.st.scroll, 0);
+    h.release(above, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.selected(), [0, 1, 2]);
+}
+
+// ---- tips and Ctrl+A ---------------------------------------------------------------------------
+
+#[test]
+fn the_pointer_resting_on_a_row_asks_for_its_tip() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    let out = h.frame(vec![Event::PointerMoved(at_row(1, 0, 80.0))]);
+    assert_eq!(out.tip, None, "not at once");
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(1));
+    // Another row: its own wait.
+    let out = h.frame(vec![Event::PointerMoved(at_row(3, 0, 80.0))]);
+    assert_eq!(out.tip, None);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(3));
+    // A press hides it; off the rows, none.
+    let out = h.press(at_row(3, 0, 80.0), PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(out.tip, None);
+    h.release(at_row(3, 0, 80.0), PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::PointerMoved(at_row(8, 0, 80.0))]);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, None);
+}
+
+fn ctrl_a() -> Vec<Event> {
+    vec![Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: CTRL,
+    }]
+}
+
+#[test]
+fn ctrl_a_on_the_page_selects_all_in_its_main_list() {
+    let mut h = Harness::new(4);
+    h.take_keys = true;
+    h.text = Some(Id::unique("a text field"));
+    h.second = Some(ListState::default());
+    h.frame(vec![]);
+    // Another control has the keys (the list wasn't clicked): Ctrl+A still selects all in the
+    // page's main list, which takes the keys.
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    h.frame(ctrl_a());
+    assert_eq!(h.selected(), [0, 1, 2, 3]);
+    assert!(h.has_keys());
+    // A text field has the keys: Ctrl+A is its own.
+    h.click(at_row(0, 0, 80.0));
+    h.ctx
+        .memory_mut(|m| m.request_focus(Id::unique("a text field")));
+    h.frame(vec![]);
+    h.frame(ctrl_a());
+    assert_eq!(h.selected(), [0]);
+    // Another list has the keys: Ctrl+A selects all in that one.
+    h.click(pos2(250.0, 9.0));
+    h.frame(ctrl_a());
+    assert_eq!(h.selected(), [0]);
+    let rows2 = [0, 1, 2];
+    assert_eq!(h.second.as_ref().unwrap().sel.ids_in(&rows2), rows2);
 }
 
 /// A header of three 60 px columns at y 0 to 20, the last one not sortable, run frame by frame

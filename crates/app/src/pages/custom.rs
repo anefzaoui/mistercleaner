@@ -278,6 +278,30 @@ fn tree_id(tab: usize) -> egui::Id {
     egui::Id::unique(("custom-tree", tab))
 }
 
+/// The tree's row ids: each row by what it names (a heading by its name, an item by its group
+/// and label), so the selection stays on its rows when the rows around them change (the
+/// Applications tab filled or found again). A name met twice gets its own id by its count.
+pub(super) fn tree_keys(rows: &[Row]) -> Vec<usize> {
+    use std::hash::{Hash, Hasher};
+    let mut seen = std::collections::HashMap::<u64, usize>::new();
+    rows.iter()
+        .map(|row| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            match row {
+                Row::Group { name, .. } => (0u8, name).hash(&mut h),
+                Row::Item { group, label, .. } => (1u8, group, label).hash(&mut h),
+            }
+            let base = h.finish();
+            let n = seen.entry(base).or_insert(0);
+            *n += 1;
+            if *n > 1 {
+                (base, *n).hash(&mut h);
+            }
+            h.finish() as usize
+        })
+        .collect()
+}
+
 /// The rows of the group row `i` is in (a heading's, or its own heading's): the items under the
 /// heading, up to the next one.
 pub(super) fn group_items(rows: &[Row], i: usize) -> Vec<usize> {
@@ -323,7 +347,11 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
     let tab_ix = st.custom_tab;
     let (rows, ticks) = st.custom.rows(tab);
-    let ids: Vec<usize> = (0..rows.len()).collect();
+    // The list knows rows by their ids; the page by their places.
+    let ids = tree_keys(rows);
+    let place: std::collections::HashMap<usize, usize> =
+        ids.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+    let row_of = |id: usize| place.get(&id).and_then(|i| rows.get(*i));
     let levels: Vec<u8> = rows
         .iter()
         .map(|r| u8::from(matches!(r, Row::Item { .. })))
@@ -339,7 +367,7 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     };
     // An item's box (12 px, a pixel of slack around it, the row's height); a heading's icon,
     // which ticks its group.
-    let check_box = |id: usize, r: Rect| match rows.get(id) {
+    let check_box = |id: usize, r: Rect| match row_of(id) {
         Some(Row::Item { .. }) => Some(Rect::from_min_max(
             pos2(o.x + CHECK_X - 1.0, r.top()),
             pos2(o.x + CHECK_X + CHECK_W + 1.0, r.bottom()),
@@ -350,17 +378,24 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         )),
         None => None,
     };
-    let name = |id: usize| match rows.get(id) {
+    let name = |id: usize| match row_of(id) {
         Some(Row::Group { name, .. }) => name.clone(),
         Some(Row::Item { label, .. }) => label.clone(),
         None => String::new(),
     };
+    // An item's box ticked or not, for screen readers (a heading has none: its icon ticks).
+    let checked = |id: usize| match place.get(&id).map(|i| (&rows[*i], *i)) {
+        Some((Row::Item { .. }, i)) => ticks.get(i).copied(),
+        _ => None,
+    };
     let list = List {
         id: tree_id(tab_ix),
+        label: ["Windows", "Applications"][tab_ix.min(1)],
         geo,
         rows: &ids,
         levels: &levels,
         check_box: &check_box,
+        checked: &checked,
         name: &name,
         menu: &[
             Command::Check,
@@ -371,9 +406,14 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         take_keys: true,
     };
     let state = &mut st.custom_lists[tab_ix];
+    // The rows whose names the list's edge cuts: where each name starts, in which style.
+    let mut cut: Vec<(usize, Pos2, text::Style)> = Vec::new();
     let out = list::show(ui, state, &list, |ui, row| {
         let y = row.rect.top() - o.y;
-        match &rows[row.id] {
+        let Some(&i) = place.get(&row.id) else {
+            return;
+        };
+        match &rows[i] {
             Row::Group { name, kind, icon } => {
                 // A program's group shows the program's own icon; a group of a kind, ours.
                 match icon {
@@ -390,12 +430,16 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
                 if row.caret {
                     list::focus_mark(ui, lit, fg);
                 }
+                row.ends_at(ui, lit.right());
+                if at(GROUP_TEXT_X, y).x + w > row.rect.right() {
+                    cut.push((row.id, at(GROUP_TEXT_X, y + 2.0), UI_BOLD));
+                }
             }
             Row::Item {
                 label: name, icon, ..
             } => {
                 let layout = item_layout(icon.is_some());
-                let on = ticks.get(row.id).copied().unwrap_or(false);
+                let on = ticks.get(i).copied().unwrap_or(false);
                 px(
                     ui,
                     o.x + CHECK_X,
@@ -442,9 +486,17 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
                 if row.caret {
                     list::focus_mark(ui, lit, fg);
                 }
+                row.ends_at(ui, lit.right());
+                if at(layout.text, y).x + w > row.rect.right() {
+                    cut.push((row.id, at(layout.text, y + 2.0), UI));
+                }
             }
         }
     });
+    // The pointer rests on a cut name: the whole name, over it.
+    if let Some(&(id, pos, style)) = cut.iter().find(|c| Some(c.0) == out.tip) {
+        list::tip(ui, pos, &name(id), style);
+    }
     list::dev(ui, state, "tree", list.id);
     if rows.is_empty() && st.custom.finding_apps() {
         text::draw(
@@ -478,16 +530,20 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     // What the list asked for: a box ticks its row (a heading's its group); Space and the menu
     // tick what is selected.
     let (rows, ticks) = st.custom.rows(tab);
+    let places = |ids: &[usize]| -> Vec<usize> {
+        ids.iter().filter_map(|k| place.get(k).copied()).collect()
+    };
     let mut set: Option<(Vec<usize>, bool)> = None;
     if let Some(id) = out.box_clicked {
-        let items = items_of(rows, &[id]);
+        let items = items_of(rows, &places(&[id]));
         set = Some((items.clone(), tick_all(ticks, &items)));
     }
     if let Some(ids) = &out.space {
-        let items = items_of(rows, ids);
+        let items = items_of(rows, &places(ids));
         set = Some((items.clone(), tick_all(ticks, &items)));
     }
     if let Some((command, ids)) = &out.command {
+        let ids = &places(ids);
         set = match command {
             Command::Check => Some((items_of(rows, ids), true)),
             Command::Uncheck => Some((items_of(rows, ids), false)),
@@ -727,17 +783,22 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         t.panel_border,
     );
 
-    let name = |id: usize| report.findings[id].label.clone();
+    // A row's cells, for type-ahead (by the name, first) and screen readers.
+    let name = |id: usize| cells(&report.findings[id]).join(", ");
     let list = List {
         id: results_id(),
+        label: "Results",
         geo,
         rows: &ids,
         levels: &[],
         check_box: &|_, _| None,
+        checked: &|_| None,
         name: &name,
         menu: &[Command::Copy],
         take_keys: false,
     };
+    // The rows whose names stop short of the numbers: where each name starts.
+    let mut cut: Vec<(usize, Pos2)> = Vec::new();
     let out = list::show(ui, st, &list, |ui, row| {
         let f = &report.findings[row.id];
         let y = row.rect.top() - o.y;
@@ -757,19 +818,26 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
             .intersect(clip),
         );
         let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, bg);
+        let mut end = cell.max.x;
         // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
         // be short, and a "0 bytes" may not mean empty.
         if f.skipped > 0 {
-            text::draw(
+            end = text::draw(
                 ui,
                 pos2(cell.max.x + 6.0, o.y + y + 2.0),
                 &format!("({} skipped)", count_text(f.skipped)),
                 UI,
                 dim,
                 bg,
-            );
+            )
+            .max
+            .x;
         }
         ui.set_clip_rect(clip);
+        row.ends_at(ui, end.min(o.x + COL_SIZE - shift - 80.0));
+        if end > o.x + COL_SIZE - shift - 80.0 {
+            cut.push((row.id, o + vec2(345.0, y + 2.0)));
+        }
         if f.not_yet {
             text::draw_right(
                 ui,
@@ -793,6 +861,11 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
             list::focus_mark(ui, row.rect, fg);
         }
     });
+    // The pointer rests on a cut name: the whole name, over it.
+    if let Some(&(id, pos)) = cut.iter().find(|c| Some(c.0) == out.tip) {
+        let whole = cells(&report.findings[id]).swap_remove(0);
+        list::tip(ui, pos, &whole, UI);
+    }
     list::dev(ui, st, "results", list.id);
     if let Some(rows) = out.copy {
         let text = list::copy_text(&rows, |id| cells(&report.findings[id]));
@@ -916,6 +989,42 @@ mod tests {
         assert_eq!(size_text(35 * 1024 * 1024 + 900_000), "35 MB");
         assert_eq!(size_text(1_395_864_371), "1.2 GB");
         assert!(size_text(u64::MAX).ends_with(" TB"));
+    }
+
+    /// #112: a tree row keeps its id when rows come or go around it, so the selection stays on
+    /// it; a name met twice still gets two ids.
+    #[test]
+    fn tree_rows_keep_their_ids_when_the_rows_around_them_change() {
+        let group = |name: &str| Row::Group {
+            name: name.into(),
+            kind: Kind::Applications,
+            icon: None,
+        };
+        let item = |group: &str, label: &str| Row::Item {
+            group: group.into(),
+            label: label.into(),
+            default_on: false,
+            defs: Vec::new(),
+            icon: None,
+        };
+        let before = [group("Utilities"), item("Utilities", "7-Zip")];
+        let after = [
+            group("Multimedia"),
+            item("Multimedia", "VLC"),
+            group("Utilities"),
+            item("Utilities", "7-Zip"),
+            item("Utilities", "7-Zip"),
+        ];
+        let (b, a) = (tree_keys(&before), tree_keys(&after));
+        assert_eq!(b[0], a[2], "the heading");
+        assert_eq!(b[1], a[3], "the item");
+        assert_ne!(a[3], a[4], "the same name twice");
+        let mut all = a.clone();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), a.len(), "every row its own id");
+        // A heading and an item of the same words are two rows.
+        assert_ne!(tree_keys(&[group("X")])[0], tree_keys(&[item("X", "X")])[0]);
     }
 
     #[test]
@@ -1140,6 +1249,17 @@ mod tests {
     fn frame(
         ctx: &egui::Context,
         st: &mut PageState,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
+        frame_at(ctx, st, None, events)
+    }
+
+    /// One frame, at `time` seconds if given.
+    #[cfg(windows)]
+    fn frame_at(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        time: Option<f64>,
         mut events: Vec<egui::Event>,
     ) -> Vec<egui::OutputCommand> {
         // The keys held, as Windows reports them with the events.
@@ -1154,6 +1274,7 @@ mod tests {
         events.insert(0, egui::Event::ModifiersChanged(modifiers));
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+            time,
             events,
             ..Default::default()
         };
@@ -1198,8 +1319,14 @@ mod tests {
         };
         let (with, without) = (first(true), first(false));
         let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
-        let selected =
-            |st: &PageState| st.custom_lists[0].sel.ids_in(&(0..200).collect::<Vec<_>>());
+        let keys = tree_keys(&rows);
+        let selected = |st: &PageState| -> Vec<usize> {
+            let picked = st.custom_lists[0].sel.ids_in(&keys);
+            picked
+                .iter()
+                .filter_map(|k| keys.iter().position(|x| x == k))
+                .collect()
+        };
         let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
         let l = item_layout(true);
 
@@ -1267,8 +1394,8 @@ mod tests {
             &mut st,
             vec![key(egui::Key::ArrowDown, egui::Modifiers::SHIFT)],
         );
-        let all: Vec<usize> = (0..rows.len()).collect();
-        assert_eq!(st.custom_lists[0].sel.ids_in(&all), [1, 2]);
+        let keys = tree_keys(&rows);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), [keys[1], keys[2]]);
         let before = ticks(&st);
         frame(
             &ctx,
@@ -1486,5 +1613,83 @@ mod tests {
         ] {
             let _ = icon_of(kind);
         }
+    }
+
+    /// #112: a result's name cut short of the numbers shows whole over itself once the pointer
+    /// rests on it; a name that fits shows no tip.
+    #[cfg(windows)]
+    #[test]
+    fn a_cut_result_name_shows_whole_when_the_pointer_rests_on_it() {
+        let finding = |label: String| Finding {
+            label,
+            files: 1,
+            bytes: 10,
+            registry: 0,
+            skipped: 0,
+            not_yet: false,
+        };
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        st.custom.run = Run::Done(Report {
+            findings: vec![finding("Long ".repeat(40)), finding("Short".into())],
+            stopped: None,
+            elapsed: std::time::Duration::from_millis(100),
+        });
+        let tip_shown = |ctx: &egui::Context| {
+            ctx.memory(|m| {
+                m.areas().is_visible(&egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("mcl-list-tip"),
+                ))
+            })
+        };
+        let row = |i: usize| pos2(400.0, RES_TOP + i as f32 * ROW_H + ROW_H / 2.0);
+        frame_at(&ctx, &mut st, Some(0.0), Vec::new());
+        frame_at(
+            &ctx,
+            &mut st,
+            Some(0.1),
+            vec![egui::Event::PointerMoved(row(0))],
+        );
+        assert!(!tip_shown(&ctx), "not at once");
+        frame_at(&ctx, &mut st, Some(0.7), Vec::new());
+        frame_at(&ctx, &mut st, Some(0.72), Vec::new());
+        assert!(tip_shown(&ctx), "the cut name, whole");
+        frame_at(
+            &ctx,
+            &mut st,
+            Some(0.8),
+            vec![egui::Event::PointerMoved(row(1))],
+        );
+        frame_at(&ctx, &mut st, Some(1.5), Vec::new());
+        frame_at(&ctx, &mut st, Some(1.52), Vec::new());
+        assert!(!tip_shown(&ctx), "a name that fits has none");
+    }
+
+    /// #112: Ctrl+A on the page selects every row of its tree, even while another control has
+    /// the keys (the tree wasn't clicked); the tree takes them.
+    #[cfg(windows)]
+    #[test]
+    fn ctrl_a_on_the_page_selects_the_whole_tree() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        frame(&ctx, &mut st, Vec::new());
+        let elsewhere = egui::Id::unique("another control");
+        ctx.memory_mut(|m| m.request_focus(elsewhere));
+        frame(&ctx, &mut st, Vec::new());
+        frame(
+            &ctx,
+            &mut st,
+            vec![egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        let keys = tree_keys(st.custom.rows(Tab::Windows).0);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), keys);
+        assert!(ctx.memory(|m| m.has_focus(tree_id(0))));
     }
 }

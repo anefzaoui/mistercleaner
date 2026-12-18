@@ -8,7 +8,12 @@
 //! - `MCL_LIST_HOVER=<row>`: that row drawn as under the pointer;
 //! - `MCL_LIST_KEYS=marks`: the list has the keys and shows its focus mark, as after a key;
 //!   `off`: another control has the keys (the quieter selection);
-//! - `MCL_LIST_MENU=1`: the context menu open on the focused row, the list having the keys;
+//! - `MCL_LIST_MENU=1`: the context menu open on the focused row, the list having the keys, as
+//!   the keys open it (its first item lit); `MCL_LIST_MENU=2`: as a right-click opens it (none
+//!   lit);
+//! - `MCL_LIST_TIP=1`: the whole text of the row `MCL_LIST_HOVER` names, if the page cut it;
+//! - `MCL_LIST_BOX=x0,y0,x1,y1`: a selection box dragged from (x0, y0) to (x1, y1), in window
+//!   points, held there;
 //! - `MCL_LIST_SORT=<column>[,desc]`: sorted by that column (counted from 0), ascending unless
 //!   `desc`;
 //! - `MCL_LIST_HEADER=<column>,hot|pressed`: that column's header drawn as under the pointer or
@@ -16,7 +21,7 @@
 
 use egui::{Id, Ui};
 
-use super::{ListState, Look, Pick};
+use super::{ListState, Look, Marquee, Pick};
 
 fn switch(name: &str) -> Option<String> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
@@ -63,11 +68,17 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     if switch("MCL_LIST").as_deref() != Some(name) {
         return;
     }
-    if !st.dev_done {
+    // A selection waits for the rows (a list still being filled has none yet).
+    let waiting = st.shown.is_empty() && switch("MCL_LIST_SELECT").is_some();
+    if !st.dev_done && !waiting {
         st.dev_done = true;
         if let Some(spec) = switch("MCL_LIST_SELECT") {
-            let picked = rows(&spec);
-            let all: Vec<usize> = (0..=picked.iter().copied().max().unwrap_or(0)).collect();
+            // Rows by their place in the list's order, as last shown (a pick names a place).
+            let all = st.shown.clone();
+            let picked: Vec<usize> = rows(&spec)
+                .into_iter()
+                .filter(|place| *place < all.len())
+                .collect();
             st.sel.apply(Pick::Clear, &all);
             for r in &picked {
                 st.sel.apply(Pick::Toggle(*r), &all);
@@ -76,12 +87,28 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
                 st.sel.apply(Pick::Focus(*first), &all);
             }
         }
-        st.dev_menu = switch("MCL_LIST_MENU").as_deref() == Some("1");
+        st.dev_menu = match switch("MCL_LIST_MENU").as_deref() {
+            Some("1") => Some(true),
+            Some("2") => Some(false),
+            _ => None,
+        };
         if let Some(s) = switch("MCL_LIST_SORT").as_deref().and_then(sort) {
             st.sort = Some(s);
         }
         st.dev_header = switch("MCL_LIST_HEADER").as_deref().and_then(header);
-        if st.dev_menu || switch("MCL_LIST_KEYS").as_deref() == Some("marks") {
+        st.dev_tip = switch("MCL_LIST_TIP").as_deref() == Some("1");
+        if let Some([x0, y0, x1, y1]) = switch("MCL_LIST_BOX").and_then(|v| points(&v)) {
+            // As a press on blank space and a drag: rows counted from the list's first row.
+            let (top, row_h) = st.dev_rows;
+            st.marquee = Some(Marquee {
+                x: x0,
+                row: st.scroll as f32 + (y0 - top) / row_h,
+                base: Vec::new(),
+            });
+            st.dev_box = Some(egui::pos2(x1, y1));
+            super::take_keys(ui, id);
+        }
+        if st.dev_menu.is_some() || switch("MCL_LIST_KEYS").as_deref() == Some("marks") {
             // As a right-click or a key does: the list has the keys.
             super::take_keys(ui, id);
         }
@@ -95,6 +122,15 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     }
 }
 
+/// Four numbers as `x0,y0,x1,y1` give them.
+fn points(spec: &str) -> Option<[f32; 4]> {
+    let v: Vec<f32> = spec
+        .split(',')
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    v.try_into().ok()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -102,6 +138,12 @@ mod tests {
         assert_eq!(super::rows("3,5-7"), [3, 5, 6, 7]);
         assert_eq!(super::rows(" 1 , x, 2-2"), [1, 2]);
         assert!(super::rows("").is_empty());
+    }
+
+    #[test]
+    fn a_box_is_read_as_four_numbers() {
+        assert_eq!(super::points("1, 2,3,4.5"), Some([1.0, 2.0, 3.0, 4.5]));
+        assert_eq!(super::points("1,2,3"), None);
     }
 
     #[test]

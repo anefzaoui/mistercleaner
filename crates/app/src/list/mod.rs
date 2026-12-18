@@ -21,7 +21,16 @@
 //! - **Sorting** (#111), where a list has column headers ([`header`]): a click on a title sorts
 //!   by it, ascending, descending, then the list's own order; numbers by value, text in lower
 //!   case, rows without a value last ([`sort`]).
+//! - **A selection box** dragged from blank space selects the rows it touches (Ctrl adds them),
+//!   scrolling while it is dragged past the top or bottom.
+//! - **A row's whole text**, when the page cut it short, in a tip over it once the pointer rests
+//!   there ([`tip`]).
+//! - **Ctrl+A** on the page selects all in its main list, even before the list was clicked,
+//!   unless a text field or another list has the keys.
+//! - **Screen readers** ([`access`]): the list and its rows, their names, selection, check boxes
+//!   and places, and the focused row.
 
+mod access;
 mod dev;
 mod header;
 mod menu;
@@ -35,7 +44,9 @@ pub use menu::Command;
 pub use selection::{Pick, Selection};
 pub use sort::Key as SortKey;
 
-use egui::{Color32, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Ui, pos2, vec2};
+use egui::{
+    Color32, Event, EventFilter, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Ui, pos2, vec2,
+};
 
 use crate::theme;
 
@@ -111,10 +122,28 @@ pub struct ListState {
     /// Development switches (debug builds and the `dev` feature): this row (as shown) is drawn
     /// as under the pointer, for a screenshot of that state without a mouse.
     pub dev_hover: Option<usize>,
-    /// Development switches: open the context menu on the focused row, once.
-    dev_menu: bool,
+    /// Development switches: open the context menu on the focused row, once, as the keys open it
+    /// (its first item lit) or as a right-click does (none lit).
+    dev_menu: Option<bool>,
     /// Development switches: applied (they set the selection once).
     dev_done: bool,
+    /// Select the first row once there is one (a page's list that opens on its first row).
+    select_first: bool,
+    /// The rows (ids) in the order shown at the last frame, for what reads rows by their place
+    /// (the development switches).
+    shown: Vec<usize>,
+    /// A selection box being dragged.
+    marquee: Option<Marquee>,
+    /// The scroll short of a whole row while the box is dragged past an edge.
+    marquee_rest: f32,
+    /// The row under the pointer, and since when (seconds): its tip shows after a rest.
+    tip: Option<(usize, f64)>,
+    /// Development switches: the tip of the row drawn as under the pointer shows.
+    dev_tip: bool,
+    /// Development switches: a selection box held with the pointer here (window points).
+    dev_box: Option<Pos2>,
+    /// The first row's top and the rows' height at the last frame, for the development switches.
+    dev_rows: (f32, f32),
     /// The sorted column and whether ascending (`None`: the list's own order).
     pub sort: Option<(usize, bool)>,
     /// The last sort worked out: for which sort, of which rows, and their order.
@@ -132,6 +161,18 @@ struct SortedRows {
     ids: Vec<usize>,
     order: Vec<usize>,
 }
+
+/// A selection box: where it started (x in points, y in rows from the first row, fractional)
+/// and the rows that stay selected under it (with Ctrl, those selected before).
+#[derive(Clone, Debug)]
+struct Marquee {
+    x: f32,
+    row: f32,
+    base: Vec<usize>,
+}
+
+/// How long the pointer rests on a row before its whole text shows (Windows' hover time).
+pub const TIP_DELAY: f64 = 0.5;
 
 impl Default for ListState {
     fn default() -> Self {
@@ -153,8 +194,16 @@ impl ListState {
             typed: String::new(),
             typed_at: 0.0,
             dev_hover: None,
-            dev_menu: false,
+            dev_menu: None,
             dev_done: false,
+            select_first: false,
+            shown: Vec::new(),
+            marquee: None,
+            marquee_rest: 0.0,
+            tip: None,
+            dev_tip: false,
+            dev_box: None,
+            dev_rows: (0.0, 1.0),
             sort: None,
             sorted: None,
             dev_header: None,
@@ -189,6 +238,15 @@ impl ListState {
         }
     }
 
+    /// A list that opens with its first row selected and focused, whatever its id, as the
+    /// reference's lists open.
+    pub fn first_selected() -> ListState {
+        ListState {
+            select_first: true,
+            ..ListState::default()
+        }
+    }
+
     /// Whether the context menu is open.
     #[cfg(test)]
     pub fn menu_open(&self) -> bool {
@@ -206,6 +264,8 @@ impl ListState {
 pub struct List<'a> {
     /// The list's own id (its keyboard focus is kept by it).
     pub id: Id,
+    /// Its name, for screen readers.
+    pub label: &'a str,
     pub geo: Geometry,
     /// The rows' ids, as shown (each row's place in the list's own order).
     pub rows: &'a [usize],
@@ -213,7 +273,9 @@ pub struct List<'a> {
     pub levels: &'a [u8],
     /// The check box that ticks row `id` drawn at `rect`, if it has one: a click on it ticks.
     pub check_box: &'a dyn Fn(usize, Rect) -> Option<Rect>,
-    /// Row `id`'s name, for type-ahead.
+    /// Row `id`'s check box ticked or not, for screen readers; none: it has no box.
+    pub checked: &'a dyn Fn(usize) -> Option<bool>,
+    /// Row `id`'s name, for type-ahead and screen readers.
     pub name: &'a dyn Fn(usize) -> String,
     /// The context menu's items; none: no menu.
     pub menu: &'a [Command],
@@ -224,6 +286,8 @@ pub struct List<'a> {
 /// A row as the page paints it this frame.
 #[derive(Clone, Copy, Debug)]
 pub struct RowView {
+    /// The list it is a row of.
+    pub list: Id,
     pub id: usize,
     /// The row's rectangle (its right edge is the bar's left edge while the bar shows).
     pub rect: Rect,
@@ -255,6 +319,16 @@ impl RowView {
     pub fn lit(&self) -> bool {
         self.selected || self.hovered
     }
+
+    /// The row's own content (its box, icon and name) ends at `x`: right of it is blank space,
+    /// where a drag starts a selection box (a click still selects the row), as in Explorer's
+    /// details view. Without it, the whole row is the row's own.
+    pub fn ends_at(&self, ui: &Ui, x: f32) {
+        ui.ctx().data_mut(|d| {
+            d.get_temp_mut_or_default::<Vec<(usize, f32)>>(ends_key(self.list))
+                .push((self.id, x));
+        });
+    }
 }
 
 /// What happened to a list this frame, for its page to act on.
@@ -268,6 +342,9 @@ pub struct Output {
     pub command: Option<(Command, Vec<usize>)>,
     /// Ctrl+C: copy these rows (the selected ones, as shown).
     pub copy: Option<Vec<usize>>,
+    /// The pointer has rested on row `id`: if the page cut its text short, it shows the whole
+    /// text ([`tip`]).
+    pub tip: Option<usize>,
 }
 
 /// Draws list `list` with `paint` for each row in view, and runs its pointer, wheel and keys.
@@ -284,10 +361,23 @@ pub fn show(
     let right = g.right(n);
     // Rows no longer shown leave the selection (a list still being filled keeps it).
     if n > 0 {
+        if st.select_first {
+            st.select_first = false;
+            st.sel = Selection::one(list.rows[0]);
+        }
         st.sel.retain(list.rows);
     }
+    st.shown.clear();
+    st.shown.extend_from_slice(list.rows);
+    st.dev_rows = (g.rows.top(), g.row_h);
 
-    let resp = ui.interact(g.area, list.id, Sense::click());
+    let resp = ui.interact(g.area, list.id, Sense::click_and_drag());
+    remember(ui.ctx(), list.id);
+    // Where the rows' own content ended when they were last painted (`RowView::ends_at`).
+    let ends: Vec<(usize, f32)> = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp(ends_key(list.id)))
+        .unwrap_or_default();
     let pass = ui.ctx().cumulative_frame_nr();
     // Shown again after a gap (the page was opened): the main list takes the keys, as a
     // dialog's first control does.
@@ -330,6 +420,45 @@ pub fn show(
             .input(|i| i.pointer.interact_pos())
             .is_some_and(|p| on_top(ui, p) && head.contains(p))
     {
+        focus(ui, list.id);
+    }
+
+    // A screen reader moves the focus to the list or a row (the row is selected and the list
+    // takes the keys), selects a row (its click) or asks for one to be scrolled into view.
+    let a11y = access::on(ui, list.id);
+    if a11y && n > 0 {
+        use egui::accesskit::Action;
+        let reach = access::reachable(n, st.scroll, page);
+        let ask =
+            |actions: &[Action]| access::asked(ui, list.id, list.rows, reach.clone(), actions);
+        if let Some(i) = ask(&[Action::Focus]) {
+            st.sel.apply(Pick::Only(i), list.rows);
+            st.scroll_to = Some(i);
+            focus(ui, list.id);
+        } else if let Some(i) = ask(&[Action::Click]) {
+            st.sel.apply(Pick::Only(i), list.rows);
+            st.scroll_to = Some(i);
+        } else if let Some(i) = ask(&[Action::ScrollIntoView]) {
+            st.scroll_to = Some(i);
+        }
+    }
+    if a11y && access::list_asked(ui, list.id) {
+        focus(ui, list.id);
+    }
+
+    // Ctrl+A on the page selects all in its main list, even before the list was clicked (the
+    // list then takes the keys), unless a text field or another list has them.
+    if list.take_keys
+        && n > 0
+        && st.menu.is_none()
+        && !ui.memory(|m| m.has_focus(list.id))
+        && !ui.ctx().text_edit_focused()
+        && !ui
+            .memory(|m| m.focused())
+            .is_some_and(|f| known(ui.ctx()).contains(&f))
+        && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A))
+    {
+        st.sel.apply(Pick::All, list.rows);
         focus(ui, list.id);
     }
     let has_keys = ui.memory(|m| m.has_focus(list.id));
@@ -418,8 +547,76 @@ pub fn show(
             }
         }
     }
+    // A selection box, dragged from blank space (below the rows, or right of a row's own
+    // content), as in Explorer: the rows it touches are selected, with Ctrl added to those
+    // selected before; dragged past the top or bottom, the list scrolls (30 rows a second).
+    let blank = |o: Pos2| match row_at(o, st.scroll) {
+        None => true,
+        Some(i) => ends
+            .iter()
+            .find(|(id, _)| *id == list.rows[i])
+            .is_some_and(|(_, end)| o.x > *end),
+    };
+    if !eaten
+        && st.menu.is_none()
+        && resp.drag_started()
+        && let Some(o) = ui.input(|i| i.pointer.press_origin())
+        && g.area.contains(o)
+        && o.x < right
+        && blank(o)
+    {
+        st.marquee = Some(Marquee {
+            x: o.x,
+            row: st.scroll as f32 + (o.y - g.rows.top()) / g.row_h,
+            base: if mods.command {
+                st.sel.ids_in(list.rows)
+            } else {
+                Vec::new()
+            },
+        });
+        st.marquee_rest = 0.0;
+    }
+    let mut marquee_rect = None;
+    if let Some(m) = &st.marquee {
+        if let Some(p) = st.dev_box.or_else(|| ui.input(|i| i.pointer.latest_pos())) {
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            let max_scroll = n.saturating_sub(page);
+            if p.y < g.rows.top() {
+                st.marquee_rest -= 30.0 * dt;
+            } else if p.y > g.rows.bottom() {
+                st.marquee_rest += 30.0 * dt;
+            }
+            let whole = st.marquee_rest.trunc();
+            if whole != 0.0 {
+                st.marquee_rest -= whole;
+                st.scroll = (st.scroll as f32 + whole).clamp(0.0, max_scroll as f32) as usize;
+            }
+            if p.y < g.rows.top() || p.y > g.rows.bottom() {
+                ui.ctx().request_repaint();
+            }
+            let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
+            let (a, b) = (m.row.min(now), m.row.max(now));
+            let touched: Vec<usize> = if b < 0.0 || a >= n as f32 {
+                Vec::new()
+            } else {
+                let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
+                list.rows[lo..=hi].to_vec()
+            };
+            let at = (now.max(0.0) as usize).min(n.saturating_sub(1));
+            st.sel.boxed(&m.base, &touched, list.rows.get(at).copied());
+            // On the screen, from where it started (scrolled with the rows) to the pointer.
+            let top = g.rows.top() + (m.row - st.scroll as f32) * g.row_h;
+            marquee_rect = Some(Rect::from_two_pos(pos2(m.x, top), p));
+        }
+        if st.dev_box.is_none() && !ui.input(|i| i.pointer.primary_down()) {
+            st.marquee = None;
+            marquee_rect = None;
+        }
+    }
+
     // Shift+F10 / the Menu key: the menu under the focused row.
-    if (menu_key || std::mem::take(&mut st.dev_menu)) && !list.menu.is_empty() {
+    let dev_menu = st.dev_menu.take();
+    if (menu_key || dev_menu.is_some()) && !list.menu.is_empty() {
         let at = st.sel.focus_in(list.rows).map_or(g.rows.left_top(), |f| {
             let r = row_rect(f, st.scroll);
             pos2(
@@ -427,7 +624,7 @@ pub fn show(
                 r.bottom().clamp(g.rows.top(), g.rows.bottom()),
             )
         });
-        st.menu = Some(menu::Open::new(at, true));
+        st.menu = Some(menu::Open::new(at, dev_menu.unwrap_or(true)));
     }
 
     // ---- wheel -------------------------------------------------------------------------------
@@ -471,6 +668,31 @@ pub fn show(
         .dev_hover
         .or_else(|| hover_pos.and_then(|p| row_at(p, st.scroll)))
         .filter(|_| st.menu.is_none());
+    // The pointer resting on a row: after a while, its whole text if the page cut it.
+    let now = ui.input(|i| i.time);
+    let under = hover_pos
+        .and_then(|p| row_at(p, st.scroll))
+        .filter(|_| st.menu.is_none() && st.marquee.is_none())
+        .map(|i| list.rows[i]);
+    let pressed = ui.input(|i| i.pointer.any_down());
+    st.tip = match (under, st.tip) {
+        (Some(id), Some((was, since))) if was == id && !pressed => Some((id, since)),
+        (Some(id), _) => Some((id, now)),
+        (None, _) => None,
+    };
+    out.tip = match st.tip {
+        Some((id, since)) if now - since >= TIP_DELAY => Some(id),
+        Some((_, since)) => {
+            let wait = (TIP_DELAY - (now - since)).max(0.0);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            None
+        }
+        None => None,
+    };
+    if st.dev_tip {
+        out.tip = hovered.and_then(|i| list.rows.get(i).copied());
+    }
     let caret_shown = keys_used && has_keys;
     let focus_idx = st.sel.focus_in(list.rows);
     let clip = ui.clip_rect();
@@ -485,6 +707,7 @@ pub fn show(
     let end = (st.scroll + in_view).min(n);
     for (idx, &id) in list.rows.iter().enumerate().take(end).skip(st.scroll) {
         let view = RowView {
+            list: list.id,
             id,
             rect: row_rect(idx, st.scroll),
             selected: st.sel.contains(id),
@@ -494,7 +717,42 @@ pub fn show(
         };
         paint(ui, &view);
     }
+    if let Some(r) = marquee_rect {
+        let t = theme::get();
+        let r = r.intersect(g.area);
+        if r.width() > 0.0 && r.height() > 0.0 {
+            ui.painter().rect_filled(r, 0.0, t.marquee);
+            ui.painter().rect_stroke(
+                r,
+                0.0,
+                egui::Stroke::new(1.0, t.marquee_border),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
     ui.set_clip_rect(clip);
+
+    // For screen readers: the list, its rows in reach (in view and around it), the focused row
+    // while the list has the keys.
+    if a11y {
+        let node = access::Node {
+            list: list.id,
+            label: list.label,
+            rows: list.rows,
+            levels: list.levels,
+            active: focus_idx.filter(|_| has_keys),
+        };
+        let scroll = st.scroll;
+        access::expose(
+            ui,
+            &node,
+            access::reachable(n, scroll, page),
+            |i| row_rect(i, scroll),
+            |id| (list.name)(id),
+            |id| st.sel.contains(id),
+            |id| (list.checked)(id),
+        );
+    }
 
     // ---- scroll bar --------------------------------------------------------------------------
     if let Some(band) = bar_rect {
@@ -537,6 +795,51 @@ fn on_top(ui: &Ui, p: Pos2) -> bool {
     ui.ctx()
         .layer_id_at(p)
         .is_none_or(|top| top == ui.layer_id())
+}
+
+/// Where list `list`'s rows' content ends, kept from one frame to the next.
+fn ends_key(list: Id) -> Id {
+    list.with("row-ends")
+}
+
+/// The lists drawn so far (their ids), so a page's main list leaves Ctrl+A to another list that
+/// has the keys.
+fn known(ctx: &egui::Context) -> Vec<Id> {
+    ctx.data(|d| d.get_temp::<Vec<Id>>(Id::unique("mcl-lists")))
+        .unwrap_or_default()
+}
+
+fn remember(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| {
+        let all = d.get_temp_mut_or_default::<Vec<Id>>(Id::unique("mcl-lists"));
+        if !all.contains(&id) {
+            all.push(id);
+        }
+    });
+}
+
+/// A row's whole text `text`, which the page cut short, in a tip laid over the cut text (its
+/// first letter at `at`, in `style`), as Windows shows a list's cut names: drawn above
+/// everything, not taking the pointer, kept inside the window.
+pub fn tip(ui: &Ui, at: Pos2, text: &str, style: crate::text::Style) {
+    let t = theme::get();
+    let w = crate::text::width(ui, text, style);
+    let screen = ui.ctx().content_rect();
+    let size = vec2(w + 8.0, 18.0);
+    let min = pos2(
+        (at.x - 4.0).min(screen.max.x - size.x).max(screen.min.x),
+        at.y - 2.0,
+    );
+    let r = Rect::from_min_size(min, size);
+    egui::Area::new(Id::unique("mcl-list-tip"))
+        .order(Order::Tooltip)
+        .fixed_pos(min)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            crate::widgets::fill_px(ui, r, t.border);
+            crate::widgets::fill_px(ui, r.shrink(1.0), t.content_bg);
+            crate::text::draw(ui, min + vec2(4.0, 2.0), text, style, t.text, t.content_bg);
+        });
 }
 
 /// Gives list `id` the keys (a tab of its page was clicked, the page opened on it).

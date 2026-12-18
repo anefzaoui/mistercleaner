@@ -147,7 +147,8 @@ pub(super) fn show(ui: &Ui, id: Id, open: &mut Open, items: &[Command]) -> Menu 
                 let (fg, dim, bg) = if lit {
                     (t.select_text, t.select_text, t.select)
                 } else {
-                    (t.text, t.text_dim, t.content_bg)
+                    // The shortcut in the lists' dim text, which reads at 4.5:1.
+                    (t.text, t.panel_dim, t.content_bg)
                 };
                 if lit {
                     fill(item, bg);
