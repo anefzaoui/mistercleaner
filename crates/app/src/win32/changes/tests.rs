@@ -240,3 +240,38 @@ fn values_of_every_type_come_back_byte_for_byte() {
     );
     assert_eq!(sys.reg_key(&key.0.child("missing")).unwrap(), None);
 }
+
+#[test]
+fn values_and_empty_keys_are_removed_as_the_contract_says() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let deep = key.0.child("a").child("b");
+    // Keys above a value are made with it.
+    sys.reg_set_value(&deep, "v", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    assert_eq!(
+        kind(sys.reg_delete_value(&deep, "missing")),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        kind(sys.reg_delete_value(&key.0.child("missing"), "v")),
+        ErrorKind::NotFound
+    );
+    // Not empty: a value, then a subkey, keep it.
+    assert_eq!(
+        kind(sys.reg_delete_empty_key(&deep)),
+        ErrorKind::AlreadyExists
+    );
+    sys.reg_delete_value(&deep, "v").unwrap();
+    assert_eq!(sys.reg_value(&deep, "v").unwrap(), None);
+    let a = key.0.child("a");
+    assert_eq!(kind(sys.reg_delete_empty_key(&a)), ErrorKind::AlreadyExists);
+    sys.reg_delete_empty_key(&deep).unwrap();
+    assert_eq!(sys.reg_key(&deep).unwrap(), None);
+    sys.reg_delete_empty_key(&a).unwrap();
+    assert_eq!(kind(sys.reg_delete_empty_key(&a)), ErrorKind::NotFound);
+    // A hive's own key is never one to remove.
+    let hive = RegKey::new(RegRoot::CurrentUser, "");
+    assert_eq!(kind(sys.reg_delete_empty_key(&hive)), ErrorKind::Invalid);
+    assert_eq!(kind(sys.reg_delete_key(&hive)), ErrorKind::Invalid);
+}
