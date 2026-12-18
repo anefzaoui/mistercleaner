@@ -835,3 +835,28 @@ fn a_header_is_lit_under_the_pointer_and_darker_while_held() {
     assert_eq!(h.cells[2].look, Look::Rest);
 }
 
+#[test]
+fn the_rows_follow_the_sort_and_each_key_is_worked_out_once_per_sort() {
+    let calls = std::cell::Cell::new(0);
+    let sizes = [30.0, 10.0, 20.0];
+    let key = |id: usize, _| {
+        calls.set(calls.get() + 1);
+        SortKey::Num(sizes[id])
+    };
+    let mut st = ListState::default();
+    assert_eq!(st.sorted(&[0, 1, 2], key), [0, 1, 2]);
+    assert_eq!(calls.get(), 0, "unsorted: no keys");
+    st.sort = Some((0, true));
+    for _ in 0..5 {
+        // Frame after frame, the same sort of the same rows.
+        assert_eq!(st.sorted(&[0, 1, 2], key), [1, 2, 0]);
+    }
+    assert_eq!(calls.get(), 3, "once per row, not per frame or comparison");
+    st.sort = Some((0, false));
+    assert_eq!(st.sorted(&[0, 1, 2], key), [0, 2, 1]);
+    assert_eq!(calls.get(), 6);
+    // New rows: worked out again.
+    assert_eq!(st.sorted(&[0, 1], key), [0, 1]);
+    assert_eq!(calls.get(), 8);
+}
+
