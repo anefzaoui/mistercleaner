@@ -313,8 +313,15 @@ pub fn show(
     }
     st.shown.clear();
     st.shown.extend_from_slice(list.rows);
+    st.dev_rows = (g.rows.top(), g.row_h);
 
-    let resp = ui.interact(g.area, list.id, Sense::click());
+    let resp = ui.interact(g.area, list.id, Sense::click_and_drag());
+    remember(ui.ctx(), list.id);
+    // Where the rows' own content ended when they were last painted (`RowView::ends_at`).
+    let ends: Vec<(usize, f32)> = ui
+        .ctx()
+        .data_mut(|d| d.remove_temp(ends_key(list.id)))
+        .unwrap_or_default();
     let pass = ui.ctx().cumulative_frame_nr();
     // Shown again after a gap (the page was opened): the main list takes the keys, as a
     // dialog's first control does.
