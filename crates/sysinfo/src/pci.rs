@@ -22,6 +22,9 @@ pub struct Device {
     pub maker: Option<String>,
     /// Device Manager's class ("Display", "System").
     pub class_name: Option<String>,
+    /// What kind of PCI device it is (`DEVPKEY_PciDevice_DeviceType`, Windows 8 on): an
+    /// endpoint, a root port, a part built into the chipset...
+    pub kind: Option<u32>,
     /// PCI Express: the link's speed (1 = 2.5 GT/s ... 6 = 64 GT/s) and lanes, now and at most.
     pub link: Option<(u32, u32)>,
     pub link_max: Option<(u32, u32)>,
@@ -118,6 +121,18 @@ fn gen_of(code: u32) -> Option<&'static str> {
         7 => "7.0",
         _ => return None,
     })
+}
+
+/// What a device's link cell says when it has no PCI Express link to show, by its kind.
+pub fn no_link(d: &Device) -> &'static str {
+    match d.kind {
+        Some(0) => "PCI",
+        Some(1) => "PCI-X",
+        // Built into the chipset or processor: no link of its own.
+        Some(4) | Some(10) => "built in",
+        Some(8) => "bridge to PCI",
+        _ => "not reported",
+    }
 }
 
 /// A device's link as a cell: "4.0 x8", "3.0 x4 (max 4.0 x4)"; none when it isn't PCI Express
