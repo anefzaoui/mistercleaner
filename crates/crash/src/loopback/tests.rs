@@ -426,7 +426,13 @@ fn the_connection_lives_on_after_a_dump() {
     // Read, then checked with the lock released (a failed check doesn't poison it).
     let (files, dumps, failed, messages, disconnected) = {
         let h = m.heard.lock().unwrap();
-        (h.files, h.dumps, h.failed.clone(), h.messages.clone(), h.disconnected)
+        (
+            h.files,
+            h.dumps,
+            h.failed.clone(),
+            h.messages.clone(),
+            h.disconnected,
+        )
     };
     assert_eq!((files, dumps), (2, 2), "a dump wasn't written: {failed:?}");
     assert_eq!(messages, vec![(7, b"after the first dump".to_vec())]);
