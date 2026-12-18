@@ -138,3 +138,72 @@ fn hklm_link(link: &RegKey, target: &RegKey) {
     };
     assert_eq!(r, 0, "the link's target couldn't be written");
 }
+
+#[test]
+#[ignore = "test machines only: changes HKLM"]
+fn vm_hklm_keys_round_trip_in_both_views_owners_included() {
+    elevated();
+    let mut sys = Win32System::new();
+    for view in [RegView::Native, RegView::Bits32] {
+        let key = hklm_key(view);
+        let tree = key.child("tree");
+        sample_tree(&mut sys, &tree);
+        sys.reg_import_key(&tree.child("owned"), &owned_tree())
+            .unwrap();
+        let before = sys.reg_export_key(&tree).unwrap().expect("exported");
+        let owned = &before
+            .subkeys
+            .iter()
+            .find(|k| k.name == "owned")
+            .unwrap()
+            .subkeys;
+        assert!(
+            owned[0]
+                .security
+                .as_deref()
+                .unwrap()
+                .starts_with(&format!("O:{TI}"))
+        );
+        assert!(owned[1].security.as_deref().unwrap().starts_with("O:SY"));
+        sys.reg_delete_key(&tree).unwrap();
+        assert_eq!(sys.reg_key(&tree).unwrap(), None);
+        sys.reg_import_key(&tree, &before).unwrap();
+        assert_eq!(
+            sys.reg_export_key(&tree).unwrap().map(sorted),
+            Some(sorted(before))
+        );
+        // A link key: refused on the way, removed as a link, its target kept.
+        let target = key.child("target");
+        sys.reg_set_value(&target, "kept", &value(4, &[1, 0, 0, 0]))
+            .unwrap();
+        let holder = key.child("holder");
+        sys.reg_set_value(&holder, "v", &value(4, &[0; 4])).unwrap();
+        hklm_link(&holder.child("link"), &target);
+        assert!(sys.reg_link_on_path(&holder.child("link")).unwrap());
+        assert_eq!(
+            kind(sys.reg_value(&holder.child("link"), "kept")),
+            ErrorKind::Changed
+        );
+        assert_eq!(kind(sys.reg_export_key(&holder)), ErrorKind::AccessDenied);
+        sys.reg_delete_key(&holder).unwrap();
+        assert_eq!(
+            sys.reg_value(&target, "kept").unwrap(),
+            Some(value(4, &[1, 0, 0, 0]))
+        );
+        sys.reg_delete_key(&key).unwrap();
+    }
+    // The two views are two keys on 64-bit Windows.
+    let key = hklm_key(RegView::Bits32);
+    sys.reg_set_value(&key, "v", &value(4, &[5, 0, 0, 0]))
+        .unwrap();
+    let native = RegKey::new(RegRoot::LocalMachine, &key.path);
+    let seen = sys.reg_value(&native, "v").unwrap();
+    sys.reg_delete_key(&key).unwrap();
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(seen, None);
+    }
+    let _ = sys.reg_delete_empty_key(&RegKey::new(
+        RegRoot::LocalMachine,
+        r"SOFTWARE\MisterCleanerTest",
+    ));
+}
