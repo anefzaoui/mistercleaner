@@ -223,3 +223,37 @@ def check(paths, known):
             elif row[0][:2] > WIN7:
                 problems.append((path, name, f"needs Windows {row[1]} ({row[2]})"))
     return problems
+
+
+# Microsoft's "Minimum supported client" texts -> NT versions.
+CLIENTS = [
+    (r"Windows NT", "4.0"),
+    (r"Windows 2000", "5.0"),
+    (r"Windows XP", "5.1"),
+    (r"Windows Vista", "6.0"),
+    (r"Windows 7", "6.1"),
+    (r"Windows 8\.1", "6.3"),
+    (r"Windows 8", "6.2"),
+    (r"Windows 10, version (\d{4})", None),
+    (r"Windows 10", "10.0"),
+    (r"Windows 11", "10.0.22000"),
+]
+# The docs escape "|" in their tables' cells ("[desktop apps \| UWP apps]").
+BAR = r"\|"
+
+# Windows 10 releases' build numbers, for "Windows 10, version 1607" and the like.
+WIN10 = {"1507": 10240, "1511": 10586, "1607": 14393, "1703": 15063, "1709": 16299,
+         "1803": 17134, "1809": 17763, "1903": 18362, "1909": 18363, "2004": 19041}
+
+
+def client_version(text):
+    """The NT version of a "Minimum supported client" text, or None."""
+    text = " ".join(text.split())  # the docs write some with no-break spaces
+    for pattern, version in CLIENTS:
+        m = re.search(pattern, text)
+        if m:
+            if version is None:
+                build = WIN10.get(m.group(1))
+                return f"10.0.{build}" if build else "10.0"
+            return version
+    return None
