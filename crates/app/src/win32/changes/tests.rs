@@ -1199,6 +1199,9 @@ impl System for Probe {
     fn user_sid(&self) -> SysResult<String> {
         self.sys.user_sid()
     }
+    fn two_registry_views(&self) -> SysResult<bool> {
+        self.sys.two_registry_views()
+    }
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {
         self.sys.reg_value(key, name)
     }

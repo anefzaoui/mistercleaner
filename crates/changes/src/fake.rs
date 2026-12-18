@@ -109,6 +109,8 @@ struct FakeState {
     /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
     no_ids: Vec<String>,
     now_ms: u64,
+    /// 32-bit Windows: the registry has one view ([`FakeSystem::one_registry_view`]).
+    one_view: bool,
     failures: Vec<Failure>,
     /// Panic after this many more mutating calls have taken effect.
     crash_after: Option<usize>,
@@ -158,9 +160,9 @@ fn key_id(st: &FakeState, key: &RegKey) -> String {
 
 /// A key's id with no link followed.
 fn raw_id(st: &FakeState, key: &RegKey) -> String {
-    if key.view == RegView::Bits32 {
+    if key.view == RegView::Bits32 && !st.one_view {
         // The 32-bit view as WOW64 redirects it. (The fake has no link keys there.)
-        if let Some(id) = Hives::new(SID, control_set(st)).canon(key) {
+        if let Some(id) = Hives::new(SID, control_set(st), true).canon(key) {
             return id;
         }
     }
@@ -306,6 +308,11 @@ impl FakeSystem {
     }
 
     // ---- Setting the scene ----
+
+    /// 32-bit Windows: the registry has one view, a 32-bit view's key is the native one.
+    pub fn one_registry_view(&self) {
+        self.state.borrow_mut().one_view = true;
+    }
 
     pub fn put_value(&self, key: &RegKey, name: &str, value: RegValue) {
         self.ensure_key(key);
@@ -876,6 +883,10 @@ impl System for FakeSystem {
 
     fn user_sid(&self) -> SysResult<String> {
         Ok(SID.to_owned())
+    }
+
+    fn two_registry_views(&self) -> SysResult<bool> {
+        Ok(!self.state.borrow().one_view)
     }
 
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {

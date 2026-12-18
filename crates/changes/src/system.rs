@@ -214,6 +214,12 @@ pub trait System {
     /// `HKCU\…` with `HKU\<SID>\…` by it: one key, two spellings.
     fn user_sid(&self) -> SysResult<String>;
 
+    /// Whether the registry has a 32-bit programs' view of its own: 64-bit Windows, where WOW64
+    /// keeps it under `WOW6432Node`. On 32-bit Windows the 32-bit view is the registry itself,
+    /// so the engine hands a [`Bits32`](crate::model::RegView::Bits32) key over at its native
+    /// path, unchanged. Asked of Windows, never guessed from how the program was built.
+    fn two_registry_views(&self) -> SysResult<bool>;
+
     /// A value; `Ok(None)` when the value or its key is missing. Raw type and bytes exactly
     /// (`NtQueryValueKey`: `RegQueryValueExW` drops the last byte of a string of odd length),
     /// with no expansion of `REG_EXPAND_SZ`.

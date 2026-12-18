@@ -575,6 +575,23 @@ fn hive(root: RegRoot) -> SysResult<HKEY> {
     }
 }
 
+/// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own: a 64-bit
+/// program runs only there; a 32-bit one asks whether it runs under WOW64 (`IsWow64Process`).
+fn two_registry_views() -> SysResult<bool> {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process};
+    if cfg!(target_pointer_width = "64") {
+        return Ok(true);
+    }
+    let mut wow64 = 0;
+    // SAFETY: the current process's pseudo handle and a local for the answer.
+    if unsafe { IsWow64Process(GetCurrentProcess(), &mut wow64) } == 0 {
+        return Err(last_error(
+            "whether this Windows is 64-bit couldn't be read",
+        ));
+    }
+    Ok(wow64 != 0)
+}
+
 /// The view every open of a key in `view` asks for, explicitly: the 64-bit one
 /// (`KEY_WOW64_64KEY`, the system's own) or the 32-bit programs' (`KEY_WOW64_32KEY`). 32-bit
 /// Windows has one view and ignores both.
@@ -2830,6 +2847,10 @@ impl System for Win32System {
     fn user_sid(&self) -> SysResult<String> {
         super::user_sid()
             .ok_or_else(|| SysError::new(ErrorKind::Other, "the account's SID couldn't be read"))
+    }
+
+    fn two_registry_views(&self) -> SysResult<bool> {
+        two_registry_views()
     }
 
     // ---- Registry ----
