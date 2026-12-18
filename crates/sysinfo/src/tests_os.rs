@@ -510,6 +510,22 @@ fn identifying_details_are_hidden_from_copies() {
         assert!(!hidden.contains(id), "{id} not hidden:\n{hidden}");
     }
     assert_eq!(copy::page_text(&copy::masked(&p), false), hidden);
+    // Windows' own time server says nothing about the PC: shown even when hiding.
+    assert!(hidden.contains("Time server: time.windows.com"), "{hidden}");
+}
+
+/// A company's own time server names the company: hidden with the rest.
+#[test]
+fn a_company_time_server_is_hidden() {
+    let mut f = win11();
+    f.s(
+        r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters",
+        "NtpServer",
+        "ntp1.example-corp.test,0x9",
+    );
+    let p = page_of(&f);
+    assert!(copy::page_text(&p, false).contains("ntp1.example-corp.test"));
+    assert!(!copy::page_text(&p, true).contains("example-corp"));
 }
 
 #[test]
