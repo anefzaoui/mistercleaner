@@ -9,3 +9,15 @@ use egui::{Context, PointerButton, RawInput};
 const ROW_H: f32 = 18.0;
 const TOP: f32 = 10.0;
 
+fn geo(show: BarShow) -> Geometry {
+    Geometry {
+        area: Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, TOP + 10.0 * ROW_H)),
+        rows: Rect::from_min_max(pos2(0.0, TOP), pos2(200.0, TOP + 10.0 * ROW_H)),
+        row_h: ROW_H,
+        bar: Some((
+            Rect::from_min_max(pos2(183.0, TOP), pos2(200.0, TOP + 10.0 * ROW_H)),
+            show,
+        )),
+    }
+}
+
