@@ -538,6 +538,41 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
     l
 }
 
+/// A table's column widths: each column's own (`natural`), with the room left over in `avail`
+/// given to the column marked to fill, else to the widest text column (else the widest). A
+/// table wider than `avail` keeps its own widths.
+fn table_widths(natural: &[f32], columns: &[mcl_sysinfo::Column], avail: f32) -> Vec<f32> {
+    let mut w = natural.to_vec();
+    let total: f32 = w.iter().sum();
+    // The first of equally wide columns.
+    let widest = |text_only: bool| {
+        (0..w.len())
+            .filter(|&c| !text_only || !columns.get(c).is_some_and(|k| k.right))
+            .max_by(|&a, &b| w[a].total_cmp(&w[b]).then(b.cmp(&a)))
+    };
+    let fill = columns
+        .iter()
+        .position(|c| c.fill)
+        .filter(|&c| c < w.len())
+        .or_else(|| widest(true))
+        .or_else(|| widest(false));
+    if let Some(f) = fill
+        && total < avail
+    {
+        w[f] += (avail - total).floor();
+    }
+    w
+}
+
+/// A place in a run's galley as a place in its piece: in a stand-in, its start or its end.
+fn piece_place(galley_index: usize, whole: Option<usize>) -> usize {
+    match whole {
+        Some(n) if galley_index > 0 => n,
+        Some(_) => 0,
+        None => galley_index,
+    }
+}
+
 /// The characters `range` covers in `galley`, as rectangles (one per row it spans).
 fn range_rects(galley: &Galley, range: std::ops::Range<usize>) -> Vec<Rect> {
     let mut out = Vec::new();
