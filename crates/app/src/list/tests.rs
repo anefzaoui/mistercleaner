@@ -218,3 +218,13 @@ fn merge(a: Output, b: Output) -> Output {
     }
 }
 
+const CTRL: Modifiers = Modifiers::COMMAND;
+const SHIFT: Modifiers = Modifiers::SHIFT;
+
+fn ctrl_shift() -> Modifiers {
+    Modifiers {
+        shift: true,
+        ..Modifiers::COMMAND
+    }
+}
+
