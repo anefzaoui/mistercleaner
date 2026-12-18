@@ -25,6 +25,29 @@ pub struct App {
     applied: Option<bool>,
     /// The crash report offered at this start (crashui.rs), until the person closes it.
     pub crash_report: Option<crate::crashui::Offer>,
+    /// The version the header and the bottom bar show ([`version_line`]).
+    version: String,
+}
+
+/// The running version as people read it, with the build's bitness: `v0.1.0 (64-bit)`, or
+/// `v0.2.0-pre.1 (32-bit)`. One source (mcl-version) for every place that shows it, so the header
+/// and the bottom bar always agree.
+pub fn version_line() -> String {
+    let bits = if cfg!(target_pointer_width = "64") {
+        "64-bit"
+    } else {
+        "32-bit"
+    };
+    format!("v{} ({bits})", mcl_version::Version::current().display())
+}
+
+/// The bottom bar's link, right-aligned.
+const UPDATE_LINK: &str = "Check for updates";
+
+/// The bottom bar's dim text left of the link: the version line and a middle dot between them
+/// (`v0.1.0 (64-bit) · `). Our addition to the reference's bottom bar (docs/spec/bottom-bar.md).
+fn bottom_version(version: &str) -> String {
+    format!("{version} · ")
 }
 
 /// Debug builds: each change of section in the log, with its cause (the command line, a click,
@@ -48,6 +71,7 @@ impl App {
             seen_system: None,
             applied: None,
             crash_report: None,
+            version: version_line(),
         };
         app.state.theme = choice;
         let cause = if start.is_some() {
@@ -138,16 +162,10 @@ impl App {
             t.header_title,
             bg,
         );
-        let bits = if cfg!(target_pointer_width = "64") {
-            "64-bit"
-        } else {
-            "32-bit"
-        };
-        let version = format!("v{} ({bits})", env!("CARGO_PKG_VERSION"));
         text::draw(
             ui,
             o + vec2(m::VERSION_POS.0, m::VERSION_POS.1),
-            &version,
+            &self.version,
             UI,
             t.header_sub,
             bg,
@@ -255,15 +273,20 @@ impl App {
     fn bottom_bar(&self, ui: &Ui, r: Rect) {
         let t = theme::get();
         ui.painter().rect_filled(r, 0.0, t.header_bg);
+        let right = r.max.x - m::LINK_RIGHT_MARGIN;
+        let top = r.min.y + m::LINK_TOP;
+        // The version, dim and not part of the link, ends where the link's pen starts.
+        let link_left = right - text::width(ui, UPDATE_LINK, LINK);
         text::draw_right(
             ui,
-            r.max.x - m::LINK_RIGHT_MARGIN,
-            r.min.y + m::LINK_TOP,
-            "Check for updates",
-            LINK,
-            t.link,
+            link_left,
+            top,
+            &bottom_version(&self.version),
+            UI,
+            t.header_sub,
             t.header_bg,
         );
+        text::draw_right(ui, right, top, UPDATE_LINK, LINK, t.link, t.header_bg);
         crate::icons::size_grip(ui.painter(), r.max, t.grip_light, t.grip_dark);
     }
 }
@@ -414,4 +437,83 @@ fn system_lines() -> (String, String) {
 fn system_lines() -> (String, String) {
     // Not built for other systems yet: Mister Cleaner is Windows-only for now.
     (String::new(), String::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_line_is_mcl_versions_with_the_builds_bitness() {
+        // Told by the size of a pointer, not by the code's own test: a 32-bit build that says
+        // 64-bit fails here (CI runs these tests in a 32-bit build too).
+        let bits = match std::mem::size_of::<usize>() {
+            8 => "(64-bit)",
+            4 => "(32-bit)",
+            n => panic!("a {n}-byte pointer"),
+        };
+        assert_eq!(
+            version_line(),
+            format!("v{} {bits}", mcl_version::VERSION),
+            "the version line"
+        );
+    }
+
+    #[test]
+    fn a_new_window_shows_the_version_line() {
+        let app = App::new(None, theme::Choice::Light);
+        assert_eq!(app.version, version_line(), "the window's version");
+    }
+
+    /// The strings one frame of the header and the bottom bar draws, in a window of the default
+    /// size, as `ui` lays them out.
+    fn drawn(app: &mut App) -> Vec<text::Seen> {
+        let ctx = egui::Context::default();
+        let size = vec2(m::CLIENT_W, m::CLIENT_H);
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        text::take_drawn();
+        let mut out = ctx.run_ui(input, |ui| {
+            app.header(ui, Pos2::ZERO, size.x);
+            let bar = Rect::from_min_max(pos2(m::SIDEBAR_W, size.y - m::BOTTOM_H), size.to_pos2());
+            app.bottom_bar(ui, bar);
+        });
+        // No renderer takes the frame's textures (the texts' and the logo's): let them go.
+        out.textures_delta.clear();
+        text::take_drawn()
+    }
+
+    #[test]
+    fn the_header_and_the_bottom_bar_draw_the_windows_version() {
+        let mut app = App::new(None, theme::Choice::Light);
+        // Not this build's: what is drawn has to come from the window's version.
+        app.version = "v9.8.7-pre.6 (32-bit)".to_owned();
+        let texts = drawn(&mut app);
+        let bar_top = m::CLIENT_H - m::BOTTOM_H;
+        let header: Vec<&str> = texts
+            .iter()
+            .filter(|d| d.pos.y < m::HEADER_H)
+            .map(|d| d.text.as_str())
+            .collect();
+        let bar: Vec<&text::Seen> = texts.iter().filter(|d| d.pos.y >= bar_top).collect();
+        let bar_texts: Vec<&str> = bar.iter().map(|d| d.text.as_str()).collect();
+        assert!(
+            header.contains(&"v9.8.7-pre.6 (32-bit)"),
+            "the header draws {header:?}"
+        );
+        assert_eq!(
+            bar_texts,
+            ["v9.8.7-pre.6 (32-bit) · ", "Check for updates"],
+            "the bottom bar draws"
+        );
+        // The version is plain dim text; only Check for updates is underlined, in the link's
+        // colour. The version ends left of the link, on its line.
+        let t = theme::get();
+        assert_eq!((bar[0].style, bar[0].fg), (UI, t.header_sub), "the version");
+        assert_eq!((bar[1].style, bar[1].fg), (LINK, t.link), "the link");
+        assert_eq!(bar[0].pos.y, bar[1].pos.y, "one line");
+        assert!(bar[0].pos.x < bar[1].pos.x, "the version left of the link");
+    }
 }

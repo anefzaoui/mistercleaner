@@ -18,5 +18,7 @@ and the raw measurements are private and stay outside this repository.
 
 ## Pages
 
+- [Bottom bar](bottom-bar.md): the update link, and the running version beside it, a deliberate
+  difference from the reference.
 - [Custom Clean](custom-clean.md): its list, and its rows' own icons, a deliberate difference
   from the reference.
