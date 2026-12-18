@@ -263,6 +263,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         take_keys: false,
     };
     list::show(ui, &mut st.registry_issues, &issues, |_, _| {});
+    list::dev(ui, &mut st.registry_issues, "registry-issues", issues_id());
 
     button(
         ui,
