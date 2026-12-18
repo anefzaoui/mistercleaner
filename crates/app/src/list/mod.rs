@@ -204,3 +204,16 @@ impl RowView {
     }
 }
 
+/// What happened to a list this frame, for its page to act on.
+#[derive(Debug, Default, PartialEq)]
+pub struct Output {
+    /// A click on row `id`'s check box.
+    pub box_clicked: Option<usize>,
+    /// Space: tick or untick these rows (the selected ones, as shown).
+    pub space: Option<Vec<usize>>,
+    /// A context menu command, for these rows (the selection, as shown).
+    pub command: Option<(Command, Vec<usize>)>,
+    /// Ctrl+C: copy these rows (the selected ones, as shown).
+    pub copy: Option<Vec<usize>>,
+}
+
