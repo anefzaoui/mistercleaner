@@ -293,8 +293,10 @@ ole32.dll	OleInitialize	5.0	docs: sdk-api-src/content/ole2/nf-ole2-oleinitialize
 ole32.dll	RegisterDragDrop	5.0	docs: sdk-api-src/content/ole2/nf-ole2-registerdragdrop.md (Windows 2000 Professional [desktop apps only])
 ole32.dll	RevokeDragDrop	5.0	docs: sdk-api-src/content/ole2/nf-ole2-revokedragdrop.md (Windows 2000 Professional [desktop apps only])
 oleaut32.dll	*	5.0	OLE Automation (SysAllocString...), every Windows since 95/NT
+oleaut32.dll	SafeArrayAccessData	5.0	Automation docs (oleauto.h): Windows 2000
 oleaut32.dll	SafeArrayCreateVector	5.0	Automation docs (learn.microsoft.com/windows/win32/api/oleauto/nf-oleauto-safearraycreatevector): Windows 2000
 oleaut32.dll	SafeArrayPutElement	5.0	Automation docs (oleauto.h): Windows 2000
+oleaut32.dll	SafeArrayUnaccessData	5.0	Automation docs (oleauto.h): Windows 2000
 oleaut32.dll	SysAllocStringLen	5.0	Automation docs (oleauto.h): Windows 2000
 oleaut32.dll	SysFreeString	5.0	Automation docs (oleauto.h): Windows 2000
 oleaut32.dll	SysStringLen	5.0	Automation docs (oleauto.h): Windows 2000
