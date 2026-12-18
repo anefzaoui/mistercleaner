@@ -9,9 +9,9 @@ use std::sync::Arc;
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
-use crate::metrics::Place;
 use crate::cleaning::task::{Finding, Report};
 use crate::cleaning::{Kind, Row, Run, Tab, Wake};
+use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 use mcl_cleaners::Stopped;
@@ -759,7 +759,10 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), pos2(right, bottom)),
         row_h: ROW_H,
         bar: Some((
-            Rect::from_min_max(pos2(right - list::BAR_W, o.y + RES_TOP), pos2(right, bottom)),
+            Rect::from_min_max(
+                pos2(right - list::BAR_W, o.y + RES_TOP),
+                pos2(right, bottom),
+            ),
             BarShow::WhenNeeded,
         )),
     };
