@@ -7384,4 +7384,50 @@ mod tests {
         );
         assert!(matches!(r.get("__RELPATH"), Some(Wmi::Text(_))), "{r:?}");
     }
+
+    /// Registry values become what they hold, by their type; a value too short for its type
+    /// is nothing.
+    #[test]
+    fn registry_values_decode_by_type() {
+        use mcl_sysinfo::cpu::RegValue;
+        use windows_sys::Win32::System::Registry::{
+            REG_BINARY, REG_DWORD, REG_LINK, REG_MULTI_SZ, REG_QWORD, REG_SZ,
+        };
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        assert_eq!(
+            reg_decode(REG_SZ, utf16("Pro\0junk")),
+            Some(RegValue::Str("Pro".into()))
+        );
+        assert_eq!(
+            reg_decode(REG_MULTI_SZ, utf16("C:\\pagefile.sys 0 0\0\0D:\\x\0\0")),
+            Some(RegValue::Multi(vec![
+                "C:\\pagefile.sys 0 0".into(),
+                "D:\\x".into()
+            ]))
+        );
+        assert_eq!(
+            reg_decode(REG_DWORD, vec![1, 2, 0, 0]),
+            Some(RegValue::Dword(0x201))
+        );
+        assert_eq!(reg_decode(REG_DWORD, vec![1, 2]), None);
+        assert_eq!(
+            reg_decode(REG_QWORD, 0x1_0000_0002u64.to_le_bytes().to_vec()),
+            Some(RegValue::Qword(0x1_0000_0002))
+        );
+        assert_eq!(reg_decode(REG_QWORD, vec![0; 7]), None);
+        assert_eq!(
+            reg_decode(REG_BINARY, vec![9]),
+            Some(RegValue::Binary(vec![9]))
+        );
+        assert_eq!(reg_decode(REG_LINK, vec![0; 4]), None);
+        // An odd byte count and a list of thousands stay within bounds.
+        assert_eq!(
+            reg_decode(REG_SZ, vec![b'A', 0, b'B']),
+            Some(RegValue::Str("A".into()))
+        );
+        let many = utf16(&"x\0".repeat(5000));
+        assert!(
+            matches!(reg_decode(REG_MULTI_SZ, many), Some(RegValue::Multi(v)) if v.len() == 256)
+        );
+    }
 }
