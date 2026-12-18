@@ -2474,4 +2474,20 @@ impl System for Win32System {
             open_key(key, DELETE | KEY_ENUMERATE_SUB_KEYS)?.ok_or_else(|| not_found("the key"))?;
         delete_key_tree(&h, view_flag(key.view))
     }
+
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        let sd = tree
+            .security
+            .as_deref()
+            .map(super::Descriptor::of)
+            .transpose()
+            .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+        let new = NewKey {
+            class: tree.class.as_deref(),
+            volatile: tree.volatile,
+            sd: sd.as_ref(),
+        };
+        let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
+        import_tree(&h, made, tree, view_flag(key.view))
+    }
 }
