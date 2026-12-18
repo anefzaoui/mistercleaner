@@ -663,3 +663,17 @@ fn the_main_list_takes_the_keys_when_its_page_opens() {
     assert!(h.has_keys());
 }
 
+#[test]
+fn the_focus_mark_shows_once_the_keys_are_used() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.frame(vec![]);
+    assert!(h.painted.iter().all(|r| !r.caret), "a click: no mark");
+    h.key(Key::ArrowDown);
+    let caret: Vec<usize> = h.painted.iter().filter(|r| r.caret).map(|r| r.id).collect();
+    assert_eq!(caret, [2]);
+    h.click(at_row(3, 0, 80.0));
+    assert!(h.painted.iter().all(|r| !r.caret), "the mouse again: gone");
+}
+
