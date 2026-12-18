@@ -2279,6 +2279,21 @@ const COPIED_ATTRIBUTES: u32 = {
         | FILE_ATTRIBUTE_TEMPORARY
 };
 
+/// The file at `parts`, reached as [`reach`] reaches it and opened as `how` says (for a plain
+/// file only, `FILE_NON_DIRECTORY_FILE`): a folder there is [`ErrorKind::Invalid`] (Windows
+/// answers it as access denied).
+fn reach_file(parts: &Parts, how: &Relative<'_>) -> SysResult<OwnedHandle> {
+    reach(parts, how).map_err(|e| {
+        let folder = e.kind == ErrorKind::AccessDenied
+            && reach(parts, &STEP).is_ok_and(|h| kind_of(&h).ok() == Some(Kind::Folder));
+        if folder {
+            invalid("a folder, not a file")
+        } else {
+            e
+        }
+    })
+}
+
 /// What the entry open as `h` is.
 fn kind_of(h: &OwnedHandle) -> SysResult<Kind> {
     super::entry_kind(h).map_err(|e| io_error(&e, "it couldn't be read"))
