@@ -676,6 +676,39 @@ mod tests {
         assert!(installed_as(&installed, program_name("Brave Web Browser")).is_some());
     }
 
+    /// A browser heading's bare name counts only when the entry's files sit in a folder named
+    /// for the browser that its detection found too: Brave's do, CCleaner's (the cleaner's)
+    /// don't for CCleaner's browser.
+    #[test]
+    fn a_browsers_bare_name_counts_only_beside_what_its_detection_found() {
+        let brave = [entry(
+            "Brave",
+            r#""C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",0"#,
+        )];
+        let data = Path::new(r"C:\Users\a\AppData\Local\BraveSoftware\Brave-Browser\User Data");
+        assert!(browser_installed_as(&brave, "Brave Web Browser", Some(data)).is_some());
+        assert!(browser_installed_as(&brave, "Brave Web Browser", None).is_none());
+        let elsewhere = Path::new(r"C:\Users\a\AppData\Local\Other\User Data");
+        assert!(browser_installed_as(&brave, "Brave Web Browser", Some(elsewhere)).is_none());
+        let cleaner = [entry(
+            "CCleaner",
+            r"C:\Program Files\CCleaner\CCleaner64.exe",
+        )];
+        let browser_data = Path::new(r"C:\Users\a\AppData\Local\CCleaner Browser\User Data");
+        assert!(
+            browser_installed_as(&cleaner, "CCleaner Web Browser", Some(browser_data)).is_none()
+        );
+        // Its own entry, by its name, needs no detected path.
+        let both = [
+            cleaner[0].clone(),
+            entry("CCleaner Browser", r"C:\CCB\browser.exe"),
+        ];
+        assert_eq!(
+            browser_installed_as(&both, "CCleaner Web Browser", None).map(|e| e.name.as_str()),
+            Some("CCleaner Browser")
+        );
+    }
+
     #[test]
     fn kinds_come_from_the_heading_then_the_name() {
         assert_eq!(kind_of("Some Web Browser", "Cache"), Kind::Browser);
