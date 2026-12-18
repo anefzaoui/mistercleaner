@@ -53,3 +53,48 @@ impl Cell {
     }
 }
 
+/// The header of list `id`, with `cols`: sorts `st` on a click, paints each lit or sorted cell's
+/// background and the sort chevron, and gives the cells back for the page to draw its titles.
+pub fn header(ui: &mut Ui, id: Id, cols: &[Column], st: &mut ListState) -> Vec<Cell> {
+    let mut cells = Vec::with_capacity(cols.len());
+    for (i, col) in cols.iter().enumerate() {
+        let mut look = Look::Rest;
+        if col.sortable {
+            // Not a keyboard stop: a list's headers are reached with the mouse, as Windows' are.
+            let resp = ui.interact(col.rect, id.with(("header", i)), Sense::CLICK);
+            if resp.clicked() {
+                st.sort = cycle(st.sort, i);
+            }
+            look = if resp.is_pointer_button_down_on() {
+                Look::Pressed
+            } else if resp.hovered() {
+                Look::Hot
+            } else {
+                Look::Rest
+            };
+            if let Some((c, dev)) = st.dev_header
+                && c == i
+            {
+                look = dev;
+            }
+        }
+        let sorted = st.sort.filter(|(c, _)| *c == i).map(|(_, asc)| asc);
+        cells.push(Cell {
+            rect: col.rect,
+            look,
+            sorted,
+        });
+    }
+    st.header_rect = cols.iter().map(|c| c.rect).reduce(|a, b| a.union(b));
+    let t = theme::get();
+    for cell in &cells {
+        if cell.look != Look::Rest || cell.sorted.is_some() {
+            fill_px(ui, cell.rect, cell.bg(Color32::TRANSPARENT));
+        }
+        if let Some(asc) = cell.sorted {
+            chevron(ui, cell.rect, asc, t.sort_arrow);
+        }
+    }
+    cells
+}
+
