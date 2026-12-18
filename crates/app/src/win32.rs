@@ -448,6 +448,21 @@ pub fn is_elevated() -> Option<bool> {
     Some(e.TokenIsElevated != 0)
 }
 
+/// Whether every program this account runs is an administrator's: this one is elevated, and its
+/// token is the account's only one (`TokenElevationTypeDefault`: no split token, as for the
+/// built-in Administrator, or with UAC turned off), so the account has no unelevated programs.
+/// False with a split token (`TokenElevationTypeFull`, the usual administrator), whose unelevated
+/// half runs the account's other programs, and when Windows doesn't say.
+fn admin_without_split_token() -> bool {
+    use windows_sys::Win32::Security::{TokenElevationType, TokenElevationTypeDefault};
+    let Some(buf) = Token::open().and_then(|t| t.info(TokenElevationType)) else {
+        return false;
+    };
+    // SAFETY: GetTokenInformation wrote a TOKEN_ELEVATION_TYPE (an i32) at the buffer's start.
+    let kind = unsafe { *(buf.as_ptr() as *const i32) };
+    kind == TokenElevationTypeDefault && is_elevated() == Some(true)
+}
+
 /// A string Windows allocated (LocalAlloc), read and freed.
 ///
 /// # Safety
