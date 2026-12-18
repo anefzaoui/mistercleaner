@@ -413,3 +413,28 @@ fn at_place(h: &OwnedHandle, parts: &Parts) -> bool {
     };
     fold(&real) == fold(&plain(&given))
 }
+
+/// The entry open as `h` checked to be the one the engine checked: the same id on the same
+/// volume as `expected`, at `parts`' place, and, when `single`, a file without another hard
+/// link (emptying it would empty the others). All read from that one handle; any difference is
+/// [`ErrorKind::Changed`] and nothing is done. Its information on success.
+fn verify(
+    h: &OwnedHandle,
+    parts: &Parts,
+    expected: FileId,
+    single: bool,
+) -> SysResult<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    let Some(id) = identity(h)? else {
+        return Err(changed("its file system gives no stable identity"));
+    };
+    if id.volume != expected.volume || id.id != expected.id {
+        return Err(changed("another file or folder is there now"));
+    }
+    if single && id.links > 1 {
+        return Err(changed("the file has other hard links"));
+    }
+    if !at_place(h, parts) {
+        return Err(changed("it isn't where its path says"));
+    }
+    by_handle(h)
+}
