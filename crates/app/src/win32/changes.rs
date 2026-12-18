@@ -229,3 +229,30 @@ fn open_in(here: &OwnedHandle, name: &OsStr, how: &Relative<'_>) -> SysResult<Ow
     }
     opened.map_err(|e| io_error(&e, "it couldn't be opened"))
 }
+
+/// The folder of the root and the first `n` names of `parts`, reached from the root one name at
+/// a time, each opened relative to the folder before it without following a link: a link on the
+/// way is [`ErrorKind::Changed`] (a junction swapped in is never entered), a file or a missing
+/// folder [`ErrorKind::NotFound`].
+fn through(parts: &Parts, n: usize) -> SysResult<OwnedHandle> {
+    let mut here = open_root(&parts.root)?;
+    for name in &parts.names[..n] {
+        let next = open_in(&here, name, &STEP)?;
+        here = match super::entry_kind(&next) {
+            Ok(Kind::Folder) => next,
+            Ok(Kind::Link) => {
+                return Err(changed(
+                    "a link (junction, symbolic link or mount point) is on its way",
+                ));
+            }
+            Ok(Kind::File) => {
+                return Err(win_error(
+                    windows_sys::Win32::Foundation::ERROR_PATH_NOT_FOUND,
+                    "a file is where its path has a folder",
+                ));
+            }
+            Err(e) => return Err(io_error(&e, "a folder on its way couldn't be read")),
+        };
+    }
+    Ok(here)
+}
