@@ -1867,6 +1867,42 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         })
     }
 
+    fn power_plan(&self) -> Option<String> {
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::System::Power::{PowerGetActiveScheme, PowerReadFriendlyName};
+        let mut guid: *mut windows_sys::core::GUID = std::ptr::null_mut();
+        // SAFETY: the system's power settings (null); `guid` receives a GUID Windows allocates,
+        // freed below with LocalFree.
+        if unsafe { PowerGetActiveScheme(std::ptr::null_mut(), &mut guid) } != 0 || guid.is_null() {
+            return None;
+        }
+        /// Frees the GUID PowerGetActiveScheme allocated.
+        struct Freed(*mut windows_sys::core::GUID);
+        impl Drop for Freed {
+            fn drop(&mut self) {
+                // SAFETY: allocated by PowerGetActiveScheme, freed once.
+                unsafe { LocalFree(self.0.cast()) };
+            }
+        }
+        let guid = Freed(guid);
+        text_from(256, |p, n| {
+            let mut size = n * 2;
+            // SAFETY: the plan's GUID; a buffer of `size` bytes; the plan's own name (no
+            // subgroup or setting).
+            let r = unsafe {
+                PowerReadFriendlyName(
+                    std::ptr::null_mut(),
+                    guid.0,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    p.cast(),
+                    &mut size,
+                )
+            };
+            if r == 0 { i64::from(size / 2) } else { 0 }
+        })
+    }
+
     fn wmi(
         &self,
         namespace: &str,
