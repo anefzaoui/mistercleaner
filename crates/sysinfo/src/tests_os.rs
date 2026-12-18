@@ -1256,3 +1256,28 @@ fn the_rest_of_the_page_reads_its_formats() {
         Some("on: an administrator approves unknown programs")
     );
 }
+
+/// A row's icon key, by its label.
+fn icon_of(p: &Page, label: &str) -> Option<String> {
+    p.sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == label => Some(r.icon.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no row {label:?}"))
+}
+
+/// The rows of a label, in order.
+fn rows_of<'a>(p: &'a Page, label: &str) -> Vec<&'a Row> {
+    p.sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter_map(|i| match i {
+            Item::Row(r) if r.label == label => Some(r),
+            _ => None,
+        })
+        .collect()
+}
+
