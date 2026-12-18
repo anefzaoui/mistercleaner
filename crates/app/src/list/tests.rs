@@ -641,3 +641,25 @@ fn tab_moves_the_keys_out_of_the_list_and_back() {
     assert!(h.painted.iter().any(|r| r.selected && !r.active));
 }
 
+#[test]
+fn the_main_list_takes_the_keys_when_its_page_opens() {
+    let mut h = Harness::new(5);
+    h.take_keys = true;
+    h.frame(vec![]);
+    assert!(h.has_keys());
+    h.click(pos2(300.0, 280.0));
+    assert!(!h.has_keys());
+    h.frame(vec![]);
+    assert!(
+        !h.has_keys(),
+        "drawn every frame: it doesn't take them back"
+    );
+    // Not drawn for a while (another page), then shown again.
+    h.hidden = true;
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.hidden = false;
+    h.frame(vec![]);
+    assert!(h.has_keys());
+}
+
