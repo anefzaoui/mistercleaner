@@ -860,3 +860,20 @@ fn the_rows_follow_the_sort_and_each_key_is_worked_out_once_per_sort() {
     assert_eq!(calls.get(), 8);
 }
 
+#[test]
+fn copy_and_the_selection_follow_the_sorted_order() {
+    let sizes = [30.0, 10.0, 20.0, 40.0, 0.0];
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    // Rows 0 and 2 selected (ids 0 and 2, in the list's own order).
+    h.click(at_row(0, 0, 80.0));
+    h.click_with(at_row(2, 0, 80.0), CTRL);
+    // Sorted by size: ids 4, 1, 2, 0, 3.
+    h.st.sort = Some((0, true));
+    h.rows =
+        h.st.sorted(&[0, 1, 2, 3, 4], |id, _| SortKey::Num(sizes[id]));
+    assert_eq!(h.rows, [4, 1, 2, 0, 3]);
+    h.frame(vec![]);
+    assert_eq!(h.selected(), [2, 0], "the same rows, in the order shown");
+    assert_eq!(h.frame(vec![Event::Copy]).copy, Some(vec![2, 0]));
+}
