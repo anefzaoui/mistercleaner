@@ -420,7 +420,13 @@ fn the_motherboard_page_shows_every_part() {
     let text = copy::page_text(&p, false);
     assert!(
         text.lines()
-            .any(|l| l.starts_with("Device ") && l.contains("Class") && l.contains("Link")),
+            .any(|l| l.starts_with("Device ") && l.contains("Class") && l.contains("Bus:dev.fn")),
+        "no table header in:\n{text}"
+    );
+    assert!(
+        text.lines().any(|l| l.starts_with("Bus:dev.fn ")
+            && l.contains("Vendor:device")
+            && l.contains("Link")),
         "no table header in:\n{text}"
     );
     for want in [
