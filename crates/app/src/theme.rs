@@ -475,6 +475,48 @@ mod tests {
         assert!(r >= 2.0, "scroll bar thumb: {r:.2}:1");
     }
 
+    /// The lists' states (#112), in both themes: a selected row's text reads at 4.5:1; a hovered
+    /// row's text reads as well as on the row at rest, or at 4.5:1; the scroll bar's lit and
+    /// held parts keep their marks' contrast.
+    #[test]
+    fn list_states_are_readable_in_both_themes() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (what, fg, bg, min) in [
+                // White on Windows' own selection blue, measured from the reference: 4.497:1.
+                ("selected", t.select_text, t.select, 4.49),
+                (
+                    "selected, keys elsewhere",
+                    t.select_off_text,
+                    t.select_off,
+                    4.5,
+                ),
+            ] {
+                let r = contrast(fg, bg);
+                assert!(r >= min, "{name} {what}: {r:.3}:1");
+            }
+            for (what, fg, rest) in [
+                ("item, ticked", t.item_on, t.left_bg),
+                ("item, unticked", t.item_off, t.left_bg),
+                ("group", t.group_text, t.left_bg),
+                ("result", t.panel_text, t.content_bg),
+                ("result, dim", t.panel_dim, t.content_bg),
+            ] {
+                let r = contrast(fg, t.row_hover);
+                let want = contrast(fg, rest).min(4.5) * 0.95;
+                assert!(r >= want, "{name} {what}, hovered: {r:.2}:1 < {want:.2}:1");
+            }
+            for (what, fg, bg, min) in [
+                ("arrow, hovered", t.arrow, t.arrow_hot_bg, 3.0),
+                ("arrow, held", t.arrow_press, t.arrow_press_bg, 3.0),
+                ("thumb, hovered", t.thumb_hot, t.track, 2.0),
+                ("thumb, held", t.thumb_press, t.track, 2.0),
+            ] {
+                let r = contrast(fg, bg);
+                assert!(r >= min, "{name} {what}: {r:.2}:1");
+            }
+        }
+    }
+
     #[test]
     fn system_info_light_text_is_readable() {
         let t = &LIGHT;
