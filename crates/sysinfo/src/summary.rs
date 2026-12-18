@@ -281,7 +281,7 @@ fn device_row(label: &str, d: &Device, class: &str) -> Row {
 /// (Windows keeps some for the hardware).
 fn round_gb(b: u64) -> u64 {
     let gb = 1u64 << 30;
-    b.div_ceil(gb) * gb
+    b.div_ceil(gb).saturating_mul(gb)
 }
 
 /// The categories, by id and title, in the page list's order (nav.rs).
