@@ -23,6 +23,12 @@ struct Fake {
     /// Files' versions, by lower-case path.
     files: HashMap<String, String>,
     updates: Option<Result<os_more::UpdateTimes, WmiError>>,
+    /// Whether the firewall's service runs.
+    firewall_service: Option<bool>,
+    /// The power manager's hibernation: possible, and on.
+    hibernation: Option<(bool, bool)>,
+    /// The session's keyboard layouts, when not the usual two.
+    keyboards: Option<Vec<String>>,
     keys: HashMap<String, Vec<String>>,
     wmi: HashMap<String, Result<Vec<WmiRow>, WmiError>>,
     asked: std::cell::RefCell<Vec<String>>,
@@ -167,6 +173,13 @@ impl OsSystem for Fake {
     }
     fn update_times(&self) -> Result<os_more::UpdateTimes, WmiError> {
         self.updates.unwrap_or(Ok(os_more::UpdateTimes::default()))
+    }
+    fn service_running(&self, name: &str) -> Option<bool> {
+        assert_eq!(name, "mpssvc", "only the firewall's service is asked about");
+        self.firewall_service
+    }
+    fn hibernation(&self) -> Option<(bool, bool)> {
+        self.hibernation
     }
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
         self.asked.borrow_mut().push(format!("{namespace}|{query}"));
