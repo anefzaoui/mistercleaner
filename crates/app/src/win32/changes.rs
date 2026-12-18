@@ -539,3 +539,25 @@ fn restoring<T>(f: impl FnOnce() -> T) -> SysResult<T> {
 fn owner_refused(code: u32) -> bool {
     code == windows_sys::Win32::Foundation::ERROR_INVALID_OWNER
 }
+
+// ---- Registry: each part of a key opened from its hive, with REG_OPTION_OPEN_LINK ----
+
+use super::RegKeyHandle;
+use windows_sys::Win32::System::Registry::{HKEY, REG_OPTION_OPEN_LINK, RegOpenKeyExW};
+
+/// The predefined key a hive is opened from: `HKLM`, `HKU`, or this process's `HKCU`. `HKCR` and
+/// `HKCC` are views of other keys, whose writes may land in another hive than the one read:
+/// [`ErrorKind::Invalid`] (the engine never hands them).
+fn hive(root: RegRoot) -> SysResult<HKEY> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS,
+    };
+    match root {
+        RegRoot::LocalMachine => Ok(HKEY_LOCAL_MACHINE),
+        RegRoot::Users => Ok(HKEY_USERS),
+        RegRoot::CurrentUser => Ok(HKEY_CURRENT_USER),
+        RegRoot::ClassesRoot | RegRoot::CurrentConfig => Err(invalid(
+            "HKCR and HKCC are views of other keys: a key is named in its hive",
+        )),
+    }
+}
