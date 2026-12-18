@@ -2419,4 +2419,36 @@ impl System for Win32System {
             None => Ok(None),
         }
     }
+
+    fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        use windows_sys::Win32::System::Registry::KEY_SET_VALUE;
+        let (h, _) = create_key(key, (KEY_SET_VALUE, 0), &NewKey::default())?;
+        set_value(&h, name, value)
+    }
+
+    fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
+        use windows_sys::Win32::System::Registry::{KEY_SET_VALUE, RegDeleteValueW};
+        let h = open_key(key, KEY_SET_VALUE)?.ok_or_else(|| not_found("the key"))?;
+        let wide = reg_name(name)?;
+        // SAFETY: an open key with KEY_SET_VALUE, a NUL-terminated name.
+        let r = unsafe { RegDeleteValueW(h.0, wide.as_ptr()) };
+        if r != 0 {
+            return Err(win_error(r, "the value couldn't be removed"));
+        }
+        Ok(())
+    }
+
+    fn reg_delete_empty_key(&mut self, key: &RegKey) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        key_names(key)?;
+        let h = open_key(key, DELETE)?.ok_or_else(|| not_found("the key"))?;
+        let (_, info) = key_info(&h)?;
+        if info.values > 0 || info.subkeys > 0 {
+            return Err(SysError::new(
+                ErrorKind::AlreadyExists,
+                "the key isn't empty",
+            ));
+        }
+        delete_key_handle(&h)
+    }
 }
