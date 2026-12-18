@@ -426,7 +426,7 @@ pub struct UpdateTimes {
 /// The WMI queries this module makes, each only reads.
 pub const ANTIVIRUS: (&str, &str) = (
     r"root\SecurityCenter2",
-    "SELECT displayName, productState FROM AntiVirusProduct",
+    "SELECT displayName, productState, pathToSignedProductExe FROM AntiVirusProduct",
 );
 pub const DEFENDER: (&str, &str) = (
     r"root\Microsoft\Windows\Defender",
