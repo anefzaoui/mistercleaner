@@ -39,8 +39,12 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     if !st.dev_done {
         st.dev_done = true;
         if let Some(spec) = switch("MCL_LIST_SELECT") {
-            let picked = rows(&spec);
-            let all: Vec<usize> = (0..=picked.iter().copied().max().unwrap_or(0)).collect();
+            // Rows by their place in the list's order, picked by their ids.
+            let all = st.shown.clone();
+            let picked: Vec<usize> = rows(&spec)
+                .into_iter()
+                .filter_map(|place| all.get(place).copied())
+                .collect();
             st.sel.apply(Pick::Clear, &all);
             for r in &picked {
                 st.sel.apply(Pick::Toggle(*r), &all);
