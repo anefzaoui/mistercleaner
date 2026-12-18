@@ -571,17 +571,22 @@ fn address_map(f: &RamFacts) -> Option<Section> {
             ]
         })
         .collect();
-    Some(Section::new("Address map").table(Table::new(
-        vec![
-                Column::new("Start").right(),
-                Column::new("End").right(),
-                Column::new("Size").right(),
-                Column::new("Modules per row")
-                    .right()
-                    .hint("How many modules make up one row of the range (interleaving)."),
-            ],
-        rows,
-    )))
+    Some(
+        Section::new("Address map").table(
+            Table::new(
+                vec![
+                    Column::new("Start").right(),
+                    Column::new("End").right(),
+                    Column::new("Size").right(),
+                    Column::new("Modules per row")
+                        .right()
+                        .hint("How many modules make up one row of the range (interleaving)."),
+                ],
+                rows,
+            )
+            .source(FIRMWARE),
+        ),
+    )
 }
 
 /// The RAM page: usage live from `now`, the rest from the facts once read.
