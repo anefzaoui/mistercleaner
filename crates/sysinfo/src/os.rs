@@ -711,6 +711,11 @@ pub struct OsSlow {
     pub tpm: Result<Option<Tpm>, WmiError>,
     pub hotfixes: Result<Vec<Hotfix>, WmiError>,
     pub membership: Result<Option<Membership>, WmiError>,
+    pub antivirus: Result<Vec<crate::os_more::Antivirus>, WmiError>,
+    pub defender: Result<Option<crate::os_more::Defender>, WmiError>,
+    pub update_times: Result<crate::os_more::UpdateTimes, WmiError>,
+    /// Seconds since Windows started when this was read: a grace period counts down from it.
+    pub read_uptime_s: u64,
 }
 
 /// Windows' own licence application id (the other products are Office and the like).
