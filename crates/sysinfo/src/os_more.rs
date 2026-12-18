@@ -393,6 +393,9 @@ pub struct Antivirus {
     pub name: String,
     /// Security Center's `productState`.
     pub state: Option<i64>,
+    /// Its signed program (`pathToSignedProductExe`), for its own icon: a path, or Defender's
+    /// `windowsdefender://` link.
+    pub exe: Option<String>,
 }
 
 /// Defender's status (`MSFT_MpComputerStatus`, Windows 8 on).
