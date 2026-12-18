@@ -27,6 +27,7 @@ use mcl_sysinfo::live::Live;
 use mcl_sysinfo::summary::{self, Basics};
 
 use super::PageState;
+use crate::appicons::{Known, Stock};
 use crate::facts::{self, Asked};
 use crate::nav::{SYSINFO, Section};
 
@@ -317,4 +318,23 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
         Some(Asked::Open(id)) => SYSINFO.iter().position(|p| p.id == id).or(picked),
         None => picked,
     }
+}
+
+/// What the shared icon layer needs to find a listed item's own icon, from the key mcl-sysinfo
+/// gives the item: a device by its instance id (its class's icon when it has none), a device
+/// class by its GUID, a drive letter by the shell's fixed-drive icon. A drive's own icon would
+/// come from the drive's folder, which its `autorun.inf` may point anywhere; the icon layer never
+/// asks the shell for a folder's icon.
+fn item_known(key: &str) -> Option<Known> {
+    let mut k = Known::default();
+    if let Some(id) = key.strip_prefix("device:") {
+        k.device = Some(id.to_string());
+    } else if let Some(g) = key.strip_prefix("class:") {
+        k.device_class = Some(u128::from_str_radix(&g.replace('-', ""), 16).ok()?);
+    } else if key.starts_with("volume:") {
+        k.stock = Some(Stock::DriveFixed);
+    } else {
+        return None;
+    }
+    Some(k)
 }
