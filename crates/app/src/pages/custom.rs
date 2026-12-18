@@ -196,8 +196,12 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         let selected = st.custom_sel == Some(i);
         match row {
-            Row::Group { name, kind } => {
-                group_icon(ui, at(113.0, y), icon_of(*kind));
+            Row::Group { name, kind, icon } => {
+                // A program's group shows the program's own icon; a group of a kind, ours.
+                match icon {
+                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(113.0, y))),
+                    None => group_icon(ui, at(113.0, y), icon_of(*kind)),
+                }
                 let w = text::width(ui, name, UI_BOLD);
                 let (fg, bg) = if selected {
                     (t.select_text, t.select)
