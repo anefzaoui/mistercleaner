@@ -1657,33 +1657,33 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
 
 fn language(f: &OsFacts) -> Section {
     let l = &f.locales;
+    // A locale names a country ("French (France)"): hidden with the region and the keyboard
+    // layouts, its language left.
+    let locale = |label: &str, v: Option<String>| match v {
+        Some(v) if !v.is_empty() => {
+            let masked = crate::os_more::locale_hidden(&v);
+            Row::new(label, v).private_as(masked)
+        }
+        _ => Row::missing(label, "Windows doesn't say"),
+    };
     let mut s = Section::new("Language and time")
         .row(
-            row(
+            locale(
                 "Display language",
                 l.ui_user.clone().or(l.ui_system.clone()),
-                "Windows doesn't say",
             )
             .hint("The language Windows' menus and messages are in."),
         )
-        .row(row(
-            "Windows' install language",
-            l.ui_system.clone(),
-            "Windows doesn't say",
-        ))
+        .row(locale("Windows' install language", l.ui_system.clone()))
         .row(
-            row("Regional format", l.user.clone(), "Windows doesn't say")
+            locale("Regional format", l.user.clone())
                 .hint("How dates, times and numbers are written for this user."),
         )
         .row(
-            row("System locale", l.system.clone(), "Windows doesn't say")
+            locale("System locale", l.system.clone())
                 .hint("The language older, non-Unicode programs use."),
         );
-    s = s.row(if l.keyboards.is_empty() {
-        Row::missing("Keyboard layouts", "Windows doesn't say")
-    } else {
-        Row::new("Keyboard layouts", l.keyboards.join("; "))
-    });
+    s = s.row(crate::os_more::keyboard_row(&l.keyboards, &f.more));
     for r in crate::os_more::language_rows(&f.more) {
         s = s.row(r);
     }
