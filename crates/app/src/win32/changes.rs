@@ -2408,4 +2408,15 @@ impl System for Win32System {
             None => Ok(None),
         }
     }
+
+    fn reg_link_on_path(&self, key: &RegKey) -> SysResult<bool> {
+        Ok(matches!(walk_key(key, 0)?, KeyWalk::Link))
+    }
+
+    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
+        match open_key(key, 0)? {
+            Some(h) => Ok(Some(key_info(&h)?.1)),
+            None => Ok(None),
+        }
+    }
 }
