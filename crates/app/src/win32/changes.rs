@@ -878,15 +878,36 @@ fn query_value(h: &RegKeyHandle, name: &str) -> SysResult<Option<RegValue>> {
 }
 
 /// The value `name` of the key open as `h` set to `value`'s type and bytes exactly
-/// (`RegSetValueExW`).
+/// (`NtSetValueKey`: `RegSetValueExW` may add a NUL to a string that has none, reading past the
+/// data to decide).
 fn set_value(h: &RegKeyHandle, name: &str, value: &RegValue) -> SysResult<()> {
-    use windows_sys::Win32::System::Registry::RegSetValueExW;
-    let wide = reg_name(name)?;
+    use windows_sys::Wdk::System::Registry::NtSetValueKey;
+    use windows_sys::Win32::Foundation::{RtlNtStatusToDosError, UNICODE_STRING};
+    let mut wide = reg_name(name)?;
+    wide.pop();
+    let bytes = u16::try_from(wide.len() * 2).map_err(|_| invalid("a value's name too long"))?;
+    let unicode = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: wide.as_mut_ptr(),
+    };
     let len = u32::try_from(value.data.len()).map_err(|_| invalid("a value too large"))?;
-    // SAFETY: an open key, a NUL-terminated name; the data is `len` bytes.
-    let r = unsafe { RegSetValueExW(h.0, wide.as_ptr(), 0, value.kind, value.data.as_ptr(), len) };
-    if r != 0 {
-        return Err(win_error(r, "a value couldn't be written"));
+    // SAFETY: an open key; `unicode` points into `wide`, alive for the call; the data is `len`
+    // bytes.
+    let status = unsafe {
+        NtSetValueKey(
+            h.0,
+            &unicode,
+            0,
+            value.kind,
+            value.data.as_ptr().cast(),
+            len,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "a value couldn't be written"));
     }
     Ok(())
 }
