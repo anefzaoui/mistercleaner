@@ -983,6 +983,22 @@ pub fn locale_hidden(v: &str) -> String {
         None => hidden.to_string(),
     }
 }
+
+/// The keyboard layouts: the session's (Windows' own list), else the user's settings (where a
+/// session has no input desktop, such as a remote command).
+pub fn keyboard_row(session: &[String], m: &More) -> Row {
+    let list = if session.is_empty() {
+        &m.input_languages
+    } else {
+        session
+    };
+    if list.is_empty() {
+        Row::missing("Keyboard layouts", "none set for this user")
+    } else {
+        by_place("Keyboard layouts", list, "; ")
+    }
+    .hint("The keyboard layouts this user switches between, in order.")
+}
 pub fn language_rows(m: &More) -> Vec<Row> {
     vec![
         if m.ui_languages.is_empty() {
