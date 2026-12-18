@@ -62,3 +62,14 @@ pub struct DefenderReg {
     pub updated: Option<i64>,
 }
 
+/// Crash dumps (`CrashControl`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CrashDump {
+    pub kind: Option<u32>,
+    pub filter_pages: Option<u32>,
+    pub file: Option<String>,
+    /// Where small dumps go.
+    pub minidump_dir: Option<String>,
+    pub restart: Option<u32>,
+}
+
