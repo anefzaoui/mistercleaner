@@ -186,12 +186,12 @@ fn parts_refuse_what_isnt_one_files_full_path() {
 
 #[test]
 fn parts_read_a_path_as_windows_does() {
-    let p = Parts::of(Path::new(r"c:/Users\Profile\notes. . \x.txt")).unwrap();
+    let p = Parts::of(Path::new(r"c:/Data\Profile\notes. . \x.txt")).unwrap();
     assert_eq!(p.root, PathBuf::from(r"C:\"));
-    assert_eq!(p.names, ["Users", "Profile", "notes", "x.txt"]);
+    assert_eq!(p.names, ["Data", "Profile", "notes", "x.txt"]);
     assert_eq!(
         p.verbatim(),
-        PathBuf::from(r"\\?\C:\Users\Profile\notes\x.txt")
+        PathBuf::from(r"\\?\C:\Data\Profile\notes\x.txt")
     );
     // A `\\?\` path is taken as written: its trailing dot stays.
     let v = Parts::of(Path::new(r"\\?\C:\Profile\odd.")).unwrap();
