@@ -140,6 +140,9 @@ impl Sampler {
         let spawned = std::thread::Builder::new()
             .name("sysinfo-live".into())
             .spawn(move || {
+                // A drive with no media fails quietly, never with Windows' "No Disk" box.
+                #[cfg(windows)]
+                crate::win32::quiet_thread_errors();
                 let shared = running.0.clone();
                 // Caught as the crash reports know (caught.rs): logged, no report; `running`
                 // goes back to false either way, so the next frame starts a new reader.
