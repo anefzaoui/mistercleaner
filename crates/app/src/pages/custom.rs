@@ -382,12 +382,19 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         Some(Row::Item { label, .. }) => label.clone(),
         None => String::new(),
     };
+    // An item's box ticked or not, for screen readers (a heading has none: its icon ticks).
+    let checked = |id: usize| match place.get(&id).map(|i| (&rows[*i], *i)) {
+        Some((Row::Item { .. }, i)) => ticks.get(i).copied(),
+        _ => None,
+    };
     let list = List {
         id: tree_id(tab_ix),
+        label: ["Windows", "Applications"][tab_ix.min(1)],
         geo,
         rows: &ids,
         levels: &levels,
         check_box: &check_box,
+        checked: &checked,
         name: &name,
         menu: &[
             Command::Check,
