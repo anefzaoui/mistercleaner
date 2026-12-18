@@ -152,6 +152,8 @@ pub struct ListState {
     pub dev_header: Option<(usize, Look)>,
     /// Where the list's column headers were drawn this frame (their cells together).
     header_rect: Option<Rect>,
+    /// The sort changed: the focused row is brought into view where the sort put it.
+    reveal: bool,
 }
 
 /// A sort worked out: kept until the sort or the rows change.
@@ -208,6 +210,7 @@ impl ListState {
             sorted: None,
             dev_header: None,
             header_rect: None,
+            reveal: false,
         }
     }
 
@@ -220,6 +223,10 @@ impl ListState {
             && s.ids == ids
         {
             return s.order.clone();
+        }
+        // A new sort of the same list (not new rows): the focused row may have moved out of view.
+        if self.sorted.as_ref().is_some_and(|s| s.sort != self.sort) {
+            self.reveal = true;
         }
         let order = sort::order(ids, self.sort, key);
         self.sorted = Some(SortedRows {
@@ -369,6 +376,10 @@ pub fn show(
     }
     st.shown.clear();
     st.shown.extend_from_slice(list.rows);
+    // Re-sorted: the focused row stays in view, as a Windows list keeps it.
+    if std::mem::take(&mut st.reveal) {
+        st.scroll_to = st.sel.focus_in(list.rows);
+    }
     st.dev_rows = (g.rows.top(), g.row_h);
 
     let resp = ui.interact(g.area, list.id, Sense::click_and_drag());
