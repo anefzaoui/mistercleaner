@@ -790,10 +790,15 @@ fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
     for root in buf[..n].split(|&c| c == 0).filter(|r| !r.is_empty()) {
         let mut w = root.to_vec();
         w.push(0);
+        // Fixed, removable and RAM drives. Never a network drive (its space would be asked of
+        // another computer, which can hang) nor an optical one (asking spins the disc up).
         // SAFETY: `w` is NUL-terminated.
-        if unsafe { GetDriveTypeW(w.as_ptr()) } != DRIVE_FIXED {
-            continue;
-        }
+        let kind = match unsafe { GetDriveTypeW(w.as_ptr()) } {
+            DRIVE_FIXED => DriveKind::Fixed,
+            DRIVE_REMOVABLE => DriveKind::Removable,
+            DRIVE_RAMDISK => DriveKind::Ram,
+            _ => continue,
+        };
         let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
         // SAFETY: `w` is NUL-terminated; the three numbers are written.
         if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
@@ -822,6 +827,7 @@ fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
             .to_string();
         out.push(mcl_sysinfo::live::Volume {
             letter,
+            kind,
             label: if ok { text(&label) } else { String::new() },
             file_system: if ok { text(&fs) } else { String::new() },
             total,
