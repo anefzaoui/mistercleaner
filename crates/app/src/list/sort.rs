@@ -37,6 +37,34 @@ impl Key {
     }
 }
 
+/// A sort key for `s` where Windows can't make one (another system, or Windows refusing): its
+/// letters in lower case (Unicode's, a character at a time) and each run of digits by value
+/// (its length, then its digits, leading zeros left out), digits before letters. Accented
+/// letters sort after the plain ones here.
+pub fn plain_key(s: &str) -> Vec<u8> {
+    let mut key = Vec::new();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            let mut digits = String::from(c);
+            while let Some(d) = chars.next_if(|d| d.is_ascii_digit()) {
+                digits.push(d);
+            }
+            let digits = digits.trim_start_matches('0');
+            // 1: before every letter's byte; the length first, so 10 comes after 9.
+            key.push(1);
+            key.push(u8::try_from(digits.len()).unwrap_or(u8::MAX));
+            key.extend_from_slice(digits.as_bytes());
+        } else {
+            for l in c.to_lowercase() {
+                let mut buf = [0u8; 4];
+                key.extend_from_slice(l.encode_utf8(&mut buf).as_bytes());
+            }
+        }
+    }
+    key
+}
+
 /// The sort after a click on column `col`'s header: ascending, then descending, then none.
 pub fn cycle(sort: Option<(usize, bool)>, col: usize) -> Option<(usize, bool)> {
     match sort {
