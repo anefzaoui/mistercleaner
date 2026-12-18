@@ -1041,12 +1041,14 @@ impl Loader {
     }
 
     /// The same loader resolving items with `resolve` (tests).
+    #[cfg(test)]
     pub fn resolving_with(mut self, resolve: fn(&Known) -> Vec<Source>) -> Self {
         self.resolve = resolve;
         self
     }
 
     /// The same loader starting its thread with `spawn` (tests).
+    #[cfg(test)]
     pub fn spawning_with(mut self, spawn: Spawn) -> Self {
         self.spawn = spawn;
         self
