@@ -1774,3 +1774,115 @@ unsafe fn sid_text(sid: windows_sys::Win32::Security::PSID) -> SysResult<String>
     // SAFETY: the string just allocated, used only here.
     Ok(unsafe { super::take_local_string(s) })
 }
+
+/// The owner and access rule of the entry open as `h` (with `READ_CONTROL`).
+fn read_rule(h: &OwnedHandle) -> SysResult<Rule> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        ACL, ACL_SIZE_INFORMATION, AclSizeInformation, DACL_SECURITY_INFORMATION, GetAce,
+        GetAclInformation, GetSecurityDescriptorControl, OWNER_SECURITY_INFORMATION,
+        SE_DACL_PROTECTED,
+    };
+    let (mut owner, mut dacl, mut sd) =
+        (std::ptr::null_mut(), std::ptr::null_mut::<ACL>(), std::ptr::null_mut());
+    // SAFETY: an open handle; `owner` and `dacl` point into `sd`, LocalAlloc'd, freed below.
+    let r = unsafe {
+        GetSecurityInfo(
+            h.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if r != 0 {
+        return Err(win_error(r, "its access rule couldn't be read"));
+    }
+    /// Frees the descriptor however the reading ends.
+    struct Freed(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR);
+    impl Drop for Freed {
+        fn drop(&mut self) {
+            // SAFETY: the descriptor GetSecurityInfo allocated, freed once.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+    let _freed = Freed(sd);
+    let (mut control, mut revision) = (0u16, 0u32);
+    // SAFETY: the descriptor just read.
+    unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) };
+    // SAFETY: the owner SID inside `sd`, alive until it is freed.
+    let owner = unsafe { sid_text(owner) }?;
+    let protected = control & SE_DACL_PROTECTED != 0;
+    if dacl.is_null() {
+        return Ok(Rule {
+            owner,
+            dacl: None,
+            protected,
+        });
+    }
+    let mut size = ACL_SIZE_INFORMATION {
+        AceCount: 0,
+        AclBytesInUse: 0,
+        AclBytesFree: 0,
+    };
+    // SAFETY: the DACL inside `sd`; `size` is the class's structure.
+    if unsafe {
+        GetAclInformation(
+            dacl,
+            (&raw mut size).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    } == 0
+    {
+        return Err(last_error("its access rule couldn't be read"));
+    }
+    let mut aces = Vec::new();
+    for i in 0..size.AceCount {
+        let mut p = std::ptr::null_mut();
+        // SAFETY: the DACL inside `sd`, an index below its count; `p` points into it.
+        if unsafe { GetAce(dacl, i, &mut p) } == 0 {
+            return Err(last_error("its access rule couldn't be read"));
+        }
+        let p = p.cast::<u8>();
+        // SAFETY: an ACE starts with its header (type, flags, size), then its mask; the size
+        // covers the whole entry, which lies inside the DACL.
+        let entry = unsafe {
+            let len = u16::from_le_bytes([*p.add(2), *p.add(3)]) as usize;
+            std::slice::from_raw_parts(p, len.max(8))
+        };
+        let (kind, flags) = (entry[0], entry[1]);
+        let mask = file_rights(u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]));
+        // Where the SID starts: after the mask, and for an object entry after its flags and
+        // the object types they say are there.
+        let sid_at = match kind {
+            0x05 | 0x06 | 0x0B | 0x0C => {
+                let object_flags = entry
+                    .get(8..12)
+                    .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                12 + 16 * (object_flags & 1) as usize + 16 * ((object_flags >> 1) & 1) as usize
+            }
+            _ => 8,
+        };
+        if sid_at + 8 > entry.len() {
+            return Err(SysError::new(ErrorKind::AccessDenied, "an access rule entry that can't be read"));
+        }
+        // SAFETY: the SID inside the entry, which lies inside `sd`.
+        let sid = unsafe { sid_text(p.add(sid_at).cast()) }?;
+        aces.push(Ace {
+            kind,
+            flags,
+            mask,
+            sid,
+        });
+    }
+    Ok(Rule {
+        owner,
+        dacl: Some(aces),
+        protected,
+    })
+}
