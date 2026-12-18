@@ -78,3 +78,23 @@ fn windows_item(label: &str) -> Option<Known> {
     })
 }
 
+/// Gives the Windows tab's rows their icons: Windows' own programs' groups and the Windows items
+/// with an icon that fits. Their paths keep their `%Variables%`: this Windows' own, expanded when
+/// the icon is looked for.
+pub fn windows(rows: &mut [Row]) {
+    for row in rows {
+        match row {
+            Row::Group { name, icon, .. } => *icon = windows_group(name),
+            Row::Item {
+                group, label, icon, ..
+            } => {
+                // Edge's and Internet Explorer's items are parts of them: their group shows the
+                // icon.
+                if !matches!(group.as_str(), "Microsoft Edge" | "Internet Explorer") {
+                    *icon = windows_item(label);
+                }
+            }
+        }
+    }
+}
+
