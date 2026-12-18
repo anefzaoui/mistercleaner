@@ -3309,7 +3309,9 @@ pub mod icon {
     /// Where the shell takes `path`'s icon from: a file and an index, as for `from_file`.
     pub fn shell_icon_location(path: &Path) -> Option<(PathBuf, i32)> {
         let fi = file_info(path, SHGFI_ICONLOCATION)?;
-        let file = until_nul(&fi.szDisplayName);
+        // A copy first: SHFILEINFOW is packed on 32-bit Windows, where a reference to its field
+        // may be unaligned (E0793).
+        let file = until_nul(&{ fi.szDisplayName });
         (!file.is_empty()).then(|| (PathBuf::from(file), fi.iIcon))
     }
 
