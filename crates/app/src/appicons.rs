@@ -121,6 +121,7 @@ impl Stock {
             Stock::Key => 81,
             Stock::World => 13,
             Stock::Warning => 78,
+            Stock::Shield => 77,
         }
     }
 }
