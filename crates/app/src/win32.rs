@@ -773,10 +773,13 @@ fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
 
 /// Each drive letter on a fixed disk, with its size and free space.
 fn live_volumes() -> Vec<mcl_sysinfo::live::Volume> {
+    use mcl_sysinfo::live::DriveKind;
     use windows_sys::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
     };
+    const DRIVE_REMOVABLE: u32 = 2;
     const DRIVE_FIXED: u32 = 3;
+    const DRIVE_RAMDISK: u32 = 6;
     let mut buf = [0u16; 512];
     // SAFETY: `buf` holds 512 characters.
     let n = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) } as usize;
