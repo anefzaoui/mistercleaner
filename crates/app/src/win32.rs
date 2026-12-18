@@ -5081,8 +5081,10 @@ mod tests {
             let got = with_com(|| {
                 // SAFETY: a COM call with its documented arguments; it fails, as the class
                 // isn't registered.
-                unsafe { CoCreateInstance::<_, IUnknown>(&NOT_REGISTERED, None, CLSCTX_INPROC_SERVER) }
-                    .map(drop)
+                unsafe {
+                    CoCreateInstance::<_, IUnknown>(&NOT_REGISTERED, None, CLSCTX_INPROC_SERVER)
+                }
+                .map(drop)
             });
             // COM has ended on this thread: the error is read and dropped here.
             let e = got.expect_err("an unregistered class");
