@@ -155,6 +155,10 @@ impl Kind {
 
 /// Where a list still shows a bundled or generic icon instead of the item's own, and why. It
 /// can only shrink: a test holds its length, so a new use has to be argued in review (REVIEW.md).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "a list for review, held by tests")
+)]
 pub const GENERIC_USES: &[(&str, &str)] = &[
     (
         "Custom Clean's Windows and Applications tabs",
