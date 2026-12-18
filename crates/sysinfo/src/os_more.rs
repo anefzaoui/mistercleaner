@@ -509,3 +509,22 @@ pub fn ole_date(days: f64) -> Option<i64> {
     }
     Some(((days - 25569.0) * 86400.0).round() as i64)
 }
+
+// ---- How they read ----
+
+/// Security Center's antivirus state: "on, up to date".
+pub fn antivirus_text(state: i64) -> String {
+    let on = match (state >> 12) & 0xF {
+        1 => "on",
+        0 | 2 => "off",
+        3 => "snoozed",
+        _ => "state unknown",
+    };
+    let fresh = if (state >> 4) & 0xF == 0 {
+        "up to date"
+    } else {
+        "out of date"
+    };
+    format!("{on}, {fresh}")
+}
+
