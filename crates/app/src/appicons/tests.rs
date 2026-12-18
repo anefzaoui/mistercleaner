@@ -958,6 +958,53 @@ fn an_extensions_icon_loads_at_the_size_asked() {
     }
 }
 
+/// A junction at `link` to `target`, made as `mklink /J` does (no window: the test's console).
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    let made = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(made);
+}
+
+/// A file is checked where it really is, on the handle it is read from: a junction swapped in
+/// for a folder after the manifest's path passed its check leads out of the folder, and gives
+/// nothing; a link as the file itself gives nothing either.
+#[cfg(windows)]
+#[test]
+fn a_link_swapped_in_after_the_check_leads_nowhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ext = tmp.path().join("ext");
+    let outside = tmp.path().join("outside");
+    png(&ext.join("i").join("a.png"), 16);
+    png(&outside.join("a.png"), 16);
+    std::fs::write(ext.join("manifest.json"), r#"{"icons": {"16": "i/a.png"}}"#).unwrap();
+    let r = root(&ext);
+    let file = inside(r.dir(), "i/a.png").expect("the path as written stays inside");
+    assert!(png_file(&r, &file).is_some());
+    // Now `i` becomes a junction to a folder outside, after the check.
+    std::fs::remove_dir_all(ext.join("i")).unwrap();
+    junction(&ext.join("i"), &outside);
+    assert!(
+        ext.join("i").join("a.png").is_file(),
+        "the junction leads out"
+    );
+    assert!(png_file(&r, &file).is_none());
+    assert!(r.read(&file, MAX_IMAGE_FILE).is_none());
+    assert!(extension_icon(&r, 16).is_none());
+    // The folder itself a junction: refused as a folder to read from.
+    let link = tmp.path().join("link");
+    junction(&link, &outside);
+    assert!(Root::new(&link).is_none());
+}
+
 }
 
 // ---- The system's own icons, read for real (Windows). ----
