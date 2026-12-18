@@ -484,3 +484,21 @@ fn windows_7_says_it_doesnt_report_pci_express_links() {
         "not reported on Windows 7"
     );
 }
+
+/// Before its reader answers, or when it failed or took too long, the page says which.
+#[test]
+fn before_its_reader_answers_the_motherboard_page_says_why() {
+    use crate::summary::{Got, NOT_READ, READING, TIMED_OUT};
+    for (got, why) in [
+        (Got::Reading, READING),
+        (Got::Failed, NOT_READ),
+        (Got::TimedOut, TIMED_OUT),
+    ] {
+        let p = board::page_of(got);
+        assert_eq!(p.id, "motherboard");
+        let text = crate::copy::page_text(&p, false);
+        for line in ["Model", "Firmware", "PCI devices"] {
+            assert!(text.contains(&format!("{line}: {why}")), "{text}");
+        }
+    }
+}
