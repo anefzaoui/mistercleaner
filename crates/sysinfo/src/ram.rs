@@ -446,7 +446,10 @@ fn modules(f: &RamFacts) -> Vec<Section> {
                 what,
             )
             .icons(icons)
-            .source(FIRMWARE),
+            .source(FIRMWARE)
+            .column_keys(2, filled(&|m| m.size.map(|b| b as f64)))
+            .column_keys(5, filled(&|m| m.rank.map(f64::from)))
+            .column_keys(6, filled(&|m| m.voltage.map(f64::from))),
         ),
         Section::new("Speed and maker").table(speed_table),
     ]
