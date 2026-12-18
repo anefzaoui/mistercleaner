@@ -478,10 +478,10 @@ impl State {
         self.live.seen(ctx);
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
         if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
-            self.os.forget();
-            self.os_slow.forget();
-            self.ram.forget();
-            self.board.forget();
+            self.os.forget(READ_LIMIT);
+            self.os_slow.forget(WMI_LIMIT);
+            self.ram.forget(READ_LIMIT);
+            self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
         match id {
