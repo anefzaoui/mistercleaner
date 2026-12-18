@@ -705,7 +705,7 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
         .filter(|(s, _)| *s >= px)
         .min_by_key(|(s, _)| *s)
         .or_else(|| icons.iter().max_by_key(|(s, _)| *s))?;
-    let file = dir.join(pick.1.trim_start_matches(['/', '\\']));
+    let file = inside(&dir, &pick.1)?;
     file.is_file().then_some(file)
 }
 
