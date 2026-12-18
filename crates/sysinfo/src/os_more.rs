@@ -741,3 +741,127 @@ pub fn firmware_key_row(m: &More) -> Row {
     .hint("PCs sold with Windows 8 and later keep their Windows key in the firmware (the MSDM table).")
 }
 
+/// Antivirus, Defender, the firewall and SmartScreen.
+pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool) -> Vec<Row> {
+    let mut rows = Vec::new();
+    rows.push(
+        match slow.get().map(|s| &s.antivirus) {
+            Some(Ok(list)) if list.is_empty() => Row::new("Antivirus", "none registered"),
+            Some(Ok(list)) => Row::new(
+                "Antivirus",
+                list.iter()
+                    .map(|a| match a.state {
+                        Some(st) => format!("{}: {}", a.name, antivirus_text(st)),
+                        None => a.name.clone(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            ),
+            Some(Err(WmiError::Missing)) => Row::missing(
+                "Antivirus",
+                "Security Center isn't on this edition (Windows Server)",
+            ),
+            Some(Err(e)) => Row::missing("Antivirus", e.why()),
+            None => Row::missing("Antivirus", slow.why()),
+        }
+        .hint("The antivirus programs Windows' Security Center knows, and their state."),
+    );
+    let onoff = |b: Option<bool>| b.map(|b| if b { "on" } else { "off" }.to_string());
+    let d = &m.defender;
+    match slow.get().map(|s| &s.defender) {
+        Some(Ok(Some(w))) => {
+            let on = match (w.service, w.antivirus) {
+                (Some(false), _) => Some("off".to_string()),
+                (_, Some(a)) => onoff(Some(a)),
+                _ => None,
+            };
+            rows.push(row("Microsoft Defender", on, "not reported"));
+            rows.push(row(
+                "Real-time protection",
+                onoff(w.realtime),
+                "not reported",
+            ));
+            rows.push(row("Tamper protection", onoff(w.tamper), "not reported"));
+            rows.push(row(
+                "Defender signatures",
+                w.signatures.clone().map(|v| match w.updated {
+                    Some(t) if m.read_at >= t => format!("{v}, {} old", age(m.read_at - t)),
+                    _ => v,
+                }),
+                "not reported",
+            ));
+            rows.push(row("Defender engine", w.engine.clone(), "not reported"));
+            rows.push(row("Defender version", w.product.clone(), "not reported"));
+        }
+        state => {
+            // Windows 7's antispyware Defender, or where WMI can't tell: the registry.
+            let why = match state {
+                Some(Err(e)) if !win7 => e.why(),
+                Some(_) => "not reported".to_string(),
+                None => slow.why().to_string(),
+            };
+            rows.push(if d.off_by_policy {
+                Row::new("Microsoft Defender", "off (set by a policy)")
+            } else if d.signatures.is_some() {
+                Row::new(
+                    "Microsoft Defender",
+                    if win7 {
+                        "installed (antispyware only on Windows 7)"
+                    } else {
+                        "installed"
+                    },
+                )
+            } else {
+                Row::missing("Microsoft Defender", why.clone())
+            });
+            rows.push(row(
+                "Real-time protection",
+                d.realtime_off
+                    .map(|off| if off { "off" } else { "on" }.to_string()),
+                &why,
+            ));
+            rows.push(row(
+                "Defender signatures",
+                d.signatures.clone().map(|v| match d.updated {
+                    Some(t) if m.read_at >= t => format!("{v}, {} old", age(m.read_at - t)),
+                    _ => v,
+                }),
+                &why,
+            ));
+            rows.push(row("Defender engine", d.engine.clone(), &why));
+        }
+    }
+    for ((name, ..), fw) in PROFILES.iter().zip(&m.firewall) {
+        let label = format!("Firewall, {}", name.to_lowercase());
+        rows.push(match fw.on {
+            Some(on) => Row::new(
+                label,
+                format!(
+                    "{}{}",
+                    if on { "on" } else { "off" },
+                    if fw.by_policy {
+                        " (set by a policy)"
+                    } else {
+                        ""
+                    }
+                ),
+            ),
+            None => Row::new(label, "on (the default)"),
+        });
+    }
+    rows.push(if win7 {
+        Row::missing(
+            "SmartScreen",
+            "not for programs on Windows 7 (Internet Explorer's own only)",
+        )
+    } else {
+        row(
+            "SmartScreen",
+            smartscreen_text(m.smartscreen.as_deref(), m.smartscreen_policy),
+            "on (the default)",
+        )
+        .hint("Windows' check of programs downloaded from the internet.")
+    });
+    rows
+}
+
