@@ -14,31 +14,35 @@ use std::cmp::Ordering;
 pub enum Key {
     /// A number: sizes in bytes, counts, times.
     Num(f64),
-    /// Text, as its sort key ([`Key::text`]), compared byte by byte.
-    Text(Vec<u8>),
+    /// Text, sorted by its sort key ([`text_keys`]).
+    Text(String),
     /// No value: after every row that has one, in both directions.
     Missing,
 }
 
 impl Key {
-    /// Text as it sorts, its key worked out once, here: Windows' sort key for the user's
-    /// language (`win32::sort_key`), else ours ([`plain_key`]).
+    /// Text, its sort key worked out with the other rows' ([`text_keys`]).
     pub fn text(s: &str) -> Key {
-        #[cfg(windows)]
-        if let Some(key) = crate::win32::sort_key(s) {
-            return Key::Text(key);
-        }
-        Key::Text(plain_key(s))
+        Key::Text(s.to_owned())
     }
+}
 
-    /// Two keys of rows that both have a value: numbers by value, text by its letters; a
-    /// number before text, should a column hold both.
-    fn cmp_present(&self, other: &Key) -> Ordering {
+/// A row's value as compared: text by its sort key's bytes.
+enum Sorted {
+    Num(f64),
+    Text(Vec<u8>),
+    Missing,
+}
+
+impl Sorted {
+    /// Two keys of rows that both have a value: numbers by value, text by its key; a number
+    /// before text, should a column hold both.
+    fn cmp_present(&self, other: &Sorted) -> Ordering {
         match (self, other) {
-            (Key::Num(a), Key::Num(b)) => a.total_cmp(b),
-            (Key::Text(a), Key::Text(b)) => a.cmp(b),
-            (Key::Num(_), Key::Text(_)) => Ordering::Less,
-            (Key::Text(_), Key::Num(_)) => Ordering::Greater,
+            (Sorted::Num(a), Sorted::Num(b)) => a.total_cmp(b),
+            (Sorted::Text(a), Sorted::Text(b)) => a.cmp(b),
+            (Sorted::Num(_), Sorted::Text(_)) => Ordering::Less,
+            (Sorted::Text(_), Sorted::Num(_)) => Ordering::Greater,
             _ => Ordering::Equal,
         }
     }
