@@ -134,38 +134,39 @@ impl Sampler {
         {
             return;
         }
-        #[cfg(windows)]
-        {
-            let shared = self.shared.clone();
-            let ctx = ctx.clone();
-            let spawned = std::thread::Builder::new()
-                .name("sysinfo-live".into())
-                .spawn(move || {
-                    let mut reader = crate::win32::LiveReader::new();
-                    loop {
-                        let idle = shared
-                            .seen
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .elapsed();
-                        if idle > STOP_AFTER {
-                            shared.running.store(false, Ordering::Release);
-                            break;
-                        }
-                        let now = reader.sample();
-                        {
-                            let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
-                            l.0 += 1;
-                            l.1 = Some(now);
-                        }
-                        ctx.request_repaint();
-                        std::thread::sleep(SAMPLE_EVERY);
+        let running = Running(self.shared.clone());
+        let make = self.make;
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("sysinfo-live".into())
+            .spawn(move || {
+                let shared = running.0.clone();
+                // Caught as the crash reports know (caught.rs): logged, no report; `running`
+                // goes back to false either way, so the next frame starts a new reader.
+                let ended = crate::caught::catch(|| sample_while_seen(&shared, make, &ctx));
+                if let Err(payload) = ended {
+                    let n = shared.failures.fetch_add(1, Ordering::AcqRel) + 1;
+                    tracing::error!(
+                        "System Info: reading the live values failed ({n} of {MAX_FAILURES} \
+                         times): a panic ({})",
+                        crate::caught::text(payload.as_ref())
+                    );
+                    if n >= MAX_FAILURES {
+                        // Given up: the pages say the values couldn't be read.
+                        let mut latest = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+                        let failed = Live {
+                            failed: true,
+                            ..Live::default()
+                        };
+                        *latest = (latest.0 + 1, Some(failed));
                     }
-                });
-            if let Err(e) = spawned {
-                self.shared.running.store(false, Ordering::Release);
-                tracing::warn!("System Info couldn't start reading its live values: {e}");
-            }
+                    ctx.request_repaint();
+                }
+                drop(running);
+            });
+        if let Err(e) = spawned {
+            // The closure, and the guard in it, are gone: `running` is false again.
+            tracing::warn!("System Info couldn't start reading its live values: {e}");
         }
     }
 
