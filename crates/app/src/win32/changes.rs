@@ -2910,6 +2910,7 @@ impl System for Win32System {
         let before = listed()?;
         // System Restore off: the method's status, or its error (`HRESULT_FROM_WIN32`) when the
         // WMI provider raises it, as Windows 10 does.
+        let asked = std::time::Instant::now();
         let status = match request_restore_point(description) {
             Ok(status) => status,
             Err(e) if e.code().0 as u32 == 0x8007_0000 | ERROR_SERVICE_DISABLED => {
@@ -2925,24 +2926,40 @@ impl System for Win32System {
             return Err(win_error(status, "the restore point couldn't be made"));
         }
         // Made: a point listed now and not before, with this description. Windows 8 and later
-        // take the request and make nothing when a point is less than a day old.
-        let after = listed()?;
-        after
-            .iter()
-            .filter(|(n, text)| text == description && !before.iter().any(|(b, _)| b == n))
-            .map(|&(n, _)| n)
-            .max()
-            .map(|n| RestorePoint {
-                sequence: u64::from(n),
-            })
-            .ok_or_else(|| {
-                SysError::new(
+        // take the request at once and make nothing when a point is less than a day old; a point
+        // made (which took the time of a volume snapshot) may be listed a little later, so it is
+        // looked for again for up to a minute.
+        let made = |after: &[Point]| {
+            after
+                .iter()
+                .filter(|(n, text)| text == description && !before.iter().any(|(b, _)| b == n))
+                .map(|&(n, _)| n)
+                .max()
+        };
+        let worked = asked.elapsed() >= RESTORE_POINT_WORK;
+        let looked = std::time::Instant::now();
+        loop {
+            if let Some(n) = made(&listed()?) {
+                return Ok(RestorePoint {
+                    sequence: u64::from(n),
+                });
+            }
+            if !worked || looked.elapsed() >= RESTORE_POINT_LISTED {
+                return Err(SysError::new(
                     ErrorKind::Other,
                     "Windows made no new restore point (one a day)",
-                )
-            })
+                ));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
     }
 }
+
+/// A request answered sooner than this is Windows' daily limit: no point is waited for.
+const RESTORE_POINT_WORK: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long a restore point Windows made is waited for in its list.
+const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(60);
 
 #[cfg(test)]
 mod tests;
