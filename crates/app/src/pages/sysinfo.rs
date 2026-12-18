@@ -1000,6 +1000,16 @@ mod tests {
                 .iter()
                 .any(|(place, _)| *place == "System Info's processor")
         );
+        let av = item_known(&icon::security_program(Some(r"C:\Program Files\AV\av.exe"))).unwrap();
+        assert_eq!(av.exe.as_deref(), Some(r"C:\Program Files\AV\av.exe"));
+        assert_eq!(av.stock, Some(Stock::Shield));
+        let none = item_known(&icon::security_program(None)).unwrap();
+        assert_eq!((none.exe, none.stock), (None, Some(Stock::Shield)));
+        assert!(
+            crate::appicons::GENERIC_USES
+                .iter()
+                .any(|(place, _)| *place == "System Info's antivirus without a program file")
+        );
         assert!(item_known("volume:tape:F:\\").is_none());
         assert!(item_known("something else").is_none());
     }
