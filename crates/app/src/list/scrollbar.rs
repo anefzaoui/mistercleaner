@@ -163,3 +163,16 @@ pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &
     }
 }
 
+/// A scroll bar arrow's pixel runs (dx, dy, length) from its point, pointing up.
+const ARROW_RUNS: &[(f32, f32, f32)] = &[
+    (0.0, 0.0, 1.0),
+    (-1.0, 1.0, 3.0),
+    (-2.0, 2.0, 5.0),
+    (-3.0, 3.0, 3.0),
+    (1.0, 3.0, 3.0),
+    (-3.0, 4.0, 2.0),
+    (2.0, 4.0, 2.0),
+    (-3.0, 5.0, 1.0),
+    (3.0, 5.0, 1.0),
+];
+
