@@ -626,7 +626,7 @@ pub fn show(
         None => None,
     };
     if st.dev_tip {
-        out.tip = hovered.map(|i| list.rows[i]);
+        out.tip = hovered.and_then(|i| list.rows.get(i).copied());
     }
     let caret_shown = keys_used && has_keys;
     let focus_idx = st.sel.focus_in(list.rows);
