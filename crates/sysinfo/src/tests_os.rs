@@ -139,7 +139,7 @@ impl OsSystem for Fake {
     }
     fn wmi_call(&self, _namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError> {
         assert_eq!(method, "IsReady");
-        assert!(path.contains("Win32_Tpm"));
+        assert_eq!(path, "Win32_Tpm=@", "the object's path in its namespace");
         Ok(row(&[("IsReady", Wmi::Bool(true))]))
     }
 }
@@ -243,6 +243,7 @@ fn win11() -> Fake {
         "Win32_Tpm".into(),
         Ok(vec![row(&[
             ("__PATH", Wmi::Text(r"\\PC\root\CIMV2\Security\MicrosoftTpm:Win32_Tpm=@".into())),
+            ("__RELPATH", Wmi::Text("Win32_Tpm=@".into())),
             ("SpecVersion", Wmi::Text("2.0, 0, 1.59".into())),
             ("ManufacturerIdTxt", Wmi::Text("INTC".into())),
             ("ManufacturerVersion", Wmi::Text("600.18.0.0".into())),
