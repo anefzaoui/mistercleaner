@@ -35,6 +35,17 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+A change to Windows calls (`win32.rs`), a dependency or the build's settings is also built for
+Windows 7 ([docs/windows-7.md](../../../docs/windows-7.md)): its x86 check compiles 32-bit, where
+a reference into a struct only 32-bit Windows packs is an error, and the import check fails on a
+function Windows 7 SP1 lacks (CI's `windows-7` job runs both).
+
+```
+tools/win7/cargo.ps1 -Arch x86 check --locked --workspace --all-targets
+tools/win7/cargo.ps1 -Arch x64 build --locked --release -p mcl-app
+python -I tools/ci/win7_imports.py check <target folder>/x86_64-win7-windows-msvc/release
+```
+
 A test that fails now and then is a bug: never rerun it until it passes. Find why, or delete it
 and say why.
 
