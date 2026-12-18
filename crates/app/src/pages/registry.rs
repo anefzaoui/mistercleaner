@@ -178,7 +178,21 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::StrokeKind::Inside,
     );
     px(ui, o.x + 331.0, o.y + 149.0, 666.0, 1.0, t.panel_border);
-    for &(title, x) in COLUMNS.iter().skip(1) {
+    // The titles sort (#111), each cell between its dividers; the check box's column doesn't.
+    let columns: Vec<list::Column> = COLUMNS
+        .iter()
+        .skip(1)
+        .enumerate()
+        .map(|(i, &(_, x))| {
+            let next = COLUMNS.get(i + 2).map_or(LAST_DIVIDER, |c| c.1);
+            list::Column {
+                rect: Rect::from_min_max(at(x + 1.0, 116.0), at(next, 149.0)),
+                sortable: true,
+            }
+        })
+        .collect();
+    let cells = list::header(ui, issues_id(), &columns, &mut st.registry_issues);
+    for (cell, &(title, x)) in cells.iter().zip(COLUMNS.iter().skip(1)) {
         px(ui, o.x + x, o.y + 116.0, 1.0, 33.0, t.panel_border);
         text::draw(
             ui,
