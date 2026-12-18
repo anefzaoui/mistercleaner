@@ -346,7 +346,11 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
     let tab_ix = st.custom_tab;
     let (rows, ticks) = st.custom.rows(tab);
-    let ids: Vec<usize> = (0..rows.len()).collect();
+    // The list knows rows by their ids; the page by their places.
+    let ids = tree_keys(rows);
+    let place: std::collections::HashMap<usize, usize> =
+        ids.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+    let row_of = |id: usize| place.get(&id).and_then(|i| rows.get(*i));
     let levels: Vec<u8> = rows
         .iter()
         .map(|r| u8::from(matches!(r, Row::Item { .. })))
@@ -362,7 +366,7 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     };
     // An item's box (12 px, a pixel of slack around it, the row's height); a heading's icon,
     // which ticks its group.
-    let check_box = |id: usize, r: Rect| match rows.get(id) {
+    let check_box = |id: usize, r: Rect| match row_of(id) {
         Some(Row::Item { .. }) => Some(Rect::from_min_max(
             pos2(o.x + CHECK_X - 1.0, r.top()),
             pos2(o.x + CHECK_X + CHECK_W + 1.0, r.bottom()),
@@ -373,7 +377,7 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         )),
         None => None,
     };
-    let name = |id: usize| match rows.get(id) {
+    let name = |id: usize| match row_of(id) {
         Some(Row::Group { name, .. }) => name.clone(),
         Some(Row::Item { label, .. }) => label.clone(),
         None => String::new(),
@@ -396,7 +400,10 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     let state = &mut st.custom_lists[tab_ix];
     let out = list::show(ui, state, &list, |ui, row| {
         let y = row.rect.top() - o.y;
-        match &rows[row.id] {
+        let Some(&i) = place.get(&row.id) else {
+            return;
+        };
+        match &rows[i] {
             Row::Group { name, kind, icon } => {
                 // A program's group shows the program's own icon; a group of a kind, ours.
                 match icon {
@@ -418,7 +425,7 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
                 label: name, icon, ..
             } => {
                 let layout = item_layout(icon.is_some());
-                let on = ticks.get(row.id).copied().unwrap_or(false);
+                let on = ticks.get(i).copied().unwrap_or(false);
                 px(
                     ui,
                     o.x + CHECK_X,
