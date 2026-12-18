@@ -1597,14 +1597,19 @@ fn language(f: &OsFacts) -> Section {
             ),
         ));
     }
-    s.row(
-        row(
-            "Time server",
-            f.time_server.as_deref().map(time_server),
-            NOT_SET,
-        )
-        .hint("Where Windows sets its clock from."),
+    // A company's or a country's own server says where the PC is or whose it is.
+    let server = row(
+        "Time server",
+        f.time_server.as_deref().map(time_server),
+        NOT_SET,
     )
+    .hint("Where Windows sets its clock from.");
+    let own = f.time_server.as_deref().is_some_and(windows_time_server);
+    s.row(if own || server.missing {
+        server
+    } else {
+        server.private()
+    })
     .row(row(
         "Time sync",
         f.time_sync.as_deref().map(|t| match t {
