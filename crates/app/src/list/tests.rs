@@ -21,3 +21,8 @@ fn geo(show: BarShow) -> Geometry {
     }
 }
 
+/// The middle of row `i` (as shown, scrolled to `scroll`), at x.
+fn at_row(i: usize, scroll: usize, x: f32) -> Pos2 {
+    pos2(x, TOP + (i as f32 - scroll as f32) * ROW_H + ROW_H / 2.0)
+}
+
