@@ -31,6 +31,9 @@ mod tests;
 mod tests_board;
 
 #[cfg(test)]
+mod tests_fuzz;
+
+#[cfg(test)]
 mod tests_os;
 
 #[cfg(test)]
