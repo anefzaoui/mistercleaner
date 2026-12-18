@@ -90,6 +90,9 @@ pub const CRASH_MONITOR: &str = mcl_crash::MONITOR_ARG;
 /// The developer's switch that writes the icons of a fixed list of sources (appicons.rs `dump`).
 const DUMP_ICONS: &str = "--dump-icons";
 
+/// The developer's switch that writes System Info's pages as text (pages/sysinfo.rs `dump`).
+const DUMP_SYSINFO: &str = "--dump-sysinfo";
+
 /// What a run of the program is, chosen from its command line before anything else starts.
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -101,6 +104,11 @@ enum Role {
     /// list of programs and Windows items as PNG files, at 100 % to 200 % (appicons.rs). No
     /// window.
     DumpIcons,
+    /// `--dump-sysinfo <folder>` (Windows; debug and `dev` builds): reads System Info's
+    /// Operating System, RAM and Motherboard facts as the pages do and writes each page as the
+    /// text "Copy page" gives, identifying details hidden: to check the readers on a Windows
+    /// with no screen to look at (a test VM). No window.
+    DumpSysinfo,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`).
     App,
 }
@@ -116,6 +124,11 @@ fn role(args: &[String]) -> Role {
         && args.len() >= 3
     {
         Role::DumpIcons
+    } else if cfg!(all(windows, any(debug_assertions, feature = "dev")))
+        && args.get(1).map(String::as_str) == Some(DUMP_SYSINFO)
+        && args.len() >= 3
+    {
+        Role::DumpSysinfo
     } else {
         Role::App
     }
@@ -138,6 +151,13 @@ pub fn main() -> std::process::ExitCode {
         Role::DumpIcons => {
             #[cfg(windows)]
             if appicons::dump(std::path::Path::new(&args[2])).is_err() {
+                return std::process::ExitCode::FAILURE;
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Role::DumpSysinfo => {
+            #[cfg(windows)]
+            if pages::sysinfo::dump(std::path::Path::new(&args[2])).is_err() {
                 return std::process::ExitCode::FAILURE;
             }
             std::process::ExitCode::SUCCESS
@@ -298,6 +318,14 @@ mod tests {
         assert_eq!(role(&line("--dump-icons out")), dump);
         assert_eq!(role(&line("--dump-icons")), Role::App);
         assert_eq!(role(&line("--section custom --dump-icons out")), Role::App);
+        // The System Info dump: the same, with its folder.
+        let dump = if cfg!(all(windows, any(debug_assertions, feature = "dev"))) {
+            Role::DumpSysinfo
+        } else {
+            Role::App
+        };
+        assert_eq!(role(&line("--dump-sysinfo out")), dump);
+        assert_eq!(role(&line("--dump-sysinfo")), Role::App);
         // The program's own name is never an argument.
         assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
     }
