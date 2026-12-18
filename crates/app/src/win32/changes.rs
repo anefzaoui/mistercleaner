@@ -1708,11 +1708,15 @@ fn open_doomed(
     Ok((h, kind))
 }
 
+/// Tests: what a purge calls once it has listed a folder ([`LISTED`]).
+#[cfg(test)]
+type Listed = Box<dyn FnMut(&Path)>;
+
 #[cfg(test)]
 thread_local! {
     /// Tests: called with a folder's path once a purge has listed it, before it opens what is
     /// in it (another program's step in between, a junction swapped in).
-    static LISTED: std::cell::RefCell<Option<Box<dyn FnMut(&Path)>>> =
+    static LISTED: std::cell::RefCell<Option<Listed>> =
         const { std::cell::RefCell::new(None) };
 }
 
