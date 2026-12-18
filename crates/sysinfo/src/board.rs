@@ -1153,15 +1153,20 @@ pub fn page(f: &BoardFacts) -> Page {
                 ]
             })
             .collect();
-        sections.push(Section::new("Ports").table(Table::new(
-            vec![
-                Column::new("Port"),
-                Column::new("Outside label"),
-                Column::new("On the board"),
-                Column::new("Connector"),
-            ],
-            rows,
-        )));
+        sections.push(
+            Section::new("Ports").table(
+                Table::new(
+                    vec![
+                        Column::new("Port"),
+                        Column::new("Outside label"),
+                        Column::new("On the board"),
+                        Column::new("Connector"),
+                    ],
+                    rows,
+                )
+                .source(FIRMWARE),
+            ),
+        );
     }
 
     if !f.onboard.is_empty() {
