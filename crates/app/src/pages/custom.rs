@@ -246,7 +246,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         Run::Done(report) => {
             progress_bar(ui, p, 1.0);
-            results(ui, o, report, &mut st.custom_results);
+            results(ui, p, report, &mut st.custom_results);
         }
     }
 
@@ -715,9 +715,14 @@ const NOT_YET: &str = "needs its own code, not yet";
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
 /// the context menu copies them, and a scroll bar shows when they don't all fit.
-fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListState) {
+fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListState) {
     use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
+    let o = p.origin();
+    // The table stretches: its bottom and right edges keep the reference's distance from the
+    // window's, and the number columns move with the right edge (`grow`).
+    let (right, bottom) = (p.right(997.0), p.bottom(RES_BOTTOM));
+    let grow = p.right(0.0) - p.x(0.0);
     let summary = match report.stopped {
         None => format!(
             "Analysis done: {} to clean, {}, in {:.1} s.",
@@ -743,23 +748,21 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
     // Shown in the headers' sort, each key worked out once per sort.
     let ids = st.sorted(&all, |id, col| sort_key(&report.findings[id], col));
     let geo = Geometry {
-        area: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
-        rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
+        area: Rect::from_min_max(o + vec2(331.0, RES_TOP), pos2(right, bottom)),
+        rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), pos2(right, bottom)),
         row_h: ROW_H,
         bar: Some((
-            Rect::from_min_max(
-                o + vec2(997.0 - list::BAR_W, RES_TOP),
-                o + vec2(997.0, RES_BOTTOM),
-            ),
+            Rect::from_min_max(pos2(right - list::BAR_W, o.y + RES_TOP), pos2(right, bottom)),
             BarShow::WhenNeeded,
         )),
     };
-    // While the scroll bar shows, the numbers move left by its width.
+    // While the scroll bar shows, the numbers move left by its width; in a wider window they
+    // move right with the right edge.
     let shift = if geo.bar_shown(ids.len()) {
         list::BAR_W
     } else {
         0.0
-    };
+    } - grow;
     // The headers sort (#111): a click sorts by a column, then the other way, then not at all.
     let heads = list::header(ui, results_id(), &result_columns(o, shift), st);
     for (cell, (title, right)) in heads.iter().skip(1).zip([
@@ -789,7 +792,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         ui,
         o.x + 331.0,
         o.y + RES_TOP - 4.0,
-        666.0,
+        right - (o.x + 331.0),
         1.0,
         t.panel_border,
     );
