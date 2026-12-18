@@ -330,3 +330,33 @@ class TheReaderAsLlvmReadsIt(unittest.TestCase):
                 mine = imports.read_imports(copy)
                 self.assertTrue(mine, path)
                 self.assertEqual(sorted(mine), sorted(self.llvm(copy)), path)
+
+
+class TheSuggestions(unittest.TestCase):
+    """`win7_imports.py docs`: the rows a new import needs, from the docs' index."""
+
+    def suggest(self, imported, index, known=None):
+        real = imports.read_imports
+        imports.read_imports = lambda path: imported
+        try:
+            return imports.suggest(index, known or {}, ["x.exe"])
+        finally:
+            imports.read_imports = real
+
+    def test_a_documented_function_and_its_new_dll(self):
+        index = {("shcore.dll", "GetDpiForMonitor"): ("6.3", "docs/x.md", "Windows 8.1")}
+        self.assertEqual(self.suggest([("SHCORE.dll", "GetDpiForMonitor", False)], index), [
+            "shcore.dll\t*\t?\tthe DLL: the first Windows that has it",
+            "shcore.dll\tGetDpiForMonitor\t6.3\tdocs: docs/x.md (Windows 8.1)",
+        ])
+
+    def test_found_without_its_a_or_w_ending(self):
+        index = {("", "MessageBox"): ("5.0", "docs/m.md", "Windows 2000")}
+        known = {("user32.dll", "*"): ((5, 0), "5.0", "t")}
+        got = self.suggest([("user32.dll", "MessageBoxW", False)], index, known)
+        self.assertEqual(got, ["user32.dll\tMessageBoxW\t5.0\tdocs: docs/m.md (Windows 2000)"])
+
+    def test_listed_or_undocumented(self):
+        known = {("user32.dll", "*"): ((5, 0), "5.0", "t"), ("user32.dll", "A"): ((5, 0), "5.0", "t")}
+        got = self.suggest([("user32.dll", "A", False), ("user32.dll", "B", False)], {}, known)
+        self.assertEqual(got, ["user32.dll\tB\t?\tnot documented"])
