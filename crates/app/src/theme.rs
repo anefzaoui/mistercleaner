@@ -489,9 +489,10 @@ mod tests {
         assert!(r >= 2.0, "scroll bar thumb: {r:.2}:1");
     }
 
-    /// The lists' states (#112), in both themes: a selected row's text reads at 4.5:1; a hovered
-    /// row's text reads as well as on the row at rest, or at 4.5:1; the scroll bar's lit and
-    /// held parts keep their marks' contrast.
+    /// The lists' states (#112, #111), in both themes: a selected row's text reads at 4.5:1; a
+    /// hovered row's text reads as well as on the row at rest, or at 4.5:1; the scroll bar's lit
+    /// and held parts keep their marks' contrast; a header's title reads at 4.5:1 lit, held or
+    /// sorted, and its sort chevron at 3:1.
     #[test]
     fn list_states_are_readable_in_both_themes() {
         for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
