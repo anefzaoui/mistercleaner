@@ -2083,15 +2083,31 @@ mod wmi {
         }
     }
 
-    /// Runs `f` with COM started on this thread. Everything COM made (interfaces, BSTRs,
-    /// VARIANTs, and `windows::core::Error`s, which hold the call's error object) is dropped
-    /// inside `f`, before COM ends: only plain data ([`WmiError`], rows) leaves it. An error
-    /// object released after `CoUninitialize` may call into an unloaded library.
+    /// Runs `f` with COM started on this thread (a single-threaded apartment, as
+    /// [`super::with_com`] starts it). Everything COM made (interfaces, BSTRs, VARIANTs, and
+    /// `windows::core::Error`s, which hold the call's error object) is dropped inside `f`,
+    /// before COM ends: only plain data ([`WmiError`], rows) leaves it. An error object
+    /// released after `CoUninitialize` may call into an unloaded library. Not `with_com`
+    /// itself: its answers must be `Copy` (#108), which a query's rows aren't, and its errors
+    /// lose the HRESULT a [`WmiError`] keeps.
     fn on_com<T>(f: impl FnOnce() -> Result<T, WmiError>) -> Result<T, WmiError> {
-        match super::with_com(|| Ok(f())) {
-            Ok(r) => r,
-            Err(e) => Err(fail(e)),
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        };
+        /// Undoes this thread's COM start when dropped.
+        struct Com;
+        impl Drop for Com {
+            fn drop(&mut self) {
+                // SAFETY: paired with the successful CoInitializeEx below, on the same thread.
+                unsafe { CoUninitialize() };
+            }
         }
+        // SAFETY: no arguments but the apartment's kind; balanced by `Com`.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+            .ok()
+            .map_err(fail)?;
+        let _com = Com;
+        f()
     }
 
     /// A WQL query's objects, each with its properties (the system ones too, such as
