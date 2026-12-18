@@ -70,3 +70,7 @@ pub fn order(
     keyed.into_iter().map(|(_, id)| id).collect()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
