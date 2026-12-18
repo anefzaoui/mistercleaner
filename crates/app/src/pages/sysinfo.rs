@@ -232,6 +232,8 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
 /// and WMI's (six queries, each given up to 15 s).
 const READ_LIMIT: Duration = Duration::from_secs(20);
 const WMI_LIMIT: Duration = Duration::from_secs(60);
+/// Windows Update's COM object, which has no time limit of its own.
+const UPDATES_LIMIT: Duration = Duration::from_secs(30);
 
 /// A one-time read as its thread has it.
 enum Slot<T> {
