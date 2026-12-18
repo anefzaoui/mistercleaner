@@ -1622,6 +1622,9 @@ fn language(f: &OsFacts) -> Section {
     } else {
         Row::new("Keyboard layouts", l.keyboards.join("; "))
     });
+    for r in crate::os_more::language_rows(&f.more) {
+        s = s.row(r);
+    }
     s = s.row(match &f.zone {
         Some(z) => {
             let name = f.zone_display.clone().unwrap_or_else(|| z.key.clone());
