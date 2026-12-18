@@ -711,10 +711,27 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
 
 // ---- Pixels: decoded, fitted to the size asked. ----
 
-/// A PNG file's pixels.
+/// A PNG file's pixels: only a file of at most [`MAX_IMAGE_FILE`] bytes and [`MAX_SIDE`] pixels
+/// a side, its size read from its header before anything is decoded, and the decoder held to
+/// that size too.
 fn png_file(path: &Path) -> Option<Pixels> {
-    let bytes = std::fs::read(path).ok()?;
-    let im = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let bytes = read_capped(path, MAX_IMAGE_FILE)?;
+    let reader = || {
+        image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()
+            .ok()
+    };
+    let (w, h) = reader()?.into_dimensions().ok()?;
+    if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+        return None;
+    }
+    let mut r = reader()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(u64::from(MAX_SIDE) * u64::from(MAX_SIDE) * 16);
+    r.limits(limits);
+    let im = r.decode().ok()?.into_rgba8();
     Some(Pixels {
         w: im.width(),
         h: im.height(),
