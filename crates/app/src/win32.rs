@@ -377,6 +377,8 @@ pub fn wheel_lines() -> Option<f32> {
 #[derive(Clone, Copy, Debug)]
 pub enum Collation {
     User,
+    // Only the tests sort by it.
+    #[cfg_attr(not(test), allow(dead_code))]
     Invariant,
 }
 
