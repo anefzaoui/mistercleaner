@@ -1004,3 +1004,224 @@ pub fn paging_text(list: &[String]) -> String {
         .collect::<Vec<_>>()
         .join("; ")
 }
+
+// ---- The page ----
+
+use crate::fmt;
+use crate::live::{self, Live};
+use crate::model::*;
+use crate::summary::{self, Got};
+
+/// A row with the value, else one that says why there is none.
+fn row(label: &str, v: Option<String>, why: &str) -> Row {
+    match v {
+        Some(v) if !v.is_empty() => Row::new(label, v),
+        _ => Row::missing(label, why),
+    }
+}
+
+fn private_row(label: &str, v: Option<String>, why: &str) -> Row {
+    match v {
+        Some(v) if !v.is_empty() => Row::new(label, v).private(),
+        _ => Row::missing(label, why),
+    }
+}
+
+const NOT_SET: &str = "not set";
+const NO_WIN7: &str = "not available on Windows 7";
+
+/// A row filled from the slow facts' part `part`, or saying why it isn't there.
+fn slow_row<T>(
+    label: &str,
+    slow: Got<'_, OsSlow>,
+    part: impl Fn(&OsSlow) -> &Result<T, WmiError>,
+    f: impl Fn(&T) -> Row,
+) -> Row {
+    match slow.get() {
+        Some(s) => match part(s) {
+            Ok(v) => f(v),
+            Err(e) => Row::missing(label, e.why()),
+        },
+        None => Row::missing(label, slow.why()),
+    }
+}
+
+fn windows(f: &OsFacts) -> Section {
+    let arch = match (f.arch.windows, f.arch.program) {
+        (w, p) if w == p || p.is_empty() => format!("{} ({w})", bits(w)),
+        ("x64", "x86") => "64-bit (x64), this program runs as 32-bit".into(),
+        ("ARM64", p) => format!("64-bit (ARM64), this program runs as {p}, emulated"),
+        (w, p) => format!("{} ({w}), this program runs as {p}", bits(w)),
+    };
+    Section::new("Windows")
+        .row(row("Name", product(f), "Windows doesn't say"))
+        .row(row("Version", release(f), "Windows doesn't say").hint(
+            "The release: Windows 10 and 11 get a new one each year (24H2: 2024, second half).",
+        ))
+        .row(Row::new("Build", build_text(f)).hint(
+            "The build and, after the dot, the update revision: it grows with each monthly update.",
+        ))
+        .row(Row::new(
+            "Kernel version",
+            format!("{}.{}", f.version.0, f.version.1),
+        ).hint("Windows' internal version number: 6.1 is Windows 7, 10.0 is Windows 10 and 11."))
+        .row(Row::new("Architecture", arch))
+        .row(row("Edition", f.edition_id.clone(), "Windows doesn't say"))
+        .row(row(
+            "Composition edition",
+            f.composition_edition.clone(),
+            if f.win10() { "Windows doesn't say" } else { "not used before Windows 10" },
+        ).hint("The edition Windows was built as; N and KN editions come without media apps."))
+        .row(row(
+            "Product type",
+            f.product_type.map(|t| format!("{t} (0x{t:X})")),
+            "Windows doesn't say",
+        ).hint("Windows' own number for its edition (GetProductInfo)."))
+        .row(row(
+            "Installation type",
+            f.installation_type.clone(),
+            "Windows doesn't say",
+        ))
+        .row(row("Build lab", f.build_lab.clone(), "Windows doesn't say").hint(
+            "Where and when Microsoft built this kernel.",
+        ))
+}
+
+fn bits(arch: &str) -> &'static str {
+    match arch {
+        "x86" => "32-bit",
+        _ => "64-bit",
+    }
+}
+
+fn started(f: &OsFacts, now: Option<&Live>) -> Section {
+    let mut s = Section::new("Installed and started")
+        .row(row(
+            "Installed",
+            f.installed.map(|t| t.text()),
+            "Windows doesn't say",
+        ).hint(
+            "When Windows was installed, or last moved to a new version (Windows 10 and 11 reset this date with each yearly update).",
+        ));
+    if let Some(first) = f.first_installed {
+        s = s.row(
+            Row::new("First installed", first.text())
+                .hint("The earliest install the yearly updates remember."),
+        );
+    }
+    s = s
+        .row(row("Last started", f.started.map(|t| t.text()), "Windows doesn't say"))
+        .row(match now.and_then(|l| l.uptime_s) {
+            Some(up) => {
+                let r = Row::new("Running for", live::uptime(up));
+                if f.fast_startup == Some(true) {
+                    r.hint("Counted from the last full start: with Fast Startup, shutting down and starting again doesn't restart Windows, only a restart does.")
+                } else {
+                    r
+                }
+            }
+            None => Row::missing(
+                "Running for",
+                if now.is_some_and(|l| l.failed) {
+                    summary::NOT_READ
+                } else {
+                    summary::READING
+                },
+            ),
+        })
+        .row(match f.fast_startup {
+            Some(on) => Row::new("Fast Startup", if on { "on" } else { "off" }).hint(
+                "Shutting down saves Windows' core to disk so the next start is quicker.",
+            ),
+            None if f.win7() => Row::missing("Fast Startup", NO_WIN7),
+            None => Row::new("Fast Startup", "off (not set)"),
+        })
+        .row(Row::new(
+            "Started in",
+            match f.clean_boot {
+                0 => "normal mode",
+                1 => "safe mode",
+                2 => "safe mode with networking",
+                _ => "an unknown mode",
+            },
+        ))
+        .row(match f.firmware {
+            Firmware::Unknown => Row::missing("Firmware", "Windows doesn't say"),
+            fw => Row::new("Firmware", fw.name()).hint(
+                "UEFI is the modern firmware; legacy BIOS (or UEFI's compatibility mode) the old one.",
+            ),
+        })
+        .row(if f.pending.is_empty() {
+            Row::new("Waiting for a restart", "nothing")
+        } else {
+            Row::new("Waiting for a restart", f.pending.join(", "))
+                .hint("Changes Windows finishes when it next restarts.")
+        });
+    s
+}
+
+fn licence(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+    let windows = |s: &OsSlow| -> Option<License> {
+        s.licenses.as_ref().ok()?.iter().find(|l| l.status == Some(1)).or_else(|| {
+            s.licenses.as_ref().ok()?.first()
+        }).cloned()
+    };
+    let lic = slow.get().and_then(windows);
+    let mut s = Section::new("Licence").row(slow_row(
+        "Activation",
+        slow,
+        |s| &s.licenses,
+        |list| match list.iter().find(|l| l.status == Some(1)).or(list.first()) {
+            Some(l) => Row::new("Activation", license_text(l)),
+            None => Row::missing("Activation", "no Windows licence found"),
+        },
+    ));
+    if let Some(l) = &lic {
+        s = s
+            .row(row("Licence", l.name.clone(), "not reported"))
+            .row(row("Channel", l.channel.clone(), "not reported").hint(
+                "How the licence came: Retail (bought), OEM (with the PC), Volume (an organisation's).",
+            ))
+            .row(private_row("Partial product key", l.partial_key.as_ref().map(|k| format!("...-{k}")), "not reported").hint(
+                "The key's last five characters only: Mister Cleaner never reads the whole key.",
+            ));
+    }
+    s.row(private_row(
+        "Product ID",
+        f.product_id.clone(),
+        "Windows doesn't say",
+    ).hint("Windows' install number (not the product key)."))
+}
+
+fn owner(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+    Section::new("Owner and computer")
+        .row(private_row("Registered owner", f.registered_owner.clone(), NOT_SET))
+        .row(private_row(
+            "Registered organization",
+            f.registered_org.clone(),
+            NOT_SET,
+        ))
+        .row(private_row("Computer name", f.computer.clone(), "Windows doesn't say"))
+        .row(private_row("Signed-in user", f.user.clone(), "Windows doesn't say"))
+        .row(slow_row(
+            "Domain or workgroup",
+            slow,
+            |s| &s.membership,
+            |m| match m {
+                Some(m) if m.in_domain == Some(true) => match &m.domain {
+                    Some(d) => Row::new("Domain or workgroup", format!("domain {d}")).private(),
+                    None => Row::missing("Domain or workgroup", "a domain Windows doesn't name"),
+                },
+                Some(m) => match &m.workgroup {
+                    Some(w) => Row::new("Domain or workgroup", format!("workgroup {w}")).private(),
+                    None => Row::missing("Domain or workgroup", "not reported"),
+                },
+                None => Row::missing("Domain or workgroup", "not reported"),
+            },
+        ))
+        .row(private_row(
+            "DNS domain",
+            f.dns_domain.clone(),
+            "none (not joined to a domain)",
+        ))
+}
