@@ -516,3 +516,35 @@ fn diskpart(script: &str) {
         String::from_utf8_lossy(&out.stdout)
     );
 }
+
+#[test]
+#[ignore = "test machines only: attaches virtual disks"]
+fn vm_fat_exfat_and_network_paths_have_no_stable_id() {
+    elevated();
+    let sys = Win32System::new();
+    for (fs, letter) in [("fat32", 'R'), ("exfat", 'S')] {
+        let disk = Vhd::new(fs, letter);
+        let f = disk.root.join("f.txt");
+        std::fs::create_dir(disk.root.join("d")).unwrap();
+        std::fs::write(&f, b"x").unwrap();
+        assert_eq!(sys.file_id(&f).unwrap(), None, "{fs}");
+        assert_eq!(sys.file_id(&disk.root.join("d")).unwrap(), None, "{fs}");
+        assert!(sys.path_info(&f).unwrap().is_some(), "{fs}");
+    }
+    // The same file through a share of this machine.
+    let drive = system_drive();
+    let dir = PathBuf::from(format!(r"{drive}\MisterCleanerTest-{}", unique()));
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("n.txt"), b"x").unwrap();
+    let local = id_of(&sys, &dir.join("n.txt"));
+    let share = PathBuf::from(format!(
+        r"\\localhost\{}$\{}\n.txt",
+        &drive[..1],
+        dir.file_name().unwrap().to_string_lossy()
+    ));
+    let through = sys.file_id(&share);
+    let seen = sys.path_info(&share);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(seen.unwrap().is_some());
+    assert_eq!(through.unwrap(), None, "{local:?}");
+}
