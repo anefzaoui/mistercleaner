@@ -32,6 +32,9 @@
 //! request is the crashed thread's `EXCEPTION_POINTERS` address, process, thread and exception
 //! code, and the monitor writes the dump with minidump-writer as minidumper's server does). A
 //! connection that asked for a dump stays open, as the app may live on after it (a freeze).
+//!
+//! The app runs on while its dump is written: a dump that failed because it loaded or unloaded a
+//! DLL meanwhile is tried again, a few times at most ([`DUMP_TRIES`]).
 
 use std::fs::File;
 use std::io::{self, IoSlice, Read, Seek, SeekFrom, Write};
