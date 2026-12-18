@@ -211,3 +211,35 @@ fn a_batch_is_made_undone_exactly_and_purged() {
         b"keep"
     );
 }
+
+#[test]
+fn an_item_swapped_for_a_junction_after_the_preview_is_left() {
+    let w = World::new();
+    w.fill();
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let item = w.work().join("item");
+    let preview = engine.preview(
+        "Test",
+        vec![Change::Remove {
+            path: item.clone(),
+            root: None,
+        }],
+    );
+    let real = w.work().join("item-real");
+    std::fs::rename(&item, &real).unwrap();
+    junction(&item, &w.root().join("outside"));
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert!(report.done.is_empty(), "{report:?}");
+    assert!(
+        std::fs::symlink_metadata(&item)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read(w.root().join("outside").join("keep.txt")).unwrap(),
+        b"keep"
+    );
+    assert_eq!(std::fs::read(real.join("a.txt")).unwrap(), b"alpha");
+    assert_eq!(files_in(engine.holding_dir()), Vec::<PathBuf>::new());
+}
