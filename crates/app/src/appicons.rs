@@ -94,6 +94,8 @@ pub enum Stock {
     Key,
     /// The world: the internet.
     World,
+    /// A shield: security (an antivirus with no program file to read its icon from).
+    Shield,
 }
 
 impl Stock {
