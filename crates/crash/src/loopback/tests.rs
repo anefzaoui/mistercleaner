@@ -12,6 +12,8 @@ struct Heard {
     disconnected: usize,
     dumps: usize,
     files: usize,
+    /// Why each dump that failed did (a failure then says why, #100).
+    failed: Vec<String>,
 }
 
 struct Record(Arc<Mutex<Heard>>, PathBuf);
@@ -29,8 +31,10 @@ impl Handler for Record {
         Ok((File::create(&path)?, path))
     }
     fn on_minidump_created(&self, result: Result<(File, PathBuf), String>) -> LoopAction {
-        if result.is_ok() {
-            self.0.lock().unwrap().dumps += 1;
+        let mut h = self.0.lock().unwrap();
+        match result {
+            Ok(_) => h.dumps += 1,
+            Err(e) => h.failed.push(e),
         }
         LoopAction::Continue
     }
@@ -380,7 +384,12 @@ fn a_dump_of_the_app_is_written() {
         said.contains(&format!("test {APP_TEST} ... ok")),
         "the app ran: {said}"
     );
-    assert_eq!(m.ended().lock().unwrap().dumps, 1);
+    let h = m.ended();
+    let (dumps, failed) = {
+        let h = h.lock().unwrap();
+        (h.dumps, h.failed.clone())
+    };
+    assert_eq!(dumps, 1, "the app's dump wasn't written: {failed:?}");
     let size = std::fs::metadata(dir.path().join("test-1.dmp"))
         .unwrap()
         .len();
@@ -404,6 +413,9 @@ fn dumped_process(dump: &Path) -> Option<u32> {
 
 /// The connection lives on after a dump: a frozen app that asked for one goes on, and what it
 /// says next (its recovery), a second dump (a later crash) and its leaving all still arrive.
+/// Its child is dumped a few milliseconds after it starts, while Windows still loads its DLLs:
+/// one run in 300 lost a dump that way (one in 12 with the processors busy) until such a dump was
+/// tried again (#100).
 #[test]
 fn the_connection_lives_on_after_a_dump() {
     let dir = tempfile::tempdir().unwrap();
@@ -415,11 +427,17 @@ fn the_connection_lives_on_after_a_dump() {
     app.ping().unwrap();
     app.request_dump(&context(child.id())).unwrap();
     // Read, then checked with the lock released (a failed check doesn't poison it).
-    let (files, dumps, messages, disconnected) = {
+    let (files, dumps, failed, messages, disconnected) = {
         let h = m.heard.lock().unwrap();
-        (h.files, h.dumps, h.messages.clone(), h.disconnected)
+        (
+            h.files,
+            h.dumps,
+            h.failed.clone(),
+            h.messages.clone(),
+            h.disconnected,
+        )
     };
-    assert_eq!((files, dumps), (2, 2), "the second dump wasn't written");
+    assert_eq!((files, dumps), (2, 2), "a dump wasn't written: {failed:?}");
     assert_eq!(messages, vec![(7, b"after the first dump".to_vec())]);
     assert_eq!(disconnected, 0, "the connection closed after its dump");
     drop(app);
@@ -517,4 +535,74 @@ fn a_message_past_the_limit_closes_the_connection() {
     assert!(m.heard.lock().unwrap().messages.is_empty());
     drop(app);
     m.ended();
+}
+
+/// `ERROR_BAD_LENGTH` as MiniDumpWriteDump gives it (`HRESULT_FROM_WIN32`): the app's modules
+/// changed while its dump was read.
+const DUMP_BAD_LENGTH: i32 = 0x8007_0018_u32 as i32;
+
+/// A dump that failed once because the app changed while it was read (a DLL loaded meanwhile) is
+/// tried again, from an emptied file: the file holds the second try's dump only (#100).
+#[test]
+fn a_dump_the_app_changed_under_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dump.dmp");
+    let mut calls = 0;
+    let file = tried(File::create(&path).unwrap(), |f| {
+        calls += 1;
+        if calls == 1 {
+            f.write_all(b"the first try's half dump")?;
+            return Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH));
+        }
+        f.write_all(b"the dump")
+    })
+    .unwrap();
+    drop(file);
+    assert_eq!(calls, 2);
+    assert_eq!(std::fs::read(&path).unwrap(), b"the dump");
+}
+
+/// A dump that fails every time for that reason is given up after [`DUMP_TRIES`] tries, and its
+/// error says so (the crashed app isn't held for ever).
+#[test]
+fn a_dump_that_keeps_failing_is_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut calls = 0;
+    let e = tried(File::create(dir.path().join("dump.dmp")).unwrap(), |_| {
+        calls += 1;
+        Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH))
+    })
+    .unwrap_err();
+    assert_eq!(calls, DUMP_TRIES);
+    assert!(e.ends_with(&format!("(after {DUMP_TRIES} tries)")), "{e}");
+}
+
+/// Any other failure (the app's process can't be opened, the disk is full) is the dump's at once:
+/// another try wouldn't do better.
+#[test]
+fn a_dump_that_failed_for_another_reason_isnt_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut calls = 0;
+    let e = tried(File::create(dir.path().join("dump.dmp")).unwrap(), |_| {
+        calls += 1;
+        // ERROR_ACCESS_DENIED.
+        Err(io::Error::from_raw_os_error(5))
+    })
+    .unwrap_err();
+    assert_eq!(calls, 1);
+    assert!(!e.contains("tries"), "{e}");
+}
+
+/// The two reasons a dump is tried again, as MiniDumpWriteDump gives them and plain; nothing else.
+#[test]
+fn only_the_app_changing_is_a_reason_to_try_again() {
+    let code = |c: u32| io::Error::from_raw_os_error(c as i32);
+    for again in [0x8007_0018, 0x8007_012B, 24, 299] {
+        assert!(transient(&code(again)), "{again:#x}");
+    }
+    // Access denied, a bad parameter, a full disk (plain and HRESULT).
+    for not in [5, 87, 112, 0x8007_0005, 0x8007_0057, 0x8007_0070] {
+        assert!(!transient(&code(not)), "{not:#x}");
+    }
+    assert!(!transient(&io::Error::other("no code")));
 }
