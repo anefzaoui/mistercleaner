@@ -46,3 +46,27 @@ pub fn cycle(sort: Option<(usize, bool)>, col: usize) -> Option<(usize, bool)> {
     }
 }
 
+/// `ids` in the order of `sort` (column, ascending), `key(id, column)` asked once per row; with
+/// no sort, as given.
+pub fn order(
+    ids: &[usize],
+    sort: Option<(usize, bool)>,
+    key: impl Fn(usize, usize) -> Key,
+) -> Vec<usize> {
+    let Some((col, asc)) = sort else {
+        return ids.to_vec();
+    };
+    let mut keyed: Vec<(Key, usize)> = ids.iter().map(|&id| (key(id, col), id)).collect();
+    // `sort_by` is stable: equal keys keep the list's own order.
+    keyed.sort_by(|(a, _), (b, _)| match (a, b) {
+        (Key::Missing, Key::Missing) => Ordering::Equal,
+        (Key::Missing, _) => Ordering::Greater,
+        (_, Key::Missing) => Ordering::Less,
+        _ => {
+            let ord = a.cmp_present(b);
+            if asc { ord } else { ord.reverse() }
+        }
+    });
+    keyed.into_iter().map(|(_, id)| id).collect()
+}
+
