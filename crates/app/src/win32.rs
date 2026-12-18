@@ -1314,16 +1314,18 @@ fn firmware_kind() -> mcl_sysinfo::board::Firmware {
 
 /// A key under HKEY_LOCAL_MACHINE opened in a registry view for `access`, closed when dropped.
 fn reg_open(view: mcl_sysinfo::os::View, key: &str, access: u32) -> Option<RegKeyHandle> {
+    use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
     use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY, RegOpenKeyExW};
-    let flag = match view {
-        mcl_sysinfo::os::View::Native => KEY_WOW64_64KEY,
-        mcl_sysinfo::os::View::Wow32 => KEY_WOW64_32KEY,
+    let (root, flag) = match view {
+        mcl_sysinfo::os::View::Native => (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        mcl_sysinfo::os::View::Wow32 => (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        mcl_sysinfo::os::View::User => (HKEY_CURRENT_USER, KEY_WOW64_64KEY),
     };
     let path = wide(key);
     let mut h: HKEY = std::ptr::null_mut();
     // SAFETY: `path` is NUL-terminated and outlives the call; `h` receives the opened key,
     // which RegKeyHandle closes.
-    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, access | flag, &mut h) };
+    let r = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, access | flag, &mut h) };
     (r == 0).then_some(RegKeyHandle(h))
 }
 
