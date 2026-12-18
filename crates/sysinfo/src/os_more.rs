@@ -528,3 +528,11 @@ pub fn antivirus_text(state: i64) -> String {
     format!("{on}, {fresh}")
 }
 
+/// An age in whole days or hours: "3 days", "5 hours", "less than an hour".
+pub fn age(secs: i64) -> String {
+    match secs {
+        s if s < 3600 => "less than an hour".into(),
+        s if s < 86400 => crate::fmt::count((s / 3600) as usize, "hour", "hours"),
+        s => crate::fmt::count((s / 86400) as usize, "day", "days"),
+    }
+}
