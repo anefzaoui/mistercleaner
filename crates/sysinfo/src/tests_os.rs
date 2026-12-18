@@ -1002,7 +1002,7 @@ fn win11_more() -> Fake {
     f.d(r"SYSTEM\CurrentControlSet\Services\vmms", "Start", 2);
     f.d(r"SYSTEM\CurrentControlSet\Services\vmcompute", "Start", 3);
     f.keys.insert(
-        r"software\classes\local settings\software\microsoft\windows\currentversion\appmodel\repository\packages".into(),
+        r"software\classes\local settings\software\microsoft\windows\currentversion\appmodel\repository\families\microsoftcorporationii.windowssubsystemforandroid_8wekyb3d8bbwe".into(),
         vec!["MicrosoftCorporationII.WindowsSubsystemForAndroid_2407.40000.4.0_x64__8wekyb3d8bbwe".into()],
     );
     f.d(
