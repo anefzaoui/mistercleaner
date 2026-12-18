@@ -31,3 +31,12 @@ fn thumb(len: f32, total: f32, page: f32, pos: f32) -> (f32, f32) {
     (length, start)
 }
 
+/// What the pointer did to the bar this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Bar {
+    /// The position moved.
+    pub changed: bool,
+    /// The bar was pressed (the list takes the keys, as a Windows list does).
+    pub pressed: bool,
+}
+
