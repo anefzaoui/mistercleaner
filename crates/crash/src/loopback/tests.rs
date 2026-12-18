@@ -298,6 +298,25 @@ fn a_dump_of_another_process_is_refused() {
     m.ended();
 }
 
+/// A monitor never writes a dump of its own process, even told it is the app's: writing one
+/// would stop its every other thread while it works. The answer still comes, and nothing is
+/// opened or written.
+#[test]
+fn a_dump_of_the_monitors_own_process_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    // Watching this process as the app: the monitor's own.
+    let m = monitor(dir.path());
+    let app = m.client();
+    app.request_dump(&context(std::process::id())).unwrap();
+    {
+        let h = m.heard.lock().unwrap();
+        assert_eq!(h.dumps, 0, "the monitor dumped its own process");
+        assert_eq!(h.files, 0, "a file was made for the monitor's own dump");
+    }
+    drop(app);
+    m.ended();
+}
+
 /// Set in the app's process that [`a_dump_of_the_app_is_written`] starts.
 const DUMPED_APP: &str = "MCL_TEST_DUMPED_APP";
 
