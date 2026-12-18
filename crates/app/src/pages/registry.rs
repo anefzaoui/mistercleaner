@@ -167,71 +167,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // Left column: one group, "Registry Cleaner", and its check boxes. The tree sits 2 px right of
     // Custom Clean's.
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
-    let top = 68.0;
-    group_icon(ui, at(115.0, top), GroupIcon::Registry);
-    let title = "Registry Cleaner";
-    let sel = st.registry_sel.is_none();
-    let (fg, bg) = if sel {
-        (t.select_text, t.select)
-    } else {
-        (t.group_text, t.left_bg)
-    };
-    if sel {
-        px(
-            ui,
-            o.x + 135.0,
-            o.y + top,
-            text::width(ui, title, UI_BOLD) + 4.0,
-            ROW_H,
-            t.select,
-        );
-    }
-    let head = Rect::from_min_size(at(106.0, top), vec2(220.0, ROW_H));
-    if ui
-        .interact(head, ui.scope_id().with("reg-head"), Sense::click())
-        .clicked()
-    {
-        st.registry_sel = None;
-    }
-    text::draw(ui, at(137.0, top + 2.0), title, UI_BOLD, fg, bg);
-    for (i, name) in REGISTRY.iter().enumerate() {
-        let y = top + ROW_H * (i as f32 + 1.0);
-        let row = Rect::from_min_size(at(106.0, y), vec2(220.0, ROW_H));
-        if ui
-            .interact(row, ui.scope_id().with(("reg", i)), Sense::click())
-            .clicked()
-        {
-            st.registry[i] = !st.registry[i];
-            st.registry_sel = Some(i);
-        }
-        let on = st.registry[i];
-        px(ui, o.x + 137.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
-        px(ui, o.x + 138.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
-        if on {
-            for &(dx, dy, len) in TICK {
-                px(ui, o.x + 140.0 + dx, o.y + y + 6.0 + dy, len, 1.0, t.tick);
-            }
-        }
-        let selected = st.registry_sel == Some(i);
-        let (fg, bg) = if selected {
-            (t.select_text, t.select)
-        } else if on {
-            (t.item_on, t.left_bg)
-        } else {
-            (t.item_off, t.left_bg)
-        };
-        if selected {
-            px(
-                ui,
-                o.x + 155.0,
-                o.y + y,
-                text::width(ui, name, UI) + 4.0,
-                ROW_H,
-                t.select,
-            );
-        }
-        text::draw_unclipped(ui, at(157.0, y + 2.0), name, UI, fg, bg);
-    }
+    checks(ui, o, st);
 
     // The issues list: a 1 px frame, a 34 px header with column dividers, and an empty body.
     let list = Rect::from_min_max(at(330.0, 115.0), at(998.0, 572.0));
