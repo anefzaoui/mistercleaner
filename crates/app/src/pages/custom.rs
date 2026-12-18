@@ -1221,8 +1221,14 @@ mod tests {
         };
         let (with, without) = (first(true), first(false));
         let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
-        let selected =
-            |st: &PageState| st.custom_lists[0].sel.ids_in(&(0..200).collect::<Vec<_>>());
+        let keys = tree_keys(&rows);
+        let selected = |st: &PageState| -> Vec<usize> {
+            let picked = st.custom_lists[0].sel.ids_in(&keys);
+            picked
+                .iter()
+                .filter_map(|k| keys.iter().position(|x| x == k))
+                .collect()
+        };
         let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
         let l = item_layout(true);
 
@@ -1290,8 +1296,8 @@ mod tests {
             &mut st,
             vec![key(egui::Key::ArrowDown, egui::Modifiers::SHIFT)],
         );
-        let all: Vec<usize> = (0..rows.len()).collect();
-        assert_eq!(st.custom_lists[0].sel.ids_in(&all), [1, 2]);
+        let keys = tree_keys(&rows);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), [keys[1], keys[2]]);
         let before = ticks(&st);
         frame(
             &ctx,
