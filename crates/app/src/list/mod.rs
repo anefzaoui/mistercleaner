@@ -1049,6 +1049,21 @@ fn wheel_lines() -> Option<f32> {
 }
 
 /// A focus mark around `r`: a dotted rectangle, every other pixel of its edge.
+/// A 1 px edge inside `r`, on whole pixels.
+fn edge(ui: &Ui, r: Rect, c: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let (l, t, rr, b) = (r.left(), r.top(), r.right(), r.bottom());
+    for side in [
+        Rect::from_min_max(pos2(l, t), pos2(rr, t + 1.0)),
+        Rect::from_min_max(pos2(l, b - 1.0), pos2(rr, b)),
+        Rect::from_min_max(pos2(l, t + 1.0), pos2(l + 1.0, b - 1.0)),
+        Rect::from_min_max(pos2(rr - 1.0, t + 1.0), pos2(rr, b - 1.0)),
+    ] {
+        mesh.add_colored_rect(side, c);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 pub fn focus_mark(ui: &Ui, r: Rect, c: Color32) {
     let mut mesh = egui::Mesh::default();
     let mut dot =
