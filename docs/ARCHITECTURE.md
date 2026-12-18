@@ -353,7 +353,7 @@ Never a path, key, value or error text. The journal has them (undo needs them); 
 engine's folder and never goes into a crash report.
 
 **The Windows side** is the `System` trait (`crates/changes/src/system.rs`), whose documentation
-is the contract its implementation in the app's `win32.rs` keeps: exact targets only, all or
+is the contract its implementation in the app (`Win32System`, `win32/changes.rs`) keeps: exact targets only, all or
 nothing where possible, "missing" as `Ok(None)`, Windows error codes, no elevation of its own,
 Unicode only, a moved folder's links moved as links, no restore point reported that Windows
 didn't make (it makes at most one a day), file operations on a handle checked against the
