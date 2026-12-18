@@ -217,3 +217,20 @@ pub struct Output {
     pub copy: Option<Vec<usize>>,
 }
 
+/// Draws list `list` with `paint` for each row in view, and runs its pointer, wheel and keys.
+pub fn show(
+    ui: &mut Ui,
+    st: &mut ListState,
+    list: &List,
+    mut paint: impl FnMut(&mut Ui, &RowView),
+) -> Output {
+    let mut out = Output::default();
+    let g = list.geo;
+    let n = list.rows.len();
+    let page = g.page();
+    let right = g.right(n);
+    // Rows no longer shown leave the selection (a list still being filled keeps it).
+    if n > 0 {
+        st.sel.retain(list.rows);
+    }
+
