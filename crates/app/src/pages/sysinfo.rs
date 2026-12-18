@@ -93,6 +93,20 @@ impl Drop for Running {
 /// Makes the live values' reader, on the thread that uses it (its handles stay there).
 type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
 
+/// This PC's reader.
+fn live_reader() -> Box<dyn FnMut() -> Live> {
+    #[cfg(windows)]
+    {
+        let mut r = crate::win32::LiveReader::new();
+        Box::new(move || r.sample())
+    }
+    #[cfg(not(windows))]
+    {
+        // Mister Cleaner reads Windows only.
+        Box::new(Live::default)
+    }
+}
+
 /// The live values' thread: started when System Info is drawn, stopped once it is not.
 #[derive(Default)]
 struct Sampler {
