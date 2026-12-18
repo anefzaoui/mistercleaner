@@ -12,6 +12,7 @@ mod crashui;
 mod facts;
 mod icons;
 mod instance;
+mod list;
 mod metrics;
 mod nav;
 mod pages;

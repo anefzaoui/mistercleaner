@@ -9,7 +9,7 @@ use std::sync::Arc;
 use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
-use crate::cleaning::task::Report;
+use crate::cleaning::task::{Finding, Report};
 use crate::cleaning::{Kind, Row, Run, Tab, Wake};
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
@@ -151,7 +151,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             st.custom.find_apps(&wake);
         }
         if let Some(row) = dev_switch("MCL_CUSTOM_SCROLL").and_then(|v| v.parse().ok()) {
-            st.custom_scroll = row;
+            st.custom_lists[st.custom_tab].scroll = row;
         }
         if allowed && analyze {
             st.custom.analyze(&wake);
@@ -176,10 +176,9 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             if i == 1 {
                 st.custom.find_apps(&wake);
             }
-            if st.custom_tab != i {
-                st.custom_tab = i;
-                st.custom_scroll = 0;
-            }
+            // Each tab keeps its own list's scroll and selection; the list takes the keys.
+            st.custom_tab = i;
+            crate::list::take_keys(ui, tree_id(i));
         }
         let on = st.custom_tab == i;
         let bg = if on { t.left_bg } else { t.tab_off };
@@ -196,185 +195,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     } else {
         Tab::Applications
     };
-    let (rows, states) = st.custom.rows(tab);
-    let mut toggled = None;
-    let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H).ceil() as usize;
-    let max_scroll = rows.len().saturating_sub(visible - 1);
-    // The list may have shrunk, or a switch asked for a row past its end (an empty list is still
-    // being found: its scroll waits for it).
-    if !rows.is_empty() {
-        st.custom_scroll = st.custom_scroll.min(max_scroll);
-    }
-    let tree = Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM));
-    let resp = ui.interact(tree, ui.scope_id().with("ctree"), Sense::hover());
-    if resp.hovered() {
-        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-        if wheel != 0.0 {
-            let step = (-wheel / ROW_H).round() as isize;
-            st.custom_scroll =
-                (st.custom_scroll as isize + step).clamp(0, max_scroll as isize) as usize;
-        }
-    }
-    let clip = ui.clip_rect();
-    ui.set_clip_rect(tree.intersect(clip));
-    for (vis, (i, row)) in rows.iter().enumerate().skip(st.custom_scroll).enumerate() {
-        let y = TREE_TOP + vis as f32 * ROW_H;
-        if y >= TREE_BOTTOM {
-            break;
-        }
-        let row_rect = Rect::from_min_size(at(106.0, y), vec2(SB_X - 106.0, ROW_H));
-        let click = ui.interact(
-            row_rect,
-            ui.scope_id().with(("crow", st.custom_tab, i)),
-            Sense::click(),
-        );
-        if click.clicked() {
-            st.custom_sel = Some(i);
-            toggled = Some(i);
-        }
-        let selected = st.custom_sel == Some(i);
-        match row {
-            Row::Group { name, kind, icon } => {
-                // A program's group shows the program's own icon; a group of a kind, ours.
-                match icon {
-                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(GROUP_ICON_X, y))),
-                    None => group_icon(ui, at(GROUP_ICON_X, y), icon_of(*kind)),
-                }
-                let w = text::width(ui, name, UI_BOLD);
-                let (fg, bg) = if selected {
-                    (t.select_text, t.select)
-                } else {
-                    (t.group_text, t.left_bg)
-                };
-                if selected {
-                    px(
-                        ui,
-                        o.x + GROUP_TEXT_X - 2.0,
-                        o.y + y,
-                        w + 4.0,
-                        ROW_H,
-                        t.select,
-                    );
-                }
-                text::draw(ui, at(GROUP_TEXT_X, y + 2.0), name, UI_BOLD, fg, bg);
-            }
-            Row::Item {
-                label: name, icon, ..
-            } => {
-                let layout = item_layout(icon.is_some());
-                let on = states.get(i).copied().unwrap_or(false);
-                px(
-                    ui,
-                    o.x + CHECK_X,
-                    o.y + y + 3.0,
-                    CHECK_W,
-                    CHECK_W,
-                    t.box_border,
-                );
-                px(
-                    ui,
-                    o.x + CHECK_X + 1.0,
-                    o.y + y + 4.0,
-                    CHECK_W - 2.0,
-                    CHECK_W - 2.0,
-                    t.box_fill,
-                );
-                if on {
-                    for &(dx, dy, len) in TICK {
-                        px(
-                            ui,
-                            o.x + CHECK_X + 3.0 + dx,
-                            o.y + y + 6.0 + dy,
-                            len,
-                            1.0,
-                            t.tick,
-                        );
-                    }
-                }
-                // The program's or Windows item's own icon, between the check box and the name;
-                // a part of its group's program (Firefox's Cookies) has none.
-                if let (Some(k), Some(x)) = (icon, layout.icon) {
-                    crate::appicons::draw(ui, k, icon_rect(at(x, y)));
-                }
-                let w = text::width(ui, name, UI);
-                let (fg, bg) = if selected {
-                    (t.select_text, t.select)
-                } else if on {
-                    (t.item_on, t.left_bg)
-                } else {
-                    (t.item_off, t.left_bg)
-                };
-                // The selection covers the name only, 2 px around it, as without an icon.
-                if selected {
-                    px(
-                        ui,
-                        o.x + layout.text - 2.0,
-                        o.y + y,
-                        w + 4.0,
-                        ROW_H,
-                        t.select,
-                    );
-                }
-                // A long name is cut at the list's edge (its clip), as before.
-                text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
-            }
-        }
-    }
-    if rows.is_empty() && st.custom.finding_apps() {
-        text::draw(
-            ui,
-            at(135.0, TREE_TOP + 2.0),
-            "Looking for installed applications...",
-            UI,
-            t.item_off,
-            t.left_bg,
-        );
-    } else if tab == Tab::Applications && rows.is_empty() && st.custom.apps_failed() {
-        // The search failed inside Mister Cleaner; the log says why.
-        for (n, line) in [
-            "The applications couldn't be listed.",
-            "Click the tab to try again.",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            text::draw(
-                ui,
-                at(135.0, TREE_TOP + 2.0 + ROW_H * n as f32),
-                line,
-                UI,
-                t.item_off,
-                t.left_bg,
-            );
-        }
-    }
-    ui.set_clip_rect(clip);
-    let total_rows = rows.len();
-    if let Some(i) = toggled {
-        st.custom.toggle(tab, i);
-    }
-
-    // Scroll bar: arrows at both ends, thumb in between.
-    px(
-        ui,
-        o.x + SB_X,
-        o.y + TREE_TOP,
-        SB_W,
-        TREE_BOTTOM - TREE_TOP,
-        t.track,
-    );
-    chevron(ui, at(SB_X + 8.0, 107.0), true);
-    chevron(ui, at(SB_X + 8.0, 614.0), false);
-    // The track between the two 17 px arrow boxes; the thumb is sized as Win32 sizes it: the
-    // track times one page of whole rows over all rows.
-    let (track_top, track_bottom) = (TREE_TOP + SB_W, TREE_BOTTOM - SB_W);
-    let span = track_bottom - track_top;
-    let page = ((TREE_BOTTOM - TREE_TOP) / ROW_H).floor();
-    let total = total_rows.max(1) as f32;
-    let thumb_h = (span * page / total).floor().clamp(8.0, span);
-    let thumb_y =
-        track_top + ((span - thumb_h) * st.custom_scroll as f32 / max_scroll.max(1) as f32).round();
-    px(ui, o.x + SB_X, o.y + thumb_y, SB_W, thumb_h, t.thumb);
+    tree(ui, o, st, tab);
 
     // Results panel and buttons (white area right of the list).
     let panel = Rect::from_min_max(at(330.0, 103.0), at(998.0, 572.0));
@@ -422,7 +243,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         Run::Done(report) => {
             progress_bar(ui, o, 1.0);
-            results(ui, o, report, &mut st.custom_results_scroll);
+            results(ui, o, report, &mut st.custom_results);
         }
     }
 
@@ -430,7 +251,8 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let analyze = Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0));
     if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
         if !busy {
-            st.custom_results_scroll = 0;
+            // A new Analyze: new rows, the same sort.
+            st.custom_results = st.custom_results.renewed();
         }
         st.custom.analyze(&wake);
     }
@@ -449,6 +271,291 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         t.panel_dim,
         t.content_bg,
     );
+}
+
+/// The list of a tab (0: Windows, 1: Applications): its keyboard focus is kept by this id.
+fn tree_id(tab: usize) -> egui::Id {
+    egui::Id::unique(("custom-tree", tab))
+}
+
+/// The tree's row ids: each row by what it names (a heading by its name, an item by its group
+/// and label), so the selection stays on its rows when the rows around them change (the
+/// Applications tab filled or found again). A name met twice gets its own id by its count.
+pub(super) fn tree_keys(rows: &[Row]) -> Vec<usize> {
+    use std::hash::{Hash, Hasher};
+    let mut seen = std::collections::HashMap::<u64, usize>::new();
+    rows.iter()
+        .map(|row| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            match row {
+                Row::Group { name, .. } => (0u8, name).hash(&mut h),
+                Row::Item { group, label, .. } => (1u8, group, label).hash(&mut h),
+            }
+            let base = h.finish();
+            let n = seen.entry(base).or_insert(0);
+            *n += 1;
+            if *n > 1 {
+                (base, *n).hash(&mut h);
+            }
+            h.finish() as usize
+        })
+        .collect()
+}
+
+/// The rows of the group row `i` is in (a heading's, or its own heading's): the items under the
+/// heading, up to the next one.
+pub(super) fn group_items(rows: &[Row], i: usize) -> Vec<usize> {
+    let Some(head) = (0..=i.min(rows.len().saturating_sub(1)))
+        .rev()
+        .find(|k| matches!(rows[*k], Row::Group { .. }))
+    else {
+        return Vec::new();
+    };
+    (head + 1..rows.len())
+        .take_while(|k| matches!(rows[*k], Row::Item { .. }))
+        .collect()
+}
+
+/// The items rows `ids` stand for: an item itself, a heading every item of its group.
+fn items_of(rows: &[Row], ids: &[usize]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for &i in ids {
+        match rows.get(i) {
+            Some(Row::Item { .. }) => out.push(i),
+            Some(Row::Group { .. }) => out.extend(group_items(rows, i)),
+            None => {}
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// What ticking `items` does: all on if any is off, else all off.
+fn tick_all(ticks: &[bool], items: &[usize]) -> bool {
+    items
+        .iter()
+        .any(|i| !ticks.get(*i).copied().unwrap_or(true))
+}
+
+/// The tab's tree: its rows from the shared list ([`crate::list`]), painted as the reference
+/// draws them, with its own scroll bar. A click on a name selects; only a check box (or Space)
+/// ticks, and a heading's icon ticks its whole group.
+fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
+    use crate::list::{self, BarShow, Command, Geometry, List};
+    let t = theme::get();
+    let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
+    let tab_ix = st.custom_tab;
+    let (rows, ticks) = st.custom.rows(tab);
+    // The list knows rows by their ids; the page by their places.
+    let ids = tree_keys(rows);
+    let place: std::collections::HashMap<usize, usize> =
+        ids.iter().enumerate().map(|(i, k)| (*k, i)).collect();
+    let row_of = |id: usize| place.get(&id).and_then(|i| rows.get(*i));
+    let levels: Vec<u8> = rows
+        .iter()
+        .map(|r| u8::from(matches!(r, Row::Item { .. })))
+        .collect();
+    let geo = Geometry {
+        area: Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM)),
+        rows: Rect::from_min_max(at(106.0, TREE_TOP), at(SB_X, TREE_BOTTOM)),
+        row_h: ROW_H,
+        bar: Some((
+            Rect::from_min_max(at(SB_X, TREE_TOP), at(SB_X + SB_W, TREE_BOTTOM)),
+            BarShow::Always,
+        )),
+    };
+    // An item's box (12 px, a pixel of slack around it, the row's height); a heading's icon,
+    // which ticks its group.
+    let check_box = |id: usize, r: Rect| match row_of(id) {
+        Some(Row::Item { .. }) => Some(Rect::from_min_max(
+            pos2(o.x + CHECK_X - 1.0, r.top()),
+            pos2(o.x + CHECK_X + CHECK_W + 1.0, r.bottom()),
+        )),
+        Some(Row::Group { .. }) => Some(Rect::from_min_max(
+            pos2(o.x + GROUP_ICON_X - 1.0, r.top()),
+            pos2(o.x + GROUP_ICON_X + 17.0, r.bottom()),
+        )),
+        None => None,
+    };
+    let name = |id: usize| match row_of(id) {
+        Some(Row::Group { name, .. }) => name.clone(),
+        Some(Row::Item { label, .. }) => label.clone(),
+        None => String::new(),
+    };
+    // An item's box ticked or not, for screen readers (a heading has none: its icon ticks).
+    let checked = |id: usize| match place.get(&id).map(|i| (&rows[*i], *i)) {
+        Some((Row::Item { .. }, i)) => ticks.get(i).copied(),
+        _ => None,
+    };
+    let list = List {
+        id: tree_id(tab_ix),
+        label: ["Windows", "Applications"][tab_ix.min(1)],
+        geo,
+        rows: &ids,
+        levels: &levels,
+        check_box: &check_box,
+        checked: &checked,
+        name: &name,
+        menu: &[
+            Command::Check,
+            Command::Uncheck,
+            Command::CheckGroup,
+            Command::UncheckGroup,
+        ],
+        take_keys: true,
+    };
+    let state = &mut st.custom_lists[tab_ix];
+    // The rows whose names the list's edge cuts: where each name starts, in which style.
+    let mut cut: Vec<(usize, Pos2, text::Style)> = Vec::new();
+    let out = list::show(ui, state, &list, |ui, row| {
+        let y = row.rect.top() - o.y;
+        let Some(&i) = place.get(&row.id) else {
+            return;
+        };
+        match &rows[i] {
+            Row::Group { name, kind, icon } => {
+                // A program's group shows the program's own icon; a group of a kind, ours.
+                match icon {
+                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(GROUP_ICON_X, y))),
+                    None => group_icon(ui, at(GROUP_ICON_X, y), icon_of(*kind)),
+                }
+                let w = text::width(ui, name, UI_BOLD);
+                let (fg, bg) = row.colors(t.group_text, t.left_bg);
+                let lit = Rect::from_min_size(at(GROUP_TEXT_X - 2.0, y), vec2(w + 4.0, ROW_H));
+                row.fill(ui, lit, bg);
+                text::draw(ui, at(GROUP_TEXT_X, y + 2.0), name, UI_BOLD, fg, bg);
+                if row.caret {
+                    list::focus_mark(ui, lit, fg);
+                }
+                row.ends_at(ui, lit.right());
+                if at(GROUP_TEXT_X, y).x + w > row.rect.right() {
+                    cut.push((row.id, at(GROUP_TEXT_X, y + 2.0), UI_BOLD));
+                }
+            }
+            Row::Item {
+                label: name, icon, ..
+            } => {
+                let layout = item_layout(icon.is_some());
+                let on = ticks.get(i).copied().unwrap_or(false);
+                px(
+                    ui,
+                    o.x + CHECK_X,
+                    o.y + y + 3.0,
+                    CHECK_W,
+                    CHECK_W,
+                    t.box_border,
+                );
+                px(
+                    ui,
+                    o.x + CHECK_X + 1.0,
+                    o.y + y + 4.0,
+                    CHECK_W - 2.0,
+                    CHECK_W - 2.0,
+                    t.box_fill,
+                );
+                if on {
+                    for &(dx, dy, len) in TICK {
+                        px(
+                            ui,
+                            o.x + CHECK_X + 3.0 + dx,
+                            o.y + y + 6.0 + dy,
+                            len,
+                            1.0,
+                            t.tick,
+                        );
+                    }
+                }
+                // The program's or Windows item's own icon, between the check box and the name;
+                // a part of its group's program (Firefox's Cookies) has none.
+                if let (Some(k), Some(x)) = (icon, layout.icon) {
+                    crate::appicons::draw(ui, k, icon_rect(at(x, y)));
+                }
+                let w = text::width(ui, name, UI);
+                let ink = if on { t.item_on } else { t.item_off };
+                let (fg, bg) = row.colors(ink, t.left_bg);
+                // The selection covers the name only, 2 px around it, as without an icon.
+                let lit = Rect::from_min_size(at(layout.text - 2.0, y), vec2(w + 4.0, ROW_H));
+                row.fill(ui, lit, bg);
+                // A long name is cut at the list's edge (its clip), as before.
+                text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
+                if row.caret {
+                    list::focus_mark(ui, lit, fg);
+                }
+                row.ends_at(ui, lit.right());
+                if at(layout.text, y).x + w > row.rect.right() {
+                    cut.push((row.id, at(layout.text, y + 2.0), UI));
+                }
+            }
+        }
+    });
+    // The pointer rests on a cut name: the whole name, over it.
+    if let Some(&(id, pos, style)) = cut.iter().find(|c| Some(c.0) == out.tip) {
+        list::tip(ui, pos, &name(id), style);
+    }
+    list::dev(ui, state, "tree", list.id);
+    if rows.is_empty() && st.custom.finding_apps() {
+        text::draw(
+            ui,
+            at(135.0, TREE_TOP + 2.0),
+            "Looking for installed applications...",
+            UI,
+            t.item_off,
+            t.left_bg,
+        );
+    } else if tab == Tab::Applications && rows.is_empty() && st.custom.apps_failed() {
+        // The search failed inside Mister Cleaner; the log says why.
+        for (n, line) in [
+            "The applications couldn't be listed.",
+            "Click the tab to try again.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            text::draw(
+                ui,
+                at(135.0, TREE_TOP + 2.0 + ROW_H * n as f32),
+                line,
+                UI,
+                t.item_off,
+                t.left_bg,
+            );
+        }
+    }
+
+    // What the list asked for: a box ticks its row (a heading's its group); Space and the menu
+    // tick what is selected.
+    let (rows, ticks) = st.custom.rows(tab);
+    let places = |ids: &[usize]| -> Vec<usize> {
+        ids.iter().filter_map(|k| place.get(k).copied()).collect()
+    };
+    let mut set: Option<(Vec<usize>, bool)> = None;
+    if let Some(id) = out.box_clicked {
+        let items = items_of(rows, &places(&[id]));
+        set = Some((items.clone(), tick_all(ticks, &items)));
+    }
+    if let Some(ids) = &out.space {
+        let items = items_of(rows, &places(ids));
+        set = Some((items.clone(), tick_all(ticks, &items)));
+    }
+    if let Some((command, ids)) = &out.command {
+        let ids = &places(ids);
+        set = match command {
+            Command::Check => Some((items_of(rows, ids), true)),
+            Command::Uncheck => Some((items_of(rows, ids), false)),
+            Command::CheckGroup | Command::UncheckGroup => {
+                let mut items: Vec<usize> =
+                    ids.iter().flat_map(|i| group_items(rows, *i)).collect();
+                items.sort_unstable();
+                items.dedup();
+                Some((items, *command == Command::CheckGroup))
+            }
+            Command::Copy => None,
+        };
+    }
+    if let Some((items, on)) = set {
+        st.custom.set(tab, &items, on);
+    }
 }
 
 /// The panel before any Analyze: the bulb and two lines.
@@ -521,14 +628,80 @@ fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
 
 // The results table: a header, then a row per ticked item, columns right-aligned at these x.
 const RES_HEAD_Y: f32 = 160.0;
+/// The top of the results' header cells (a sorted or lit header fills from here to the line).
+const RES_HEAD_TOP: f32 = 154.0;
 const RES_TOP: f32 = 182.0;
 const RES_BOTTOM: f32 = 566.0;
 const COL_SIZE: f32 = 790.0;
 const COL_FILES: f32 = 880.0;
 const COL_REGISTRY: f32 = 985.0;
 
-/// What Analyze found: a summary, then each ticked item's files, size and registry entries.
-fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
+/// The results list's id (its keyboard focus is kept by it).
+fn results_id() -> egui::Id {
+    egui::Id::unique("custom-results")
+}
+
+/// A finding's cells as the table shows them: the item (with what it had to leave out), its
+/// size, files and registry entries, or why it has none.
+fn cells(f: &Finding) -> Vec<String> {
+    let mut item = f.label.clone();
+    if f.skipped > 0 {
+        item.push_str(&format!(" ({} skipped)", count_text(f.skipped)));
+    }
+    if f.not_yet {
+        return vec![item, NOT_YET.to_string()];
+    }
+    vec![
+        item,
+        size_text(f.bytes),
+        count_text(f.files),
+        count_text(f.registry),
+    ]
+}
+
+/// The results' header cells (Item, Size, Files, Registry): the band above the line under the
+/// titles, split between the columns; the number columns end 16 px right of their titles, for
+/// the sort chevron, and move left with them while the scroll bar shows (`shift`).
+fn result_columns(o: Pos2, shift: f32) -> [crate::list::Column; 4] {
+    let cell = |x0: f32, x1: f32| crate::list::Column {
+        rect: Rect::from_min_max(o + vec2(x0, RES_HEAD_TOP), o + vec2(x1, RES_TOP - 4.0)),
+        sortable: true,
+    };
+    [
+        cell(331.0, COL_SIZE - 90.0 - shift),
+        cell(COL_SIZE - 90.0 - shift, COL_SIZE + 16.0 - shift),
+        cell(COL_SIZE + 16.0 - shift, COL_FILES + 16.0 - shift),
+        cell(COL_FILES + 16.0 - shift, 997.0 - shift),
+    ]
+}
+
+/// A finding's value in results column `col`, for the sort: the item's name, or its size in
+/// bytes, files or registry entries; none for a row whose code isn't written yet.
+fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
+    use crate::list::SortKey;
+    let n = |v: u64| {
+        if f.not_yet {
+            SortKey::Missing
+        } else {
+            SortKey::Num(v as f64)
+        }
+    };
+    match col {
+        0 => SortKey::text(&f.label),
+        1 => n(f.bytes),
+        2 => n(f.files),
+        _ => n(f.registry),
+    }
+}
+
+/// What a row that needs code not written yet says in place of its numbers.
+const NOT_YET: &str = "needs its own code, not yet";
+
+/// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
+/// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
+/// the context menu copies them, and a scroll bar shows when they don't all fit.
+fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListState) {
+    use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
     let summary = match report.stopped {
         None => format!(
@@ -551,19 +724,42 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
         false,
     );
 
-    for (title, right) in [
+    let all: Vec<usize> = (0..report.findings.len()).collect();
+    // Shown in the headers' sort, each key worked out once per sort.
+    let ids = st.sorted(&all, |id, col| sort_key(&report.findings[id], col));
+    let geo = Geometry {
+        area: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
+        rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
+        row_h: ROW_H,
+        bar: Some((
+            Rect::from_min_max(
+                o + vec2(997.0 - list::BAR_W, RES_TOP),
+                o + vec2(997.0, RES_BOTTOM),
+            ),
+            BarShow::WhenNeeded,
+        )),
+    };
+    // While the scroll bar shows, the numbers move left by its width.
+    let shift = if geo.bar_shown(ids.len()) {
+        list::BAR_W
+    } else {
+        0.0
+    };
+    // The headers sort (#111): a click sorts by a column, then the other way, then not at all.
+    let heads = list::header(ui, results_id(), &result_columns(o, shift), st);
+    for (cell, (title, right)) in heads.iter().skip(1).zip([
         ("Size", COL_SIZE),
         ("Files", COL_FILES),
         ("Registry", COL_REGISTRY),
-    ] {
+    ]) {
         text::draw_right(
             ui,
-            o.x + right,
+            o.x + right - shift,
             o.y + RES_HEAD_Y,
             title,
             UI_BOLD,
             t.panel_text,
-            t.content_bg,
+            cell.bg(t.content_bg),
         );
     }
     text::draw(
@@ -572,7 +768,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
         "Item",
         UI_BOLD,
         t.panel_text,
-        t.content_bg,
+        heads[0].bg(t.content_bg),
     );
     px(
         ui,
@@ -583,74 +779,91 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, scroll: &mut usize) {
         t.panel_border,
     );
 
-    let visible = ((RES_BOTTOM - RES_TOP) / ROW_H).floor() as usize;
-    let max_scroll = report.findings.len().saturating_sub(visible);
-    let area = Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM));
-    let resp = ui.interact(area, ui.scope_id().with("cresults"), Sense::hover());
-    if resp.hovered() {
-        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-        if wheel != 0.0 {
-            let step = (-wheel / ROW_H).round() as isize;
-            *scroll = (*scroll as isize + step).clamp(0, max_scroll as isize) as usize;
-        }
-    }
-    *scroll = (*scroll).min(max_scroll);
-    let clip = ui.clip_rect();
-    for (n, f) in report
-        .findings
-        .iter()
-        .skip(*scroll)
-        .take(visible)
-        .enumerate()
-    {
-        let y = RES_TOP + ROW_H * n as f32;
-        let fg = if f.not_yet { t.panel_dim } else { t.panel_text };
+    // A row's cells, for type-ahead (by the name, first) and screen readers.
+    let name = |id: usize| cells(&report.findings[id]).join(", ");
+    let list = List {
+        id: results_id(),
+        label: "Results",
+        geo,
+        rows: &ids,
+        levels: &[],
+        check_box: &|_, _| None,
+        checked: &|_| None,
+        name: &name,
+        menu: &[Command::Copy],
+        take_keys: false,
+    };
+    // The rows whose names stop short of the numbers: where each name starts.
+    let mut cut: Vec<(usize, Pos2)> = Vec::new();
+    let out = list::show(ui, st, &list, |ui, row| {
+        let f = &report.findings[row.id];
+        let y = row.rect.top() - o.y;
+        let ink = if f.not_yet { t.panel_dim } else { t.panel_text };
+        let (fg, bg) = row.colors(ink, t.content_bg);
+        let (dim, _) = row.colors(t.panel_dim, t.content_bg);
+        row.fill(ui, row.rect, bg);
         // A long name stops short of the first number.
+        let clip = ui.clip_rect();
         ui.set_clip_rect(
-            Rect::from_min_max(o + vec2(331.0, y), o + vec2(COL_SIZE - 80.0, y + ROW_H))
-                .intersect(clip),
+            Rect::from_min_max(
+                o + vec2(331.0, y),
+                o + vec2(COL_SIZE - shift - 80.0, y + ROW_H),
+            )
+            .intersect(clip),
         );
-        let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, t.content_bg);
+        let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, bg);
+        let mut end = cell.max.x;
         // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
         // be short, and a "0 bytes" may not mean empty.
         if f.skipped > 0 {
-            text::draw(
+            end = text::draw(
                 ui,
                 pos2(cell.max.x + 6.0, o.y + y + 2.0),
                 &format!("({} skipped)", count_text(f.skipped)),
                 UI,
-                t.panel_dim,
-                t.content_bg,
-            );
+                dim,
+                bg,
+            )
+            .max
+            .x;
         }
         ui.set_clip_rect(clip);
+        row.ends_at(ui, end.min(o.x + COL_SIZE - shift - 80.0));
+        if end > o.x + COL_SIZE - shift - 80.0 {
+            cut.push((row.id, o + vec2(345.0, y + 2.0)));
+        }
         if f.not_yet {
             text::draw_right(
                 ui,
-                o.x + COL_REGISTRY,
+                o.x + COL_REGISTRY - shift,
                 o.y + y + 2.0,
-                "needs its own code, not yet",
+                NOT_YET,
                 UI,
-                t.panel_dim,
-                t.content_bg,
+                dim,
+                bg,
             );
-            continue;
+        } else {
+            for (value, right) in [
+                (size_text(f.bytes), COL_SIZE),
+                (count_text(f.files), COL_FILES),
+                (count_text(f.registry), COL_REGISTRY),
+            ] {
+                text::draw_right(ui, o.x + right - shift, o.y + y + 2.0, &value, UI, fg, bg);
+            }
         }
-        for (value, right) in [
-            (size_text(f.bytes), COL_SIZE),
-            (count_text(f.files), COL_FILES),
-            (count_text(f.registry), COL_REGISTRY),
-        ] {
-            text::draw_right(
-                ui,
-                o.x + right,
-                o.y + y + 2.0,
-                &value,
-                UI,
-                t.panel_text,
-                t.content_bg,
-            );
+        if row.caret {
+            list::focus_mark(ui, row.rect, fg);
         }
+    });
+    // The pointer rests on a cut name: the whole name, over it.
+    if let Some(&(id, pos)) = cut.iter().find(|c| Some(c.0) == out.tip) {
+        let whole = cells(&report.findings[id]).swap_remove(0);
+        list::tip(ui, pos, &whole, UI);
+    }
+    list::dev(ui, st, "results", list.id);
+    if let Some(rows) = out.copy {
+        let text = list::copy_text(&rows, |id| cells(&report.findings[id]));
+        ui.ctx().copy_text(text);
     }
 }
 
@@ -728,28 +941,6 @@ pub(super) fn button_off(ui: &Ui, r: Rect, label: &str) {
     );
 }
 
-/// A scroll bar arrow's pixel runs (dx, dy, length) from its point, pointing up.
-const ARROW_RUNS: &[(f32, f32, f32)] = &[
-    (0.0, 0.0, 1.0),
-    (-1.0, 1.0, 3.0),
-    (-2.0, 2.0, 5.0),
-    (-3.0, 3.0, 3.0),
-    (1.0, 3.0, 3.0),
-    (-3.0, 4.0, 2.0),
-    (2.0, 4.0, 2.0),
-    (-3.0, 5.0, 1.0),
-    (3.0, 5.0, 1.0),
-];
-
-/// A scroll bar arrow with its point at `c`, pointing up or down.
-fn chevron(ui: &Ui, c: Pos2, up: bool) {
-    let arrow = theme::get().arrow;
-    for &(dx, dy, len) in ARROW_RUNS {
-        let y = if up { c.y + dy } else { c.y - dy };
-        px(ui, c.x + dx, y, len, 1.0, arrow);
-    }
-}
-
 /// A row's 16 x 16 icon square, its top-left at `at`.
 fn icon_rect(at: Pos2) -> Rect {
     Rect::from_min_size(at, vec2(16.0, 16.0))
@@ -792,6 +983,42 @@ mod tests {
         assert_eq!(size_text(35 * 1024 * 1024 + 900_000), "35 MB");
         assert_eq!(size_text(1_395_864_371), "1.2 GB");
         assert!(size_text(u64::MAX).ends_with(" TB"));
+    }
+
+    /// #112: a tree row keeps its id when rows come or go around it, so the selection stays on
+    /// it; a name met twice still gets two ids.
+    #[test]
+    fn tree_rows_keep_their_ids_when_the_rows_around_them_change() {
+        let group = |name: &str| Row::Group {
+            name: name.into(),
+            kind: Kind::Applications,
+            icon: None,
+        };
+        let item = |group: &str, label: &str| Row::Item {
+            group: group.into(),
+            label: label.into(),
+            default_on: false,
+            defs: Vec::new(),
+            icon: None,
+        };
+        let before = [group("Utilities"), item("Utilities", "7-Zip")];
+        let after = [
+            group("Multimedia"),
+            item("Multimedia", "VLC"),
+            group("Utilities"),
+            item("Utilities", "7-Zip"),
+            item("Utilities", "7-Zip"),
+        ];
+        let (b, a) = (tree_keys(&before), tree_keys(&after));
+        assert_eq!(b[0], a[2], "the heading");
+        assert_eq!(b[1], a[3], "the item");
+        assert_ne!(a[3], a[4], "the same name twice");
+        let mut all = a.clone();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), a.len(), "every row its own id");
+        // A heading and an item of the same words are two rows.
+        assert_ne!(tree_keys(&[group("X")])[0], tree_keys(&[item("X", "X")])[0]);
     }
 
     #[test]
@@ -1012,9 +1239,36 @@ mod tests {
 
     /// One frame of the page at 100 %, in a window of the app's size, with `events`.
     #[cfg(windows)]
-    fn frame(ctx: &egui::Context, st: &mut PageState, events: Vec<egui::Event>) {
+    /// One frame of the page with `events`; what it asked the window to do (copy text).
+    fn frame(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
+        frame_at(ctx, st, None, events)
+    }
+
+    /// One frame, at `time` seconds if given.
+    #[cfg(windows)]
+    fn frame_at(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        time: Option<f64>,
+        mut events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
+        // The keys held, as Windows reports them with the events.
+        let modifiers = events
+            .iter()
+            .find_map(|e| match e {
+                egui::Event::Key { modifiers, .. }
+                | egui::Event::PointerButton { modifiers, .. } => Some(*modifiers),
+                _ => None,
+            })
+            .unwrap_or_default();
+        events.insert(0, egui::Event::ModifiersChanged(modifiers));
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+            time,
             events,
             ..Default::default()
         };
@@ -1023,6 +1277,7 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| custom(ui, area, st));
         // No renderer takes the frame's textures (the labels' and icons'): let them go.
         out.textures_delta.clear();
+        out.platform_output.commands
     }
 
     /// A left click at `p`: pressed in one frame, let go in the next (egui's click).
@@ -1038,16 +1293,17 @@ mod tests {
         frame(ctx, st, vec![button(false)]);
     }
 
-    /// A click on a row's own icon, or on its name now right of the icon, ticks or unticks it
-    /// as a click on its name did before; so does a click on a row without an icon. The page
-    /// runs headless (no window), on the Windows tab, which needs no search.
+    /// #112: a click on a row's name or its own icon selects the row and ticks nothing; only its
+    /// check box ticks it, and leaves the selection where it was. A heading's icon ticks its whole
+    /// group. Replaces #109's test, which checked the old rule (a click anywhere on a row ticked
+    /// it). The page runs headless (no window), on the Windows tab, which needs no search.
     #[cfg(windows)]
     #[test]
-    fn a_click_on_a_rows_icon_or_its_name_toggles_it() {
+    fn a_click_on_a_name_or_icon_selects_and_only_the_box_ticks() {
         let ctx = egui::Context::default();
         let mut st = PageState::default();
         frame(&ctx, &mut st, Vec::new());
-        let (rows, _) = st.custom.rows(Tab::Windows);
+        let rows = st.custom.rows(Tab::Windows).0.to_vec();
         let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H) as usize;
         let first = |icon: bool| {
             rows.iter()
@@ -1056,24 +1312,123 @@ mod tests {
                 .expect("such a row on the first page")
         };
         let (with, without) = (first(true), first(false));
-        let ticked = |st: &PageState, i: usize| st.custom.rows(Tab::Windows).1[i];
+        let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
+        let keys = tree_keys(&rows);
+        let selected = |st: &PageState| -> Vec<usize> {
+            let picked = st.custom_lists[0].sel.ids_in(&keys);
+            picked
+                .iter()
+                .filter_map(|k| keys.iter().position(|x| x == k))
+                .collect()
+        };
         let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
         let l = item_layout(true);
 
-        let before = ticked(&st, with);
+        let before = ticks(&st);
         click(&ctx, &mut st, pos2(l.icon.unwrap() + 8.0, middle(with)));
-        assert_eq!(ticked(&st, with), !before, "a click on the icon");
-        click(&ctx, &mut st, pos2(l.text + 10.0, middle(with)));
-        assert_eq!(ticked(&st, with), before, "a click on the name");
-        assert_eq!(st.custom_sel, Some(with));
-
-        let before = ticked(&st, without);
+        assert_eq!(ticks(&st), before, "a click on the icon ticks nothing");
+        assert_eq!(selected(&st), [with]);
         click(
             &ctx,
             &mut st,
             pos2(item_layout(false).text + 10.0, middle(without)),
         );
-        assert_eq!(ticked(&st, without), !before, "a row without an icon");
+        assert_eq!(ticks(&st), before, "a click on a name ticks nothing");
+        assert_eq!(selected(&st), [without]);
+
+        // The box ticks its row, and only it; the selection stays.
+        click(&ctx, &mut st, pos2(CHECK_X + 6.0, middle(with)));
+        let after = ticks(&st);
+        assert_eq!(after[with], !before[with]);
+        assert_eq!(
+            after.iter().zip(&before).filter(|(a, b)| a != b).count(),
+            1,
+            "one row"
+        );
+        assert_eq!(selected(&st), [without]);
+
+        // A heading's icon ticks its group: all on if any is off, then all off.
+        let head = rows
+            .iter()
+            .position(|r| matches!(r, Row::Group { .. }))
+            .unwrap();
+        let group = group_items(&rows, head);
+        click(&ctx, &mut st, pos2(GROUP_ICON_X + 8.0, middle(head)));
+        assert!(group.iter().all(|i| ticks(&st)[*i]), "all on");
+        click(&ctx, &mut st, pos2(GROUP_ICON_X + 8.0, middle(head)));
+        assert!(group.iter().all(|i| !ticks(&st)[*i]), "all off");
+    }
+
+    /// #112: Space ticks the selected rows (all on if any is off), the arrows move the selection,
+    /// and the context menu's group commands tick a whole group.
+    #[cfg(windows)]
+    #[test]
+    fn space_and_the_menu_tick_what_is_selected() {
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        frame(&ctx, &mut st, Vec::new());
+        let rows = st.custom.rows(Tab::Windows).0.to_vec();
+        let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
+        let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
+        // The page opened with the heading selected and the list has the keys: Down, Shift+Down.
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+        );
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::ArrowDown, egui::Modifiers::SHIFT)],
+        );
+        let keys = tree_keys(&rows);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), [keys[1], keys[2]]);
+        let before = ticks(&st);
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::Space, egui::Modifiers::NONE)],
+        );
+        let on = !(before[1] && before[2]);
+        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (on, on));
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::Space, egui::Modifiers::NONE)],
+        );
+        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (!on, !on));
+
+        // The menu on row 1: "Uncheck all in group" (its fourth item).
+        let p = pos2(200.0, middle(1));
+        let button = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(
+            &ctx,
+            &mut st,
+            vec![egui::Event::PointerMoved(p), button(true)],
+        );
+        frame(&ctx, &mut st, vec![button(false)]);
+        frame(&ctx, &mut st, Vec::new());
+        let menu = st.custom_lists[0].menu_rect().expect("the menu is open");
+        click(
+            &ctx,
+            &mut st,
+            pos2(menu.left() + 30.0, menu.top() + 2.0 + 3.0 * 22.0 + 11.0),
+        );
+        let group = group_items(&rows, 1);
+        assert!(group.len() > 2);
+        assert!(group.iter().all(|i| !ticks(&st)[*i]));
     }
 
     /// The group rows don't move: icon in the left column, bold name at the check boxes' x.
@@ -1106,6 +1461,189 @@ mod tests {
         println!("{} Windows tab rows", rows.len());
     }
 
+    /// One notch of the mouse wheel, toward the end of the list.
+    #[cfg(windows)]
+    fn wheel_down() -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, -1.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// #112: the wheel over a row of the Windows tab scrolls the list.
+    #[cfg(windows)]
+    #[test]
+    fn the_wheel_over_a_row_scrolls_the_tree() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        let over_row = pos2(200.0, TREE_TOP + 3.0 * ROW_H + ROW_H / 2.0);
+        frame(&ctx, &mut st, vec![egui::Event::PointerMoved(over_row)]);
+        frame(&ctx, &mut st, vec![wheel_down()]);
+        assert!(st.custom_lists[0].scroll > 0, "the tree didn't scroll");
+    }
+
+    /// A finished Analyze with four findings: sizes whose text sorts differently from their
+    /// bytes, and a row whose code isn't written yet.
+    fn analyzed() -> PageState {
+        let finding = |label: &str, bytes: u64, files: u64, not_yet: bool| Finding {
+            label: label.to_string(),
+            files,
+            bytes,
+            registry: 0,
+            skipped: 0,
+            not_yet,
+        };
+        let mut st = PageState::default();
+        st.custom.run = Run::Done(Report {
+            findings: vec![
+                finding("b - nine KB", 9 * 1024, 2, false),
+                finding("C - not yet", 0, 0, true),
+                finding("a - ten bytes", 10, 1, false),
+                finding("d - 1.5 MB", 1_572_864, 30, false),
+            ],
+            stopped: None,
+            elapsed: std::time::Duration::from_millis(100),
+        });
+        st
+    }
+
+    /// The results as copied after Ctrl+A and Ctrl+C: their names, in the order shown.
+    #[cfg(windows)]
+    fn copied_names(ctx: &egui::Context, st: &mut PageState) -> Vec<String> {
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(ctx, st, vec![key(egui::Key::A)]);
+        let out = frame(ctx, st, vec![egui::Event::Copy]);
+        let text = out
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .expect("nothing copied");
+        text.split("\r\n")
+            .map(|line| line.split('\t').next().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// #111: a click on Size sorts the results by their bytes (not by the text shown), again the
+    /// other way, a third time back to Analyze's order; the row that has no size comes last both
+    /// ways; Copy gives the rows in the order shown.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_sort_by_size_in_bytes_with_missing_values_last() {
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        frame(&ctx, &mut st, vec![]);
+        // A click in the table gives it the keys.
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        let size = result_columns(Pos2::ZERO, 0.0)[1].rect.center();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        click(&ctx, &mut st, size);
+        assert_eq!(st.custom_results.sort, Some((1, true)));
+        // The header's click left the keys in the table.
+        assert!(ctx.memory(|m| m.has_focus(results_id())));
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["a - ten bytes", "b - nine KB", "d - 1.5 MB", "C - not yet"])
+        );
+        click(&ctx, &mut st, size);
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["d - 1.5 MB", "b - nine KB", "a - ten bytes", "C - not yet"])
+        );
+        click(&ctx, &mut st, size);
+        assert_eq!(st.custom_results.sort, None);
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["b - nine KB", "C - not yet", "a - ten bytes", "d - 1.5 MB"])
+        );
+    }
+
+    /// #111: the Item column sorts by name without regard to case, and a new Analyze, by its
+    /// button, keeps that sort: the results' list starts afresh (no selection, at the top) and
+    /// the new results come in the same order. Analyze runs on a test profile in a temporary
+    /// folder, with its own account and definitions, never on this PC's profile.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_sort_by_name_and_a_new_analyze_keeps_the_sort() {
+        use crate::cleaning::account::{Account, memory_registry, test_env};
+        fn defs() -> &'static [mcl_cleaners::Item] {
+            static DEFS: std::sync::OnceLock<Vec<mcl_cleaners::Item>> = std::sync::OnceLock::new();
+            DEFS.get_or_init(|| {
+                mcl_cleaners::winapp2::parse(
+                    "fixture.ini",
+                    "[Delta Logs *]\nLangSecRef=3024\nDefault=True\nDetectFile=%ProgramFiles%\\Delta\n\
+                     FileKey1=%LocalAppData%\\Delta|*.log\n",
+                )
+                .items
+            })
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join(r"Program Files\Delta")).unwrap();
+        let account = Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            own: false,
+        };
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        let shown = std::mem::replace(&mut st.custom.run, Run::Idle);
+        st.custom = crate::cleaning::Custom::new(defs, Some(Arc::new(account)));
+        st.custom.run = shown;
+        frame(&ctx, &mut st, vec![]);
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        click(
+            &ctx,
+            &mut st,
+            result_columns(Pos2::ZERO, 0.0)[0].rect.center(),
+        );
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            ["a - ten bytes", "b - nine KB", "C - not yet", "d - 1.5 MB"]
+        );
+
+        // Analyze again, by its button.
+        click(&ctx, &mut st, pos2(390.0, 598.0));
+        assert!(
+            !matches!(st.custom.run, Run::Done(_)),
+            "the button started a new Analyze"
+        );
+        assert_eq!(st.custom_results.sort, Some((0, true)), "the sort kept");
+        assert_eq!(st.custom_results.scroll, 0);
+        assert!(st.custom_results.sel.ids_in(&[0, 1, 2, 3]).is_empty());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !matches!(st.custom.run, Run::Done(_)) {
+            assert!(std::time::Instant::now() < until, "Analyze still running");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frame(&ctx, &mut st, vec![]);
+        }
+        frame(&ctx, &mut st, vec![]);
+        // The new results, shown in the kept sort: by name, ascending (a click in the table
+        // gives it the keys back from the button).
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        let names = copied_names(&ctx, &mut st);
+        assert!(names.len() > 1, "results: {names:?}");
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let keys = crate::list::text_keys(&names);
+        assert!(
+            keys.windows(2).all(|w| w[0] <= w[1]),
+            "sorted by name: {names:?}"
+        );
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
@@ -1121,5 +1659,83 @@ mod tests {
         ] {
             let _ = icon_of(kind);
         }
+    }
+
+    /// #112: a result's name cut short of the numbers shows whole over itself once the pointer
+    /// rests on it; a name that fits shows no tip.
+    #[cfg(windows)]
+    #[test]
+    fn a_cut_result_name_shows_whole_when_the_pointer_rests_on_it() {
+        let finding = |label: String| Finding {
+            label,
+            files: 1,
+            bytes: 10,
+            registry: 0,
+            skipped: 0,
+            not_yet: false,
+        };
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        st.custom.run = Run::Done(Report {
+            findings: vec![finding("Long ".repeat(40)), finding("Short".into())],
+            stopped: None,
+            elapsed: std::time::Duration::from_millis(100),
+        });
+        let tip_shown = |ctx: &egui::Context| {
+            ctx.memory(|m| {
+                m.areas().is_visible(&egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("mcl-list-tip"),
+                ))
+            })
+        };
+        let row = |i: usize| pos2(400.0, RES_TOP + i as f32 * ROW_H + ROW_H / 2.0);
+        frame_at(&ctx, &mut st, Some(0.0), Vec::new());
+        frame_at(
+            &ctx,
+            &mut st,
+            Some(0.1),
+            vec![egui::Event::PointerMoved(row(0))],
+        );
+        assert!(!tip_shown(&ctx), "not at once");
+        frame_at(&ctx, &mut st, Some(0.7), Vec::new());
+        frame_at(&ctx, &mut st, Some(0.72), Vec::new());
+        assert!(tip_shown(&ctx), "the cut name, whole");
+        frame_at(
+            &ctx,
+            &mut st,
+            Some(0.8),
+            vec![egui::Event::PointerMoved(row(1))],
+        );
+        frame_at(&ctx, &mut st, Some(1.5), Vec::new());
+        frame_at(&ctx, &mut st, Some(1.52), Vec::new());
+        assert!(!tip_shown(&ctx), "a name that fits has none");
+    }
+
+    /// #112: Ctrl+A on the page selects every row of its tree, even while another control has
+    /// the keys (the tree wasn't clicked); the tree takes them.
+    #[cfg(windows)]
+    #[test]
+    fn ctrl_a_on_the_page_selects_the_whole_tree() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        frame(&ctx, &mut st, Vec::new());
+        let elsewhere = egui::Id::unique("another control");
+        ctx.memory_mut(|m| m.request_focus(elsewhere));
+        frame(&ctx, &mut st, Vec::new());
+        frame(
+            &ctx,
+            &mut st,
+            vec![egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        let keys = tree_keys(st.custom.rows(Tab::Windows).0);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), keys);
+        assert!(ctx.memory(|m| m.has_focus(tree_id(0))));
     }
 }
