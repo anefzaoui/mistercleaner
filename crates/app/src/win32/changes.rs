@@ -1446,3 +1446,29 @@ fn file_sddl(h: &OwnedHandle) -> SysResult<String> {
     unsafe { LocalFree(sd) };
     sddl
 }
+
+/// The entry open as `h` (with `WRITE_DAC | WRITE_OWNER`) given the security descriptor `sddl`
+/// exactly, on that entry only: `SetKernelObjectSecurity` (`NtSetSecurityObject`), which passes
+/// nothing on to what a folder holds and takes nothing from the folder above, unlike
+/// `SetSecurityInfo`. An owner Windows refuses (the system, TrustedInstaller, another account) is
+/// given back with the right to restore ([`restoring`]).
+fn set_file_sddl(h: &OwnedHandle, sddl: &str) -> SysResult<()> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::Security::SetKernelObjectSecurity;
+    let sd = super::Descriptor::of(sddl)
+        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    let set = || {
+        // SAFETY: an open handle; `sd` lives until the end.
+        let ok = unsafe { SetKernelObjectSecurity(h.as_raw_handle(), WHOLE_SD, sd.0) } != 0;
+        // SAFETY: reads this thread's last error, nothing else.
+        if ok { 0 } else { unsafe { GetLastError() } }
+    };
+    let mut r = set();
+    if owner_refused(r) {
+        r = restoring(set)?;
+    }
+    if r != 0 {
+        return Err(win_error(r, "its security couldn't be set"));
+    }
+    Ok(())
+}
