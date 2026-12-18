@@ -7671,4 +7671,24 @@ mod tests {
             "the user's own registry"
         );
     }
+
+    /// Windows Update's COM object: asked on threads of their own, its answer (or error)
+    /// dropped after each thread's COM scope ended, as WMI's are (the COM-scope rule).
+    #[test]
+    fn windows_update_times_outlive_their_com_scope() {
+        use mcl_sysinfo::os::OsSystem;
+        for _ in 0..3 {
+            let got = std::thread::spawn(|| OsWin.update_times())
+                .join()
+                .expect("no panic");
+            match got {
+                Ok(t) => {
+                    if let Some(c) = t.checked {
+                        assert!(c > 1_000_000_000, "{c}");
+                    }
+                }
+                Err(e) => assert!(!e.why().is_empty()),
+            }
+        }
+    }
 }
