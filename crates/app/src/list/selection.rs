@@ -31,3 +31,11 @@ pub struct Selection {
     anchor: Option<usize>,
 }
 
+impl Selection {
+    /// Just `id`, focused, as a list opens with its first row selected.
+    pub fn one(id: usize) -> Selection {
+        let mut s = Selection::default();
+        s.set(id);
+        s
+    }
+
