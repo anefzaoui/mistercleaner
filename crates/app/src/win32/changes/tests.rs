@@ -387,3 +387,51 @@ fn an_import_leaves_what_isnt_in_the_tree() {
         Some(value(3, &[1, 2, 3]))
     );
 }
+
+/// A link key at `link` (made with `REG_OPTION_CREATE_LINK`) to `target`, both in this account's
+/// hive. Windows may refuse it to a standard account: then `None`, and the test says so (the
+/// test machines repeat it in HKLM, elevated).
+fn link_key(link: &RegKey, target: &RegKey) -> Option<()> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_ALL_ACCESS, KEY_CREATE_LINK, REG_LINK, REG_OPTION_CREATE_LINK,
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW,
+    };
+    let path: Vec<u16> = link.path.encode_utf16().chain(Some(0)).collect();
+    let mut h = std::ptr::null_mut();
+    // SAFETY: a predefined key and a NUL-terminated path; `h` receives a key, closed below.
+    let r = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            0,
+            std::ptr::null(),
+            REG_OPTION_CREATE_LINK,
+            KEY_ALL_ACCESS | KEY_CREATE_LINK,
+            std::ptr::null(),
+            &mut h,
+            std::ptr::null_mut(),
+        )
+    };
+    if r != 0 {
+        eprintln!("no link key: Windows said {r}");
+        return None;
+    }
+    let to = format!(r"\REGISTRY\USER\{}\{}", sid(), target.path);
+    let data: Vec<u8> = to.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let name: Vec<u16> = "SymbolicLinkValue".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the key just made; a NUL-terminated name; `data` is its length in bytes.
+    let r = unsafe {
+        let r = RegSetValueExW(
+            h,
+            name.as_ptr(),
+            0,
+            REG_LINK,
+            data.as_ptr(),
+            data.len() as u32,
+        );
+        RegCloseKey(h);
+        r
+    };
+    assert_eq!(r, 0, "the link's target couldn't be written");
+    Some(())
+}
