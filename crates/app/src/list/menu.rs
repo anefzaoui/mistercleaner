@@ -33,3 +33,12 @@ impl Command {
         }
     }
 
+    /// The key that does the same, shown at the item's right.
+    fn shortcut(self) -> &'static str {
+        match self {
+            Command::Copy => "Ctrl+C",
+            _ => "",
+        }
+    }
+}
+
