@@ -1842,6 +1842,10 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         (unsafe { GetLastError() } == ERROR_NOT_FOUND).then_some(false)
     }
 
+    fn file_version(&self, path: &str) -> Option<String> {
+        file_version(path)
+    }
+
     fn wmi(
         &self,
         namespace: &str,
