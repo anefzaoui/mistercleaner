@@ -266,3 +266,16 @@ fn a_selection_tells_each_piece_its_range() {
     };
     assert_eq!(sel.range(1, 4), Some(0..4));
 }
+
+/// A masked page (what a published screenshot shows) has every identifying value hidden: a
+/// private row, chip, cell and column; the rest stays.
+#[test]
+fn a_masked_page_hides_every_identifying_value_and_nothing_else() {
+    let m = copy::masked(&private_parts());
+    let text = copy::page_text(&m, false);
+    assert_eq!(text, copy::page_text(&private_parts(), true));
+    let page = copy::masked(&fixture());
+    let text = copy::page_text(&page, false);
+    assert!(text.contains("Serial number: [hidden]"), "{text}");
+    assert!(text.contains("Name: Example 8-Core"), "{text}");
+}
