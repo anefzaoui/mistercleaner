@@ -575,3 +575,16 @@ pub fn sku_name(n: u32) -> Option<&'static str> {
     })
 }
 
+/// The crash dump Windows writes.
+pub fn crash_text(c: &CrashDump) -> Option<String> {
+    Some(match (c.kind?, c.filter_pages) {
+        (0, _) => "none".into(),
+        (1, Some(1)) => "active memory dump".into(),
+        (1, _) => "complete memory dump".into(),
+        (2, _) => "kernel memory dump".into(),
+        (3, _) => "small memory dump (256 KB)".into(),
+        (7, _) => "automatic memory dump".into(),
+        (n, _) => format!("unknown setting ({n})"),
+    })
+}
+
