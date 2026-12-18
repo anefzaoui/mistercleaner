@@ -1310,6 +1310,21 @@ fn firmware_kind() -> mcl_sysinfo::board::Firmware {
     }
 }
 
+/// A key under HKEY_LOCAL_MACHINE opened in a registry view for `access`, closed when dropped.
+fn reg_open(view: mcl_sysinfo::os::View, key: &str, access: u32) -> Option<RegKeyHandle> {
+    use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY, RegOpenKeyExW};
+    let flag = match view {
+        mcl_sysinfo::os::View::Native => KEY_WOW64_64KEY,
+        mcl_sysinfo::os::View::Wow32 => KEY_WOW64_32KEY,
+    };
+    let path = wide(key);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: `path` is NUL-terminated and outlives the call; `h` receives the opened key,
+    // which RegKeyHandle closes.
+    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, access | flag, &mut h) };
+    (r == 0).then_some(RegKeyHandle(h))
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
