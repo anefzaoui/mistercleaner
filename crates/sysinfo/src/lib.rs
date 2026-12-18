@@ -11,6 +11,7 @@ pub mod fmt;
 pub mod jedec;
 pub mod live;
 pub mod model;
+pub mod os;
 pub mod pci;
 pub mod ram;
 pub mod select;
