@@ -276,3 +276,8 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         "Fix selected Issues...",
     );
 }
+
+/// The issues list's id (its keyboard focus is kept by it).
+fn issues_id() -> egui::Id {
+    egui::Id::unique("registry-issues")
+}
