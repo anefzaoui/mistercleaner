@@ -393,3 +393,14 @@ pub struct Defender {
     pub product: Option<String>,
 }
 
+/// Windows Update's last successful check and install (its COM object), in seconds since
+/// 1970.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpdateTimes {
+    pub checked: Option<i64>,
+    pub installed: Option<i64>,
+    /// The same in local time (filled where the facts are read).
+    pub checked_local: Option<crate::os::Stamp>,
+    pub installed_local: Option<crate::os::Stamp>,
+}
+
