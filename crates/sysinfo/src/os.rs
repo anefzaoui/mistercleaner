@@ -250,6 +250,8 @@ pub struct OsFacts {
     /// When Windows was installed, or last upgraded to a new version (10 and 11 reset it), and
     /// the earliest install the upgrades remember.
     pub installed: Option<Stamp>,
+    /// The same, in seconds since 1970: for the time since.
+    pub installed_at: Option<i64>,
     pub first_installed: Option<Stamp>,
     /// When Windows last started (now less the time it has run).
     pub started: Option<Stamp>,
@@ -534,6 +536,7 @@ pub fn read(sys: &impl OsSystem) -> OsFacts {
         build_lab: text(sys, n, CV, "BuildLabEx").or_else(|| text(sys, n, CV, "BuildLab")),
         installation_type: text(sys, n, CV, "InstallationType"),
         installed: installed.and_then(|t| sys.local(t)),
+        installed_at: installed,
         first_installed: first.and_then(|t| sys.local(t)),
         started: started.and_then(|t| sys.local(t)),
         registered_owner: text(sys, n, CV, "RegisteredOwner"),
