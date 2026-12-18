@@ -125,7 +125,10 @@ fn random_page_file_lists_never_panic_or_read_past_their_buffer() {
     let f = live::page_files(&buf, base, 8, 4096);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].path, r"C:\pagefile.sys");
-    assert_eq!((f[0].size, f[0].used, f[0].peak), (1000 * 4096, 100 * 4096, 200 * 4096));
+    assert_eq!(
+        (f[0].size, f[0].used, f[0].peak),
+        (1000 * 4096, 100 * 4096, 200 * 4096)
+    );
     // The same with its name's pointer outside the buffer: no name, nothing read past it.
     let mut out = buf.clone();
     out[24..32].copy_from_slice(&((base + 4096) as u64).to_le_bytes());
@@ -139,7 +142,9 @@ fn random_page_file_lists_never_panic_or_read_past_their_buffer() {
 #[test]
 fn random_device_ids_never_panic() {
     let mut rng = Rng(0x5EED_0004);
-    let pieces = ["PCI\\", "VEN_", "DEV_", "SUBSYS_", "REV_", "CC_", "&", "\\", "Z", "0", "F", "é", "\u{0}"];
+    let pieces = [
+        "PCI\\", "VEN_", "DEV_", "SUBSYS_", "REV_", "CC_", "&", "\\", "Z", "0", "F", "é", "\u{0}",
+    ];
     for _ in 0..5000 {
         let mut ids = Vec::new();
         for _ in 0..rng.below(4) {
@@ -197,10 +202,22 @@ fn odd_wmi_answers_never_panic() {
     for _ in 0..2000 {
         let mut r = WmiRow::new();
         for k in [
-            "Name", "Description", "LicenseStatus", "GracePeriodRemaining", "PartialProductKey",
-            "DriveLetter", "ProtectionStatus", "ConversionStatus", "EncryptionMethod",
-            "VirtualizationBasedSecurityStatus", "SecurityServicesRunning", "SpecVersion",
-            "HotFixID", "InstalledOn", "Workgroup", "PartOfDomain",
+            "Name",
+            "Description",
+            "LicenseStatus",
+            "GracePeriodRemaining",
+            "PartialProductKey",
+            "DriveLetter",
+            "ProtectionStatus",
+            "ConversionStatus",
+            "EncryptionMethod",
+            "VirtualizationBasedSecurityStatus",
+            "SecurityServicesRunning",
+            "SpecVersion",
+            "HotFixID",
+            "InstalledOn",
+            "Workgroup",
+            "PartOfDomain",
         ] {
             r.insert(k.into(), any(&mut rng));
         }
