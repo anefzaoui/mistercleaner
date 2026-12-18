@@ -2576,4 +2576,32 @@ impl System for Win32System {
         verify(&h, &parts, expected, false)?;
         set_file_sddl(&h, sddl)
     }
+
+    fn move_path(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        into: FileId,
+    ) -> SysResult<()> {
+        let (from, to) = (Parts::of(from)?, Parts::of(to)?);
+        if fold(&from.root) != fold(&to.root) {
+            return Err(SysError::new(
+                ErrorKind::Unsupported,
+                "a move to another volume",
+            ));
+        }
+        let name = to.name().ok_or_else(|| invalid("a drive's own folder"))?;
+        let h = reach(&from, &MOVING)?;
+        verify(&h, &from, expected, false)?;
+        let (folder, made) = destination(&to, Some(into))?;
+        match rename_into(&h, &folder, name) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                drop(folder);
+                made.undo();
+                Err(e)
+            }
+        }
+    }
 }
