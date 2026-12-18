@@ -646,3 +646,42 @@ fn keyboard(ui: &Ui, st: &mut ListState, list: &List, page: usize, out: &mut Out
     menu
 }
 
+/// Whether the keyboard is in use in the window: a navigation key (Tab, the arrows, Space, Enter,
+/// Home / End, Page Up / Down) turns it on, a mouse press off. Focus marks show only for someone
+/// moving with the keys, as Windows shows them. Adapted from Mister Download Manager's
+/// `winui::keyboard_in_use`.
+pub fn keyboard_in_use(ctx: &egui::Context) -> bool {
+    let key = Id::unique("mcl-keyboard-in-use");
+    let (keys, press) = ctx.input(|i| {
+        let nav = i.events.iter().any(|e| {
+            matches!(
+                e,
+                Event::Key {
+                    key: Key::Tab
+                        | Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::Space
+                        | Key::Enter
+                        | Key::Home
+                        | Key::End
+                        | Key::PageUp
+                        | Key::PageDown,
+                    pressed: true,
+                    ..
+                }
+            )
+        });
+        (nav, i.pointer.any_pressed())
+    });
+    let mut on = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    if keys {
+        on = true;
+    } else if press {
+        on = false;
+    }
+    ctx.data_mut(|d| d.insert_temp(key, on));
+    on
+}
+
