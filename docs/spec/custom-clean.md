@@ -5,7 +5,9 @@ pixels at 100 % display scale; at higher scales everything grows with the window
 
 ## The list
 
-- Rows are 18 px high, from y 102 to y 621; the scroll bar is 17 px wide at x 303.
+- Rows are 18 px high, from y 102 to y 621 at the reference size; the scroll bar is 17 px wide at
+  x 303. In a larger window the tree and its scroll bar end as far above the bottom bar as there
+  ([A larger window](resizing.md)).
 - **A group heading:** its icon (16 x 16) at x 113, its bold name at x 135.
 - **An item:** its check box (12 x 12, border included) at x 135, 3 px below the row's top; its
   name at x 155, 8 px right of the box.
