@@ -1513,6 +1513,20 @@ fn keyboards() -> Vec<String> {
     out
 }
 
+/// A name from `GetComputerNameExW` (the NetBIOS name, or the DNS domain).
+fn computer_name(kind: i32) -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::GetComputerNameExW;
+    let mut buf = vec![0u16; 256];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` characters.
+    let ok = unsafe { GetComputerNameExW(kind, buf.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    let s = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+    (!s.trim().is_empty()).then_some(s)
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
