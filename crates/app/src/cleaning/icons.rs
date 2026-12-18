@@ -785,6 +785,26 @@ mod tests {
         }
     }
 
+    /// A test profile's Windows tab never asks for this PC's App Paths; the account's own does.
+    #[test]
+    fn a_test_profile_never_reads_app_paths() {
+        let spy = Spy::default();
+        for k in icons(&catalog::windows_rows(false)).iter().flatten() {
+            appicons::resolve(k, &spy);
+        }
+        let asked = spy.asked();
+        assert!(!asked.is_empty());
+        assert!(
+            !asked.iter().any(|a| a.starts_with("App Paths")),
+            "{asked:?}"
+        );
+        let spy = Spy::default();
+        for k in icons(&catalog::windows_rows(true)).iter().flatten() {
+            appicons::resolve(k, &spy);
+        }
+        assert!(spy.asked().contains(&"App Paths: msedge.exe".to_string()));
+    }
+
     /// The Applications tab on a test profile: each application's icon starts from the file its
     /// detection found in the profile, nothing from this PC (no App Paths name, no Uninstall
     /// entry), and the page's browsers' install paths are the profile's.
