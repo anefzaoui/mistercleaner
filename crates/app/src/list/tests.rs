@@ -473,3 +473,21 @@ fn the_scroll_bar_shows_only_when_the_rows_dont_fit() {
     );
 }
 
+#[test]
+fn the_thumb_drags() {
+    let mut h = Harness::new(100);
+    h.frame(vec![]);
+    // The band is 180 px: 146 px between the arrows, a thumb of 14 px at the top.
+    let grab = pos2(190.0, TOP + 17.0 + 5.0);
+    h.frame(vec![Event::PointerMoved(grab)]);
+    h.press(grab, PointerButton::Primary, Modifiers::NONE);
+    // Half of the room the thumb moves in: half of the 90 rows it can scroll.
+    let to = grab + vec2(0.0, (146.0 - 14.0) / 2.0);
+    h.frame(vec![Event::PointerMoved(to)]);
+    h.frame(vec![]);
+    assert_eq!(h.st.scroll, 45);
+    h.release(to, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.st.scroll, 45);
+    assert!(h.has_keys(), "a press on the bar gives the list the keys");
+}
+
