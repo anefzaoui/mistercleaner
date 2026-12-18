@@ -831,3 +831,26 @@ fn query_value(h: &RegKeyHandle, name: &str) -> SysResult<Option<RegValue>> {
         }
     }
 }
+
+/// The value `name` of the key open as `h` set to `value`'s type and bytes exactly
+/// (`RegSetValueExW`).
+fn set_value(h: &RegKeyHandle, name: &str, value: &RegValue) -> SysResult<()> {
+    use windows_sys::Win32::System::Registry::RegSetValueExW;
+    let wide = reg_name(name)?;
+    let len = u32::try_from(value.data.len()).map_err(|_| invalid("a value too large"))?;
+    // SAFETY: an open key, a NUL-terminated name; the data is `len` bytes.
+    let r = unsafe {
+        RegSetValueExW(
+            h.0,
+            wide.as_ptr(),
+            0,
+            value.kind,
+            value.data.as_ptr(),
+            len,
+        )
+    };
+    if r != 0 {
+        return Err(win_error(r, "a value couldn't be written"));
+    }
+    Ok(())
+}
