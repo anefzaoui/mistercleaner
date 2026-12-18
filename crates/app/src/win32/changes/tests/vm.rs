@@ -20,8 +20,8 @@ use mcl_changes::{
 
 use super::super::Win32System;
 use super::{
-    Probe, TestKey, as_windows_writes, id_of, kind, sample_folder, sample_tree, sddl, snapshot, sz,
-    unique, value,
+    Probe, TestKey, as_windows_writes, id_of, kind, sample_folder, sample_tree, sddl, sid,
+    snapshot, sz, unique, value,
 };
 
 /// TrustedInstaller's SID.
@@ -678,12 +678,83 @@ fn engine_restore_point() -> RestorePointRecord {
     report.restore_point.expect("a restore point record")
 }
 
+/// Keys a test made outside its own test key, removed when it ends, passed or failed.
+struct KeysGone(Vec<RegKey>);
+
+impl Drop for KeysGone {
+    fn drop(&mut self) {
+        let mut sys = Win32System::new();
+        for key in &self.0 {
+            let _ = sys.reg_delete_key(key);
+        }
+    }
+}
+
+#[test]
+#[ignore = "test machines only: writes under the account's own CLSID key"]
+fn vm_the_32_bit_view_is_asked_for_explicitly() {
+    // This account's classes (HKU\<SID>_Classes) are the one part of its registry with a
+    // 32-bit view of its own on 64-bit Windows (CLSID and a few other keys, redirected to
+    // WOW6432Node): a value written in one view isn't in the other there. The account's live
+    // COM registrations are there too, so only in a test machine.
+    elevated();
+    let mut sys = Win32System::new();
+    let name = format!(r"{}_Classes\CLSID\MisterCleanerTest-{}", sid(), unique());
+    let native = RegKey::new(RegRoot::Users, &name);
+    let bits32 = native.clone().in_view(RegView::Bits32);
+    let _gone = KeysGone(vec![bits32.clone(), native.clone()]);
+    sys.reg_set_value(&bits32, "v", &value(4, &[3, 0, 0, 0]))
+        .unwrap();
+    let seen_native = sys.reg_value(&native, "v").unwrap();
+    let in_32 = sys.reg_value(&bits32, "v").unwrap();
+    sys.reg_delete_key(&bits32).unwrap();
+    assert_eq!(in_32, Some(value(4, &[3, 0, 0, 0])));
+    if cfg!(target_pointer_width = "64") || std::env::var_os("PROCESSOR_ARCHITEW6432").is_some() {
+        assert_eq!(
+            seen_native, None,
+            "the 32-bit view's value showed in the native view"
+        );
+    }
+    assert_eq!(sys.reg_key(&bits32).unwrap(), None);
+}
+
+#[test]
+#[ignore = "test machines only: asks to remove a hive's own key (refused)"]
+fn vm_a_hives_own_key_is_never_removed() {
+    elevated();
+    let mut sys = Win32System::new();
+    for hive in [
+        RegKey::new(RegRoot::CurrentUser, ""),
+        RegKey::new(RegRoot::LocalMachine, ""),
+    ] {
+        assert_eq!(kind(sys.reg_delete_empty_key(&hive)), ErrorKind::Invalid);
+        assert_eq!(kind(sys.reg_delete_key(&hive)), ErrorKind::Invalid);
+    }
+    assert!(
+        sys.reg_key(&RegKey::new(RegRoot::CurrentUser, "Software"))
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// Whether System Restore is `state` (`on` or `off`) in this machine, as the run says
+/// (`MCL_VM_SR`). A run that doesn't say fails: a restore point test never passes unrun.
+fn system_restore_is(state: &str) -> bool {
+    match std::env::var("MCL_VM_SR").as_deref() {
+        Ok(v @ ("on" | "off")) => v == state,
+        other => panic!(
+            "MCL_VM_SR must say whether System Restore is on or off in this machine \
+             (on|off), not {other:?}"
+        ),
+    }
+}
+
 #[test]
 #[ignore = "test machines only, with System Restore off (MCL_VM_SR=off)"]
 fn vm_restore_point_with_system_restore_off_is_disabled() {
     elevated();
-    if std::env::var("MCL_VM_SR").as_deref() != Ok("off") {
-        eprintln!("MCL_VM_SR isn't off: skipped");
+    if !system_restore_is("off") {
+        eprintln!("MCL_VM_SR isn't off: skipped (this test runs in the other phase)");
         return;
     }
     let e = system()
@@ -697,8 +768,8 @@ fn vm_restore_point_with_system_restore_off_is_disabled() {
 #[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
 fn vm_restore_points_are_reported_only_when_made() {
     elevated();
-    if std::env::var("MCL_VM_SR").as_deref() != Ok("on") {
-        eprintln!("MCL_VM_SR isn't on: skipped");
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
         return;
     }
     // No daily limit: each point asked for is made.
@@ -725,8 +796,8 @@ fn vm_restore_points_are_reported_only_when_made() {
 #[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
 fn vm_the_daily_limit_is_reported_as_skipped() {
     elevated();
-    if std::env::var("MCL_VM_SR").as_deref() != Ok("on") {
-        eprintln!("MCL_VM_SR isn't on: skipped");
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
         return;
     }
     let mut limit = DailyLimit::set(0);
