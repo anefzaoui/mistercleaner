@@ -411,11 +411,7 @@ mod tests {
     fn detections_thread_fails_a_drive_without_media_quietly() {
         let tmp = tempfile::tempdir().unwrap();
         let (tx, quiet) = mpsc::channel();
-        let d = Detecting::start(
-            noting_loader(defs(INI), tx),
-            account(tmp.path(), ""),
-            || {},
-        );
+        let d = Detecting::start(noting_loader(defs(INI), tx), account(tmp.path(), ""), || {});
         assert!(quiet.recv_timeout(Duration::from_secs(30)).unwrap());
         wait(|| ready(d.poll()));
     }
