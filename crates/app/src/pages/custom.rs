@@ -919,6 +919,51 @@ mod tests {
         );
     }
 
+    /// A row without an icon of its own (a browser's parts) is laid out as before: the check
+    /// box, then the name at x 155, as the measured reference.
+    #[test]
+    fn a_row_without_an_icon_keeps_the_references_layout() {
+        assert_eq!(
+            item_layout(false),
+            ItemLayout {
+                icon: None,
+                text: 155.0
+            }
+        );
+    }
+
+    /// A row with an icon of its own: the icon where the name started, the name after it.
+    #[test]
+    fn a_rows_own_icon_sits_between_its_box_and_its_name() {
+        let l = item_layout(true);
+        let icon = l.icon.expect("an icon");
+        // Right of the check box, with the gap the name had from it.
+        assert_eq!(icon, ITEM_TEXT_X);
+        assert!(icon >= CHECK_X + CHECK_W, "{icon}");
+        // Left of the name, 16 px wide, then the gap of the app's other lists.
+        assert_eq!(l.text, icon + 16.0 + 8.0);
+        assert_eq!(l.text - item_layout(false).text, 24.0);
+    }
+
+    /// The gap between a row's icon and its name is the sub-page lists' (Tools, Options), from
+    /// one constant: the two kinds of list can't drift apart.
+    #[test]
+    fn the_icon_to_name_gap_is_the_sub_page_lists() {
+        let l = item_layout(true);
+        assert_eq!(
+            l.text - (l.icon.unwrap() + super::super::LIST_ICON),
+            super::super::ICON_TEXT_GAP
+        );
+        assert_eq!(super::super::SUBNAV_TEXT_X - 12.0 - 16.0, 8.0);
+    }
+
+    /// The group rows don't move: icon in the left column, bold name at the check boxes' x.
+    #[test]
+    fn group_rows_keep_their_place() {
+        assert_eq!(GROUP_ICON_X, 113.0);
+        assert_eq!(GROUP_TEXT_X, CHECK_X);
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
