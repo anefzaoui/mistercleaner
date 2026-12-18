@@ -18,7 +18,16 @@
 //!   quieter one when it hasn't, the row under the pointer, and a dotted focus mark on the
 //!   focused row once the keyboard is in use.
 //! - **A context menu** ([`Command`]) over the selection.
+//! - **A selection box** dragged from blank space selects the rows it touches (Ctrl adds them),
+//!   scrolling while it is dragged past the top or bottom.
+//! - **A row's whole text**, when the page cut it short, in a tip over it once the pointer rests
+//!   there ([`tip`]).
+//! - **Ctrl+A** on the page selects all in its main list, even before the list was clicked,
+//!   unless a text field or another list has the keys.
+//! - **Screen readers** ([`access`]): the list and its rows, their names, selection, check boxes
+//!   and places, and the focused row.
 
+mod access;
 mod dev;
 mod menu;
 mod scrollbar;
