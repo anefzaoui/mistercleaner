@@ -458,6 +458,18 @@ fn the_os_page_shows_its_licence_security_and_settings() {
         "running"
     );
     assert_eq!(value(&p, "Security", "Memory integrity"), "running");
+    // SmartScreen set nowhere is Windows' default: a value, not a missing one.
+    assert_eq!(value(&p, "Security", "SmartScreen"), "on (the default)");
+    let smartscreen = p
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == "SmartScreen" => Some(r),
+            _ => None,
+        })
+        .expect("the SmartScreen row");
+    assert!(!smartscreen.missing);
     assert_eq!(value(&p, "Security", "Credential Guard"), "off");
     assert_eq!(value(&p, "Security", "Kernel DMA protection"), "on");
     assert_eq!(value(&p, "Security", "Smart App Control"), "off");
