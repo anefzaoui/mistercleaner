@@ -763,7 +763,6 @@ pub struct OsSlow {
     pub membership: Result<Option<Membership>, WmiError>,
     pub antivirus: Result<Vec<crate::os_more::Antivirus>, WmiError>,
     pub defender: Result<Option<crate::os_more::Defender>, WmiError>,
-    pub update_times: Result<crate::os_more::UpdateTimes, WmiError>,
     /// Seconds since Windows started when this was read: a grace period counts down from it.
     pub read_uptime_s: u64,
 }
@@ -958,11 +957,6 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
         membership,
         antivirus,
         defender,
-        update_times: sys.update_times().map(|t| crate::os_more::UpdateTimes {
-            checked_local: t.checked.and_then(|x| sys.local(x)),
-            installed_local: t.installed.and_then(|x| sys.local(x)),
-            ..t
-        }),
         read_uptime_s: sys.uptime_ms() / 1000,
     }
 }
