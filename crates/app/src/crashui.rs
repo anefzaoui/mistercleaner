@@ -721,9 +721,7 @@ mod tests {
         for line in body.lines() {
             assert!(r.text.lines().any(|l| l == line), "{line:?}");
         }
-        assert!(
-            field(&url, "what").contains("the whole of 2026-12-17_09-41-07-freeze.txt is attached")
-        );
+        assert!(field(&url, "what").contains("the whole file is attached"));
         let mut offer = Offer::new(r, 0);
         assert!(offer.cut);
         assert_eq!(offer.act(Action::Report), Effect::OpenUrl(url));
