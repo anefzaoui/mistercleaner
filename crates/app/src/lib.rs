@@ -91,6 +91,10 @@ pub const CRASH_MONITOR: &str = mcl_crash::MONITOR_ARG;
 /// The developer's switch that writes the icons of a fixed list of sources (appicons.rs `dump`).
 const DUMP_ICONS: &str = "--dump-icons";
 
+/// The switch that runs the program as the change engine's restore point helper (any build, never
+/// a window; win32/changes.rs).
+const RESTORE_POINT: &str = "--restore-point";
+
 /// The developer's switch that writes System Info's pages as text (pages/sysinfo.rs `dump`).
 const DUMP_SYSINFO: &str = "--dump-sysinfo";
 
@@ -105,6 +109,10 @@ enum Role {
     /// list of programs and Windows items as PNG files, at 100 % to 200 % (appicons.rs). No
     /// window.
     DumpIcons,
+    /// `--restore-point <description>` (Windows): asks System Restore for a restore point and
+    /// says what happened on one line (win32/changes.rs `restore_point_main`), for the change
+    /// engine in the app's own process. Never a window.
+    RestorePoint,
     /// `--dump-sysinfo <folder>` (Windows; debug and `dev` builds): reads System Info's
     /// Operating System, RAM and Motherboard facts as the pages do and writes each page as the
     /// text "Copy page" gives, identifying details hidden: to check the readers on a Windows
@@ -114,24 +122,25 @@ enum Role {
     App,
 }
 
-/// The role `args` (the whole command line, the program first) asks for.
+/// The role `args` (the whole command line, the program first) asks for: chosen by the first
+/// argument alone, so what follows it (a restore point's description, say) never picks
+/// another. The crash monitor is always started with its switch first (`mcl_crash`'s client).
 fn role(args: &[String]) -> Role {
-    if cfg!(windows) && args.get(1).map(String::as_str) == Some("--measure") && args.len() >= 6 {
-        Role::Measure
-    } else if args.iter().skip(1).any(|a| a == CRASH_MONITOR) {
-        Role::CrashMonitor
-    } else if cfg!(all(windows, any(debug_assertions, feature = "dev")))
-        && args.get(1).map(String::as_str) == Some(DUMP_ICONS)
-        && args.len() >= 3
-    {
-        Role::DumpIcons
-    } else if cfg!(all(windows, any(debug_assertions, feature = "dev")))
-        && args.get(1).map(String::as_str) == Some(DUMP_SYSINFO)
-        && args.len() >= 3
-    {
-        Role::DumpSysinfo
-    } else {
-        Role::App
+    match args.get(1).map(String::as_str) {
+        Some("--measure") if cfg!(windows) && args.len() >= 6 => Role::Measure,
+        Some(CRASH_MONITOR) => Role::CrashMonitor,
+        Some(RESTORE_POINT) if cfg!(windows) => Role::RestorePoint,
+        Some(DUMP_ICONS)
+            if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
+        {
+            Role::DumpIcons
+        }
+        Some(DUMP_SYSINFO)
+            if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
+        {
+            Role::DumpSysinfo
+        }
+        _ => Role::App,
     }
 }
 
@@ -169,6 +178,10 @@ pub fn main() -> std::process::ExitCode {
         // Crash reports are Windows' for now.
         #[cfg(not(windows))]
         Role::CrashMonitor => std::process::ExitCode::FAILURE,
+        #[cfg(windows)]
+        Role::RestorePoint => win32::changes::restore_point_main(&args),
+        #[cfg(not(windows))]
+        Role::RestorePoint => std::process::ExitCode::FAILURE,
         Role::App => {
             // The running copy's lock is let go of last, after the log's last line: the next
             // copy, which takes the lock, never writes to the log while this one still does.
@@ -305,11 +318,8 @@ mod tests {
             role(&line("--crash-monitor s --data d --parent 42")),
             Role::CrashMonitor
         );
-        // Anywhere on the command line, as MDM's monitor finds its argument.
-        assert_eq!(
-            role(&line("--section custom --crash-monitor")),
-            Role::CrashMonitor
-        );
+        // Only in the first place: the monitor is always started so.
+        assert_eq!(role(&line("--section custom --crash-monitor")), Role::App);
         // The icon dump: a developer's switch, in the first place, with its folder.
         let dump = if cfg!(all(windows, any(debug_assertions, feature = "dev"))) {
             Role::DumpIcons
@@ -329,5 +339,18 @@ mod tests {
         assert_eq!(role(&line("--dump-sysinfo")), Role::App);
         // The program's own name is never an argument.
         assert_eq!(role(&["--crash-monitor".to_string()]), Role::App);
+        // The restore point helper: in the first place, whatever follows (a command line it
+        // doesn't take ends the helper, never opens the window).
+        let helper = if cfg!(windows) {
+            Role::RestorePoint
+        } else {
+            Role::App
+        };
+        assert_eq!(role(&line("--restore-point Mister Cleaner")), helper);
+        assert_eq!(role(&line("--restore-point")), helper);
+        assert_eq!(role(&line("--section custom --restore-point x")), Role::App);
+        // A description that is another role's switch stays the helper's description.
+        assert_eq!(role(&line("--restore-point --crash-monitor")), helper);
+        assert_eq!(role(&line("--restore-point --dump-icons out")), helper);
     }
 }

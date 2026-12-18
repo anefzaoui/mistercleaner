@@ -8,6 +8,10 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_sys::Win32::System::Registry::{HKEY, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
+/// The change engine's Windows side (#18): `mcl_changes::System` for real, in a file of its own
+/// (`win32/changes.rs`), part of this module.
+pub mod changes;
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
@@ -3219,12 +3223,29 @@ fn open_with(
     share: u32,
     follow: bool,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, READ_CONTROL};
+    open_path(
+        path,
+        READ_CONTROL | FILE_READ_ATTRIBUTES | more,
+        share,
+        follow,
+    )
+}
+
+/// The file or folder at `path` opened by its text (CreateFileW, a folder too) for the rights
+/// `access` alone, others allowed `share`; a link at `path` itself followed when `follow`, else
+/// opened as the link.
+fn open_path(
+    path: &std::path::Path,
+    access: u32,
+    share: u32,
+    follow: bool,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
     use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, OPEN_EXISTING, READ_CONTROL,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING,
     };
     let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let flags = if follow {
@@ -3236,7 +3257,7 @@ fn open_with(
     let h = unsafe {
         CreateFileW(
             wide_path.as_ptr(),
-            READ_CONTROL | FILE_READ_ATTRIBUTES | more,
+            access,
             share,
             std::ptr::null(),
             OPEN_EXISTING,
@@ -3492,20 +3513,66 @@ fn open_beneath(
     name: &std::ffi::OsStr,
     make: Option<&Descriptor>,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use windows_sys::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL,
+    };
+    let (disposition, options, attributes) = match make {
+        Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
+        None => (FILE_OPEN, 0, 0),
+    };
+    open_relative(
+        here,
+        name,
+        &Relative {
+            access: READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
+            share: FILE_SHARE_READ | FILE_SHARE_WRITE,
+            options,
+            disposition,
+            attributes,
+            sd: make,
+        },
+    )
+}
+
+/// How [`open_relative`] opens an entry.
+struct Relative<'a> {
+    /// The rights asked for (`SYNCHRONIZE` is added).
+    access: u32,
+    /// What others may do while the handle lives.
+    share: u32,
+    /// NtCreateFile's options (`FILE_DIRECTORY_FILE`, `FILE_NON_DIRECTORY_FILE`, ...);
+    /// `FILE_OPEN_REPARSE_POINT` and `FILE_SYNCHRONOUS_IO_NONALERT` are always added.
+    options: u32,
+    /// `FILE_OPEN`, `FILE_CREATE`, ...
+    disposition: u32,
+    /// The attributes of an entry made (`FILE_ATTRIBUTE_DIRECTORY` for a folder).
+    attributes: u32,
+    /// The security descriptor of an entry made; none: the one its folder passes on.
+    sd: Option<&'a Descriptor>,
+}
+
+/// The entry `name` in the folder open as `here`, opened (or made) relative to that handle, as
+/// `how` says: NtCreateFile with the handle as its root directory, a link at `name` itself opened
+/// as the link (`FILE_OPEN_REPARSE_POINT`). Only the name is looked up, in that very folder: no
+/// path text is read again and no link above it is followed. A failure is Windows' error code
+/// for the NT status.
+fn open_relative(
+    here: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+    how: &Relative<'_>,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
     use windows_sys::Wdk::Storage::FileSystem::{
-        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
-        FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+        FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
     use windows_sys::Win32::Foundation::{
         OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
     };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, READ_CONTROL, SYNCHRONIZE,
-    };
+    use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     let mut wide: Vec<u16> = name.encode_wide().collect();
     let bytes = u16::try_from(wide.len() * 2)
@@ -3520,12 +3587,10 @@ fn open_beneath(
         RootDirectory: here.as_raw_handle(),
         ObjectName: &object,
         Attributes: OBJ_CASE_INSENSITIVE,
-        SecurityDescriptor: make.map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
+        SecurityDescriptor: how
+            .sd
+            .map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
         SecurityQualityOfService: std::ptr::null(),
-    };
-    let (disposition, options, kind) = match make {
-        Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
-        None => (FILE_OPEN, 0, 0),
     };
     // SAFETY: a plain structure, all zeros until the call fills it.
     let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
@@ -3535,14 +3600,14 @@ fn open_beneath(
     let status = unsafe {
         NtCreateFile(
             &mut h,
-            READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | SYNCHRONIZE,
+            how.access | SYNCHRONIZE,
             &attributes,
             &mut status_block,
             std::ptr::null(),
-            kind,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            disposition,
-            options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            how.attributes,
+            how.share,
+            how.disposition,
+            how.options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             std::ptr::null(),
             0,
         )
@@ -6395,10 +6460,10 @@ mod tests {
     /// rule doesn't matter (on another disk it often lets the account change what it holds, not
     /// remove it). See [`clear`] for how it is emptied. Anything left behind fails the test: no
     /// test leaves a folder only an administrator can remove.
-    struct Scratch(std::path::PathBuf);
+    pub(super) struct Scratch(std::path::PathBuf);
 
     impl Scratch {
-        fn path(&self) -> &std::path::Path {
+        pub(super) fn path(&self) -> &std::path::Path {
             &self.0
         }
     }
@@ -6428,7 +6493,7 @@ mod tests {
 
     /// A [`Scratch`] folder, new. On a disk without access rules (FAT, exFAT) these tests can't
     /// run (they check access rules and make junctions): the test fails, saying so.
-    fn scratch() -> Scratch {
+    pub(super) fn scratch() -> Scratch {
         let dir = tempfile::Builder::new()
             .prefix("mcl-win32-")
             .tempdir()
@@ -6458,11 +6523,21 @@ mod tests {
         let meta = std::fs::symlink_metadata(path)?;
         let folder = meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !folder {
-            return if folder {
-                std::fs::remove_dir(path)
-            } else {
-                std::fs::remove_file(path)
-            };
+            if folder {
+                return std::fs::remove_dir(path);
+            }
+            // Windows 7 refuses to delete a read-only file (Windows 10 and later remove it
+            // anyway): its read-only mark goes first. Never through a link (that would change
+            // its target).
+            let link = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+            let mut perms = meta.permissions();
+            if perms.readonly() && !link {
+                // On Windows this clears the read-only attribute alone (no Unix mode bits).
+                #[allow(clippy::permissions_set_readonly_false)]
+                perms.set_readonly(false);
+                std::fs::set_permissions(path, perms)?;
+            }
+            return std::fs::remove_file(path);
         }
         // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), the
         // folder above lets it be removed once empty.
@@ -6706,7 +6781,7 @@ mod tests {
 
     /// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its
     /// own (`CREATE_NO_WINDOW`), so a test never shows one.
-    fn junction(link: &std::path::Path, target: &std::path::Path) {
+    pub(super) fn junction(link: &std::path::Path, target: &std::path::Path) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")

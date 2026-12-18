@@ -23,6 +23,8 @@ mcl-settings = { path = "crates/settings" }
 mcl-sysinfo = { path = "crates/sysinfo" }
 # Custom Clean's items and Analyze.
 mcl-cleaners = { path = "crates/cleaners" }
+# The change engine: preview, journal and undo of every system change (#18).
+mcl-changes = { path = "crates/changes" }
 
 # Atomic file writes (ipc.json, later the settings), the same storytold craft-libs commit as
 # Mister Download Manager uses.
@@ -70,6 +72,11 @@ windows-sys = { version = "0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_System_IO",
+    # The change engine's Windows side (win32/changes.rs, #18): registry keys opened as links,
+    # their flags read and deleted by handle (NtQueryKey, NtDeleteKey); restore points
+    # (srclient.dll, loaded at run time).
+    "Wdk_System_Registry",
+    "Win32_System_Restore",
     # System Info (#77): each processor's clock and the live values from the performance
     # counters, the code integrity state (memory integrity, virtualization-based security), the
     # adapters' load, memory and temperature, network rates and the battery.
@@ -101,8 +108,10 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_UI_Shell",
-    # WMI, for the Operating System page's licence, BitLocker, Device Guard, TPM and updates
-    # (win32.rs `wmi`, #77): ole32 and oleaut32, which the line above already brings.
+    # WMI: System Restore's list of restore points (its SystemRestore class), to tell whether a
+    # new one was made (win32/changes.rs, #18); the Operating System page's licence, BitLocker,
+    # Device Guard, TPM and updates (win32.rs `wmi`, #77): ole32 and oleaut32, which the line
+    # above already brings.
     "Win32_System_Wmi",
     # Windows Update's last check and install, from its own COM object (win32.rs `wmi`, #77).
     "Win32_System_UpdateAgent",

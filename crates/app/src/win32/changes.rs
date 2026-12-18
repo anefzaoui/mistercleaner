@@ -1,0 +1,3242 @@
+//! The change engine's Windows side (#18): [`Win32System`], the `mcl_changes::System` trait for
+//! real. The contract it keeps is the trait's documentation (`crates/changes/src/system.rs`); its
+//! checklist is answered here point by point, each with a test (the ones that change the system
+//! run only in the test machines, `vm_*`). In short:
+//!
+//! - **Registry keys** are opened one part at a time from their hive, each part relative to the
+//!   one above with `REG_OPTION_OPEN_LINK` and checked (`NtQueryKey(KeyFlagsInformation)`): a link
+//!   anywhere on the way is refused. Keys are deleted by handle (`NtDeleteKey`), deepest first.
+//! - **Files and folders** are reached from their volume's root one name at a time, each opened
+//!   relative to the folder above without following a link ([`super::open_relative`]): a reparse
+//!   point on the way is refused, so a junction swapped in is never entered. Every change is made
+//!   through the handle that was checked against the engine's file id (id, volume, final path,
+//!   links).
+//! - **The engine's folder** is checked from `%ProgramData%` down, made where it is missing, and
+//!   held open for the engine's life ([`System::secure_dir`]).
+//! - **Restore points** are asked of a helper run of the app itself (`--restore-point`, no
+//!   window), which calls `SRSetRestorePointW` with the COM security it needs; one is reported
+//!   only when System Restore's own list (WMI) has it, new, with its description.
+//!
+//! Services, scheduled tasks and app removal are not supported yet: they answer
+//! [`ErrorKind::Unsupported`], so the engine refuses those changes in the preview. Their own
+//! steps come after Run Cleaner (#19), which needs files and the registry only.
+#![allow(
+    dead_code,
+    reason = "Run Cleaner (#19) is the first caller; its tests and the test machines' use it now"
+)]
+
+use std::ffi::{OsStr, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::path::{Component, Path, PathBuf, Prefix};
+use std::time::SystemTime;
+
+use mcl_changes::{
+    ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot,
+    RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
+};
+
+/// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
+/// what was being done.
+fn win_error(code: u32, what: &str) -> SysError {
+    use windows_sys::Win32::Foundation::*;
+    let kind = match code {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_INVALID_DRIVE | ERROR_BAD_NETPATH
+        | ERROR_BAD_NET_NAME | ERROR_KEY_DELETED => ErrorKind::NotFound,
+        ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS => ErrorKind::AlreadyExists,
+        ERROR_ACCESS_DENIED
+        | ERROR_PRIVILEGE_NOT_HELD
+        | ERROR_WRITE_PROTECT
+        | ERROR_CANT_ACCESS_FILE => ErrorKind::AccessDenied,
+        ERROR_SHARING_VIOLATION
+        | ERROR_LOCK_VIOLATION
+        | ERROR_USER_MAPPED_FILE
+        | ERROR_SERVICE_MARKED_FOR_DELETE => ErrorKind::InUse,
+        ERROR_SERVICE_DISABLED => ErrorKind::Disabled,
+        ERROR_NOT_SAME_DEVICE | ERROR_NOT_SUPPORTED | ERROR_CALL_NOT_IMPLEMENTED => {
+            ErrorKind::Unsupported
+        }
+        ERROR_INVALID_NAME
+        | ERROR_BAD_PATHNAME
+        | ERROR_FILENAME_EXCED_RANGE
+        | ERROR_INVALID_PARAMETER
+        | ERROR_DIRECTORY => ErrorKind::Invalid,
+        _ => ErrorKind::Other,
+    };
+    SysError::new(kind, what.to_owned()).with_code(i64::from(code))
+}
+
+/// [`win_error`] for an error std gives (its Windows code, else `Other`).
+fn io_error(e: &std::io::Error, what: &str) -> SysError {
+    match e.raw_os_error() {
+        Some(code) => win_error(code as u32, what),
+        None => SysError::new(ErrorKind::Other, format!("{what}: {e}")),
+    }
+}
+
+/// The last Windows error of this thread, as the engine's error.
+fn last_error(what: &str) -> SysError {
+    io_error(&std::io::Error::last_os_error(), what)
+}
+
+/// The target isn't the one the engine checked: nothing was done.
+fn changed(why: &str) -> SysError {
+    SysError::new(ErrorKind::Changed, why.to_owned())
+}
+
+/// An argument the method can't take.
+fn invalid(why: &str) -> SysError {
+    SysError::new(ErrorKind::Invalid, why.to_owned())
+}
+
+// ---- Paths: a full path as its volume's root and the names below it ----
+
+/// A full path as the walks use it: its volume's root (`C:\`, `\\server\share\`,
+/// `\\?\Volume{…}\`), opened by its text, and each name below it, looked up one at a time.
+#[derive(Debug, Clone, PartialEq)]
+struct Parts {
+    root: PathBuf,
+    /// The root as a `\\?\` path's start (`\\?\C:\`, `\\?\UNC\server\share\`): paths written
+    /// out from the parts are taken as they are, never shortened or rewritten again.
+    verbatim_root: String,
+    names: Vec<OsString>,
+}
+
+impl Parts {
+    /// `path`'s parts, as Windows reads the path: a `\\?\` path as it is written; any other with
+    /// `/` as `\` and each name's trailing dots and spaces dropped, as Windows drops them.
+    /// Refused ([`ErrorKind::Invalid`]): a path that isn't full or isn't valid Unicode (an unpaired
+    /// surrogate), a `.` or `..` part, a device's name (`\\.\…`), an empty name, a NUL (Windows
+    /// would read the name only up to it), and a `:` in a name: a stream's spelling
+    /// (`name:stream`, `name::$DATA`) is never taken for the file.
+    fn of(path: &Path) -> SysResult<Parts> {
+        if path.to_str().is_none() {
+            return Err(invalid("a path that isn't valid Unicode"));
+        }
+        if !path.is_absolute() {
+            return Err(invalid("not a full path"));
+        }
+        let text = |s: &OsStr| s.to_string_lossy().into_owned();
+        let mut parts = path.components();
+        let (root, verbatim_root, verbatim) = match parts.next() {
+            Some(Component::Prefix(p)) => match p.kind() {
+                Prefix::Disk(d) | Prefix::VerbatimDisk(d) => {
+                    let d = char::from(d).to_ascii_uppercase();
+                    (
+                        format!("{d}:\\"),
+                        format!(r"\\?\{d}:\"),
+                        matches!(p.kind(), Prefix::VerbatimDisk(_)),
+                    )
+                }
+                Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => (
+                    format!(r"\\{}\{}\", text(server), text(share)),
+                    format!(r"\\?\UNC\{}\{}\", text(server), text(share)),
+                    matches!(p.kind(), Prefix::VerbatimUNC(..)),
+                ),
+                Prefix::Verbatim(name) => (
+                    format!(r"\\?\{}\", text(name)),
+                    format!(r"\\?\{}\", text(name)),
+                    true,
+                ),
+                Prefix::DeviceNS(_) => return Err(invalid("a device's name, not a file's path")),
+            },
+            _ => return Err(invalid("not a full path")),
+        };
+        if parts.next() != Some(Component::RootDir) {
+            return Err(invalid("not a full path"));
+        }
+        let mut names = Vec::new();
+        for part in parts {
+            let Component::Normal(name) = part else {
+                return Err(invalid("a `.` or `..` part in the path"));
+            };
+            let name = text(name);
+            let name = if verbatim {
+                name.as_str()
+            } else {
+                name.trim_end_matches(['.', ' '])
+            };
+            if name.is_empty() || name == "." || name == ".." {
+                return Err(invalid("an empty, `.` or `..` name in the path"));
+            }
+            if name.contains(':') {
+                return Err(invalid("a stream's name, not a file's"));
+            }
+            if name.contains('\0') {
+                return Err(invalid("a name with a NUL in it"));
+            }
+            names.push(OsString::from(name));
+        }
+        Ok(Parts {
+            root: PathBuf::from(root),
+            verbatim_root,
+            names,
+        })
+    }
+
+    /// The path of the root and the first `n` names, written out (`C:\Windows\…`).
+    fn joined(&self, n: usize) -> PathBuf {
+        let mut p = self.root.clone();
+        p.extend(&self.names[..n]);
+        p
+    }
+
+    /// The whole path as a `\\?\` path, for the calls that open by text (no length limit, nothing
+    /// rewritten again).
+    fn verbatim(&self) -> PathBuf {
+        let mut p = PathBuf::from(&self.verbatim_root);
+        p.extend(&self.names);
+        p
+    }
+
+    /// The parts of the folder this one is in; none for a volume's root.
+    fn parent(&self) -> Option<Parts> {
+        let mut up = self.clone();
+        up.names.pop()?;
+        Some(up)
+    }
+
+    /// The last name; none for a volume's root.
+    fn name(&self) -> Option<&OsStr> {
+        self.names.last().map(OsString::as_os_str)
+    }
+}
+
+// ---- Walks: each name opened relative to the folder above, no link followed ----
+
+use super::{Kind, Relative};
+
+/// How a walk opens the folders on its way: to read their attributes only, every share mode.
+/// Nothing is held by them: what is changed is checked on its own handle, and a folder above an
+/// open entry can't be renamed meanwhile.
+const STEP: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: 0,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
+
+/// A volume's root folder, opened for names to be opened relative to it.
+fn open_root(root: &Path) -> SysResult<OwnedHandle> {
+    super::open_path(
+        root,
+        windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+        super::SHARE_ALL,
+        true,
+    )
+    .map_err(|e| io_error(&e, "its drive couldn't be opened"))
+}
+
+/// `name` opened in the folder open as `here`, as `how` says, without following a link at it;
+/// then `here` is checked to be a plain folder still: one made a link while it was empty is
+/// caught once something is open in it (a folder that holds something can't be made one).
+fn open_in(here: &OwnedHandle, name: &OsStr, how: &Relative<'_>) -> SysResult<OwnedHandle> {
+    let opened = super::open_relative(here, name, how);
+    if super::entry_kind(here).ok() != Some(Kind::Folder) {
+        return Err(changed(
+            "a folder on its way was made a link while it was walked",
+        ));
+    }
+    opened.map_err(|e| io_error(&e, "it couldn't be opened"))
+}
+
+/// The folder of the root and the first `n` names of `parts`, reached from the root one name at
+/// a time, each opened relative to the folder before it without following a link: a link on the
+/// way is [`ErrorKind::Changed`] (a junction swapped in is never entered), a file or a missing
+/// folder [`ErrorKind::NotFound`].
+fn through(parts: &Parts, n: usize) -> SysResult<OwnedHandle> {
+    let mut here = open_root(&parts.root)?;
+    for name in &parts.names[..n] {
+        let next = open_in(&here, name, &STEP)?;
+        here = match super::entry_kind(&next) {
+            Ok(Kind::Folder) => next,
+            Ok(Kind::Link) => {
+                return Err(changed(
+                    "a link (junction, symbolic link or mount point) is on its way",
+                ));
+            }
+            Ok(Kind::File) => {
+                return Err(win_error(
+                    windows_sys::Win32::Foundation::ERROR_PATH_NOT_FOUND,
+                    "a file is where its path has a folder",
+                ));
+            }
+            Err(e) => return Err(io_error(&e, "a folder on its way couldn't be read")),
+        };
+    }
+    Ok(here)
+}
+
+/// The entry at `parts` itself, reached as [`through`] reaches its folder and opened in it as
+/// `last` says (a link at it opened as the link).
+fn reach(parts: &Parts, last: &Relative<'_>) -> SysResult<OwnedHandle> {
+    let name = parts
+        .name()
+        .ok_or_else(|| invalid("a drive's own folder"))?;
+    let folder = through(parts, parts.names.len() - 1)?;
+    open_in(&folder, name, last)
+}
+
+// ---- Identity: what the engine compares a handle with ----
+
+/// What `GetFileInformationByHandle` says of the entry open as `h`.
+fn by_handle(
+    h: &OwnedHandle,
+) -> SysResult<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+        return Err(last_error("its information couldn't be read"));
+    }
+    Ok(info)
+}
+
+/// Whether the entry open as `h` is on another computer (a network share): its ids aren't
+/// stable there.
+fn remote(h: &OwnedHandle) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_REMOTE_PROTOCOL_INFO, FileRemoteProtocolInfo, GetFileInformationByHandleEx,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: FILE_REMOTE_PROTOCOL_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` is the class's structure and outlives the call. Windows
+    // answers only for a file on a network share.
+    unsafe {
+        GetFileInformationByHandleEx(
+            h.as_raw_handle(),
+            FileRemoteProtocolInfo,
+            (&raw mut info).cast(),
+            std::mem::size_of::<FILE_REMOTE_PROTOCOL_INFO>() as u32,
+        ) != 0
+    }
+}
+
+/// Whether the volume of the entry open as `h` keeps stable file ids: it can open a file by its
+/// id (`FILE_SUPPORTS_OPEN_BY_FILE_ID`) and isn't FAT or exFAT (whose ids change as a folder
+/// changes).
+fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    /// FILE_SUPPORTS_OPEN_BY_FILE_ID (winnt.h).
+    const OPEN_BY_FILE_ID: u32 = 0x0100_0000;
+    let mut flags = 0u32;
+    let mut name = [0u16; 64];
+    // SAFETY: an open handle; `name` holds its length in characters; the rest aren't asked for.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            h.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut flags,
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error("its volume couldn't be read"));
+    }
+    let end = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+    let fs = String::from_utf16_lossy(&name[..end]).to_ascii_uppercase();
+    Ok(flags & OPEN_BY_FILE_ID != 0 && !fs.starts_with("FAT") && fs != "EXFAT")
+}
+
+/// The identity of the entry open as `h`, as [`System::file_id`] gives it: `FILE_ID_INFO`
+/// (Windows 8 and later), else the 64-bit index and the volume's 32-bit serial (Windows 7);
+/// none where the file system gives no stable id (FAT, exFAT, a network share, an id of zero).
+fn identity(h: &OwnedHandle) -> SysResult<Option<FileId>> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+    };
+    let info = by_handle(h)?;
+    if remote(h) || !stable_ids(h)? {
+        return Ok(None);
+    }
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut ids: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `ids` is the class's structure and outlives the call. Windows 7
+    // doesn't know the class and fails.
+    let got = unsafe {
+        GetFileInformationByHandleEx(
+            h.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut ids).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    } != 0;
+    let (volume, id) = if got {
+        (
+            ids.VolumeSerialNumber,
+            u128::from_le_bytes(ids.FileId.Identifier),
+        )
+    } else {
+        (
+            u64::from(info.dwVolumeSerialNumber),
+            (u128::from(info.nFileIndexHigh) << 32) | u128::from(info.nFileIndexLow),
+        )
+    };
+    if id == 0 {
+        return Ok(None);
+    }
+    Ok(Some(FileId {
+        volume,
+        id,
+        links: info.nNumberOfLinks,
+    }))
+}
+
+/// `path` with its short (8.3) names made long (`GetLongPathNameW`), or as it is when Windows
+/// can't (a part missing).
+fn long_form(path: &Path) -> PathBuf {
+    use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: a NUL-terminated path; `buf` holds `buf.len()` characters.
+        let n =
+            unsafe { GetLongPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if n == 0 {
+            return path.to_owned();
+        }
+        if n < buf.len() {
+            return PathBuf::from(OsString::from_wide(&buf[..n]));
+        }
+        buf.resize(n, 0);
+    }
+}
+
+/// Text compared as Windows compares names: without case.
+fn fold(p: &Path) -> String {
+    p.to_string_lossy().to_lowercase()
+}
+
+/// Whether the entry open as `h` is at `parts`' place: the path Windows gives the handle (its
+/// final path, `\\?\` taken off) and the path's own, short names made long, compared without
+/// case. A junction followed in the middle of a path shows here as another place.
+fn at_place(h: &OwnedHandle, parts: &Parts) -> bool {
+    let Ok(real) = super::final_path(h) else {
+        return false;
+    };
+    let given = long_form(&parts.verbatim());
+    let plain = |p: &Path| {
+        let wide: Vec<u16> = p.as_os_str().encode_wide().collect();
+        PathBuf::from(OsString::from_wide(&super::plain(&wide)))
+    };
+    fold(&real) == fold(&plain(&given))
+}
+
+/// The entry open as `h` checked to be the one the engine checked: the same id on the same
+/// volume as `expected`, at `parts`' place, and, when `single`, a file without another hard
+/// link (emptying it would empty the others). All read from that one handle; any difference is
+/// [`ErrorKind::Changed`] and nothing is done. Its information on success.
+fn verify(
+    h: &OwnedHandle,
+    parts: &Parts,
+    expected: FileId,
+    single: bool,
+) -> SysResult<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    let Some(id) = identity(h)? else {
+        return Err(changed("its file system gives no stable identity"));
+    };
+    if id.volume != expected.volume || id.id != expected.id {
+        return Err(changed("another file or folder is there now"));
+    }
+    if single && id.links > 1 {
+        return Err(changed("the file has other hard links"));
+    }
+    if !at_place(h, parts) {
+        return Err(changed("it isn't where its path says"));
+    }
+    by_handle(h)
+}
+
+// ---- The right to restore: an owner put back as it was ----
+
+/// `f` run with the right to restore (`SeRestorePrivilege`, which administrators have, turned
+/// off) turned on for this thread only, then off again: Windows lets a file or key be given back
+/// an owner other than the account itself or the Administrators (the system, TrustedInstaller,
+/// another account) only with it, as a backup program restoring them does. Nothing is taken: the
+/// owner put back is the one the item had. Refused ([`ErrorKind::AccessDenied`]) where the
+/// process doesn't have the right.
+fn restoring<T>(f: impl FnOnce() -> T) -> SysResult<T> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_NOT_ALL_ASSIGNED, GetLastError, LUID};
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+        RevertToSelf, SE_PRIVILEGE_ENABLED, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES,
+        TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenImpersonation,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken, SetThreadToken,
+    };
+    /// Back to the process's own token when dropped, however `f` ends.
+    struct Reverted;
+    impl Drop for Reverted {
+        fn drop(&mut self) {
+            // SAFETY: ends this thread's impersonation, set below.
+            unsafe { RevertToSelf() };
+        }
+    }
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned right after.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut raw) } == 0 {
+        return Err(last_error("this program's token couldn't be opened"));
+    }
+    // SAFETY: a handle just opened, owned once.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the process token; `raw` receives a handle, owned right after.
+    if unsafe {
+        DuplicateTokenEx(
+            process.as_raw_handle(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE | TOKEN_QUERY,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut raw,
+        )
+    } == 0
+    {
+        return Err(last_error("this program's token couldn't be copied"));
+    }
+    // SAFETY: a handle just made, owned once.
+    let token = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut luid = LUID {
+        LowPart: 0,
+        HighPart: 0,
+    };
+    let name = super::wide("SeRestorePrivilege");
+    // SAFETY: a NUL-terminated name; `luid` receives its number.
+    if unsafe { LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) } == 0 {
+        return Err(last_error("the right to restore isn't known"));
+    }
+    let privileges = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES {
+            Luid: luid,
+            Attributes: SE_PRIVILEGE_ENABLED,
+        }],
+    };
+    // SAFETY: the copy, opened to adjust; `privileges` outlives the call. A token without the
+    // right "succeeds" with ERROR_NOT_ALL_ASSIGNED, checked right after.
+    let adjusted = unsafe {
+        AdjustTokenPrivileges(
+            token.as_raw_handle(),
+            0,
+            &privileges,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } != 0;
+    // SAFETY: reads this thread's last error, nothing else.
+    let error = unsafe { GetLastError() };
+    if !adjusted || error == ERROR_NOT_ALL_ASSIGNED {
+        return Err(win_error(
+            if adjusted { error } else { 5 },
+            "this program doesn't have the right to restore",
+        ));
+    }
+    // SAFETY: an impersonation token for this thread only, reverted when `_back` drops.
+    if unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) } == 0 {
+        return Err(last_error("the right to restore couldn't be taken up"));
+    }
+    let _back = Reverted;
+    Ok(f())
+}
+
+/// Whether `code` is Windows' answer to an owner the account may not give (`ERROR_INVALID_OWNER`):
+/// tried again with the right to restore ([`restoring`]).
+fn owner_refused(code: u32) -> bool {
+    code == windows_sys::Win32::Foundation::ERROR_INVALID_OWNER
+}
+
+// ---- Registry: each part of a key opened from its hive, with REG_OPTION_OPEN_LINK ----
+
+use super::RegKeyHandle;
+use windows_sys::Win32::System::Registry::{HKEY, REG_OPTION_OPEN_LINK, RegOpenKeyExW};
+
+/// The predefined key a hive is opened from: `HKLM`, `HKU`, or this process's `HKCU`. `HKCR` and
+/// `HKCC` are views of other keys, whose writes may land in another hive than the one read:
+/// [`ErrorKind::Invalid`] (the engine never hands them).
+fn hive(root: RegRoot) -> SysResult<HKEY> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS};
+    match root {
+        RegRoot::LocalMachine => Ok(HKEY_LOCAL_MACHINE),
+        RegRoot::Users => Ok(HKEY_USERS),
+        RegRoot::CurrentUser => Ok(HKEY_CURRENT_USER),
+        RegRoot::ClassesRoot | RegRoot::CurrentConfig => Err(invalid(
+            "HKCR and HKCC are views of other keys: a key is named in its hive",
+        )),
+    }
+}
+
+/// Whether this Windows is 64-bit, so its registry has a 32-bit view of its own: a 64-bit
+/// program runs only there; a 32-bit one asks whether it runs under WOW64 (`IsWow64Process`).
+fn two_registry_views() -> SysResult<bool> {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, IsWow64Process};
+    if cfg!(target_pointer_width = "64") {
+        return Ok(true);
+    }
+    let mut wow64 = 0;
+    // SAFETY: the current process's pseudo handle and a local for the answer.
+    if unsafe { IsWow64Process(GetCurrentProcess(), &mut wow64) } == 0 {
+        return Err(last_error(
+            "whether this Windows is 64-bit couldn't be read",
+        ));
+    }
+    Ok(wow64 != 0)
+}
+
+/// The view every open of a key in `view` asks for, explicitly: the 64-bit one
+/// (`KEY_WOW64_64KEY`, the system's own) or the 32-bit programs' (`KEY_WOW64_32KEY`). 32-bit
+/// Windows has one view and ignores both.
+fn view_flag(view: RegView) -> u32 {
+    use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY};
+    match view {
+        RegView::Native => KEY_WOW64_64KEY,
+        RegView::Bits32 => KEY_WOW64_32KEY,
+    }
+}
+
+/// A key's or value's name, NUL-terminated for Windows; a name with a NUL in it would name
+/// another one: [`ErrorKind::Invalid`].
+fn reg_name(name: &str) -> SysResult<Vec<u16>> {
+    if name.contains('\0') {
+        return Err(invalid("a registry name with a NUL in it"));
+    }
+    Ok(name.encode_utf16().chain(Some(0)).collect())
+}
+
+/// The subkey `name` of the key open as `parent`, opened itself even when it is a link
+/// (`REG_OPTION_OPEN_LINK`), in the view `view`, for `access`; else Windows' error code.
+fn open_part(parent: HKEY, name: &[u16], access: u32, view: u32) -> Result<RegKeyHandle, u32> {
+    let mut h = std::ptr::null_mut();
+    // SAFETY: a key open as `parent` (or a predefined one), a NUL-terminated name; `h` receives a
+    // key, owned right after.
+    let r = unsafe {
+        RegOpenKeyExW(
+            parent,
+            name.as_ptr(),
+            REG_OPTION_OPEN_LINK,
+            access | view,
+            &mut h,
+        )
+    };
+    if r != 0 {
+        return Err(r);
+    }
+    Ok(RegKeyHandle(h))
+}
+
+/// The flags of the key open as `h` (`NtQueryKey(KeyFlagsInformation)`): `REG_FLAG_VOLATILE`,
+/// `REG_FLAG_LINK`. The key must be open for `KEY_QUERY_VALUE`.
+fn key_flags(h: &RegKeyHandle) -> SysResult<u32> {
+    use windows_sys::Wdk::System::Registry::{KeyFlagsInformation, NtQueryKey};
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    // KEY_FLAGS_INFORMATION: Wow64Flags, KeyFlags, ControlFlags.
+    let mut info = [0u32; 3];
+    let mut len = 0u32;
+    // SAFETY: an open key; `info` holds the class's 12 bytes and outlives the call.
+    let status = unsafe {
+        NtQueryKey(
+            h.0,
+            KeyFlagsInformation,
+            info.as_mut_ptr().cast(),
+            std::mem::size_of_val(&info) as u32,
+            &mut len,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "a key's flags couldn't be read"));
+    }
+    Ok(info[1])
+}
+
+/// REG_FLAG_VOLATILE: the key lives in memory only.
+const KEY_VOLATILE: u32 = 1;
+/// REG_FLAG_LINK: the key is a symbolic link to another.
+const KEY_LINK: u32 = 2;
+
+/// What walking to a key found.
+enum KeyWalk {
+    /// The key, open for the rights asked.
+    Key(RegKeyHandle),
+    /// This part of its path isn't there (none below it is either).
+    Missing,
+    /// A link key is on its way, the key itself included: nothing was opened through it.
+    Link,
+}
+
+/// `key` opened one part at a time from its hive, each part relative to the one above, opened
+/// itself even when it is a link (`REG_OPTION_OPEN_LINK`) and checked: a link ends the walk
+/// ([`KeyWalk::Link`]) before anything is read or written through it. `RegOpenKeyExW` with a
+/// whole path would follow a link in the middle of it. Each part is opened to read its flags;
+/// `key` itself for `access` too.
+fn walk_key(key: &RegKey, access: u32) -> SysResult<KeyWalk> {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::System::Registry::KEY_QUERY_VALUE;
+    let view = view_flag(key.view);
+    let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
+    let top_access = KEY_QUERY_VALUE | if names.is_empty() { access } else { 0 };
+    let mut here = open_part(hive(key.root)?, &[0], top_access, view)
+        .map_err(|c| win_error(c, "its hive couldn't be opened"))?;
+    for (i, name) in names.iter().enumerate() {
+        let wanted = KEY_QUERY_VALUE | if i + 1 == names.len() { access } else { 0 };
+        here = match open_part(here.0, &reg_name(name)?, wanted, view) {
+            Ok(h) => h,
+            Err(ERROR_FILE_NOT_FOUND) => return Ok(KeyWalk::Missing),
+            Err(c) => return Err(win_error(c, "a key on its way couldn't be opened")),
+        };
+        if key_flags(&here)? & KEY_LINK != 0 {
+            return Ok(KeyWalk::Link);
+        }
+    }
+    Ok(KeyWalk::Key(here))
+}
+
+/// [`walk_key`] for a method that acts on the key: a link on the way is
+/// [`ErrorKind::Changed`]; a missing key `None`.
+fn open_key(key: &RegKey, access: u32) -> SysResult<Option<RegKeyHandle>> {
+    match walk_key(key, access)? {
+        KeyWalk::Key(h) => Ok(Some(h)),
+        KeyWalk::Missing => Ok(None),
+        KeyWalk::Link => Err(changed("a link key is on the key's way")),
+    }
+}
+
+/// What a key made by an import or a write is given.
+#[derive(Default)]
+struct NewKey<'a> {
+    /// Its class (`RegCreateKeyExW`'s `lpClass`).
+    class: Option<&'a str>,
+    /// Made `REG_OPTION_VOLATILE`.
+    volatile: bool,
+    /// Its security descriptor; none: the default one Windows gives.
+    sd: Option<&'a super::Descriptor>,
+}
+
+/// The subkey `name` of the key open as `parent`: opened as [`open_part`] opens it (for
+/// `access`) and checked not to be a link, or made where it is missing (`RegCreateKeyExW`, for
+/// `access` and `made`, as `new` says). Made by another program at the same moment: opened and
+/// checked as if it had been there. Whether it was made. A link is `link`'s error.
+fn create_part(
+    parent: HKEY,
+    name: &str,
+    view: u32,
+    rights: (u32, u32),
+    new: &NewKey<'_>,
+    link: fn() -> SysError,
+) -> SysResult<(RegKeyHandle, bool)> {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::System::Registry::{
+        KEY_QUERY_VALUE, REG_CREATED_NEW_KEY, REG_OPTION_NON_VOLATILE, REG_OPTION_VOLATILE,
+        RegCreateKeyExW,
+    };
+    let (access, made) = rights;
+    let wide = reg_name(name)?;
+    let opened = |h: RegKeyHandle| -> SysResult<(RegKeyHandle, bool)> {
+        if key_flags(&h)? & KEY_LINK != 0 {
+            return Err(link());
+        }
+        Ok((h, false))
+    };
+    match open_part(parent, &wide, access | KEY_QUERY_VALUE, view) {
+        Ok(h) => return opened(h),
+        Err(ERROR_FILE_NOT_FOUND) => {}
+        Err(c) => return Err(win_error(c, "a key couldn't be opened")),
+    }
+    let class = new.class.map(reg_name).transpose()?;
+    let sa = new.sd.map(|sd| SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: 0,
+    });
+    let options = if new.volatile {
+        REG_OPTION_VOLATILE
+    } else {
+        REG_OPTION_NON_VOLATILE
+    };
+    let create = || {
+        let mut h = std::ptr::null_mut();
+        let mut disposition = 0u32;
+        // SAFETY: an open key, NUL-terminated name and class; `sa` and its descriptor outlive the
+        // call; `h` receives a key, owned right after.
+        let r = unsafe {
+            RegCreateKeyExW(
+                parent,
+                wide.as_ptr(),
+                0,
+                class.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
+                options,
+                access | made | KEY_QUERY_VALUE | view,
+                sa.as_ref()
+                    .map_or(std::ptr::null(), |s| s as *const SECURITY_ATTRIBUTES),
+                &mut h,
+                &mut disposition,
+            )
+        };
+        (r, h, disposition)
+    };
+    let (mut r, mut h, mut disposition) = create();
+    if owner_refused(r) {
+        (r, h, disposition) = restoring(create)?;
+    }
+    if r != 0 {
+        return Err(win_error(r, "a key couldn't be made"));
+    }
+    let h = RegKeyHandle(h);
+    if disposition != REG_CREATED_NEW_KEY {
+        // Another program made it between the two calls: RegCreateKeyExW followed it if it is a
+        // link, so it is opened again as itself and checked.
+        drop(h);
+        return match open_part(parent, &wide, access | KEY_QUERY_VALUE, view) {
+            Ok(h) => opened(h),
+            Err(c) => Err(win_error(c, "a key couldn't be opened")),
+        };
+    }
+    Ok((h, true))
+}
+
+/// `key` opened as [`open_key`] opens it, each missing part on the way made (default security),
+/// the last as `new` says; a link on the way is [`ErrorKind::Changed`]. Whether the last was
+/// made. `rights`: what the key itself is opened for, and what more when it is made.
+fn create_key(
+    key: &RegKey,
+    rights: (u32, u32),
+    new: &NewKey<'_>,
+) -> SysResult<(RegKeyHandle, bool)> {
+    use windows_sys::Win32::System::Registry::{KEY_CREATE_SUB_KEY, KEY_QUERY_VALUE};
+    let view = view_flag(key.view);
+    let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
+    let Some((last, above)) = names.split_last() else {
+        return Err(invalid("a hive's own key"));
+    };
+    let link = || changed("a link key is on the key's way");
+    let mut here = open_part(hive(key.root)?, &[0], KEY_QUERY_VALUE, view)
+        .map_err(|c| win_error(c, "its hive couldn't be opened"))?;
+    for name in above {
+        here = create_part(
+            here.0,
+            name,
+            view,
+            (KEY_CREATE_SUB_KEY, 0),
+            &NewKey::default(),
+            link,
+        )?
+        .0;
+    }
+    create_part(here.0, last, view, rights, new, link)
+}
+
+// ---- Registry: values, sizes, exports ----
+
+/// The value `name` of the key open as `h`, raw (`NtQueryValueKey`: type and bytes as stored,
+/// nothing expanded, added or cut; `RegQueryValueExW` drops the last byte of a string of odd
+/// length); `None` when there is no such value.
+fn query_value(h: &RegKeyHandle, name: &str) -> SysResult<Option<RegValue>> {
+    use windows_sys::Wdk::System::Registry::{KeyValuePartialInformation, NtQueryValueKey};
+    use windows_sys::Win32::Foundation::{RtlNtStatusToDosError, UNICODE_STRING};
+    const NOT_FOUND: i32 = 0xC000_0034_u32 as i32;
+    const OVERFLOW: i32 = 0x8000_0005_u32 as i32;
+    const TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
+    let mut wide = reg_name(name)?;
+    wide.pop();
+    let bytes = u16::try_from(wide.len() * 2).map_err(|_| invalid("a value's name too long"))?;
+    let unicode = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: wide.as_mut_ptr(),
+    };
+    // KEY_VALUE_PARTIAL_INFORMATION: TitleIndex, Type, DataLength, Data.
+    let mut buf = vec![0u64; 64];
+    loop {
+        let mut len = 0u32;
+        // SAFETY: an open key; `unicode` points into `wide`, alive for the call; `buf` holds its
+        // length in bytes.
+        let status = unsafe {
+            NtQueryValueKey(
+                h.0,
+                &unicode,
+                KeyValuePartialInformation,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                &mut len,
+            )
+        };
+        match status {
+            NOT_FOUND => return Ok(None),
+            OVERFLOW | TOO_SMALL => buf.resize((len as usize).div_ceil(8).max(buf.len() * 2), 0),
+            s if s < 0 => {
+                // SAFETY: converts a status code, nothing else.
+                let code = unsafe { RtlNtStatusToDosError(s) };
+                return Err(win_error(code, "a value couldn't be read"));
+            }
+            _ => {
+                let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+                let word = |i: usize| {
+                    u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]])
+                };
+                let (kind, n) = (word(4), word(8) as usize);
+                let data = bytes
+                    .get(12..12 + n)
+                    .ok_or_else(|| invalid("a value's data was cut short"))?
+                    .to_vec();
+                return Ok(Some(RegValue { kind, data }));
+            }
+        }
+    }
+}
+
+/// The value `name` of the key open as `h` set to `value`'s type and bytes exactly
+/// (`NtSetValueKey`: `RegSetValueExW` may add a NUL to a string that has none, reading past the
+/// data to decide).
+fn set_value(h: &RegKeyHandle, name: &str, value: &RegValue) -> SysResult<()> {
+    use windows_sys::Wdk::System::Registry::NtSetValueKey;
+    use windows_sys::Win32::Foundation::{RtlNtStatusToDosError, UNICODE_STRING};
+    let mut wide = reg_name(name)?;
+    wide.pop();
+    let bytes = u16::try_from(wide.len() * 2).map_err(|_| invalid("a value's name too long"))?;
+    let unicode = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let len = u32::try_from(value.data.len()).map_err(|_| invalid("a value too large"))?;
+    // SAFETY: an open key; `unicode` points into `wide`, alive for the call; the data is `len`
+    // bytes.
+    let status = unsafe {
+        NtSetValueKey(
+            h.0,
+            &unicode,
+            0,
+            value.kind,
+            value.data.as_ptr().cast(),
+            len,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "a value couldn't be written"));
+    }
+    Ok(())
+}
+
+/// What `RegQueryInfoKeyW` says of the key open as `h`: its class (none when empty), and how
+/// many subkeys and values are directly in it.
+fn key_info(h: &RegKeyHandle) -> SysResult<(Option<String>, KeyInfo)> {
+    use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
+    use windows_sys::Win32::System::Registry::RegQueryInfoKeyW;
+    let mut class = vec![0u16; 256];
+    loop {
+        let mut class_len = class.len() as u32;
+        let (mut subkeys, mut values) = (0u32, 0u32);
+        let null = std::ptr::null_mut();
+        // SAFETY: an open key; `class` holds `class_len` characters; the counts are locals.
+        let r = unsafe {
+            RegQueryInfoKeyW(
+                h.0,
+                class.as_mut_ptr(),
+                &mut class_len,
+                null,
+                &mut subkeys,
+                null,
+                null,
+                &mut values,
+                null,
+                null,
+                null,
+                std::ptr::null_mut(),
+            )
+        };
+        match r {
+            0 => {
+                let name = String::from_utf16(&class[..class_len as usize])
+                    .map_err(|_| invalid("a key's class isn't valid Unicode"))?;
+                let info = KeyInfo {
+                    values: values as usize,
+                    subkeys: subkeys as usize,
+                };
+                return Ok(((!name.is_empty()).then_some(name), info));
+            }
+            ERROR_MORE_DATA if class.len() < 1 << 16 => class.resize(class.len() * 4, 0),
+            c => return Err(win_error(c, "a key couldn't be read")),
+        }
+    }
+}
+
+/// Every value of the key open as `h`, raw as [`query_value`] reads them, in the order Windows
+/// lists them (`NtEnumerateValueKey`). A name that isn't valid Unicode is
+/// [`ErrorKind::Invalid`]: what couldn't be written back is never recorded.
+fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
+    use windows_sys::Wdk::System::Registry::{KeyValueFullInformation, NtEnumerateValueKey};
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    const NO_MORE: i32 = 0x8000_001A_u32 as i32;
+    const OVERFLOW: i32 = 0x8000_0005_u32 as i32;
+    const TOO_SMALL: i32 = 0xC000_0023_u32 as i32;
+    let mut out = Vec::new();
+    // KEY_VALUE_FULL_INFORMATION: TitleIndex, Type, DataOffset, DataLength, NameLength, Name;
+    // the data at DataOffset.
+    let mut buf = vec![0u64; 512];
+    let mut i = 0u32;
+    loop {
+        let mut len = 0u32;
+        // SAFETY: an open key; `buf` holds its length in bytes and outlives the call.
+        let status = unsafe {
+            NtEnumerateValueKey(
+                h.0,
+                i,
+                KeyValueFullInformation,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                &mut len,
+            )
+        };
+        match status {
+            NO_MORE => return Ok(out),
+            OVERFLOW | TOO_SMALL => {
+                buf.resize((len as usize).div_ceil(8).max(buf.len() * 2), 0);
+                continue;
+            }
+            s if s < 0 => {
+                // SAFETY: converts a status code, nothing else.
+                let code = unsafe { RtlNtStatusToDosError(s) };
+                return Err(win_error(code, "a key's values couldn't be listed"));
+            }
+            _ => {}
+        }
+        let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let word = |at: usize| {
+            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize
+        };
+        let (kind, offset, n, name_len) = (word(4) as u32, word(8), word(12), word(16));
+        let units: Vec<u16> = bytes
+            .get(20..20 + name_len)
+            .ok_or_else(|| invalid("a value's name was cut short"))?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        let name = String::from_utf16(&units)
+            .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
+        let data = bytes
+            .get(offset..offset + n)
+            .ok_or_else(|| invalid("a value's data was cut short"))?
+            .to_vec();
+        out.push(NamedValue {
+            name,
+            value: RegValue { kind, data },
+        });
+        i += 1;
+    }
+}
+
+/// The names of the subkeys of the key open as `h` (`RegEnumKeyExW`), each in its case.
+fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
+    use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
+    use windows_sys::Win32::System::Registry::RegEnumKeyExW;
+    let mut out = Vec::new();
+    // A key's name has 255 characters at most.
+    let mut name = [0u16; 512];
+    for i in 0.. {
+        let mut len = name.len() as u32;
+        // SAFETY: an open key; `name` holds `len` characters; the rest aren't asked for.
+        let r = unsafe {
+            RegEnumKeyExW(
+                h.0,
+                i,
+                name.as_mut_ptr(),
+                &mut len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        match r {
+            0 => out.push(
+                String::from_utf16(&name[..len as usize])
+                    .map_err(|_| invalid("a key's name isn't valid Unicode"))?,
+            ),
+            ERROR_NO_MORE_ITEMS => break,
+            c => return Err(win_error(c, "a key's subkeys couldn't be listed")),
+        }
+    }
+    Ok(out)
+}
+
+/// The owner, group and access rule of a security descriptor, as SDDL.
+///
+/// # Safety
+/// `sd` is a valid security descriptor, alive for the call.
+unsafe fn sddl_of(sd: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR) -> SysResult<String> {
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    let mut s = std::ptr::null_mut();
+    // SAFETY: as the caller promises; `s` receives a LocalAlloc'd string.
+    let ok = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            sd,
+            SDDL_REVISION_1,
+            WHOLE_SD,
+            &mut s,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(last_error(
+            "a security descriptor couldn't be written as text",
+        ));
+    }
+    // SAFETY: the string just allocated, used only here.
+    Ok(unsafe { super::take_local_string(s) })
+}
+
+/// What of a security descriptor the engine reads and sets: owner, group, access rule (DACL).
+const WHOLE_SD: u32 = {
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+    };
+    OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION
+};
+
+/// The security descriptor of the key open as `h` (`RegGetKeySecurity`), as SDDL.
+fn key_sddl(h: &RegKeyHandle) -> SysResult<String> {
+    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use windows_sys::Win32::System::Registry::RegGetKeySecurity;
+    let mut len = 0u32;
+    // SAFETY: asks for the size only (no buffer).
+    let r = unsafe { RegGetKeySecurity(h.0, WHOLE_SD, std::ptr::null_mut(), &mut len) };
+    if r != ERROR_INSUFFICIENT_BUFFER {
+        return Err(win_error(r, "a key's security couldn't be read"));
+    }
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: `buf` holds `len` bytes, 8-byte aligned.
+    let r = unsafe { RegGetKeySecurity(h.0, WHOLE_SD, buf.as_mut_ptr().cast(), &mut len) };
+    if r != 0 {
+        return Err(win_error(r, "a key's security couldn't be read"));
+    }
+    // SAFETY: the descriptor Windows just wrote in `buf`, alive for the call.
+    unsafe { sddl_of(buf.as_mut_ptr().cast()) }
+}
+
+/// The key's own name as Windows keeps it (`NtQueryKey(KeyBasicInformation)`), or `given`
+/// when it can't be read.
+fn stored_name(h: &RegKeyHandle, given: &str) -> String {
+    use windows_sys::Wdk::System::Registry::{KeyBasicInformation, NtQueryKey};
+    // KEY_BASIC_INFORMATION: LastWriteTime (8), TitleIndex (4), NameLength (4), Name.
+    let mut buf = [0u64; 80];
+    let mut len = 0u32;
+    // SAFETY: an open key; `buf` holds 640 bytes (a name of 255 characters fits) and outlives
+    // the call.
+    let status = unsafe {
+        NtQueryKey(
+            h.0,
+            KeyBasicInformation,
+            buf.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buf) as u32,
+            &mut len,
+        )
+    };
+    if status < 0 {
+        return given.to_owned();
+    }
+    let bytes: &[u8] = &buf
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect::<Vec<u8>>();
+    let n = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    let units: Vec<u16> = bytes
+        .get(16..16 + n)
+        .unwrap_or_default()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    String::from_utf16(&units).unwrap_or_else(|_| given.to_owned())
+}
+
+/// The key open as `h` (named `name`) with every value and subkey under it, each subkey opened
+/// relative to its key as itself (`REG_OPTION_OPEN_LINK`): its values raw, its SDDL, class and
+/// volatile flag. Anything that can't be read whole, and a link key met inside, make the whole
+/// export fail ([`ErrorKind::AccessDenied`]): a key is removed only when all of it can come back.
+fn export_tree(h: &RegKeyHandle, name: String, view: u32) -> SysResult<RegTree> {
+    use windows_sys::Win32::System::Registry::KEY_READ;
+    let denied = |e: SysError| {
+        let mut d = SysError::new(ErrorKind::AccessDenied, format!("{name}: {}", e.detail));
+        d.code = e.code;
+        d
+    };
+    let flags = key_flags(h).map_err(denied)?;
+    let (class, _) = key_info(h).map_err(denied)?;
+    let values = all_values(h)?;
+    let security = key_sddl(h).map_err(denied)?;
+    let mut subkeys = Vec::new();
+    for sub in subkey_names(h).map_err(denied)? {
+        let s = open_part(h.0, &reg_name(&sub)?, KEY_READ, view)
+            .map_err(|c| denied(win_error(c, "a subkey couldn't be opened")))?;
+        if key_flags(&s).map_err(denied)? & KEY_LINK != 0 {
+            return Err(SysError::new(
+                ErrorKind::AccessDenied,
+                format!("{sub}: a link key inside the key"),
+            ));
+        }
+        subkeys.push(export_tree(&s, sub, view)?);
+    }
+    Ok(RegTree {
+        name,
+        values,
+        subkeys,
+        security: Some(security),
+        class,
+        volatile: flags & KEY_VOLATILE != 0,
+    })
+}
+
+/// The key open as `h` deleted by its handle (`NtDeleteKey`): a link key opened as itself goes as
+/// the link, never what it leads to. It must have no subkeys left.
+fn delete_key_handle(h: &RegKeyHandle) -> SysResult<()> {
+    use windows_sys::Wdk::System::Registry::NtDeleteKey;
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    // SAFETY: an open key, opened with DELETE.
+    let status = unsafe { NtDeleteKey(h.0) };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "a key couldn't be removed"));
+    }
+    Ok(())
+}
+
+/// The key open as `h` and everything under it deleted, deepest first, each subkey opened
+/// relative to its key as itself (`REG_OPTION_OPEN_LINK`) and deleted by handle: a link subkey
+/// goes as a link, its target never entered (`RegDeleteTreeW` would follow it). May stop partway.
+fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    use windows_sys::Win32::System::Registry::{KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE};
+    for sub in subkey_names(h)? {
+        let s = open_part(
+            h.0,
+            &reg_name(&sub)?,
+            DELETE | KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE,
+            view,
+        )
+        .map_err(|c| win_error(c, "a subkey couldn't be opened"))?;
+        if key_flags(&s)? & KEY_LINK != 0 {
+            delete_key_handle(&s)?;
+        } else {
+            delete_key_tree(&s, view)?;
+        }
+    }
+    delete_key_handle(h)
+}
+
+/// The security descriptor `sddl`, made to be set on a key, file or folder as it is. A rule marked
+/// auto-inherited (`D:AI`) keeps the mark only when it is set with `SE_DACL_AUTO_INHERIT_REQ`
+/// (Windows clears it otherwise); its entries are still the ones given, those marked inherited
+/// included: nothing is taken from the parent.
+fn descriptor_to_set(sddl: &str) -> SysResult<super::Descriptor> {
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorControl, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED,
+        SetSecurityDescriptorControl,
+    };
+    let sd = super::Descriptor::of(sddl)
+        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    let (mut control, mut revision) = (0u16, 0u32);
+    // SAFETY: the descriptor just made, owned by `sd`.
+    unsafe {
+        GetSecurityDescriptorControl(sd.0, &mut control, &mut revision);
+        if control & SE_DACL_AUTO_INHERITED != 0 {
+            SetSecurityDescriptorControl(sd.0, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERIT_REQ);
+        }
+    }
+    Ok(sd)
+}
+
+/// The key open as `h` given the security descriptor `sddl` exactly (`RegSetKeySecurity`:
+/// owner, group, access rule, set on that key only), the owner with the right to restore when
+/// Windows asks for it.
+fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
+    use windows_sys::Win32::System::Registry::RegSetKeySecurity;
+    let sd = descriptor_to_set(sddl)?;
+    // SAFETY: an open key with WRITE_DAC and WRITE_OWNER; `sd` lives until the end.
+    let set = || unsafe { RegSetKeySecurity(h.0, WHOLE_SD, sd.0) };
+    let mut r = set();
+    if owner_refused(r) {
+        r = restoring(set)?;
+    }
+    if r != 0 {
+        return Err(win_error(r, "a key's security couldn't be set"));
+    }
+    Ok(())
+}
+
+/// `tree` written into the key open as `h` (which `made` says this import made): each value over
+/// what is there, each subkey opened or made (its class, volatility and security descriptor), a
+/// link met inside refused ([`ErrorKind::AccessDenied`]). Each key is given its security
+/// descriptor exactly at the end, once everything in it is written: one this import made on its
+/// handle; one that was there (an earlier try's) only where its own differs, opened again for it
+/// by `reopen`.
+fn import_tree(
+    h: &RegKeyHandle,
+    made: bool,
+    tree: &RegTree,
+    view: u32,
+    reopen: &dyn Fn(u32) -> SysResult<RegKeyHandle>,
+) -> SysResult<()> {
+    for v in &tree.values {
+        set_value(h, &v.name, &v.value)?;
+    }
+    for sub in &tree.subkeys {
+        let sd = sub
+            .security
+            .as_deref()
+            .map(super::Descriptor::of)
+            .transpose()
+            .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+        let new = NewKey {
+            class: sub.class.as_deref(),
+            volatile: sub.volatile,
+            sd: sd.as_ref(),
+        };
+        let (s, made) = create_part(h.0, &sub.name, view, IMPORT_RIGHTS, &new, || {
+            SysError::new(ErrorKind::AccessDenied, "a link key inside the key")
+        })?;
+        let name = reg_name(&sub.name)?;
+        let reopen = |access: u32| {
+            open_part(h.0, &name, access, view)
+                .map_err(|c| win_error(c, "a key couldn't be opened to set its security"))
+        };
+        import_tree(&s, made, sub, view, &reopen)?;
+    }
+    if let Some(sddl) = &tree.security {
+        if made {
+            set_key_sddl(h, sddl)?;
+        } else {
+            give_security(h, sddl, reopen)?;
+        }
+    }
+    Ok(())
+}
+
+/// The key open as `h` (opened by an import, not made by it) given `sddl` exactly where its own
+/// security differs: opened again by `reopen` for that, checked to be no link, and set.
+fn give_security(
+    h: &RegKeyHandle,
+    sddl: &str,
+    reopen: &dyn Fn(u32) -> SysResult<RegKeyHandle>,
+) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC, WRITE_OWNER};
+    use windows_sys::Win32::System::Registry::KEY_QUERY_VALUE;
+    let wanted = super::Descriptor::of(sddl)
+        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    // SAFETY: the descriptor just made, owned by `wanted`.
+    if key_sddl(h)? == unsafe { sddl_of(wanted.0) }? {
+        return Ok(());
+    }
+    let w = reopen(READ_CONTROL | WRITE_DAC | WRITE_OWNER | KEY_QUERY_VALUE)?;
+    if key_flags(&w)? & KEY_LINK != 0 {
+        return Err(changed("the key became a link key"));
+    }
+    set_key_sddl(&w, sddl)
+}
+
+/// What an import opens a key for: to write values, make subkeys and read its security
+/// descriptor; and, for a key it makes, to set it.
+const IMPORT_RIGHTS: (u32, u32) = {
+    use windows_sys::Win32::Storage::FileSystem::{READ_CONTROL, WRITE_DAC, WRITE_OWNER};
+    use windows_sys::Win32::System::Registry::{KEY_CREATE_SUB_KEY, KEY_SET_VALUE};
+    (
+        KEY_SET_VALUE | KEY_CREATE_SUB_KEY | READ_CONTROL,
+        WRITE_DAC | WRITE_OWNER,
+    )
+};
+
+// ---- Files: listing, deleting, renaming and copying through handles ----
+
+/// The names in the folder open as `h` (`NtQueryDirectoryFile` on that handle, never a second
+/// lookup of its path), `.` and `..` left out. The handle is open to list (`FILE_LIST_DIRECTORY`).
+fn list(h: &OwnedHandle) -> SysResult<Vec<OsString>> {
+    use windows_sys::Wdk::Storage::FileSystem::{FileNamesInformation, NtQueryDirectoryFile};
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    const NO_MORE_FILES: i32 = 0x8000_0006_u32 as i32;
+    const NO_SUCH_FILE: i32 = 0xC000_000F_u32 as i32;
+    let mut buf = vec![0u64; 8 * 1024];
+    let mut out = Vec::new();
+    let mut first = true;
+    loop {
+        // SAFETY: a plain structure, all zeros until the call fills it.
+        let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+        // SAFETY: a folder open to list, synchronously; `buf` holds its length in bytes and
+        // outlives the call; no event, routine or name pattern.
+        let status = unsafe {
+            NtQueryDirectoryFile(
+                h.as_raw_handle(),
+                std::ptr::null_mut(),
+                None,
+                std::ptr::null(),
+                &mut status_block,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * 8) as u32,
+                FileNamesInformation,
+                false,
+                std::ptr::null(),
+                first,
+            )
+        };
+        first = false;
+        if status == NO_MORE_FILES || status == NO_SUCH_FILE {
+            return Ok(out);
+        }
+        if status < 0 {
+            // SAFETY: converts a status code, nothing else.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            return Err(win_error(code, "a folder couldn't be listed"));
+        }
+        // FILE_NAMES_INFORMATION entries: NextEntryOffset, FileIndex, FileNameLength, FileName.
+        let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let at = |i: usize| {
+            bytes
+                .get(i..i + 4)
+                .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])) as usize
+        };
+        let mut off = 0;
+        loop {
+            let (next, len) = (at(off), at(off + 8));
+            let units: Vec<u16> = bytes
+                .get(off + 12..off + 12 + len)
+                .ok_or_else(|| invalid("a folder's list was cut short"))?
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect();
+            if units != [u16::from(b'.')] && units != [u16::from(b'.'); 2] {
+                out.push(OsString::from_wide(&units));
+            }
+            if next == 0 {
+                break;
+            }
+            off += next;
+        }
+    }
+}
+
+/// The entry open as `h` (with `DELETE`, and `FILE_WRITE_ATTRIBUTES`) marked to go when its
+/// handle closes, by that handle: `FileDispositionInfoEx` with `FILE_DISPOSITION_FLAG_DELETE`,
+/// `POSIX_SEMANTICS` and `IGNORE_READONLY_ATTRIBUTE` where Windows has them (10, 1809 and
+/// later: the name goes at once, even while another program keeps the file open); else
+/// `FileDispositionInfo`, a read-only attribute taken off first (Windows refuses to delete a
+/// read-only file that way).
+fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo,
+        FileDispositionInfoEx, SetFileInformationByHandle,
+    };
+    let ex = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    };
+    // SAFETY: an open handle; `ex` is the class's structure and outlives the call.
+    if unsafe {
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileDispositionInfoEx,
+            (&raw const ex).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    } != 0
+    {
+        return Ok(());
+    }
+    let info = by_handle(h)?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+        let left = info.dwFileAttributes & !FILE_ATTRIBUTE_READONLY;
+        set_basic(
+            h,
+            Basic {
+                attributes: if left == 0 {
+                    FILE_ATTRIBUTE_NORMAL
+                } else {
+                    left
+                },
+                ..Basic::default()
+            },
+        )?;
+    }
+    let plain = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: an open handle; `plain` is the class's structure and outlives the call.
+    if unsafe {
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const plain).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(last_error("it couldn't be deleted"));
+    }
+    Ok(())
+}
+
+/// Times and attributes set on an open entry (`FileBasicInfo`); a zero leaves that one as it is.
+#[derive(Default, Clone, Copy)]
+struct Basic {
+    created: i64,
+    accessed: i64,
+    written: i64,
+    attributes: u32,
+}
+
+/// The entry open as `h` (with `FILE_WRITE_ATTRIBUTES`) given `basic`'s times and attributes.
+fn set_basic(h: &OwnedHandle, basic: Basic) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FileBasicInfo, SetFileInformationByHandle,
+    };
+    let info = FILE_BASIC_INFO {
+        CreationTime: basic.created,
+        LastAccessTime: basic.accessed,
+        LastWriteTime: basic.written,
+        ChangeTime: 0,
+        FileAttributes: basic.attributes,
+    };
+    // SAFETY: an open handle; `info` is the class's structure and outlives the call.
+    if unsafe {
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileBasicInfo,
+            (&raw const info).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(last_error("its times or attributes couldn't be set"));
+    }
+    Ok(())
+}
+
+/// A `FILETIME` as one number (100 ns since 1601).
+fn time(t: windows_sys::Win32::Foundation::FILETIME) -> i64 {
+    ((i64::from(t.dwHighDateTime)) << 32) | i64::from(t.dwLowDateTime)
+}
+
+/// The entry open as `h` (with `DELETE`) renamed `name` in the folder open as `into`, by its
+/// handle: `NtSetInformationFile(FileRenameInformation)` with that folder as the root directory
+/// and never replacing what is there (`ReplaceIfExists` false: an entry with that name is
+/// [`ErrorKind::AlreadyExists`]). Neither path is looked up again, so a junction swapped in on
+/// either side since is never followed. Another volume is [`ErrorKind::Unsupported`].
+fn rename_into(h: &OwnedHandle, into: &OwnedHandle, name: &OsStr) -> SysResult<()> {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_RENAME_INFORMATION, FileRenameInformation, NtSetInformationFile,
+    };
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    let wide: Vec<u16> = name.encode_wide().collect();
+    let names_at = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
+    // The structure, the name in place of its one-character array.
+    let size = (names_at + wide.len() * 2).max(std::mem::size_of::<FILE_RENAME_INFORMATION>());
+    let mut buf = vec![0u64; size.div_ceil(8)];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    // SAFETY: `buf` is zeroed, 8-byte aligned and holds `size` bytes: the structure, then the
+    // name from its `FileName` on (written by bytes, within `buf`). `ReplaceIfExists` false.
+    let status = unsafe {
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).RootDirectory = into.as_raw_handle();
+        (*info).FileNameLength = (wide.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr().cast::<u8>(),
+            buf.as_mut_ptr().cast::<u8>().add(names_at),
+            wide.len() * 2,
+        );
+        NtSetInformationFile(
+            h.as_raw_handle(),
+            &mut status_block,
+            buf.as_ptr().cast(),
+            size as u32,
+            FileRenameInformation,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "it couldn't be moved"));
+    }
+    Ok(())
+}
+
+/// The security descriptor of the entry open as `h` (with `READ_CONTROL`), as SDDL: owner, group,
+/// and the DACL with its protected and inherited flags (`GetSecurityInfo`).
+fn file_sddl(h: &OwnedHandle) -> SysResult<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: an open handle; `sd` is LocalAlloc'd, freed below.
+    let r = unsafe {
+        GetSecurityInfo(
+            h.as_raw_handle(),
+            SE_FILE_OBJECT,
+            WHOLE_SD,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if r != 0 {
+        return Err(win_error(r, "its security couldn't be read"));
+    }
+    // SAFETY: the descriptor just read, alive until it is freed right after.
+    let sddl = unsafe { sddl_of(sd) };
+    // SAFETY: the descriptor GetSecurityInfo allocated, no longer used.
+    unsafe { LocalFree(sd) };
+    sddl
+}
+
+/// The entry open as `h` (with `WRITE_DAC | WRITE_OWNER`) given the security descriptor `sddl`
+/// exactly, on that entry only: `SetKernelObjectSecurity` (`NtSetSecurityObject`), which passes
+/// nothing on to what a folder holds and takes nothing from the folder above, unlike
+/// `SetSecurityInfo`. An owner Windows refuses (the system, TrustedInstaller, another account) is
+/// given back with the right to restore ([`restoring`]).
+fn set_file_sddl(h: &OwnedHandle, sddl: &str) -> SysResult<()> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::Security::SetKernelObjectSecurity;
+    let sd = descriptor_to_set(sddl)?;
+    let set = || {
+        // SAFETY: an open handle; `sd` lives until the end.
+        let ok = unsafe { SetKernelObjectSecurity(h.as_raw_handle(), WHOLE_SD, sd.0) } != 0;
+        // SAFETY: reads this thread's last error, nothing else.
+        if ok { 0 } else { unsafe { GetLastError() } }
+    };
+    let mut r = set();
+    if owner_refused(r) {
+        r = restoring(set)?;
+    }
+    if r != 0 {
+        return Err(win_error(r, "its security couldn't be set"));
+    }
+    Ok(())
+}
+
+/// The content of the file open as `from` (to read) copied into the one open as `to` (to write)
+/// from their starts, and `to` cut at the content's end; the bytes copied.
+fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
+    use std::io::{Seek, SeekFrom};
+    let fail = |e: std::io::Error| io_error(&e, "its content couldn't be copied");
+    let mut source = std::fs::File::from(from.try_clone().map_err(fail)?);
+    let mut target = std::fs::File::from(to.try_clone().map_err(fail)?);
+    source.seek(SeekFrom::Start(0)).map_err(fail)?;
+    target.seek(SeekFrom::Start(0)).map_err(fail)?;
+    let n = std::io::copy(&mut source, &mut target).map_err(fail)?;
+    target.set_len(n).map_err(fail)?;
+    Ok(n)
+}
+
+/// The folders a move or a copy made on its way to its destination, removed again if it fails:
+/// a method that fails leaves things as it found them. Each is kept as the folder above it (a
+/// handle), its name and its identity, never as a handle that could delete it: Windows 10 and
+/// earlier refuse to rename anything into a folder held open that way (a sharing violation).
+#[derive(Default)]
+struct Made(Vec<MadeFolder>);
+
+/// A folder [`Made`] keeps: the folder above it, its name, its identity.
+struct MadeFolder {
+    above: OwnedHandle,
+    name: OsString,
+    id: Option<FileId>,
+}
+
+impl Made {
+    /// What was made removed again, deepest first, each only if it is still the folder that was
+    /// made (best effort: a folder something was put in meanwhile stays).
+    fn undo(self) {
+        for m in self.0.into_iter().rev() {
+            let Ok(h) = open_in(&m.above, &m.name, &DOOMED_FOLDER) else {
+                continue;
+            };
+            let same = |id: Option<FileId>| match (id, m.id) {
+                (Some(a), Some(b)) => a.volume == b.volume && a.id == b.id,
+                (None, None) => true,
+                _ => false,
+            };
+            if super::entry_kind(&h).ok() == Some(Kind::Folder) && identity(&h).is_ok_and(same) {
+                let _ = mark_deleted(&h);
+            }
+        }
+    }
+}
+
+/// How a missing folder on the way to a destination is made: by name, relative to the folder
+/// above, with the security that folder passes on ([`Made`]).
+const MAKE_FOLDER: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
+    attributes: windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY,
+    sd: None,
+};
+
+/// The folder `to` goes into, reached from its volume's root as [`through`] reaches one (no link
+/// followed), the missing folders made one at a time relative to the one above. `into`: the
+/// identity the nearest folder that was there must have (the one the engine checked), compared
+/// on its handle. The folder's own final path is compared with `to`'s folder's. Its handle and
+/// what was made; any difference is [`ErrorKind::Changed`], nothing made left behind.
+fn destination(to: &Parts, into: Option<FileId>) -> SysResult<(OwnedHandle, Made)> {
+    let folder = to.parent().ok_or_else(|| invalid("a drive's own folder"))?;
+    let mut here = open_root(&folder.root)?;
+    let mut made = Made::default();
+    let checked = |h: &OwnedHandle| -> SysResult<()> {
+        match (into, identity(h)?) {
+            (None, _) => Ok(()),
+            (Some(want), Some(got)) if want.volume == got.volume && want.id == got.id => Ok(()),
+            _ => Err(changed("the destination's folder isn't the one checked")),
+        }
+    };
+    let mut there = true;
+    for name in &folder.names {
+        if there {
+            match open_in(&here, name, &STEP) {
+                Ok(next) => {
+                    match super::entry_kind(&next) {
+                        Ok(Kind::Folder) => {}
+                        Ok(Kind::Link) => {
+                            return Err(changed(
+                                "a link (junction, symbolic link or mount point) is on the \
+                                 destination's way",
+                            ));
+                        }
+                        _ => return Err(changed("a file is on the destination's way")),
+                    }
+                    here = next;
+                    continue;
+                }
+                Err(e) if e.kind == ErrorKind::NotFound => {
+                    there = false;
+                    checked(&here)?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let next = match open_in(&here, name, &MAKE_FOLDER) {
+            Ok(next) => next,
+            Err(e) => {
+                made.undo();
+                return Err(if e.kind == ErrorKind::AlreadyExists {
+                    changed("a folder on the destination's way was made meanwhile")
+                } else {
+                    e
+                });
+            }
+        };
+        let id = match identity(&next) {
+            Ok(id) => id,
+            Err(e) => {
+                drop(next);
+                if let Ok(h) = open_in(&here, name, &DOOMED_FOLDER) {
+                    let _ = mark_deleted(&h);
+                }
+                made.undo();
+                return Err(e);
+            }
+        };
+        made.0.push(MadeFolder {
+            above: here,
+            name: name.clone(),
+            id,
+        });
+        here = next;
+    }
+    let ok = if there { checked(&here) } else { Ok(()) }.and_then(|()| {
+        if at_place(&here, &folder) {
+            Ok(())
+        } else {
+            Err(changed(
+                "the destination's folder isn't where its path says",
+            ))
+        }
+    });
+    match ok {
+        Ok(()) => Ok((here, made)),
+        Err(e) => {
+            made.undo();
+            Err(e)
+        }
+    }
+}
+
+/// How a purge opens what it deletes: to delete it and change its attributes (a read-only file),
+/// every share mode (a program that lets others delete doesn't stop it); a link as itself.
+const DOOMED_FILE: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::DELETE
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
+        | windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
+
+/// [`DOOMED_FILE`] for a folder (a junction is one too), also to list it.
+const DOOMED_FOLDER: Relative<'static> = Relative {
+    access: DOOMED_FILE.access | windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY,
+    share: super::SHARE_ALL,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
+
+/// `open` tried for a folder first ([`DOOMED_FOLDER`]), then for a file ([`DOOMED_FILE`]) when
+/// Windows says it isn't one; what was opened, and what it is.
+fn open_doomed(
+    open: impl Fn(&Relative<'_>) -> SysResult<OwnedHandle>,
+) -> SysResult<(OwnedHandle, Kind)> {
+    use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
+    let h = match open(&DOOMED_FOLDER) {
+        Err(e) if e.code == Some(i64::from(ERROR_DIRECTORY)) => open(&DOOMED_FILE)?,
+        other => other?,
+    };
+    let kind = super::entry_kind(&h).map_err(|e| io_error(&e, "it couldn't be read"))?;
+    Ok((h, kind))
+}
+
+/// Tests: what a purge calls once it has listed a folder ([`LISTED`]).
+#[cfg(test)]
+type Listed = Box<dyn FnMut(&Path)>;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: called with a folder's path once a purge has listed it, before it opens what is
+    /// in it (another program's step in between, a junction swapped in).
+    static LISTED: std::cell::RefCell<Option<Listed>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// What is in the plain folder open as `h` (to list) deleted, deepest first: each entry listed on
+/// the folder's handle and opened relative to it as itself ([`open_doomed`]), a link deleted as
+/// the link, its target never entered; everything by handle ([`mark_deleted`]). May stop partway
+/// (an entry in use, or kept from administrators).
+fn delete_in(h: &OwnedHandle) -> SysResult<()> {
+    let names = list(h)?;
+    #[cfg(test)]
+    LISTED.with(|hook| {
+        if let (Some(f), Ok(here)) = (hook.borrow_mut().as_mut(), super::final_path(h)) {
+            f(&here);
+        }
+    });
+    for name in names {
+        let (child, kind) = open_doomed(|how| open_in(h, &name, how))?;
+        if kind == Kind::Folder {
+            delete_in(&child)?;
+        }
+        mark_deleted(&child)?;
+        drop(child);
+    }
+    Ok(())
+}
+
+// ---- The engine's folder: checked, made and held ----
+
+/// Who may own and change the engine's folder, and where its checks start.
+#[derive(Clone, Debug)]
+struct Rules {
+    /// The first folder standard accounts can't change: `%ProgramData%`, asked of Windows each
+    /// time when none (tests: a folder of their own).
+    top: Option<PathBuf>,
+    /// Accounts trusted besides the system, the Administrators and TrustedInstaller (tests that
+    /// don't run elevated: the account itself).
+    trusted: Vec<String>,
+    /// The rule (SDDL) a missing folder below `top` is made with.
+    make: String,
+}
+
+impl Default for Rules {
+    fn default() -> Rules {
+        Rules {
+            top: None,
+            trusted: Vec::new(),
+            make: ADMIN_FOLDER.to_owned(),
+        }
+    }
+}
+
+/// A missing folder of the engine's: owned by the Administrators, with a protected DACL (nothing
+/// inherited) granting full control to them and the system only. (SIDs written out:
+/// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
+const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
+
+/// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
+/// machine's settings, never from the environment, which the account's programs can set).
+fn program_data() -> SysResult<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{CSIDL_COMMON_APPDATA, SHGetFolderPathW};
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` holds MAX_PATH characters, as the call needs; no window or token.
+    let hr = unsafe {
+        SHGetFolderPathW(
+            std::ptr::null_mut(),
+            CSIDL_COMMON_APPDATA as i32,
+            std::ptr::null_mut(),
+            0,
+            buf.as_mut_ptr(),
+        )
+    };
+    if hr < 0 {
+        return Err(
+            SysError::new(ErrorKind::Other, "%ProgramData% wasn't given").with_code(i64::from(hr)),
+        );
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Ok(PathBuf::from(OsString::from_wide(&buf[..n])))
+}
+
+/// One entry of an access rule (DACL).
+#[derive(Clone, Debug, PartialEq)]
+struct Ace {
+    /// `ACCESS_ALLOWED_ACE_TYPE` (0), `ACCESS_DENIED_ACE_TYPE` (1), ...
+    kind: u8,
+    /// `INHERIT_ONLY_ACE`, `INHERITED_ACE`, ...
+    flags: u8,
+    /// The rights, generic ones mapped to a file's.
+    mask: u32,
+    sid: String,
+}
+
+/// An entry's owner and access rule, as [`System::secure_dir`] judges them.
+#[derive(Clone, Debug, PartialEq)]
+struct Rule {
+    owner: String,
+    /// None: no DACL at all (everyone may do anything).
+    dacl: Option<Vec<Ace>>,
+    /// The DACL is protected: nothing inherited.
+    protected: bool,
+}
+
+/// INHERIT_ONLY_ACE: the entry is only for what is made inside.
+const INHERIT_ONLY: u8 = 0x08;
+/// INHERITED_ACE: the entry was passed on by the folder above.
+const INHERITED: u8 = 0x10;
+
+/// `mask` with its generic rights as a file's (`FILE_GENERIC_*`, `FILE_ALL_ACCESS`).
+fn file_rights(mask: u32) -> u32 {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+    };
+    const GENERIC_ALL: u32 = 0x1000_0000;
+    const GENERIC_EXECUTE: u32 = 0x2000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    let mut out = mask & !(GENERIC_ALL | GENERIC_EXECUTE | GENERIC_WRITE | GENERIC_READ);
+    for (bit, rights) in [
+        (GENERIC_ALL, FILE_ALL_ACCESS),
+        (GENERIC_EXECUTE, FILE_GENERIC_EXECUTE),
+        (GENERIC_WRITE, FILE_GENERIC_WRITE),
+        (GENERIC_READ, FILE_GENERIC_READ),
+    ] {
+        if mask & bit != 0 {
+            out |= rights;
+        }
+    }
+    out
+}
+
+/// A SID as text (`S-1-5-…`).
+///
+/// # Safety
+/// `sid` is a valid SID, alive for the call.
+unsafe fn sid_text(sid: windows_sys::Win32::Security::PSID) -> SysResult<String> {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let mut s = std::ptr::null_mut();
+    // SAFETY: as the caller promises; `s` receives a LocalAlloc'd string.
+    if unsafe { ConvertSidToStringSidW(sid, &mut s) } == 0 {
+        return Err(last_error("a SID couldn't be read"));
+    }
+    // SAFETY: the string just allocated, used only here.
+    Ok(unsafe { super::take_local_string(s) })
+}
+
+/// The owner and access rule of the entry open as `h` (with `READ_CONTROL`).
+fn read_rule(h: &OwnedHandle) -> SysResult<Rule> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        ACL, ACL_SIZE_INFORMATION, AclSizeInformation, DACL_SECURITY_INFORMATION, GetAce,
+        GetAclInformation, GetSecurityDescriptorControl, OWNER_SECURITY_INFORMATION,
+        SE_DACL_PROTECTED,
+    };
+    let (mut owner, mut dacl, mut sd) = (
+        std::ptr::null_mut(),
+        std::ptr::null_mut::<ACL>(),
+        std::ptr::null_mut(),
+    );
+    // SAFETY: an open handle; `owner` and `dacl` point into `sd`, LocalAlloc'd, freed below.
+    let r = unsafe {
+        GetSecurityInfo(
+            h.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if r != 0 {
+        return Err(win_error(r, "its access rule couldn't be read"));
+    }
+    /// Frees the descriptor however the reading ends.
+    struct Freed(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR);
+    impl Drop for Freed {
+        fn drop(&mut self) {
+            // SAFETY: the descriptor GetSecurityInfo allocated, freed once.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+    let _freed = Freed(sd);
+    let (mut control, mut revision) = (0u16, 0u32);
+    // SAFETY: the descriptor just read.
+    unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut revision) };
+    // SAFETY: the owner SID inside `sd`, alive until it is freed.
+    let owner = unsafe { sid_text(owner) }?;
+    let protected = control & SE_DACL_PROTECTED != 0;
+    if dacl.is_null() {
+        return Ok(Rule {
+            owner,
+            dacl: None,
+            protected,
+        });
+    }
+    let mut size = ACL_SIZE_INFORMATION {
+        AceCount: 0,
+        AclBytesInUse: 0,
+        AclBytesFree: 0,
+    };
+    // SAFETY: the DACL inside `sd`; `size` is the class's structure.
+    if unsafe {
+        GetAclInformation(
+            dacl,
+            (&raw mut size).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    } == 0
+    {
+        return Err(last_error("its access rule couldn't be read"));
+    }
+    let mut aces = Vec::new();
+    for i in 0..size.AceCount {
+        let mut p = std::ptr::null_mut();
+        // SAFETY: the DACL inside `sd`, an index below its count; `p` points into it.
+        if unsafe { GetAce(dacl, i, &mut p) } == 0 {
+            return Err(last_error("its access rule couldn't be read"));
+        }
+        let p = p.cast::<u8>();
+        // SAFETY: an ACE starts with its header (type, flags, size), then its mask; the size
+        // covers the whole entry, which lies inside the DACL.
+        let entry = unsafe {
+            let len = u16::from_le_bytes([*p.add(2), *p.add(3)]) as usize;
+            std::slice::from_raw_parts(p, len.max(8))
+        };
+        let (kind, flags) = (entry[0], entry[1]);
+        let mask = file_rights(u32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]));
+        // Where the SID starts: after the mask, and for an object entry after its flags and
+        // the object types they say are there.
+        let sid_at = match kind {
+            0x05 | 0x06 | 0x0B | 0x0C => {
+                let object_flags = entry
+                    .get(8..12)
+                    .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+                12 + 16 * (object_flags & 1) as usize + 16 * ((object_flags >> 1) & 1) as usize
+            }
+            _ => 8,
+        };
+        if sid_at + 8 > entry.len() {
+            return Err(SysError::new(
+                ErrorKind::AccessDenied,
+                "an access rule entry that can't be read",
+            ));
+        }
+        // SAFETY: the SID inside the entry, which lies inside `sd`.
+        let sid = unsafe { sid_text(p.add(sid_at).cast()) }?;
+        aces.push(Ace {
+            kind,
+            flags,
+            mask,
+            sid,
+        });
+    }
+    Ok(Rule {
+        owner,
+        dacl: Some(aces),
+        protected,
+    })
+}
+
+/// The system, the Administrators and TrustedInstaller, then CREATOR OWNER and OWNER RIGHTS,
+/// which stand for the owner (judged on its own).
+fn trusted_sid(sid: &str, more: &[String]) -> bool {
+    super::ADMIN_OWNERS.contains(&sid)
+        || sid == "S-1-3-0"
+        || sid == "S-1-3-4"
+        || more.iter().any(|m| m == sid)
+}
+
+/// Why `rule` doesn't keep an entry from others, as [`System::secure_dir`] asks; none when it
+/// does. Its owner must be trusted; no entry allowing anyone untrusted any of `rights` (an
+/// allow entry of a kind that isn't known counts as one); inherit-only entries too when
+/// `inheriting` (what is made inside gets them).
+fn refusal(rule: &Rule, more: &[String], rights: u32, inheriting: bool) -> Option<String> {
+    if !trusted_sid(&rule.owner, more) || rule.owner == "S-1-3-0" || rule.owner == "S-1-3-4" {
+        return Some(format!(
+            "its owner is {}, not the system or the Administrators",
+            rule.owner
+        ));
+    }
+    let Some(dacl) = &rule.dacl else {
+        return Some("it has no access rule: everyone may change it".to_owned());
+    };
+    for ace in dacl {
+        let denies = matches!(ace.kind, 0x01 | 0x06 | 0x0A | 0x0C);
+        if denies || (!inheriting && ace.flags & INHERIT_ONLY != 0) {
+            continue;
+        }
+        if ace.mask & rights != 0 && !trusted_sid(&ace.sid, more) {
+            return Some(format!("its access rule lets {} change it", ace.sid));
+        }
+    }
+    None
+}
+
+/// What the account's programs may never be given on a folder below `%ProgramData%`, its files
+/// and folders: to write, add, delete, change its rule or take it.
+const BELOW_TOP: u32 = super::CHANGE_RIGHTS;
+
+/// What they may never be given on `%ProgramData%` itself (standard accounts may add to it on
+/// every Windows): to rename it, remove what it holds, change its rule or take it.
+const AT_TOP: u32 = {
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER,
+    };
+    DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER
+};
+
+// ---- Restore points ----
+
+/// A restore point System Restore lists: its sequence number and description.
+type Point = (u32, String);
+
+/// Every restore point System Restore lists (WMI's `SystemRestore` class in `ROOT\DEFAULT`),
+/// through the app's one WMI helper (`win32.rs` `wmi`: COM started and ended around it, a time
+/// limit, only plain data out of it).
+fn restore_points() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
+    use mcl_sysinfo::os::Wmi;
+    let rows = super::wmi::query(
+        r"ROOT\DEFAULT",
+        "SELECT SequenceNumber, Description FROM SystemRestore",
+    )?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let Some(Wmi::Int(number)) = row.get("SequenceNumber") else {
+                return None;
+            };
+            let description = match row.get("Description") {
+                Some(Wmi::Text(text)) => text.clone(),
+                _ => String::new(),
+            };
+            Some((u32::try_from(*number).ok()?, description))
+        })
+        .collect())
+}
+
+// ---- Restore points: the helper ----
+//
+// `SRSetRestorePointW` needs its caller's COM security opened to the services System Restore
+// calls back (Microsoft's sample calls `CoInitializeSecurity` first); without it Windows 10
+// numbers a point and never makes it. `CoInitializeSecurity` is one setting for a whole process,
+// made once, so the app never calls it: it starts a copy of itself as the helper
+// (`--restore-point <description>`), which does only this and answers on one line.
+
+use windows_sys::Win32::System::Restore::{RESTOREPOINTINFOW, STATEMGRSTATUS};
+
+// The switch that starts Mister Cleaner as the restore point helper: `--restore-point
+// <description>`, nothing else on the command line. No window, no console.
+use crate::RESTORE_POINT as RESTORE_POINT_ARG;
+
+/// The longest description the helper takes, in UTF-16 units (System Restore keeps 256 with the
+/// NUL; the engine's are much shorter).
+pub const RESTORE_POINT_TEXT_MAX: usize = 128;
+
+/// A description the helper takes: not empty, at most [`RESTORE_POINT_TEXT_MAX`] units, no NUL.
+pub fn restore_point_text_ok(text: &str) -> bool {
+    let n = text.encode_utf16().count();
+    n > 0 && n <= RESTORE_POINT_TEXT_MAX && !text.contains('\0')
+}
+
+/// What the helper did, as it says it on its one line of output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Helper {
+    /// This Windows has no System Restore (no srclient.dll or no `SRSetRestorePointW`):
+    /// `restore-point missing`.
+    Missing,
+    /// `BEGIN_SYSTEM_CHANGE` refused, with Windows' status: `restore-point refused <status>`.
+    Refused(u32),
+    /// `BEGIN_SYSTEM_CHANGE` gave `sequence`; `END_SYSTEM_CHANGE` answered `ended` (0: done,
+    /// else Windows' status): `restore-point begun <sequence> ended <status>`.
+    Begun { sequence: i64, ended: u32 },
+}
+
+impl Helper {
+    /// Its line (without the line end).
+    fn line(self) -> String {
+        match self {
+            Helper::Missing => "restore-point missing".to_owned(),
+            Helper::Refused(status) => format!("restore-point refused {status}"),
+            Helper::Begun { sequence, ended } => {
+                format!("restore-point begun {sequence} ended {ended}")
+            }
+        }
+    }
+
+    /// The helper's whole output read back: exactly one line as [`Helper::line`] writes it
+    /// (a `\n` or `\r\n` after it allowed), nothing else. Anything else is no answer.
+    fn parse(output: &str) -> Option<Helper> {
+        let line = output
+            .strip_suffix("\r\n")
+            .or_else(|| output.strip_suffix('\n'))
+            .unwrap_or(output);
+        if line.contains(['\r', '\n']) {
+            return None;
+        }
+        let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()) && !s.is_empty();
+        let words: Vec<&str> = line.split(' ').collect();
+        match words.as_slice() {
+            ["restore-point", "missing"] => Some(Helper::Missing),
+            ["restore-point", "refused", status] if number(status) => {
+                status.parse().ok().map(Helper::Refused)
+            }
+            ["restore-point", "begun", sequence, "ended", ended]
+                if number(sequence) && number(ended) =>
+            {
+                Some(Helper::Begun {
+                    sequence: sequence.parse().ok()?,
+                    ended: ended.parse().ok()?,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `SRSetRestorePointW`'s signature.
+type SetRestorePoint =
+    unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> i32;
+
+/// `SRSetRestorePointW` from srclient.dll, loaded at run time from the system's own folder (by its
+/// full path, never searched for); none where Windows has no System Restore (Server editions).
+fn restore_point_call() -> Option<SetRestorePoint> {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` holds its length in characters.
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let mut path = PathBuf::from(OsString::from_wide(&buf[..n]));
+    path.push("srclient.dll");
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
+    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: the module just loaded; the name is NUL-terminated.
+    let f = unsafe { GetProcAddress(module, c"SRSetRestorePointW".as_ptr().cast()) }?;
+    // SAFETY: SRSetRestorePointW has this signature (srrestoreptapi.h).
+    Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetRestorePoint>(f) })
+}
+
+/// A call of `SRSetRestorePointW`: the event (`BEGIN_SYSTEM_CHANGE`, `END_SYSTEM_CHANGE`), the
+/// sequence number it ends, the description. Its answer: whether it succeeded, Windows' status
+/// and the sequence number System Restore gave. The structures are packed: their fields are
+/// copied out, never borrowed.
+fn restore_point_event(
+    set: SetRestorePoint,
+    event: u32,
+    sequence: i64,
+    description: &str,
+) -> (bool, u32, i64) {
+    use windows_sys::Win32::System::Restore::MODIFY_SETTINGS;
+    let mut text = [0u16; 256];
+    for (to, from) in text.iter_mut().zip(description.encode_utf16().take(255)) {
+        *to = from;
+    }
+    let info = RESTOREPOINTINFOW {
+        dwEventType: event,
+        dwRestorePtType: MODIFY_SETTINGS,
+        llSequenceNumber: sequence,
+        szDescription: text,
+    };
+    let mut status = STATEMGRSTATUS {
+        nStatus: 0,
+        llSequenceNumber: 0,
+    };
+    // SAFETY: both structures are locals that outlive the call; the description is
+    // NUL-terminated within its 256 characters.
+    let ok = unsafe { set(&info, &mut status) } != 0;
+    let (code, number) = (status.nStatus, status.llSequenceNumber);
+    (ok, code, number)
+}
+
+/// The helper's work, in its own process: COM as Microsoft's sample sets it up (multithreaded,
+/// the process's security opened to the services System Restore calls back, packet privacy,
+/// impersonation, dynamic cloaking), then `BEGIN_SYSTEM_CHANGE` and `END_SYSTEM_CHANGE`.
+fn restore_point_here(description: &str) -> Helper {
+    use windows_sys::Win32::System::Com::{
+        COINIT_MULTITHREADED, CoInitializeEx, CoInitializeSecurity, EOAC_DYNAMIC_CLOAKING,
+        RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IMPERSONATE,
+    };
+    use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
+    let Some(set) = restore_point_call() else {
+        return Helper::Missing;
+    };
+    // SAFETY: no reserved pointers; called once, first thing in this process (the helper does
+    // nothing else). COM stays started until the process ends. A failure is left to show in
+    // System Restore's own answer.
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
+        CoInitializeSecurity(
+            std::ptr::null_mut(),
+            -1,
+            std::ptr::null(),
+            std::ptr::null(),
+            RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+            RPC_C_IMP_LEVEL_IMPERSONATE,
+            std::ptr::null(),
+            EOAC_DYNAMIC_CLOAKING as u32,
+            std::ptr::null(),
+        );
+    }
+    let (ok, status, sequence) = restore_point_event(set, BEGIN_SYSTEM_CHANGE, 0, description);
+    if !ok {
+        return Helper::Refused(if status == 0 { u32::MAX } else { status });
+    }
+    let (ok, status, _) = restore_point_event(set, END_SYSTEM_CHANGE, sequence, description);
+    Helper::Begun {
+        sequence,
+        ended: if ok {
+            0
+        } else if status == 0 {
+            u32::MAX
+        } else {
+            status
+        },
+    }
+}
+
+/// Mister Cleaner started as the restore point helper (`--restore-point <description>`, the
+/// whole command line `args`): one line on standard output (see [`Helper`]); exit code 0 when a
+/// point was begun and ended, 1 when not, 2 for a command line it doesn't take.
+///
+/// After a point is begun and ended the helper stays until its standard input is closed (at
+/// most [`HELPER_LINGER`]): System Restore finishes the point's snapshot after
+/// `END_SYSTEM_CHANGE` returns, on behalf of the process that asked, and drops it if that
+/// process has ended (Windows 10 logs "QueryFullProcessImageNameW ... The handle is invalid"
+/// from VSS and lists no point). The app closes it once the point is listed or given up on.
+pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
+    use std::io::Write;
+    let text = match args {
+        [_, switch, text] if switch == RESTORE_POINT_ARG && restore_point_text_ok(text) => text,
+        _ => return std::process::ExitCode::from(2),
+    };
+    let answer = restore_point_here(text);
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", answer.line());
+    let _ = out.flush();
+    match answer {
+        Helper::Begun { ended: 0, .. } => {
+            linger();
+            std::process::ExitCode::SUCCESS
+        }
+        _ => std::process::ExitCode::from(1),
+    }
+}
+
+/// How long the helper stays at most after its point is ended, waiting to be let go.
+const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Waits until standard input ends (closed by the app, or none at all), or [`HELPER_LINGER`].
+fn linger() {
+    use std::io::Read;
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(
+            &mut std::io::stdin().lock().take(1 << 16),
+            &mut std::io::sink(),
+        );
+        let _ = done.send(());
+    });
+    let _ = ended.recv_timeout(HELPER_LINGER);
+}
+
+/// How long the helper is given to answer (a restore point is a volume snapshot: minutes on a
+/// slow disk).
+const HELPER_TIME: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+/// A helper that answered and may still be finishing its point: let go (its standard input
+/// closed) and waited for when dropped; killed if it doesn't end soon after.
+struct HelperRun {
+    child: std::process::Child,
+    input: Option<std::process::ChildStdin>,
+}
+
+impl Drop for HelperRun {
+    fn drop(&mut self) {
+        drop(self.input.take());
+        let started = std::time::Instant::now();
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if started.elapsed() >= std::time::Duration::from_secs(30) {
+                let _ = self.child.kill();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = self.child.wait();
+    }
+}
+
+/// The helper run: `exe` started with `--restore-point <description>` as two arguments of its
+/// own (no shell), no window, no console; its one line read as soon as it is written and parsed
+/// strictly. Killed if it doesn't answer within [`HELPER_TIME`]. The run is returned with the
+/// answer: the helper stays until it is dropped.
+fn ask_helper(exe: &Path, description: &str) -> SysResult<(Helper, HelperRun)> {
+    use std::io::{BufRead, Read};
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let failed = |e: std::io::Error| io_error(&e, "the restore point helper couldn't be run");
+    let mut child = std::process::Command::new(exe)
+        .arg(RESTORE_POINT_ARG)
+        .arg(description)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(failed)?;
+    let out = child.stdout.take();
+    let run = HelperRun {
+        input: child.stdin.take(),
+        child,
+    };
+    let (send, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        if let Some(out) = out {
+            let _ = std::io::BufReader::new(out.take(4096)).read_line(&mut line);
+        }
+        let _ = send.send(line);
+    });
+    let line = match answer.recv_timeout(HELPER_TIME) {
+        Ok(line) => line,
+        Err(_) => {
+            let mut run = run;
+            let _ = run.child.kill();
+            return Err(SysError::new(
+                ErrorKind::Other,
+                "the restore point helper didn't answer in time",
+            ));
+        }
+    };
+    let helper = Helper::parse(&line).ok_or_else(|| {
+        SysError::new(
+            ErrorKind::Other,
+            "the restore point helper gave no answer it could be read by",
+        )
+    })?;
+    Ok((helper, run))
+}
+
+// ---- The system, for the engine ----
+
+/// Windows, as the change engine sees it: `mcl_changes::System` for real, keeping its contract
+/// (`crates/changes/src/system.rs`). One per engine: it holds the engine's folder open while it
+/// lives ([`System::secure_dir`]).
+pub struct Win32System {
+    /// The engine's folder and every folder above it, held open without delete sharing.
+    held: Vec<OwnedHandle>,
+    rules: Rules,
+    /// The program run as the restore point helper: this one.
+    helper: Option<PathBuf>,
+}
+
+impl Default for Win32System {
+    fn default() -> Win32System {
+        Win32System::new()
+    }
+}
+
+impl Win32System {
+    pub fn new() -> Win32System {
+        Win32System {
+            held: Vec::new(),
+            rules: Rules::default(),
+            helper: std::env::current_exe().ok(),
+        }
+    }
+
+    /// One whose engine's folder is checked by `rules` (tests: a folder of their own as the top,
+    /// the account trusted where tests don't run elevated).
+    #[cfg(test)]
+    fn with_rules(rules: Rules) -> Win32System {
+        Win32System {
+            held: Vec::new(),
+            rules,
+            helper: std::env::current_exe().ok(),
+        }
+    }
+
+    /// One whose restore points are asked of `exe` (tests: the app's own program, beside the
+    /// test program).
+    #[cfg(test)]
+    fn with_helper(mut self, exe: PathBuf) -> Win32System {
+        self.helper = Some(exe);
+        self
+    }
+}
+
+/// Services, scheduled tasks and app removal: their own steps, after Run Cleaner (#19).
+fn not_yet(what: &str) -> SysError {
+    SysError::new(ErrorKind::Unsupported, format!("{what}: not supported yet"))
+}
+
+/// A target that isn't there, for a method that needs it.
+fn not_found(what: &str) -> SysError {
+    SysError::new(ErrorKind::NotFound, format!("{what} isn't there"))
+}
+
+/// How [`System::folder_is_empty`] opens a folder: to list it, every share mode.
+const LISTING: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: 0,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
+
+/// How a file or folder's security descriptor is read.
+const READING_RULE: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::READ_CONTROL
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    ..LISTING
+};
+
+/// How a file or folder's security descriptor is set.
+const SETTING_RULE: Relative<'static> = Relative {
+    access: READING_RULE.access
+        | windows_sys::Win32::Storage::FileSystem::WRITE_DAC
+        | windows_sys::Win32::Storage::FileSystem::WRITE_OWNER,
+    ..LISTING
+};
+
+/// How a file or folder is opened to be moved: to rename it (`DELETE`). Others may keep it open
+/// only if they let it be renamed.
+const MOVING: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::DELETE
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    ..LISTING
+};
+
+/// How a file is opened to be read (a copy made of it).
+const READING_DATA: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_READ_DATA
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    ..LISTING
+};
+
+/// How a file is opened to be emptied or written back: its data and its times.
+const WRITING_DATA: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_WRITE_DATA
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
+        | windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    ..LISTING
+};
+
+/// How a copy is made: a new file (never one that is there), written by this handle alone, with
+/// the security its folder passes on; held to be deleted again if the copy fails.
+const NEW_FILE: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
+        | windows_sys::Win32::Storage::FileSystem::DELETE,
+    share: 0,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
+    attributes: windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
+    sd: None,
+};
+
+/// The attributes a copy keeps (the ones `FileBasicInfo` can set).
+const COPIED_ATTRIBUTES: u32 = {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+        FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM,
+        FILE_ATTRIBUTE_TEMPORARY,
+    };
+    FILE_ATTRIBUTE_ARCHIVE
+        | FILE_ATTRIBUTE_HIDDEN
+        | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
+        | FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_READONLY
+        | FILE_ATTRIBUTE_SYSTEM
+        | FILE_ATTRIBUTE_TEMPORARY
+};
+
+/// The file at `parts`, reached as [`reach`] reaches it and opened as `how` says (for a plain
+/// file only, `FILE_NON_DIRECTORY_FILE`): a folder there is [`ErrorKind::Invalid`] (Windows
+/// answers it as access denied).
+fn reach_file(parts: &Parts, how: &Relative<'_>) -> SysResult<OwnedHandle> {
+    reach(parts, how).map_err(|e| {
+        let folder = e.kind == ErrorKind::AccessDenied
+            && reach(parts, &STEP).is_ok_and(|h| kind_of(&h).ok() == Some(Kind::Folder));
+        if folder {
+            invalid("a folder, not a file")
+        } else {
+            e
+        }
+    })
+}
+
+/// What the entry open as `h` is.
+fn kind_of(h: &OwnedHandle) -> SysResult<Kind> {
+    super::entry_kind(h).map_err(|e| io_error(&e, "it couldn't be read"))
+}
+
+/// The entry open as `h` must be a plain file: a folder is [`ErrorKind::Invalid`], a link
+/// [`ErrorKind::Changed`].
+fn plain_file(h: &OwnedHandle) -> SysResult<()> {
+    match kind_of(h)? {
+        Kind::File => Ok(()),
+        Kind::Folder => Err(invalid("a folder, not a file")),
+        Kind::Link => Err(changed("a link, not a file")),
+    }
+}
+
+/// Whether `inner`'s parts start with `outer`'s (or are them), compared as Windows compares
+/// names: without case.
+fn within(inner: &Parts, outer: &Parts) -> bool {
+    let same = |a: &OsStr, b: &OsStr| fold(Path::new(a)) == fold(Path::new(b));
+    same(inner.root.as_os_str(), outer.root.as_os_str())
+        && inner.names.len() >= outer.names.len()
+        && inner
+            .names
+            .iter()
+            .zip(&outer.names)
+            .all(|(a, b)| same(a, b))
+}
+
+/// The engine's folder and the ones above it walked, checked and made as
+/// [`System::secure_dir`] says; the handles to hold.
+fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
+    let top = match &rules.top {
+        Some(top) => top.clone(),
+        None => program_data()?,
+    };
+    let top = Parts::of(&top)?;
+    if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
+        return Err(SysError::new(
+            ErrorKind::AccessDenied,
+            "the engine's folder must be inside %ProgramData%",
+        ));
+    }
+    let denied = |why: String| SysError::new(ErrorKind::AccessDenied, why);
+    let make = super::Descriptor::of(&rules.make)
+        .map_err(|e| io_error(&e, "the new folder's access rule isn't valid"))?;
+    let mut held = Vec::new();
+    let mut here = open_root(&parts.root)?;
+    for (i, name) in parts.names.iter().enumerate() {
+        let depth = i + 1;
+        let where_ = parts.joined(depth);
+        let opened = super::open_beneath(&here, name, None);
+        let next = match opened {
+            Ok(h) => h,
+            Err(e)
+                if depth > top.names.len()
+                    && e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) =>
+            {
+                match super::open_beneath(&here, name, Some(&make)) {
+                    Ok(h) => h,
+                    // Made by another program at the same moment: judged as if it had been there.
+                    Err(e) if e.raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) => {
+                        super::open_beneath(&here, name, None)
+                            .map_err(|e| io_error(&e, "the engine's folder couldn't be opened"))?
+                    }
+                    Err(e) => return Err(io_error(&e, "the engine's folder couldn't be made")),
+                }
+            }
+            Err(e) => {
+                return Err(io_error(
+                    &e,
+                    "a folder on the engine folder's way couldn't be opened",
+                ));
+            }
+        };
+        match kind_of(&next)? {
+            Kind::Folder => {}
+            Kind::Link => {
+                return Err(denied(format!(
+                    "{}: a link (junction, symbolic link or mount point) on the engine folder's way",
+                    where_.display()
+                )));
+            }
+            Kind::File => {
+                return Err(denied(format!(
+                    "{}: a file, not a folder",
+                    where_.display()
+                )));
+            }
+        }
+        if depth >= top.names.len() {
+            let rule = read_rule(&next)?;
+            let refused = if depth == top.names.len() {
+                refusal(&rule, &rules.trusted, AT_TOP, false)
+            } else {
+                refusal(&rule, &rules.trusted, BELOW_TOP, true)
+            };
+            if let Some(why) = refused {
+                return Err(denied(format!("{}: {why}", where_.display())));
+            }
+        }
+        held.push(
+            next.try_clone()
+                .map_err(|e| io_error(&e, "a folder's handle couldn't be copied"))?,
+        );
+        here = next;
+    }
+    check_inside(&here, parts, rules)?;
+    Ok(held)
+}
+
+/// What is directly in the engine's folder (open as `h`, to list) judged as
+/// [`System::secure_dir`] says: no link; each file or folder that doesn't only inherit its rule
+/// (a protected one, or an entry of its own) owned by a trusted account and letting no one else
+/// change it. What is deeper is the engine's own (held items, which keep their rule while held,
+/// inside folders only administrators can change).
+fn check_inside(h: &OwnedHandle, parts: &Parts, rules: &Rules) -> SysResult<()> {
+    let denied = |why: String| SysError::new(ErrorKind::AccessDenied, why);
+    for name in list(h)? {
+        let where_ = parts.joined(parts.names.len()).join(&name);
+        let child = open_in(h, &name, &READING_RULE)?;
+        let kind = kind_of(&child)?;
+        if kind == Kind::Link {
+            return Err(denied(format!(
+                "{}: a link (junction, symbolic link or mount point) in the engine's folder",
+                where_.display()
+            )));
+        }
+        let rule = read_rule(&child)?;
+        let own = rule.protected
+            || rule
+                .dacl
+                .as_ref()
+                .is_none_or(|d| d.iter().any(|a| a.flags & INHERITED == 0));
+        if own && let Some(why) = refusal(&rule, &rules.trusted, BELOW_TOP, kind == Kind::Folder) {
+            return Err(denied(format!("{}: {why}", where_.display())));
+        }
+    }
+    Ok(())
+}
+
+/// The entry at `parts`, opened by its text (every share mode, attributes only), a link at it
+/// followed only when `follow`; none when it is missing.
+fn open_present(parts: &Parts, follow: bool) -> SysResult<Option<OwnedHandle>> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+    match super::open_path(
+        &parts.verbatim(),
+        windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+        super::SHARE_ALL,
+        follow,
+    ) {
+        Ok(h) => Ok(Some(h)),
+        Err(e)
+            if [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
+                .iter()
+                .any(|&c| e.raw_os_error() == Some(c as i32)) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(io_error(&e, "it couldn't be opened")),
+    }
+}
+
+/// A registry key's names, the hive's own key refused ([`ErrorKind::Invalid`]).
+fn key_names(key: &RegKey) -> SysResult<Vec<&str>> {
+    let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
+    if names.is_empty() {
+        return Err(invalid("a hive's own key"));
+    }
+    Ok(names)
+}
+
+impl System for Win32System {
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    fn user_sid(&self) -> SysResult<String> {
+        super::user_sid()
+            .ok_or_else(|| SysError::new(ErrorKind::Other, "the account's SID couldn't be read"))
+    }
+
+    fn two_registry_views(&self) -> SysResult<bool> {
+        two_registry_views()
+    }
+
+    // ---- Registry ----
+
+    fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {
+        match open_key(key, 0)? {
+            Some(h) => query_value(&h, name),
+            None => Ok(None),
+        }
+    }
+
+    fn reg_link_on_path(&self, key: &RegKey) -> SysResult<bool> {
+        Ok(matches!(walk_key(key, 0)?, KeyWalk::Link))
+    }
+
+    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
+        match open_key(key, 0)? {
+            Some(h) => Ok(Some(key_info(&h)?.1)),
+            None => Ok(None),
+        }
+    }
+
+    fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        use windows_sys::Win32::System::Registry::KEY_SET_VALUE;
+        let (h, _) = create_key(key, (KEY_SET_VALUE, 0), &NewKey::default())?;
+        set_value(&h, name, value)
+    }
+
+    fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
+        use windows_sys::Win32::System::Registry::{KEY_SET_VALUE, RegDeleteValueW};
+        let h = open_key(key, KEY_SET_VALUE)?.ok_or_else(|| not_found("the key"))?;
+        let wide = reg_name(name)?;
+        // SAFETY: an open key with KEY_SET_VALUE, a NUL-terminated name.
+        let r = unsafe { RegDeleteValueW(h.0, wide.as_ptr()) };
+        if r != 0 {
+            return Err(win_error(r, "the value couldn't be removed"));
+        }
+        Ok(())
+    }
+
+    fn reg_delete_empty_key(&mut self, key: &RegKey) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        key_names(key)?;
+        let h = open_key(key, DELETE)?.ok_or_else(|| not_found("the key"))?;
+        let (_, info) = key_info(&h)?;
+        if info.values > 0 || info.subkeys > 0 {
+            return Err(SysError::new(
+                ErrorKind::AlreadyExists,
+                "the key isn't empty",
+            ));
+        }
+        delete_key_handle(&h)
+    }
+
+    fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
+        use windows_sys::Win32::System::Registry::KEY_READ;
+        let given = key_names(key)?
+            .last()
+            .copied()
+            .unwrap_or_default()
+            .to_owned();
+        let Some(h) = open_key(key, KEY_READ)? else {
+            return Ok(None);
+        };
+        let name = stored_name(&h, &given);
+        export_tree(&h, name, view_flag(key.view)).map(Some)
+    }
+
+    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        use windows_sys::Win32::System::Registry::KEY_ENUMERATE_SUB_KEYS;
+        key_names(key)?;
+        let h =
+            open_key(key, DELETE | KEY_ENUMERATE_SUB_KEYS)?.ok_or_else(|| not_found("the key"))?;
+        delete_key_tree(&h, view_flag(key.view))
+    }
+
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        let sd = tree
+            .security
+            .as_deref()
+            .map(super::Descriptor::of)
+            .transpose()
+            .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+        let new = NewKey {
+            class: tree.class.as_deref(),
+            volatile: tree.volatile,
+            sd: sd.as_ref(),
+        };
+        let (h, made) = create_key(key, IMPORT_RIGHTS, &new)?;
+        let reopen = |access: u32| open_key(key, access)?.ok_or_else(|| changed("the key is gone"));
+        import_tree(&h, made, tree, view_flag(key.view), &reopen)
+    }
+
+    // ---- Files and folders ----
+
+    fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let held = secure_walk(&parts, &self.rules)?;
+        self.held.extend(held);
+        Ok(())
+    }
+
+    fn path_info(&self, path: &Path) -> SysResult<Option<PathInfo>> {
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+        let parts = Parts::of(path)?;
+        let Some(h) = open_present(&parts, false)? else {
+            return Ok(None);
+        };
+        let info = by_handle(&h)?;
+        let dir = info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0;
+        let size = (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow);
+        Ok(Some(PathInfo {
+            dir,
+            size: if dir { 0 } else { size },
+            modified: time(info.ftLastWriteTime) as u64,
+        }))
+    }
+
+    fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
+        let parts = Parts::of(path)?;
+        let h = open_present(&parts, true)?.ok_or_else(|| {
+            not_found("the path").with_code(i64::from(
+                windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND,
+            ))
+        })?;
+        super::final_path(&h).map_err(|e| io_error(&e, "its final path couldn't be read"))
+    }
+
+    fn file_id(&self, path: &Path) -> SysResult<Option<FileId>> {
+        let parts = Parts::of(path)?;
+        match open_present(&parts, false)? {
+            Some(h) => identity(&h),
+            None => Ok(None),
+        }
+    }
+
+    fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>> {
+        let parts = Parts::of(path)?;
+        let mut here = open_root(&parts.root)?;
+        for (i, name) in parts.names.iter().enumerate() {
+            let next = match open_in(&here, name, &STEP) {
+                Ok(h) => h,
+                Err(e) if e.kind == ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            match kind_of(&next)? {
+                Kind::Link => return Ok(Some(parts.joined(i + 1))),
+                Kind::File => return Ok(None),
+                Kind::Folder => here = next,
+            }
+        }
+        Ok(None)
+    }
+
+    fn folder_is_empty(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        let parts = Parts::of(path)?;
+        let h = reach(&parts, &LISTING)?;
+        verify(&h, &parts, expected, false)?;
+        match kind_of(&h)? {
+            Kind::Folder => Ok(list(&h)?.is_empty()),
+            Kind::File => Err(invalid("a file, not a folder")),
+            Kind::Link => Err(changed("a link, not a folder")),
+        }
+    }
+
+    fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String> {
+        let parts = Parts::of(path)?;
+        let h = reach(&parts, &READING_RULE)?;
+        verify(&h, &parts, expected, false)?;
+        file_sddl(&h)
+    }
+
+    fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let h = reach(&parts, &SETTING_RULE)?;
+        verify(&h, &parts, expected, false)?;
+        set_file_sddl(&h, sddl)
+    }
+
+    fn move_path(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        into: FileId,
+    ) -> SysResult<()> {
+        let (from, to) = (Parts::of(from)?, Parts::of(to)?);
+        if fold(&from.root) != fold(&to.root) {
+            return Err(SysError::new(
+                ErrorKind::Unsupported,
+                "a move to another volume",
+            ));
+        }
+        let name = to.name().ok_or_else(|| invalid("a drive's own folder"))?;
+        let h = reach(&from, &MOVING)?;
+        verify(&h, &from, expected, false)?;
+        let (folder, made) = destination(&to, Some(into))?;
+        match rename_into(&h, &folder, name) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                drop(folder);
+                made.undo();
+                Err(e)
+            }
+        }
+    }
+
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let (h, kind) = open_doomed(|how| reach(&parts, how))?;
+        verify(&h, &parts, expected, false)?;
+        if kind == Kind::Folder {
+            delete_in(&h)?;
+        }
+        mark_deleted(&h)
+    }
+
+    fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+        let (from, to) = (Parts::of(from)?, Parts::of(to)?);
+        let name = to.name().ok_or_else(|| invalid("a drive's own folder"))?;
+        let source = reach_file(&from, &READING_DATA)?;
+        let info = verify(&source, &from, expected, false)?;
+        plain_file(&source)?;
+        let (folder, made) = destination(&to, None)?;
+        let copy = match open_in(&folder, name, &NEW_FILE) {
+            Ok(h) => h,
+            Err(e) => {
+                drop(folder);
+                made.undo();
+                return Err(e);
+            }
+        };
+        let attributes = info.dwFileAttributes & COPIED_ATTRIBUTES;
+        let written = copy_content(&source, &copy).and_then(|_| {
+            set_basic(
+                &copy,
+                Basic {
+                    created: time(info.ftCreationTime),
+                    accessed: time(info.ftLastAccessTime),
+                    written: time(info.ftLastWriteTime),
+                    attributes: if attributes == 0 {
+                        FILE_ATTRIBUTE_NORMAL
+                    } else {
+                        attributes
+                    },
+                },
+            )
+        });
+        if let Err(e) = written {
+            let _ = mark_deleted(&copy);
+            drop(copy);
+            drop(folder);
+            made.undo();
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let h = reach_file(&parts, &WRITING_DATA)?;
+        verify(&h, &parts, expected, true)?;
+        plain_file(&h)?;
+        let file = std::fs::File::from(
+            h.try_clone()
+                .map_err(|e| io_error(&e, "its handle couldn't be copied"))?,
+        );
+        file.set_len(0)
+            .map_err(|e| io_error(&e, "it couldn't be emptied"))
+    }
+
+    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+        let (from, to) = (Parts::of(from)?, Parts::of(to)?);
+        let copy = reach_file(&from, &READING_DATA)?;
+        plain_file(&copy)?;
+        let kept = by_handle(&copy)?;
+        let h = reach_file(&to, &WRITING_DATA)?;
+        verify(&h, &to, expected, true)?;
+        plain_file(&h)?;
+        copy_content(&copy, &h)?;
+        set_basic(
+            &h,
+            Basic {
+                written: time(kept.ftLastWriteTime),
+                ..Basic::default()
+            },
+        )
+    }
+
+    // ---- Services, scheduled tasks, apps: their own steps, after Run Cleaner (#19) ----
+
+    fn service_start(&self, _service: &str) -> SysResult<Option<StartType>> {
+        Err(not_yet("services"))
+    }
+
+    fn set_service_start(&mut self, _service: &str, _start: StartType) -> SysResult<()> {
+        Err(not_yet("services"))
+    }
+
+    fn task_enabled(&self, _task: &str) -> SysResult<Option<bool>> {
+        Err(not_yet("scheduled tasks"))
+    }
+
+    fn set_task_enabled(&mut self, _task: &str, _enabled: bool) -> SysResult<()> {
+        Err(not_yet("scheduled tasks"))
+    }
+
+    fn package(&self, _package: &PackageId) -> SysResult<Option<PackageInfo>> {
+        Err(not_yet("apps"))
+    }
+
+    fn remove_package(&mut self, _package: &PackageId) -> SysResult<()> {
+        Err(not_yet("apps"))
+    }
+
+    // ---- Restore points ----
+
+    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
+        use mcl_sysinfo::os::WmiError;
+        use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
+        let unsupported =
+            || SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore");
+        let listed = || {
+            restore_points().map_err(|e| match e {
+                WmiError::Missing => unsupported(),
+                WmiError::Failed(code) => SysError::new(
+                    ErrorKind::Other,
+                    format!("System Restore's list {}", e.why()),
+                )
+                .with_code(i64::from(code)),
+                _ => SysError::new(
+                    ErrorKind::Other,
+                    format!("System Restore's list: {}", e.why()),
+                ),
+            })
+        };
+        let exe = self.helper.clone().ok_or_else(|| {
+            SysError::new(ErrorKind::Other, "the restore point helper isn't known")
+        })?;
+        // The description as the helper takes it: cut to its length, never refused for it.
+        let mut text: String = description.replace('\0', " ");
+        while !restore_point_text_ok(&text) {
+            if text.is_empty() {
+                text = "Mister Cleaner".to_owned();
+            } else {
+                text.pop();
+            }
+        }
+        let before = listed()?;
+        // The helper stays while its point is looked for (see `restore_point_main`): `_run` is
+        // let go when this returns.
+        let (answer, _run) = ask_helper(&exe, &text)?;
+        let sequence = match answer {
+            Helper::Missing => return Err(unsupported()),
+            Helper::Refused(ERROR_SERVICE_DISABLED) => {
+                return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
+                    .with_code(i64::from(ERROR_SERVICE_DISABLED)));
+            }
+            Helper::Refused(status) => {
+                return Err(win_error(status, "the restore point couldn't be made"));
+            }
+            Helper::Begun { ended, .. } if ended != 0 => {
+                return Err(win_error(ended, "the restore point couldn't be finished"));
+            }
+            Helper::Begun { sequence, .. } => sequence,
+        };
+        // Made: listed now, not before, with this description.
+        listed_in_time(
+            &before,
+            sequence,
+            &text,
+            listed,
+            RESTORE_POINT_LISTED,
+            || std::thread::sleep(std::time::Duration::from_secs(2)),
+        )
+    }
+}
+
+/// The point System Restore numbered `sequence` for `text`, looked for in its list (`listed`)
+/// until it is there, new (not in `before`) and with that description, for up to `wait`,
+/// `pause` between two looks. Windows 8 and later answer a second request in a day with the
+/// number of a point already listed and make none: [`RESTORE_POINT_SKIPPED`]. A point made is
+/// listed once its snapshot is done; one still not listed after `wait` is
+/// [`RESTORE_POINT_NOT_LISTED`], never reported as made.
+fn listed_in_time(
+    before: &[Point],
+    sequence: i64,
+    text: &str,
+    mut listed: impl FnMut() -> SysResult<Vec<Point>>,
+    wait: std::time::Duration,
+    mut pause: impl FnMut(),
+) -> SysResult<RestorePoint> {
+    if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
+        return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_SKIPPED));
+    }
+    let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
+    let looked = std::time::Instant::now();
+    loop {
+        if listed()?.iter().any(|(n, t)| new(*n) && t == text) {
+            return Ok(RestorePoint {
+                sequence: sequence as u64,
+            });
+        }
+        if looked.elapsed() >= wait {
+            return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_NOT_LISTED));
+        }
+        pause();
+    }
+}
+
+/// What a restore point Windows didn't make (its daily limit: it answered with the number of a
+/// point already listed) is reported with.
+pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows one a day";
+
+/// What a restore point Windows numbered but didn't list in time is reported with (Windows 7
+/// has no daily limit; a slow disk may take minutes).
+pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore point in time";
+
+/// How long a restore point Windows made is waited for in its list (its snapshot took about
+/// two minutes in a Windows 10 test machine on a slow disk).
+const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+
+#[cfg(test)]
+mod tests;

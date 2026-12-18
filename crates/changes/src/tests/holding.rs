@@ -445,6 +445,30 @@ fn a_key_half_put_back_keeps_its_export() {
     assert_eq!(env.fake.snapshot(), before);
 }
 
+/// A key half put back by a failed undo gets every key's own security when the undo is tried
+/// again, those the failed try left included (as the Windows side does: `reg_import_key`).
+#[test]
+fn a_key_half_put_back_gets_its_security_on_the_retry() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Ruled");
+    env.fake.put_value(&key.child("A"), "a", RegValue::dword(1));
+    env.fake
+        .set_key_security(&key, "O:BAG:SYD:P(A;CI;KA;;;BA)(A;CI;KR;;;SY)");
+    env.fake
+        .set_key_security(&key.child("A"), "O:BAG:SYD:P(A;;KA;;;BA)");
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    run(&mut engine, vec![Change::DeleteKey { key: key.clone() }]);
+    env.fake.fail_import_partway();
+    assert!(engine.undo_change(1, 1, UndoOptions::default()).is_err());
+    assert!(env.fake.key_exists(&key.child("A")), "half put back");
+    assert_ne!(env.fake.snapshot(), before);
+    engine
+        .undo_change(1, 1, UndoOptions { force: true })
+        .expect("undone");
+    assert_eq!(env.fake.snapshot(), before);
+}
+
 /// Compaction drops the batches nothing is left to do for, and only those: what can still be
 /// undone stays undoable, after a restart too, and the numbers go on.
 #[test]

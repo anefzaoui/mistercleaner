@@ -1,0 +1,1398 @@
+//! [`Win32System`] on this computer, without administrator rights: everything here happens in a
+//! test's own folder in the temporary folder and in a test's own key under
+//! `HKCU\Software\MisterCleanerTest`, both removed when the test ends. What needs an
+//! administrator (HKLM, owners given back, System32, restore points) runs in the test machines
+//! only: [`vm`].
+
+use std::path::{Path, PathBuf};
+
+use mcl_changes::{
+    ErrorKind, FileId, HELD_SECURITY, KeyInfo, PackageId, PackageKind, RegKey, RegRoot, RegTree,
+    RegValue, StartType, SysError, SysResult, System,
+};
+
+use super::super::tests::{junction, scratch};
+use super::{Parts, Rules, Win32System};
+
+mod engine;
+mod vm;
+
+// ---- Helpers ----
+
+/// A name no other test run uses.
+fn unique() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{:x}-{:x}-{}",
+        nanos,
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// A test's own registry key, `HKCU\Software\MisterCleanerTest\<unique>` (not made yet), removed
+/// with all it holds when the test ends (link keys as links, by the system under test's own
+/// walk: `RegDeleteTreeW` would follow them).
+struct TestKey(RegKey);
+
+impl TestKey {
+    fn new() -> TestKey {
+        TestKey(RegKey::new(
+            RegRoot::CurrentUser,
+            &format!(r"Software\MisterCleanerTest\{}", unique()),
+        ))
+    }
+}
+
+impl Drop for TestKey {
+    fn drop(&mut self) {
+        let mut sys = Win32System::new();
+        match sys.reg_delete_key(&self.0) {
+            Ok(()) => {}
+            Err(e) if e.kind == ErrorKind::NotFound => {}
+            Err(e) => {
+                let left = format!("the test left {} behind: {e}", self.0);
+                if std::thread::panicking() {
+                    eprintln!("{left}");
+                } else {
+                    panic!("{left}");
+                }
+            }
+        }
+        // The shared parent, once no test uses it (another test's key keeps it).
+        let _ = sys.reg_delete_empty_key(&RegKey::new(
+            RegRoot::CurrentUser,
+            r"Software\MisterCleanerTest",
+        ));
+    }
+}
+
+/// A value of `kind` holding `data`.
+fn value(kind: u32, data: &[u8]) -> RegValue {
+    RegValue {
+        kind,
+        data: data.to_vec(),
+    }
+}
+
+/// Text as `REG_SZ` data: UTF-16, its NUL included.
+fn sz(s: &str) -> Vec<u8> {
+    s.encode_utf16()
+        .chain(Some(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// The identity of what is at `path` (it must be there).
+fn id_of(sys: &Win32System, path: &Path) -> FileId {
+    sys.file_id(path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .unwrap_or_else(|| panic!("{} has no identity", path.display()))
+}
+
+/// The error kind of a result that must have failed.
+fn kind<T: std::fmt::Debug>(r: SysResult<T>) -> ErrorKind {
+    match r {
+        Ok(v) => panic!("succeeded: {v:?}"),
+        Err(e) => e.kind,
+    }
+}
+
+/// This account's SID.
+fn sid() -> String {
+    super::super::user_sid().expect("this account's SID")
+}
+
+/// The rules a test's engine folder is judged by: `top` stands for `%ProgramData%`, this account
+/// is trusted (the tests don't run elevated here), new folders get full control for it, the
+/// system and the Administrators.
+fn rules(top: &Path) -> Rules {
+    let sid = sid();
+    Rules {
+        top: Some(top.to_owned()),
+        trusted: vec![sid.clone()],
+        make: format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"),
+    }
+}
+
+/// `sddl` given to `path` as Windows passes rules on (tests: an entry's own rule).
+fn set_rule(path: &Path, sddl: &str) {
+    super::super::set_rule(path, sddl).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
+/// A file or folder's security descriptor as SDDL, read as the system under test reads it.
+fn sddl(sys: &Win32System, path: &Path) -> String {
+    sys.file_security(path, id_of(sys, path))
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// `sddl` as Windows writes it back: well-known accounts by their short names (`O:BA`, `;;;SY)`),
+/// this account too where it has one (`LA` for the built-in Administrator).
+fn as_windows_writes(sddl: &str) -> String {
+    let sd = super::super::Descriptor::of(sddl).expect("valid SDDL");
+    // SAFETY: the descriptor just made, alive for the call.
+    unsafe { super::sddl_of(sd.0) }.expect("written as text")
+}
+
+/// A file or folder as [`snapshot`] records it: its path below the folder, content,
+/// attributes, write time and security descriptor.
+type Entry = (PathBuf, Vec<u8>, u32, u64, String);
+
+/// Every file and folder under `dir` (itself included) with what a change must keep: its path
+/// below `dir`, content, attributes, write time and security descriptor. Links are listed as
+/// links, never entered.
+fn snapshot(sys: &Win32System, dir: &Path) -> Vec<Entry> {
+    use std::os::windows::fs::MetadataExt;
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(p) = todo.pop() {
+        let meta = std::fs::symlink_metadata(&p).unwrap();
+        let link = meta.file_attributes() & 0x400 != 0;
+        let content = if meta.is_file() && !link {
+            std::fs::read(&p).unwrap()
+        } else {
+            Vec::new()
+        };
+        if meta.is_dir() && !link {
+            for e in std::fs::read_dir(&p).unwrap() {
+                todo.push(e.unwrap().path());
+            }
+        }
+        out.push((
+            p.strip_prefix(dir).unwrap().to_owned(),
+            content,
+            meta.file_attributes(),
+            meta.last_write_time(),
+            sddl(sys, &p),
+        ));
+    }
+    out.sort();
+    out
+}
+
+// ---- Paths ----
+
+#[test]
+fn parts_refuse_what_isnt_one_files_full_path() {
+    for bad in [
+        r"relative\path",
+        r"\no\drive",
+        r"C:\a\..\b",
+        r"C:\file.txt:stream",
+        r"C:\file.txt::$DATA",
+        r"\\.\PhysicalDrive0",
+        "C:\\a\0b",
+    ] {
+        let e = Parts::of(Path::new(bad)).expect_err(bad);
+        assert_eq!(e.kind, ErrorKind::Invalid, "{bad}: {e}");
+    }
+    // A name with an unpaired surrogate: not Unicode, never written back.
+    use std::os::windows::ffi::OsStringExt;
+    let unpaired = std::ffi::OsString::from_wide(&[0x43, 0x3A, 0x5C, 0x61, 0xD800]);
+    let e = Parts::of(Path::new(&unpaired)).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
+}
+
+#[test]
+fn parts_read_a_path_as_windows_does() {
+    let p = Parts::of(Path::new(r"c:/Data\Profile\notes. . \x.txt")).unwrap();
+    assert_eq!(p.root, PathBuf::from(r"C:\"));
+    assert_eq!(p.names, ["Data", "Profile", "notes", "x.txt"]);
+    assert_eq!(
+        p.verbatim(),
+        PathBuf::from(r"\\?\C:\Data\Profile\notes\x.txt")
+    );
+    // A `\\?\` path is taken as written: its trailing dot stays.
+    let v = Parts::of(Path::new(r"\\?\C:\Profile\odd.")).unwrap();
+    assert_eq!(v.names, ["Profile", "odd."]);
+    // A `.` in the middle is this folder, as Windows reads it.
+    let dot = Parts::of(Path::new(r"C:\a\.\b")).unwrap();
+    assert_eq!(dot.names, ["a", "b"]);
+    let unc = Parts::of(Path::new(r"\\server\share\dir\f")).unwrap();
+    assert_eq!(unc.root, PathBuf::from(r"\\server\share\"));
+    assert_eq!(unc.verbatim(), PathBuf::from(r"\\?\UNC\server\share\dir\f"));
+}
+
+// ---- Registry ----
+
+#[test]
+fn values_of_every_type_come_back_byte_for_byte() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let values = [
+        ("sz", value(1, &sz("text"))),
+        ("sz without its NUL", value(1, &[b'a', 0, b'b', 0])),
+        ("sz of odd length", value(1, &[b'a', 0, b'b'])),
+        ("expand", value(2, &sz(r"%SystemRoot%\x"))),
+        ("binary", value(3, &[0, 1, 2, 255])),
+        ("dword", value(4, &7u32.to_le_bytes())),
+        ("dword big endian", value(5, &7u32.to_be_bytes())),
+        ("multi", value(7, &[sz("a"), sz("b"), vec![0, 0]].concat())),
+        ("qword", value(11, &u64::MAX.to_le_bytes())),
+        ("none", value(0, &[9, 9])),
+        ("empty binary", value(3, &[])),
+        ("", value(1, &sz("the default value"))),
+        ("unknown type", value(0x1234, &[1, 2, 3])),
+    ];
+    for (name, v) in &values {
+        sys.reg_set_value(&key.0, name, v).unwrap();
+    }
+    for (name, v) in &values {
+        assert_eq!(
+            sys.reg_value(&key.0, name).unwrap().as_ref(),
+            Some(v),
+            "{name}"
+        );
+    }
+    assert_eq!(sys.reg_value(&key.0, "missing").unwrap(), None);
+    assert_eq!(sys.reg_value(&key.0.child("missing"), "x").unwrap(), None);
+    assert_eq!(
+        sys.reg_key(&key.0).unwrap(),
+        Some(KeyInfo {
+            values: values.len(),
+            subkeys: 0
+        })
+    );
+    assert_eq!(sys.reg_key(&key.0.child("missing")).unwrap(), None);
+}
+
+#[test]
+fn values_and_empty_keys_are_removed_as_the_contract_says() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let deep = key.0.child("a").child("b");
+    // Keys above a value are made with it.
+    sys.reg_set_value(&deep, "v", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    assert_eq!(
+        kind(sys.reg_delete_value(&deep, "missing")),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        kind(sys.reg_delete_value(&key.0.child("missing"), "v")),
+        ErrorKind::NotFound
+    );
+    // Not empty: a value, then a subkey, keep it.
+    assert_eq!(
+        kind(sys.reg_delete_empty_key(&deep)),
+        ErrorKind::AlreadyExists
+    );
+    sys.reg_delete_value(&deep, "v").unwrap();
+    assert_eq!(sys.reg_value(&deep, "v").unwrap(), None);
+    let a = key.0.child("a");
+    assert_eq!(kind(sys.reg_delete_empty_key(&a)), ErrorKind::AlreadyExists);
+    sys.reg_delete_empty_key(&deep).unwrap();
+    assert_eq!(sys.reg_key(&deep).unwrap(), None);
+    sys.reg_delete_empty_key(&a).unwrap();
+    assert_eq!(kind(sys.reg_delete_empty_key(&a)), ErrorKind::NotFound);
+    // A hive's own key is never one to remove: `vm_a_hives_own_key_is_never_removed` (asked
+    // only in a test machine).
+}
+
+#[test]
+fn hkcr_and_hkcc_are_refused_as_views_of_other_keys() {
+    let sys = Win32System::new();
+    for root in [RegRoot::ClassesRoot, RegRoot::CurrentConfig] {
+        let e = sys.reg_value(&RegKey::new(root, "x"), "v").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid, "{root:?}");
+    }
+}
+
+/// A tree with what an export must keep: values of several types, subkeys, a class, a volatile
+/// subkey, a subkey with a rule of its own.
+fn sample_tree(sys: &mut Win32System, key: &RegKey) {
+    let sid = sid();
+    let tree = RegTree {
+        name: "made".to_owned(),
+        values: vec![mcl_changes::NamedValue {
+            name: "top".to_owned(),
+            value: value(3, &[1, 2, 3]),
+        }],
+        subkeys: vec![
+            RegTree {
+                name: "Classy".to_owned(),
+                values: vec![mcl_changes::NamedValue {
+                    name: "".to_owned(),
+                    value: value(1, &sz("default")),
+                }],
+                subkeys: Vec::new(),
+                security: None,
+                class: Some("SomeClass".to_owned()),
+                volatile: false,
+            },
+            RegTree {
+                name: "Ruled".to_owned(),
+                values: Vec::new(),
+                subkeys: vec![RegTree {
+                    name: "Inside".to_owned(),
+                    values: vec![mcl_changes::NamedValue {
+                        name: "q".to_owned(),
+                        value: value(11, &5u64.to_le_bytes()),
+                    }],
+                    subkeys: Vec::new(),
+                    security: None,
+                    class: None,
+                    volatile: false,
+                }],
+                security: Some(format!("O:{sid}G:{sid}D:P(A;CI;KA;;;{sid})(A;CI;KR;;;SY)")),
+                class: None,
+                volatile: false,
+            },
+            RegTree {
+                name: "Inherited".to_owned(),
+                values: Vec::new(),
+                subkeys: Vec::new(),
+                security: Some(format!(
+                    "O:{sid}G:{sid}D:AI(A;CIID;KA;;;{sid})(A;CIID;KR;;;SY)"
+                )),
+                class: None,
+                volatile: false,
+            },
+            RegTree {
+                name: "Volatile".to_owned(),
+                values: vec![mcl_changes::NamedValue {
+                    name: "m".to_owned(),
+                    value: value(7, &[sz("x"), vec![0, 0]].concat()),
+                }],
+                subkeys: Vec::new(),
+                security: None,
+                class: None,
+                volatile: true,
+            },
+        ],
+        security: None,
+        class: None,
+        volatile: false,
+    };
+    sys.reg_import_key(key, &tree).unwrap();
+}
+
+#[test]
+fn a_key_exported_removed_and_imported_comes_back_exactly() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let made = key.0.child("made");
+    sample_tree(&mut sys, &made);
+    let before = sys.reg_export_key(&made).unwrap().expect("exported");
+    assert_eq!(before.name, "made");
+    assert_eq!(before.subkeys.len(), 4);
+    let classy = &before.subkeys[0];
+    assert_eq!(classy.class.as_deref(), Some("SomeClass"));
+    assert!(before.subkeys[3].volatile);
+    assert!(before.subkeys.iter().all(|s| s.security.is_some()));
+    let inherited = before.subkeys[1].security.as_deref().unwrap();
+    assert!(inherited.contains("D:AI("), "{inherited}");
+    let ruled = before.subkeys[2].security.as_deref().unwrap();
+    assert!(ruled.contains("D:P"), "{ruled}");
+    sys.reg_delete_key(&made).unwrap();
+    assert_eq!(sys.reg_key(&made).unwrap(), None);
+    assert_eq!(sys.reg_export_key(&made).unwrap(), None);
+    sys.reg_import_key(&made, &before).unwrap();
+    let after = sys.reg_export_key(&made).unwrap().expect("imported");
+    assert_eq!(after, before);
+}
+
+#[test]
+fn an_import_leaves_what_isnt_in_the_tree() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let made = key.0.child("made");
+    sample_tree(&mut sys, &made);
+    let tree = sys.reg_export_key(&made).unwrap().unwrap();
+    sys.reg_set_value(&made, "extra", &value(4, &[0; 4]))
+        .unwrap();
+    sys.reg_set_value(&made, "top", &value(4, &[1; 4])).unwrap();
+    sys.reg_import_key(&made, &tree).unwrap();
+    assert_eq!(
+        sys.reg_value(&made, "extra").unwrap(),
+        Some(value(4, &[0; 4]))
+    );
+    assert_eq!(
+        sys.reg_value(&made, "top").unwrap(),
+        Some(value(3, &[1, 2, 3]))
+    );
+}
+
+/// A retried import (the first one stopped partway) finds keys of the tree already there with the
+/// security Windows gave them: each is given the tree's own, exactly.
+#[test]
+fn keys_an_earlier_import_left_get_the_trees_security() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let sid = sid();
+    let own = |n: &str| format!("O:{sid}G:{sid}D:P(A;CI;KA;;;{sid})(A;CI;KR;;;SY)(A;;KR;;;{n})");
+    let tree = RegTree {
+        name: "left".to_owned(),
+        values: Vec::new(),
+        subkeys: vec![RegTree {
+            name: "sub".to_owned(),
+            values: Vec::new(),
+            subkeys: Vec::new(),
+            security: Some(own("BU")),
+            class: None,
+            volatile: false,
+        }],
+        security: Some(own("WD")),
+        class: None,
+        volatile: false,
+    };
+    let left = key.0.child("left");
+    // What the first try left: both keys, with the security they inherit here.
+    sys.reg_set_value(&left.child("sub"), "x", &value(4, &[0; 4]))
+        .unwrap();
+    sys.reg_import_key(&left, &tree).unwrap();
+    let got = sys.reg_export_key(&left).unwrap().unwrap();
+    assert_eq!(got.security, Some(as_windows_writes(&own("WD"))));
+    assert_eq!(got.subkeys[0].security, Some(as_windows_writes(&own("BU"))));
+    // Imported again: nothing differs, nothing is set.
+    sys.reg_import_key(&left, &tree).unwrap();
+    assert_eq!(sys.reg_export_key(&left).unwrap().unwrap(), got);
+}
+
+/// A link key at `link` (made with `REG_OPTION_CREATE_LINK`) to `target`, both in this account's
+/// hive. Windows may refuse it to a standard account: then `None`, and the test says so (the
+/// test machines repeat it in HKLM, elevated).
+fn link_key(link: &RegKey, target: &RegKey) -> Option<()> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_ALL_ACCESS, KEY_CREATE_LINK, REG_LINK, REG_OPTION_CREATE_LINK,
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW,
+    };
+    let path: Vec<u16> = link.path.encode_utf16().chain(Some(0)).collect();
+    let mut h = std::ptr::null_mut();
+    // SAFETY: a predefined key and a NUL-terminated path; `h` receives a key, closed below.
+    let r = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            path.as_ptr(),
+            0,
+            std::ptr::null(),
+            REG_OPTION_CREATE_LINK,
+            KEY_ALL_ACCESS | KEY_CREATE_LINK,
+            std::ptr::null(),
+            &mut h,
+            std::ptr::null_mut(),
+        )
+    };
+    if r != 0 {
+        eprintln!("no link key: Windows said {r}");
+        return None;
+    }
+    let to = format!(r"\REGISTRY\USER\{}\{}", sid(), target.path);
+    let data: Vec<u8> = to.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let name: Vec<u16> = "SymbolicLinkValue".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the key just made; a NUL-terminated name; `data` is its length in bytes.
+    let r = unsafe {
+        let r = RegSetValueExW(
+            h,
+            name.as_ptr(),
+            0,
+            REG_LINK,
+            data.as_ptr(),
+            data.len() as u32,
+        );
+        RegCloseKey(h);
+        r
+    };
+    assert_eq!(r, 0, "the link's target couldn't be written");
+    Some(())
+}
+
+#[test]
+fn link_keys_are_found_refused_and_removed_as_links() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let target = key.0.child("target");
+    sys.reg_set_value(&target.child("deep"), "kept", &value(4, &[1, 0, 0, 0]))
+        .unwrap();
+    let link = key.0.child("link");
+    if link_key(&link, &target).is_none() {
+        return;
+    }
+    // Found on the way, the key itself included; a missing part ends the walk.
+    assert!(sys.reg_link_on_path(&link).unwrap());
+    assert!(sys.reg_link_on_path(&link.child("deep")).unwrap());
+    assert!(!sys.reg_link_on_path(&target.child("deep")).unwrap());
+    assert!(
+        !sys.reg_link_on_path(&key.0.child("missing").child("x"))
+            .unwrap()
+    );
+    // Nothing is read or written through it.
+    let through = link.child("deep");
+    assert_eq!(kind(sys.reg_value(&through, "kept")), ErrorKind::Changed);
+    assert_eq!(
+        kind(sys.reg_set_value(&through, "new", &value(4, &[0; 4]))),
+        ErrorKind::Changed
+    );
+    assert_eq!(
+        kind(sys.reg_delete_value(&through, "kept")),
+        ErrorKind::Changed
+    );
+    assert_eq!(kind(sys.reg_delete_key(&through)), ErrorKind::Changed);
+    assert_eq!(kind(sys.reg_export_key(&through)), ErrorKind::Changed);
+    // A key holding a link isn't exported (it couldn't come back exactly).
+    assert_eq!(kind(sys.reg_export_key(&key.0)), ErrorKind::AccessDenied);
+    // Removing the key that holds it removes the link, never what it leads to.
+    let holder = key.0.child("holder");
+    let inner = holder.child("link");
+    sys.reg_set_value(&holder, "v", &value(4, &[0; 4])).unwrap();
+    if link_key(&inner, &target).is_none() {
+        return;
+    }
+    sys.reg_delete_key(&holder).unwrap();
+    assert_eq!(sys.reg_key(&holder).unwrap(), None);
+    assert_eq!(
+        sys.reg_value(&target.child("deep"), "kept").unwrap(),
+        Some(value(4, &[1, 0, 0, 0]))
+    );
+}
+
+#[test]
+fn the_accounts_software_classes_is_a_link_key_and_refused() {
+    // HKCU\Software\Classes is Windows' own link to HKU\<SID>_Classes: the engine names the
+    // real key, and the system refuses the link.
+    let sys = Win32System::new();
+    let classes = RegKey::new(RegRoot::CurrentUser, r"Software\Classes");
+    assert!(sys.reg_link_on_path(&classes.child(".txt")).unwrap());
+    assert_eq!(kind(sys.reg_value(&classes, "")), ErrorKind::Changed);
+}
+
+// ---- Files: identity and links ----
+
+#[test]
+fn file_ids_name_one_file_whatever_its_spelling() {
+    let s = scratch();
+    let sys = Win32System::new();
+    let f = s.path().join("file.txt");
+    std::fs::write(&f, b"x").unwrap();
+    let id = id_of(&sys, &f);
+    assert_eq!(id.links, 1);
+    // A trailing dot or space, `\\?\`, another case: the same file.
+    let spelled = PathBuf::from(format!("{}.", f.display()));
+    assert_eq!(id_of(&sys, &spelled), id);
+    let upper = PathBuf::from(f.to_string_lossy().to_uppercase());
+    assert_eq!(id_of(&sys, &upper), id);
+    // A hard link: the same id, two links, seen from both names.
+    let second = s.path().join("second.txt");
+    std::fs::hard_link(&f, &second).unwrap();
+    let both = id_of(&sys, &second);
+    assert_eq!((both.volume, both.id, both.links), (id.volume, id.id, 2));
+    // A stream's spelling is never the file.
+    let stream = PathBuf::from(format!("{}:s", f.display()));
+    assert_eq!(kind(sys.file_id(&stream)), ErrorKind::Invalid);
+    assert_eq!(sys.file_id(&s.path().join("missing")).unwrap(), None);
+    assert_eq!(
+        sys.file_id(&s.path().join("missing").join("x")).unwrap(),
+        None
+    );
+    // A folder has an id too.
+    let dir = id_of(&sys, s.path());
+    assert_ne!(dir.id, id.id);
+}
+
+#[test]
+fn a_short_name_gives_the_same_id() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let s = scratch();
+    let sys = Win32System::new();
+    let f = s.path().join("a rather long file name.text");
+    std::fs::write(&f, b"x").unwrap();
+    let wide: Vec<u16> = f.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut buf = [0u16; 1024];
+    // SAFETY: a NUL-terminated path; `buf` holds its length in characters.
+    let n = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetShortPathNameW(
+            wide.as_ptr(),
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+        )
+    } as usize;
+    let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+    if n == 0 || short == f {
+        eprintln!("this volume makes no short names: nothing to compare");
+        return;
+    }
+    assert_eq!(id_of(&sys, &short), id_of(&sys, &f));
+    assert_eq!(
+        sys.canonical_path(&short).unwrap(),
+        sys.canonical_path(&f).unwrap()
+    );
+}
+
+#[test]
+fn links_on_a_path_are_found_and_resolved() {
+    let s = scratch();
+    let sys = Win32System::new();
+    let real = s.path().join("real");
+    std::fs::create_dir_all(real.join("in")).unwrap();
+    std::fs::write(real.join("in").join("f"), b"x").unwrap();
+    let j = s.path().join("j");
+    junction(&j, &real);
+    assert_eq!(
+        sys.link_on_path(&j.join("in").join("f")).unwrap(),
+        Some(j.clone())
+    );
+    assert_eq!(sys.link_on_path(&j).unwrap(), Some(j.clone()));
+    assert_eq!(sys.link_on_path(&real.join("in").join("f")).unwrap(), None);
+    assert_eq!(
+        sys.link_on_path(&s.path().join("missing").join("x"))
+            .unwrap(),
+        None
+    );
+    // Its canonical path follows it; a missing path is NotFound.
+    assert_eq!(
+        sys.canonical_path(&j.join("in"))
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase(),
+        sys.canonical_path(&real.join("in"))
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase()
+    );
+    assert!(
+        !sys.canonical_path(&real)
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(r"\\?\")
+    );
+    assert_eq!(
+        kind(sys.canonical_path(&s.path().join("missing"))),
+        ErrorKind::NotFound
+    );
+    // path_info doesn't follow the link at the path itself.
+    let info = sys.path_info(&j).unwrap().unwrap();
+    assert!(info.dir);
+    assert_eq!(sys.path_info(&s.path().join("missing")).unwrap(), None);
+    let file = sys.path_info(&real.join("in").join("f")).unwrap().unwrap();
+    assert_eq!((file.dir, file.size), (false, 1));
+    assert!(file.modified > 0);
+}
+
+#[test]
+fn an_empty_folder_is_told_on_its_checked_handle() {
+    let s = scratch();
+    let sys = Win32System::new();
+    let d = s.path().join("d");
+    std::fs::create_dir(&d).unwrap();
+    let id = id_of(&sys, &d);
+    assert!(sys.folder_is_empty(&d, id).unwrap());
+    std::fs::write(d.join(".hidden"), b"").unwrap();
+    assert!(!sys.folder_is_empty(&d, id).unwrap());
+    let f = d.join(".hidden");
+    assert_eq!(
+        kind(sys.folder_is_empty(&f, id_of(&sys, &f))),
+        ErrorKind::Invalid
+    );
+    assert_eq!(
+        kind(sys.folder_is_empty(&s.path().join("missing"), id)),
+        ErrorKind::NotFound
+    );
+    // Another folder at the path now: Changed.
+    std::fs::remove_file(&f).unwrap();
+    std::fs::remove_dir(&d).unwrap();
+    std::fs::create_dir(&d).unwrap();
+    assert_eq!(kind(sys.folder_is_empty(&d, id)), ErrorKind::Changed);
+}
+
+// ---- Files: security ----
+
+#[test]
+fn an_items_security_is_set_on_it_alone_and_comes_back_exactly() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let d = s.path().join("d");
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    std::fs::write(d.join("sub").join("f"), b"x").unwrap();
+    let before = snapshot(&sys, s.path());
+    let id = id_of(&sys, &d);
+    let own = sddl(&sys, &d);
+    let sid = sid();
+    let group = own
+        .split("G:")
+        .nth(1)
+        .and_then(|g| g.split("D:").next())
+        .unwrap()
+        .to_owned();
+    let held = format!("O:{sid}G:{group}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)");
+    sys.set_file_security(&d, id, &held).unwrap();
+    assert_eq!(sddl(&sys, &d), as_windows_writes(&held));
+    // Nothing passed on to what it holds.
+    let inside = |snap: &[Entry]| {
+        snap.iter()
+            .filter(|e| e.0.starts_with("d") && e.0 != Path::new("d"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(inside(&snapshot(&sys, s.path())), inside(&before));
+    sys.set_file_security(&d, id, &own).unwrap();
+    assert_eq!(snapshot(&sys, s.path()), before);
+    // Another item at the path: Changed, nothing set.
+    let f = d.join("sub").join("f");
+    assert_eq!(
+        kind(sys.set_file_security(&f, id, &held)),
+        ErrorKind::Changed
+    );
+    assert_eq!(kind(sys.file_security(&f, id)), ErrorKind::Changed);
+    // The held security is valid SDDL (setting it needs an administrator: the test machines).
+    assert_eq!(
+        as_windows_writes(HELD_SECURITY),
+        "O:BAG:SYD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
+    );
+}
+
+// ---- Files: moves ----
+
+/// A folder with what a move must keep: files, a hidden one, a read-only one, a subfolder, a
+/// stream, a junction (moved as a link).
+fn sample_folder(at: &Path, outside: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::create_dir_all(at.join("sub")).unwrap();
+    std::fs::write(at.join("a.txt"), b"alpha").unwrap();
+    std::fs::write(at.join("sub").join("b.bin"), [0u8, 1, 2]).unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .attributes(0x2) // hidden
+        .open(at.join("hidden.txt"))
+        .unwrap();
+    std::fs::write(at.join("ro.txt"), b"ro").unwrap();
+    let mut perms = std::fs::metadata(at.join("ro.txt")).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(at.join("ro.txt"), perms).unwrap();
+    std::fs::write(
+        PathBuf::from(format!("{}:stream", at.join("a.txt").display())),
+        b"s",
+    )
+    .unwrap();
+    std::fs::create_dir_all(outside).unwrap();
+    std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    junction(&at.join("link"), outside);
+}
+
+#[test]
+fn a_move_by_handle_round_trips_everything() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let from = s.path().join("work").join("item");
+    sample_folder(&from, &s.path().join("outside"));
+    let before = snapshot(&sys, &from);
+    let to = s.path().join("hold").join("b1").join("1");
+    let id = id_of(&sys, &from);
+    let top = id_of(&sys, s.path());
+    sys.move_path(&from, &to, id, top).unwrap();
+    assert!(!from.exists());
+    assert_eq!(id_of(&sys, &to), id);
+    assert_eq!(snapshot(&sys, &to), before);
+    let stream = PathBuf::from(format!("{}:stream", to.join("a.txt").display()));
+    assert_eq!(std::fs::read(stream).unwrap(), b"s");
+    // And back.
+    let work = id_of(&sys, &s.path().join("work"));
+    sys.move_path(&to, &from, id, work).unwrap();
+    assert_eq!(snapshot(&sys, &from), before);
+    assert_eq!(
+        std::fs::read(s.path().join("outside").join("keep.txt")).unwrap(),
+        b"keep"
+    );
+}
+
+#[test]
+fn a_move_refuses_anything_but_what_was_checked() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let work = s.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let f = work.join("f.txt");
+    std::fs::write(&f, b"x").unwrap();
+    let g = work.join("g.txt");
+    std::fs::write(&g, b"y").unwrap();
+    let (fid, gid) = (id_of(&sys, &f), id_of(&sys, &g));
+    let top = id_of(&sys, s.path());
+    let to = s.path().join("hold").join("b").join("1");
+    // Another file at the path.
+    assert_eq!(kind(sys.move_path(&f, &to, gid, top)), ErrorKind::Changed);
+    // The destination's folder isn't the one checked: nothing made is left.
+    assert_eq!(kind(sys.move_path(&f, &to, fid, gid)), ErrorKind::Changed);
+    assert!(!s.path().join("hold").exists());
+    // What is at the destination is never replaced; the folders made for it are removed again.
+    let taken = s.path().join("hold2").join("1");
+    std::fs::create_dir_all(taken.parent().unwrap()).unwrap();
+    std::fs::write(&taken, b"there").unwrap();
+    let hold2 = id_of(&sys, taken.parent().unwrap());
+    assert_eq!(
+        kind(sys.move_path(&f, &taken, fid, hold2)),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(std::fs::read(&taken).unwrap(), b"there");
+    // A junction on the source's way: the walk never enters it.
+    let j = s.path().join("j");
+    junction(&j, &work);
+    assert_eq!(
+        kind(sys.move_path(&j.join("f.txt"), &to, fid, top)),
+        ErrorKind::Changed
+    );
+    // A junction on the destination's way.
+    assert_eq!(
+        kind(sys.move_path(&f, &j.join("new").join("1"), fid, top)),
+        ErrorKind::Changed
+    );
+    assert!(!work.join("new").exists());
+    // A move Windows refuses once the folders on the way are made (a folder into itself): they
+    // are removed again.
+    let wid = id_of(&sys, &work);
+    assert!(
+        sys.move_path(&work, &work.join("new").join("1"), wid, wid)
+            .is_err()
+    );
+    assert!(!work.join("new").exists());
+    assert_eq!(std::fs::read(&f).unwrap(), b"x");
+    // Across volumes: not this method's job.
+    let other = PathBuf::from(r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x");
+    assert_eq!(
+        kind(sys.move_path(&f, &other, fid, top)),
+        ErrorKind::Unsupported
+    );
+}
+
+// ---- Files: purge ----
+
+#[test]
+fn a_purge_deletes_everything_and_enters_no_link() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let doomed = s.path().join("doomed");
+    let outside = s.path().join("outside");
+    sample_folder(&doomed, &outside);
+    let id = id_of(&sys, &doomed);
+    // Another item at the path: nothing deleted.
+    let f = doomed.join("a.txt");
+    assert_eq!(kind(sys.delete_tree(&f, id)), ErrorKind::Changed);
+    assert!(f.exists());
+    sys.delete_tree(&doomed, id).unwrap();
+    assert!(!doomed.exists());
+    assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"keep");
+    // A file alone, read-only.
+    let ro = s.path().join("ro");
+    std::fs::write(&ro, b"x").unwrap();
+    let mut perms = std::fs::metadata(&ro).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&ro, perms).unwrap();
+    sys.delete_tree(&ro, id_of(&sys, &ro)).unwrap();
+    assert!(!ro.exists());
+}
+
+#[test]
+fn a_folder_swapped_for_a_junction_during_a_purge_is_removed_as_the_junction() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let doomed = s.path().join("doomed");
+    std::fs::create_dir_all(doomed.join("sub")).unwrap();
+    std::fs::write(doomed.join("sub").join("x"), b"x").unwrap();
+    let outside = s.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    let id = id_of(&sys, &doomed);
+    let (sub, moved) = (doomed.join("sub"), s.path().join("moved"));
+    let (swap_from, swap_link, swap_target) = (sub.clone(), moved.clone(), outside.clone());
+    let mut swapped = false;
+    super::LISTED.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |listed: &Path| {
+            let doomed_listed = listed
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("doomed"));
+            if doomed_listed && !swapped {
+                swapped = true;
+                std::fs::rename(&swap_from, &swap_link).unwrap();
+                junction(&swap_from, &swap_target);
+            }
+        }));
+    });
+    let result = sys.delete_tree(&doomed, id);
+    super::LISTED.with(|hook| hook.borrow_mut().take());
+    result.unwrap();
+    assert!(!doomed.exists());
+    assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"keep");
+    assert_eq!(std::fs::read(moved.join("x")).unwrap(), b"x");
+}
+
+// ---- Files: copies, truncation, write-back ----
+
+#[test]
+fn a_truncation_round_trips_through_its_copy() {
+    use std::os::windows::fs::MetadataExt;
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let f = s.path().join("work").join("log.txt");
+    std::fs::create_dir(f.parent().unwrap()).unwrap();
+    std::fs::write(&f, b"a long log").unwrap();
+    let meta = std::fs::metadata(&f).unwrap();
+    let id = id_of(&sys, &f);
+    let rule = sddl(&sys, &f);
+    let copy = s.path().join("hold").join("b").join("1");
+    sys.copy_file(&f, &copy, id).unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), b"a long log");
+    let kept = std::fs::metadata(&copy).unwrap();
+    assert_eq!(kept.last_write_time(), meta.last_write_time());
+    assert_eq!(kept.creation_time(), meta.creation_time());
+    sys.truncate_file(&f, id).unwrap();
+    assert_eq!(std::fs::metadata(&f).unwrap().len(), 0);
+    assert_eq!(id_of(&sys, &f), id);
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    sys.write_back(&copy, &f, id).unwrap();
+    assert_eq!(std::fs::read(&f).unwrap(), b"a long log");
+    assert_eq!(id_of(&sys, &f), id);
+    assert_eq!(sddl(&sys, &f), rule);
+    assert_eq!(
+        std::fs::metadata(&f).unwrap().last_write_time(),
+        meta.last_write_time()
+    );
+    // A copy never replaces what is there; a failed one leaves nothing.
+    assert_eq!(kind(sys.copy_file(&f, &copy, id)), ErrorKind::AlreadyExists);
+    let elsewhere = s.path().join("hold").join("c").join("1");
+    let other = id_of(&sys, &copy);
+    assert_eq!(
+        kind(sys.copy_file(&f, &elsewhere, other)),
+        ErrorKind::Changed
+    );
+    assert!(!elsewhere.parent().unwrap().exists());
+    // A folder isn't a file to copy or empty.
+    let dir = f.parent().unwrap();
+    let dir_id = id_of(&sys, dir);
+    assert_eq!(kind(sys.truncate_file(dir, dir_id)), ErrorKind::Invalid);
+}
+
+#[test]
+fn a_file_with_another_hard_link_is_never_emptied() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let f = s.path().join("f.txt");
+    std::fs::write(&f, b"shared").unwrap();
+    std::fs::hard_link(&f, s.path().join("g.txt")).unwrap();
+    let id = id_of(&sys, &f);
+    assert_eq!(kind(sys.truncate_file(&f, id)), ErrorKind::Changed);
+    assert_eq!(std::fs::read(&f).unwrap(), b"shared");
+    let copy = s.path().join("copy");
+    std::fs::write(&copy, b"other").unwrap();
+    assert_eq!(kind(sys.write_back(&copy, &f, id)), ErrorKind::Changed);
+    assert_eq!(std::fs::read(&f).unwrap(), b"shared");
+}
+
+// ---- The engine's folder ----
+
+#[test]
+fn the_engine_folder_is_made_checked_and_held() {
+    let s = scratch();
+    let dir = s.path().join("Mister Cleaner").join("changes");
+    let mut sys = Win32System::with_rules(rules(s.path()));
+    sys.secure_dir(&dir).unwrap();
+    assert!(dir.is_dir());
+    // Held: neither it nor a folder above it can be renamed or removed meanwhile.
+    let renamed = s.path().join("renamed");
+    assert!(std::fs::rename(s.path().join("Mister Cleaner"), &renamed).is_err());
+    assert!(std::fs::rename(&dir, s.path().join("Mister Cleaner").join("x")).is_err());
+    // The engine writes in it.
+    std::fs::write(dir.join("journal"), b"{}").unwrap();
+    std::fs::create_dir_all(dir.join("holding").join("b1")).unwrap();
+    // Asked again (the engine's next start): the same answer.
+    let mut again = Win32System::with_rules(rules(s.path()));
+    again.secure_dir(&dir).unwrap();
+    drop((sys, again));
+    std::fs::rename(s.path().join("Mister Cleaner"), &renamed).unwrap();
+}
+
+#[test]
+fn an_engine_folder_others_could_change_is_refused() {
+    let s = scratch();
+    let sid = sid();
+    let denied = |sys: &mut Win32System, dir: &Path| {
+        let e = sys.secure_dir(dir).expect_err("refused");
+        assert_eq!(e.kind, ErrorKind::AccessDenied, "{}: {e}", dir.display());
+    };
+    let mut sys = Win32System::with_rules(rules(s.path()));
+    // Outside the top (another test folder), or the top itself.
+    let outside = scratch();
+    denied(&mut sys, &outside.path().join(unique()));
+    denied(&mut sys, s.path());
+    // A folder on the way that Everyone may write.
+    let weak = s.path().join("weak");
+    std::fs::create_dir(&weak).unwrap();
+    set_rule(
+        &weak,
+        &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;0x1301bf;;;WD)"),
+    );
+    denied(&mut sys, &weak.join("changes"));
+    assert!(!weak.join("changes").exists());
+    // A junction on the way.
+    let real = s.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    junction(&s.path().join("j"), &real);
+    denied(&mut sys, &s.path().join("j").join("changes"));
+    assert!(!real.join("changes").exists());
+    // Something in the folder with a rule of its own letting others change it.
+    let dir = s.path().join("ok");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("journal"), b"").unwrap();
+    sys.secure_dir(&dir).unwrap();
+    set_rule(
+        &dir.join("journal"),
+        &format!("D:P(A;;FA;;;{sid})(A;;FA;;;WD)"),
+    );
+    let mut later = Win32System::with_rules(rules(s.path()));
+    denied(&mut later, &dir);
+    // A link in it.
+    std::fs::remove_file(dir.join("journal")).unwrap();
+    junction(&dir.join("link"), &real);
+    denied(&mut later, &dir);
+    // A top that lets others remove what it holds.
+    let loose = s.path().join("loose");
+    std::fs::create_dir(&loose).unwrap();
+    set_rule(&loose, &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;WD)"));
+    let mut under_loose = Win32System::with_rules(rules(&loose));
+    denied(&mut under_loose, &loose.join("changes"));
+    drop((sys, later, under_loose));
+}
+
+#[test]
+fn program_data_is_asked_of_windows() {
+    let top = super::program_data().unwrap();
+    assert!(top.is_absolute(), "{}", top.display());
+    assert!(top.is_dir(), "{}", top.display());
+}
+
+// ---- What isn't supported yet ----
+
+// ---- Restore points: the helper (making one only in the test machines) ----
+
+/// What System Restore's list shows (a fake one) decides how a numbered point is reported: made
+/// once listed new with its description; skipped for the daily limit only when Windows answered
+/// with a point already listed; not listed in time otherwise, never made.
+#[test]
+fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
+    use super::{RESTORE_POINT_NOT_LISTED, RESTORE_POINT_SKIPPED, listed_in_time};
+    use std::time::Duration;
+    let before = vec![(7, "Windows Update".to_owned())];
+    let text = "Mister Cleaner: Test";
+    let wait = Duration::from_millis(50);
+    let pause = || std::thread::sleep(Duration::from_millis(5));
+    // Listed on the third look: made.
+    let mut looks = 0;
+    let made = listed_in_time(
+        &before,
+        8,
+        text,
+        || {
+            looks += 1;
+            let mut list = before.clone();
+            if looks >= 3 {
+                list.push((8, text.to_owned()));
+            }
+            Ok(list)
+        },
+        Duration::from_secs(60),
+        || {},
+    );
+    assert_eq!(made.unwrap().sequence, 8);
+    assert_eq!(looks, 3);
+    // Windows answered with a point already listed: its daily limit, without waiting.
+    let e = listed_in_time(&before, 7, text, || panic!("not looked for"), wait, pause).unwrap_err();
+    assert_eq!(
+        (e.kind, e.detail.as_str()),
+        (ErrorKind::Other, RESTORE_POINT_SKIPPED)
+    );
+    // A new number never listed, or listed with another description: not listed in time.
+    for list in [
+        before.clone(),
+        vec![(7, "Windows Update".to_owned()), (8, "other".to_owned())],
+    ] {
+        let e = listed_in_time(&before, 8, text, || Ok(list.clone()), wait, pause).unwrap_err();
+        assert_eq!(
+            (e.kind, e.detail.as_str()),
+            (ErrorKind::Other, RESTORE_POINT_NOT_LISTED)
+        );
+    }
+    // The list unreadable: that error, as it is.
+    let e = listed_in_time(
+        &before,
+        8,
+        text,
+        || Err(SysError::new(ErrorKind::AccessDenied, "denied")),
+        wait,
+        pause,
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::AccessDenied);
+}
+
+#[test]
+fn the_restore_point_helpers_line_is_read_strictly() {
+    use super::Helper;
+    for h in [
+        Helper::Missing,
+        Helper::Refused(1058),
+        Helper::Begun {
+            sequence: 17,
+            ended: 0,
+        },
+        Helper::Begun {
+            sequence: 3,
+            ended: 5,
+        },
+    ] {
+        assert_eq!(Helper::parse(&h.line()), Some(h));
+        assert_eq!(Helper::parse(&format!("{}\n", h.line())), Some(h));
+        assert_eq!(Helper::parse(&format!("{}\r\n", h.line())), Some(h));
+    }
+    for bad in [
+        "",
+        "\n",
+        "restore-point",
+        "restore-point missing extra",
+        " restore-point missing",
+        "restore-point  missing",
+        "restore-point refused -1",
+        "restore-point refused +5",
+        "restore-point refused 99999999999",
+        "restore-point begun 1 ended",
+        "restore-point begun x ended 0",
+        "restore-point begun -1 ended 0",
+        "restore-point missing\n\n",
+        "restore-point missing\nrestore-point missing",
+        "noise\nrestore-point missing",
+    ] {
+        assert_eq!(Helper::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn the_restore_point_helper_takes_one_short_description_only() {
+    use super::{restore_point_main, restore_point_text_ok};
+    assert!(restore_point_text_ok("Mister Cleaner"));
+    assert!(restore_point_text_ok(&"x".repeat(128)));
+    assert!(!restore_point_text_ok(&"x".repeat(129)));
+    assert!(!restore_point_text_ok(""));
+    assert!(!restore_point_text_ok("a\0b"));
+    // A command line it doesn't take: exit code 2, nothing asked of Windows.
+    let long = "x".repeat(129);
+    for args in [
+        vec!["mistercleaner", "--restore-point"],
+        vec!["mistercleaner", "--restore-point", "a", "b"],
+        vec!["mistercleaner", "--restore-point", ""],
+        vec!["mistercleaner", "--restore-point", long.as_str()],
+        vec!["mistercleaner", "--other", "a"],
+    ] {
+        let args: Vec<String> = args.into_iter().map(String::from).collect();
+        assert_eq!(
+            restore_point_main(&args),
+            std::process::ExitCode::from(2),
+            "{args:?}"
+        );
+    }
+}
+
+#[test]
+fn services_tasks_and_apps_are_not_supported_yet() {
+    let mut sys = Win32System::new();
+    let unsupported = |e: SysError| {
+        assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
+        assert!(e.detail.contains("not supported yet"), "{e}");
+    };
+    unsupported(sys.service_start("Spooler").unwrap_err());
+    unsupported(
+        sys.set_service_start("Spooler", StartType::Manual)
+            .unwrap_err(),
+    );
+    unsupported(sys.task_enabled(r"\Microsoft\Windows\x").unwrap_err());
+    unsupported(
+        sys.set_task_enabled(r"\Microsoft\Windows\x", false)
+            .unwrap_err(),
+    );
+    let package = PackageId {
+        kind: PackageKind::Desktop,
+        id: r"HKLM\x".to_owned(),
+    };
+    unsupported(sys.package(&package).unwrap_err());
+    unsupported(sys.remove_package(&package).unwrap_err());
+}
+
+#[test]
+fn the_account_and_the_clock_are_read() {
+    let sys = Win32System::new();
+    assert!(sys.user_sid().unwrap().starts_with("S-1-5-"));
+    let now = sys.now();
+    assert!(now > std::time::UNIX_EPOCH);
+}
+
+/// The registry has a 32-bit view of its own on 64-bit Windows only: the one with a
+/// `ProgramFiles(x86)` folder.
+#[test]
+fn the_registry_views_are_asked_of_windows() {
+    let sys = Win32System::new();
+    assert_eq!(
+        sys.two_registry_views().unwrap(),
+        std::env::var_os("ProgramFiles(x86)").is_some()
+    );
+}
+
+// ---- The system under test, watched ----
+
+/// What a [`Probe`] calls before a change to files: the method's name and its first path.
+type Hook = Box<dyn FnMut(&str, &Path)>;
+
+/// The system under test with a hook before each change to files (another program's step in
+/// between, or the moment a crash test's process is killed), and restore points either real
+/// (the test machines) or refused (this computer: never a restore point here).
+pub(super) struct Probe {
+    pub(super) sys: Win32System,
+    pub(super) hook: Option<Hook>,
+    pub(super) points: bool,
+    /// What a held item is given in place of [`HELD_SECURITY`] where the tests don't run
+    /// elevated (only an administrator may make the Administrators an item's owner): the same
+    /// rule, owned by this account.
+    held_as: Option<String>,
+}
+
+impl Probe {
+    pub(super) fn new(sys: Win32System) -> Probe {
+        let sid = sid();
+        let elevated = super::super::is_elevated() == Some(true);
+        Probe {
+            sys,
+            hook: None,
+            points: false,
+            held_as: (!elevated).then(|| {
+                format!("O:{sid}G:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+            }),
+        }
+    }
+
+    fn before(&mut self, what: &str, path: &Path) {
+        if let Some(hook) = self.hook.as_mut() {
+            hook(what, path);
+        }
+    }
+}
+
+impl System for Probe {
+    fn now(&self) -> std::time::SystemTime {
+        self.sys.now()
+    }
+    fn user_sid(&self) -> SysResult<String> {
+        self.sys.user_sid()
+    }
+    fn two_registry_views(&self) -> SysResult<bool> {
+        self.sys.two_registry_views()
+    }
+    fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {
+        self.sys.reg_value(key, name)
+    }
+    fn reg_link_on_path(&self, key: &RegKey) -> SysResult<bool> {
+        self.sys.reg_link_on_path(key)
+    }
+    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
+        self.sys.reg_key(key)
+    }
+    fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        self.sys.reg_set_value(key, name, value)
+    }
+    fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
+        self.sys.reg_delete_value(key, name)
+    }
+    fn reg_delete_empty_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.sys.reg_delete_empty_key(key)
+    }
+    fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
+        self.sys.reg_export_key(key)
+    }
+    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.sys.reg_delete_key(key)
+    }
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        self.sys.reg_import_key(key, tree)
+    }
+    fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
+        self.sys.secure_dir(path)
+    }
+    fn path_info(&self, path: &Path) -> SysResult<Option<mcl_changes::PathInfo>> {
+        self.sys.path_info(path)
+    }
+    fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
+        self.sys.canonical_path(path)
+    }
+    fn file_id(&self, path: &Path) -> SysResult<Option<FileId>> {
+        self.sys.file_id(path)
+    }
+    fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>> {
+        self.sys.link_on_path(path)
+    }
+    fn folder_is_empty(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        self.sys.folder_is_empty(path, expected)
+    }
+    fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String> {
+        self.sys.file_security(path, expected)
+    }
+    fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()> {
+        self.before("set_file_security", path);
+        let sddl = match &self.held_as {
+            Some(own) if sddl == HELD_SECURITY => own.as_str(),
+            _ => sddl,
+        };
+        self.sys.set_file_security(path, expected, sddl)
+    }
+    fn move_path(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        into: FileId,
+    ) -> SysResult<()> {
+        self.before("move_path", from);
+        self.sys.move_path(from, to, expected, into)
+    }
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.before("delete_tree", path);
+        self.sys.delete_tree(path, expected)
+    }
+    fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+        self.before("copy_file", from);
+        self.sys.copy_file(from, to, expected)
+    }
+    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.before("truncate_file", path);
+        self.sys.truncate_file(path, expected)
+    }
+    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+        self.before("write_back", to);
+        self.sys.write_back(from, to, expected)
+    }
+    fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {
+        self.sys.service_start(service)
+    }
+    fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()> {
+        self.sys.set_service_start(service, start)
+    }
+    fn task_enabled(&self, task: &str) -> SysResult<Option<bool>> {
+        self.sys.task_enabled(task)
+    }
+    fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()> {
+        self.sys.set_task_enabled(task, enabled)
+    }
+    fn package(&self, package: &PackageId) -> SysResult<Option<mcl_changes::PackageInfo>> {
+        self.sys.package(package)
+    }
+    fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
+        self.sys.remove_package(package)
+    }
+    fn create_restore_point(&mut self, description: &str) -> SysResult<mcl_changes::RestorePoint> {
+        if self.points {
+            self.sys.create_restore_point(description)
+        } else {
+            Err(SysError::new(
+                ErrorKind::Disabled,
+                "no restore point on the computer the tests run on",
+            ))
+        }
+    }
+}

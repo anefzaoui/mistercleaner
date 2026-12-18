@@ -406,3 +406,46 @@ fn an_exclusion_through_hkcc_holds_for_the_profiles_own_key() {
         assert_eq!(item.action, Action::Refused(Refusal::Excluded));
     }
 }
+
+/// On 32-bit Windows the 32-bit view is the registry itself: a key named in it is changed at
+/// its native path, not under a `WOW6432Node` that isn't there.
+#[test]
+fn on_32_bit_windows_the_32_bit_view_is_the_registry_itself() {
+    let env = Env::new();
+    env.fake.one_registry_view();
+    let key = hklm(r"SOFTWARE\Vendor\App");
+    env.fake.put_value(&key, "v", RegValue::dword(1));
+    let mut engine = env.open();
+    let change = Change::DeleteKey {
+        key: key.clone().in_view(RegView::Bits32),
+    };
+    let preview = engine.preview("Test", vec![change.clone()]);
+    assert_eq!(preview.items()[0].action, Action::Apply);
+    let report = run(&mut engine, vec![change]);
+    assert_eq!(report.done, vec![1], "{report:?}");
+    assert_eq!(env.fake.reg_key(&key).unwrap(), None);
+    // The same key is the native view's too: one spelling, so an overlap is found.
+    let preview = engine.preview(
+        "Again",
+        vec![
+            Change::SetValue {
+                key: key.clone(),
+                name: "v".to_owned(),
+                value: RegValue::dword(2),
+            },
+            Change::SetValue {
+                key: key.in_view(RegView::Bits32),
+                name: "v".to_owned(),
+                value: RegValue::dword(3),
+            },
+        ],
+    );
+    assert!(
+        matches!(
+            preview.items()[1].action,
+            Action::Refused(Refusal::Overlaps(_))
+        ),
+        "{:?}",
+        preview.items()[1].action
+    );
+}

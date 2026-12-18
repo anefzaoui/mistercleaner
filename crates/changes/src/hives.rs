@@ -224,11 +224,15 @@ pub(crate) struct Hives {
     /// Lower case.
     sid: String,
     control_set: u32,
+    /// 64-bit Windows: the 32-bit view is redirected under `WOW6432Node`. On 32-bit Windows
+    /// it is the registry itself.
+    two_views: bool,
 }
 
 impl Hives {
-    pub(crate) fn new(sid: &str, control_set: u32) -> Hives {
+    pub(crate) fn new(sid: &str, control_set: u32, two_views: bool) -> Hives {
         Hives {
+            two_views,
             sid: sid.to_owned(),
             control_set,
         }
@@ -289,7 +293,7 @@ impl Hives {
             let classes = format!("{}_Classes", parts[1]);
             parts.splice(1..4, [classes]);
         }
-        if key.view == RegView::Bits32 {
+        if key.view == RegView::Bits32 && self.two_views {
             self.redirect(&mut parts);
         }
         // HKLM\SOFTWARE\WOW6432Node\Classes is a link to HKLM\SOFTWARE\Classes\WOW6432Node.
@@ -447,7 +451,7 @@ mod tests {
     use super::*;
 
     fn hives() -> Hives {
-        Hives::new("S-1-5-21-9-9-9-1001", 2)
+        Hives::new("S-1-5-21-9-9-9-1001", 2, true)
     }
 
     fn c(root: RegRoot, path: &str) -> String {

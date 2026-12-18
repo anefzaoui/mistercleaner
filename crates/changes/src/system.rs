@@ -1,6 +1,6 @@
 //! Every call the engine makes into Windows, behind one trait. The real implementation lives in
-//! the app's `win32.rs` (the only module allowed `unsafe`); this crate's tests use
-//! [`FakeSystem`](crate::fake::FakeSystem).
+//! the app's `win32/changes.rs` (`Win32System`, part of `win32.rs`, the only module allowed
+//! `unsafe`); this crate's tests use [`FakeSystem`](crate::fake::FakeSystem).
 //!
 //! # The contract an implementation keeps
 //!
@@ -41,7 +41,7 @@
 //! 7. **Unicode only.** A name or path that isn't valid UTF-16 (an unpaired surrogate) is
 //!    [`ErrorKind::Invalid`]; the engine never records what it couldn't write back.
 //!
-//! # The checklist `win32.rs` is reviewed against
+//! # The checklist `win32/changes.rs` is reviewed against
 //!
 //! The fake keeps the contract in this crate's tests; the real implementation can only be
 //! checked by reading it and by running it in a VM. Its review goes through these, one by one,
@@ -214,8 +214,15 @@ pub trait System {
     /// `HKCU\…` with `HKU\<SID>\…` by it: one key, two spellings.
     fn user_sid(&self) -> SysResult<String>;
 
+    /// Whether the registry has a 32-bit programs' view of its own: 64-bit Windows, where WOW64
+    /// keeps it under `WOW6432Node`. On 32-bit Windows the 32-bit view is the registry itself,
+    /// so the engine hands a [`Bits32`](crate::model::RegView::Bits32) key over at its native
+    /// path, unchanged. Asked of Windows, never guessed from how the program was built.
+    fn two_registry_views(&self) -> SysResult<bool>;
+
     /// A value; `Ok(None)` when the value or its key is missing. Raw type and bytes exactly
-    /// (`RegQueryValueExW`), with no expansion of `REG_EXPAND_SZ`.
+    /// (`NtQueryValueKey`: `RegQueryValueExW` drops the last byte of a string of odd length),
+    /// with no expansion of `REG_EXPAND_SZ`.
     fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>>;
 
     /// Whether a link key (`REG_LINK`, made with `REG_OPTION_CREATE_LINK`) is on the key's way,
@@ -228,8 +235,9 @@ pub trait System {
     /// Whether a key exists and how much is directly in it; `Ok(None)` when missing.
     fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>>;
 
-    /// Writes a value (`RegSetValueExW`, the type and bytes as given), creating the key and any
-    /// missing keys above it (`RegCreateKeyExW`, default security).
+    /// Writes a value (`NtSetValueKey`, the type and bytes as given: `RegSetValueExW` may add a
+    /// NUL to a string that has none), creating the key and any missing keys above it
+    /// (`RegCreateKeyExW`, default security).
     fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()>;
 
     /// Removes a value. A missing value or key is [`ErrorKind::NotFound`].
@@ -250,8 +258,9 @@ pub trait System {
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
     /// Removes a key and everything under it, in the key's view: a recursive delete that opens
-    /// each subkey with `REG_OPTION_OPEN_LINK` (`RegOpenKeyExW`, then `RegDeleteKeyExW` deepest
-    /// first), so a symbolic link subkey is removed as a link and its target is never entered.
+    /// each subkey with `REG_OPTION_OPEN_LINK` (`RegOpenKeyExW` with `DELETE` access, then
+    /// `NtDeleteKey` on that handle, deepest first), so a symbolic link subkey is removed as a
+    /// link and its target is never entered.
     /// Not `RegDeleteTreeW`, which follows link subkeys. It may stop partway on an error; the
     /// engine compares what is left with the export.
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()>;
@@ -259,8 +268,11 @@ pub trait System {
     /// Writes an exported tree back at `key`: creates each key that is missing (`RegCreateKeyExW`
     /// with the tree's class, `REG_OPTION_VOLATILE` for a volatile one, and its security
     /// descriptor), writes each value of the tree over what is there.
-    /// Values and keys that are there but not in the tree are left. After an import of an export
-    /// into a key that is missing, the key is exactly the export.
+    /// Values and keys that are there but not in the tree are left. A key of the tree that is
+    /// already there (left by an earlier try that stopped partway) is given the tree's security
+    /// descriptor too, where it differs; its class and volatility can't change. After an import of
+    /// an export into a key that is missing, the key is exactly the export; after a retry of one
+    /// that stopped partway, too, but for those two.
     fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()>;
 
     // ---- Files and folders ----
@@ -274,15 +286,19 @@ pub trait System {
     /// 1. Walks from the volume's root to `path`, opening each folder relative to the one above
     ///    without following a link (`FILE_OPEN_REPARSE_POINT`): a reparse point anywhere on the
     ///    way, `path` included, is [`ErrorKind::AccessDenied`].
-    /// 2. Checks every folder from `%ProgramData%` (the first that standard accounts can't
-    ///    write) down to `path`: owner `SYSTEM`, `Administrators` or `TrustedInstaller`, and no
-    ///    entry granting anyone else a right to write, add, delete, change permissions or take
-    ///    ownership (a `Mister Cleaner` folder a standard program made first under
-    ///    `ProgramData` is its owner's). A missing folder is created on that handle, owned by
-    ///    `BUILTIN\Administrators`, with a protected DACL granting full control to `SYSTEM` and
-    ///    `Administrators` only. For `path` itself, the same for every folder and file in it
-    ///    that doesn't inherit. Anything else is [`ErrorKind::AccessDenied`] and nothing is
-    ///    changed: the engine doesn't open, and a person looks.
+    /// 2. Checks `%ProgramData%` and every folder below it down to `path`. `%ProgramData%`
+    ///    itself, where standard accounts may make files and folders on every Windows: owner
+    ///    `SYSTEM`, `Administrators` or `TrustedInstaller`, and no entry granting anyone else
+    ///    the right to rename or delete it, remove what it holds, change its permissions or
+    ///    take ownership. Each folder below it: the same owners, and no entry (inherit-only
+    ///    ones included) granting anyone else a right to write, add, delete, change
+    ///    permissions or take ownership (a `Mister Cleaner` folder a standard program made
+    ///    first under `ProgramData` is its owner's). A missing folder below it is created on
+    ///    that handle, owned by `BUILTIN\Administrators`, with a protected DACL granting full
+    ///    control to `SYSTEM` and `Administrators` only. For `path` itself, the same for every
+    ///    folder and file directly in it that doesn't only inherit its rule. Anything else is
+    ///    [`ErrorKind::AccessDenied`] and nothing is changed: the engine doesn't open, and a
+    ///    person looks.
     /// 3. Keeps the handles of `path` and of every folder above it open, without
     ///    `FILE_SHARE_DELETE`, for as long as the implementation lives (one per engine): none of
     ///    them can be renamed, removed or replaced by a junction while the engine works. With
@@ -331,12 +347,23 @@ pub trait System {
     fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String>;
 
     /// Sets the security descriptor of the file or folder at `path` to `sddl` exactly (owner,
-    /// group, DACL, protected as `sddl` says: `SetSecurityInfo` on a handle opened and checked
-    /// against `expected`, with `WRITE_DAC | WRITE_OWNER`). The engine sets a held item's to
-    /// [`HELD_SECURITY`] right after it moves it into the holding area, and puts its own back
-    /// before it moves it back. Only the item's own: what is inside a held folder keeps its
-    /// rights, and the engine acts on it only through [`System::delete_tree`]'s walk and the
-    /// folder's move back.
+    /// group, DACL, protected and auto-inherited as `sddl` says, its inherited entries as
+    /// given), on that item alone: `SetKernelObjectSecurity` (`NtSetSecurityObject`) on a
+    /// handle opened and checked against `expected`, with `WRITE_DAC | WRITE_OWNER`. Never
+    /// `SetSecurityInfo`, which passes inheritable entries down to what a folder holds and
+    /// takes them again from the folder it is in now (the holding area's). An owner Windows
+    /// refuses to an administrator (the system, TrustedInstaller, another account) is given
+    /// back with the right to restore (`SeRestorePrivilege`), as a backup program does. The
+    /// engine sets a held item's to [`HELD_SECURITY`] right after it moves it into the holding
+    /// area, and puts its own back before it moves it back. Only the item's own: what is
+    /// inside a held folder keeps its rights, and the engine acts on it only through
+    /// [`System::delete_tree`]'s walk and the folder's move back.
+    ///
+    /// The limit of a held item's lock: a program that opened the item, or something in it,
+    /// before it was locked keeps its handle; and what is inside a held folder with rights of
+    /// its own stays openable by its full path (Windows lets anyone pass through folders they
+    /// can't open). Neither lets a program steer the engine: a purge is anchored on the item's
+    /// identity and goes by handle, and an undo moves only the top item back.
     fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()>;
 
     /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist,
@@ -449,13 +476,23 @@ pub trait System {
 
     // ---- Restore points ----
 
-    /// Creates a restore point of the system drive (`SRSetRestorePointW`,
-    /// `BEGIN_SYSTEM_CHANGE` then `END_SYSTEM_CHANGE`, type `MODIFY_SETTINGS`) and returns its
-    /// sequence number. System Restore off is [`ErrorKind::Disabled`]. Windows 8 and later make
-    /// at most one restore point a day unless
+    /// Creates a restore point of the system drive (`SRSetRestorePointW`, type
+    /// `MODIFY_SETTINGS`, `BEGIN_SYSTEM_CHANGE` then `END_SYSTEM_CHANGE`) and returns its
+    /// sequence number. `SRSetRestorePointW` needs its caller's COM security opened to the
+    /// services System Restore calls back (`CoInitializeSecurity`, one setting for a whole
+    /// process; without it Windows 10 numbers a point it never makes), so the app asks a helper
+    /// copy of itself (`--restore-point`, no window). System Restore off is
+    /// [`ErrorKind::Disabled`].
+    ///
+    /// An implementation never reports a point it didn't make: a point counts only when System
+    /// Restore lists it, new, with its description. Windows 8 and later make at most one restore
+    /// point a day (unless
     /// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\SystemRestorePointCreationFrequency`
-    /// says otherwise: an implementation must not report a point it didn't make (it compares the
-    /// newest point System Restore lists before and after). It returns [`ErrorKind::Other`] then,
-    /// with "Windows made no new restore point (one a day)" as detail, and the caller decides.
+    /// says otherwise): Windows answers a second request that day with the number of a point
+    /// already listed, reported as skipped, [`ErrorKind::Other`] with "restore point skipped:
+    /// Windows allows one a day". A new number that System Restore still hasn't listed after
+    /// a few minutes is [`ErrorKind::Other`] with "Windows didn't list the restore point in
+    /// time". Either way the caller decides. What the person is told: the restore point is an
+    /// extra; the engine's journal and its exact undo are the way back either way.
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
 }

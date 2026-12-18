@@ -356,7 +356,7 @@ Never a path, key, value or error text. The journal has them (undo needs them); 
 engine's folder and never goes into a crash report.
 
 **The Windows side** is the `System` trait (`crates/changes/src/system.rs`), whose documentation
-is the contract its implementation in the app's `win32.rs` keeps: exact targets only, all or
+is the contract its implementation in the app (`Win32System`, `win32/changes.rs`) keeps: exact targets only, all or
 nothing where possible, "missing" as `Ok(None)`, Windows error codes, no elevation of its own,
 Unicode only, a moved folder's links moved as links, no restore point reported that Windows
 didn't make (it makes at most one a day), file operations on a handle checked against the
@@ -366,7 +366,34 @@ implementation is reviewed against, point by point, each with a VM test. Tests u
 (feature `fake`), an in-memory Windows
 with failures, crashes and other programs' steps (`before_op`, `after_op`) on demand.
 
-Still to do on the Windows side, by that contract: the `win32.rs` implementation itself; a
+**`Win32System`** (`crates/app/src/win32/changes.rs`, a part of `win32.rs`'s module kept in a
+file of its own) is that implementation. Files and folders are reached from their volume's root
+one name at a time, each opened relative to the folder above (`NtCreateFile` with a root
+directory) without following a link, so a junction swapped in anywhere on the way is refused
+rather than entered; every change is then made through the handle that was checked against the
+engine's file id (id, volume, final path, hard links): a move is a rename by handle into a
+destination reached the same way, a purge lists and deletes by handle, deepest first, links as
+links. Registry keys are opened one part at a time from their hive with `REG_OPTION_OPEN_LINK`,
+each part checked not to be a link key; values are read and written raw (`NtQueryValueKey`,
+`NtSetValueKey`: the `Reg*` calls change a string without its NUL), keys removed by handle
+deepest first. A security descriptor is set on the item alone (`SetKernelObjectSecurity`, an
+owner given back with the right to restore), so a held item's rule comes back exactly. The
+engine's folder is checked from `%ProgramData%` down (for `%ProgramData%` itself, only that
+others can't rename it or remove what it holds), made where missing for the Administrators and
+the system only, and held open without delete sharing while the engine lives. A restore point
+is asked of a helper run of the app itself (`mistercleaner --restore-point <description>`,
+no window, no console): `SRSetRestorePointW` needs its caller's COM security opened first
+(`CoInitializeSecurity`, one setting for a whole process, which the app itself never makes).
+The helper stays until the app lets it go: Windows finishes the point's snapshot for the
+process that asked, after it was ended, and drops it if that process is gone. It is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
+Windows' one-a-day limit is reported as skipped, and a point not listed in a few minutes as
+not listed in time, never as made. Its tests run on this PC
+in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%ProgramData%`,
+restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
+with the rest of the module.
+
+Still to do on the Windows side: services, scheduled tasks and app removal (they answer
+`Unsupported`, "not supported yet", so the engine refuses those changes in the preview); a
 holding folder per volume (admin-only) so files on other drives can be taken; running an
 account's uninstaller de-elevated instead of refusing it.
 
@@ -399,8 +426,9 @@ The app's own files:
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
+| `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 
-Outside `win32.rs` the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
+Outside `win32.rs` (with `win32/changes.rs`, part of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
 (the crash monitor's end-to-end test): it may use `unsafe` in the functions that do it, each
 marked `#[allow(unsafe_code)]` with a comment saying why.
