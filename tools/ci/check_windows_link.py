@@ -127,3 +127,32 @@ def without_changes(text):
         body = body[:start] + body[end:]
     return body, taken
 
+def patch_entry(pin):
+    """What Cargo.toml's [patch.crates-io] says for a pin."""
+    entry = {"git": FORK, "rev": pin["rev"]}
+    if pin["key"] != "windows-link":
+        entry["package"] = "windows-link"
+    return entry
+
+
+def check_pins(cargo_toml, cargo_lock, pins=PINS):
+    """Cargo.toml's patch and Cargo.lock's entries against FORK and each pin."""
+    problems = []
+    patches = tomllib.loads(cargo_toml).get("patch", {}).get("crates-io", {})
+    for pin in pins:
+        if patches.get(pin["key"]) != patch_entry(pin):
+            problems.append(f"Cargo.toml: [patch.crates-io] {pin['key']} is "
+                            f"{patches.get(pin['key'])!r}, want {patch_entry(pin)!r}")
+    for key, entry in patches.items():
+        named = entry.get("package", key) if isinstance(entry, dict) else key
+        if named == "windows-link" and key not in {p["key"] for p in pins}:
+            problems.append(f"Cargo.toml: [patch.crates-io] {key} isn't one of the pins here")
+    entries = [p for p in tomllib.loads(cargo_lock).get("package", [])
+               if p.get("name") == "windows-link"]
+    want = [{"name": "windows-link", "version": p["version"],
+             "source": f"git+{FORK}?rev={p['rev']}#{p['rev']}"} for p in pins]
+    key = lambda e: e.get("version", "")  # noqa: E731
+    if sorted(entries, key=key) != sorted(want, key=key):
+        problems.append(f"Cargo.lock: windows-link is {entries!r}, want only {want!r}")
+    return problems
+
