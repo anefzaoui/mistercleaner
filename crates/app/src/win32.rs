@@ -2927,6 +2927,31 @@ pub mod icon {
             looks_like_an_icon(&shell_image(&doc, 48).unwrap(), 48);
         }
 
+        /// A guard on the stack starts COM and its drop ends it; the shell's calls under it only
+        /// count up and down, and nothing is left behind when the thread's guard goes (no
+        /// thread-local keeps the apartment to its end).
+        #[test]
+        fn com_lives_as_long_as_the_guard_on_the_stack() {
+            std::thread::spawn(|| {
+                let outer = Com::init();
+                assert!(outer.started(), "a new thread has no apartment yet");
+                looks_like_an_icon(&shell_image(&notepad(), 32).unwrap(), 32);
+                let inner = Com::init();
+                assert!(!inner.started(), "the outer guard's apartment is used");
+                drop(inner);
+                drop(outer);
+                // Nothing left: the next guard starts the apartment anew.
+                let again = Com::init();
+                assert!(again.started(), "a call left COM started on the thread");
+                drop(again);
+                // A shell call without a guard of the caller's leaves nothing either.
+                looks_like_an_icon(&shell_image(&notepad(), 32).unwrap(), 32);
+                assert!(Com::init().started());
+            })
+            .join()
+            .unwrap();
+        }
+
         #[test]
         fn the_recycle_bins_stock_icon_comes_out_at_32_and_64_px() {
             let (file, index) = stock_location(SIID_RECYCLER).expect("a stock icon's location");
