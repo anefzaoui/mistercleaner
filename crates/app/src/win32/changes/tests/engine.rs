@@ -281,3 +281,34 @@ fn a_folder_above_swapped_for_a_junction_during_the_move_is_never_entered() {
     );
     assert_eq!(files_in(engine.holding_dir()), Vec::<PathBuf>::new());
 }
+
+/// The environment a crash test's child process finds its world in.
+const CRASH_ROOT: &str = "MCL_TEST_CRASH_ROOT";
+const CRASH_KEY: &str = "MCL_TEST_CRASH_KEY";
+
+/// The child of [`a_batch_cut_by_a_killed_process_is_recovered_and_undone`]: runs the batch and
+/// waits, before its second move, to be killed. Does nothing when run on its own.
+#[test]
+#[ignore = "run by a_batch_cut_by_a_killed_process_is_recovered_and_undone, in a process of its own"]
+fn crash_child() {
+    let (Some(root), Some(key)) = (std::env::var_os(CRASH_ROOT), std::env::var(CRASH_KEY).ok())
+    else {
+        return;
+    };
+    let w = World::borrowed(PathBuf::from(root), RegKey::new(RegRoot::CurrentUser, &key));
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let preview = engine.preview("Test", w.changes());
+    let marker = w.root().join("killed-here");
+    let mut moves = 0;
+    engine.system_mut().hook = Some(Box::new(move |what: &str, _: &Path| {
+        if what == "move_path" {
+            moves += 1;
+            if moves == 2 {
+                std::fs::write(&marker, b"").unwrap();
+                std::thread::sleep(Duration::from_secs(300));
+            }
+        }
+    }));
+    let _ = engine.run(&preview, &mut yes);
+    panic!("the parent test was to kill this process");
+}
