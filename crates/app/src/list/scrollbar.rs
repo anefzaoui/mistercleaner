@@ -216,3 +216,7 @@ fn auto_repeat(ui: &Ui, resp: &Response) -> bool {
     fire
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
