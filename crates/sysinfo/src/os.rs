@@ -904,6 +904,14 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
         tpm,
         hotfixes,
         membership,
+        antivirus,
+        defender,
+        update_times: sys.update_times().map(|t| crate::os_more::UpdateTimes {
+            checked_local: t.checked.and_then(|x| sys.local(x)),
+            installed_local: t.installed.and_then(|x| sys.local(x)),
+            ..t
+        }),
+        read_uptime_s: sys.uptime_ms() / 1000,
     }
 }
 
