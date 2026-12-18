@@ -173,3 +173,10 @@ pub fn restore_drives(entries: &[String]) -> Vec<String> {
     out
 }
 
+/// A FILETIME kept as 8 little-endian bytes (Defender's `SignaturesLastUpdated`), in seconds
+/// since 1970.
+pub fn filetime_bytes(b: &[u8]) -> Option<i64> {
+    let b: [u8; 8] = b.get(..8)?.try_into().ok()?;
+    crate::os::filetime_unix(u64::from_le_bytes(b))
+}
+
