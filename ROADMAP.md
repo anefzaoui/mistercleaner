@@ -31,6 +31,7 @@ changelog says.
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
     - ✅ Its review follow-ups: a refused profile folder set aside and made new instead of lost, backups and tools places held as the data folder is, a moved profile's real path hidden in the log ([#73](https://github.com/anefzaoui/mistercleaner/issues/73))
+    - ✅ Hardened after #79's review: the profile's places taken from the machine's list of profiles, not the account's own settings, and reached through held handles, never by a second look at the path; two copies starting together end in the same folder; tests that pass on any disk and leave no folder only an administrator can remove ([#83](https://github.com/anefzaoui/mistercleaner/issues/83), [#84](https://github.com/anefzaoui/mistercleaner/issues/84), [#85](https://github.com/anefzaoui/mistercleaner/issues/85))
   - 🔄 Signed update check and download (crate; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
   - ✅ CI runs what a change affects: the crates its files reach, with a build cache from main ([#63](https://github.com/anefzaoui/mistercleaner/issues/63))
     - ✅ Its review follow-ups: a patched-in crate runs every crate, more ways of reading a file are found, no failure issue for a cancelled run

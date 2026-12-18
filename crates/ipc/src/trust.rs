@@ -1,24 +1,30 @@
 //! Whether a folder can be trusted as Mister Cleaner's own (#13). Mister Cleaner always runs as
-//! administrator, while the places its data goes (`%APPDATA%`, a portable copy's folder) can be
-//! changed by any program of the user, unelevated. Such a program could put a link (a junction,
-//! a symbolic link, a mount point) where Mister Cleaner's folder goes, and the elevated app would
-//! then write its files wherever the link points. A folder that is, or passes through, such a
-//! link is refused.
+//! administrator, while the places its data goes (the profile's application data, a portable
+//! copy's folder) can be changed by any program of the user, unelevated. Such a program could put
+//! a link (a junction, a symbolic link, a mount point) where Mister Cleaner's folder goes, and the
+//! elevated app would then write its files wherever the link points. A folder that is, or passes
+//! through, such a link is refused.
 //!
 //! A link an administrator made and keeps is not such a link: a profile moved to another disk by a
 //! junction (`C:\Users\<name>`, or `C:\Users`, made elevated) and Windows' own links are owned
 //! by the Administrators, the system or TrustedInstaller (an owner an unelevated program can't
 //! give what it makes), give the user's programs no right to change or remove them, and sit in a
 //! folder that doesn't let them remove what it holds, so they can't be retargeted, or moved away
-//! for another to take their place. Who made a link isn't enough: one an administrator made in a
-//! folder of the user's could be moved where Mister Cleaner's folder goes. The app tells (win32.rs,
-//! through [`set_link_check`]); without it (tests, tools) every link is refused.
+//! for another to take their place. Where the account has no unelevated programs (the built-in
+//! Administrator, or UAC turned off: every program it runs is an administrator's), what an
+//! administrator makes may be owned by the account itself, and such a link is one too, judged
+//! then for programs that aren't administrators'. Who made a link isn't enough: one an
+//! administrator made in a folder of the user's could be moved where Mister Cleaner's folder goes.
+//! The app tells (win32.rs, through [`set_link_check`]); without it (tests, tools) every link is
+//! refused.
 //!
 //! What the check can't stop alone: a link put in place after it. The folder is checked when the
 //! data folder is chosen and again each time it is made or used ([`crate::private_dir`]); what
-//! closes the gap is the app's hold ([`crate::take_dir`]): the folder taken is held open so that
-//! it can't be renamed or removed, nor a folder above it moved, until the app ends, and is checked
-//! through that handle. Inside it, the access rule the elevated app gives the folders it makes
+//! closes the gap is the app's hold ([`crate::take_dir`]): the folder is reached from its drive
+//! through held handles, each name opened relative to the folder held before it and judged through
+//! its own handle (a link is followed only when an administrator keeps it, whenever it was put
+//! there, by walking its target the same way, #83), then held open so that it can't be renamed or
+//! removed, nor a folder above it moved, until the app ends, and is checked through that handle. Inside it, the access rule the elevated app gives the folders it makes
 //! (win32.rs) lets the user's unelevated programs read, not add, change or remove anything; the
 //! rule alone doesn't keep the folder itself in place, as the folder above it is theirs.
 

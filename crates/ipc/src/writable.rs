@@ -224,22 +224,23 @@ pub fn settle_own(what: &str, original: &Path, remembered: &mut Vec<Moved>) -> S
 }
 
 /// The places for a folder of Mister Cleaner's own (`sub`: `backups`...) when its data folder's
-/// can't be written: the per-user places of the system (Local, then Roaming application data),
-/// then the system's temporary folder. A data folder chosen with `MCL_DATA_DIR` (a test copy, a
-/// second setup) keeps out of the per-user ones, which are the installed copy's: the temporary
-/// folder only.
+/// can't be written: the profile's application data (Local, then Roaming: fixed places in the
+/// profile, as the data folder's, #83), then the system's temporary folder. A data folder chosen
+/// with `MCL_DATA_DIR` (a test copy, a second setup) keeps out of the per-user ones, which are the
+/// installed copy's: the temporary folder only.
 pub fn app_places(sub: &str) -> Vec<PathBuf> {
-    places_for(sub, crate::chosen_dir().is_some())
+    places_for(sub, crate::chosen_dir().is_some(), &crate::profile())
 }
 
-/// [`app_places`], for a data folder chosen with `MCL_DATA_DIR` (`chosen`) or not.
-fn places_for(sub: &str, chosen: bool) -> Vec<PathBuf> {
+/// [`app_places`], for a data folder chosen with `MCL_DATA_DIR` (`chosen`) or not, and the
+/// profile's places where `profile` says.
+fn places_for(sub: &str, chosen: bool, profile: &crate::Profile) -> Vec<PathBuf> {
     let mut places: Vec<PathBuf> = if chosen {
         Vec::new()
     } else {
-        [dirs::data_local_dir(), dirs::data_dir()]
+        crate::app_data(profile, crate::known_app_data)
             .into_iter()
-            .flatten()
+            .rev()
             .map(|d| d.join(OWN).join(sub))
             .collect()
     };
@@ -443,15 +444,37 @@ mod tests {
     /// places; otherwise they come first, the temporary folder last.
     #[test]
     fn a_chosen_data_folder_keeps_out_of_the_per_user_places() {
-        let chosen = places_for("tools", true);
+        let known = crate::Profile::Known;
+        let chosen = places_for("tools", true, &known);
         assert_eq!(
             chosen,
             [std::env::temp_dir().join(OWN).join("tools")],
             "the temporary folder only"
         );
-        let installed = places_for("tools", false);
+        let installed = places_for("tools", false, &known);
         assert!(installed.len() > chosen.len(), "{installed:?}");
         assert_eq!(installed.last(), chosen.last());
+    }
+
+    /// The per-user places are fixed places in the profile when the app knows it (#83), Local
+    /// first; none when it can't be found: the temporary folder only.
+    #[test]
+    fn the_per_user_places_are_in_the_profile() {
+        let profile = PathBuf::from(r"C:\Users\someone");
+        let data = profile.join("AppData");
+        let temp = std::env::temp_dir().join(OWN).join("tools");
+        assert_eq!(
+            places_for("tools", false, &crate::Profile::In(profile.clone())),
+            [
+                data.join("Local").join(OWN).join("tools"),
+                data.join("Roaming").join(OWN).join("tools"),
+                temp.clone()
+            ]
+        );
+        assert_eq!(
+            places_for("tools", false, &crate::Profile::Unknown("none".into())),
+            [temp]
+        );
     }
 
     /// A write that made the file and failed after: the file is removed all the same, and the

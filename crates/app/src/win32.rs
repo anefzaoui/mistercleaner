@@ -478,6 +478,21 @@ pub fn is_elevated() -> Option<bool> {
     Some(e.TokenIsElevated != 0)
 }
 
+/// Whether every program this account runs is an administrator's: this one is elevated, and its
+/// token is the account's only one (`TokenElevationTypeDefault`: no split token, as for the
+/// built-in Administrator, or with UAC turned off), so the account has no unelevated programs.
+/// False with a split token (`TokenElevationTypeFull`, the usual administrator), whose unelevated
+/// half runs the account's other programs, and when Windows doesn't say.
+fn admin_without_split_token() -> bool {
+    use windows_sys::Win32::Security::{TokenElevationType, TokenElevationTypeDefault};
+    let Some(buf) = Token::open().and_then(|t| t.info(TokenElevationType)) else {
+        return false;
+    };
+    // SAFETY: GetTokenInformation wrote a TOKEN_ELEVATION_TYPE (an i32) at the buffer's start.
+    let kind = unsafe { *(buf.as_ptr() as *const i32) };
+    kind == TokenElevationTypeDefault && is_elevated() == Some(true)
+}
+
 /// A string Windows allocated (LocalAlloc), read and freed.
 ///
 /// # Safety
@@ -511,6 +526,113 @@ fn user_sid() -> Option<String> {
     }
     // SAFETY: the string ConvertSidToStringSidW allocated, used only here.
     Some(unsafe { take_local_string(s) })
+}
+
+/// mcl-ipc's profile folder (`set_profile_folder`, startup.rs): the folder of this account's
+/// profile, from the machine's list of profiles (`ProfileImagePath` under
+/// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\<SID>`, by the account's SID
+/// from this process's token), which only administrators can change. Not the account's known
+/// folders: those come from its own settings (`User Shell Folders` in HKCU), which any of its
+/// programs can point elsewhere, unelevated (#83). The value is expanded here, by the system's own
+/// folder for `%SystemDrive%` and `%SystemRoot%` (as older systems write it), never by the
+/// environment, which the account's programs can set too: any other variable is refused. Why
+/// not, in words for the log.
+pub fn profile_dir() -> Result<std::path::PathBuf, String> {
+    let sid = user_sid().ok_or("this account's SID wasn't given")?;
+    let key = format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid}");
+    let raw = reg_value_unexpanded(&key, "ProfileImagePath")
+        .ok_or("the machine's list of profiles has no folder for this account")?;
+    let system = system_dir().ok_or("the system's folder wasn't given")?;
+    expand_system(&raw, &system)
+}
+
+/// A REG_SZ or REG_EXPAND_SZ value under HKEY_LOCAL_MACHINE as it is written, `%...%` left as they
+/// are; None when it isn't there or can't be read.
+fn reg_value_unexpanded(key: &str, value: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
+    use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ};
+    let (k, v) = (wide(key), wide(value));
+    let mut buf = vec![0u16; 260];
+    loop {
+        let mut len = (buf.len() * 2) as u32;
+        // SAFETY: k and v are NUL-terminated; buf is `len` bytes long and outlives the call.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE as HKEY,
+                k.as_ptr(),
+                v.as_ptr(),
+                RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        match r {
+            0 => {
+                let n = (len as usize / 2).saturating_sub(1);
+                return Some(String::from_utf16_lossy(&buf[..n.min(buf.len())]));
+            }
+            ERROR_MORE_DATA if buf.len() < 32_768 => buf.resize((len as usize).div_ceil(2) + 1, 0),
+            _ => return None,
+        }
+    }
+}
+
+/// The system's own folder (`C:\Windows`), from the system (`GetSystemWindowsDirectoryW`), not
+/// from the environment.
+fn system_dir() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+    let mut buf = vec![0u16; 260];
+    // SAFETY: `buf` holds `buf.len()` characters.
+    let n = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    Some(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &buf[..n],
+    )))
+}
+
+/// A profile's folder as the list of profiles writes it (`raw`), with `%SystemDrive%` and
+/// `%SystemRoot%` (or `%windir%`, any case) given by `system`, the system's own folder: the full
+/// path; else why not (another variable, a path that isn't full).
+fn expand_system(raw: &str, system: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let system_text = system.to_string_lossy();
+    let drive = system_text
+        .get(..2)
+        .filter(|d| d.ends_with(':'))
+        .ok_or("the system's folder has no drive")?;
+    let mut out = String::new();
+    let mut rest = raw.trim();
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = after
+            .find('%')
+            .ok_or_else(|| format!("its folder in the list of profiles has a lone `%`: {raw}"))?;
+        let name = &after[..end];
+        if name.eq_ignore_ascii_case("SystemDrive") {
+            out.push_str(drive);
+        } else if name.eq_ignore_ascii_case("SystemRoot") || name.eq_ignore_ascii_case("windir") {
+            out.push_str(&system_text);
+        } else {
+            return Err(format!(
+                "its folder in the list of profiles names `%{name}%`, which is only the system's \
+                 to give: {raw}"
+            ));
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    let path = std::path::PathBuf::from(out);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Err(format!(
+            "its folder in the list of profiles isn't a full path: {raw}"
+        ))
+    }
 }
 
 /// The access rule (SDDL) of every folder MCL makes (#13): protected, so nothing is inherited
@@ -572,57 +694,50 @@ fn make_private_dir_with(
 
 /// The missing folders of `dir`, each made with the access rule `sddl`.
 fn make_dirs_ruled(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    };
-    let rule = wide(sddl);
-    let mut sd = std::ptr::null_mut();
-    // SAFETY: a NUL-terminated rule; `sd` receives a LocalAlloc'd descriptor, freed below.
-    let made = unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            rule.as_ptr(),
-            SDDL_REVISION_1,
-            &mut sd,
-            std::ptr::null_mut(),
-        )
-    };
-    if made == 0 {
-        return Err(std::io::Error::last_os_error());
+    make_dirs_with(dir, &Descriptor::of(sddl)?)
+}
+
+/// A security descriptor made from an access rule (SDDL), freed when dropped.
+struct Descriptor(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR);
+
+impl Descriptor {
+    fn of(sddl: &str) -> std::io::Result<Descriptor> {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+        };
+        let rule = wide(sddl);
+        let mut sd = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated rule; `sd` receives a LocalAlloc'd descriptor, owned below.
+        let made = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                rule.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                std::ptr::null_mut(),
+            )
+        };
+        if made == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Descriptor(sd))
     }
-    let result = make_dirs_with(dir, sd);
-    // SAFETY: the descriptor allocated above, no longer used.
-    unsafe { windows_sys::Win32::Foundation::LocalFree(sd) };
-    result
+}
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor `of` allocated, freed once.
+        unsafe { windows_sys::Win32::Foundation::LocalFree(self.0) };
+    }
 }
 
 /// The missing folders of `dir` (topmost first), each made with the security descriptor `sd`.
-fn make_dirs_with(
-    dir: &std::path::Path,
-    sd: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR,
-) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
-    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+fn make_dirs_with(dir: &std::path::Path, sd: &Descriptor) -> std::io::Result<()> {
     let missing: Vec<&std::path::Path> = dir
         .ancestors()
         .take_while(|p| !p.as_os_str().is_empty() && std::fs::symlink_metadata(p).is_err())
         .collect();
     for part in missing.into_iter().rev() {
-        let path: Vec<u16> = part.as_os_str().encode_wide().chain(Some(0)).collect();
-        let sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: sd,
-            bInheritHandle: 0,
-        };
-        // SAFETY: a NUL-terminated path; `sa` and its descriptor outlive the call.
-        if unsafe { CreateDirectoryW(path.as_ptr(), &sa) } == 0 {
-            let e = std::io::Error::last_os_error();
-            // Made in between (another start): left as it is.
-            if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
-                return Err(e);
-            }
-        }
+        make_one(part, sd)?;
     }
     Ok(())
 }
@@ -652,12 +767,42 @@ const ADMIN_OWNERS: [&str; 3] = [
     "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
 ];
 
+/// Whose programs an entry's rights are judged for, so that they can't change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Others {
+    /// The account's unelevated programs ([`user_programs_token`]).
+    UserPrograms,
+    /// Programs that aren't administrators' (other accounts'): where the account's own programs
+    /// all are ([`admin_without_split_token`]), the account itself is left out as well.
+    NotAdmins,
+}
+
+/// Whether a link owned by `owner` (a SID) can only have been made by an administrator, and whose
+/// programs to judge its rights for then: owned by the Administrators, the system or
+/// TrustedInstaller ([`ADMIN_OWNERS`]); or by this account itself (`own`) where every program it
+/// runs is an administrator's (`no_split`, [`admin_without_split_token`]): the built-in
+/// Administrator, UAC turned off, or the "default owner: the object's creator" policy, where what
+/// an administrator makes is owned by the account. Never with a split token: the account's
+/// unelevated programs own what they make by the same SID.
+fn kept_owner(owner: &str, own: Option<&str>, no_split: bool) -> Option<Others> {
+    if ADMIN_OWNERS.contains(&owner) {
+        Some(Others::UserPrograms)
+    } else if no_split && own == Some(owner) {
+        Some(Others::NotAdmins)
+    } else {
+        None
+    }
+}
+
 /// The account's unelevated programs, as a token: a copy of this process's token in which the
 /// Administrators only deny, with no privilege, no more than medium integrity and the account as
 /// the owner of what it makes, as Windows gives the programs a user starts. `level`:
-/// identification to check access with it, impersonation to act as it (tests).
+/// identification to check access with it, impersonation to act as it (tests). For
+/// [`Others::NotAdmins`] (identification only), the account only denies too: what is left is
+/// what programs that aren't administrators' are given through the groups they share.
 fn user_programs_token(
     level: windows_sys::Win32::Security::SECURITY_IMPERSONATION_LEVEL,
+    others: Others,
 ) -> Option<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Security::{
@@ -686,6 +831,12 @@ fn user_programs_token(
     };
     let mut admins = sid(WinBuiltinAdministratorsSid)?;
     let mut medium = sid(WinMediumLabelSid)?;
+    let user = Token::open()?.info(windows_sys::Win32::Security::TokenUser)?;
+    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start; its SID points into
+    // the same buffer, alive until the end.
+    let user_sid = unsafe { &*(user.as_ptr() as *const windows_sys::Win32::Security::TOKEN_USER) }
+        .User
+        .Sid;
     let mut raw = std::ptr::null_mut();
     // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned right after.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &mut raw) }
@@ -695,18 +846,29 @@ fn user_programs_token(
     }
     // SAFETY: a handle just opened, owned once.
     let process = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let disable = SID_AND_ATTRIBUTES {
-        Sid: admins.as_mut_ptr().cast(),
-        Attributes: 0,
+    let disable = [
+        SID_AND_ATTRIBUTES {
+            Sid: admins.as_mut_ptr().cast(),
+            Attributes: 0,
+        },
+        SID_AND_ATTRIBUTES {
+            Sid: user_sid,
+            Attributes: 0,
+        },
+    ];
+    let disabled = match others {
+        Others::UserPrograms => 1,
+        Others::NotAdmins => 2,
     };
     let mut raw = std::ptr::null_mut();
-    // SAFETY: the process token; `disable` and the SID it points to outlive the call.
+    // SAFETY: the process token; `disable` (`disabled` entries of it) and the SIDs it points to
+    // outlive the call.
     let made = unsafe {
         CreateRestrictedToken(
             std::os::windows::io::AsRawHandle::as_raw_handle(&process),
             DISABLE_MAX_PRIVILEGE,
-            1,
-            &disable,
+            disabled,
+            disable.as_ptr(),
             0,
             std::ptr::null(),
             0,
@@ -757,14 +919,12 @@ fn user_programs_token(
     if set == 0 {
         return None;
     }
-    let user = Token::open()?.info(windows_sys::Win32::Security::TokenUser)?;
-    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start; its SID points into
-    // the same buffer, alive until the end.
-    let owner = windows_sys::Win32::Security::TOKEN_OWNER {
-        Owner: unsafe { &*(user.as_ptr() as *const windows_sys::Win32::Security::TOKEN_USER) }
-            .User
-            .Sid,
-    };
+    if others == Others::NotAdmins {
+        // Only checked with: what it would own doesn't matter (nor may an account that only
+        // denies own anything).
+        return Some(token);
+    }
+    let owner = windows_sys::Win32::Security::TOKEN_OWNER { Owner: user_sid };
     // SAFETY: the copy, opened to adjust; `owner` and its SID outlive the call.
     let set = unsafe {
         SetTokenInformation(
@@ -794,6 +954,16 @@ fn open_entry_for(
     more: u32,
     share: u32,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    open_with(path, more, share, false)
+}
+
+/// [`open_entry_for`], a link at `path` itself followed when `follow`.
+fn open_with(
+    path: &std::path::Path,
+    more: u32,
+    share: u32,
+    follow: bool,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
@@ -802,6 +972,11 @@ fn open_entry_for(
         FILE_READ_ATTRIBUTES, OPEN_EXISTING, READ_CONTROL,
     };
     let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let flags = if follow {
+        FILE_FLAG_BACKUP_SEMANTICS
+    } else {
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+    };
     // SAFETY: a NUL-terminated path; the handle is owned right after.
     let h = unsafe {
         CreateFileW(
@@ -810,7 +985,7 @@ fn open_entry_for(
             share,
             std::ptr::null(),
             OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            flags,
             std::ptr::null_mut(),
         )
     };
@@ -868,6 +1043,11 @@ fn owner_of(h: &std::os::windows::io::OwnedHandle) -> Option<String> {
 /// grants their token ([`user_programs_token`]) by the entry's owner, rule and integrity label.
 /// None when it can't be told.
 fn user_programs_rights(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
+    programs_rights(h, Others::UserPrograms)
+}
+
+/// [`user_programs_rights`], for the programs `others` says.
+fn programs_rights(h: &std::os::windows::io::OwnedHandle, others: Others) -> Option<u32> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
@@ -880,7 +1060,7 @@ fn user_programs_rights(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
     };
     /// Every right the rule grants.
     const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
-    let token = user_programs_token(SecurityIdentification)?;
+    let token = user_programs_token(SecurityIdentification, others)?;
     let mut sd = std::ptr::null_mut();
     // SAFETY: an open handle with READ_CONTROL; `sd` is LocalAlloc'd, freed below.
     let r = unsafe {
@@ -935,26 +1115,539 @@ fn user_programs_rights(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
 /// Administrators, the system or TrustedInstaller (an owner an unelevated program can't give what
 /// it makes), giving those programs no right to change, retarget or remove it, in a folder that
 /// gives them no right to remove what it holds (so it can't be moved away and another put in its
-/// place). A profile moved to another disk by an administrator, and Windows' own links, are such
+/// place). Where the account has no unelevated programs (every one it runs is an administrator's,
+/// [`admin_without_split_token`]), a link the account owns is one too, judged then for programs
+/// that aren't administrators' ([`kept_owner`]). A profile moved to another disk by an administrator, and Windows' own links, are such
 /// links; a link an administrator made in the user's own folders isn't. False when it can't be
 /// told.
 pub fn link_kept_by_admin(path: &std::path::Path) -> bool {
-    use windows_sys::Win32::Storage::FileSystem::FILE_DELETE_CHILD;
     let Ok(link) = open_entry(path, SHARE_ALL) else {
         return false;
     };
-    if !owner_of(&link).is_some_and(|o| ADMIN_OWNERS.contains(&o.as_str())) {
+    let parent = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(parent) => match open_entry(parent, SHARE_ALL) {
+            Ok(h) => Some(h),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    link_kept(&link, parent.as_ref())
+}
+
+/// [`link_kept_by_admin`] for the link open as `link` (itself, not where it points), in the folder
+/// open as `parent` (none: a drive's own folder).
+fn link_kept(
+    link: &std::os::windows::io::OwnedHandle,
+    parent: Option<&std::os::windows::io::OwnedHandle>,
+) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::FILE_DELETE_CHILD;
+    let Some(owner) = owner_of(link) else {
+        return false;
+    };
+    let no_split = || !ADMIN_OWNERS.contains(&owner.as_str()) && admin_without_split_token();
+    let Some(others) = kept_owner(&owner, user_sid().as_deref(), no_split()) else {
+        return false;
+    };
+    if programs_rights(link, others).is_none_or(|r| r & CHANGE_RIGHTS != 0) {
         return false;
     }
-    if user_programs_rights(&link).is_none_or(|r| r & CHANGE_RIGHTS != 0) {
-        return false;
+    parent.is_none_or(|h| programs_rights(h, others).is_some_and(|r| r & FILE_DELETE_CHILD == 0))
+}
+
+/// What an open entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Folder,
+    /// A junction, symbolic link or mount point (any reparse point).
+    Link,
+    File,
+}
+
+/// What the entry open as `h` is.
+fn entry_kind(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<Kind> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        GetFileInformationByHandle,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    match path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        Some(parent) => open_entry(parent, SHARE_ALL)
-            .ok()
-            .and_then(|h| user_programs_rights(&h))
-            .is_some_and(|r| r & FILE_DELETE_CHILD == 0),
-        None => true,
+    Ok(
+        if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            Kind::Link
+        } else if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            Kind::Folder
+        } else {
+            Kind::File
+        },
+    )
+}
+
+/// The folder at `path` opened to be held while the handle lives (listed, shared for reading and
+/// writing, not for deleting: no one can rename or remove it meanwhile); a link at `path` itself
+/// followed when `follow`, else opened as the link.
+fn open_dir(
+    path: &std::path::Path,
+    follow: bool,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    open_with(
+        path,
+        FILE_LIST_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        follow,
+    )
+}
+
+/// The path of `name` in the folder open as `here`: the path Windows gives that folder (its final
+/// path, `\\?\` kept), then the name; a volume with no drive letter is named by its GUID. For the
+/// log and the tests' hook only: the walk opens nothing by it ([`open_beneath`] does, relative to
+/// the handle), as a link put on a folder above since would send it elsewhere.
+fn beneath(
+    here: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::{VOLUME_NAME_DOS, VOLUME_NAME_GUID};
+    let mut path =
+        final_path_as(here, VOLUME_NAME_DOS).or_else(|_| final_path_as(here, VOLUME_NAME_GUID))?;
+    if path.last() != Some(&u16::from(b'\\')) {
+        path.push(u16::from(b'\\'));
+    }
+    path.extend(name.encode_wide());
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &path,
+    )))
+}
+
+/// The entry `name` in the folder open as `here`, opened relative to that handle (NtCreateFile with
+/// the handle as its root directory): only the name is looked up, in that very folder, so no path
+/// text is read again and no link above it (one put on a held folder since, say) is followed. A
+/// link at `name` itself is opened as the link. Held as [`open_dir`] holds (listed, shared for
+/// reading and writing, not for deleting). `make`: the folder is made, with that security
+/// descriptor, and fails as `ERROR_ALREADY_EXISTS` when something has the name already.
+fn open_beneath(
+    here: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+    make: Option<&Descriptor>,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
+    };
+    use windows_sys::Win32::Foundation::{
+        OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, READ_CONTROL, SYNCHRONIZE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    let mut wide: Vec<u16> = name.encode_wide().collect();
+    let bytes = u16::try_from(wide.len() * 2)
+        .map_err(|_| std::io::Error::other("a name too long for a folder"))?;
+    let object = UNICODE_STRING {
+        Length: bytes,
+        MaximumLength: bytes,
+        Buffer: wide.as_mut_ptr(),
+    };
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: here.as_raw_handle(),
+        ObjectName: &object,
+        Attributes: OBJ_CASE_INSENSITIVE,
+        SecurityDescriptor: make.map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
+        SecurityQualityOfService: std::ptr::null(),
+    };
+    let (disposition, options, kind) = match make {
+        Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
+        None => (FILE_OPEN, 0, 0),
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut h = std::ptr::null_mut();
+    // SAFETY: `attributes`, the name and the descriptor it points to outlive the call; `h`
+    // receives a handle, owned right after.
+    let status = unsafe {
+        NtCreateFile(
+            &mut h,
+            READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY | SYNCHRONIZE,
+            &attributes,
+            &mut status_block,
+            std::ptr::null(),
+            kind,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            disposition,
+            options | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(std::io::Error::from_raw_os_error(code as i32));
+    }
+    // SAFETY: a handle just opened, owned once.
+    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// Whether the entry open as `child` is right in the folder open as `parent`, by the paths Windows
+/// gives both now (the same form for both: with a drive letter, or the volume's GUID).
+fn is_in(
+    child: &std::os::windows::io::OwnedHandle,
+    parent: &std::os::windows::io::OwnedHandle,
+) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{VOLUME_NAME_DOS, VOLUME_NAME_GUID};
+    let slash = u16::from(b'\\');
+    for volume in [VOLUME_NAME_DOS, VOLUME_NAME_GUID] {
+        if let (Ok(c), Ok(p)) = (final_path_as(child, volume), final_path_as(parent, volume)) {
+            let p = p.strip_suffix(&[slash]).unwrap_or(&p);
+            return c.len() > p.len() + 1
+                && c.starts_with(p)
+                && c[p.len()] == slash
+                && !c[p.len() + 1..].contains(&slash);
+        }
+    }
+    false
+}
+
+/// Where the link open as `h` (itself) leads, read from the link (its reparse data, not a path
+/// looked up again): a full path. A junction or mount point leads to a folder by its full path
+/// (`\??\C:\…`, or a volume by its GUID); a symbolic link may too. Refused: a link of another
+/// kind, a symbolic link to a place relative to its own, a target given by a device's name.
+fn link_target(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    const FSCTL_GET_REPARSE_POINT: u32 = 0x0009_00A8;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const IO_REPARSE_TAG_SYMLINK: u32 = 0xA000_000C;
+    const SYMLINK_FLAG_RELATIVE: u32 = 1;
+    let other = |why: &str| std::io::Error::other(why.to_owned());
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut got = 0u32;
+    // SAFETY: an open handle; `buf` outlives the call and its length is given; no input.
+    let ok = unsafe {
+        DeviceIoControl(
+            h.as_raw_handle(),
+            FSCTL_GET_REPARSE_POINT,
+            std::ptr::null(),
+            0,
+            buf.as_mut_ptr().cast(),
+            buf.len() as u32,
+            &mut got,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    buf.truncate(got as usize);
+    let u16_at = |i: usize| buf.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |i: usize| {
+        buf.get(i..i + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let short = || other("its reparse data is cut short");
+    let names = match u32_at(0).ok_or_else(short)? {
+        IO_REPARSE_TAG_MOUNT_POINT => 16,
+        IO_REPARSE_TAG_SYMLINK => {
+            if u32_at(16).ok_or_else(short)? & SYMLINK_FLAG_RELATIVE != 0 {
+                return Err(other("a symbolic link to a place relative to its own"));
+            }
+            20
+        }
+        _ => return Err(other("a link of a kind that isn't followed")),
+    };
+    let start = names + usize::from(u16_at(8).ok_or_else(short)?);
+    let len = usize::from(u16_at(10).ok_or_else(short)?);
+    let name: Vec<u16> = buf
+        .get(start..start + len)
+        .ok_or_else(short)?
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
+        .collect();
+    let path = nt_to_full(&name).ok_or_else(|| other("a target given by a device's name"))?;
+    Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+        &path,
+    )))
+}
+
+/// A link's target as Windows keeps it (`\??\C:\…`, `\??\UNC\server\share\…`,
+/// `\??\Volume{…}\…`) as a full path a program opens (`C:\…`, `\\server\share\…`,
+/// `\\?\Volume{…}\…`); None for another form (a device's name).
+fn nt_to_full(name: &[u16]) -> Option<Vec<u16>> {
+    let text: Vec<u16> = r"\??\".encode_utf16().collect();
+    let rest = name.strip_prefix(text.as_slice())?;
+    let lower = |c: u16| u8::try_from(c).map_or(c, |b| u16::from(b.to_ascii_lowercase()));
+    let starts = |with: &str| {
+        let with: Vec<u16> = with.encode_utf16().collect();
+        rest.len() >= with.len() && rest.iter().zip(&with).all(|(a, b)| lower(*a) == lower(*b))
+    };
+    let full = if starts(r"UNC\") {
+        r"\\"
+            .encode_utf16()
+            .chain(rest[4..].iter().copied())
+            .collect()
+    } else if starts("Volume{") {
+        r"\\?\".encode_utf16().chain(rest.iter().copied()).collect()
+    } else if rest.len() >= 3 && rest[1] == u16::from(b':') && rest[2] == u16::from(b'\\') {
+        rest.to_vec()
+    } else {
+        return None;
+    };
+    Some(full)
+}
+
+/// The folder `path` made, with the security descriptor `sd`; one there already (made at the
+/// same moment by another copy) is left as it is.
+fn make_one(path: &std::path::Path, sd: &Descriptor) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let sa = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: sd.0,
+        bInheritHandle: 0,
+    };
+    // SAFETY: a NUL-terminated path; `sa` and its descriptor outlive the call.
+    if unsafe { CreateDirectoryW(wide_path.as_ptr(), &sa) } == 0 {
+        let e = std::io::Error::last_os_error();
+        if e.raw_os_error() != Some(ERROR_ALREADY_EXISTS as i32) {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Whether `e` says the entry isn't there (nor, maybe, the folder it would be in).
+fn missing(e: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+    [ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND]
+        .map(|c| Some(c as i32))
+        .contains(&e.raw_os_error())
+}
+
+/// The folder `dir` reached through held handles, made where it is missing when `make` gives the
+/// rule (SDDL) to make it with: every check is made on the handle of what was really opened,
+/// never on a second look at the path's text (#83).
+///
+/// From the root of `dir` (its drive or share), each name on the way is opened relative to the
+/// handle of the folder before it ([`open_beneath`]: only the name is looked up, in that very
+/// folder, so no link above it is followed), a link not followed, and held until the walk is over:
+/// once held, neither it nor a folder above it can be renamed, so nothing on the way can be
+/// replaced by a link. A folder held while it is empty could still be made a link itself; once
+/// the next one is opened in it, it can't be, and it is checked again then: still a plain folder,
+/// with the next one in it ([`is_in`]). A link on the way is judged through its own handle and its
+/// folder's ([`link_kept`]): followed when an administrator made it and keeps it, else refused,
+/// whenever it was put there (a junction swapped in after the path's text was checked is caught
+/// here). A kept link is followed by walking its target ([`link_target`], read from the link) the
+/// same way, from its root, each folder on it held and judged. A file on the way is refused. A missing folder is made in the folder held before it,
+/// relative to its handle, with `make`'s rule; one made at the same moment by another copy is
+/// taken and judged as any other.
+///
+/// `step` is called with each path once it is held and, before the last, judged (tests: something
+/// tried meanwhile). The handle given is the last folder's, opened with a link not followed and not
+/// yet judged ([`hold_with`] does). Refused: why, in words for the log, and whether only because
+/// something on the way was open in another program that doesn't share it ([`busy`]).
+fn walk(
+    dir: &std::path::Path,
+    make: Option<&str>,
+    step: &mut dyn FnMut(&std::path::Path),
+) -> Result<std::os::windows::io::OwnedHandle, mcl_ipc::Refused> {
+    let full = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+    let mut walk = Walk {
+        full: &full,
+        rule: None,
+        step,
+        way: Vec::new(),
+        links: 0,
+    };
+    walk.rule = make
+        .map(Descriptor::of)
+        .transpose()
+        .map_err(|e| walk.refused(format!("can't be made (its access rule: {e})")))?;
+    walk.to(&full, true)
+}
+
+/// The most links a walk follows, one leading to another included (a data folder needs one at
+/// most: a profile moved to another disk).
+const MOST_LINKS: u32 = 8;
+
+/// A walk to a folder through held handles ([`walk`]).
+struct Walk<'a> {
+    /// The path asked for, as the log shows it.
+    full: &'a std::path::Path,
+    /// The rule a missing folder is made with; none: nothing is made.
+    rule: Option<Descriptor>,
+    step: &'a mut dyn FnMut(&std::path::Path),
+    /// What the walk has opened on the way, held until it is over.
+    way: Vec<std::os::windows::io::OwnedHandle>,
+    /// The links followed so far.
+    links: u32,
+}
+
+impl Walk<'_> {
+    fn refused(&self, why: String) -> mcl_ipc::Refused {
+        mcl_ipc::Refused {
+            why: format!("{} {why}: not used", self.full.display()),
+            busy: false,
+        }
+    }
+
+    fn reached(&self, at: &std::path::Path, last: bool, e: &std::io::Error) -> mcl_ipc::Refused {
+        mcl_ipc::Refused {
+            why: if last {
+                format!("{} {}: not used", self.full.display(), not_opened(e))
+            } else {
+                format!(
+                    "{} can't be reached: {} {}: not used",
+                    self.full.display(),
+                    at.display(),
+                    not_opened(e)
+                )
+            },
+            busy: busy(e),
+        }
+    }
+
+    /// The folder at `path` (a full path), from its root, each name opened relative to the folder
+    /// held before it ([`open_beneath`]) and made there where it is missing. When `end`, `path` is
+    /// the folder asked for: its last entry is given as opened, not judged. Else (a link's target)
+    /// every folder on it is judged, the last too.
+    fn to(
+        &mut self,
+        path: &std::path::Path,
+        end: bool,
+    ) -> Result<std::os::windows::io::OwnedHandle, mcl_ipc::Refused> {
+        use std::os::windows::ffi::OsStrExt;
+        use std::path::Component;
+        use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        let mut parts = path.components().peekable();
+        let mut root = std::path::PathBuf::new();
+        for _ in 0..2 {
+            match parts.next() {
+                Some(part @ (Component::Prefix(_) | Component::RootDir)) => root.push(part),
+                _ if end => return Err(self.refused("is not a full path".into())),
+                _ => {
+                    return Err(self.refused(format!(
+                        "passes through a link that leads to {}, not a full path",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        let mut here = open_dir(&root, true).map_err(|e| self.reached(&root, false, &e))?;
+        while let Some(part) = parts.next() {
+            let Component::Normal(name) = part else {
+                return Err(self.refused("has `.` or `..` in its path".into()));
+            };
+            if name.encode_wide().any(|c| c == u16::from(b':')) {
+                return Err(self.refused("has a `:` in a folder's name".into()));
+            }
+            let last = end && parts.peek().is_none();
+            let at = beneath(&here, name).map_err(|e| {
+                self.refused(format!("can't be reached (a folder on its way: {e})"))
+            })?;
+            // As the log shows it: without `\\?\`.
+            let shown = {
+                use std::os::windows::ffi::OsStringExt;
+                let wide: Vec<u16> = at.as_os_str().encode_wide().collect();
+                std::path::PathBuf::from(std::ffi::OsString::from_wide(&plain(&wide)))
+            };
+            // The folder held is still a plain folder, and what was opened is in it: a link put on
+            // it while it was empty is caught here, whether the name could then be opened in it or
+            // not (once something is in it, no link can be put on it).
+            let changed = |walk: &Self| {
+                walk.refused(format!(
+                    "can't be reached: {} was changed into a link while it was walked",
+                    shown.parent().unwrap_or(&shown).display()
+                ))
+            };
+            let still = |next: Option<&std::os::windows::io::OwnedHandle>| {
+                entry_kind(&here).ok() == Some(Kind::Folder) && next.is_none_or(|n| is_in(n, &here))
+            };
+            let next = match open_beneath(&here, name, None) {
+                Err(e) if missing(&e) && self.rule.is_some() => {
+                    match open_beneath(&here, name, self.rule.as_ref()) {
+                        // Made at the same moment by another copy: taken and judged as any other.
+                        Err(e) if e.raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32) => {
+                            open_beneath(&here, name, None)
+                        }
+                        Err(_) if !still(None) => return Err(changed(self)),
+                        Err(e) => {
+                            return Err(
+                                self.refused(format!("can't be made ({}: {e})", shown.display()))
+                            );
+                        }
+                        made => made,
+                    }
+                }
+                opened => opened,
+            };
+            let next = match next {
+                Ok(next) if still(Some(&next)) => next,
+                Err(e) if still(None) => return Err(self.reached(&shown, last, &e)),
+                _ => return Err(changed(self)),
+            };
+            let next = if last {
+                next
+            } else {
+                match entry_kind(&next) {
+                    Ok(Kind::Folder) => next,
+                    Ok(Kind::Link) if link_kept(&next, Some(&here)) => {
+                        self.links += 1;
+                        if self.links > MOST_LINKS {
+                            return Err(self.refused("passes through too many links".into()));
+                        }
+                        let target = link_target(&next).map_err(|e| {
+                            self.refused(format!(
+                                "passes through a link at {} that isn't followed ({e})",
+                                shown.display()
+                            ))
+                        })?;
+                        self.way.push(next);
+                        self.to(&target, false)?
+                    }
+                    Ok(Kind::Link) => {
+                        return Err(self.refused(format!(
+                            "passes through a link at {} (a junction, symbolic link or mount \
+                             point) an administrator doesn't keep",
+                            shown.display()
+                        )));
+                    }
+                    Ok(Kind::File) => {
+                        return Err(self.refused(format!(
+                            "passes through {}, which is not a folder",
+                            shown.display()
+                        )));
+                    }
+                    Err(e) => {
+                        return Err(self.refused(format!(
+                            "can't be reached: {} can't be looked at ({e})",
+                            shown.display()
+                        )));
+                    }
+                }
+            };
+            (self.step)(&at);
+            self.way.push(std::mem::replace(&mut here, next));
+        }
+        Ok(here)
     }
 }
 
@@ -962,18 +1655,41 @@ pub fn link_kept_by_admin(path: &std::path::Path) -> bool {
 static HELD: std::sync::Mutex<Vec<std::os::windows::io::OwnedHandle>> =
     std::sync::Mutex::new(Vec::new());
 
-/// mcl-ipc's folder hold (`set_folder_hold`, startup.rs): the folder `dir` checked and held open
-/// until the app ends ([`hold`]: it can't be renamed, removed or replaced meanwhile, nor a folder
-/// above it moved), and the path to use for it from now on.
-pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    let (handle, path) = hold(dir, is_elevated() != Some(false))?;
+/// mcl-ipc's folder hold (`set_folder_hold`, startup.rs): the folder `dir` reached through held
+/// handles ([`walk`]: never through a link an administrator doesn't keep, whenever it was put
+/// there), made where it is missing with the rule of the folders this copy makes
+/// ([`make_private_dir`]), checked and held open until the app ends ([`hold_with`]: it can't be
+/// renamed, removed or replaced meanwhile, nor a folder above it moved), and the path to use for
+/// it from now on.
+pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, mcl_ipc::Refused> {
+    let made = is_elevated() == Some(true);
+    let rule = user_sid().map(|sid| {
+        let owner = if made { ADMINS_OWN } else { "" };
+        format!("{owner}{}", private_rule(&sid, made))
+    });
+    let (handle, path) = hold_with(
+        dir,
+        is_elevated() != Some(false),
+        rule.as_deref(),
+        &mut |_| {},
+    )?;
     HELD.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .push(handle);
     Ok(path)
 }
 
-/// The folder `dir`, opened (to list it) so that no one can rename or remove it while the
+/// [`hold_with`], making nothing (tests).
+#[cfg(test)]
+fn hold(
+    dir: &std::path::Path,
+    elevated: bool,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), mcl_ipc::Refused> {
+    hold_with(dir, elevated, None, &mut |_| {})
+}
+
+/// The folder `dir`, reached through held handles ([`walk`], made where it is missing when `make`
+/// gives the rule) and opened (to list it) so that no one can rename or remove it while the
 /// handle lives (no FILE_SHARE_DELETE; Windows doesn't rename a folder above one held so either),
 /// then checked through that handle, so what was checked is what stays:
 ///
@@ -986,17 +1702,16 @@ pub fn hold_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
 ///
 /// With the handle: the folder's own path, links resolved (`\\?\` taken off), or `dir` as it is
 /// when Windows can't give one with a drive letter (a disk mounted in a folder only). Refused: why,
-/// in words for the log.
-fn hold(
+/// in words for the log, and whether only because another program has it open without sharing it
+/// ([`mcl_ipc::Refused::busy`]: that passes). `step`: [`walk`]'s.
+fn hold_with(
     dir: &std::path::Path,
     elevated: bool,
-) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    };
+    make: Option<&str>,
+    step: &mut dyn FnMut(&std::path::Path),
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), mcl_ipc::Refused> {
     let refused = |why: &str| format!("{} {why}: not used", dir.display());
-    let h = open_entry_for(dir, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .map_err(|e| refused(&not_opened(&e)))?;
+    let h = walk(dir, make, step)?;
     plain_folder(&h).map_err(|why| refused(&why))?;
     if elevated {
         kept_from_user_programs(&h).map_err(|n| refused(n.why()))?;
@@ -1210,13 +1925,19 @@ fn theirs_to_rename(h: &std::os::windows::io::OwnedHandle) -> Result<(), String>
     Ok(())
 }
 
+/// Whether `e` is Windows' sharing violation: another program has the entry open without sharing
+/// what was asked, which passes once it lets go.
+fn busy(e: &std::io::Error) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
+    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+}
+
 /// Why a folder couldn't be opened to be held, in words for the log. Open in another program
 /// that doesn't share it (Windows' sharing violation): said as such, as it is no fault of the
 /// folder's and passes once that program lets go (one of the account's own programs can do it,
 /// while Mister Cleaner isn't running, to keep it from its folder).
 fn not_opened(e: &std::io::Error) -> String {
-    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
-    if e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32) {
+    if busy(e) {
         format!(
             "is open in another program that doesn't let it be shared ({e}; it can be held again \
              once that program lets go of it)"
@@ -1229,25 +1950,12 @@ fn not_opened(e: &std::io::Error) -> String {
 /// Whether the entry open as `h` is a plain folder: not a link (a junction, symbolic link or
 /// mount point) nor a file; else why not, in words for the log.
 fn plain_folder(h: &std::os::windows::io::OwnedHandle) -> Result<(), String> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        GetFileInformationByHandle,
-    };
-    // SAFETY: a plain structure, all zeros until the call fills it.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: an open handle; `info` outlives the call.
-    if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
-        let e = std::io::Error::last_os_error();
-        return Err(format!("can't be looked at ({e})"));
+    match entry_kind(h) {
+        Ok(Kind::Folder) => Ok(()),
+        Ok(Kind::Link) => Err("is a link (a junction, symbolic link or mount point)".into()),
+        Ok(Kind::File) => Err("is not a folder".into()),
+        Err(e) => Err(format!("can't be looked at ({e})")),
     }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err("is a link (a junction, symbolic link or mount point)".into());
-    }
-    if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
-        return Err("is not a folder".into());
-    }
-    Ok(())
 }
 
 /// Whether the entry open as `h` is out of reach of the account's unelevated programs: owned by
@@ -1452,7 +2160,8 @@ fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                let token = user_programs_token(SecurityImpersonation).expect("the token");
+                let token = user_programs_token(SecurityImpersonation, Others::UserPrograms)
+                    .expect("the token");
                 // SAFETY: an impersonation token for this thread only, reverted below.
                 assert_ne!(
                     unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) },
@@ -1532,15 +2241,14 @@ fn set_rule(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
     }
 }
 
-/// Give `dir` the owner `sid` (SDDL SID string) and the rule `dacl` (SDDL, `D:...`; empty: the
-/// rule is left as it is), as an administrator who restores files may: on a thread of its own,
-/// with the right to restore enabled there only (an elevated run's; tests).
+/// Give `dir` the owner `sid` (SDDL SID string), as an administrator who restores files may: on a
+/// thread of its own, with the right to restore enabled there only (an elevated run's; tests). A
+/// link at `dir` is given it itself, not what it leads to.
 #[cfg(test)]
 fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSidToSidW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        ConvertStringSidToSidW, SE_FILE_OBJECT, SetSecurityInfo,
     };
     use windows_sys::Win32::Security::{
         AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
@@ -1551,7 +2259,6 @@ fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> 
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcessToken, SetThreadToken,
     };
-    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
     let sid_text = wide(sid);
     std::thread::scope(|scope| {
         scope
@@ -1621,32 +2328,38 @@ fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> 
                 if unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) } == 0 {
                     return Err(last());
                 }
-                let mut owner = std::ptr::null_mut();
-                // SAFETY: a NUL-terminated SID string; `owner` is LocalAlloc'd, freed below.
-                let result =
+                // Opened with the right to restore: the right to change the owner is granted.
+                let entry = open_entry_for(
+                    dir,
+                    windows_sys::Win32::Storage::FileSystem::WRITE_OWNER,
+                    SHARE_ALL,
+                );
+                let result = entry.and_then(|entry| {
+                    let mut owner = std::ptr::null_mut();
+                    // SAFETY: a NUL-terminated SID string; `owner` is LocalAlloc'd, freed below.
                     if unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut owner) } == 0 {
-                        Err(last())
-                    } else {
-                        // SAFETY: a NUL-terminated path and a valid SID; only the owner is set.
-                        let r = unsafe {
-                            SetNamedSecurityInfoW(
-                                path.as_ptr(),
-                                SE_FILE_OBJECT,
-                                OWNER_SECURITY_INFORMATION,
-                                owner,
-                                std::ptr::null_mut(),
-                                std::ptr::null(),
-                                std::ptr::null(),
-                            )
-                        };
-                        // SAFETY: the SID allocated above, no longer used.
-                        unsafe { windows_sys::Win32::Foundation::LocalFree(owner) };
-                        if r == 0 {
-                            Ok(())
-                        } else {
-                            Err(std::io::Error::from_raw_os_error(r as i32))
-                        }
+                        return Err(last());
+                    }
+                    // SAFETY: an open handle and a valid SID; only the owner is set.
+                    let r = unsafe {
+                        SetSecurityInfo(
+                            entry.as_raw_handle(),
+                            SE_FILE_OBJECT,
+                            OWNER_SECURITY_INFORMATION,
+                            owner,
+                            std::ptr::null_mut(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                        )
                     };
+                    // SAFETY: the SID allocated above, no longer used.
+                    unsafe { windows_sys::Win32::Foundation::LocalFree(owner) };
+                    if r == 0 {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::from_raw_os_error(r as i32))
+                    }
+                });
                 // SAFETY: back to the process's token.
                 unsafe { RevertToSelf() };
                 result
@@ -3244,6 +3957,127 @@ pub mod icon {
 mod tests {
     use super::*;
 
+    /// A test's own folder in the temporary folder, removed with all it holds when the test ends,
+    /// passed or failed (#85). Its own rule gives this account full control, so what is made
+    /// directly in it can be removed whatever its own rule says (removing what a folder holds is
+    /// that folder's right to give), on any disk with access rules; the temporary folder's own
+    /// rule doesn't matter (on another disk it often lets the account change what it holds, not
+    /// remove it). See [`clear`] for how it is emptied. Anything left behind fails the test: no
+    /// test leaves a folder only an administrator can remove.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let sid = user_sid().unwrap_or_default();
+            if let Err(e) = clear(&self.0, &sid) {
+                let left = format!(
+                    "the test left {} behind ({e}): only an administrator may be able to remove it",
+                    self.0.display()
+                );
+                if std::thread::panicking() {
+                    eprintln!("{left}");
+                } else {
+                    panic!("{left}");
+                }
+            }
+        }
+    }
+
+    /// Full control for this account (`sid`), the Administrators and the system, passed on to what
+    /// the folder holds, nothing inherited: a [`Scratch`] folder's rule.
+    fn full_control(sid: &str) -> String {
+        format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+    }
+
+    /// A [`Scratch`] folder, new. On a disk without access rules (FAT, exFAT) these tests can't
+    /// run (they check access rules and make junctions): the test fails, saying so.
+    fn scratch() -> Scratch {
+        let dir = tempfile::Builder::new()
+            .prefix("mcl-win32-")
+            .tempdir()
+            .unwrap()
+            .keep();
+        let scratch = Scratch(dir);
+        let sid = user_sid().expect("this account's SID");
+        if let Err(e) = set_rule(scratch.path(), &full_control(&sid)) {
+            panic!(
+                "these tests need the temporary folder on a disk with access rules (NTFS): {} \
+                 takes no rule ({e})",
+                scratch.path().display()
+            );
+        }
+        scratch
+    }
+
+    /// `path` and all it holds removed: a link (a junction, a symbolic link) as a link, never
+    /// entered; a folder first given back to this account (`sid`: [`full_control`]) where its
+    /// rule lets the account rewrite it (its owner may, unless the rule cuts the owner's rights),
+    /// then emptied, then removed.
+    fn clear(path: &std::path::Path, sid: &str) -> std::io::Result<()> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        };
+        let meta = std::fs::symlink_metadata(path)?;
+        let folder = meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !folder {
+            return if folder {
+                std::fs::remove_dir(path)
+            } else {
+                std::fs::remove_file(path)
+            };
+        }
+        // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), the
+        // folder above lets it be removed once empty.
+        let _ = set_rule(path, &full_control(sid));
+        for entry in std::fs::read_dir(path)? {
+            clear(&entry?.path(), sid)?;
+        }
+        std::fs::remove_dir(path)
+    }
+
+    /// The scratch folder goes when its test fails too, with what only an administrator could
+    /// change in it (#85): a folder for the Administrators and the system only, one with an
+    /// elevated copy's rule (its owner's rights cut), a closed folder with a folder of the
+    /// account's in it, and a junction to a folder outside it, which is left as it is.
+    #[test]
+    fn a_scratch_folder_goes_even_when_its_test_fails() {
+        let outside = scratch();
+        let kept = outside.path().join("kept");
+        std::fs::create_dir(&kept).unwrap();
+        let mut made = None;
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let tmp = scratch();
+            made = Some(tmp.path().to_owned());
+            make_dirs_ruled(
+                &tmp.path().join("admins"),
+                "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)",
+            )
+            .unwrap();
+            make_private_dir_as(&tmp.path().join("elevated"), true).unwrap();
+            let closed = tmp.path().join("closed");
+            std::fs::create_dir_all(closed.join("inside")).unwrap();
+            let sid = user_sid().unwrap();
+            set_rule(
+                &closed,
+                &format!("D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;;0x1200a9;;;{sid})"),
+            )
+            .unwrap();
+            junction(&tmp.path().join("link"), &kept);
+            panic!("the test fails here");
+        }));
+        assert!(failed.is_err());
+        let made = made.expect("the scratch folder was made");
+        assert!(!made.exists(), "{} left behind", made.display());
+        assert!(kept.is_dir(), "a junction's target is left as it is");
+    }
+
     /// The desktop's shell is found the way the crash report opens its link and folder, and
     /// nothing is opened. Needs a signed-in desktop with Explorer (none on a build server).
     #[test]
@@ -3280,7 +4114,7 @@ mod tests {
     /// file made inside gets the same. A folder that was there already keeps its own.
     #[test]
     fn the_folders_mcl_makes_have_their_own_access_rule() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let top = tmp.path().join("MisterCleaner");
         let dir = top.join("logs");
         make_private_dir(&dir).unwrap();
@@ -3314,10 +4148,12 @@ mod tests {
             .map(|e| e.replace("(A;OICI;", "(A;ID;"))
             .collect();
         assert_eq!(rule_entries(&rule), inherited, "{rule}");
-        // Already there: left alone (the temporary folder keeps what it inherits).
-        let before = folder_rule(tmp.path()).unwrap();
-        make_private_dir(tmp.path()).unwrap();
-        assert_eq!(folder_rule(tmp.path()).unwrap(), before);
+        // Already there: left alone (a folder made plainly keeps what it inherits).
+        let there = tmp.path().join("there");
+        std::fs::create_dir(&there).unwrap();
+        let before = folder_rule(&there).unwrap();
+        make_private_dir(&there).unwrap();
+        assert_eq!(folder_rule(&there).unwrap(), before);
         assert!(!before.starts_with("D:P"), "{before}");
     }
 
@@ -3327,7 +4163,7 @@ mod tests {
     /// copy that isn't elevated (the test's own check).
     #[test]
     fn folders_of_an_elevated_copy_are_read_only_to_the_users_other_programs() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let theirs = tmp.path().join("not elevated");
         make_private_dir_as(&theirs, false).unwrap();
         let mine = tmp.path().join("elevated");
@@ -3362,15 +4198,19 @@ mod tests {
         assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 0);
     }
 
-    /// A link is passed only when an administrator made it and keeps it: a junction made in a
-    /// folder of the account's own (the temporary folder) is refused, whether the account's
-    /// programs made it (a run that isn't elevated: they own it) or an administrator did (CI runs
-    /// elevated: the Administrators own it, but the folder lets the account's programs move it
-    /// away and put another in its place). Windows' own `All Users` link, in the folder of
-    /// accounts' folders, is the system's and kept from them: passed.
+    /// A link is passed only when an administrator made it and keeps it. A junction the account
+    /// makes in a folder of its own (the test's, which gives the account full control on any disk)
+    /// is refused where the account has unelevated programs (a run that isn't elevated, or a split
+    /// token): they own what they make by the account's SID, and the folder lets them move it
+    /// away and put another in its place. Where it has none (CI's runner, the built-in
+    /// Administrator: every program it runs is an administrator's), the same junction is an
+    /// administrator's, judged for programs that aren't administrators', to which this folder
+    /// gives nothing: passed (#83, the review of #96). One such a program made is refused either
+    /// way. Windows' own `All Users` link, in the folder of accounts' folders, is the system's and
+    /// kept from them: passed.
     #[test]
     fn links_an_administrator_keeps() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let target = tmp.path().join("target");
         std::fs::create_dir(&target).unwrap();
         let link = tmp.path().join("link");
@@ -3379,8 +4219,15 @@ mod tests {
         if is_elevated() == Some(false) {
             assert_eq!(owner, user_sid().unwrap());
         }
-        assert!(!link_kept_by_admin(&link), "owner {owner}");
-        // Why, in an elevated run too: the account's programs may remove what the folder holds.
+        assert_eq!(
+            link_kept_by_admin(&link),
+            admin_without_split_token(),
+            "owner {owner}"
+        );
+        let theirs = tmp.path().join("theirs");
+        their_junction(&theirs, &target);
+        assert!(!link_kept_by_admin(&theirs), "{:?}", link_owner(&theirs));
+        // Why, for the account's unelevated programs: they may remove what the folder holds.
         let folder = open_entry(tmp.path(), SHARE_ALL).unwrap();
         let rights = user_programs_rights(&folder).unwrap();
         assert_ne!(
@@ -3411,6 +4258,125 @@ mod tests {
         assert!(made);
     }
 
+    /// A junction at `link` to `target` as the account's unelevated programs make one: theirs.
+    /// Where the account has none (every program it runs is an administrator's, as on CI's runner,
+    /// the built-in Administrator), what it makes is an administrator's: theirs is then made as a
+    /// program that isn't an administrator's makes one, owned by the Users.
+    fn their_junction(link: &std::path::Path, target: &std::path::Path) {
+        junction(link, target);
+        if admin_without_split_token() {
+            set_owner_restoring(link, "S-1-5-32-545").unwrap();
+        }
+    }
+
+    /// Make the Administrators the owner of the link at `link` itself, not of where it leads, as
+    /// a link made by an elevated account of the Administrators is (the built-in Administrator
+    /// account, as on CI's runner, owns what it makes itself). Elevated runs only.
+    fn owned_by_admins(link: &std::path::Path) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSidToSidW, SE_FILE_OBJECT, SetSecurityInfo,
+        };
+        use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+        use windows_sys::Win32::Storage::FileSystem::WRITE_OWNER;
+        let h = open_entry_for(link, WRITE_OWNER, SHARE_ALL).unwrap();
+        let admins = wide("S-1-5-32-544");
+        let mut sid = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated SID string; `sid` is LocalAlloc'd, freed below.
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(admins.as_ptr(), &mut sid) },
+            0
+        );
+        // SAFETY: the link's own handle, opened for its owner; a valid SID; only the owner set.
+        let r = unsafe {
+            SetSecurityInfo(
+                h.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                sid,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        // SAFETY: the SID allocated above, no longer used.
+        unsafe { windows_sys::Win32::Foundation::LocalFree(sid) };
+        assert_eq!(r, 0, "{}", std::io::Error::from_raw_os_error(r as i32));
+        assert_eq!(link_owner(link).as_deref(), Some("S-1-5-32-544"));
+    }
+
+    /// Make the empty folder `dir`, as it is, a mount point (a junction) to `target`, as
+    /// `FSCTL_SET_REPARSE_POINT` does for any program that may write to it: a link put on a
+    /// folder someone else may hold.
+    fn mount_on(dir: &std::path::Path, target: &std::path::Path) {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA};
+        let target: Vec<u16> = target.as_os_str().encode_wide().collect();
+        let sub: Vec<u16> = r"\??\"
+            .encode_utf16()
+            .chain(target.iter().copied())
+            .collect();
+        let mut names = sub.clone();
+        names.push(0);
+        names.extend(&target);
+        names.push(0);
+        let bytes = |n: usize| u16::try_from(n * 2).unwrap();
+        let mut data = Vec::new();
+        data.extend(0xA000_0003u32.to_le_bytes());
+        data.extend(bytes(4 + names.len()).to_le_bytes());
+        data.extend(0u16.to_le_bytes());
+        for field in [
+            0,
+            bytes(sub.len()),
+            bytes(sub.len() + 1),
+            bytes(target.len()),
+        ] {
+            data.extend(field.to_le_bytes());
+        }
+        data.extend(names.iter().flat_map(|c| c.to_le_bytes()));
+        let h = open_entry_for(dir, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, SHARE_ALL).unwrap();
+        reparse_control(&h, 0x0009_00A4, &data).unwrap();
+    }
+
+    /// Take the mount point off the folder `dir`, which stays as a plain folder.
+    fn unmount(dir: &std::path::Path) {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA};
+        let mut data = Vec::new();
+        data.extend(0xA000_0003u32.to_le_bytes());
+        data.extend(0u32.to_le_bytes());
+        let h = open_entry_for(dir, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, SHARE_ALL).unwrap();
+        reparse_control(&h, 0x0009_00AC, &data).unwrap();
+    }
+
+    /// The file system control `code` sent to the entry open as `h`, with `data`.
+    fn reparse_control(
+        h: &std::os::windows::io::OwnedHandle,
+        code: u32,
+        data: &[u8],
+    ) -> std::io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::IO::DeviceIoControl;
+        let mut got = 0u32;
+        // SAFETY: an open handle; `data` outlives the call and its length is given; no output.
+        let ok = unsafe {
+            DeviceIoControl(
+                h.as_raw_handle(),
+                code,
+                data.as_ptr().cast(),
+                u32::try_from(data.len()).unwrap(),
+                std::ptr::null_mut(),
+                0,
+                &mut got,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
     /// `path` as `std::fs::canonicalize` gives it, without the `\\?\` before it.
     fn canonical(path: &std::path::Path) -> std::path::PathBuf {
         let full = std::fs::canonicalize(path).unwrap();
@@ -3424,7 +4390,7 @@ mod tests {
     /// again.
     #[test]
     fn a_held_folder_can_t_be_moved_away() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let above = tmp.path().join("above");
         let dir = above.join("MisterCleaner");
         std::fs::create_dir_all(&dir).unwrap();
@@ -3456,19 +4422,19 @@ mod tests {
         as_unelevated(|| std::fs::rename(&dir, &moved).expect("let go: renamed"));
     }
 
-    /// What is held: a folder, never a link or a file; through a link on the way, the folder's
-    /// own path. When elevated, only a folder the account's unelevated programs neither made nor
+    /// What is held: a folder, never a link or a file, nor a folder through a link the account's
+    /// programs made. When elevated, only a folder the account's unelevated programs neither made nor
     /// can change: one they made beforehand (or a plain one in their folders) is refused, the one
     /// an elevated copy makes is taken (in an elevated run: CI), and Windows' own folder passes
     /// the same check.
     #[test]
     fn an_elevated_copy_holds_only_a_folder_kept_from_user_programs() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         // Theirs: made by one of the account's unelevated programs, waiting for the app.
         let theirs = tmp.path().join("theirs");
         as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
         assert_eq!(link_owner(&theirs), user_sid());
-        let why = hold(&theirs, true).unwrap_err();
+        let why = hold(&theirs, true).unwrap_err().why;
         assert!(why.contains("wasn't elevated"), "{why}");
         assert!(
             hold(&theirs, false).is_ok(),
@@ -3494,7 +4460,7 @@ mod tests {
             }
             Err(why) => {
                 assert!(!elevated);
-                assert!(why.contains("wasn't elevated"), "{why}");
+                assert!(why.why.contains("wasn't elevated"), "{why}");
             }
         }
         // Windows' own folder: owned by TrustedInstaller, read only to the account's programs.
@@ -3507,31 +4473,338 @@ mod tests {
         let target = tmp.path().join("target");
         std::fs::create_dir_all(target.join("sub")).unwrap();
         let link = tmp.path().join("link");
-        junction(&link, &target);
-        let why = hold(&link, false).unwrap_err();
-        assert!(why.contains("is a link"), "{why}");
+        their_junction(&link, &target);
+        let refused = hold(&link, false).unwrap_err();
+        assert!(!refused.busy, "a link is no busy folder: {refused}");
+        assert!(refused.why.contains("is a link"), "{refused}");
         let file = tmp.path().join("file");
         std::fs::write(&file, b"x").unwrap();
-        let why = hold(&file, false).unwrap_err();
+        let why = hold(&file, false).unwrap_err().why;
         assert!(why.contains("is not a folder"), "{why}");
-        // Through the link: the folder's own path, the link left out.
-        let (_, path) = hold(&link.join("sub"), false).unwrap();
-        assert_eq!(path, canonical(&target.join("sub")));
+        // Through the link, which the account's programs made: refused too (#83).
+        let refused = hold(&link.join("sub"), false).unwrap_err();
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+    }
+
+    /// A junction swapped in on the way after the path's text was checked (#83): the account's
+    /// programs rename a folder above the data folder away and put a junction to a folder
+    /// elsewhere in its place, between the check and the hold. The hold judges what it really
+    /// opens, through its handle: it refuses the link, and nothing elsewhere is held.
+    #[test]
+    fn a_junction_swapped_in_after_the_check_is_caught_through_the_handle() {
+        let tmp = scratch();
+        let roaming = tmp.path().join("Roaming");
+        let dir = roaming.join("MisterCleaner");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Where the junction leads: a folder of the same name, which a hold that followed the
+        // link would take.
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(elsewhere.join("MisterCleaner")).unwrap();
+        assert_eq!(
+            mcl_ipc::trust::trusted(&dir),
+            Ok(()),
+            "checked: no link yet"
+        );
+        as_unelevated(|| {
+            std::fs::rename(&roaming, tmp.path().join("Roaming.old")).expect("their rename")
+        });
+        their_junction(&roaming, &elsewhere);
+        let refused = hold(&dir, false).map(|(_, path)| path).unwrap_err();
+        assert!(!refused.busy, "{refused}");
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+    }
+
+    /// While the walk goes, each folder it has reached stays where it is (#83): the account's
+    /// programs can't rename a folder on the way, to put a link in its place, once the walk holds
+    /// it; the folder held at the end is the one the path led to.
+    #[test]
+    fn the_folders_on_the_way_stay_put_while_they_are_walked() {
+        let tmp = scratch();
+        let roaming = tmp.path().join("Roaming");
+        let dir = roaming.join("MisterCleaner");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tried = Vec::new();
+        let (_, path) = hold_with(&dir, false, None, &mut |at| {
+            if at.ends_with("Roaming") {
+                tried.push(as_unelevated(|| {
+                    std::fs::rename(&roaming, tmp.path().join("Roaming.old"))
+                }));
+            }
+        })
+        .unwrap();
+        assert_eq!(tried.len(), 1, "the walk passed Roaming once");
+        assert!(tried[0].is_err(), "Roaming renamed while it was walked");
+        assert_eq!(path, canonical(&dir));
+        assert!(roaming.is_dir());
+    }
+
+    /// A missing data folder is made by the walk, in the folder it holds before it, with the
+    /// rule it is given (the folders above it too); one waiting behind a junction the account's
+    /// programs made is never made: the link is refused, and nothing is made where it leads.
+    #[test]
+    fn a_missing_folder_is_made_where_the_walk_holds_never_through_a_link() {
+        let tmp = scratch();
+        let rule = private_rule(&user_sid().unwrap(), false);
+        let roaming = tmp.path().join("Roaming");
+        let dir = roaming.join("MisterCleaner");
+        let (_, path) = hold_with(&dir, false, Some(&rule), &mut |_| {}).unwrap();
+        assert_eq!(path, canonical(&dir));
+        for made in [&roaming, &dir] {
+            let got = folder_rule(made).unwrap();
+            assert!(got.starts_with("D:P"), "{}: {got}", made.display());
+        }
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let local = tmp.path().join("Local");
+        their_junction(&local, &elsewhere);
+        let refused = hold_with(
+            &local.join("MisterCleaner"),
+            false,
+            Some(&rule),
+            &mut |_| {},
+        )
+        .map(|(_, path)| path)
+        .unwrap_err();
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing made where the link leads"
+        );
+    }
+
+    /// A folder on the way, held and judged a plain folder while it is empty, made a mount point
+    /// to a folder elsewhere before the walk goes on (#83, found in the review of #96): holding a
+    /// folder doesn't stop a link being put on it while it is empty. The walk opens and makes
+    /// the next folder relative to the one it holds, never through a path that the new link
+    /// could send elsewhere, and sees the change through the handle: refused, nothing made where
+    /// the link leads.
+    #[test]
+    fn a_held_empty_folder_made_a_mount_point_on_the_way_is_refused() {
+        let tmp = scratch();
+        let roaming = tmp.path().join("Roaming");
+        std::fs::create_dir(&roaming).unwrap();
+        let dir = roaming.join("MisterCleaner");
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let rule = private_rule(&user_sid().unwrap(), false);
+        let mut set = 0;
+        let got = hold_with(&dir, false, Some(&rule), &mut |at| {
+            if at.ends_with("Roaming") {
+                set += 1;
+                as_unelevated(|| mount_on(&roaming, &elsewhere));
+            }
+        })
+        .map(|(_, path)| path);
+        assert_eq!(set, 1, "the walk passed Roaming once");
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing made where the link leads"
+        );
+        unmount(&roaming);
+        let refused = got.unwrap_err();
+        assert!(!refused.busy, "{refused}");
+        assert!(refused.why.contains("changed into a link"), "{refused}");
+    }
+
+    /// A link's target is read from the link itself (#83, found in the review of #96): a
+    /// junction's, as it was made; Windows' forms of a target become paths a program opens, and a
+    /// device's name, or a link's own folder alone, isn't one.
+    #[test]
+    fn a_links_target_is_read_from_the_link() {
+        let tmp = scratch();
+        let target = tmp.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let link = tmp.path().join("link");
+        junction(&link, &target);
+        let read = link_target(&open_entry(&link, SHARE_ALL).unwrap()).unwrap();
+        assert_eq!(
+            std::fs::canonicalize(&read).unwrap(),
+            std::fs::canonicalize(&target).unwrap()
+        );
+        assert!(
+            link_target(&open_entry(&target, SHARE_ALL).unwrap()).is_err(),
+            "a folder that is no link"
+        );
+        let full = |nt: &str| {
+            nt_to_full(&nt.encode_utf16().collect::<Vec<_>>())
+                .map(|w| String::from_utf16(&w).unwrap())
+        };
+        assert_eq!(full(r"\??\C:\Data\x").as_deref(), Some(r"C:\Data\x"));
+        assert_eq!(
+            full(r"\??\UNC\server\share\x").as_deref(),
+            Some(r"\\server\share\x")
+        );
+        assert_eq!(
+            full(r"\??\Volume{1234}\x").as_deref(),
+            Some(r"\\?\Volume{1234}\x")
+        );
+        assert_eq!(full(r"\Device\HarddiskVolume2\x"), None);
+        assert_eq!(full(r"\??\C:"), None);
+    }
+
+    /// A link an administrator made and keeps on the way (a profile moved to another disk) is
+    /// followed, and the held folder's own path given, to an elevated copy too. A link owned by
+    /// the Administrators, as an elevated program of an account with a split token makes it, is
+    /// one; a link owned by the account itself, as the built-in Administrator (CI's runner) or an
+    /// account with UAC turned off makes it, is one only where the account has no unelevated
+    /// programs (#83, found in the review of #96). Elevated runs only (CI): a run that isn't
+    /// elevated can't make a link the account's programs can't change.
+    #[test]
+    fn a_link_an_administrator_keeps_on_the_way_is_followed() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = scratch();
+        let sid = user_sid().unwrap();
+        // The folder of accounts' folders: the account's programs may only read it.
+        let users = tmp.path().join("Users");
+        make_dirs_ruled(
+            &users,
+            &format!("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;{sid})"),
+        )
+        .unwrap();
+        // The data folder as an elevated copy makes it, which an elevated copy holds.
+        let rule = format!("{ADMINS_OWN}{}", private_rule(&sid, true));
+        for (name, admins) in [("Ann", true), ("Bob", false)] {
+            let target = tmp.path().join("disk").join(name);
+            std::fs::create_dir_all(target.join("AppData")).unwrap();
+            let moved = users.join(name);
+            junction(&moved, &target);
+            if admins {
+                owned_by_admins(&moved);
+            }
+            let kept = admins || admin_without_split_token();
+            assert_eq!(
+                link_kept_by_admin(&moved),
+                kept,
+                "{name}: {:?}",
+                link_owner(&moved)
+            );
+            let dir = moved.join("AppData").join("MisterCleaner");
+            match hold_with(&dir, true, Some(&rule), &mut |_| {}) {
+                Ok((_, path)) => {
+                    assert!(kept, "{name}: followed");
+                    assert_eq!(
+                        path,
+                        canonical(&target.join("AppData").join("MisterCleaner"))
+                    );
+                }
+                Err(refused) => {
+                    assert!(!kept, "{name}: {refused}");
+                    assert!(
+                        refused.why.contains("an administrator doesn't keep"),
+                        "{refused}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Whose link is an administrator's (#83, found in the review of #96): one the Administrators,
+    /// the system or TrustedInstaller own, judged for the account's unelevated programs; one the
+    /// account owns only where it has no unelevated programs (no split token), judged then for
+    /// programs that aren't administrators'; never another account's or a group's of users.
+    #[test]
+    fn an_accounts_own_link_is_an_administrators_only_without_a_split_token() {
+        let own = Some("S-1-5-21-1-2-3-1001");
+        for no_split in [false, true] {
+            for admins in ADMIN_OWNERS {
+                assert_eq!(
+                    kept_owner(admins, own, no_split),
+                    Some(Others::UserPrograms)
+                );
+            }
+            assert_eq!(kept_owner("S-1-5-21-1-2-3-1002", own, no_split), None);
+            assert_eq!(kept_owner("S-1-5-32-545", own, no_split), None);
+        }
+        assert_eq!(
+            kept_owner("S-1-5-21-1-2-3-1001", own, true),
+            Some(Others::NotAdmins)
+        );
+        assert_eq!(
+            kept_owner("S-1-5-21-1-2-3-1001", own, false),
+            None,
+            "a split token: the account's unelevated programs own what they make by its SID too"
+        );
+        assert_eq!(kept_owner("S-1-5-21-1-2-3-1001", None, true), None);
+    }
+
+    /// A kept link's target is walked as the path asked for is (#83, found in the review of #96):
+    /// each folder on it held and judged, never followed by its text alone. Here the folder above
+    /// the target is one a program that isn't an administrator's may rename: it is moved away and
+    /// a link of that program's put in its place, leading to a folder of its own. Walked, the
+    /// target is refused at that link, and nothing is made where it leads. Elevated runs only
+    /// (CI): a link an administrator keeps can't be made otherwise.
+    #[test]
+    fn a_kept_links_target_is_walked_and_judged_too() {
+        if is_elevated() != Some(true) {
+            return;
+        }
+        let tmp = scratch();
+        let sid = user_sid().unwrap();
+        let users = tmp.path().join("Users");
+        make_dirs_ruled(
+            &users,
+            &format!("O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;{sid})"),
+        )
+        .unwrap();
+        let disk = tmp.path().join("disk");
+        std::fs::create_dir_all(disk.join("Ann").join("AppData")).unwrap();
+        let moved = users.join("Ann");
+        junction(&moved, &disk.join("Ann"));
+        owned_by_admins(&moved);
+        assert!(link_kept_by_admin(&moved), "{:?}", link_owner(&moved));
+        // Theirs: a folder of the same names elsewhere, and their link in the target's way.
+        let theirs = tmp.path().join("theirs");
+        std::fs::create_dir_all(theirs.join("Ann").join("AppData")).unwrap();
+        as_unelevated(|| std::fs::rename(&disk, tmp.path().join("disk.old")).expect("a rename"));
+        junction(&disk, &theirs);
+        set_owner_restoring(&disk, "S-1-5-32-545").unwrap();
+        assert!(!link_kept_by_admin(&disk), "{:?}", link_owner(&disk));
+        let dir = moved.join("AppData").join("MisterCleaner");
+        let rule = private_rule(&sid, false);
+        let refused = hold_with(&dir, false, Some(&rule), &mut |_| {})
+            .map(|(_, path)| path)
+            .unwrap_err();
+        assert!(
+            refused.why.contains("passes through a link at"),
+            "{refused}"
+        );
+        assert_eq!(
+            std::fs::read_dir(theirs.join("Ann").join("AppData"))
+                .unwrap()
+                .count(),
+            0,
+            "nothing made where their link leads"
+        );
     }
 
     /// One of the account's own programs holding the folder open, sharing nothing (while the app
-    /// isn't running): the hold fails, and the log says so in words, not by a number alone; once
-    /// it lets go, the folder is held again.
+    /// isn't running): the hold fails, as busy (it passes), and the log says so in words, not by a
+    /// number alone; once it lets go, the folder is held again.
     #[test]
     fn a_folder_open_elsewhere_without_sharing_is_said_so() {
         use windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY;
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let dir = tmp.path().join("MisterCleaner");
         std::fs::create_dir(&dir).unwrap();
         let theirs = as_unelevated(|| {
             open_entry_for(&dir, FILE_LIST_DIRECTORY, 0).expect("opened by their program")
         });
-        let why = hold(&dir, false).unwrap_err();
+        let refused = hold(&dir, false).unwrap_err();
+        assert!(refused.busy, "{refused}");
+        let why = refused.why;
         assert!(
             why.contains("is open in another program that doesn't let it be shared"),
             "{why}"
@@ -3549,7 +4822,7 @@ mod tests {
         use windows_sys::Win32::Storage::FileSystem::{
             DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
         };
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let first = tmp.path().join("first");
         std::fs::create_dir(&first).unwrap();
         std::fs::write(first.join("kept.txt"), b"kept").unwrap();
@@ -3593,7 +4866,7 @@ mod tests {
     /// link, or one a copy that isn't elevated judged; never over what waits under the new name.
     #[test]
     fn an_elevated_copy_sets_aside_a_folder_the_users_programs_made() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let roaming = tmp.path().join("Roaming");
         std::fs::create_dir(&roaming).unwrap();
         let dir = roaming.join("MisterCleaner");
@@ -3664,6 +4937,29 @@ mod tests {
         assert!(dir.is_dir());
     }
 
+    /// Two copies starting at the same moment (#84): while one sets the folder aside (open to be
+    /// renamed, without sharing delete), the other's hold meets it busy, which mcl-ipc waits for;
+    /// once the set-aside is over, the place made new is held. The moment is a hook of the
+    /// set-aside's, so nothing depends on timing.
+    #[test]
+    fn a_hold_meets_a_set_aside_in_progress_as_busy() {
+        let tmp = scratch();
+        let dir = tmp.path().join("Roaming").join("MisterCleaner");
+        std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
+        as_unelevated(|| std::fs::create_dir(&dir).expect("their folder"));
+        let meanwhile = std::cell::RefCell::new(None);
+        let aside = set_aside_with(&dir, true, || {
+            *meanwhile.borrow_mut() = Some(hold(&dir, false).map(|(_, path)| path));
+        })
+        .unwrap();
+        let refused = meanwhile.take().expect("held meanwhile").unwrap_err();
+        assert!(refused.busy, "{refused}");
+        assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
+        make_private_dir(&dir).unwrap();
+        let (_, path) = hold(&dir, false).unwrap();
+        assert_eq!(path, canonical(&dir));
+    }
+
     /// A folder the Administrators own but whose rule lets the account's programs change it is
     /// set aside too; the app's own, made by an elevated copy, never. Elevated runs only (CI): a
     /// run that isn't elevated can neither give the Administrators a folder nor make the app's.
@@ -3672,7 +4968,7 @@ mod tests {
         if is_elevated() != Some(true) {
             return;
         }
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let open = tmp.path().join("open").join("MisterCleaner");
         let sid = user_sid().unwrap();
         make_dirs_ruled(
@@ -3696,14 +4992,14 @@ mod tests {
     /// makes a folder of the account's, which the elevated judgement refuses in turn.
     #[test]
     fn a_refused_data_folder_is_set_aside_and_made_new() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let dir = tmp.path().join("Roaming").join("MisterCleaner");
         std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
         as_unelevated(|| {
             std::fs::create_dir(&dir).expect("their folder");
             std::fs::write(dir.join("settings.json"), b"{}").expect("their file");
         });
-        let why = hold(&dir, true).unwrap_err();
+        let why = hold(&dir, true).unwrap_err().why;
         assert!(why.contains("wasn't elevated"), "{why}");
         let aside = set_aside(&dir, true).unwrap();
         assert!(aside.join("settings.json").is_file());
@@ -3723,10 +5019,10 @@ mod tests {
     /// programs made is refused by an elevated copy, and nothing is written in it.
     #[test]
     fn a_backups_place_their_programs_made_is_refused() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let backups = tmp.path().join("MisterCleaner").join("backups");
         as_unelevated(|| std::fs::create_dir_all(&backups).expect("their folder"));
-        let held = |d: &std::path::Path| hold(d, true).map(|(_, path)| path);
+        let held = |d: &std::path::Path| hold(d, true).map(|(_, path)| path).map_err(|r| r.why);
         let why = mcl_ipc::writable::take_writable_with(&backups, held).unwrap_err();
         assert!(why.contains("wasn't elevated"), "{why}");
         assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
@@ -3738,7 +5034,7 @@ mod tests {
     /// lets them only read). Never renamed; in an elevated run (CI) refused by that check.
     #[test]
     fn a_folder_reached_through_a_link_taken_away_isnt_set_aside() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let elsewhere = tmp.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         let found = elsewhere.join("MisterCleaner");
@@ -3791,7 +5087,7 @@ mod tests {
         if is_elevated() != Some(true) {
             return;
         }
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let dir = tmp.path().join("Roaming").join("MisterCleaner");
         std::fs::create_dir_all(&dir).unwrap();
         let sid = user_sid().unwrap();
@@ -3811,7 +5107,7 @@ mod tests {
     /// theirs (the temporary folder), yes; Windows' own folder, no.
     #[test]
     fn what_the_accounts_programs_could_rename_themselves() {
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = scratch();
         let theirs = tmp.path().join("theirs");
         as_unelevated(|| std::fs::create_dir(&theirs).expect("their folder"));
         assert_eq!(
@@ -3836,6 +5132,52 @@ mod tests {
                  returned early"
             );
         }
+    }
+
+    /// The profile's folder as the list of profiles writes it: `%SystemDrive%` and `%SystemRoot%`
+    /// (any case) given by the system's own folder; any other variable refused (the environment is
+    /// the account's to set), and so is a path that isn't full.
+    #[test]
+    fn a_profiles_folder_is_expanded_by_the_system_only() {
+        let system = std::path::Path::new(r"D:\Windows");
+        let got = |raw: &str| expand_system(raw, system);
+        assert_eq!(got(r"C:\Users\someone"), Ok(r"C:\Users\someone".into()));
+        assert_eq!(
+            got(r"%SystemDrive%\Users\someone"),
+            Ok(r"D:\Users\someone".into())
+        );
+        assert_eq!(
+            got(r"%SYSTEMDRIVE%\Users\someone"),
+            Ok(r"D:\Users\someone".into())
+        );
+        assert_eq!(
+            got(r"%systemroot%\ServiceProfiles\x"),
+            Ok(r"D:\Windows\ServiceProfiles\x".into())
+        );
+        assert_eq!(got(r"%windir%\x"), Ok(r"D:\Windows\x".into()));
+        for raw in [
+            r"%USERPROFILE%\x",
+            r"%HOMEDRIVE%\Users\someone",
+            r"C:\Data\%x",
+            r"Users\someone",
+        ] {
+            assert!(got(raw).is_err(), "{raw}: {:?}", got(raw));
+        }
+        assert!(expand_system(r"%SystemDrive%\x", std::path::Path::new("Windows")).is_err());
+    }
+
+    /// This account's profile folder, from the machine's list of profiles: a folder that is
+    /// there, the one Windows gave this test run as `USERPROFILE` (unchanged here).
+    #[test]
+    fn the_profile_comes_from_the_machines_list() {
+        let dir = profile_dir().unwrap();
+        assert!(dir.is_absolute() && dir.is_dir(), "{}", dir.display());
+        let env = std::env::var("USERPROFILE").unwrap();
+        assert!(
+            dir.to_string_lossy().eq_ignore_ascii_case(&env),
+            "{} and {env}",
+            dir.display()
+        );
     }
 
     /// The prefix Windows puts before a final path comes off; other paths are left alone.
