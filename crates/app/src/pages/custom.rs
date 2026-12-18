@@ -663,10 +663,15 @@ fn chevron(ui: &Ui, c: Pos2, up: bool) {
     }
 }
 
-/// A group's 16 x 16 icon.
-pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
+/// A row's 16 x 16 icon square, its top-left at `at`.
+fn icon_rect(at: Pos2) -> Rect {
+    Rect::from_min_size(at, vec2(16.0, 16.0))
+}
+
+/// A group's drawing (icons.rs `groups`).
+fn group_drawing(icon: GroupIcon) -> &'static crate::icons::Icon {
     use crate::icons::groups as g;
-    let icon = match icon {
+    match icon {
         Registry => &g::REGISTRY,
         Browser => &g::BROWSER,
         Explorer => &g::EXPLORER,
@@ -676,9 +681,12 @@ pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
         Internet => &g::INTERNET,
         Utilities => &g::UTILITIES,
         Windows => &g::WINDOWS,
-    };
-    let r = Rect::from_min_size(at, vec2(16.0, 16.0));
-    crate::icons::draw(ui, icon, r, Color32::WHITE);
+    }
+}
+
+/// A group's 16 x 16 icon.
+pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
+    crate::icons::draw(ui, group_drawing(icon), icon_rect(at), Color32::WHITE);
 }
 
 #[cfg(test)]
