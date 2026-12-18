@@ -656,3 +656,46 @@ fn an_empty_folder_is_told_on_its_checked_handle() {
     std::fs::create_dir(&d).unwrap();
     assert_eq!(kind(sys.folder_is_empty(&d, id)), ErrorKind::Changed);
 }
+
+// ---- Files: security ----
+
+#[test]
+fn an_items_security_is_set_on_it_alone_and_comes_back_exactly() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let d = s.path().join("d");
+    std::fs::create_dir_all(d.join("sub")).unwrap();
+    std::fs::write(d.join("sub").join("f"), b"x").unwrap();
+    let before = snapshot(&sys, s.path());
+    let id = id_of(&sys, &d);
+    let own = sddl(&sys, &d);
+    let sid = sid();
+    let group = own
+        .split("G:")
+        .nth(1)
+        .and_then(|g| g.split("D:").next())
+        .unwrap()
+        .to_owned();
+    let held = format!("O:{sid}G:{group}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)");
+    sys.set_file_security(&d, id, &held).unwrap();
+    assert_eq!(sddl(&sys, &d), held);
+    // Nothing passed on to what it holds.
+    let inside = |snap: &[(PathBuf, Vec<u8>, u32, u64, String)]| {
+        snap.iter()
+            .filter(|e| e.0.starts_with("d") && e.0 != Path::new("d"))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(inside(&snapshot(&sys, s.path())), inside(&before));
+    sys.set_file_security(&d, id, &own).unwrap();
+    assert_eq!(snapshot(&sys, s.path()), before);
+    // Another item at the path: Changed, nothing set.
+    let f = d.join("sub").join("f");
+    assert_eq!(
+        kind(sys.set_file_security(&f, id, &held)),
+        ErrorKind::Changed
+    );
+    assert_eq!(kind(sys.file_security(&f, id)), ErrorKind::Changed);
+    // The held security is valid SDDL (setting it needs an administrator: the test machines).
+    assert!(super::super::Descriptor::of(HELD_SECURITY).is_ok());
+}
