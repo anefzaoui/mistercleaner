@@ -72,3 +72,10 @@ impl Open {
     }
 }
 
+/// What the menu did this frame.
+pub(super) enum Menu {
+    Stays,
+    Closed,
+    Picked(Command),
+}
+
