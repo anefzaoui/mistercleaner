@@ -1969,12 +1969,22 @@ pub mod icon {
         }
     }
 
-    /// COM on this thread (the shell's calls need it), started once per thread by the first
-    /// call that needs it and ended when the thread ends: the loader's thread starts it once, not
-    /// at every icon.
-    struct Com(bool);
+    /// COM on this thread (a single-threaded apartment: the shell's calls need it) while the
+    /// guard lives, on the stack of the code that needs it. The loader's thread holds one for as
+    /// long as it runs, so the shell's calls inside it only count up and down; the apartment
+    /// starts once and ends when the thread's work returns, never in a thread-local's destructor
+    /// (that runs under the loader lock, where `CoUninitialize` isn't allowed).
+    pub struct Com {
+        /// This guard's CoInitializeEx counted (S_OK or S_FALSE): undone when it drops.
+        counted: bool,
+        /// This guard started the apartment (S_OK): the thread had none before (tests).
+        #[cfg(test)]
+        started: bool,
+        /// Not Send: undone on the thread that made it.
+        _thread: std::marker::PhantomData<*const ()>,
+    }
     impl Com {
-        fn init() -> Com {
+        pub fn init() -> Com {
             // SAFETY: no reserved pointer; a thread that has COM already answers S_FALSE (counted,
             // so undone below) or RPC_E_CHANGED_MODE (not counted, nothing to undo).
             let hr = unsafe {
@@ -1983,26 +1993,28 @@ pub mod icon {
                     (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
                 )
             };
-            Com(hr >= 0)
+            Com {
+                counted: hr >= 0,
+                #[cfg(test)]
+                started: hr == 0,
+                _thread: std::marker::PhantomData,
+            }
+        }
+
+        /// Whether this guard started the thread's apartment (it had none before).
+        #[cfg(test)]
+        pub fn started(&self) -> bool {
+            self.started
         }
     }
     impl Drop for Com {
         fn drop(&mut self) {
-            if self.0 {
-                // SAFETY: balances this guard's own successful CoInitializeEx, on the same thread
-                // (a thread-local's destructor runs on its thread).
+            if self.counted {
+                // SAFETY: balances this guard's own successful CoInitializeEx; a guard lives on
+                // the stack of the thread that made it (it isn't Send), so this is that thread.
                 unsafe { CoUninitialize() };
             }
         }
-    }
-
-    thread_local! {
-        static COM: Com = Com::init();
-    }
-
-    /// COM on the calling thread, from now until the thread ends.
-    fn com() {
-        COM.with(|_| ());
     }
 
     /// Whether drive `letter` is on this PC (a fixed, removable, optical or RAM disk): never a
@@ -2287,7 +2299,7 @@ pub mod icon {
     /// `px` x `px`: the item's image factory, icons only (never a thumbnail of its contents).
     pub fn shell_image(path: &Path, px: u32) -> Option<Pixels> {
         let px = px.clamp(1, MAX) as i32;
-        com();
+        let _com = Com::init();
         let p = wide(path.as_os_str());
         let mut obj: *mut c_void = null_mut();
         // SAFETY: p is NUL-terminated; on success obj is an IShellItemImageFactory we release.
@@ -2317,7 +2329,7 @@ pub mod icon {
     }
 
     fn file_info(path: &Path, flags: u32) -> Option<SHFILEINFOW> {
-        com();
+        let _com = Com::init();
         let p = wide(path.as_os_str());
         // SAFETY: SHFILEINFOW is plain data, passed with its size.
         let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
