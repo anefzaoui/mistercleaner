@@ -503,3 +503,28 @@ fn a_click_on_the_track_pages() {
     assert_eq!(h.st.scroll, 0);
 }
 
+#[test]
+fn the_arrows_step_and_repeat_while_held() {
+    let mut h = Harness::new(100);
+    h.frame(vec![]);
+    let down = pos2(190.0, TOP + 180.0 - 8.0);
+    h.click(down);
+    assert_eq!(h.st.scroll, 1);
+    let up = pos2(190.0, TOP + 8.0);
+    h.click(up);
+    assert_eq!(h.st.scroll, 0);
+    // Held: once at the press, again after 0.4 s, then every 50 ms.
+    h.frame(vec![Event::PointerMoved(down)]);
+    h.press(down, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.st.scroll, 1);
+    h.frame_after(0.2, vec![]);
+    assert_eq!(h.st.scroll, 1, "not yet");
+    h.frame_after(0.25, vec![]);
+    assert_eq!(h.st.scroll, 2);
+    h.frame_after(0.05, vec![]);
+    assert_eq!(h.st.scroll, 3);
+    h.release(down, PointerButton::Primary, Modifiers::NONE);
+    h.frame_after(0.5, vec![]);
+    assert_eq!(h.st.scroll, 3, "let go: it stops");
+}
+
