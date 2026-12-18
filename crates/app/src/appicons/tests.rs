@@ -1,0 +1,1016 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+
+/// A made-up PC: its variables, files, folders, App Paths entries, programs and network drives;
+/// it writes down every path it is asked about.
+#[derive(Default)]
+struct Fake {
+    env: HashMap<String, String>,
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+    app_paths: HashMap<String, String>,
+    exes: HashMap<PathBuf, Vec<(PathBuf, u64)>>,
+    network_drives: Vec<char>,
+    asked: std::cell::RefCell<Vec<PathBuf>>,
+}
+
+impl System for Fake {
+    fn env(&self, name: &str) -> Option<String> {
+        // Windows' variables are found in any case.
+        self.env
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+    }
+    fn is_file(&self, p: &Path) -> bool {
+        self.asked.borrow_mut().push(p.into());
+        self.files.iter().any(|f| f == p)
+    }
+    fn is_dir(&self, p: &Path) -> bool {
+        self.asked.borrow_mut().push(p.into());
+        self.dirs.iter().any(|d| d == p)
+    }
+    fn app_path(&self, exe: &str) -> Option<String> {
+        self.app_paths.get(&exe.to_lowercase()).cloned()
+    }
+    fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)> {
+        self.asked.borrow_mut().push(dir.into());
+        self.exes.get(dir).cloned().unwrap_or_default()
+    }
+    fn local_drive(&self, letter: char) -> bool {
+        letter.is_ascii_uppercase() && !self.network_drives.contains(&letter)
+    }
+}
+
+fn env(name: &str) -> Option<String> {
+    match name.to_ascii_lowercase().as_str() {
+        "programfiles" => Some(r"C:\Program Files".into()),
+        "systemroot" => Some(r"C:\Windows".into()),
+        _ => None,
+    }
+}
+
+fn loc(s: &str) -> Option<(PathBuf, i32)> {
+    parse_icon_location(s, &env)
+}
+
+fn p(s: &str) -> PathBuf {
+    PathBuf::from(s)
+}
+
+#[test]
+fn display_icon_values_are_read_as_windows_writes_them() {
+    assert_eq!(loc(r"C:\App\app.exe"), Some((p(r"C:\App\app.exe"), 0)));
+    assert_eq!(loc(r"C:\App\app.exe,0"), Some((p(r"C:\App\app.exe"), 0)));
+    assert_eq!(loc(r"C:\App\app.exe,2"), Some((p(r"C:\App\app.exe"), 2)));
+    // Quoted, with or without an index, with spaces around.
+    assert_eq!(
+        loc(r#""C:\Program Files\App\app.exe",1"#),
+        Some((p(r"C:\Program Files\App\app.exe"), 1))
+    );
+    assert_eq!(
+        loc(r#"  "C:\Program Files\App\app.exe"  "#),
+        Some((p(r"C:\Program Files\App\app.exe"), 0))
+    );
+    assert_eq!(
+        loc(r#""C:\Program Files\App\app.exe" , 3"#),
+        Some((p(r"C:\Program Files\App\app.exe"), 3))
+    );
+    // Negative: a resource id.
+    assert_eq!(
+        loc(r"%SystemRoot%\System32\setupapi.dll,-53"),
+        Some((p(r"C:\Windows\System32\setupapi.dll"), -53))
+    );
+    // Quotes around the path only, then the index (some installers write that).
+    assert_eq!(
+        loc(r#""C:\App\app.ico",-101"#),
+        Some((p(r"C:\App\app.ico"), -101))
+    );
+    // A comma in a folder's name isn't an index.
+    assert_eq!(
+        loc(r"C:\Apps, Tools\app.exe"),
+        Some((p(r"C:\Apps, Tools\app.exe"), 0))
+    );
+    // A quote never closed: the rest is the path.
+    assert_eq!(loc(r#""C:\App\app.exe"#), Some((p(r"C:\App\app.exe"), 0)));
+}
+
+#[test]
+fn display_icon_variables_expand_in_any_case_and_unknown_ones_stay() {
+    assert_eq!(
+        loc(r"%ProgramFiles%\App\app.exe,0"),
+        Some((p(r"C:\Program Files\App\app.exe"), 0))
+    );
+    assert_eq!(
+        loc(r"%PROGRAMFILES%\App\app.exe"),
+        Some((p(r"C:\Program Files\App\app.exe"), 0))
+    );
+    assert_eq!(
+        loc(r"%NoSuchVariable%\app.exe"),
+        Some((p(r"%NoSuchVariable%\app.exe"), 0))
+    );
+    assert_eq!(expand("100% sure", &env), "100% sure");
+    assert_eq!(expand("%%", &env), "%%");
+    assert_eq!(expand("a%systemroot%b", &env), r"aC:\Windowsb");
+}
+
+#[test]
+fn display_icon_values_without_a_file_give_nothing() {
+    assert_eq!(loc(""), None);
+    assert_eq!(loc("   "), None);
+    assert_eq!(loc(r#""""#), None);
+    // An indirect string (packaged apps write them) names no file.
+    assert_eq!(
+        loc("@{Microsoft.App_1.0_x64__8wekyb3d8bbwe?ms-resource://x}"),
+        None
+    );
+}
+
+#[test]
+fn a_missing_display_icon_file_passes_to_the_next_source() {
+    let fake = Fake {
+        files: vec![p(r"C:\App\app.exe")],
+        dirs: vec![p(r"C:\App")],
+        exes: HashMap::from([(p(r"C:\App"), vec![(p(r"C:\App\app.exe"), 10)])]),
+        ..Default::default()
+    };
+    let k = Known {
+        name: "App".into(),
+        display_icon: Some(r"C:\Gone\gone.exe,0".into()),
+        install_location: Some(r"C:\App".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve(&k, &fake),
+        [
+            Source::File {
+                path: p(r"C:\App\app.exe"),
+                index: 0
+            },
+            Source::Bundled(Kind::App)
+        ]
+    );
+}
+
+/// A PC where every way of finding the program's icon works, each through a file of its own.
+fn everything() -> Fake {
+    Fake {
+        env: HashMap::from([("ProgramFiles".into(), r"C:\Program Files".into())]),
+        files: [
+            r"C:\Program Files\Tool\shown.ico",
+            r"C:\Program Files\Tool\detected.exe",
+            r"C:\Program Files\Tool\registered.exe",
+            r"C:\Program Files\Tool\data.cfg",
+            r"C:\Program Files\Tool\found.exe",
+            r"C:\Program Files\Tool\tool.exe",
+        ]
+        .map(PathBuf::from)
+        .into(),
+        dirs: vec![p(r"C:\Program Files\Tool"), p(r"C:\Ext\abc")],
+        app_paths: HashMap::from([(
+            "tool.exe".into(),
+            r#""%ProgramFiles%\Tool\registered.exe""#.into(),
+        )]),
+        exes: HashMap::from([(
+            p(r"C:\Program Files\Tool"),
+            vec![
+                (p(r"C:\Program Files\Tool\unins000.exe"), 900),
+                (p(r"C:\Program Files\Tool\tool.exe"), 100),
+            ],
+        )]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_resolver_keeps_87s_order() {
+    let k = Known {
+        name: "Tool".into(),
+        kind: Kind::Archiver,
+        display_icon: Some(r#""%ProgramFiles%\Tool\shown.ico",0"#.into()),
+        install_location: Some(r#""C:\Program Files\Tool""#.into()),
+        exe: Some(r"%ProgramFiles%\Tool\detected.exe".into()),
+        app_path: Some("tool.exe".into()),
+        detect_file: Some(r"%ProgramFiles%\Tool\found.exe".into()),
+        package: Some("Vendor.Tool_abcdefghijklm".into()),
+        extension: Some(p(r"C:\Ext\abc")),
+        stock: Some(Stock::Folder),
+        device: Some(r"USB\VID_0000".into()),
+        device_class: Some(DISK_DRIVES),
+    };
+    let file = |s: &str| Source::File {
+        path: p(s),
+        index: 0,
+    };
+    assert_eq!(
+        resolve(&k, &everything()),
+        [
+            Source::Stock(Stock::Folder),
+            Source::Device(r"USB\VID_0000".into()),
+            Source::DeviceClass(DISK_DRIVES),
+            Source::Package("Vendor.Tool_abcdefghijklm".into()),
+            Source::Extension(p(r"C:\Ext\abc")),
+            // DisplayIcon, the detected program, App Paths, DetectFile, the install folder's
+            // main program, then ours.
+            file(r"C:\Program Files\Tool\shown.ico"),
+            file(r"C:\Program Files\Tool\detected.exe"),
+            file(r"C:\Program Files\Tool\registered.exe"),
+            file(r"C:\Program Files\Tool\found.exe"),
+            file(r"C:\Program Files\Tool\tool.exe"),
+            Source::Bundled(Kind::Archiver),
+        ]
+    );
+}
+
+#[test]
+fn only_local_paths_are_read() {
+    let fake = Fake {
+        network_drives: vec!['Z'],
+        ..Default::default()
+    };
+    let yes = |s: &str| is_local(Path::new(s), &fake);
+    assert!(yes(r"C:\Program Files\App\app.exe"));
+    assert!(yes("C:/Program Files/App/app.exe"));
+    for no in [
+        r"\\203.0.113.5\s\a.exe",
+        "//host/share/a.exe",
+        r"\\?\UNC\host\share\a.exe",
+        r"\\?\C:\App\app.exe",
+        r"\\.\PhysicalDrive0",
+        r"\\.\C:\App\app.exe",
+        r"\App\app.exe",
+        r"App\app.exe",
+        r"C:App\app.exe",
+        r"C:\App\app.exe:stream",
+        r"Z:\App\app.exe",
+        "",
+        "é:\\x",
+    ] {
+        assert!(!yes(no), "{no}");
+    }
+}
+
+#[test]
+fn a_network_path_anywhere_is_never_touched() {
+    // An unelevated program wrote every one of these.
+    let fake = Fake {
+        env: HashMap::from([("Share".into(), r"\\host\share".into())]),
+        app_paths: HashMap::from([("evil.exe".into(), r"\\host\share\evil.exe".into())]),
+        network_drives: vec!['Z'],
+        ..Default::default()
+    };
+    let k = Known {
+        name: "Evil".into(),
+        display_icon: Some(r"\\203.0.113.5\s\a.exe,0".into()),
+        install_location: Some(r"\\host\share".into()),
+        exe: Some(r"%Share%\a.exe".into()),
+        app_path: Some("evil.exe".into()),
+        detect_file: Some("//host/share/a.exe".into()),
+        extension: Some(p(r"Z:\ext")),
+        package: Some(r"\\host\share\pkg".into()),
+        ..Default::default()
+    };
+    assert_eq!(resolve(&k, &fake), [Source::Bundled(Kind::App)]);
+    assert!(fake.asked.borrow().is_empty(), "{:?}", fake.asked.borrow());
+    // An App Paths name that is a path isn't looked up.
+    let k = Known {
+        app_path: Some(r"..\..\x.exe".into()),
+        ..Default::default()
+    };
+    assert_eq!(resolve(&k, &fake), [Source::Bundled(Kind::App)]);
+}
+
+#[test]
+fn a_package_is_a_name_never_a_path() {
+    assert!(is_package_name("Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
+    assert!(is_package_name(
+        "Microsoft.WindowsCalculator_11.2405.2.0_x64__8wekyb3d8bbwe"
+    ));
+    for no in ["", r"C:\Apps\Pkg", "../x", r"\\host\s", "a b", "a:b"] {
+        assert!(!is_package_name(no), "{no}");
+    }
+    // Never read as a folder, even when given one.
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(load(&Source::Package(tmp.path().display().to_string()), 32).is_none());
+}
+
+#[test]
+fn a_detected_data_file_gives_no_icon_of_its_type() {
+    // Its icon would come from its type's settings, which any program may point elsewhere.
+    let k = Known {
+        detect_file: Some(r"%ProgramFiles%\Tool\data.cfg".into()),
+        ..Default::default()
+    };
+    assert_eq!(resolve(&k, &everything()), [Source::Bundled(Kind::App)]);
+}
+
+#[test]
+fn the_resolver_falls_back_to_our_icon_for_the_kind_and_only_last() {
+    // Nothing on the system: only ours.
+    let k = Known {
+        name: "Ghost".into(),
+        kind: Kind::GameLauncher,
+        display_icon: Some(r"C:\Gone\ghost.exe".into()),
+        install_location: Some(r"C:\Gone".into()),
+        app_path: Some("ghost.exe".into()),
+        detect_file: Some(r"C:\Gone\*.exe".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve(&k, &Fake::default()),
+        [Source::Bundled(Kind::GameLauncher)]
+    );
+    // Whatever is known, exactly one bundled icon, at the end.
+    for k in [k, Known::default()] {
+        let s = resolve(&k, &everything());
+        assert!(matches!(s.last(), Some(Source::Bundled(_))));
+        let n = s.iter().filter(|s| matches!(s, Source::Bundled(_))).count();
+        assert_eq!(n, 1, "{s:?}");
+    }
+}
+
+#[test]
+fn the_same_file_reached_twice_is_read_once() {
+    let k = Known {
+        name: "Tool".into(),
+        display_icon: Some(r"C:\Program Files\Tool\tool.exe,0".into()),
+        exe: Some(r"C:\Program Files\Tool\tool.exe".into()),
+        install_location: Some(r"C:\Program Files\Tool".into()),
+        ..Default::default()
+    };
+    let s = resolve(&k, &everything());
+    assert_eq!(s.len(), 2, "{s:?}");
+}
+
+#[test]
+fn a_detect_folder_gives_its_main_program() {
+    let k = Known {
+        name: "Tool".into(),
+        detect_file: Some(r"%ProgramFiles%\Tool".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolve(&k, &everything())[0],
+        Source::File {
+            path: p(r"C:\Program Files\Tool\tool.exe"),
+            index: 0
+        }
+    );
+}
+
+#[test]
+fn an_install_folders_main_program_is_never_its_uninstaller() {
+    let exes =
+        |v: &[(&str, u64)]| -> Vec<(PathBuf, u64)> { v.iter().map(|(n, s)| (p(n), *s)).collect() };
+    // Named like the program wins over a larger file.
+    let e = exes(&[(r"C:\A\big.exe", 900), (r"C:\A\SuperZip.exe", 100)]);
+    assert_eq!(
+        main_program(&e, "Super Zip 9"),
+        Some(p(r"C:\A\SuperZip.exe"))
+    );
+    // Else the largest, never the uninstaller, updater or crash reporter.
+    let e = exes(&[
+        (r"C:\A\unins000.exe", 5000),
+        (r"C:\A\Updater.exe", 4000),
+        (r"C:\A\CrashReporter.exe", 3000),
+        (r"C:\A\main.exe", 200),
+        (r"C:\A\small.exe", 100),
+    ]);
+    assert_eq!(main_program(&e, "Something"), Some(p(r"C:\A\main.exe")));
+    assert_eq!(
+        main_program(&exes(&[(r"C:\A\uninstall.exe", 1)]), "A"),
+        None
+    );
+    assert_eq!(main_program(&[], "A"), None);
+}
+
+#[test]
+fn the_cache_key_includes_the_size() {
+    let a = Key {
+        source: Source::Stock(Stock::RecycleBin),
+        px: 32,
+    };
+    let b = Key {
+        px: 40,
+        ..a.clone()
+    };
+    assert_ne!(a, b);
+    let mut m = HashMap::new();
+    m.insert(a.clone(), 1);
+    m.insert(b.clone(), 2);
+    assert_eq!(m.len(), 2);
+    assert_eq!(m[&a], 1);
+}
+
+static FAKE_LOADS: AtomicUsize = AtomicUsize::new(0);
+
+/// A source "has" an icon of its size unless it is a missing file; the pixels say their size.
+fn fake_load(s: &Source, px: u32) -> Option<Pixels> {
+    FAKE_LOADS.fetch_add(1, Ordering::SeqCst);
+    if matches!(s, Source::File { path, .. } if path.ends_with("missing.exe")) {
+        return None;
+    }
+    Some(Pixels {
+        w: px,
+        h: px,
+        rgba: vec![255; (px * px * 4) as usize],
+    })
+}
+
+const WAIT: Duration = Duration::from_secs(10);
+
+#[test]
+fn each_size_is_read_once_and_kept_apart() {
+    let l = Loader::new(fake_load, BUDGET, 100);
+    let key = |px| Key {
+        source: Source::Stock(Stock::Folder),
+        px,
+    };
+    // The first ask queues it; the thread reads it, not the caller.
+    assert_eq!(l.status(&key(32)), Status::Loading);
+    assert_eq!(l.status(&key(64)), Status::Loading);
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key(32)), Status::Ready);
+    assert_eq!(l.status(&key(64)), Status::Ready);
+    assert_eq!(l.pixels(&key(32)).unwrap().w, 32);
+    assert_eq!(l.pixels(&key(64)).unwrap().w, 64);
+    // Asked again: read from the cache, not again.
+    let _ = l.status(&key(32));
+    assert!(l.settle(WAIT));
+    assert_eq!(l.loads(), 2);
+    assert_eq!(l.bytes(), (32 * 32 + 64 * 64) * 4);
+}
+
+#[test]
+fn a_source_without_an_icon_is_remembered_as_missing() {
+    let l = Loader::new(fake_load, BUDGET, 100);
+    let key = Key {
+        source: Source::File {
+            path: p(r"C:\missing.exe"),
+            index: 0,
+        },
+        px: 16,
+    };
+    l.status(&key);
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key), Status::Missing);
+    assert_eq!(l.loads(), 1);
+}
+
+#[test]
+fn the_cache_keeps_to_its_budget_dropping_the_least_used() {
+    // Room for two 16 px icons (1 KiB each).
+    let l = Loader::new(fake_load, 2 * 16 * 16 * 4, 100);
+    let key = |i: u32| Key {
+        source: Source::DeviceClass(i as u128),
+        px: 16,
+    };
+    l.status(&key(1));
+    l.status(&key(2));
+    assert!(l.settle(WAIT));
+    // 1 is used again, so 2 is the oldest when 3 comes.
+    assert_eq!(l.status(&key(1)), Status::Ready);
+    l.status(&key(3));
+    assert!(l.settle(WAIT));
+    assert!(l.bytes() <= 2 * 16 * 16 * 4);
+    assert_eq!(l.status(&key(1)), Status::Ready);
+    assert_eq!(l.status(&key(3)), Status::Ready);
+    // 2 was dropped: asked again, it is read again.
+    assert_eq!(l.status(&key(2)), Status::Loading);
+    assert!(l.settle(WAIT));
+}
+
+#[test]
+fn the_number_of_entries_is_bounded_too() {
+    let l = Loader::new(fake_load, BUDGET, 3);
+    for i in 0..10u32 {
+        l.status(&Key {
+            source: Source::File {
+                path: p(&format!(r"C:\{i}\missing.exe")),
+                index: 0,
+            },
+            px: 16,
+        });
+        assert!(l.settle(WAIT));
+    }
+    assert!(l.lock().entries.len() <= 3);
+}
+
+fn failing_spawn(_: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    Err(std::io::Error::other("no threads left"))
+}
+
+#[test]
+fn a_thread_that_wont_start_leaves_our_own_icons_and_no_deadlock() {
+    // In a thread of its own, so a deadlock fails the test instead of hanging it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let l = Loader::new(fake_load, BUDGET, 100).spawning_with(failing_spawn);
+        let key = Key {
+            source: Source::Stock(Stock::Folder),
+            px: 32,
+        };
+        let first = l.status(&key);
+        let then = l.status(&key);
+        let k = Known {
+            name: "A program".into(),
+            kind: Kind::App,
+            ..Default::default()
+        };
+        let sources = (l.sources(&k), l.sources(&k));
+        tx.send((first, then, sources, l.loads())).unwrap();
+    });
+    let (first, then, (before, after), loads) = rx.recv_timeout(WAIT).expect("a deadlock");
+    assert_eq!(first, Status::Loading);
+    // Nothing will read it: shown as having none, so the list goes on to our own icon.
+    assert_eq!(then, Status::Missing);
+    assert_eq!(before, None);
+    assert_eq!(after.as_deref(), Some(&vec![Source::Bundled(Kind::App)]));
+    assert_eq!(loads, 0);
+}
+
+static ENDED: AtomicUsize = AtomicUsize::new(0);
+
+fn watched_spawn(work: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    std::thread::spawn(move || {
+        work();
+        ENDED.fetch_add(1, Ordering::SeqCst);
+    });
+    Ok(())
+}
+
+#[test]
+fn the_thread_ends_once_the_loader_is_gone() {
+    let l = Loader::new(fake_load, BUDGET, 100).spawning_with(watched_spawn);
+    l.status(&Key {
+        source: Source::Stock(Stock::Folder),
+        px: 16,
+    });
+    assert!(l.settle(WAIT));
+    assert_eq!(
+        ENDED.load(Ordering::SeqCst),
+        0,
+        "ended while the loader was alive"
+    );
+    drop(l);
+    let end = std::time::Instant::now() + WAIT;
+    while ENDED.load(Ordering::SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < end,
+            "the thread outlived its loader"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+static RESOLVED_ON: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
+
+fn noted_resolve(k: &Known) -> Vec<Source> {
+    let name = std::thread::current().name().map(String::from);
+    RESOLVED_ON.lock().unwrap().push(name);
+    vec![Source::Stock(Stock::Folder), Source::Bundled(k.kind)]
+}
+
+#[test]
+fn an_item_is_resolved_on_the_loaders_thread_once() {
+    let l = Loader::new(fake_load, BUDGET, 100).resolving_with(noted_resolve);
+    let k = Known {
+        name: "A program".into(),
+        kind: Kind::App,
+        ..Default::default()
+    };
+    // The page's ask returns at once; the thread resolves it.
+    assert_eq!(l.sources(&k), None);
+    assert!(l.settle(WAIT));
+    let want = vec![Source::Stock(Stock::Folder), Source::Bundled(Kind::App)];
+    assert_eq!(l.sources(&k).as_deref(), Some(&want));
+    assert_eq!(l.sources(&k).as_deref(), Some(&want));
+    assert_eq!(l.resolves(), 1);
+    assert_eq!(
+        *RESOLVED_ON.lock().unwrap(),
+        vec![Some("mcl-icons".to_string())]
+    );
+}
+
+fn panicking_load(_: &Source, _: u32) -> Option<Pixels> {
+    panic!("a damaged file");
+}
+
+#[test]
+fn a_read_that_panics_counts_as_no_icon_and_the_thread_goes_on() {
+    let l = Loader::new(panicking_load, BUDGET, 100);
+    let key = |px| Key {
+        source: Source::Stock(Stock::Folder),
+        px,
+    };
+    l.status(&key(16));
+    l.status(&key(32));
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key(16)), Status::Missing);
+    assert_eq!(l.status(&key(32)), Status::Missing);
+    assert_eq!(l.loads(), 2);
+}
+
+#[test]
+fn resolved_items_are_bounded_too() {
+    let l = Loader::new(fake_load, BUDGET, 3).resolving_with(|k| vec![Source::Bundled(k.kind)]);
+    for i in 0..10 {
+        l.sources(&Known {
+            name: format!("Program {i}"),
+            kind: Kind::App,
+            ..Default::default()
+        });
+        assert!(l.settle(WAIT));
+    }
+    assert!(l.lock().chains.len() <= 3);
+}
+
+#[test]
+fn an_icon_lands_one_texel_on_each_physical_pixel() {
+    for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+        for x in [0.0, 3.2, 10.5, 101.25] {
+            let r = Rect::from_min_size(egui::pos2(x, x + 0.4), egui::vec2(16.0, 16.0));
+            let (at, px) = place(r, ppp);
+            assert_eq!(px, (16.0 * ppp).round() as u32, "at {ppp}");
+            for v in [at.min.x, at.min.y, at.max.x, at.max.y] {
+                let phys = v * ppp;
+                assert!((phys - phys.round()).abs() < 1e-3, "{v} at {ppp}");
+            }
+            assert!((at.width() * ppp - px as f32).abs() < 1e-3);
+            // Never more than half a pixel from where it was asked.
+            assert!((at.min.x - r.min.x).abs() * ppp <= 0.5 + 1e-3);
+        }
+    }
+}
+
+#[test]
+fn fitting_keeps_the_shape_and_centres_it() {
+    // A 4 x 2 opaque red bar made 8 x 8: 8 x 4, centred, transparent above and below.
+    let bar = Pixels {
+        w: 4,
+        h: 2,
+        rgba: [255, 0, 0, 255].repeat(8),
+    };
+    let f = fit(bar, 8);
+    assert_eq!((f.w, f.h), (8, 8));
+    let a = |x: u32, y: u32| f.rgba[((y * 8 + x) * 4 + 3) as usize];
+    assert_eq!(a(4, 0), 0);
+    assert_eq!(a(4, 7), 0);
+    assert!(a(4, 3) > 200 && a(4, 4) > 200);
+    // Edges keep their colour: no darkening from transparent black.
+    let i = ((3 * 8 + 4) * 4) as usize;
+    assert_eq!(&f.rgba[i..i + 3], &[255, 0, 0]);
+    // The right size already: as it is.
+    let sq = Pixels {
+        w: 2,
+        h: 2,
+        rgba: vec![9; 16],
+    };
+    assert_eq!(fit(sq.clone(), 2), sq);
+}
+
+#[test]
+fn every_kind_has_its_own_bundled_drawing() {
+    for k in Kind::ALL {
+        let b = bundled(k, 32);
+        assert_eq!((b.w, b.h), (32, 32));
+        assert!(
+            b.rgba.chunks(4).filter(|c| c[3] > 0).count() > 32 * 32 / 8,
+            "{k:?}"
+        );
+    }
+    // No two kinds share a drawing.
+    let names: Vec<*const icons::Icon> = Kind::ALL.iter().map(|k| k.icon() as *const _).collect();
+    for (i, a) in names.iter().enumerate() {
+        assert!(!names[i + 1..].contains(a), "{:?}", Kind::ALL[i]);
+    }
+}
+
+#[test]
+fn the_generic_icons_uses_only_shrink() {
+    // The exact list: a new use of a generic or bundled icon in a list fails here until it is
+    // added and argued in review; a fixed one is taken out of both.
+    let places: Vec<&str> = GENERIC_USES.iter().map(|(place, _)| *place).collect();
+    assert_eq!(
+        places,
+        [
+            "Custom Clean's Windows and Applications tabs",
+            "a program found by a registry key alone, with no file to read",
+        ],
+        "the generic icon uses changed: {GENERIC_USES:#?}"
+    );
+    for (place, why) in GENERIC_USES {
+        assert!(!place.is_empty() && !why.is_empty());
+    }
+}
+
+// ---- Packaged apps' logos. ----
+
+fn png(path: &Path, size: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    image::RgbaImage::from_pixel(size, size, image::Rgba([0, 120, 215, 255]))
+        .save(path)
+        .unwrap();
+}
+
+#[test]
+fn a_manifest_names_its_list_logo() {
+    let w10 = r#"<Package><Properties><Logo>Assets\StoreLogo.png</Logo></Properties>
+        <Applications><Application Id="App"><uap:VisualElements DisplayName="Calc"
+        Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\AppList.png"
+        BackgroundColor="transparent"/></Application></Applications></Package>"#;
+    assert_eq!(manifest_logo(w10).as_deref(), Some(r"Assets\AppList.png"));
+    let w81 =
+        r#"<m2:VisualElements Square150x150Logo="a.png" Square30x30Logo="Assets\Small.png"/>"#;
+    assert_eq!(manifest_logo(w81).as_deref(), Some(r"Assets\Small.png"));
+    let w8 = r#"<VisualElements Logo="Assets\Logo.png" SmallLogo="Assets\SmallLogo.png"/>"#;
+    assert_eq!(manifest_logo(w8).as_deref(), Some(r"Assets\SmallLogo.png"));
+    // Only the package's logo.
+    let bare = "<Properties><Logo> Assets\\StoreLogo.png </Logo></Properties>";
+    assert_eq!(
+        manifest_logo(bare).as_deref(),
+        Some(r"Assets\StoreLogo.png")
+    );
+    // An attribute ending with a known name isn't that name.
+    assert_eq!(manifest_logo(r#"<x WideLogo="w.png"/>"#), None);
+}
+
+#[test]
+fn a_packages_logo_variant_fits_the_size_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("Assets");
+    png(&a.join("AppList.png"), 44);
+    png(&a.join("AppList.scale-200.png"), 88);
+    png(&a.join("AppList.targetsize-16.png"), 16);
+    png(&a.join("AppList.targetsize-32.png"), 32);
+    png(&a.join("AppList.targetsize-48.png"), 48);
+    png(&a.join("AppList.targetsize-32_altform-unplated.png"), 32);
+    png(&a.join("AppList.targetsize-64_altform-unplated.png"), 64);
+    png(&a.join("AppList.targetsize-256_contrast-black.png"), 256);
+    png(&a.join("Other.targetsize-32.png"), 32);
+    let pick = |px| {
+        package_asset(tmp.path(), r"Assets\AppList.png", px)
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    // Full colour first, the smallest big enough, else the largest; never high contrast.
+    assert_eq!(pick(24), "AppList.targetsize-32_altform-unplated.png");
+    assert_eq!(pick(40), "AppList.targetsize-64_altform-unplated.png");
+    assert_eq!(pick(128), "AppList.targetsize-64_altform-unplated.png");
+    // Without full-colour variants: the plain ones and scales, by size.
+    for f in ["32_altform-unplated", "64_altform-unplated"] {
+        std::fs::remove_file(a.join(format!("AppList.targetsize-{f}.png"))).unwrap();
+    }
+    assert_eq!(pick(40), "AppList.png");
+    assert_eq!(pick(80), "AppList.scale-200.png");
+    assert_eq!(pick(16), "AppList.targetsize-16.png");
+}
+
+#[test]
+fn a_package_folder_gives_its_logo_through_its_manifest() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("AppxManifest.xml"),
+        r#"<Package><uap:VisualElements Square44x44Logo="Assets\L.png"/></Package>"#,
+    )
+    .unwrap();
+    png(&tmp.path().join("Assets").join("L.targetsize-32.png"), 32);
+    let logo = package_logo(tmp.path(), 32).unwrap();
+    assert!(logo.ends_with("L.targetsize-32.png"));
+    let p = png_file(&logo).map(|p| fit(p, 32)).unwrap();
+    assert_eq!((p.w, p.h), (32, 32));
+    assert_eq!(&p.rgba[..4], &[0, 120, 215, 255]);
+    // No manifest: nothing.
+    assert!(package_logo(&tmp.path().join("Assets"), 32).is_none());
+}
+
+// ---- Browser extensions' icons. ----
+
+#[test]
+fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let v = tmp.path().join("1.9.2_0");
+    std::fs::create_dir_all(&v).unwrap();
+    std::fs::write(
+        v.join("manifest.json"),
+        "\u{feff}{\"name\": \"x\", \"icons\": {\"16\": \"i/16.png\", \"48\": \"/i/48.png\", \
+         \"128\": \"i/128.png\"}}",
+    )
+    .unwrap();
+    for s in [16, 48, 128] {
+        png(&v.join("i").join(format!("{s}.png")), s);
+    }
+    let name = |d: &Path, px| {
+        extension_icon(d, px)
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    assert_eq!(name(&v, 16), "16.png");
+    assert_eq!(name(&v, 20), "48.png");
+    assert_eq!(name(&v, 48), "48.png");
+    assert_eq!(name(&v, 200), "128.png");
+    // From the extension's id folder: the newest version folder.
+    let old = tmp.path().join("1.10.0_0");
+    std::fs::create_dir_all(old.join("i")).unwrap();
+    std::fs::write(
+        old.join("manifest.json"),
+        r#"{"action": {"default_icon": {"32": "i/a32.png"}}}"#,
+    )
+    .unwrap();
+    png(&old.join("i").join("a32.png"), 32);
+    // 1.10.0 is newer than 1.9.2: its action's icon, as it has no `icons`.
+    assert_eq!(name(tmp.path(), 16), "a32.png");
+    // A manifest naming a file that isn't there, or none at all: nothing.
+    std::fs::write(
+        old.join("manifest.json"),
+        r#"{"icons": {"16": "gone.png"}}"#,
+    )
+    .unwrap();
+    assert!(extension_icon(&old, 16).is_none());
+    std::fs::write(old.join("manifest.json"), "not json").unwrap();
+    assert!(extension_icon(&old, 16).is_none());
+}
+
+#[test]
+fn a_manifests_path_never_leads_out_of_its_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ext = tmp.path().join("ext");
+    png(&ext.join("i").join("a.png"), 16);
+    // A file beside the folder, that `..` would reach.
+    png(&tmp.path().join("outside.png"), 16);
+    assert!(inside(&ext, "i/a.png").is_some());
+    assert!(inside(&ext, "/i/a.png").is_some());
+    assert!(inside(&ext, r"i\a.png").is_some());
+    let outside = tmp.path().join("outside.png").display().to_string();
+    for bad in [
+        "../outside.png",
+        r"..\outside.png",
+        "i/../../outside.png",
+        outside.as_str(),
+        r"C:\Windows\notepad.exe",
+        r"\\host\share\a.png",
+        "//host/share/a.png",
+        r"\\?\C:\a.png",
+        "i/a.png:stream",
+        "",
+        "/",
+    ] {
+        assert!(inside(&ext, bad).is_none(), "{bad}");
+    }
+    // Through the manifest: the escape gives no icon.
+    std::fs::write(
+        ext.join("manifest.json"),
+        format!(
+            r#"{{"icons": {{"16": "../outside.png", "32": {:?}}}}}"#,
+            outside
+        ),
+    )
+    .unwrap();
+    assert!(extension_icon(&ext, 16).is_none());
+    assert!(extension_icon(&ext, 32).is_none());
+    // A package's logo in a folder outside the package: none either.
+    std::fs::write(
+        ext.join("AppxManifest.xml"),
+        r#"<x Square44x44Logo="..\outside.png"/>"#,
+    )
+    .unwrap();
+    assert!(package_logo(&ext, 16).is_none());
+}
+
+#[test]
+fn files_and_images_are_read_within_their_limits() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Too many pixels: refused from the header, before decoding.
+    let big = tmp.path().join("big.png");
+    png(&big, MAX_SIDE + 1);
+    let t = std::time::Instant::now();
+    assert!(png_file(&big).is_none());
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    let ok = tmp.path().join("ok.png");
+    png(&ok, MAX_SIDE);
+    assert_eq!(
+        png_file(&ok).map(|p| (p.w, p.h)),
+        Some((MAX_SIDE, MAX_SIDE))
+    );
+    // Too many bytes: never read.
+    let huge = tmp.path().join("huge.png");
+    std::fs::write(&huge, vec![0u8; MAX_IMAGE_FILE as usize + 1]).unwrap();
+    assert!(png_file(&huge).is_none());
+    assert!(read_capped(&huge, MAX_IMAGE_FILE).is_none());
+    assert_eq!(
+        read_capped(&ok, MAX_IMAGE_FILE).map(|b| b.is_empty()),
+        Some(false)
+    );
+    // A manifest larger than any real one: not read.
+    let m = tmp.path().join("manifest.json");
+    let mut text = String::from(r#"{"icons": {"16": "ok.png"}, "pad": ""#);
+    text.push_str(&"x".repeat(MAX_MANIFEST as usize));
+    text.push_str("\"}");
+    std::fs::write(&m, text).unwrap();
+    assert!(extension_icon(tmp.path(), 16).is_none());
+    std::fs::write(&m, r#"{"icons": {"16": "ok.png"}}"#).unwrap();
+    assert!(extension_icon(tmp.path(), 16).is_some());
+}
+
+#[test]
+fn an_extensions_icon_loads_at_the_size_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("manifest.json"),
+        r#"{"browser_action": {"default_icon": "icon.png"}}"#,
+    )
+    .unwrap();
+    png(&tmp.path().join("icon.png"), 19);
+    let p = load(&Source::Extension(tmp.path().into()), 40).unwrap();
+    assert_eq!((p.w, p.h), (40, 40));
+}
+
+// ---- The system's own icons, read for real (Windows). ----
+
+/// A fifth of the square or more is drawn, and what is drawn is mostly opaque (a glass
+/// Recycle Bin is partly see-through, so "opaque" is at least half).
+#[cfg(windows)]
+fn looks_like_an_icon(p: &Pixels, px: u32) {
+    assert_eq!((p.w, p.h), (px, px));
+    let ink = p.rgba.chunks(4).filter(|c| c[3] > 0).count();
+    let solid = p.rgba.chunks(4).filter(|c| c[3] >= 128).count();
+    let all = (px * px) as usize;
+    assert!(ink * 5 >= all, "{ink} of {all} drawn");
+    assert!(ink < all, "no transparent pixel: the alpha was lost");
+    assert!(solid * 10 >= ink * 6, "{solid} of {ink} solid");
+}
+
+#[cfg(windows)]
+#[test]
+fn notepad_and_the_recycle_bin_load_at_32_and_64_px() {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let notepad = Source::File {
+        path: PathBuf::from(format!(r"{root}\notepad.exe")),
+        index: 0,
+    };
+    for px in [32, 64] {
+        looks_like_an_icon(&load(&notepad, px).expect("notepad's icon"), px);
+        let bin = load(&Source::Stock(Stock::RecycleBin), px).expect("the Recycle Bin's icon");
+        looks_like_an_icon(&bin, px);
+    }
+    // Through the loader's thread too.
+    let l = Loader::default();
+    let key = Key {
+        source: Source::Stock(Stock::RecycleBin),
+        px: 32,
+    };
+    l.status(&key);
+    assert!(l.settle(WAIT));
+    looks_like_an_icon(&l.pixels(&key).unwrap(), 32);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_shell_is_asked_only_for_files_that_hold_their_icon() {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in [
+        "notes.txt",
+        "a.lnk",
+        "a.url",
+        "a.library-ms",
+        "a.searchConnector-ms",
+    ] {
+        let f = tmp.path().join(name);
+        std::fs::write(&f, "x").unwrap();
+        assert!(load(&Source::Shell(f), 32).is_none(), "{name}");
+    }
+    // Nor a folder (its desktop.ini may point elsewhere).
+    assert!(load(&Source::Shell(tmp.path().into()), 32).is_none());
+    // A network path, never.
+    assert!(load(&Source::Shell(p(r"\\host\share\a.exe")), 32).is_none());
+    assert!(
+        load(
+            &Source::File {
+                path: p(r"\\host\share\a.exe"),
+                index: 0
+            },
+            32
+        )
+        .is_none()
+    );
+    // A program: its own icon, as the shell shows it.
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let notepad = PathBuf::from(format!(r"{root}\notepad.exe"));
+    looks_like_an_icon(&load(&Source::Shell(notepad), 32).unwrap(), 32);
+}
+
+#[cfg(windows)]
+#[test]
+fn the_disk_drive_class_loads() {
+    let p = load(&Source::DeviceClass(DISK_DRIVES), 32).expect("the disk drives' icon");
+    looks_like_an_icon(&p, 32);
+}

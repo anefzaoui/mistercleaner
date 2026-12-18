@@ -2240,6 +2240,1115 @@ pub fn windows_version() -> String {
     }
 }
 
+// ---- The own icons of what MCL lists: programs, files, Windows items, devices and packaged apps
+// (appicons.rs, #87). Read-only: nothing here writes, launches or changes anything. Every call
+// newer than Windows 7 is looked up at run time (`late`), never imported, so the program still
+// starts there; the rest (shell32, user32, gdi32, setupapi, ole32) is in Windows 7 SP1. ----
+
+/// Icons as pixels: from a file and index, the shell, the stock icons, SetupAPI and packages.
+pub mod icon {
+    use std::ffi::{CStr, OsStr, c_void};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::ptr::{null, null_mut};
+
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        DICLASSPROP_INSTALLER, DIGCF_PRESENT, HDEVINFO, SP_DEVINFO_DATA,
+        SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
+        SetupDiGetClassDevsW, SetupDiGetClassPropertyW, SetupDiGetDeviceInstanceIdW,
+        SetupDiLoadClassIcon, SetupDiLoadDeviceIcon, SetupDiOpenDeviceInfoW,
+    };
+    use windows_sys::Win32::Devices::Properties::{DEVPKEY_DeviceClass_IconPath, DEVPROPTYPE};
+    use windows_sys::Win32::Foundation::{
+        ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, HMODULE, INVALID_HANDLE_VALUE, SIZE,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC,
+        DeleteObject, GetDIBits, GetObjectW, HBITMAP, HDC, HGDIOBJ, RGBQUAD,
+    };
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_WOW64_32KEY,
+        KEY_WOW64_64KEY, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegCloseKey,
+        RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    };
+    use windows_sys::Win32::UI::Shell::{
+        SHCreateItemFromParsingName, SHDefExtractIconW, SHFILEINFOW, SHGFI_ICON,
+        SHGFI_ICONLOCATION, SHGFI_LARGEICON, SHGSI_ICON, SHGSI_ICONLOCATION, SHGSI_LARGEICON,
+        SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIIGBF_ICONONLY,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW,
+    };
+    use windows_sys::core::{GUID, HRESULT, PCWSTR, PWSTR};
+
+    pub use crate::appicons::Pixels;
+
+    /// The largest icon Windows keeps, and so the largest size asked for.
+    pub const MAX: u32 = 256;
+
+    fn wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(Some(0)).collect()
+    }
+
+    fn until_nul(buf: &[u16]) -> String {
+        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..n])
+    }
+
+    /// An icon handle, destroyed when dropped.
+    struct Icon(HICON);
+    impl Drop for Icon {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the handle is ours (returned by the call that made it) and used no more.
+                unsafe { DestroyIcon(self.0) };
+            }
+        }
+    }
+
+    /// A GDI object (a bitmap), deleted when dropped.
+    struct Gdi(HGDIOBJ);
+    impl Drop for Gdi {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the object is ours, selected into no DC, and used no more.
+                unsafe { DeleteObject(self.0) };
+            }
+        }
+    }
+
+    /// A memory DC for reading bitmaps' bits, deleted when dropped.
+    struct Dc(HDC);
+    impl Dc {
+        fn new() -> Option<Dc> {
+            // SAFETY: a DC compatible with the screen; no window is involved.
+            let dc = unsafe { CreateCompatibleDC(null_mut()) };
+            (!dc.is_null()).then_some(Dc(dc))
+        }
+    }
+    impl Drop for Dc {
+        fn drop(&mut self) {
+            // SAFETY: the DC is ours and nothing is selected into it.
+            unsafe { DeleteDC(self.0) };
+        }
+    }
+
+    /// COM on this thread (the shell's calls need it), started once per thread by the first
+    /// call that needs it and ended when the thread ends: the loader's thread starts it once, not
+    /// at every icon.
+    struct Com(bool);
+    impl Com {
+        fn init() -> Com {
+            // SAFETY: no reserved pointer; a thread that has COM already answers S_FALSE (counted,
+            // so undone below) or RPC_E_CHANGED_MODE (not counted, nothing to undo).
+            let hr = unsafe {
+                CoInitializeEx(
+                    null(),
+                    (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+                )
+            };
+            Com(hr >= 0)
+        }
+    }
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: balances this guard's own successful CoInitializeEx, on the same thread
+                // (a thread-local's destructor runs on its thread).
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    thread_local! {
+        static COM: Com = Com::init();
+    }
+
+    /// COM on the calling thread, from now until the thread ends.
+    fn com() {
+        COM.with(|_| ());
+    }
+
+    /// Whether drive `letter` is on this PC (a fixed, removable, optical or RAM disk): never a
+    /// network drive, whose files would be read from another computer.
+    pub fn is_local_drive(letter: char) -> bool {
+        if !letter.is_ascii_alphabetic() {
+            return false;
+        }
+        let root = wide(OsStr::new(&format!("{letter}:\\")));
+        // SAFETY: root is NUL-terminated; the call only reads the drive's kind.
+        let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
+        // DRIVE_REMOVABLE, DRIVE_FIXED, DRIVE_CDROM, DRIVE_RAMDISK (winbase.h); not
+        // DRIVE_REMOTE (4), nor an unknown kind or a letter with no drive (0, 1).
+        matches!(kind, 2 | 3 | 5 | 6)
+    }
+
+    /// A bitmap's width and height.
+    fn bitmap_size(bm: HBITMAP) -> Option<(u32, u32)> {
+        // SAFETY: BITMAP is plain data; GetObjectW fills at most its size.
+        let mut b: BITMAP = unsafe { std::mem::zeroed() };
+        let n = unsafe {
+            GetObjectW(
+                bm,
+                std::mem::size_of::<BITMAP>() as i32,
+                (&mut b as *mut BITMAP).cast(),
+            )
+        };
+        (n != 0 && b.bmWidth > 0 && b.bmHeight != 0)
+            .then(|| (b.bmWidth as u32, b.bmHeight.unsigned_abs()))
+    }
+
+    fn header(w: u32, h: u32, bits: u16) -> BITMAPINFOHEADER {
+        BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w as i32,
+            // Negative: rows top first.
+            biHeight: -(h as i32),
+            biPlanes: 1,
+            biBitCount: bits,
+            biCompression: BI_RGB,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        }
+    }
+
+    /// `bm`'s pixels as 32-bit BGRA rows, top first (its alpha byte kept as it is).
+    fn bgra_bits(dc: &Dc, bm: HBITMAP, w: u32, h: u32) -> Option<Vec<u8>> {
+        let mut bi = BITMAPINFO {
+            bmiHeader: header(w, h, 32),
+            bmiColors: [RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            }],
+        };
+        let mut out = vec![0u8; (w * h * 4) as usize];
+        // SAFETY: `out` holds h rows of w 32-bit pixels, as the header asks; bm is in no DC.
+        let n = unsafe {
+            GetDIBits(
+                dc.0,
+                bm,
+                0,
+                h,
+                out.as_mut_ptr().cast(),
+                &mut bi,
+                DIB_RGB_COLORS,
+            )
+        };
+        (n == h as i32).then_some(out)
+    }
+
+    /// The bytes of one row of a 1-bit bitmap `w` pixels wide (rows are padded to 4 bytes).
+    pub fn mask_stride(w: u32) -> usize {
+        w.div_ceil(32) as usize * 4
+    }
+
+    /// `bm`'s pixels as 1-bit rows, top first: a set bit is a 1 in a mask.
+    fn mask_bits(dc: &Dc, bm: HBITMAP, w: u32, h: u32) -> Option<Vec<u8>> {
+        // BITMAPINFO with room for the two colours a 1-bit bitmap's table has.
+        #[repr(C)]
+        struct Info {
+            header: BITMAPINFOHEADER,
+            colors: [RGBQUAD; 2],
+        }
+        let zero = RGBQUAD {
+            rgbBlue: 0,
+            rgbGreen: 0,
+            rgbRed: 0,
+            rgbReserved: 0,
+        };
+        let mut bi = Info {
+            header: header(w, h, 1),
+            colors: [zero, zero],
+        };
+        let mut out = vec![0u8; mask_stride(w) * h as usize];
+        // SAFETY: `out` holds h padded 1-bit rows; `bi` has room for the two-colour table.
+        let n = unsafe {
+            GetDIBits(
+                dc.0,
+                bm,
+                0,
+                h,
+                out.as_mut_ptr().cast(),
+                (&mut bi as *mut Info).cast(),
+                DIB_RGB_COLORS,
+            )
+        };
+        if n != h as i32 {
+            return None;
+        }
+        // The table says which index is white: a monochrome bitmap's 1 is normally white, but
+        // read it rather than assume it.
+        let one_is_white = bi.colors[1].rgbRed > bi.colors[0].rgbRed;
+        if !one_is_white {
+            out.iter_mut().for_each(|b| *b = !*b);
+        }
+        Some(out)
+    }
+
+    fn bit(rows: &[u8], stride: usize, x: u32, y: u32) -> bool {
+        rows.get(y as usize * stride + x as usize / 8)
+            .is_some_and(|b| b & (0x80 >> (x % 8)) != 0)
+    }
+
+    /// The straight-alpha RGBA of an icon made of `color` (32-bit BGRA rows, top first; None for
+    /// a two-colour icon) and its 1-bit AND mask (set: transparent), and, for a two-colour icon,
+    /// its XOR mask (set: white). A colour icon with any alpha keeps it, as Windows draws it (the
+    /// mask is ignored then); one without takes its transparency from the mask.
+    pub fn icon_pixels(
+        w: u32,
+        h: u32,
+        color: Option<&[u8]>,
+        and: Option<&[u8]>,
+        xor: Option<&[u8]>,
+    ) -> Pixels {
+        let stride = mask_stride(w);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        let has_alpha = color.is_some_and(|c| c.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let masked = and.is_some_and(|m| bit(m, stride, x, y));
+                match color {
+                    Some(c) => {
+                        let p = c.get(i..i + 4).unwrap_or(&[0; 4]);
+                        let a = if has_alpha {
+                            p[3]
+                        } else if masked {
+                            0
+                        } else {
+                            255
+                        };
+                        rgba.extend_from_slice(&[p[2], p[1], p[0], a]);
+                    }
+                    None => {
+                        let white = xor.is_some_and(|m| bit(m, stride, x, y));
+                        // AND set and XOR clear shows what is behind: transparent. AND set and
+                        // XOR set inverts what is behind: drawn black, as on a light list.
+                        let px = match (masked, white) {
+                            (true, false) => [0, 0, 0, 0],
+                            (false, true) => [255, 255, 255, 255],
+                            _ => [0, 0, 0, 255],
+                        };
+                        rgba.extend_from_slice(&px);
+                    }
+                }
+            }
+        }
+        Pixels { w, h, rgba }
+    }
+
+    /// The straight-alpha RGBA of a 32-bit bitmap from the shell (BGRA rows, top first). Its
+    /// alpha is premultiplied (an image made for AlphaBlend) unless some pixel is brighter than
+    /// its alpha, which only straight alpha allows; no alpha at all means opaque.
+    pub fn bitmap_pixels(w: u32, h: u32, bgra: &[u8]) -> Pixels {
+        let any_alpha = bgra.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
+        let premultiplied = any_alpha
+            && bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]);
+        let mut rgba = Vec::with_capacity(bgra.len());
+        for p in bgra.as_chunks::<4>().0.iter() {
+            let (b, g, r) = (p[0], p[1], p[2]);
+            let a = if any_alpha { p[3] } else { 255 };
+            let un = |c: u8| -> u8 {
+                if !premultiplied {
+                    c
+                } else if a == 0 {
+                    0
+                } else {
+                    ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8
+                }
+            };
+            rgba.extend_from_slice(&[un(r), un(g), un(b), a]);
+        }
+        Pixels { w, h, rgba }
+    }
+
+    /// An icon handle's pixels, at the size it was made.
+    pub(crate) fn hicon_pixels(h: HICON) -> Option<Pixels> {
+        // SAFETY: ICONINFO is plain data; GetIconInfo fills it and hands us both bitmaps.
+        let mut ii: ICONINFO = unsafe { std::mem::zeroed() };
+        if unsafe { GetIconInfo(h, &mut ii) } == 0 {
+            return None;
+        }
+        // Both bitmaps are copies made for us: deleted on every path.
+        let (color, mask) = (Gdi(ii.hbmColor), Gdi(ii.hbmMask));
+        let dc = Dc::new()?;
+        if !color.0.is_null() {
+            let (w, h) = bitmap_size(color.0)?;
+            let c = bgra_bits(&dc, color.0, w, h)?;
+            let m = (!mask.0.is_null())
+                .then(|| mask_bits(&dc, mask.0, w, h))
+                .flatten();
+            Some(icon_pixels(w, h, Some(&c), m.as_deref(), None))
+        } else {
+            // A two-colour icon: one bitmap twice as high, the AND mask over the XOR mask.
+            let (w, h2) = bitmap_size(mask.0)?;
+            let h = h2 / 2;
+            let m = mask_bits(&dc, mask.0, w, h * 2)?;
+            let half = mask_stride(w) * h as usize;
+            Some(icon_pixels(w, h, None, Some(&m[..half]), Some(&m[half..])))
+        }
+    }
+
+    /// The icon at `index` in `file` (an .exe, .dll or .ico; a negative index is a resource id),
+    /// made at `px` x `px` from the file's nearest stored size (its 256 px art where it has it).
+    pub fn from_file(file: &Path, index: i32, px: u32) -> Option<Pixels> {
+        let px = px.clamp(1, MAX);
+        let f = wide(file.as_os_str());
+        let mut large: HICON = null_mut();
+        // SAFETY: f is NUL-terminated; the size's low word is the large icon's, the small one
+        // isn't asked for. The icon is ours to destroy.
+        let hr = unsafe { SHDefExtractIconW(f.as_ptr(), index, 0, &mut large, null_mut(), px) };
+        let icon = Icon(large);
+        if hr == 0
+            && !icon.0.is_null()
+            && let Some(p) = hicon_pixels(icon.0)
+        {
+            return Some(p);
+        }
+        drop(icon);
+        let (mut h, mut id): (HICON, u32) = (null_mut(), 0);
+        // SAFETY: room for one icon and its id; the icon is ours to destroy.
+        let n = unsafe {
+            PrivateExtractIconsW(
+                f.as_ptr(),
+                index,
+                px as i32,
+                px as i32,
+                &mut h,
+                &mut id,
+                1,
+                0,
+            )
+        };
+        let icon = Icon(h);
+        if n == 0 || n == u32::MAX || icon.0.is_null() {
+            return None;
+        }
+        hicon_pixels(icon.0)
+    }
+
+    /// IShellItemImageFactory (Vista and later): an item's image at the size asked.
+    const IID_IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
+
+    #[repr(C)]
+    struct ImageFactoryVtbl {
+        _query_interface: usize,
+        _add_ref: usize,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        get_image: unsafe extern "system" fn(*mut c_void, SIZE, i32, *mut HBITMAP) -> HRESULT,
+    }
+
+    /// The shell's own icon for `path` (a program, a file, a folder) as Explorer shows it, at
+    /// `px` x `px`: the item's image factory, icons only (never a thumbnail of its contents).
+    pub fn shell_image(path: &Path, px: u32) -> Option<Pixels> {
+        let px = px.clamp(1, MAX) as i32;
+        com();
+        let p = wide(path.as_os_str());
+        let mut obj: *mut c_void = null_mut();
+        // SAFETY: p is NUL-terminated; on success obj is an IShellItemImageFactory we release.
+        let hr = unsafe {
+            SHCreateItemFromParsingName(p.as_ptr(), null_mut(), &IID_IMAGE_FACTORY, &mut obj)
+        };
+        if hr < 0 || obj.is_null() {
+            return None;
+        }
+        let mut bm: HBITMAP = null_mut();
+        // SAFETY: obj is a live COM object whose first field is its vtable; GetImage's bitmap
+        // is ours to delete; the object is released once.
+        let hr = unsafe {
+            let vtbl = &**(obj as *mut *const ImageFactoryVtbl);
+            let hr = (vtbl.get_image)(obj, SIZE { cx: px, cy: px }, SIIGBF_ICONONLY, &mut bm);
+            (vtbl.release)(obj);
+            hr
+        };
+        let bm = Gdi(bm);
+        if hr < 0 || bm.0.is_null() {
+            return None;
+        }
+        let (w, h) = bitmap_size(bm.0)?;
+        let dc = Dc::new()?;
+        let bgra = bgra_bits(&dc, bm.0, w, h)?;
+        Some(bitmap_pixels(w, h, &bgra))
+    }
+
+    fn file_info(path: &Path, flags: u32) -> Option<SHFILEINFOW> {
+        com();
+        let p = wide(path.as_os_str());
+        // SAFETY: SHFILEINFOW is plain data, passed with its size.
+        let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
+        let r = unsafe {
+            SHGetFileInfoW(
+                p.as_ptr(),
+                0,
+                &mut fi,
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                flags,
+            )
+        };
+        (r != 0).then_some(fi)
+    }
+
+    /// Where the shell takes `path`'s icon from: a file and an index, as for `from_file`.
+    pub fn shell_icon_location(path: &Path) -> Option<(PathBuf, i32)> {
+        let fi = file_info(path, SHGFI_ICONLOCATION)?;
+        let file = until_nul(&fi.szDisplayName);
+        (!file.is_empty()).then(|| (PathBuf::from(file), fi.iIcon))
+    }
+
+    /// The shell's large icon for `path`, at the system's large size (32 px at 100 %): the last
+    /// resort when nothing gives one at the size asked.
+    pub fn shell_large_icon(path: &Path) -> Option<Pixels> {
+        let fi = file_info(path, SHGFI_ICON | SHGFI_LARGEICON)?;
+        let icon = Icon(fi.hIcon);
+        (!icon.0.is_null()).then(|| hicon_pixels(icon.0)).flatten()
+    }
+
+    fn stock_info(siid: i32, flags: u32) -> Option<SHSTOCKICONINFO> {
+        // SAFETY: SHSTOCKICONINFO is plain data, its size set as the call asks.
+        let mut s: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
+        s.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
+        let hr = unsafe { SHGetStockIconInfo(siid, flags, &mut s) };
+        (hr >= 0).then_some(s)
+    }
+
+    /// Where one of the shell's stock icons (the Recycle Bin, a folder, a drive...; `siid` is
+    /// its SIID number) lives: a file and an index, for `from_file` at any size.
+    pub fn stock_location(siid: i32) -> Option<(PathBuf, i32)> {
+        let s = stock_info(siid, SHGSI_ICONLOCATION)?;
+        let file = until_nul(&s.szPath);
+        (!file.is_empty()).then(|| (PathBuf::from(file), s.iIcon))
+    }
+
+    /// A stock icon at the system's large size, when its location can't be read.
+    pub fn stock_large_icon(siid: i32) -> Option<Pixels> {
+        let s = stock_info(siid, SHGSI_ICON | SHGSI_LARGEICON)?;
+        let icon = Icon(s.hIcon);
+        (!icon.0.is_null()).then(|| hicon_pixels(icon.0)).flatten()
+    }
+
+    fn guid_u128(g: &GUID) -> u128 {
+        ((g.data1 as u128) << 96)
+            | ((g.data2 as u128) << 80)
+            | ((g.data3 as u128) << 64)
+            | u64::from_be_bytes(g.data4) as u128
+    }
+
+    /// Where Windows takes a device class's icon from: its IconPath entries, such as
+    /// `%SystemRoot%\System32\setupapi.dll,-53` (Vista and later), unexpanded.
+    pub fn device_class_icon_paths(class: u128) -> Vec<String> {
+        let guid = GUID::from_u128(class);
+        let mut buf = vec![0u16; 1024];
+        let mut ty: DEVPROPTYPE = 0;
+        let mut need = 0u32;
+        for _ in 0..2 {
+            // SAFETY: buf has the byte size given; the type and needed size are written only.
+            let ok = unsafe {
+                SetupDiGetClassPropertyW(
+                    &guid,
+                    &DEVPKEY_DeviceClass_IconPath,
+                    &mut ty,
+                    buf.as_mut_ptr().cast(),
+                    (buf.len() * 2) as u32,
+                    &mut need,
+                    DICLASSPROP_INSTALLER,
+                )
+            };
+            if ok != 0 {
+                let n = (need as usize / 2).min(buf.len());
+                return buf[..n]
+                    .split(|&c| c == 0)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from_utf16_lossy)
+                    .collect();
+            }
+            if (need as usize) <= buf.len() * 2 {
+                break;
+            }
+            buf = vec![0u16; need as usize / 2 + 1];
+        }
+        Vec::new()
+    }
+
+    /// A device class's icon from SetupAPI, at the system's large size, for a class without
+    /// IconPath.
+    pub fn device_class_icon(class: u128) -> Option<Pixels> {
+        let guid = GUID::from_u128(class);
+        let mut h: HICON = null_mut();
+        // SAFETY: the mini icon's index isn't asked for; the icon is ours to destroy.
+        let ok = unsafe { SetupDiLoadClassIcon(&guid, &mut h, null_mut()) };
+        let icon = Icon(h);
+        (ok != 0 && !icon.0.is_null())
+            .then(|| hicon_pixels(icon.0))
+            .flatten()
+    }
+
+    /// A device information set, destroyed when dropped.
+    struct DevList(HDEVINFO);
+    impl Drop for DevList {
+        fn drop(&mut self) {
+            // SAFETY: the set is ours and used no more.
+            unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+        }
+    }
+
+    fn dev_list(set: HDEVINFO) -> Option<DevList> {
+        (set != INVALID_HANDLE_VALUE as HDEVINFO && set != 0).then_some(DevList(set))
+    }
+
+    /// A device's own icon by its instance id (`USBSTOR\DISK&...`) at `px` x `px` (Vista and
+    /// later), and its class, for the class's icon when it has none.
+    pub fn device_icon(instance_id: &str, px: u32) -> (Option<Pixels>, Option<u128>) {
+        // SAFETY: an empty set of no class, with no window.
+        let Some(list) = dev_list(unsafe { SetupDiCreateDeviceInfoList(null(), null_mut()) })
+        else {
+            return (None, None);
+        };
+        let id = wide(OsStr::new(instance_id));
+        let mut d = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: id is NUL-terminated; d's size is set.
+        if unsafe { SetupDiOpenDeviceInfoW(list.0, id.as_ptr(), null_mut(), 0, &mut d) } == 0 {
+            return (None, None);
+        }
+        let class = Some(guid_u128(&d.ClassGuid)).filter(|&c| c != 0);
+        let px = px.clamp(1, MAX);
+        let mut h: HICON = null_mut();
+        // SAFETY: d is a member of the set; the icon is ours to destroy.
+        let ok = unsafe { SetupDiLoadDeviceIcon(list.0, &d, px, px, 0, &mut h) };
+        let icon = Icon(h);
+        let pixels = (ok != 0 && !icon.0.is_null())
+            .then(|| hicon_pixels(icon.0))
+            .flatten();
+        (pixels, class)
+    }
+
+    /// The instance ids of the devices of a class that are present now (System Info's lists).
+    pub fn present_devices(class: u128) -> Vec<String> {
+        let guid = GUID::from_u128(class);
+        // SAFETY: the class's present devices, no enumerator, no window.
+        let Some(list) =
+            dev_list(unsafe { SetupDiGetClassDevsW(&guid, null(), null_mut(), DIGCF_PRESENT) })
+        else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for i in 0.. {
+            let mut d = SP_DEVINFO_DATA {
+                cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: d's size is set; the call fails past the last member.
+            if unsafe { SetupDiEnumDeviceInfo(list.0, i, &mut d) } == 0 {
+                break;
+            }
+            let mut buf = [0u16; 512];
+            let mut need = 0u32;
+            // SAFETY: buf's length in characters is given.
+            let ok = unsafe {
+                SetupDiGetDeviceInstanceIdW(
+                    list.0,
+                    &d,
+                    buf.as_mut_ptr(),
+                    buf.len() as u32,
+                    &mut need,
+                )
+            };
+            if ok != 0 {
+                out.push(until_nul(&buf));
+            }
+        }
+        out
+    }
+
+    /// A function of kernel32 that Windows 7 lacks, found at run time: None where it isn't there.
+    /// Never imported, so the program starts on every Windows it supports.
+    fn late(name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
+        let k = wide(OsStr::new("kernel32.dll"));
+        // SAFETY: kernel32 is loaded in every process; the name is NUL-terminated.
+        let m: HMODULE = unsafe { GetModuleHandleW(k.as_ptr()) };
+        if m.is_null() {
+            return None;
+        }
+        // SAFETY: as above.
+        unsafe { GetProcAddress(m, name.as_ptr().cast()) }
+    }
+
+    type PackagesByFamily =
+        unsafe extern "system" fn(PCWSTR, *mut u32, *mut PWSTR, *mut u32, PWSTR) -> u32;
+    type PathByFullName = unsafe extern "system" fn(PCWSTR, *mut u32, PWSTR) -> u32;
+
+    /// The install folder of a packaged (Store) app, by its family name (`Name_PublisherId`) or
+    /// its full name, for this account: Windows 8 and later; None on Windows 7.
+    pub fn package_folder(name: &str) -> Option<PathBuf> {
+        let by_full = late(c"GetPackagePathByFullName")?;
+        // SAFETY: GetPackagePathByFullName has this signature (appmodel.h).
+        let by_full = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, PathByFullName>(by_full)
+        };
+        // A full name has five parts (name, version, architecture, resource, publisher).
+        let full = if name.split('_').count() >= 5 {
+            name.to_string()
+        } else {
+            first_package_of(name)?
+        };
+        let f = wide(OsStr::new(&full));
+        let mut len = 0u32;
+        // SAFETY: a first call for the length, a second with room for it.
+        let r = unsafe { by_full(f.as_ptr(), &mut len, null_mut()) };
+        if r != ERROR_INSUFFICIENT_BUFFER || len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        let r = unsafe { by_full(f.as_ptr(), &mut len, buf.as_mut_ptr()) };
+        (r == 0).then(|| PathBuf::from(until_nul(&buf)))
+    }
+
+    /// The full name of the first package of a family installed for this account.
+    fn first_package_of(family: &str) -> Option<String> {
+        let by_family = late(c"GetPackagesByPackageFamily")?;
+        // SAFETY: GetPackagesByPackageFamily has this signature (appmodel.h).
+        let by_family = unsafe {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, PackagesByFamily>(by_family)
+        };
+        let f = wide(OsStr::new(family));
+        let (mut count, mut len) = (0u32, 0u32);
+        // SAFETY: a first call for the sizes, a second with room for them.
+        let r = unsafe { by_family(f.as_ptr(), &mut count, null_mut(), &mut len, null_mut()) };
+        if r != ERROR_INSUFFICIENT_BUFFER || count == 0 || len == 0 {
+            return None;
+        }
+        let mut names: Vec<PWSTR> = vec![null_mut(); count as usize];
+        let mut buf = vec![0u16; len as usize];
+        let r = unsafe {
+            by_family(
+                f.as_ptr(),
+                &mut count,
+                names.as_mut_ptr(),
+                &mut len,
+                buf.as_mut_ptr(),
+            )
+        };
+        if r != 0 || count == 0 {
+            return None;
+        }
+        // Each name points into buf; the first one is at its start.
+        Some(until_nul(&buf))
+    }
+
+    /// A string value (REG_SZ or REG_EXPAND_SZ, unexpanded) of `key` under `root`, opened in
+    /// `view` (`KEY_WOW64_64KEY`, `KEY_WOW64_32KEY` or 0): the key is opened first, as Windows 7
+    /// does it (RegGetValueW's own view flags are newer), then its value read.
+    fn reg_text(root: HKEY, view: u32, key: &str, value: Option<&str>) -> Option<String> {
+        let k = wide(OsStr::new(key));
+        let mut h: HKEY = null_mut();
+        // SAFETY: k is NUL-terminated; the key is closed by its guard.
+        if unsafe { RegOpenKeyExW(root, k.as_ptr(), 0, KEY_QUERY_VALUE | view, &mut h) } != 0 {
+            return None;
+        }
+        let key = Key(h);
+        let v = value.map(|v| wide(OsStr::new(v)));
+        let vp = v.as_ref().map_or(null(), |v| v.as_ptr());
+        let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+        let mut buf = vec![0u16; 260];
+        for _ in 0..3 {
+            let mut len = (buf.len() * 2) as u32;
+            // SAFETY: the key is open; v is NUL-terminated; buf is `len` bytes long.
+            let r = unsafe {
+                RegGetValueW(
+                    key.0,
+                    null(),
+                    vp,
+                    flags,
+                    null_mut(),
+                    buf.as_mut_ptr().cast(),
+                    &mut len,
+                )
+            };
+            match r {
+                0 => {
+                    let s = until_nul(&buf[..(len as usize / 2).min(buf.len())]);
+                    let s = s.trim().to_string();
+                    return (!s.is_empty()).then_some(s);
+                }
+                ERROR_MORE_DATA => buf = vec![0u16; len as usize / 2 + 1],
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The default value of a program's App Paths entry (`firefox.exe` gives its full path):
+    /// this account's, then the machine's 64-bit and 32-bit views. Unexpanded.
+    pub fn app_path(exe: &str) -> Option<String> {
+        let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+        [
+            (HKEY_CURRENT_USER, 0),
+            (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+            (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        ]
+        .into_iter()
+        .find_map(|(root, view)| reg_text(root, view, &key, None))
+    }
+
+    /// The icon facts of one installed program's Uninstall entry.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct UninstallIcon {
+        pub name: String,
+        pub display_icon: Option<String>,
+        pub install_location: Option<String>,
+    }
+
+    /// An open registry key, closed when dropped.
+    struct Key(HKEY);
+    impl Drop for Key {
+        fn drop(&mut self) {
+            // SAFETY: the key is ours and used no more.
+            unsafe { RegCloseKey(self.0) };
+        }
+    }
+
+    /// The installed programs' Uninstall entries (the machine's 64-bit and 32-bit views, then
+    /// this account's), read only: their names and icon facts. Never through `Win32_Product`.
+    pub fn uninstall_icons() -> Vec<UninstallIcon> {
+        const KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        let mut out = Vec::new();
+        for (root, sam) in [
+            (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+            (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+            (HKEY_CURRENT_USER, 0),
+        ] {
+            let k = wide(OsStr::new(KEY));
+            let mut h: HKEY = null_mut();
+            // SAFETY: k is NUL-terminated; the key is closed by its guard.
+            if unsafe { RegOpenKeyExW(root, k.as_ptr(), 0, KEY_READ | sam, &mut h) } != 0 {
+                continue;
+            }
+            let key = Key(h);
+            for i in 0.. {
+                let mut name = [0u16; 256];
+                let mut len = name.len() as u32;
+                // SAFETY: name holds `len` characters; nothing else is asked for.
+                let r = unsafe {
+                    RegEnumKeyExW(
+                        key.0,
+                        i,
+                        name.as_mut_ptr(),
+                        &mut len,
+                        null(),
+                        null_mut(),
+                        null_mut(),
+                        null_mut(),
+                    )
+                };
+                if r != 0 {
+                    break;
+                }
+                let sub = String::from_utf16_lossy(&name[..len as usize]);
+                let Some(display) = reg_text(key.0, sam, &sub, Some("DisplayName")) else {
+                    continue;
+                };
+                out.push(UninstallIcon {
+                    name: display,
+                    display_icon: reg_text(key.0, sam, &sub, Some("DisplayIcon")),
+                    install_location: reg_text(key.0, sam, &sub, Some("InstallLocation")),
+                });
+            }
+        }
+        out
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection};
+        use windows_sys::Win32::UI::Shell::{
+            SIID_DRIVEFIXED, SIID_FOLDER, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
+
+        /// A 4 x 2 icon's 1-bit rows from strings of '1' and '0'.
+        fn rows(lines: &[&str]) -> Vec<u8> {
+            let stride = mask_stride(lines[0].len() as u32);
+            let mut out = vec![0u8; stride * lines.len()];
+            for (y, l) in lines.iter().enumerate() {
+                for (x, c) in l.chars().enumerate() {
+                    if c == '1' {
+                        out[y * stride + x / 8] |= 0x80 >> (x % 8);
+                    }
+                }
+            }
+            out
+        }
+
+        #[test]
+        fn a_colour_icon_with_alpha_keeps_it_straight() {
+            // BGRA: a half-transparent red, an opaque green; the mask says the opposite and is
+            // ignored, as Windows does when the colour has alpha.
+            let color = [0, 0, 255, 128, 0, 255, 0, 255];
+            let p = icon_pixels(2, 1, Some(&color), Some(&rows(&["01"])), None);
+            assert_eq!(p.rgba, vec![255, 0, 0, 128, 0, 255, 0, 255]);
+        }
+
+        #[test]
+        fn a_colour_icon_without_alpha_takes_the_mask() {
+            let color = [10, 20, 30, 0, 40, 50, 60, 0];
+            let p = icon_pixels(2, 1, Some(&color), Some(&rows(&["10"])), None);
+            assert_eq!(p.rgba, vec![30, 20, 10, 0, 60, 50, 40, 255]);
+            // No mask at all: opaque.
+            let p = icon_pixels(2, 1, Some(&color), None, None);
+            assert_eq!(p.rgba[3], 255);
+        }
+
+        #[test]
+        fn a_two_colour_icon_reads_both_masks() {
+            // AND/XOR: 0/0 black, 0/1 white, 1/0 transparent, 1/1 (inverting) black.
+            let and = rows(&["0011"]);
+            let xor = rows(&["0101"]);
+            let p = icon_pixels(4, 1, None, Some(&and), Some(&xor));
+            let px: Vec<&[u8]> = p.rgba.chunks(4).collect();
+            assert_eq!(
+                px,
+                [
+                    [0, 0, 0, 255],
+                    [255, 255, 255, 255],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 255]
+                ]
+            );
+        }
+
+        #[test]
+        fn a_premultiplied_bitmap_is_made_straight() {
+            // BGRA, premultiplied: half-transparent white is (128,128,128,128).
+            let p = bitmap_pixels(2, 1, &[128, 128, 128, 128, 0, 0, 0, 0]);
+            assert_eq!(p.rgba, vec![255, 255, 255, 128, 0, 0, 0, 0]);
+            // A pixel brighter than its alpha: straight already, kept.
+            let p = bitmap_pixels(1, 1, &[200, 100, 50, 60]);
+            assert_eq!(p.rgba, vec![50, 100, 200, 60]);
+            // No alpha anywhere: opaque.
+            let p = bitmap_pixels(1, 1, &[1, 2, 3, 0]);
+            assert_eq!(p.rgba, vec![3, 2, 1, 255]);
+        }
+
+        /// A real HICON made from our own bitmaps, read back through GetIconInfo and GetDIBits.
+        #[test]
+        fn a_synthetic_icon_with_alpha_reads_back_exactly() {
+            const W: u32 = 8;
+            let bi = BITMAPINFO {
+                bmiHeader: header(W, W, 32),
+                bmiColors: [RGBQUAD {
+                    rgbBlue: 0,
+                    rgbGreen: 0,
+                    rgbRed: 0,
+                    rgbReserved: 0,
+                }],
+            };
+            let mut bits: *mut c_void = null_mut();
+            // SAFETY: a 32-bit top-down DIB section of W x W; its bits are written within size.
+            let color = Gdi(unsafe {
+                CreateDIBSection(null_mut(), &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0)
+            });
+            assert!(!color.0.is_null() && !bits.is_null());
+            let px =
+                unsafe { std::slice::from_raw_parts_mut(bits.cast::<u8>(), (W * W * 4) as usize) };
+            for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                // Left half opaque blue, right half a quarter-opaque red (straight alpha).
+                let a = if i as u32 % W < W / 2 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 64]
+                };
+                p.copy_from_slice(&a);
+            }
+            let zeros = vec![0u8; mask_stride(W) * W as usize];
+            // SAFETY: a 1-bit W x W bitmap from rows padded to 2 bytes (CreateBitmap's padding).
+            let mask =
+                Gdi(unsafe { CreateBitmap(W as i32, W as i32, 1, 1, zeros.as_ptr().cast()) });
+            let ii = ICONINFO {
+                fIcon: 1,
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask.0,
+                hbmColor: color.0,
+            };
+            // SAFETY: both bitmaps are valid; the icon copies them and is destroyed by its guard.
+            let icon = Icon(unsafe { CreateIconIndirect(&ii) });
+            assert!(!icon.0.is_null());
+            let p = hicon_pixels(icon.0).unwrap();
+            assert_eq!((p.w, p.h), (W, W));
+            assert_eq!(&p.rgba[..4], &[0, 0, 255, 255]);
+            assert_eq!(
+                &p.rgba[(W as usize - 1) * 4..W as usize * 4],
+                &[255, 0, 0, 64]
+            );
+        }
+
+        #[test]
+        fn a_synthetic_mask_only_icon_reads_back_exactly() {
+            const W: u32 = 16;
+            // AND over XOR, each W x W; CreateBitmap rows are padded to 2 bytes (16 px: none).
+            let mut bits = vec![0u8; 2 * 2 * W as usize];
+            for y in 0..W as usize {
+                // AND: the right half transparent. XOR: the top half white.
+                bits[y * 2 + 1] = 0xFF;
+                if y < W as usize / 2 {
+                    bits[(W as usize + y) * 2] = 0xFF;
+                }
+            }
+            // SAFETY: a 1-bit W x 2W bitmap from those rows.
+            let mask =
+                Gdi(unsafe { CreateBitmap(W as i32, 2 * W as i32, 1, 1, bits.as_ptr().cast()) });
+            let ii = ICONINFO {
+                fIcon: 1,
+                xHotspot: 0,
+                yHotspot: 0,
+                hbmMask: mask.0,
+                hbmColor: null_mut(),
+            };
+            // SAFETY: as above.
+            let icon = Icon(unsafe { CreateIconIndirect(&ii) });
+            assert!(!icon.0.is_null());
+            let p = hicon_pixels(icon.0).unwrap();
+            assert_eq!((p.w, p.h), (W, W));
+            let at = |x: u32, y: u32| &p.rgba[((y * W + x) * 4) as usize..][..4];
+            assert_eq!(at(0, 0), &[255, 255, 255, 255], "top left: white");
+            assert_eq!(at(0, W - 1), &[0, 0, 0, 255], "bottom left: black");
+            assert_eq!(at(W - 1, W - 1)[3], 0, "right half: transparent");
+        }
+
+        /// A fifth of the square or more is drawn, and what is drawn is mostly opaque (a glass
+        /// Recycle Bin is partly see-through, so "opaque" is at least half): not an empty or
+        /// all-transparent read, nor colour with its alpha lost.
+        fn looks_like_an_icon(p: &Pixels, px: u32) {
+            assert_eq!(p.rgba.len(), (p.w * p.h * 4) as usize);
+            assert!(p.w >= px * 3 / 4 && p.w <= px, "{} for {px}", p.w);
+            let ink = p.rgba.chunks(4).filter(|c| c[3] > 0).count();
+            let solid = p.rgba.chunks(4).filter(|c| c[3] >= 128).count();
+            let all = (p.w * p.h) as usize;
+            assert!(ink * 5 >= all, "{ink} of {all} drawn");
+            assert!(ink < all, "no transparent pixel: the alpha was lost");
+            assert!(solid * 10 >= ink * 6, "{solid} of {ink} solid");
+        }
+
+        fn notepad() -> PathBuf {
+            let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+            PathBuf::from(root).join("notepad.exe")
+        }
+
+        #[test]
+        fn notepads_icon_comes_out_at_32_and_64_px() {
+            for px in [32, 64] {
+                let p = from_file(&notepad(), 0, px).expect("notepad.exe has an icon");
+                assert_eq!((p.w, p.h), (px, px));
+                looks_like_an_icon(&p, px);
+            }
+        }
+
+        #[test]
+        fn the_shell_gives_notepads_icon_at_the_size_asked() {
+            for px in [32, 64] {
+                let p = shell_image(&notepad(), px).expect("the shell has notepad's icon");
+                looks_like_an_icon(&p, px);
+            }
+            looks_like_an_icon(&shell_large_icon(&notepad()).unwrap(), 32);
+        }
+
+        #[test]
+        fn a_folders_icon_is_found_where_the_shell_keeps_it() {
+            // A program's icon is its own (the shell names no file for it, only gives the image);
+            // a folder's is in a system library the shell names, readable at any size.
+            let tmp = tempfile::tempdir().unwrap();
+            let (file, index) = shell_icon_location(tmp.path()).expect("a folder's icon location");
+            let p = from_file(&file, index, 48).expect("the folder icon");
+            looks_like_an_icon(&p, 48);
+            looks_like_an_icon(&shell_image(tmp.path(), 48).unwrap(), 48);
+            // A text file: the shell's image of its type.
+            let doc = tmp.path().join("notes.txt");
+            std::fs::write(&doc, "x").unwrap();
+            looks_like_an_icon(&shell_image(&doc, 48).unwrap(), 48);
+        }
+
+        #[test]
+        fn the_recycle_bins_stock_icon_comes_out_at_32_and_64_px() {
+            let (file, index) = stock_location(SIID_RECYCLER).expect("a stock icon's location");
+            for px in [32, 64] {
+                let p = from_file(&file, index, px).expect("the Recycle Bin's icon");
+                assert_eq!((p.w, p.h), (px, px));
+                looks_like_an_icon(&p, px);
+            }
+            looks_like_an_icon(&stock_large_icon(SIID_RECYCLER).unwrap(), 32);
+        }
+
+        #[test]
+        fn the_stock_numbers_appicons_uses_are_windows_own() {
+            use crate::appicons::Stock;
+            assert_eq!(Stock::RecycleBin.siid(), SIID_RECYCLER);
+            assert_eq!(Stock::RecycleBinFull.siid(), SIID_RECYCLERFULL);
+            assert_eq!(Stock::Folder.siid(), SIID_FOLDER);
+            assert_eq!(Stock::DriveFixed.siid(), SIID_DRIVEFIXED);
+            assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
+        }
+
+        #[test]
+        fn a_missing_file_gives_no_icon_and_no_crash() {
+            let none = Path::new(r"C:\no such folder\no such file.exe");
+            assert!(from_file(none, 0, 32).is_none());
+            assert!(from_file(&notepad(), 9999, 32).is_none());
+            assert!(device_icon(r"NO\SUCH\DEVICE", 32).0.is_none());
+            assert!(package_folder("No.Such.Package_0000000000000").is_none());
+        }
+
+        #[test]
+        fn the_disk_drive_class_has_an_icon() {
+            const DISK_DRIVES: u128 = 0x4d36e967_e325_11ce_bfc1_08002be10318;
+            let paths = device_class_icon_paths(DISK_DRIVES);
+            let class = device_class_icon(DISK_DRIVES);
+            assert!(
+                !paths.is_empty() || class.is_some(),
+                "no icon for the disk drives"
+            );
+            if let Some(p) = class {
+                looks_like_an_icon(&p, 32);
+            }
+        }
+
+        #[test]
+        fn the_system_drive_is_local_and_a_non_letter_is_not() {
+            let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let letter = root.chars().next().unwrap();
+            assert!(is_local_drive(letter));
+            assert!(is_local_drive(letter.to_ascii_lowercase()));
+            assert!(!is_local_drive('1'));
+            assert!(!is_local_drive('\\'));
+        }
+
+        #[test]
+        fn app_paths_and_uninstall_entries_are_read() {
+            // PowerShell's App Paths entry is part of Windows itself (7 and later).
+            let a = app_path("PowerShell.exe").expect("PowerShell's App Paths entry");
+            assert!(a.to_ascii_lowercase().contains("powershell.exe"), "{a}");
+            // Reading the entries never fails, whatever is installed (CI has a few).
+            let _ = uninstall_icons();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
