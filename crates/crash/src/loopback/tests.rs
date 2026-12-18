@@ -384,7 +384,12 @@ fn a_dump_of_the_app_is_written() {
         said.contains(&format!("test {APP_TEST} ... ok")),
         "the app ran: {said}"
     );
-    assert_eq!(m.ended().lock().unwrap().dumps, 1);
+    let h = m.ended();
+    let (dumps, failed) = {
+        let h = h.lock().unwrap();
+        (h.dumps, h.failed.clone())
+    };
+    assert_eq!(dumps, 1, "the app's dump wasn't written: {failed:?}");
     let size = std::fs::metadata(dir.path().join("test-1.dmp"))
         .unwrap()
         .len();
