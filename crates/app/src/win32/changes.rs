@@ -1612,3 +1612,17 @@ const DOOMED_FOLDER: Relative<'static> = Relative {
     attributes: 0,
     sd: None,
 };
+
+/// `open` tried for a folder first ([`DOOMED_FOLDER`]), then for a file ([`DOOMED_FILE`]) when
+/// Windows says it isn't one; what was opened, and what it is.
+fn open_doomed(
+    open: impl Fn(&Relative<'_>) -> SysResult<OwnedHandle>,
+) -> SysResult<(OwnedHandle, Kind)> {
+    use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
+    let h = match open(&DOOMED_FOLDER) {
+        Err(e) if e.code == Some(i64::from(ERROR_DIRECTORY)) => open(&DOOMED_FILE)?,
+        other => other?,
+    };
+    let kind = super::entry_kind(&h).map_err(|e| io_error(&e, "it couldn't be read"))?;
+    Ok((h, kind))
+}
