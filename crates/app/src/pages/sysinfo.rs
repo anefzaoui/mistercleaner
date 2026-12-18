@@ -129,7 +129,9 @@ impl Sampler {
         // Drawn again within a second even when nothing else asks, so a thread that stopped
         // just before is started again.
         ctx.request_repaint_after(SAMPLE_EVERY);
-        if self.shared.running.swap(true, Ordering::AcqRel) {
+        if self.shared.failures.load(Ordering::Acquire) >= MAX_FAILURES
+            || self.shared.running.swap(true, Ordering::AcqRel)
+        {
             return;
         }
         #[cfg(windows)]
