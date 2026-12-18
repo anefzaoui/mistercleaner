@@ -329,8 +329,8 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("network", "Network"),
 ];
 
-/// The Summary page; `cpu` is None while the CPU's facts are read.
-pub fn page(b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Page {
+/// The Summary page, with the CPU's facts as far as they are read.
+pub fn page(b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Page {
     let mut sections: Vec<Section> = CATEGORIES
         .iter()
         .map(|(id, title)| Section {
@@ -365,7 +365,7 @@ pub fn page(b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Page {
 }
 
 /// A category not built yet: its Summary lines, and what comes next.
-pub fn interim_page(id: &str, b: &Basics, cpu: Option<&CpuFacts>, now: Option<&Live>) -> Page {
+pub fn interim_page(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Page {
     let title = CATEGORIES
         .iter()
         .find(|(i, _)| *i == id)
