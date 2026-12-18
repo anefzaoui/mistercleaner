@@ -192,6 +192,20 @@ impl Row {
         self
     }
 
+    /// Private, reading `masked` when hidden instead of "[hidden]".
+    pub fn private_as(mut self, masked: impl Into<String>) -> Row {
+        self.private = true;
+        self.masked_as = Some(masked.into());
+        self
+    }
+
+    /// What its value reads when identifying details are hidden.
+    pub fn hidden_value(&self) -> String {
+        self.masked_as
+            .clone()
+            .unwrap_or_else(|| crate::copy::HIDDEN.to_string())
+    }
+
     pub fn bar(mut self, share: f32) -> Row {
         self.bar = Some(share.clamp(0.0, 1.0));
         self
