@@ -77,6 +77,10 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
             }
         }
         st.dev_menu = switch("MCL_LIST_MENU").as_deref() == Some("1");
+        if let Some(s) = switch("MCL_LIST_SORT").as_deref().and_then(sort) {
+            st.sort = Some(s);
+        }
+        st.dev_header = switch("MCL_LIST_HEADER").as_deref().and_then(header);
         if st.dev_menu || switch("MCL_LIST_KEYS").as_deref() == Some("marks") {
             // As a right-click or a key does: the list has the keys.
             super::take_keys(ui, id);
