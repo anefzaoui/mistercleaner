@@ -19,8 +19,9 @@
 //!   focused row once the keyboard is in use.
 //! - **A context menu** ([`Command`]) over the selection.
 //! - **Sorting** (#111), where a list has column headers ([`header`]): a click on a title sorts
-//!   by it, ascending, descending, then the list's own order; numbers by value, text in lower
-//!   case, rows without a value last ([`sort`]).
+//!   by it, ascending, descending, then the list's own order; numbers by value, text as the
+//!   user's language sorts it (case aside, numbers inside names by value), rows without a value
+//!   last ([`sort`]); the focused row stays in view through a new sort.
 //! - **A selection box** dragged from blank space selects the rows it touches (Ctrl adds them),
 //!   scrolling while it is dragged past the top or bottom.
 //! - **A row's whole text**, when the page cut it short, in a tip over it once the pointer rests
