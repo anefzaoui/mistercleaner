@@ -1057,7 +1057,7 @@ impl Loader {
             let im =
                 egui::ColorImage::from_rgba_unmultiplied([p.w as usize, p.h as usize], &p.rgba);
             *texture = Some(ctx.load_texture(
-                format!("appicon {:?} {}", key.source, key.px),
+                format!("appicon {} {}", kind_of(&key.source), key.px),
                 im,
                 TextureOptions::LINEAR,
             ));
@@ -1209,6 +1209,20 @@ pub fn draw(ui: &Ui, sources: &[Source], r: Rect) {
     }
 }
 
+/// A source's kind, for the log and the dump's report (never its path: both may be shown).
+fn kind_of(s: &Source) -> String {
+    match s {
+        Source::File { .. } => "file icon".into(),
+        Source::Shell(_) => "shell image".into(),
+        Source::Stock(k) => format!("stock icon {k:?}"),
+        Source::DeviceClass(_) => "device class".into(),
+        Source::Device(_) => "device".into(),
+        Source::Package(_) => "package logo".into(),
+        Source::Extension(_) => "extension icon".into(),
+        Source::Bundled(k) => format!("bundled {k:?}"),
+    }
+}
+
 // ---- The developer's proof: `--dump-icons <folder>` (debug and `dev` builds). ----
 
 /// The scales the dump writes: 100 %, 125 %, 150 % and 200 %.
@@ -1344,21 +1358,6 @@ pub fn dump(dir: &Path) -> std::io::Result<String> {
     save_png(&dir.join("sheet-all.png"), &sheet(&all))?;
     std::fs::write(dir.join("report.txt"), &report)?;
     Ok(report)
-}
-
-/// A source's kind, for the dump's report (never its path: the report may be shown).
-#[cfg(windows)]
-fn kind_of(s: &Source) -> String {
-    match s {
-        Source::File { .. } => "file icon".into(),
-        Source::Shell(_) => "shell image".into(),
-        Source::Stock(k) => format!("stock icon {k:?}"),
-        Source::DeviceClass(_) => "device class".into(),
-        Source::Device(_) => "device".into(),
-        Source::Package(_) => "package logo".into(),
-        Source::Extension(_) => "extension icon".into(),
-        Source::Bundled(k) => format!("bundled {k:?}"),
-    }
 }
 
 #[cfg(windows)]
