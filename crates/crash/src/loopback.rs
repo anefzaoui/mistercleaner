@@ -29,8 +29,8 @@
 //!
 //! The messages after the hello are minidumper's (a kind and a length, then the body; a dump
 //! request is the crashed thread's `EXCEPTION_POINTERS` address, process, thread and exception
-//! code, and the monitor writes the dump with minidump-writer as minidumper's server does): a
-//! connection that asked for a dump is closed after it.
+//! code, and the monitor writes the dump with minidump-writer as minidumper's server does). A
+//! connection that asked for a dump stays open, as the app may live on after it (a freeze).
 
 use std::fs::File;
 use std::io::{self, IoSlice, Read, Write};
@@ -516,8 +516,10 @@ fn connection(mut stream: TcpStream, pending: Pending) {
                     shared.exit();
                     return;
                 }
-                // As minidumper's server: the connection that asked for a dump is done.
-                break;
+                // The connection goes on (unlike minidumper's server, which drops it): a frozen
+                // app that asked for its dump lives on, and its recovery, its later crash or
+                // panic and its clean close still come over it. A crashed app's connection
+                // closes as its process ends.
             }
             PING => {
                 if stream.write_all(&header(PONG, 0)).is_err() {
