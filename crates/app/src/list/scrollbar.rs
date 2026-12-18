@@ -188,3 +188,31 @@ fn chevron(ui: &Ui, c: Pos2, up: bool, ink: egui::Color32) {
     }
 }
 
+/// A held arrow or track that repeats, as Windows' scroll-bar arrows do: true when it is
+/// pressed, then after 0.4 s every 50 ms while it stays held (redraws are asked for to keep
+/// time). Adapted from Mister Download Manager's `winui::auto_repeat`.
+fn auto_repeat(ui: &Ui, resp: &Response) -> bool {
+    let key = resp.id.with("repeat-at");
+    if !resp.is_pointer_button_down_on() {
+        ui.data_mut(|d| d.remove::<f64>(key));
+        return false;
+    }
+    // Paused while the pointer is off it (Windows' arrows wait for it to come back).
+    if !resp.contains_pointer() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(50));
+        return false;
+    }
+    let now = ui.input(|i| i.time);
+    let due = ui.data(|d| d.get_temp::<f64>(key));
+    let (fire, next) = match due {
+        None => (true, now + 0.4),
+        Some(t) if now >= t => (true, t + 0.05),
+        Some(t) => (false, t),
+    };
+    ui.data_mut(|d| d.insert_temp(key, next));
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs_f64((next - now).max(0.01)));
+    fire
+}
+
