@@ -1682,3 +1682,8 @@ impl Default for Rules {
         }
     }
 }
+
+/// A missing folder of the engine's: owned by the Administrators, with a protected DACL (nothing
+/// inherited) granting full control to them and the system only. (SIDs written out:
+/// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
+const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
