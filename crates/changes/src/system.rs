@@ -258,8 +258,9 @@ pub trait System {
     fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>>;
 
     /// Removes a key and everything under it, in the key's view: a recursive delete that opens
-    /// each subkey with `REG_OPTION_OPEN_LINK` (`RegOpenKeyExW`, then `RegDeleteKeyExW` deepest
-    /// first), so a symbolic link subkey is removed as a link and its target is never entered.
+    /// each subkey with `REG_OPTION_OPEN_LINK` (`RegOpenKeyExW` with `DELETE` access, then
+    /// `NtDeleteKey` on that handle, deepest first), so a symbolic link subkey is removed as a
+    /// link and its target is never entered.
     /// Not `RegDeleteTreeW`, which follows link subkeys. It may stop partway on an error; the
     /// engine compares what is left with the export.
     fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()>;
