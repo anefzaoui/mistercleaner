@@ -1966,6 +1966,274 @@ fn pci_devices() -> Option<Vec<mcl_sysinfo::pci::Device>> {
     Some(out)
 }
 
+/// What the Operating System page asks Windows (mcl-sysinfo's os.rs).
+pub struct OsWin;
+
+impl mcl_sysinfo::os::OsSystem for OsWin {
+    fn version(&self) -> (u32, u32, u32) {
+        use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+        use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+        // SAFETY: OSVERSIONINFOW is plain data; all-zero is a valid value.
+        let mut v: OSVERSIONINFOW = unsafe { std::mem::zeroed() };
+        v.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        // SAFETY: a sized OSVERSIONINFOW; RtlGetVersion tells the truth whatever the manifest.
+        if unsafe { RtlGetVersion(&mut v) } < 0 {
+            return (0, 0, build_number());
+        }
+        (v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber)
+    }
+
+    fn reg(
+        &self,
+        view: mcl_sysinfo::os::View,
+        key: &str,
+        value: &str,
+    ) -> Option<mcl_sysinfo::cpu::RegValue> {
+        reg_in(view, key, value)
+    }
+
+    fn subkeys(&self, view: mcl_sysinfo::os::View, key: &str) -> Vec<String> {
+        reg_names(view, key, false)
+    }
+
+    fn value_names(&self, view: mcl_sysinfo::os::View, key: &str) -> Vec<String> {
+        reg_names(view, key, true)
+    }
+
+    fn product_type(&self) -> Option<u32> {
+        use windows_sys::Win32::System::SystemInformation::GetProductInfo;
+        let (major, minor, _) = self.version();
+        let mut kind = 0u32;
+        // SAFETY: `kind` receives the product type.
+        (unsafe { GetProductInfo(major, minor, 0, 0, &mut kind) } != 0).then_some(kind)
+    }
+
+    fn arch(&self) -> mcl_sysinfo::os::Arch {
+        use windows_sys::Win32::System::SystemInformation::{GetNativeSystemInfo, SYSTEM_INFO};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let program = if cfg!(target_arch = "x86_64") {
+            "x64"
+        } else if cfg!(target_arch = "aarch64") {
+            "ARM64"
+        } else {
+            "x86"
+        };
+        // IsWow64Process2 (Windows 10 1511 on) tells an ARM64 PC that runs x64 programs.
+        let mut native = None;
+        if let Some(f) = icon::late(c"IsWow64Process2") {
+            type IsWow64Process2 =
+                unsafe extern "system" fn(windows_sys::Win32::Foundation::HANDLE, *mut u16, *mut u16) -> i32;
+            // SAFETY: IsWow64Process2 has this signature (wow64apiset.h).
+            let f: IsWow64Process2 = unsafe { std::mem::transmute(f) };
+            let (mut process, mut machine) = (0u16, 0u16);
+            // SAFETY: this process's pseudo-handle; both numbers are written.
+            if unsafe { f(GetCurrentProcess(), &mut process, &mut machine) } != 0 {
+                native = match machine {
+                    0x8664 => Some("x64"),
+                    0xAA64 => Some("ARM64"),
+                    0x014C => Some("x86"),
+                    _ => None,
+                };
+            }
+        }
+        let windows = native.unwrap_or_else(|| {
+            // SAFETY: SYSTEM_INFO is plain data, filled by the call.
+            let mut si: SYSTEM_INFO = unsafe { std::mem::zeroed() };
+            // SAFETY: as above.
+            unsafe { GetNativeSystemInfo(&mut si) };
+            // SAFETY: a union of a number and its two halves; the halves are always valid.
+            match unsafe { si.Anonymous.Anonymous.wProcessorArchitecture } {
+                9 => "x64",
+                12 => "ARM64",
+                0 => "x86",
+                _ => "",
+            }
+        });
+        mcl_sysinfo::os::Arch { windows, program }
+    }
+
+    fn firmware(&self) -> mcl_sysinfo::board::Firmware {
+        firmware_kind()
+    }
+
+    fn clean_boot(&self) -> u32 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CLEANBOOT};
+        // SAFETY: takes an index, returns a number.
+        unsafe { GetSystemMetrics(SM_CLEANBOOT) }.max(0) as u32
+    }
+
+    fn computer(&self) -> Option<String> {
+        computer_name(windows_sys::Win32::System::SystemInformation::ComputerNameNetBIOS)
+    }
+
+    fn dns_domain(&self) -> Option<String> {
+        computer_name(windows_sys::Win32::System::SystemInformation::ComputerNameDnsDomain)
+    }
+
+    fn user(&self) -> Option<String> {
+        use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+        let mut buf = vec![0u16; 257];
+        let mut len = buf.len() as u32;
+        // SAFETY: `buf` holds `len` characters.
+        let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
+        (ok != 0).then(|| icon::until_nul(&buf))
+    }
+
+    fn locales(&self) -> mcl_sysinfo::os::Locales {
+        use windows_sys::Win32::Globalization::{
+            GetSystemDefaultLocaleName, GetSystemDefaultUILanguage, GetUserDefaultLocaleName,
+            GetUserDefaultUILanguage,
+        };
+        // SAFETY: each fills a buffer of the given length.
+        let system = text_from(85, |p, n| unsafe {
+            GetSystemDefaultLocaleName(p, n as i32) as i64
+        });
+        // SAFETY: as above.
+        let user = text_from(85, |p, n| unsafe {
+            GetUserDefaultLocaleName(p, n as i32) as i64
+        });
+        // SAFETY: no arguments.
+        let (ui_system, ui_user) =
+            unsafe { (GetSystemDefaultUILanguage(), GetUserDefaultUILanguage()) };
+        mcl_sysinfo::os::Locales {
+            system: system.and_then(|t| locale_text(&t)),
+            user: user.and_then(|t| locale_text(&t)),
+            ui_system: lcid_tag(ui_system as u32).and_then(|t| locale_text(&t)),
+            ui_user: lcid_tag(ui_user as u32).and_then(|t| locale_text(&t)),
+            keyboards: keyboards(),
+        }
+    }
+
+    fn zone(&self) -> Option<mcl_sysinfo::os::Zone> {
+        use windows_sys::Win32::System::Time::{
+            DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation,
+        };
+        // SAFETY: plain data, filled by the call.
+        let mut z: DYNAMIC_TIME_ZONE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: as above.
+        let r = unsafe { GetDynamicTimeZoneInformation(&mut z) };
+        if r == u32::MAX {
+            return None;
+        }
+        let daylight_now = r == 2;
+        let extra = if daylight_now {
+            z.DaylightBias
+        } else {
+            z.StandardBias
+        };
+        // The flag's byte as a number: Windows writes a BOOLEAN there.
+        // SAFETY: the field is one byte inside `z`.
+        let dst_off = unsafe {
+            std::ptr::addr_of!(z.DynamicDaylightTimeDisabled)
+                .cast::<u8>()
+                .read()
+        } != 0;
+        let key = icon::until_nul(&z.TimeZoneKeyName);
+        (!key.is_empty()).then(|| mcl_sysinfo::os::Zone {
+            key,
+            bias: z.Bias.saturating_add(extra),
+            daylight_now,
+            dst_off,
+        })
+    }
+
+    fn windows_dir(&self) -> Option<String> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+        // SAFETY: a buffer of the given length.
+        text_from(520, |p, n| unsafe { GetSystemWindowsDirectoryW(p, n) as i64 })
+    }
+
+    fn system_dir(&self) -> Option<String> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+        // SAFETY: a buffer of the given length.
+        text_from(520, |p, n| unsafe { GetSystemDirectoryW(p, n) as i64 })
+    }
+
+    fn dep_policy(&self) -> Option<u32> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemDEPPolicy;
+        // SAFETY: no arguments.
+        Some(unsafe { GetSystemDEPPolicy() } as u32)
+    }
+
+    fn code_integrity(&self) -> Option<u32> {
+        code_integrity_options()
+    }
+
+    fn dma_protection(&self) -> Option<bool> {
+        use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
+        // SystemDmaGuardPolicyInformation (Windows 10 1803 on): one BOOLEAN. Earlier Windows
+        // refuse the class.
+        let mut on = 0u8;
+        // SAFETY: `on` is the one-byte structure the class fills.
+        let st = unsafe {
+            NtQuerySystemInformation(202, (&mut on as *mut u8).cast(), 1, std::ptr::null_mut())
+        };
+        (st >= 0).then_some(on != 0)
+    }
+
+    fn now(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+
+    fn uptime_ms(&self) -> u64 {
+        // SAFETY: no arguments.
+        unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+    }
+
+    fn local(&self, unix: i64) -> Option<mcl_sysinfo::os::Stamp> {
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{
+            FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime,
+        };
+        // 100-nanosecond steps since 1601.
+        let ticks = unix
+            .checked_add(11_644_473_600)?
+            .checked_mul(10_000_000)
+            .filter(|t| *t >= 0)? as u64;
+        let ft = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        // SAFETY: plain data, filled by the calls.
+        let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
+        // SAFETY: valid in and out structures.
+        if unsafe { FileTimeToSystemTime(&ft, &mut utc) } == 0 {
+            return None;
+        }
+        // SAFETY: the current time zone (null), valid in and out structures.
+        if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) } == 0 {
+            return None;
+        }
+        Some(mcl_sysinfo::os::Stamp {
+            year: local.wYear,
+            month: local.wMonth as u8,
+            day: local.wDay as u8,
+            hour: local.wHour as u8,
+            minute: local.wMinute as u8,
+        })
+    }
+
+    fn wmi(
+        &self,
+        namespace: &str,
+        query: &str,
+    ) -> Result<Vec<mcl_sysinfo::os::WmiRow>, mcl_sysinfo::os::WmiError> {
+        wmi::query(namespace, query)
+    }
+
+    fn wmi_call(
+        &self,
+        namespace: &str,
+        path: &str,
+        method: &str,
+    ) -> Result<mcl_sysinfo::os::WmiRow, mcl_sysinfo::os::WmiError> {
+        wmi::call(namespace, path, method)
+    }
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
