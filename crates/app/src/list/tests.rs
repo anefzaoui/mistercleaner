@@ -1231,3 +1231,32 @@ fn copy_and_the_selection_follow_the_sorted_order() {
     assert_eq!(h.selected(), [2, 0], "the same rows, in the order shown");
     assert_eq!(h.frame(vec![Event::Copy]).copy, Some(vec![2, 0]));
 }
+
+#[test]
+fn a_new_sort_keeps_the_focused_row_in_view() {
+    let all: Vec<usize> = (0..40).collect();
+    let key = |id: usize, _| SortKey::Num(id as f64);
+    let mut h = Harness::new(40);
+    h.rows = h.st.sorted(&all, key);
+    h.frame(vec![]);
+    h.click(at_row(3, 0, 80.0));
+    assert_eq!(h.st.scroll, 0);
+    // Sorted the other way: the focused row (id 3) goes to the 37th place, out of view; the
+    // list scrolls to it.
+    h.st.sort = Some((0, false));
+    h.rows = h.st.sorted(&all, key);
+    h.frame(vec![]);
+    let place = h.rows.iter().position(|r| *r == 3).unwrap();
+    assert_eq!(place, 36);
+    assert!(
+        h.st.scroll <= place && place < h.st.scroll + 10,
+        "row in view: scroll {}",
+        h.st.scroll
+    );
+    assert_eq!(h.selected(), [3], "the selection stays on its row");
+    // The same sort frame after frame: the list may be scrolled away from it again.
+    h.st.scroll = 0;
+    h.rows = h.st.sorted(&all, key);
+    h.frame(vec![]);
+    assert_eq!(h.st.scroll, 0);
+}
