@@ -41,13 +41,17 @@ pub fn parse(s: &str) -> Option<(u8, u8)> {
         .strip_prefix("0x")
         .or_else(|| t.strip_prefix("0X"))
         .unwrap_or(t);
+    // Only hex digits make a code; checked first, so the cuts below fall on character bounds.
+    if !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     // Some firmwares pad it with zeros to 8 or 16 digits.
     let t = if t.len() > 4 && t[4..].bytes().all(|b| b == b'0') {
         &t[..4]
     } else {
         t
     };
-    if t.len() != 4 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if t.len() != 4 {
         return None;
     }
     let bank = u8::from_str_radix(&t[..2], 16).ok()?;
