@@ -2276,6 +2276,34 @@ impl mcl_sysinfo::board::BoardSystem for BoardWin {
     }
 }
 
+/// The system's memory figures (`K32GetPerformanceInfo`): commit peak, cache, kernel pools,
+/// handles, processes and threads.
+fn live_perf() -> Option<mcl_sysinfo::live::Perf> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+    };
+    // SAFETY: plain data; all-zero is a valid value.
+    let mut p: PERFORMANCE_INFORMATION = unsafe { std::mem::zeroed() };
+    let cb = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+    p.cb = cb;
+    // SAFETY: a sized structure.
+    if unsafe { K32GetPerformanceInfo(&mut p, cb) } == 0 {
+        return None;
+    }
+    let page = p.PageSize as u64;
+    let bytes = |pages: usize| (pages as u64).saturating_mul(page);
+    Some(mcl_sysinfo::live::Perf {
+        commit_peak: bytes(p.CommitPeak),
+        cache: bytes(p.SystemCache),
+        kernel: bytes(p.KernelTotal),
+        paged: bytes(p.KernelPaged),
+        nonpaged: bytes(p.KernelNonpaged),
+        handles: p.HandleCount,
+        processes: p.ProcessCount,
+        threads: p.ThreadCount,
+    })
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
