@@ -200,7 +200,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
             title,
             UI,
             t.panel_text,
-            t.content_bg,
+            cell.bg(t.content_bg),
         );
     }
     px(
