@@ -3530,6 +3530,19 @@ pub fn quiet_thread_errors() {
     }
 }
 
+/// Whether the calling thread fails a call on a drive with no media quietly: its error mode
+/// has both of [`quiet_thread_errors`]'s flags. For the tests of each thread that touches
+/// drives (#101).
+#[cfg(test)]
+pub fn thread_errors_are_quiet() -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+    };
+    let both = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+    // SAFETY: a plain call that reads this thread's own mode.
+    unsafe { GetThreadErrorMode() & both == both }
+}
+
 /// The crash test's access violation (`MCL_CRASH_TEST=crash`, crash.rs): a write through a null
 /// pointer, the kind of crash the reports are about.
 #[inline(never)]
