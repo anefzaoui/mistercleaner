@@ -502,24 +502,88 @@ const MAX_IMAGE_FILE: u64 = 4 << 20;
 /// The largest image side decoded: more than any list asks (256 px), with room to reduce from.
 const MAX_SIDE: u32 = 1024;
 
-/// A file's bytes, or None when it is larger than `cap` (or can't be read): nothing reads a
-/// file without bound.
-fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let f = std::fs::File::open(path).ok()?;
-    if f.metadata().ok()?.len() > cap {
-        return None;
-    }
-    let mut out = Vec::new();
-    f.take(cap + 1).read_to_end(&mut out).ok()?;
-    (out.len() as u64 <= cap).then_some(out)
+/// A folder whose files are read (a package's, a browser extension's): the files under it, and
+/// only those. Its own path, links resolved, is taken once ([`Root::new`]); each file is then
+/// opened first and checked on the open handle (win32.rs `icon::open_under`), and read from that
+/// handle, so a link swapped in anywhere on the way, at any time before the open, leads out of
+/// the folder and is refused.
+pub struct Root {
+    /// The folder as given, to join names to.
+    dir: PathBuf,
+    /// Its final path, as Windows gives it.
+    real: PathBuf,
 }
 
-/// A manifest's text, its size capped, a byte-order mark taken off.
-fn read_manifest(path: &Path) -> Option<String> {
-    let bytes = read_capped(path, MAX_MANIFEST)?;
-    let text = String::from_utf8_lossy(&bytes);
-    Some(text.trim_start_matches('\u{feff}').to_string())
+impl Root {
+    /// `dir`, when it is a plain folder reached through no link the account's unelevated
+    /// programs made or could change (win32.rs `icon::real_dir`).
+    pub fn new(dir: &Path) -> Option<Root> {
+        Some(Root {
+            dir: dir.to_path_buf(),
+            real: real_dir(dir)?,
+        })
+    }
+
+    /// The folder as given.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The file at `path`, open to be read: a plain file under this folder, of at most `cap`
+    /// bytes.
+    fn open(&self, path: &Path, cap: u64) -> Option<std::fs::File> {
+        let f = open_under(&self.real, path)?;
+        (f.metadata().ok()?.len() <= cap).then_some(f)
+    }
+
+    /// The bytes of the file at `path` under this folder, or None when it is larger than `cap`
+    /// (or can't be read, or isn't under it): nothing reads a file without bound.
+    pub fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let mut out = Vec::new();
+        self.open(path, cap)?
+            .take(cap + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        (out.len() as u64 <= cap).then_some(out)
+    }
+
+    /// An image file's width and height, from its header only (the rest isn't read).
+    fn dimensions(&self, path: &Path) -> Option<(u32, u32)> {
+        let f = self.open(path, MAX_IMAGE_FILE)?;
+        image::ImageReader::new(std::io::BufReader::new(f))
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()
+    }
+
+    /// A manifest's text, its size capped, a byte-order mark taken off.
+    fn manifest(&self, path: &Path) -> Option<String> {
+        let bytes = self.read(path, MAX_MANIFEST)?;
+        let text = String::from_utf8_lossy(&bytes);
+        Some(text.trim_start_matches('\u{feff}').to_string())
+    }
+}
+
+#[cfg(windows)]
+fn real_dir(dir: &Path) -> Option<PathBuf> {
+    crate::win32::icon::real_dir(dir)
+}
+
+#[cfg(not(windows))]
+fn real_dir(_: &Path) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(windows)]
+fn open_under(root: &Path, path: &Path) -> Option<std::fs::File> {
+    crate::win32::icon::open_under(root, path)
+}
+
+#[cfg(not(windows))]
+fn open_under(_: &Path, _: &Path) -> Option<std::fs::File> {
+    None
 }
 
 /// `rel`, a path a manifest names relative to its folder, joined to `dir`; None when it could
