@@ -303,12 +303,13 @@ impl<T: Send + Sync + 'static> Once<T> {
         name: &'static str,
         read: impl FnOnce() -> T + Send + 'static,
     ) {
+        let started = Instant::now();
         {
             let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
             if !matches!(*s, Slot::Idle) {
                 return;
             }
-            *s = Slot::Reading(Instant::now());
+            *s = Slot::Reading(started);
         }
         let slot = self.slot.clone();
         let ctx = ctx.clone();
