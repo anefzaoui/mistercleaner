@@ -765,3 +765,34 @@ fn create_part(
     }
     Ok((h, true))
 }
+
+/// `key` opened as [`open_key`] opens it, each missing part on the way made (default security),
+/// the last as `new` says; a link on the way is [`ErrorKind::Changed`]. Whether the last was
+/// made. `rights`: what the key itself is opened for, and what more when it is made.
+fn create_key(
+    key: &RegKey,
+    rights: (u32, u32),
+    new: &NewKey<'_>,
+) -> SysResult<(RegKeyHandle, bool)> {
+    use windows_sys::Win32::System::Registry::{KEY_CREATE_SUB_KEY, KEY_QUERY_VALUE};
+    let view = view_flag(key.view);
+    let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
+    let Some((last, above)) = names.split_last() else {
+        return Err(invalid("a hive's own key"));
+    };
+    let link = || changed("a link key is on the key's way");
+    let mut here = open_part(hive(key.root)?, &[0], KEY_QUERY_VALUE, view)
+        .map_err(|c| win_error(c, "its hive couldn't be opened"))?;
+    for name in above {
+        here = create_part(
+            here.0,
+            name,
+            view,
+            (KEY_CREATE_SUB_KEY, 0),
+            &NewKey::default(),
+            link,
+        )?
+        .0;
+    }
+    create_part(here.0, last, view, rights, new, link)
+}
