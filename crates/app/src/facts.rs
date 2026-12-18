@@ -275,7 +275,9 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             t.panel_dim
                         };
                         let lg = text(&r.label, lc);
-                        let vc = if r.missing { t.text_dim } else { t.panel_text };
+                        // A missing value's sentence is read too: the labels' grey, 4.5:1 on
+                        // a row and a hovered row (theme.rs tests).
+                        let vc = if r.missing { t.panel_dim } else { t.panel_text };
                         // A listed item's own icon goes before its value.
                         let ix = if r.icon.is_some() { ICON_ROOM } else { 0.0 };
                         // A share's bar follows its value.
