@@ -593,10 +593,12 @@ class Summary(unittest.TestCase):
         self.assertIn("**scoped**", s)
         self.assertIn("`cargo {clippy,test,build --bins} -p t-app -p t-mid` on windows-latest", s)
         self.assertIn("| t-app | depends on t-mid |", s)
+        self.assertIn("- Windows 7 SP1: the whole workspace for x64 and x86", s)
 
     def test_nothing_to_build(self):
         s = affected.summary(affected.analyze(["README.md"], chain()))
         self.assertIn("- Rust: nothing to build", s)
+        self.assertNotIn("Windows 7", s)
 
     def test_long_list_is_cut(self):
         files = [f"docs/{i}.md" for i in range(600)]
