@@ -30,7 +30,11 @@ pub fn maker(bank: u8, id: u8) -> Option<&'static str> {
 pub fn code(bank: u8, id: u8) -> String {
     // The continuation count's byte carries odd parity in its top bit, as the firmware stores it.
     let b = bank & 0x7F;
-    let with_parity = if b.count_ones() % 2 == 0 { b | 0x80 } else { b };
+    let with_parity = if b.count_ones().is_multiple_of(2) {
+        b | 0x80
+    } else {
+        b
+    };
     format!("{with_parity:02X}{id:02X}")
 }
 
