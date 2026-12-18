@@ -45,3 +45,16 @@ pub enum BarShow {
     WhenNeeded,
 }
 
+/// Where a list lies, in window points.
+#[derive(Clone, Copy, Debug)]
+pub struct Geometry {
+    /// The list's inside: the pointer picks rows here (a click on its blank space clears the
+    /// selection) and the wheel scrolls it.
+    pub area: Rect,
+    /// The rows: their left and right edges, the first row's top, and where they are cut off.
+    pub rows: Rect,
+    pub row_h: f32,
+    /// The scroll bar's band, arrows included, and when it shows.
+    pub bar: Option<(Rect, BarShow)>,
+}
+
