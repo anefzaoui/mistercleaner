@@ -848,6 +848,8 @@ mod tests {
         let found: Vec<bool> = defs
             .iter()
             .map(|d| {
+                // A browser heading by its bare name too, to show that one whose bare name is
+                // another program's ("CCleaner") never takes that program's icon.
                 let by_heading = catalog::kind_of(&d.application) == Kind::Browser
                     && icons::installed_as(&installed, icons::program_name(&d.application))
                         .is_some();
