@@ -1012,3 +1012,58 @@ pub fn platform_rows(m: &More, slow: Got<'_, OsSlow>, version: (u32, u32, u32)) 
     rows
 }
 
+/// Hibernation, the power plan, crash dumps and System Restore.
+pub fn power_section(m: &More) -> Section {
+    let mut s = Section::new("Power and recovery")
+        .row(
+            match m.hibernation {
+                Some(on) => Row::new("Hibernation", if on { "on" } else { "off" }),
+                None => Row::new("Hibernation", "on (the default)"),
+            }
+            .hint("Saving what is open to disk and turning the PC off; Fast Startup needs it."),
+        )
+        .row(row(
+            "Power plan",
+            m.power_plan.clone(),
+            "Windows doesn't say",
+        ))
+        .row(
+            row("Crash dump", crash_text(&m.crash), "Windows doesn't say").hint(
+                "What Windows saves when it stops with an error (a blue screen), for finding why.",
+            ),
+        );
+    match m.crash.kind {
+        Some(3) => {
+            s = s.row(row(
+                "Crash dump folder",
+                m.crash.minidump_dir.clone(),
+                "Windows doesn't say",
+            ))
+        }
+        Some(k) if k != 0 => {
+            s = s.row(row(
+                "Crash dump file",
+                m.crash.file.clone(),
+                "Windows doesn't say",
+            ))
+        }
+        _ => {}
+    }
+    s = s.row(match m.crash.restart {
+        Some(r) => Row::new("Restart after a crash", if r != 0 { "yes" } else { "no" }),
+        None => Row::new("Restart after a crash", "yes (the default)"),
+    });
+    s.row(
+        if m.restore_off_by_policy {
+            Row::new("System Restore", "off (set by a policy)")
+        } else if m.restore_drives.is_empty() {
+            Row::new("System Restore", "off on every drive")
+        } else {
+            Row::new(
+                "System Restore",
+                format!("on for {}", m.restore_drives.join(", ")),
+            )
+        }
+        .hint("Restore points: copies of Windows' settings and files to go back to."),
+    )
+}
