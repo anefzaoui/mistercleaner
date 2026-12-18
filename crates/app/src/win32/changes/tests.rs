@@ -580,3 +580,53 @@ fn a_short_name_gives_the_same_id() {
         sys.canonical_path(&f).unwrap()
     );
 }
+
+#[test]
+fn links_on_a_path_are_found_and_resolved() {
+    let s = scratch();
+    let sys = Win32System::new();
+    let real = s.path().join("real");
+    std::fs::create_dir_all(real.join("in")).unwrap();
+    std::fs::write(real.join("in").join("f"), b"x").unwrap();
+    let j = s.path().join("j");
+    junction(&j, &real);
+    assert_eq!(
+        sys.link_on_path(&j.join("in").join("f")).unwrap(),
+        Some(j.clone())
+    );
+    assert_eq!(sys.link_on_path(&j).unwrap(), Some(j.clone()));
+    assert_eq!(sys.link_on_path(&real.join("in").join("f")).unwrap(), None);
+    assert_eq!(
+        sys.link_on_path(&s.path().join("missing").join("x"))
+            .unwrap(),
+        None
+    );
+    // Its canonical path follows it; a missing path is NotFound.
+    assert_eq!(
+        sys.canonical_path(&j.join("in"))
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase(),
+        sys.canonical_path(&real.join("in"))
+            .unwrap()
+            .to_string_lossy()
+            .to_lowercase()
+    );
+    assert!(
+        !sys.canonical_path(&real)
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(r"\\?\")
+    );
+    assert_eq!(
+        kind(sys.canonical_path(&s.path().join("missing"))),
+        ErrorKind::NotFound
+    );
+    // path_info doesn't follow the link at the path itself.
+    let info = sys.path_info(&j).unwrap().unwrap();
+    assert!(info.dir);
+    assert_eq!(sys.path_info(&s.path().join("missing")).unwrap(), None);
+    let file = sys.path_info(&real.join("in").join("f")).unwrap().unwrap();
+    assert_eq!((file.dir, file.size), (false, 1));
+    assert!(file.modified > 0);
+}
