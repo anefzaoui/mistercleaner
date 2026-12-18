@@ -291,3 +291,118 @@ impl OsFacts {
         self.version.0 >= 10
     }
 }
+
+/// .NET Framework 4.5 and later by its `Release` number (Microsoft's published table): the
+/// first release number of each version.
+pub fn dotnet4(release: u32) -> &'static str {
+    const VERSIONS: &[(u32, &str)] = &[
+        (533_320, "4.8.1"),
+        (528_040, "4.8"),
+        (461_808, "4.7.2"),
+        (461_308, "4.7.1"),
+        (460_798, "4.7"),
+        (394_802, "4.6.2"),
+        (394_254, "4.6.1"),
+        (393_295, "4.6"),
+        (379_893, "4.5.2"),
+        (378_675, "4.5.1"),
+        (378_389, "4.5"),
+    ];
+    VERSIONS
+        .iter()
+        .find(|(r, _)| release >= *r)
+        .map_or("4.0", |(_, v)| v)
+}
+
+const NDP: &str = r"SOFTWARE\Microsoft\NET Framework Setup\NDP";
+
+/// Every .NET Framework installed, newest first: "4.8.1 (release 533320)", "3.5 SP1".
+pub fn dotnet_framework(sys: &impl OsSystem) -> Vec<String> {
+    let mut out = Vec::new();
+    let v = View::Native;
+    if let Some(r) = dword(sys, v, &format!(r"{NDP}\v4\Full"), "Release") {
+        out.push(format!("{} (release {r})", dotnet4(r)));
+    } else if dword(sys, v, &format!(r"{NDP}\v4\Full"), "Install") == Some(1) {
+        out.push("4.0".into());
+    } else if dword(sys, v, &format!(r"{NDP}\v4\Client"), "Install") == Some(1) {
+        out.push("4.0 Client Profile".into());
+    }
+    for (key, name) in [
+        (r"v3.5", "3.5"),
+        (r"v3.0", "3.0"),
+        (r"v2.0.50727", "2.0"),
+        (r"v1.1.4322", "1.1"),
+    ] {
+        let k = format!(r"{NDP}\{key}");
+        let installed = dword(sys, v, &k, "Install") == Some(1)
+            || dword(sys, v, &format!(r"{k}\Setup"), "InstallSuccess") == Some(1);
+        if !installed {
+            continue;
+        }
+        out.push(match dword(sys, v, &k, "SP") {
+            Some(sp) if sp > 0 => format!("{name} SP{sp}"),
+            _ => name.to_string(),
+        });
+    }
+    out
+}
+
+/// .NET (Core) and .NET 5+ runtimes: each shared framework's versions, per architecture
+/// (`dotnet\Setup\InstalledVersions`, kept in the 32-bit view for every architecture).
+pub fn dotnet_runtimes(sys: &impl OsSystem) -> Vec<String> {
+    let mut out = Vec::new();
+    for arch in ["x64", "x86", "arm64"] {
+        for fx in [
+            "Microsoft.NETCore.App",
+            "Microsoft.WindowsDesktop.App",
+            "Microsoft.AspNetCore.App",
+        ] {
+            let key = format!(r"SOFTWARE\dotnet\Setup\InstalledVersions\{arch}\sharedfx\{fx}");
+            let mut versions: Vec<String> = sys
+                .value_names(View::Wow32, &key)
+                .into_iter()
+                .chain(sys.value_names(View::Native, &key))
+                .map(|s| crate::board::clean(&s))
+                .filter(|s| !s.is_empty())
+                .take(64)
+                .collect();
+            versions.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+            versions.dedup();
+            let short = fx.trim_start_matches("Microsoft.").trim_end_matches(".App");
+            for ver in versions {
+                out.push(format!("{short} {ver} ({arch})"));
+            }
+        }
+    }
+    out
+}
+
+/// A version's numbers, for sorting ("8.0.11" before "8.0.2").
+fn version_key(v: &str) -> Vec<u64> {
+    v.split(['.', '-'])
+        .map(|p| p.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// Every PowerShell installed: Windows PowerShell 2.0 and 5.1, and PowerShell 7 and later.
+pub fn powershell(sys: &impl OsSystem) -> Vec<String> {
+    let mut out = Vec::new();
+    for n in ["3", "1"] {
+        let key = format!(r"SOFTWARE\Microsoft\PowerShell\{n}\PowerShellEngine");
+        if let Some(v) = text(sys, View::Native, &key, "PowerShellVersion") {
+            out.push(format!("Windows PowerShell {v}"));
+        }
+    }
+    let core = r"SOFTWARE\Microsoft\PowerShellCore\InstalledVersions";
+    for view in [View::Native, View::Wow32] {
+        for id in sys.subkeys(view, core).into_iter().take(32) {
+            if let Some(v) = text(sys, view, &format!(r"{core}\{id}"), "SemanticVersion") {
+                let s = format!("PowerShell {v}");
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
+}
