@@ -831,6 +831,8 @@ fn the_summary_shows_each_items_live_values() {
             charging: true,
             on_ac: true,
         }),
+        perf: None,
+        page_files: Vec::new(),
         failed: false,
     };
     f.apply_live(&now);
