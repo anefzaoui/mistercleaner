@@ -1709,3 +1709,25 @@ fn program_data() -> SysResult<PathBuf> {
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Ok(PathBuf::from(OsString::from_wide(&buf[..n])))
 }
+
+/// One entry of an access rule (DACL).
+#[derive(Clone, Debug, PartialEq)]
+struct Ace {
+    /// `ACCESS_ALLOWED_ACE_TYPE` (0), `ACCESS_DENIED_ACE_TYPE` (1), ...
+    kind: u8,
+    /// `INHERIT_ONLY_ACE`, `INHERITED_ACE`, ...
+    flags: u8,
+    /// The rights, generic ones mapped to a file's.
+    mask: u32,
+    sid: String,
+}
+
+/// An entry's owner and access rule, as [`System::secure_dir`] judges them.
+#[derive(Clone, Debug, PartialEq)]
+struct Rule {
+    owner: String,
+    /// None: no DACL at all (everyone may do anything).
+    dacl: Option<Vec<Ace>>,
+    /// The DACL is protected: nothing inherited.
+    protected: bool,
+}
