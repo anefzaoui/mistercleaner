@@ -7312,4 +7312,20 @@ mod tests {
         }
         assert!(!wmi::refused("SELECT * FROM Win32_OperatingSystem"));
     }
+
+    /// WMI's errors become what the page says: a missing namespace or class, access denied, a
+    /// time-out, anything else with its code.
+    #[test]
+    fn wmi_errors_say_why() {
+        use mcl_sysinfo::os::WmiError;
+        assert_eq!(wmi::error(0x8004_100E_u32 as i32), WmiError::Missing);
+        assert_eq!(wmi::error(0x8004_1010_u32 as i32), WmiError::Missing);
+        assert_eq!(wmi::error(0x8004_1003_u32 as i32), WmiError::Denied);
+        assert_eq!(wmi::error(0x8007_0005_u32 as i32), WmiError::Denied);
+        assert_eq!(wmi::error(0x8004_3001_u32 as i32), WmiError::TimedOut);
+        assert_eq!(
+            wmi::error(0x8004_1017_u32 as i32),
+            WmiError::Failed(0x8004_1017_u32 as i32)
+        );
+    }
 }
