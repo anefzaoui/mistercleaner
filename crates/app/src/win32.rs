@@ -7456,4 +7456,25 @@ mod tests {
         assert_eq!(property_u32(DEVPROP_TYPE_UINT32, &[4, 0]), None);
         assert_eq!(property_u32(DEVPROP_TYPE_STRING, &[4, 0, 0, 0]), None);
     }
+
+    /// This PC's readers answer without failing: the version, the firmware's tables, the PCI
+    /// devices, memory and page files (read-only calls; WMI is tested above).
+    #[test]
+    fn this_pcs_readers_answer() {
+        use mcl_sysinfo::board::BoardSystem;
+        use mcl_sysinfo::os::OsSystem;
+        use mcl_sysinfo::ram::RamSystem;
+        let (major, _, build) = OsWin.version();
+        assert!(major >= 6 && build >= 7600, "{major} {build}");
+        assert!(OsWin.windows_dir().is_some());
+        assert!(OsWin.local(OsWin.now()).is_some());
+        assert!(RamWin.installed().is_some_and(|b| b > 0));
+        let pci = BoardWin.pci_devices().expect("SetupAPI's PCI list");
+        assert!(
+            pci.iter().all(|d| d.instance.starts_with("PCI\\")),
+            "{pci:?}"
+        );
+        assert!(live_perf().is_some_and(|p| p.processes > 0));
+        let _ = live_page_files();
+    }
 }
