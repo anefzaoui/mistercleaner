@@ -1895,3 +1895,26 @@ fn trusted_sid(sid: &str, more: &[String]) -> bool {
         || sid == "S-1-3-4"
         || more.iter().any(|m| m == sid)
 }
+
+/// Why `rule` doesn't keep an entry from others, as [`System::secure_dir`] asks; none when it
+/// does. Its owner must be trusted; no entry allowing anyone untrusted any of `rights` (an
+/// allow entry of a kind that isn't known counts as one); inherit-only entries too when
+/// `inheriting` (what is made inside gets them).
+fn refusal(rule: &Rule, more: &[String], rights: u32, inheriting: bool) -> Option<String> {
+    if !trusted_sid(&rule.owner, more) || rule.owner == "S-1-3-0" || rule.owner == "S-1-3-4" {
+        return Some(format!("its owner is {}, not the system or the Administrators", rule.owner));
+    }
+    let Some(dacl) = &rule.dacl else {
+        return Some("it has no access rule: everyone may change it".to_owned());
+    };
+    for ace in dacl {
+        let denies = matches!(ace.kind, 0x01 | 0x06 | 0x0A | 0x0C);
+        if denies || (!inheriting && ace.flags & INHERIT_ONLY != 0) {
+            continue;
+        }
+        if ace.mask & rights != 0 && !trusted_sid(&ace.sid, more) {
+            return Some(format!("its access rule lets {} change it", ace.sid));
+        }
+    }
+    None
+}
