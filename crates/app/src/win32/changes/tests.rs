@@ -1153,6 +1153,17 @@ fn the_account_and_the_clock_are_read() {
     assert!(now > std::time::UNIX_EPOCH);
 }
 
+/// The registry has a 32-bit view of its own on 64-bit Windows only: the one with a
+/// `ProgramFiles(x86)` folder.
+#[test]
+fn the_registry_views_are_asked_of_windows() {
+    let sys = Win32System::new();
+    assert_eq!(
+        sys.two_registry_views().unwrap(),
+        std::env::var_os("ProgramFiles(x86)").is_some()
+    );
+}
+
 // ---- The system under test, watched ----
 
 /// What a [`Probe`] calls before a change to files: the method's name and its first path.
