@@ -137,7 +137,11 @@ fn session(dark: bool) -> Session {
 /// A panic hook, as `std::panic::set_hook` takes it.
 type Hook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
 
-/// A panic as the report has it: its message, where, on which thread, and Rust's backtrace.
+/// A panic as the report has it: its message, where, and on which thread. No backtrace: naming
+/// its functions loads the program's debug info through dbghelp (a debug build's is hundreds of
+/// MB, and a cold read took most of a minute, the report waiting meanwhile), and dbghelp may
+/// look for symbols on a server `_NT_SYMBOL_PATH` names. The dump has every thread's stack, and
+/// the monitor names them from local files only.
 fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
     Panic {
         message: info
@@ -149,18 +153,63 @@ fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
             .name()
             .unwrap_or("unnamed")
             .to_owned(),
-        backtrace: std::backtrace::Backtrace::force_capture().to_string(),
+        backtrace: String::new(),
     }
 }
 
-/// The panic hook: `record` has the panic first ([`report_panic`]: the monitor writes its dump),
-/// then the hook it replaces (`previous`, Rust's own) runs, and the panic goes on: on the window
-/// thread it ends Mister Cleaner, on another it ends that thread.
-fn hook(previous: Hook, record: fn(Panic)) -> Hook {
+/// The panic hook: a panic Mister Cleaner catches itself (caught.rs) goes to `caught`, logged
+/// only; any other to `record` ([`report_panic`]: the monitor writes its dump). Then the panic
+/// goes on: on the window thread it ends Mister Cleaner, on another it ends that thread. Rust's
+/// own hook isn't called: it writes to a console Mister Cleaner doesn't have, and with
+/// `RUST_BACKTRACE` set it would resolve a backtrace (see [`panic_of`]). While the hook runs on
+/// the window thread, the freeze watchdog doesn't count that time.
+fn hook(record: fn(Panic), caught: fn(Panic)) -> Hook {
     Box::new(move |info| {
-        record(panic_of(info));
-        previous(info);
+        let _paused = HookRuns::enter();
+        let p = panic_of(info);
+        if crate::caught::catching() {
+            caught(p);
+        } else {
+            record(p);
+        }
     })
+}
+
+/// The panic hook runs on the window thread meanwhile (a count: a panic inside the hook nests).
+static IN_HOOK: AtomicU32 = AtomicU32::new(0);
+
+/// Marks the hook's run on the window thread, until dropped.
+struct HookRuns(bool);
+
+impl HookRuns {
+    fn enter() -> HookRuns {
+        let ui = UI_THREAD
+            .get()
+            .is_some_and(|t| *t == crate::win32::thread_id());
+        if ui {
+            IN_HOOK.fetch_add(1, Ordering::AcqRel);
+        }
+        HookRuns(ui)
+    }
+}
+
+impl Drop for HookRuns {
+    fn drop(&mut self) {
+        if self.0 {
+            IN_HOOK.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+/// A panic Mister Cleaner caught (a background task's, which the window shows as failed): logged,
+/// no report and no dump; a later panic nothing catches is still reported.
+fn log_caught(p: Panic) {
+    tracing::error!(
+        "a panic, caught: {} at {} ({})",
+        p.message,
+        p.location,
+        p.thread
+    );
 }
 
 /// A panic for the report: logged, its log lines in the file, then its message and backtrace to
