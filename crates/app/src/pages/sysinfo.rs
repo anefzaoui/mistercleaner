@@ -584,10 +584,15 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     let _ = reader.sample();
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
-    let (quick, slow) = (readers::os(), readers::os_slow());
+    let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
     let pages = [
-        os::page(Got::Read(&quick), Got::Read(&slow), Some(&live)),
+        os::page(
+            Got::Read(&quick),
+            Got::Read(&slow),
+            Got::Read(&updates),
+            Some(&live),
+        ),
         ram::page(Got::Read(&mem), Some(&live)),
         board::page(&board),
     ];
