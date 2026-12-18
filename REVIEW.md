@@ -126,6 +126,9 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         where it has columns, its context menu, and the keyboard focus (a click, Tab, a focus
         mark). (Missed twice: Custom Clean's tree and its results table each shipped with dead or
         missing scrolling and no selection, #112.)
+  - [ ] It names itself and its rows for screen readers (`label`, `name`, `checked`), keeps its
+        selection by a row id that stays with the row when the rows change (not by place), and a
+        page with cut names marks them (`RowView::ends_at`, `list::tip`).
 
 ### Paths compared as text
 
