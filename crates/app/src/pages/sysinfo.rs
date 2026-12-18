@@ -13,7 +13,8 @@
 //! each sample.
 //!
 //! Every item the pages list (a drive, an adapter, the processor) shows its own icon as Windows
-//! has it (#87), read off the UI thread at the display's pixel size and kept.
+//! has it (#87), through the shared icon layer (appicons.rs), which reads it off the UI thread
+//! at the display's pixel size and keeps it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -304,17 +305,7 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
     let at = picked.unwrap_or(page);
     let model = st.sysinfo.page(ui.ctx(), SYSINFO[at].id);
     let icon = |id: &str| crate::icons::page(Section::SysInfo, id);
-    let ctx = ui.ctx().clone();
-    let icons = &mut st.sysinfo.icons;
-    let mut item_icon = |key: &str| icons.get(&ctx, key);
-    match facts::show(
-        ui,
-        body,
-        &model,
-        &mut st.sysinfo.view,
-        &icon,
-        &mut item_icon,
-    ) {
+    match facts::show(ui, body, &model, &mut st.sysinfo.view, &icon, &item_known) {
         Some(Asked::Open(id)) => SYSINFO.iter().position(|p| p.id == id).or(picked),
         None => picked,
     }
