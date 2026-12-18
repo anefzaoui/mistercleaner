@@ -1589,3 +1589,16 @@ fn destination(to: &Parts, into: Option<FileId>) -> SysResult<(OwnedHandle, Made
         }
     }
 }
+
+/// How a purge opens what it deletes: to delete it and change its attributes (a read-only file),
+/// every share mode (a program that lets others delete doesn't stop it); a link as itself.
+const DOOMED_FILE: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::DELETE
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
+        | windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
