@@ -186,7 +186,21 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::StrokeKind::Inside,
     );
     px(ui, o.x + 331.0, o.y + 149.0, 666.0, 1.0, t.panel_border);
-    for &(title, x) in COLUMNS.iter().skip(1) {
+    // The titles sort (#111), each cell between its dividers; the check box's column doesn't.
+    let columns: Vec<list::Column> = COLUMNS
+        .iter()
+        .skip(1)
+        .enumerate()
+        .map(|(i, &(_, x))| {
+            let next = COLUMNS.get(i + 2).map_or(LAST_DIVIDER, |c| c.1);
+            list::Column {
+                rect: Rect::from_min_max(at(x + 1.0, 116.0), at(next, 149.0)),
+                sortable: true,
+            }
+        })
+        .collect();
+    let cells = list::header(ui, issues_id(), &columns, &mut st.registry_issues);
+    for (cell, &(title, x)) in cells.iter().zip(COLUMNS.iter().skip(1)) {
         px(ui, o.x + x, o.y + 116.0, 1.0, 33.0, t.panel_border);
         text::draw(
             ui,
@@ -194,7 +208,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
             title,
             UI,
             t.panel_text,
-            t.content_bg,
+            cell.bg(t.content_bg),
         );
     }
     px(
@@ -239,7 +253,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // The issues found: none until Scan for Issues is written; the list takes the keys and the
     // pointer as every list does.
     let issues = List {
-        id: egui::Id::unique("registry-issues"),
+        id: issues_id(),
         label: "Issues",
         geo: Geometry {
             area: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
@@ -259,6 +273,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         take_keys: false,
     };
     list::show(ui, &mut st.registry_issues, &issues, |_, _| {});
+    list::dev(ui, &mut st.registry_issues, "registry-issues", issues_id());
 
     button(
         ui,
@@ -270,4 +285,9 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
         "Fix selected Issues...",
     );
+}
+
+/// The issues list's id (its keyboard focus is kept by it).
+fn issues_id() -> egui::Id {
+    egui::Id::unique("registry-issues")
 }

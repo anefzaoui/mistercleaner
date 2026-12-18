@@ -167,6 +167,11 @@ pub struct Theme {
     /// The header check box of a list: its border and its bottom line.
     pub header_box_border: Color32,
     pub header_box_bottom: Color32,
+    /// A list's column header under the pointer, held, and sorted by; the sort chevron.
+    pub header_hot: Color32,
+    pub header_press: Color32,
+    pub header_sorted: Color32,
+    pub sort_arrow: Color32,
     pub action: Color32,
     pub action_hover: Color32,
     pub action_text: Color32,
@@ -249,6 +254,11 @@ pub static LIGHT: Theme = Theme {
     panel_dim: rgb(0x6D6D6D),
     header_box_border: rgb(0xC3C3C3),
     header_box_bottom: rgb(0xCBCBCB),
+    // Ours: the reference's headers weren't measured lit, held or sorted.
+    header_hot: rgb(0xD9EBF9),
+    header_press: rgb(0xBCDCF4),
+    header_sorted: rgb(0xEAF3FB),
+    sort_arrow: rgb(0x5A5A5A),
     action: rgb(0x3474D0),
     action_hover: rgb(0x2B65BB),
     action_text: rgb(0xFFFFFF),
@@ -327,6 +337,10 @@ pub static DARK: Theme = Theme {
     panel_dim: rgb(0x9E9E9E),
     header_box_border: rgb(0x7A7A7A),
     header_box_bottom: rgb(0x808080),
+    header_hot: rgb(0x33414F),
+    header_press: rgb(0x3F5468),
+    header_sorted: rgb(0x2A2F36),
+    sort_arrow: rgb(0xB0B0B0),
     action: rgb(0x3474D0),
     action_hover: rgb(0x2B65BB),
     action_text: rgb(0xFFFFFF),
@@ -491,11 +505,12 @@ mod tests {
         assert!(r >= 2.0, "scroll bar thumb: {r:.2}:1");
     }
 
-    /// The lists' states (#112), in both themes, with our own colours: text reads at 4.5:1
+    /// The lists' states (#112, #111), in both themes, with our own colours: text reads at 4.5:1
     /// selected (the one exception: white on the light theme's selection blue, Windows' own
-    /// colour measured from the reference, 4.499:1), in the context menu, and hovered; a hovered
-    /// row's text whose measured colour reads below 4.5:1 at rest must read at least as well
-    /// hovered. The scroll bar's lit and held arrows read at 3:1, its thumbs at 2:1.
+    /// colour measured from the reference, 4.499:1), in the context menu, hovered, and in a
+    /// header lit, held or sorted; a hovered row's text whose measured colour reads below 4.5:1
+    /// at rest must read at least as well hovered. The scroll bar's lit and held arrows read at
+    /// 3:1, its thumbs at 2:1, a header's sort chevron at 3:1.
     #[test]
     fn list_states_are_readable_in_both_themes() {
         for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
@@ -531,6 +546,16 @@ mod tests {
                 ("arrow, held", t.arrow_press, t.arrow_press_bg, 3.0),
                 ("thumb, hovered", t.thumb_hot, t.track, 2.0),
                 ("thumb, held", t.thumb_press, t.track, 2.0),
+                // #111: the column headers' titles and the sort chevron on each state.
+                ("header title, hovered", t.panel_text, t.header_hot, 4.5),
+                ("header title, held", t.panel_text, t.header_press, 4.5),
+                ("header title, sorted", t.panel_text, t.header_sorted, 4.5),
+                ("Tools header title, hovered", t.text, t.header_hot, 4.5),
+                ("Tools header title, held", t.text, t.header_press, 4.5),
+                ("Tools header title, sorted", t.text, t.header_sorted, 4.5),
+                ("sort chevron, sorted", t.sort_arrow, t.header_sorted, 3.0),
+                ("sort chevron, hovered", t.sort_arrow, t.header_hot, 3.0),
+                ("sort chevron, held", t.sort_arrow, t.header_press, 3.0),
             ] {
                 let r = contrast(fg, bg);
                 assert!(r >= min, "{name} {what}: {r:.2}:1");

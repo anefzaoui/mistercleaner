@@ -1,7 +1,8 @@
 //! Development switches for a list's states (debug builds and the `dev` feature only, as
 //! `MCL_DATA_DIR`), so a test copy shows them in a screenshot without a mouse or keyboard:
 //!
-//! - `MCL_LIST=<name>`: the list they apply to (`tree`, `results`, `registry`);
+//! - `MCL_LIST=<name>`: the list they apply to (`tree`, `results`, `registry`,
+//!   `registry-issues`, `tools`);
 //! - `MCL_LIST_SELECT=3,5-7`: those rows selected (by their place in the list's own order), the
 //!   first one focused;
 //! - `MCL_LIST_HOVER=<row>`: that row drawn as under the pointer;
@@ -12,11 +13,15 @@
 //!   lit);
 //! - `MCL_LIST_TIP=1`: the whole text of the row `MCL_LIST_HOVER` names, if the page cut it;
 //! - `MCL_LIST_BOX=x0,y0,x1,y1`: a selection box dragged from (x0, y0) to (x1, y1), in window
-//!   points, held there.
+//!   points, held there;
+//! - `MCL_LIST_SORT=<column>[,desc]`: sorted by that column (counted from 0), ascending unless
+//!   `desc`;
+//! - `MCL_LIST_HEADER=<column>,hot|pressed`: that column's header drawn as under the pointer or
+//!   held.
 
 use egui::{Id, Ui};
 
-use super::{ListState, Marquee, Pick};
+use super::{ListState, Look, Marquee, Pick};
 
 fn switch(name: &str) -> Option<String> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
@@ -34,6 +39,28 @@ fn rows(spec: &str) -> Vec<usize> {
         })
         .flatten()
         .collect()
+}
+
+/// A sort as `MCL_LIST_SORT` names it: `2` (ascending) or `2,desc`.
+fn sort(spec: &str) -> Option<(usize, bool)> {
+    let (col, dir) = spec.split_once(',').unwrap_or((spec, "asc"));
+    let asc = match dir.trim() {
+        "asc" => true,
+        "desc" => false,
+        _ => return None,
+    };
+    Some((col.trim().parse().ok()?, asc))
+}
+
+/// A header cell's look as `MCL_LIST_HEADER` names it: `1,hot` or `1,pressed`.
+fn header(spec: &str) -> Option<(usize, Look)> {
+    let (col, look) = spec.split_once(',')?;
+    let look = match look.trim() {
+        "hot" => Look::Hot,
+        "pressed" => Look::Pressed,
+        _ => return None,
+    };
+    Some((col.trim().parse().ok()?, look))
 }
 
 /// Applies the switches to list `name` (id `id`, state `st`), after it was drawn this frame.
@@ -65,6 +92,10 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
             Some("2") => Some(false),
             _ => None,
         };
+        if let Some(s) = switch("MCL_LIST_SORT").as_deref().and_then(sort) {
+            st.sort = Some(s);
+        }
+        st.dev_header = switch("MCL_LIST_HEADER").as_deref().and_then(header);
         st.dev_tip = switch("MCL_LIST_TIP").as_deref() == Some("1");
         if let Some([x0, y0, x1, y1]) = switch("MCL_LIST_BOX").and_then(|v| points(&v)) {
             // As a press on blank space and a drag: rows counted from the list's first row.
@@ -114,5 +145,16 @@ mod tests {
     fn a_box_is_read_as_four_numbers() {
         assert_eq!(super::points("1, 2,3,4.5"), Some([1.0, 2.0, 3.0, 4.5]));
         assert_eq!(super::points("1,2,3"), None);
+    }
+
+    #[test]
+    fn sorts_and_header_looks_are_read() {
+        use super::Look;
+        assert_eq!(super::sort("2"), Some((2, true)));
+        assert_eq!(super::sort(" 1 , desc"), Some((1, false)));
+        assert_eq!(super::sort("1,sideways"), None);
+        assert_eq!(super::header("3,hot"), Some((3, Look::Hot)));
+        assert_eq!(super::header("0,pressed"), Some((0, Look::Pressed)));
+        assert_eq!(super::header("0"), None);
     }
 }

@@ -251,7 +251,8 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let analyze = Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0));
     if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
         if !busy {
-            st.custom_results = crate::list::ListState::default();
+            // A new Analyze: new rows, the same sort.
+            st.custom_results = st.custom_results.renewed();
         }
         st.custom.analyze(&wake);
     }
@@ -627,6 +628,8 @@ fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
 
 // The results table: a header, then a row per ticked item, columns right-aligned at these x.
 const RES_HEAD_Y: f32 = 160.0;
+/// The top of the results' header cells (a sorted or lit header fills from here to the line).
+const RES_HEAD_TOP: f32 = 154.0;
 const RES_TOP: f32 = 182.0;
 const RES_BOTTOM: f32 = 566.0;
 const COL_SIZE: f32 = 790.0;
@@ -654,6 +657,41 @@ fn cells(f: &Finding) -> Vec<String> {
         count_text(f.files),
         count_text(f.registry),
     ]
+}
+
+/// The results' header cells (Item, Size, Files, Registry): the band above the line under the
+/// titles, split between the columns; the number columns end 16 px right of their titles, for
+/// the sort chevron, and move left with them while the scroll bar shows (`shift`).
+fn result_columns(o: Pos2, shift: f32) -> [crate::list::Column; 4] {
+    let cell = |x0: f32, x1: f32| crate::list::Column {
+        rect: Rect::from_min_max(o + vec2(x0, RES_HEAD_TOP), o + vec2(x1, RES_TOP - 4.0)),
+        sortable: true,
+    };
+    [
+        cell(331.0, COL_SIZE - 90.0 - shift),
+        cell(COL_SIZE - 90.0 - shift, COL_SIZE + 16.0 - shift),
+        cell(COL_SIZE + 16.0 - shift, COL_FILES + 16.0 - shift),
+        cell(COL_FILES + 16.0 - shift, 997.0 - shift),
+    ]
+}
+
+/// A finding's value in results column `col`, for the sort: the item's name, or its size in
+/// bytes, files or registry entries; none for a row whose code isn't written yet.
+fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
+    use crate::list::SortKey;
+    let n = |v: u64| {
+        if f.not_yet {
+            SortKey::Missing
+        } else {
+            SortKey::Num(v as f64)
+        }
+    };
+    match col {
+        0 => SortKey::text(&f.label),
+        1 => n(f.bytes),
+        2 => n(f.files),
+        _ => n(f.registry),
+    }
 }
 
 /// What a row that needs code not written yet says in place of its numbers.
@@ -686,7 +724,9 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         false,
     );
 
-    let ids: Vec<usize> = (0..report.findings.len()).collect();
+    let all: Vec<usize> = (0..report.findings.len()).collect();
+    // Shown in the headers' sort, each key worked out once per sort.
+    let ids = st.sorted(&all, |id, col| sort_key(&report.findings[id], col));
     let geo = Geometry {
         area: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
         rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
@@ -705,11 +745,13 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
     } else {
         0.0
     };
-    for (title, right) in [
+    // The headers sort (#111): a click sorts by a column, then the other way, then not at all.
+    let heads = list::header(ui, results_id(), &result_columns(o, shift), st);
+    for (cell, (title, right)) in heads.iter().skip(1).zip([
         ("Size", COL_SIZE),
         ("Files", COL_FILES),
         ("Registry", COL_REGISTRY),
-    ] {
+    ]) {
         text::draw_right(
             ui,
             o.x + right - shift,
@@ -717,7 +759,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
             title,
             UI_BOLD,
             t.panel_text,
-            t.content_bg,
+            cell.bg(t.content_bg),
         );
     }
     text::draw(
@@ -726,7 +768,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         "Item",
         UI_BOLD,
         t.panel_text,
-        t.content_bg,
+        heads[0].bg(t.content_bg),
     );
     px(
         ui,
@@ -1197,8 +1239,13 @@ mod tests {
 
     /// One frame of the page at 100 %, in a window of the app's size, with `events`.
     #[cfg(windows)]
-    fn frame(ctx: &egui::Context, st: &mut PageState, events: Vec<egui::Event>) {
-        frame_at(ctx, st, None, events);
+    /// One frame of the page with `events`; what it asked the window to do (copy text).
+    fn frame(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
+        frame_at(ctx, st, None, events)
     }
 
     /// One frame, at `time` seconds if given.
@@ -1208,7 +1255,7 @@ mod tests {
         st: &mut PageState,
         time: Option<f64>,
         mut events: Vec<egui::Event>,
-    ) {
+    ) -> Vec<egui::OutputCommand> {
         // The keys held, as Windows reports them with the events.
         let modifiers = events
             .iter()
@@ -1230,6 +1277,7 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| custom(ui, area, st));
         // No renderer takes the frame's textures (the labels' and icons'): let them go.
         out.textures_delta.clear();
+        out.platform_output.commands
     }
 
     /// A left click at `p`: pressed in one frame, let go in the next (egui's click).
@@ -1435,6 +1483,165 @@ mod tests {
         frame(&ctx, &mut st, vec![egui::Event::PointerMoved(over_row)]);
         frame(&ctx, &mut st, vec![wheel_down()]);
         assert!(st.custom_lists[0].scroll > 0, "the tree didn't scroll");
+    }
+
+    /// A finished Analyze with four findings: sizes whose text sorts differently from their
+    /// bytes, and a row whose code isn't written yet.
+    fn analyzed() -> PageState {
+        let finding = |label: &str, bytes: u64, files: u64, not_yet: bool| Finding {
+            label: label.to_string(),
+            files,
+            bytes,
+            registry: 0,
+            skipped: 0,
+            not_yet,
+        };
+        let mut st = PageState::default();
+        st.custom.run = Run::Done(Report {
+            findings: vec![
+                finding("b - nine KB", 9 * 1024, 2, false),
+                finding("C - not yet", 0, 0, true),
+                finding("a - ten bytes", 10, 1, false),
+                finding("d - 1.5 MB", 1_572_864, 30, false),
+            ],
+            stopped: None,
+            elapsed: std::time::Duration::from_millis(100),
+        });
+        st
+    }
+
+    /// The results as copied after Ctrl+A and Ctrl+C: their names, in the order shown.
+    #[cfg(windows)]
+    fn copied_names(ctx: &egui::Context, st: &mut PageState) -> Vec<String> {
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(ctx, st, vec![key(egui::Key::A)]);
+        let out = frame(ctx, st, vec![egui::Event::Copy]);
+        let text = out
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t.clone()),
+                _ => None,
+            })
+            .expect("nothing copied");
+        text.split("\r\n")
+            .map(|line| line.split('\t').next().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// #111: a click on Size sorts the results by their bytes (not by the text shown), again the
+    /// other way, a third time back to Analyze's order; the row that has no size comes last both
+    /// ways; Copy gives the rows in the order shown.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_sort_by_size_in_bytes_with_missing_values_last() {
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        frame(&ctx, &mut st, vec![]);
+        // A click in the table gives it the keys.
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        let size = result_columns(Pos2::ZERO, 0.0)[1].rect.center();
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        click(&ctx, &mut st, size);
+        assert_eq!(st.custom_results.sort, Some((1, true)));
+        // The header's click left the keys in the table.
+        assert!(ctx.memory(|m| m.has_focus(results_id())));
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["a - ten bytes", "b - nine KB", "d - 1.5 MB", "C - not yet"])
+        );
+        click(&ctx, &mut st, size);
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["d - 1.5 MB", "b - nine KB", "a - ten bytes", "C - not yet"])
+        );
+        click(&ctx, &mut st, size);
+        assert_eq!(st.custom_results.sort, None);
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            names(&["b - nine KB", "C - not yet", "a - ten bytes", "d - 1.5 MB"])
+        );
+    }
+
+    /// #111: the Item column sorts by name without regard to case, and a new Analyze, by its
+    /// button, keeps that sort: the results' list starts afresh (no selection, at the top) and
+    /// the new results come in the same order. Analyze runs on a test profile in a temporary
+    /// folder, with its own account and definitions, never on this PC's profile.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_sort_by_name_and_a_new_analyze_keeps_the_sort() {
+        use crate::cleaning::account::{Account, memory_registry, test_env};
+        fn defs() -> &'static [mcl_cleaners::Item] {
+            static DEFS: std::sync::OnceLock<Vec<mcl_cleaners::Item>> = std::sync::OnceLock::new();
+            DEFS.get_or_init(|| {
+                mcl_cleaners::winapp2::parse(
+                    "fixture.ini",
+                    "[Delta Logs *]\nLangSecRef=3024\nDefault=True\nDetectFile=%ProgramFiles%\\Delta\n\
+                     FileKey1=%LocalAppData%\\Delta|*.log\n",
+                )
+                .items
+            })
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join(r"Program Files\Delta")).unwrap();
+        let account = Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            own: false,
+        };
+        let ctx = egui::Context::default();
+        let mut st = analyzed();
+        let shown = std::mem::replace(&mut st.custom.run, Run::Idle);
+        st.custom = crate::cleaning::Custom::new(defs, Some(Arc::new(account)));
+        st.custom.run = shown;
+        frame(&ctx, &mut st, vec![]);
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        click(
+            &ctx,
+            &mut st,
+            result_columns(Pos2::ZERO, 0.0)[0].rect.center(),
+        );
+        assert_eq!(
+            copied_names(&ctx, &mut st),
+            ["a - ten bytes", "b - nine KB", "C - not yet", "d - 1.5 MB"]
+        );
+
+        // Analyze again, by its button.
+        click(&ctx, &mut st, pos2(390.0, 598.0));
+        assert!(
+            !matches!(st.custom.run, Run::Done(_)),
+            "the button started a new Analyze"
+        );
+        assert_eq!(st.custom_results.sort, Some((0, true)), "the sort kept");
+        assert_eq!(st.custom_results.scroll, 0);
+        assert!(st.custom_results.sel.ids_in(&[0, 1, 2, 3]).is_empty());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !matches!(st.custom.run, Run::Done(_)) {
+            assert!(std::time::Instant::now() < until, "Analyze still running");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frame(&ctx, &mut st, vec![]);
+        }
+        frame(&ctx, &mut st, vec![]);
+        // The new results, shown in the kept sort: by name, ascending (a click in the table
+        // gives it the keys back from the button).
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        let names = copied_names(&ctx, &mut st);
+        assert!(names.len() > 1, "results: {names:?}");
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let keys = crate::list::text_keys(&names);
+        assert!(
+            keys.windows(2).all(|w| w[0] <= w[1]),
+            "sorted by name: {names:?}"
+        );
     }
 
     #[test]

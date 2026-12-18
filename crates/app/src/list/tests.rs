@@ -1210,3 +1210,193 @@ fn ctrl_a_on_the_page_selects_all_in_its_main_list() {
     let rows2 = [0, 1, 2];
     assert_eq!(h.second.as_ref().unwrap().sel.ids_in(&rows2), rows2);
 }
+
+/// A header of three 60 px columns at y 0 to 20, the last one not sortable, run frame by frame
+/// (#111).
+struct Head {
+    ctx: Context,
+    st: ListState,
+    time: f64,
+    cells: Vec<super::header::Cell>,
+}
+
+impl Head {
+    fn new() -> Head {
+        Head {
+            ctx: Context::default(),
+            st: ListState::default(),
+            time: 0.0,
+            cells: Vec::new(),
+        }
+    }
+
+    fn frame(&mut self, mut events: Vec<Event>) {
+        self.time += 1.0 / 60.0;
+        events.insert(0, Event::ModifiersChanged(held(&events)));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let st = &mut self.st;
+        let mut cells = Vec::new();
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let cols: Vec<Column> = (0..3)
+                .map(|i| Column {
+                    rect: Rect::from_min_size(pos2(60.0 * i as f32, 0.0), vec2(59.0, 20.0)),
+                    sortable: i < 2,
+                })
+                .collect();
+            cells = header(ui, Id::unique("test header"), &cols, st);
+        });
+        out.textures_delta.clear();
+        self.cells = cells;
+    }
+
+    fn button(&mut self, p: Pos2, pressed: bool) {
+        self.frame(vec![
+            Event::PointerMoved(p),
+            Event::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+
+    fn click(&mut self, p: Pos2) {
+        self.button(p, true);
+        self.button(p, false);
+    }
+}
+
+#[test]
+fn a_header_click_sorts_then_the_other_way_then_unsorts() {
+    let mut h = Head::new();
+    h.frame(vec![]);
+    h.click(pos2(30.0, 10.0));
+    assert_eq!(h.st.sort, Some((0, true)));
+    h.click(pos2(30.0, 10.0));
+    assert_eq!(h.st.sort, Some((0, false)));
+    h.click(pos2(30.0, 10.0));
+    assert_eq!(h.st.sort, None);
+    // Another column starts at ascending, and the sort moves to it.
+    h.click(pos2(30.0, 10.0));
+    h.click(pos2(90.0, 10.0));
+    assert_eq!(h.st.sort, Some((1, true)));
+    // A column that doesn't sort ignores clicks.
+    h.click(pos2(150.0, 10.0));
+    assert_eq!(h.st.sort, Some((1, true)));
+}
+
+#[test]
+fn the_sorted_header_is_highlighted_and_says_its_direction() {
+    let t = crate::theme::get();
+    let mut h = Head::new();
+    h.frame(vec![]);
+    assert!(h.cells.iter().all(|c| c.sorted.is_none()));
+    assert_eq!(h.cells[0].bg(t.content_bg), t.content_bg, "at rest");
+    h.click(pos2(30.0, 10.0));
+    // The pointer leaves: only the sort shows.
+    h.frame(vec![Event::PointerMoved(pos2(300.0, 200.0))]);
+    assert_eq!(h.cells[0].sorted, Some(true));
+    assert_eq!(h.cells[0].bg(t.content_bg), t.header_sorted);
+    assert_eq!(h.cells[1].sorted, None);
+    h.click(pos2(30.0, 10.0));
+    h.frame(vec![Event::PointerMoved(pos2(300.0, 200.0))]);
+    assert_eq!(h.cells[0].sorted, Some(false));
+}
+
+#[test]
+fn a_header_is_lit_under_the_pointer_and_darker_while_held() {
+    let t = crate::theme::get();
+    let mut h = Head::new();
+    h.frame(vec![]);
+    h.frame(vec![Event::PointerMoved(pos2(90.0, 10.0))]);
+    assert_eq!(h.cells[1].look, Look::Hot);
+    assert_eq!(h.cells[0].look, Look::Rest);
+    assert_eq!(h.cells[1].bg(t.content_bg), t.header_hot);
+    h.button(pos2(90.0, 10.0), true);
+    h.frame(vec![]);
+    assert_eq!(h.cells[1].look, Look::Pressed);
+    assert_eq!(h.cells[1].bg(t.content_bg), t.header_press);
+    h.button(pos2(90.0, 10.0), false);
+    assert_eq!(h.cells[1].look, Look::Hot);
+    // A column that doesn't sort doesn't light.
+    h.frame(vec![Event::PointerMoved(pos2(150.0, 10.0))]);
+    assert_eq!(h.cells[2].look, Look::Rest);
+}
+
+#[test]
+fn the_rows_follow_the_sort_and_each_key_is_worked_out_once_per_sort() {
+    let calls = std::cell::Cell::new(0);
+    let sizes = [30.0, 10.0, 20.0];
+    let key = |id: usize, _| {
+        calls.set(calls.get() + 1);
+        SortKey::Num(sizes[id])
+    };
+    let mut st = ListState::default();
+    assert_eq!(st.sorted(&[0, 1, 2], key), [0, 1, 2]);
+    assert_eq!(calls.get(), 0, "unsorted: no keys");
+    st.sort = Some((0, true));
+    for _ in 0..5 {
+        // Frame after frame, the same sort of the same rows.
+        assert_eq!(st.sorted(&[0, 1, 2], key), [1, 2, 0]);
+    }
+    assert_eq!(calls.get(), 3, "once per row, not per frame or comparison");
+    st.sort = Some((0, false));
+    assert_eq!(st.sorted(&[0, 1, 2], key), [0, 2, 1]);
+    assert_eq!(calls.get(), 6);
+    // New rows: worked out again.
+    assert_eq!(st.sorted(&[0, 1], key), [0, 1]);
+    assert_eq!(calls.get(), 8);
+}
+
+#[test]
+fn copy_and_the_selection_follow_the_sorted_order() {
+    let sizes = [30.0, 10.0, 20.0, 40.0, 0.0];
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    // Rows 0 and 2 selected (ids 0 and 2, in the list's own order).
+    h.click(at_row(0, 0, 80.0));
+    h.click_with(at_row(2, 0, 80.0), CTRL);
+    // Sorted by size: ids 4, 1, 2, 0, 3.
+    h.st.sort = Some((0, true));
+    h.rows =
+        h.st.sorted(&[0, 1, 2, 3, 4], |id, _| SortKey::Num(sizes[id]));
+    assert_eq!(h.rows, [4, 1, 2, 0, 3]);
+    h.frame(vec![]);
+    assert_eq!(h.selected(), [2, 0], "the same rows, in the order shown");
+    assert_eq!(h.frame(vec![Event::Copy]).copy, Some(vec![2, 0]));
+}
+
+#[test]
+fn a_new_sort_keeps_the_focused_row_in_view() {
+    let all: Vec<usize> = (0..40).collect();
+    let key = |id: usize, _| SortKey::Num(id as f64);
+    let mut h = Harness::new(40);
+    h.rows = h.st.sorted(&all, key);
+    h.frame(vec![]);
+    h.click(at_row(3, 0, 80.0));
+    assert_eq!(h.st.scroll, 0);
+    // Sorted the other way: the focused row (id 3) goes to the 37th place, out of view; the
+    // list scrolls to it.
+    h.st.sort = Some((0, false));
+    h.rows = h.st.sorted(&all, key);
+    h.frame(vec![]);
+    let place = h.rows.iter().position(|r| *r == 3).unwrap();
+    assert_eq!(place, 36);
+    assert!(
+        h.st.scroll <= place && place < h.st.scroll + 10,
+        "row in view: scroll {}",
+        h.st.scroll
+    );
+    assert_eq!(h.selected(), [3], "the selection stays on its row");
+    // The same sort frame after frame: the list may be scrolled away from it again.
+    h.st.scroll = 0;
+    h.rows = h.st.sorted(&all, key);
+    h.frame(vec![]);
+    assert_eq!(h.st.scroll, 0);
+}

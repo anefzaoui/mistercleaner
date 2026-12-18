@@ -18,6 +18,10 @@
 //!   quieter one when it hasn't, the row under the pointer, and a dotted focus mark on the
 //!   focused row once the keyboard is in use.
 //! - **A context menu** ([`Command`]) over the selection.
+//! - **Sorting** (#111), where a list has column headers ([`header`]): a click on a title sorts
+//!   by it, ascending, descending, then the list's own order; numbers by value, text as the
+//!   user's language sorts it (case aside, numbers inside names by value), rows without a value
+//!   last ([`sort`]); the focused row stays in view through a new sort.
 //! - **A selection box** dragged from blank space selects the rows whose content it touches (Ctrl
 //!   adds them), scrolling while it is dragged past the top or bottom.
 //! - **A row's whole text**, when the page cut it short, in a tip over it once the pointer rests
@@ -29,14 +33,19 @@
 
 mod access;
 mod dev;
+mod header;
 mod menu;
 mod scrollbar;
 mod selection;
+mod sort;
 
 pub use dev::dev;
-
+pub use header::{Column, Look, header};
 pub use menu::Command;
 pub use selection::{Pick, Selection};
+pub use sort::Key as SortKey;
+#[cfg(test)]
+pub use sort::text_keys;
 
 use std::collections::HashMap;
 
@@ -140,6 +149,24 @@ pub struct ListState {
     dev_box: Option<Pos2>,
     /// The first row's top and the rows' height at the last frame, for the development switches.
     dev_rows: (f32, f32),
+    /// The sorted column and whether ascending (`None`: the list's own order).
+    pub sort: Option<(usize, bool)>,
+    /// The last sort worked out: for which sort, of which rows, and their order.
+    sorted: Option<SortedRows>,
+    /// Development switches: this header cell drawn as lit or held, for a screenshot.
+    pub dev_header: Option<(usize, Look)>,
+    /// Where the list's column headers were drawn this frame (their cells together).
+    header_rect: Option<Rect>,
+    /// The sort changed: the focused row is brought into view where the sort put it.
+    reveal: bool,
+}
+
+/// A sort worked out: kept until the sort or the rows change.
+#[derive(Clone, Debug)]
+struct SortedRows {
+    sort: Option<(usize, bool)>,
+    ids: Vec<usize>,
+    order: Vec<usize>,
 }
 
 /// A selection box: where it started (x in points, y in rows from the first row, fractional),
@@ -186,6 +213,42 @@ impl ListState {
             dev_tip: false,
             dev_box: None,
             dev_rows: (0.0, 1.0),
+            sort: None,
+            sorted: None,
+            dev_header: None,
+            header_rect: None,
+            reveal: false,
+        }
+    }
+
+    /// `ids` (the list's own order) in the list's sort. Each row's key, `key(id, column)`, is
+    /// worked out once per sort: again only when the sort or the rows change (a page whose
+    /// rows' values change under the same ids shows them in a [`ListState::renewed`] state).
+    pub fn sorted(&mut self, ids: &[usize], key: impl Fn(usize, usize) -> SortKey) -> Vec<usize> {
+        if let Some(s) = &self.sorted
+            && s.sort == self.sort
+            && s.ids == ids
+        {
+            return s.order.clone();
+        }
+        // A new sort of the same list (not new rows): the focused row may have moved out of view.
+        if self.sorted.as_ref().is_some_and(|s| s.sort != self.sort) {
+            self.reveal = true;
+        }
+        let order = sort::order(ids, self.sort, key);
+        self.sorted = Some(SortedRows {
+            sort: self.sort,
+            ids: ids.to_vec(),
+            order: order.clone(),
+        });
+        order
+    }
+
+    /// A list state for the same list shown again with new rows: its sort kept, the rest new.
+    pub fn renewed(&self) -> ListState {
+        ListState {
+            sort: self.sort,
+            ..ListState::default()
         }
     }
 
@@ -339,6 +402,10 @@ pub fn show(
     }
     st.shown.clear();
     st.shown.extend_from_slice(list.rows);
+    // Re-sorted: the focused row stays in view, as a Windows list keeps it.
+    if std::mem::take(&mut st.reveal) {
+        st.scroll_to = st.sel.focus_in(list.rows);
+    }
     st.dev_rows = (g.rows.top(), g.row_h);
 
     let resp = ui.interact(g.area, list.id, Sense::click_and_drag());
@@ -379,6 +446,16 @@ pub fn show(
         && ui.input(|i| i.pointer.press_origin()).is_some_and(|p| {
             on_top(ui, p) && (g.area.contains(p) || bar_rect.is_some_and(|b| b.contains(p)))
         })
+    {
+        focus(ui, list.id);
+    }
+    // A click on its column headers keeps the keys in the list, as a Windows list view's header
+    // does: egui would give them up on the click, outside the list's own area.
+    if let Some(head) = st.header_rect
+        && ui.input(|i| i.pointer.any_pressed() || i.pointer.any_released())
+        && ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|p| on_top(ui, p) && head.contains(p))
     {
         focus(ui, list.id);
     }
