@@ -672,7 +672,9 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         false,
     );
 
-    let ids: Vec<usize> = (0..report.findings.len()).collect();
+    let all: Vec<usize> = (0..report.findings.len()).collect();
+    // Shown in the headers' sort, each key worked out once per sort.
+    let ids = st.sorted(&all, |id, col| sort_key(&report.findings[id], col));
     let geo = Geometry {
         area: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
         rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
