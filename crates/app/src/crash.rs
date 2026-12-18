@@ -297,8 +297,9 @@ impl Watch {
     }
 
     /// A tick at `now`, the window thread's stretch being `stretch` (0: none runs). Some(seconds)
-    /// when that stretch has run [`FREEZE_AFTER`] or more: a freeze, reported once.
-    fn tick(&mut self, now: u64, stretch: u64) -> Option<u64> {
+    /// when that stretch has run [`FREEZE_AFTER`] or more: a freeze, reported once. `paused`:
+    /// the panic hook runs on the window thread; the stretch's time counts from after it.
+    fn tick(&mut self, now: u64, stretch: u64, paused: bool) -> Option<u64> {
         let late = now.saturating_sub(self.last);
         self.last = now;
         let slept = late >= (TICK + SLEPT).as_millis() as u64;
@@ -306,7 +307,7 @@ impl Watch {
             return None;
         }
         let from = match self.from {
-            _ if slept => now,
+            _ if slept || paused => now,
             Some((s, from)) if s == stretch => from,
             _ => stretch - 1,
         };
@@ -336,7 +337,8 @@ fn watchdog() {
         if stretch != 0 && seen.is_none_or(|(s, _, _)| s != stretch) {
             seen = Some((stretch, now, cpu()));
         }
-        let Some(seconds) = watch.tick(now, stretch) else {
+        let paused = IN_HOOK.load(Ordering::Acquire) > 0;
+        let Some(seconds) = watch.tick(now, stretch, paused) else {
             continue;
         };
         let busy = seen
