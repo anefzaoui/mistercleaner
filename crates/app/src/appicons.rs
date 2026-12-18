@@ -79,6 +79,14 @@ pub enum Stock {
     Application,
     Users,
     Settings,
+    /// A document of no particular kind.
+    Document,
+    /// Pictures.
+    ImageFiles,
+    /// A key: passwords.
+    Key,
+    /// The world: the internet.
+    World,
 }
 
 impl Stock {
@@ -98,6 +106,10 @@ impl Stock {
             Stock::Users => 96,
             // Windows 8 and later; Windows 7 answers no icon and the next source is used.
             Stock::Settings => 106,
+            Stock::Document => 0,
+            Stock::ImageFiles => 72,
+            Stock::Key => 81,
+            Stock::World => 13,
         }
     }
 }
