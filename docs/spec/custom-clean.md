@@ -36,3 +36,36 @@ above is expected in the rows with an icon of their own only, from the check box
 (x 147) to the row's end (x 303): leave those out with one `--ignore 147,<top>,303,<top + 18>`
 per such row. Every other pixel of the list, its group headings and rows without an icon
 included, is compared as before.
+
+## Selection, keys and scrolling (#112)
+
+Every list of the window shares one behaviour (`crates/app/src/list/`), learned from Mister
+Download Manager's list:
+
+- **Selection is separate from ticking.** A click on a name selects its row; Ctrl+click adds or
+  takes out a row, Shift+click selects from the anchor, Ctrl+Shift+click adds that range; a click
+  on blank space clears the selection. Only an item's check box (x 134 to 148, the whole row's
+  height) ticks it, and it leaves the selection as it is; a heading's icon (x 112 to 130) ticks
+  its whole group: all on if any is off, else all off.
+- **Keys**, while the list has them (a click in it, Tab, or the page opening): Up and Down,
+  Home and End, Page Up and Page Down move the selection, Shift extends it, Ctrl moves only the
+  focus; Ctrl+A selects all; Space ticks the selected rows (all on if any is off); Ctrl+Space puts
+  the focused row in or out; Left goes to a row's heading, Right to a heading's first row (the
+  groups don't fold); letters typed select the next name starting with them; Shift+F10 or the
+  Menu key opens the context menu.
+- **Scrolling** by whole rows: the wheel by the lines Windows is set to, the scroll bar's thumb,
+  track (a page) and arrows (a row, repeating while held), and the keys keep the focused row in
+  view.
+- **Looks** (ours: the reference's states beyond rest weren't measured): the selected names in
+  the selection blue while the list has the keys, in grey when another control has them; the
+  name under the pointer on a light blue; a dotted focus mark around the focused name once the
+  keys are in use; the scroll bar's thumb and arrows lit under the pointer and when held.
+- **Context menu:** Check, Uncheck, Check all in group, Uncheck all in group, for the selected
+  rows.
+- **The results table** has the same selection and keys over whole rows, a scroll bar (17 px, at
+  the panel's right edge) whenever its rows don't fit, with the numbers moved left by its width,
+  and Copy (Ctrl+C or its menu): the selected rows as text, a line each, the cells apart by tabs,
+  in the order shown.
+
+Untouched, with nothing changed by the pointer or the keys, the page is drawn pixel for pixel as
+before.
