@@ -58,7 +58,7 @@ impl Report {
         let field = |name: &str| {
             text.lines()
                 .find_map(|l| l.strip_prefix(name))
-                .map(|v| v.trim().to_owned())
+                .map(|v| clip(v.trim(), MAX_FIELD).to_owned())
                 .unwrap_or_default()
         };
         Report {
@@ -72,11 +72,11 @@ impl Report {
         }
     }
 
-    /// The report's file name (`2026-12-17_10-00-00-crash.txt`).
+    /// The report's file name (`2026-12-17_10-00-00-crash.txt`), kept to [`MAX_FIELD`] bytes.
     pub fn file_name(&self) -> String {
         self.path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
+            .map(|n| clip(&n.to_string_lossy(), MAX_FIELD).to_owned())
             .unwrap_or_default()
     }
 
