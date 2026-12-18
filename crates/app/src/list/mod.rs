@@ -367,3 +367,24 @@ pub fn show(
         st.menu = Some(menu::Open::new(at, true));
     }
 
+    // ---- wheel -------------------------------------------------------------------------------
+    // Over the list or its bar, unless something else is on top there (a menu).
+    let over = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| {
+        (g.area.contains(p) || bar_rect.is_some_and(|b| b.contains(p))) && on_top(ui, p)
+    });
+    if over && st.menu.is_none() {
+        let turned = ui.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, Event::MouseWheel { .. }))
+        });
+        let lines = if turned { wheel_lines() } else { None };
+        let rows = ui.input(|i| wheel_rows(&i.events, lines, page, g.row_h));
+        if rows != 0.0 {
+            let total = st.wheel_rest + rows;
+            let whole = total.trunc();
+            st.wheel_rest = total - whole;
+            st.scroll = (st.scroll as f32 + whole).max(0.0) as usize;
+        }
+    }
+
