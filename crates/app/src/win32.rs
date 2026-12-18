@@ -1881,6 +1881,91 @@ fn device_property(
     None
 }
 
+/// Every PCI device that is present, as SetupAPI describes it (the "PCI" enumerator); 512 at
+/// most. The PCI Express link's properties exist from Windows 8 on: Windows 7 leaves them out.
+fn pci_devices() -> Option<Vec<mcl_sysinfo::pci::Device>> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        DIGCF_ALLCLASSES, DIGCF_PRESENT, SP_DEVINFO_DATA, SetupDiEnumDeviceInfo,
+        SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
+    };
+    use windows_sys::Win32::Devices::Properties::{
+        DEVPKEY_Device_Address, DEVPKEY_Device_BusNumber, DEVPKEY_Device_Class,
+        DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_DriverVersion,
+        DEVPKEY_Device_FriendlyName, DEVPKEY_Device_HardwareIds, DEVPKEY_Device_Manufacturer,
+        DEVPKEY_Device_ProblemCode, DEVPKEY_Device_Service,
+    };
+    use windows_sys::Win32::Foundation::DEVPROPKEY;
+    // DEVPKEY_PciDevice_*: the device's kind (1), the link's speed and width now (9, 10) and at
+    // most (11, 12).
+    let pci = |pid: u32| DEVPROPKEY {
+        fmtid: windows_sys::core::GUID::from_u128(0x3ab22e31_8264_4b4e_9af5_a8d2d8e33e62),
+        pid,
+    };
+    let enumerator = wide("PCI");
+    // SAFETY: every class's present devices under the "PCI" enumerator, no window.
+    let list = icon::dev_list(unsafe {
+        SetupDiGetClassDevsW(
+            std::ptr::null(),
+            enumerator.as_ptr(),
+            std::ptr::null_mut(),
+            DIGCF_PRESENT | DIGCF_ALLCLASSES,
+        )
+    })?;
+    let mut out = Vec::new();
+    for i in 0..mcl_sysinfo::board::MAX_PCI as u32 {
+        let mut d = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: d's size is set; the call fails past the last member.
+        if unsafe { SetupDiEnumDeviceInfo(list.0, i, &mut d) } == 0 {
+            break;
+        }
+        let mut buf = [0u16; 512];
+        // SAFETY: buf's length in characters is given.
+        let ok = unsafe {
+            SetupDiGetDeviceInstanceIdW(
+                list.0,
+                &d,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            continue;
+        }
+        let prop = |key: &DEVPROPKEY| device_property(list.0, &d, key);
+        let text = |key: &DEVPROPKEY| prop(key).and_then(|(t, b)| property_text(t, &b));
+        let texts = |key: &DEVPROPKEY| {
+            prop(key)
+                .map(|(t, b)| property_list(t, &b))
+                .unwrap_or_default()
+        };
+        let number = |key: &DEVPROPKEY| prop(key).and_then(|(t, b)| property_u32(t, &b));
+        let pair = |a: u32, b: u32| Some((number(&pci(a))?, number(&pci(b))?));
+        out.push(mcl_sysinfo::pci::Device {
+            instance: icon::until_nul(&buf),
+            name: text(&DEVPKEY_Device_FriendlyName)
+                .or_else(|| text(&DEVPKEY_Device_DeviceDesc))
+                .unwrap_or_default(),
+            hardware_ids: texts(&DEVPKEY_Device_HardwareIds),
+            compatible_ids: texts(&DEVPKEY_Device_CompatibleIds),
+            bus: number(&DEVPKEY_Device_BusNumber),
+            address: number(&DEVPKEY_Device_Address),
+            service: text(&DEVPKEY_Device_Service),
+            driver_version: text(&DEVPKEY_Device_DriverVersion),
+            maker: text(&DEVPKEY_Device_Manufacturer),
+            class_name: text(&DEVPKEY_Device_Class),
+            kind: number(&pci(1)),
+            link: pair(9, 10),
+            link_max: pair(11, 12),
+            problem: number(&DEVPKEY_Device_ProblemCode),
+        });
+    }
+    Some(out)
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
