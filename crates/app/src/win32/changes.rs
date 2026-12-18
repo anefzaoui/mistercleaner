@@ -173,7 +173,7 @@ impl Parts {
         })
     }
 
-    /// The path of the root and the first `n` names, written out (`C:\Users\…`).
+    /// The path of the root and the first `n` names, written out (`C:\Windows\…`).
     fn joined(&self, n: usize) -> PathBuf {
         let mut p = self.root.clone();
         p.extend(&self.names[..n]);
