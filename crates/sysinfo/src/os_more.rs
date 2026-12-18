@@ -445,6 +445,7 @@ pub fn read_antivirus(sys: &impl OsSystem) -> Result<Vec<Antivirus>, WmiError> {
                 Some(Antivirus {
                     name: get(r, "displayName").and_then(Wmi::text)?,
                     state: get(r, "productState").and_then(Wmi::int),
+                    exe: get(r, "pathToSignedProductExe").and_then(Wmi::text),
                 })
             })
             .collect()
