@@ -715,3 +715,16 @@ pub fn wheel_rows(events: &[Event], lines: Option<f32>, page: usize, row_h: f32)
         .sum()
 }
 
+/// The lines one notch of the wheel scrolls, as Windows is set ("Choose how many lines to scroll
+/// each time"); `None`: a screen at a time.
+fn wheel_lines() -> Option<f32> {
+    #[cfg(windows)]
+    {
+        crate::win32::wheel_lines()
+    }
+    #[cfg(not(windows))]
+    {
+        Some(3.0)
+    }
+}
+
