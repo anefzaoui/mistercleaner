@@ -1325,6 +1325,52 @@ fn reg_open(view: mcl_sysinfo::os::View, key: &str, access: u32) -> Option<RegKe
     (r == 0).then_some(RegKeyHandle(h))
 }
 
+/// A value of a key in a registry view: text, a list of texts, a number or bytes (64 KB at
+/// most).
+fn reg_in(
+    view: mcl_sysinfo::os::View,
+    key: &str,
+    value: &str,
+) -> Option<mcl_sysinfo::cpu::RegValue> {
+    use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RegQueryValueExW};
+    let h = reg_open(view, key, KEY_QUERY_VALUE)?;
+    let name = wide(value);
+    let (mut kind, mut len) = (0u32, 0u32);
+    // SAFETY: an open key, a NUL-terminated name; asks for the type and size only.
+    let r = unsafe {
+        RegQueryValueExW(
+            h.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    };
+    if r != 0 || len > 1 << 16 {
+        return None;
+    }
+    // Room for the NUL a string may lack.
+    let mut buf = vec![0u8; len as usize + 2];
+    let mut len = len;
+    // SAFETY: as above, with `buf` of at least `len` bytes, which outlives the call.
+    let r = unsafe {
+        RegQueryValueExW(
+            h.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            buf.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    buf.truncate((len as usize).min(buf.len()));
+    reg_decode(kind, buf)
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
