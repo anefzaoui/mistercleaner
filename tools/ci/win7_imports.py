@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Windows 7 SP1 import check (docs/windows-7.md).
+
+A program for Windows 7 must not import, statically, a function or a DLL Windows 7 doesn't have:
+Windows then refuses to start it ("The procedure entry point ... could not be located", or "...
+is missing from your computer"). This reads the import tables of Windows programs and libraries
+(PE files, 32- and 64-bit; no other tool needed) and checks each import against
+`win7-imports.tsv`, beside this file: the functions Mister Cleaner's programs import, each with
+the first Windows version that has it, from Microsoft's documentation ("Minimum supported client")
+or a note saying where it comes from. A DLL has a row of its own (its function `*`): Windows 7
+must have the DLL too.
+
+    python tools/ci/win7_imports.py list <program or folder>...    every import, `dll!function`
+    python tools/ci/win7_imports.py check <program or folder>...   fails on an import Windows 7
+                                                                    lacks, or one the list
+                                                                    doesn't know yet
+    python tools/ci/win7_imports.py docs <sdk-api checkout> <program or folder>...
+        the list's rows for these programs' imports, filled from a checkout of
+        github.com/MicrosoftDocs/sdk-api (its "Minimum supported client"), to review and add
+
+A folder stands for every `.exe` and `.dll` directly in it (a build's `target/<target>/release`).
+
+Ported from Mister Download Manager's tools/win7/imports.py (the same owner's), so the two
+projects check their Windows 7 builds alike. Standard library only.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import struct
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LIST = os.path.join(HERE, "win7-imports.tsv")
+
+# Windows 7 is NT 6.1.
+WIN7 = (6, 1)
+
+
+def read_imports(path):
+    """[(dll, function or '#ordinal', delayed)] of a PE file, in table order: the import table,
+    then the delay-load table."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:2] != b"MZ":
+        raise ValueError(f"{path}: not a Windows program")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe : pe + 4] != b"PE\0\0":
+        raise ValueError(f"{path}: no PE header")
+    sections_count = struct.unpack_from("<H", data, pe + 6)[0]
+    optional_size = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    if magic == 0x20B:  # PE32+
+        wide, dirs = True, opt + 112
+    elif magic == 0x10B:  # PE32
+        wide, dirs = False, opt + 96
+    else:
+        raise ValueError(f"{path}: unknown optional header {magic:#x}")
+    sections = []
+    for i in range(sections_count):
+        s = opt + optional_size + i * 40
+        vsize, vaddr, rawsize, rawptr = struct.unpack_from("<IIII", data, s + 8)
+        sections.append((vaddr, max(vsize, rawsize), rawptr))
+
+    def off(rva):
+        for vaddr, size, rawptr in sections:
+            if vaddr <= rva < vaddr + size:
+                return rva - vaddr + rawptr
+        raise ValueError(f"{path}: address {rva:#x} in no section")
+
+    def cstr(rva):
+        o = off(rva)
+        return data[o : data.index(b"\0", o)].decode("ascii")
+
+    def thunks(rva):
+        size, flag = (8, 1 << 63) if wide else (4, 1 << 31)
+        o = off(rva)
+        while True:
+            value = struct.unpack_from("<Q" if wide else "<I", data, o)[0]
+            if not value:
+                return
+            if value & flag:
+                yield f"#{value & 0xFFFF}"
+            else:
+                yield cstr((value & 0x7FFFFFFF) + 2)  # past the hint
+            o += size
+
+    out = []
+    imp_rva, imp_size = struct.unpack_from("<II", data, dirs + 8 * 1)
+    if imp_rva and imp_size:
+        o = off(imp_rva)
+        while True:
+            lookup, _, _, name, first = struct.unpack_from("<IIIII", data, o)
+            if not name:
+                break
+            dll = cstr(name)
+            for fn in thunks(lookup or first):
+                out.append((dll, fn, False))
+            o += 20
+    delay_rva, delay_size = struct.unpack_from("<II", data, dirs + 8 * 13)
+    if delay_rva and delay_size:
+        o = off(delay_rva)
+        while True:
+            attrs, name, _, _, names = struct.unpack_from("<IIIII", data, o)
+            if not name:
+                break
+            # Old (VC6) delay tables hold addresses, not RVAs; nothing MSVC makes today.
+            if not attrs & 1:
+                raise ValueError(f"{path}: old-style delay-load table")
+            dll = cstr(name)
+            for fn in thunks(names):
+                out.append((dll, fn, True))
+            o += 32
+    return out
