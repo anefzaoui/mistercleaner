@@ -3927,12 +3927,16 @@ mod tests {
         assert_eq!(std::fs::read_dir(&mine).unwrap().count(), 0);
     }
 
-    /// A link is passed only when an administrator made it and keeps it: a junction made in a
-    /// folder of the account's own (the test's, which gives the account full control on any disk)
-    /// is refused, whether the account's programs made it (a run that isn't elevated: they own it)
-    /// or an administrator did (CI runs elevated: the Administrators own it, but the folder lets
-    /// the account's programs move it away and put another in its place). Windows' own `All Users`
-    /// link, in the folder of accounts' folders, is the system's and kept from them: passed.
+    /// A link is passed only when an administrator made it and keeps it. A junction the account
+    /// makes in a folder of its own (the test's, which gives the account full control on any disk)
+    /// is refused where the account has unelevated programs (a run that isn't elevated, or a split
+    /// token): they own what they make by the account's SID, and the folder lets them move it
+    /// away and put another in its place. Where it has none (CI's runner, the built-in
+    /// Administrator: every program it runs is an administrator's), the same junction is an
+    /// administrator's, judged for programs that aren't administrators', to which this folder
+    /// gives nothing: passed (#83, the review of #96). One such a program made is refused either
+    /// way. Windows' own `All Users` link, in the folder of accounts' folders, is the system's and
+    /// kept from them: passed.
     #[test]
     fn links_an_administrator_keeps() {
         let tmp = scratch();
@@ -3944,8 +3948,15 @@ mod tests {
         if is_elevated() == Some(false) {
             assert_eq!(owner, user_sid().unwrap());
         }
-        assert!(!link_kept_by_admin(&link), "owner {owner}");
-        // Why, in an elevated run too: the account's programs may remove what the folder holds.
+        assert_eq!(
+            link_kept_by_admin(&link),
+            admin_without_split_token(),
+            "owner {owner}"
+        );
+        let theirs = tmp.path().join("theirs");
+        their_junction(&theirs, &target);
+        assert!(!link_kept_by_admin(&theirs), "{:?}", link_owner(&theirs));
+        // Why, for the account's unelevated programs: they may remove what the folder holds.
         let folder = open_entry(tmp.path(), SHARE_ALL).unwrap();
         let rights = user_programs_rights(&folder).unwrap();
         assert_ne!(
@@ -3974,6 +3985,17 @@ mod tests {
             .unwrap()
             .success();
         assert!(made);
+    }
+
+    /// A junction at `link` to `target` as the account's unelevated programs make one: theirs.
+    /// Where the account has none (every program it runs is an administrator's, as on CI's runner,
+    /// the built-in Administrator), what it makes is an administrator's: theirs is then made as a
+    /// program that isn't an administrator's makes one, owned by the Users.
+    fn their_junction(link: &std::path::Path, target: &std::path::Path) {
+        junction(link, target);
+        if admin_without_split_token() {
+            set_owner_restoring(link, "S-1-5-32-545").unwrap();
+        }
     }
 
     /// Make the Administrators the owner of the link at `link` itself, not of where it leads, as
@@ -4180,7 +4202,7 @@ mod tests {
         let target = tmp.path().join("target");
         std::fs::create_dir_all(target.join("sub")).unwrap();
         let link = tmp.path().join("link");
-        junction(&link, &target);
+        their_junction(&link, &target);
         let refused = hold(&link, false).unwrap_err();
         assert!(!refused.busy, "a link is no busy folder: {refused}");
         assert!(refused.why.contains("is a link"), "{refused}");
@@ -4218,7 +4240,7 @@ mod tests {
         as_unelevated(|| {
             std::fs::rename(&roaming, tmp.path().join("Roaming.old")).expect("their rename")
         });
-        junction(&roaming, &elsewhere);
+        their_junction(&roaming, &elsewhere);
         let refused = hold(&dir, false).map(|(_, path)| path).unwrap_err();
         assert!(!refused.busy, "{refused}");
         assert!(
@@ -4269,7 +4291,7 @@ mod tests {
         let elsewhere = tmp.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).unwrap();
         let local = tmp.path().join("Local");
-        junction(&local, &elsewhere);
+        their_junction(&local, &elsewhere);
         let refused = hold_with(
             &local.join("MisterCleaner"),
             false,
