@@ -2840,3 +2840,6 @@ impl System for Win32System {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
