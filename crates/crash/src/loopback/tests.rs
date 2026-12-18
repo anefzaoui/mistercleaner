@@ -583,3 +583,17 @@ fn a_dump_that_failed_for_another_reason_isnt_tried_again() {
     assert_eq!(calls, 1);
     assert!(!e.contains("tries"), "{e}");
 }
+
+/// The two reasons a dump is tried again, as MiniDumpWriteDump gives them and plain; nothing else.
+#[test]
+fn only_the_app_changing_is_a_reason_to_try_again() {
+    let code = |c: u32| io::Error::from_raw_os_error(c as i32);
+    for again in [0x8007_0018, 0x8007_012B, 24, 299] {
+        assert!(transient(&code(again)), "{again:#x}");
+    }
+    // Access denied, a bad parameter, a full disk, the process gone (plain and HRESULT).
+    for not in [5, 87, 112, 0x8007_0005, 0x8007_0057, 0x8007_0070] {
+        assert!(!transient(&code(not)), "{not:#x}");
+    }
+    assert!(!transient(&io::Error::other("no code")));
+}
