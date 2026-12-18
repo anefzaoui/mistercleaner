@@ -672,3 +672,14 @@ fn open_key(key: &RegKey, access: u32) -> SysResult<Option<RegKeyHandle>> {
         KeyWalk::Link => Err(changed("a link key is on the key's way")),
     }
 }
+
+/// What a key made by an import or a write is given.
+#[derive(Default)]
+struct NewKey<'a> {
+    /// Its class (`RegCreateKeyExW`'s `lpClass`).
+    class: Option<&'a str>,
+    /// Made `REG_OPTION_VOLATILE`.
+    volatile: bool,
+    /// Its security descriptor; none: the default one Windows gives.
+    sd: Option<&'a super::Descriptor>,
+}
