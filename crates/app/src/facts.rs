@@ -1484,3 +1484,53 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
             p.galley(pos + vec2(8.0, 5.0), g, t.text);
         });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mcl_sysinfo::Column;
+
+    #[test]
+    fn a_table_fills_its_card_through_its_widest_text_column() {
+        let cols = [
+            Column::new("Slot"),
+            Column::new("Width").right(),
+            Column::new("Type"),
+        ];
+        // The widest text column takes the room left; numbers keep their own width.
+        assert_eq!(
+            table_widths(&[60.0, 300.0, 120.0], &cols, 700.0),
+            [60.0, 300.0, 340.0]
+        );
+        // Of two equally wide, the first.
+        assert_eq!(
+            table_widths(&[90.0, 40.0, 90.0], &cols, 300.0),
+            [170.0, 40.0, 90.0]
+        );
+        // A column marked to fill takes it, number or not.
+        let marked = [Column::new("A"), Column::new("B").right().fill()];
+        assert_eq!(table_widths(&[100.0, 50.0], &marked, 400.0), [100.0, 300.0]);
+        // Only numbers: the widest of them.
+        let numbers = [Column::new("Start").right(), Column::new("End").right()];
+        assert_eq!(table_widths(&[80.0, 90.0], &numbers, 200.0), [80.0, 120.0]);
+        // Wider than the card: its own widths.
+        assert_eq!(
+            table_widths(&[400.0, 50.0, 400.0], &cols, 700.0),
+            [400.0, 50.0, 400.0]
+        );
+        // The widths always add up to the room, to the pixel.
+        let w = table_widths(&[61.0, 33.0, 47.0], &cols, 512.0);
+        assert_eq!(w.iter().sum::<f32>(), 512.0);
+        assert!(table_widths(&[], &[], 300.0).is_empty());
+    }
+
+    #[test]
+    fn a_place_in_a_dash_is_its_piece_start_or_end() {
+        // A cell that says "not reported" shows a dash: its left half is the start, its right
+        // half the end, so a click or drag selects the words whole.
+        assert_eq!(piece_place(0, Some(12)), 0);
+        assert_eq!(piece_place(1, Some(12)), 12);
+        assert_eq!(piece_place(5, None), 5);
+        assert_eq!(piece_place(0, Some(0)), 0);
+    }
+}
