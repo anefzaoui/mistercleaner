@@ -49,35 +49,51 @@ pub enum Source {
     Device(String),
     /// A packaged (Store) app's logo, by its family name, full name or install folder.
     Package(String),
-    /// A browser extension's icon, from its folder's `manifest.json`.
-    Extension(PathBuf),
+    /// A browser extension's icon, from its `manifest.json`: the browser profile's folder it
+    /// is in, and its id (its folder is `<profile>\\Extensions\\<id>`).
+    Extension { profile: PathBuf, id: String },
     /// Our own icon for a kind of program, where the system has none of the program's own.
     Bundled(Kind),
 }
 
-/// The shell's stock icons MCL's lists use: Windows' own items and drives.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Windows' own items, printers and the network, for the lists still to come (#87)"
-    )
-)]
+/// The shell's stock icons MCL's lists use: Windows' own items and drives. The ones no list
+/// shows yet say which list will.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stock {
     RecycleBin,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the Recycle Bin's row while it holds files, once the page knows (#87)"
+        )
+    )]
     RecycleBinFull,
     Folder,
     DriveFixed,
     DriveRemovable,
     DriveCd,
     DriveNet,
+    /// A RAM drive's chip: memory.
     DriveRam,
+    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's printers (#87)"))]
     Printer,
+    #[cfg_attr(not(test), expect(dead_code, reason = "System Info's network (#87)"))]
     Network,
+    /// A window: a program.
     Application,
     Users,
     Settings,
+    /// A warning sign: a problem.
+    Warning,
+    /// A document of no particular kind.
+    Document,
+    /// Pictures.
+    ImageFiles,
+    /// A key: passwords.
+    Key,
+    /// The world: the internet.
+    World,
 }
 
 impl Stock {
@@ -98,18 +114,16 @@ impl Stock {
             Stock::Users => 96,
             // Windows 8 and later; Windows 7 answers no icon and the next source is used.
             Stock::Settings => 106,
+            Stock::Document => 0,
+            Stock::ImageFiles => 72,
+            Stock::Key => 81,
+            Stock::World => 13,
+            Stock::Warning => 78,
         }
     }
 }
 
 /// A kind of program, for our own icon when the system has none of the program's own.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the kinds Custom Clean's and Uninstall's programs are given (#87)"
-    )
-)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Kind {
     Browser,
@@ -157,14 +171,9 @@ impl Kind {
 /// can only shrink: a test holds its length, so a new use has to be argued in review (REVIEW.md).
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "a list for review, held by tests")
+    expect(dead_code, reason = "a list for review, held by a test")
 )]
 pub const GENERIC_USES: &[(&str, &str)] = &[
-    (
-        "Custom Clean's Windows and Applications tabs",
-        "the group icons stand in for Edge, Internet Explorer, Firefox and the detected \
-         applications until the page draws its items through this module (after #81)",
-    ),
     (
         "a program found by a registry key alone, with no file to read",
         "Bundled(kind): the system has no icon of the program's own",
@@ -205,8 +214,8 @@ pub struct Known {
     pub detect_file: Option<String>,
     /// A packaged app's family name or full name (never a path).
     pub package: Option<String>,
-    /// A browser extension's folder.
-    pub extension: Option<PathBuf>,
+    /// A browser extension: its browser profile's folder and its id.
+    pub extension: Option<(PathBuf, String)>,
     /// A Windows item's stock icon.
     pub stock: Option<Stock>,
     /// A device's instance id.
@@ -296,6 +305,16 @@ pub fn is_package_name(s: &str) -> bool {
         && s.len() <= 256
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '~'))
+}
+
+/// Whether `s` is a browser extension's id (Chrome's and Edge's are 32 letters), a folder's
+/// plain name, never a path.
+pub fn is_extension_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.starts_with('.')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '@'))
 }
 
 /// Whether `s` is a program's file name as App Paths keys them (`firefox.exe`), never a path.
@@ -422,21 +441,21 @@ pub fn main_program(exes: &[(PathBuf, u64)], name: &str) -> Option<PathBuf> {
         .map(|(_, p)| p.clone())
 }
 
-/// The item's icon sources, best first, in #87's order: a Windows item's or device's own icon
-/// from the system, a package's or extension's logo; then a program's own icon from its
-/// Uninstall entry's `DisplayIcon`, its detected program, its App Paths entry, its `DetectFile`
-/// and its install folder's main program (each only when its file is there); and last, always,
-/// our own icon for its kind. Every path is checked to be local ([`is_local`]) before anything
-/// touches it. Blocking (files and the registry): it runs on the loader's thread, which [`draw`]
-/// hands the item to; the dump and the tests call it directly.
+/// The item's icon sources, best first, in #87's order: a device's own icon from the system, a
+/// package's or extension's logo; then a program's own icon from the files found for the item
+/// itself (its detected program, its `DetectFile`), then from what names it elsewhere (an
+/// Uninstall entry's `DisplayIcon`, its App Paths entry, its install folder's main program), each
+/// only when its file is there; then a Windows item's stock icon (alone, or where its Windows
+/// program isn't there); and last, always, our own icon for its kind. What was found for the
+/// item comes before an Uninstall entry, which is matched by name and can be a neighbour's.
+/// Every path is checked to be local ([`is_local`]) before anything touches it. Blocking (files
+/// and the registry): it runs on the loader's thread, which [`draw`] hands the item to; the dump
+/// and the tests call it directly.
 pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     let env = |n: &str| sys.env(n);
     // A path as written, expanded, and only when local: nothing is asked about any other.
     let path = |s: &str| Some(PathBuf::from(expand(unquote(s), &env))).filter(|p| is_local(p, sys));
     let mut out = Vec::new();
-    if let Some(s) = k.stock {
-        out.push(Source::Stock(s));
-    }
     if let Some(d) = k.device.as_deref().filter(|d| !d.trim().is_empty()) {
         out.push(Source::Device(d.trim().to_string()));
     }
@@ -451,33 +470,17 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     {
         out.push(Source::Package(p.to_string()));
     }
-    if let Some(e) = k
-        .extension
-        .as_ref()
-        .filter(|e| is_local(e, sys) && sys.is_dir(e))
-    {
-        out.push(Source::Extension(e.clone()));
-    }
-    if let Some((p, i)) = k
-        .display_icon
-        .as_deref()
-        .and_then(|d| parse_icon_location(d, &env))
-        && is_local(&p, sys)
-        && sys.is_file(&p)
-    {
-        out.extend(file_source(p, i));
+    if let Some((profile, id)) = k.extension.as_ref().filter(|(profile, id)| {
+        is_local(profile, sys)
+            && is_extension_id(id)
+            && sys.is_dir(&profile.join("Extensions").join(id))
+    }) {
+        out.push(Source::Extension {
+            profile: profile.clone(),
+            id: id.clone(),
+        });
     }
     if let Some(p) = k.exe.as_deref().and_then(path).filter(|p| sys.is_file(p)) {
-        out.extend(file_source(p, 0));
-    }
-    if let Some(p) = k
-        .app_path
-        .as_deref()
-        .filter(|a| is_program_name(a))
-        .and_then(|a| sys.app_path(a))
-        .and_then(|a| path(&a))
-        .filter(|p| sys.is_file(p))
-    {
         out.extend(file_source(p, 0));
     }
     // A DetectFile with wildcards names no one file.
@@ -495,6 +498,25 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
             out.extend(file_source(exe, 0));
         }
     }
+    if let Some((p, i)) = k
+        .display_icon
+        .as_deref()
+        .and_then(|d| parse_icon_location(d, &env))
+        && is_local(&p, sys)
+        && sys.is_file(&p)
+    {
+        out.extend(file_source(p, i));
+    }
+    if let Some(p) = k
+        .app_path
+        .as_deref()
+        .filter(|a| is_program_name(a))
+        .and_then(|a| sys.app_path(a))
+        .and_then(|a| path(&a))
+        .filter(|p| sys.is_file(p))
+    {
+        out.extend(file_source(p, 0));
+    }
     if let Some(dir) = k
         .install_location
         .as_deref()
@@ -503,6 +525,9 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
         && let Some(exe) = main_program(&sys.exes_in(&dir), &k.name)
     {
         out.extend(file_source(exe, 0));
+    }
+    if let Some(s) = k.stock {
+        out.push(Source::Stock(s));
     }
     out.push(Source::Bundled(k.kind));
     // The same file reached two ways is read once.
@@ -526,30 +551,95 @@ const MAX_IMAGE_FILE: u64 = 4 << 20;
 /// The largest image side decoded: more than any list asks (256 px), with room to reduce from.
 const MAX_SIDE: u32 = 1024;
 
-/// A file's bytes, or None when it is larger than `cap` (or can't be read): nothing reads a
-/// file without bound.
-fn read_capped(path: &Path, cap: u64) -> Option<Vec<u8>> {
-    use std::io::Read;
-    let f = std::fs::File::open(path).ok()?;
-    if f.metadata().ok()?.len() > cap {
-        return None;
-    }
-    let mut out = Vec::new();
-    f.take(cap + 1).read_to_end(&mut out).ok()?;
-    (out.len() as u64 <= cap).then_some(out)
+/// A folder whose files are read (a package's, a browser extension's): the files under it, and
+/// only those. Its own path, links resolved, is taken once ([`Root::new`]); each file is then
+/// opened first and checked on the open handle (win32.rs `icon::open_under`), and read from that
+/// handle, so a link swapped in anywhere on the way, at any time before the open, leads out of
+/// the folder and is refused.
+pub struct Root {
+    /// The folder as given, to join names to.
+    dir: PathBuf,
+    /// Its final path, as Windows gives it.
+    real: PathBuf,
 }
 
-/// A manifest's text, its size capped, a byte-order mark taken off.
-fn read_manifest(path: &Path) -> Option<String> {
-    let bytes = read_capped(path, MAX_MANIFEST)?;
-    let text = String::from_utf8_lossy(&bytes);
-    Some(text.trim_start_matches('\u{feff}').to_string())
+impl Root {
+    /// `dir`, when it is a plain folder reached through no link the account's unelevated
+    /// programs made or could change (win32.rs `icon::real_dir`).
+    pub fn new(dir: &Path) -> Option<Root> {
+        Some(Root {
+            dir: dir.to_path_buf(),
+            real: real_dir(dir)?,
+        })
+    }
+
+    /// The folder as given.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The file at `path`, open to be read: a plain file under this folder, of at most `cap`
+    /// bytes.
+    fn open(&self, path: &Path, cap: u64) -> Option<std::fs::File> {
+        let f = open_under(&self.real, path)?;
+        (f.metadata().ok()?.len() <= cap).then_some(f)
+    }
+
+    /// The bytes of the file at `path` under this folder, or None when it is larger than `cap`
+    /// (or can't be read, or isn't under it): nothing reads a file without bound.
+    pub fn read(&self, path: &Path, cap: u64) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let mut out = Vec::new();
+        self.open(path, cap)?
+            .take(cap + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        (out.len() as u64 <= cap).then_some(out)
+    }
+
+    /// An image file's width and height, from its header only (the rest isn't read).
+    fn dimensions(&self, path: &Path) -> Option<(u32, u32)> {
+        let f = self.open(path, MAX_IMAGE_FILE)?;
+        image::ImageReader::new(std::io::BufReader::new(f))
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()
+    }
+
+    /// A manifest's text, its size capped, a byte-order mark taken off.
+    fn manifest(&self, path: &Path) -> Option<String> {
+        let bytes = self.read(path, MAX_MANIFEST)?;
+        let text = String::from_utf8_lossy(&bytes);
+        Some(text.trim_start_matches('\u{feff}').to_string())
+    }
+}
+
+#[cfg(windows)]
+fn real_dir(dir: &Path) -> Option<PathBuf> {
+    crate::win32::icon::real_dir(dir)
+}
+
+#[cfg(not(windows))]
+fn real_dir(_: &Path) -> Option<PathBuf> {
+    None
+}
+
+#[cfg(windows)]
+fn open_under(root: &Path, path: &Path) -> Option<std::fs::File> {
+    crate::win32::icon::open_under(root, path)
+}
+
+#[cfg(not(windows))]
+fn open_under(_: &Path, _: &Path) -> Option<std::fs::File> {
+    None
 }
 
 /// `rel`, a path a manifest names relative to its folder, joined to `dir`; None when it could
-/// lead out of it: an absolute path or a drive, a UNC or device prefix, a `:` (a drive or a
-/// stream), a `..`. One leading `/` is allowed (Chrome's "/icons/a.png" means the extension's
-/// own root). The joined path, its links resolved, must still be under `dir`.
+/// lead out of it as written: an absolute path or a drive, a UNC or device prefix, a `:` (a
+/// drive or a stream), a `..`. One leading `/` is allowed (Chrome's "/icons/a.png" means the
+/// extension's own root). Where links on the way lead is checked when the file is opened
+/// ([`Root`]), on the handle it is read from.
 pub fn inside(dir: &Path, rel: &str) -> Option<PathBuf> {
     let rel = rel.trim();
     let rel = rel.strip_prefix(['/', '\\']).unwrap_or(rel);
@@ -560,12 +650,7 @@ pub fn inside(dir: &Path, rel: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let joined = dir.join(rel);
-    let (d, j) = (
-        std::fs::canonicalize(dir).ok()?,
-        std::fs::canonicalize(&joined).ok()?,
-    );
-    j.starts_with(&d).then_some(joined)
+    Some(dir.join(rel))
 }
 
 /// The value of the first `name="…"` attribute in `xml` (a whole attribute name, not the end of
@@ -624,14 +709,14 @@ struct Fit {
 /// best fits `px` pixels: Windows keeps each logo in qualified variants beside the plain name
 /// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); a full-colour one, the
 /// smallest at least `px` wide, else the largest. High-contrast variants are left out.
-pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
+pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
     // The plain name needn't exist (only its variants may), so its folder is the one checked.
     let rel = logo.trim().replace('\\', "/");
     let (sub, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
     let dir = if sub.is_empty() {
-        folder.to_path_buf()
+        root.dir().to_path_buf()
     } else {
-        inside(folder, sub)?
+        inside(root.dir(), sub)?
     };
     if name.contains(':') || name == ".." {
         return None;
@@ -662,7 +747,7 @@ pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
         {
             continue;
         }
-        let Ok((w, h)) = image::image_dimensions(e.path()) else {
+        let Some((w, h)) = root.dimensions(&e.path()) else {
             continue;
         };
         let size = w.min(h);
@@ -679,9 +764,22 @@ pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
 }
 
 /// A packaged app's logo file for `px` pixels, from its install folder.
-pub fn package_logo(folder: &Path, px: u32) -> Option<PathBuf> {
-    let xml = read_manifest(&folder.join("AppxManifest.xml"))?;
-    package_asset(folder, &manifest_logo(&xml)?, px)
+pub fn package_logo(root: &Root, px: u32) -> Option<PathBuf> {
+    let xml = root.manifest(&root.dir().join("AppxManifest.xml"))?;
+    package_asset(root, &manifest_logo(&xml)?, px)
+}
+
+/// A browser extension's folder (`<profile>\\Extensions\\<id>`) to read its icon from: its
+/// id a plain name, its profile local and reached through no link a user's program made
+/// ([`Root::new`]), and the extension's own folder, links resolved, still under that profile (a
+/// link put in its place leads elsewhere and gives no icon).
+pub fn extension_root(profile: &Path, id: &str) -> Option<Root> {
+    if !is_local(profile, &Live) || !is_extension_id(id) {
+        return None;
+    }
+    let p = Root::new(profile)?;
+    let r = Root::new(&profile.join("Extensions").join(id))?;
+    r.real.starts_with(&p.real).then_some(r)
 }
 
 /// Dotted numbers compared as numbers (`1.10.0_0` after `1.9.2_0`).
@@ -691,11 +789,12 @@ fn version_key(name: &str) -> Vec<u64> {
         .collect()
 }
 
-/// A browser extension's icon file for `px` pixels. `dir` is its version folder (holding
+/// A browser extension's icon file for `px` pixels. `root` is its version folder (holding
 /// `manifest.json`) or its id folder holding version folders (Chrome's and Edge's
 /// `Extensions\<id>\<version>`; the newest is read). The manifest's `icons` entry that fits
 /// best (the smallest at least `px`, else the largest), else its action's `default_icon`.
-pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
+pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
+    let dir = root.dir();
     let dir = if dir.join("manifest.json").is_file() {
         dir.to_path_buf()
     } else {
@@ -708,7 +807,7 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
             .filter(|p| p.join("manifest.json").is_file())
             .max_by_key(|p| version_key(&p.file_name().unwrap_or_default().to_string_lossy()))?
     };
-    let text = read_manifest(&dir.join("manifest.json"))?;
+    let text = root.manifest(&dir.join("manifest.json"))?;
     let m: serde_json::Value = serde_json::from_str(&text).ok()?;
     let sized = |v: &serde_json::Value| -> Vec<(u32, String)> {
         match v {
@@ -735,16 +834,16 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
         .min_by_key(|(s, _)| *s)
         .or_else(|| icons.iter().max_by_key(|(s, _)| *s))?;
     let file = inside(&dir, &pick.1)?;
-    file.is_file().then_some(file)
+    root.open(&file, MAX_IMAGE_FILE).map(|_| file)
 }
 
 // ---- Pixels: decoded, fitted to the size asked. ----
 
-/// A PNG file's pixels: only a file of at most [`MAX_IMAGE_FILE`] bytes and [`MAX_SIDE`] pixels
-/// a side, its size read from its header before anything is decoded, and the decoder held to
-/// that size too.
-fn png_file(path: &Path) -> Option<Pixels> {
-    let bytes = read_capped(path, MAX_IMAGE_FILE)?;
+/// A PNG file's pixels, read from under `root`: only a file of at most [`MAX_IMAGE_FILE`] bytes
+/// and [`MAX_SIDE`] pixels a side, its size read from its header before anything is decoded, and
+/// the decoder held to that size too.
+fn png_file(root: &Root, path: &Path) -> Option<Pixels> {
+    let bytes = root.read(path, MAX_IMAGE_FILE)?;
     let reader = || {
         image::ImageReader::new(std::io::Cursor::new(&bytes))
             .with_guessed_format()
@@ -816,11 +915,12 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
         // A name only: Windows says where the package is, and that place is checked too.
         Source::Package(name) if is_package_name(name) => package_folder(name)
             .filter(|f| local(f))
-            .and_then(|f| package_logo(&f, px))
-            .and_then(|f| png_file(&f)),
+            .and_then(|f| Root::new(&f))
+            .and_then(|r| png_file(&r, &package_logo(&r, px)?)),
         Source::Package(_) => None,
-        Source::Extension(dir) if local(dir) => extension_icon(dir, px).and_then(|f| png_file(&f)),
-        Source::Extension(_) => None,
+        Source::Extension { profile, id } => {
+            extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
+        }
         Source::File { path, .. } if !local(path) => None,
         Source::Shell(path) if !local(path) || !has_type(path, &SHELL_FILES) => None,
         _ => system_icon(source, px),
@@ -872,7 +972,7 @@ fn system_icon(source: &Source, px: u32) -> Option<Pixels> {
             let (own, class) = w::device_icon(id, px);
             own.or_else(|| class.and_then(|c| class_icon(c, px)))
         }
-        Source::Package(_) | Source::Extension(_) | Source::Bundled(_) => None,
+        Source::Package(_) | Source::Extension { .. } | Source::Bundled(_) => None,
     }
 }
 
@@ -907,6 +1007,15 @@ pub fn bundled(kind: Kind, px: u32) -> Pixels {
             .collect(),
     }
 }
+
+/// COM on this thread while the guard lives (win32.rs `icon::Com`).
+#[cfg(windows)]
+fn com() -> crate::win32::icon::Com {
+    crate::win32::icon::Com::init()
+}
+
+#[cfg(not(windows))]
+fn com() {}
 
 // ---- The cache and the loader's thread. ----
 
@@ -1218,6 +1327,9 @@ fn work(
     budget: usize,
     max_entries: usize,
 ) {
+    // COM for the shell's calls, from the thread's start until its work returns: on this stack,
+    // so it ends here and not in a thread-local's destructor.
+    let _com = com();
     loop {
         let job = {
             let Some(sh) = shared.upgrade() else {
@@ -1385,7 +1497,7 @@ fn kind_of(s: &Source) -> String {
         Source::DeviceClass(_) => "device class".into(),
         Source::Device(_) => "device".into(),
         Source::Package(_) => "package logo".into(),
-        Source::Extension(_) => "extension icon".into(),
+        Source::Extension { .. } => "extension icon".into(),
         Source::Bundled(k) => format!("bundled {k:?}"),
     }
 }
@@ -1405,6 +1517,7 @@ pub const DISK_DRIVES: u128 = 0x4d36e967_e325_11ce_bfc1_08002be10318;
 #[cfg(windows)]
 pub fn dump(dir: &Path) -> std::io::Result<String> {
     std::fs::create_dir_all(dir)?;
+    let _com = com();
     let sys = Live;
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let file = |p: String| {

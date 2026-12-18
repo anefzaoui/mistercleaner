@@ -2,12 +2,14 @@
 //! and never sees where an item comes from (BleachBit's CleanerML or Winapp2.ini).
 //!
 //! - [`catalog`]: the rows of the Windows and Applications tabs;
+//! - [`icons`]: what each row's program or Windows item is, for its own icon (#87);
 //! - [`account`]: the folders, registry and Windows version Detect and Analyze look at;
 //! - [`task`]: finding the installed applications, and Analyze, each on a thread of its own;
 //! - [`state`]: the page's state across frames (ticks, the applications found, Analyze).
 
 pub mod account;
 pub mod catalog;
+pub mod icons;
 pub mod state;
 pub mod task;
 

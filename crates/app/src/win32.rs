@@ -3046,6 +3046,17 @@ fn set_rule(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
     }
 }
 
+/// Make the link at `link` one the account's unelevated programs could have made, for tests of
+/// other modules that make junctions: where the account has none (CI's runner, the built-in
+/// Administrator), what a test makes is an administrator's, so the link is given to the Users, as
+/// a program that isn't an administrator's would own it. Elsewhere it already is theirs.
+#[cfg(test)]
+pub fn make_link_theirs(link: &std::path::Path) {
+    if admin_without_split_token() {
+        set_owner_restoring(link, "S-1-5-32-545").unwrap();
+    }
+}
+
 /// Give `dir` the owner `sid` (SDDL SID string), as an administrator who restores files may: on a
 /// thread of its own, with the right to restore enabled there only (an elevated run's; tests). A
 /// link at `dir` is given it itself, not what it leads to.
@@ -3768,12 +3779,22 @@ pub mod icon {
         }
     }
 
-    /// COM on this thread (the shell's calls need it), started once per thread by the first
-    /// call that needs it and ended when the thread ends: the loader's thread starts it once, not
-    /// at every icon.
-    struct Com(bool);
+    /// COM on this thread (a single-threaded apartment: the shell's calls need it) while the
+    /// guard lives, on the stack of the code that needs it. The loader's thread holds one for as
+    /// long as it runs, so the shell's calls inside it only count up and down; the apartment
+    /// starts once and ends when the thread's work returns, never in a thread-local's destructor
+    /// (that runs under the loader lock, where `CoUninitialize` isn't allowed).
+    pub struct Com {
+        /// This guard's CoInitializeEx counted (S_OK or S_FALSE): undone when it drops.
+        counted: bool,
+        /// This guard started the apartment (S_OK): the thread had none before (tests).
+        #[cfg(test)]
+        started: bool,
+        /// Not Send: undone on the thread that made it.
+        _thread: std::marker::PhantomData<*const ()>,
+    }
     impl Com {
-        fn init() -> Com {
+        pub fn init() -> Com {
             // SAFETY: no reserved pointer; a thread that has COM already answers S_FALSE (counted,
             // so undone below) or RPC_E_CHANGED_MODE (not counted, nothing to undo).
             let hr = unsafe {
@@ -3782,26 +3803,84 @@ pub mod icon {
                     (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
                 )
             };
-            Com(hr >= 0)
+            Com {
+                counted: hr >= 0,
+                #[cfg(test)]
+                started: hr == 0,
+                _thread: std::marker::PhantomData,
+            }
+        }
+
+        /// Whether this guard started the thread's apartment (it had none before).
+        #[cfg(test)]
+        pub fn started(&self) -> bool {
+            self.started
         }
     }
     impl Drop for Com {
         fn drop(&mut self) {
-            if self.0 {
-                // SAFETY: balances this guard's own successful CoInitializeEx, on the same thread
-                // (a thread-local's destructor runs on its thread).
+            if self.counted {
+                // SAFETY: balances this guard's own successful CoInitializeEx; a guard lives on
+                // the stack of the thread that made it (it isn't Send), so this is that thread.
                 unsafe { CoUninitialize() };
             }
         }
     }
 
-    thread_local! {
-        static COM: Com = Com::init();
+    /// The file at `path`, opened to be read, only when it is a plain file (never a link itself,
+    /// a link not followed) whose path as Windows gives it for the open handle (its final path,
+    /// every link on its way resolved) is under `root`, a folder's final path ([`real_dir`]).
+    /// The check is made on the handle the caller then reads from, so a link swapped in at any
+    /// time before the open leads out of `root` and is refused; while it is open, others may
+    /// only read the file (it can't be changed, renamed or removed meanwhile).
+    pub fn open_under(root: &Path, path: &Path) -> Option<std::fs::File> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_READ_DATA, FILE_SHARE_READ};
+        let h = super::open_entry_for(path, FILE_READ_DATA, FILE_SHARE_READ).ok()?;
+        if !plain_file(&h) {
+            return None;
+        }
+        let real = super::final_path(&h).ok()?;
+        real.starts_with(root).then(|| std::fs::File::from(h))
     }
 
-    /// COM on the calling thread, from now until the thread ends.
-    fn com() {
-        COM.with(|_| ());
+    /// Whether the entry open as `h` is a plain file: not a link (a junction, symbolic link or
+    /// mount point) nor a folder.
+    fn plain_file(h: &std::os::windows::io::OwnedHandle) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+            GetFileInformationByHandle,
+        };
+        // SAFETY: a plain structure, all zeros until the call fills it.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: an open handle; `info` outlives the call.
+        if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+            return false;
+        }
+        info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) == 0
+    }
+
+    /// The final path of the folder `dir` (as Windows gives it for an open handle, every link
+    /// resolved), when it is a plain folder (not a link itself) and every link on its way is one
+    /// the account's unelevated programs can't have made, changed or moved there
+    /// ([`super::link_kept_by_admin`]: Windows' own, or an administrator's kept from them).
+    /// Files are then read from under it with [`open_under`]. None otherwise: a folder a user's
+    /// program could point anywhere.
+    pub fn real_dir(dir: &Path) -> Option<PathBuf> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        let h = super::open_entry(dir, super::SHARE_ALL).ok()?;
+        super::plain_folder(&h).ok()?;
+        // The folders above it, the drive's root aside.
+        for above in dir.ancestors().skip(1).filter(|a| a.parent().is_some()) {
+            let md = std::fs::symlink_metadata(above).ok()?;
+            if md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                && !super::link_kept_by_admin(above)
+            {
+                return None;
+            }
+        }
+        super::final_path(&h).ok()
     }
 
     /// Whether drive `letter` is on this PC (a fixed, removable, optical or RAM disk): never a
@@ -4086,7 +4165,7 @@ pub mod icon {
     /// `px` x `px`: the item's image factory, icons only (never a thumbnail of its contents).
     pub fn shell_image(path: &Path, px: u32) -> Option<Pixels> {
         let px = px.clamp(1, MAX) as i32;
-        com();
+        let _com = Com::init();
         let p = wide(path.as_os_str());
         let mut obj: *mut c_void = null_mut();
         // SAFETY: p is NUL-terminated; on success obj is an IShellItemImageFactory we release.
@@ -4116,7 +4195,7 @@ pub mod icon {
     }
 
     fn file_info(path: &Path, flags: u32) -> Option<SHFILEINFOW> {
-        com();
+        let _com = Com::init();
         let p = wide(path.as_os_str());
         // SAFETY: SHFILEINFOW is plain data, passed with its size.
         let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
@@ -4508,9 +4587,10 @@ pub mod icon {
         use super::*;
         use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection};
         use windows_sys::Win32::UI::Shell::{
-            SIID_APPLICATION, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET, SIID_DRIVERAM,
-            SIID_DRIVEREMOVE, SIID_FOLDER, SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER,
-            SIID_RECYCLERFULL, SIID_SETTINGS, SIID_USERS,
+            SIID_APPLICATION, SIID_DOCNOASSOC, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET,
+            SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_IMAGEFILES, SIID_KEY,
+            SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS,
+            SIID_USERS, SIID_WARNING, SIID_WORLD,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
@@ -4716,6 +4796,31 @@ pub mod icon {
             looks_like_an_icon(&shell_image(&doc, 48).unwrap(), 48);
         }
 
+        /// A guard on the stack starts COM and its drop ends it; the shell's calls under it only
+        /// count up and down, and nothing is left behind when the thread's guard goes (no
+        /// thread-local keeps the apartment to its end).
+        #[test]
+        fn com_lives_as_long_as_the_guard_on_the_stack() {
+            std::thread::spawn(|| {
+                let outer = Com::init();
+                assert!(outer.started(), "a new thread has no apartment yet");
+                looks_like_an_icon(&shell_image(&notepad(), 32).unwrap(), 32);
+                let inner = Com::init();
+                assert!(!inner.started(), "the outer guard's apartment is used");
+                drop(inner);
+                drop(outer);
+                // Nothing left: the next guard starts the apartment anew.
+                let again = Com::init();
+                assert!(again.started(), "a call left COM started on the thread");
+                drop(again);
+                // A shell call without a guard of the caller's leaves nothing either.
+                looks_like_an_icon(&shell_image(&notepad(), 32).unwrap(), 32);
+                assert!(Com::init().started());
+            })
+            .join()
+            .unwrap();
+        }
+
         #[test]
         fn the_recycle_bins_stock_icon_comes_out_at_32_and_64_px() {
             let (file, index) = stock_location(SIID_RECYCLER).expect("a stock icon's location");
@@ -4734,13 +4839,18 @@ pub mod icon {
             assert_eq!(Stock::RecycleBinFull.siid(), SIID_RECYCLERFULL);
             assert_eq!(Stock::Folder.siid(), SIID_FOLDER);
             assert_eq!(Stock::DriveFixed.siid(), SIID_DRIVEFIXED);
+            assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
+            assert_eq!(Stock::Document.siid(), SIID_DOCNOASSOC);
+            assert_eq!(Stock::ImageFiles.siid(), SIID_IMAGEFILES);
+            assert_eq!(Stock::Key.siid(), SIID_KEY);
+            assert_eq!(Stock::World.siid(), SIID_WORLD);
+            assert_eq!(Stock::Network.siid(), SIID_MYNETWORK);
+            assert_eq!(Stock::Application.siid(), SIID_APPLICATION);
             assert_eq!(Stock::DriveRemovable.siid(), SIID_DRIVEREMOVE);
             assert_eq!(Stock::DriveCd.siid(), SIID_DRIVECD);
             assert_eq!(Stock::DriveNet.siid(), SIID_DRIVENET);
             assert_eq!(Stock::DriveRam.siid(), SIID_DRIVERAM);
-            assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
-            assert_eq!(Stock::Network.siid(), SIID_MYNETWORK);
-            assert_eq!(Stock::Application.siid(), SIID_APPLICATION);
+            assert_eq!(Stock::Warning.siid(), SIID_WARNING);
             assert_eq!(Stock::Users.siid(), SIID_USERS);
             assert_eq!(Stock::Settings.siid(), SIID_SETTINGS);
         }
@@ -5079,9 +5189,13 @@ mod tests {
         assert!(link_kept_by_admin(&windows), "{:?}", link_owner(&windows));
     }
 
-    /// A junction at `link` to `target`, made as `mklink /J` does.
+    /// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its
+    /// own (`CREATE_NO_WINDOW`), so a test never shows one.
     fn junction(link: &std::path::Path, target: &std::path::Path) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
             .arg("/C")
             .arg("mklink")
             .arg("/J")
