@@ -1190,6 +1190,76 @@ mod tests {
         assert!(group.iter().all(|i| !ticks(&st)[*i]), "all off");
     }
 
+    /// #112: Space ticks the selected rows (all on if any is off), the arrows move the selection,
+    /// and the context menu's group commands tick a whole group.
+    #[cfg(windows)]
+    #[test]
+    fn space_and_the_menu_tick_what_is_selected() {
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        frame(&ctx, &mut st, Vec::new());
+        let rows = st.custom.rows(Tab::Windows).0.to_vec();
+        let ticks = |st: &PageState| st.custom.rows(Tab::Windows).1.to_vec();
+        let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
+        // The page opened with the heading selected and the list has the keys: Down, Shift+Down.
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)],
+        );
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::ArrowDown, egui::Modifiers::SHIFT)],
+        );
+        let all: Vec<usize> = (0..rows.len()).collect();
+        assert_eq!(st.custom_lists[0].sel.ids_in(&all), [1, 2]);
+        let before = ticks(&st);
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::Space, egui::Modifiers::NONE)],
+        );
+        let on = !(before[1] && before[2]);
+        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (on, on));
+        frame(
+            &ctx,
+            &mut st,
+            vec![key(egui::Key::Space, egui::Modifiers::NONE)],
+        );
+        assert_eq!((ticks(&st)[1], ticks(&st)[2]), (!on, !on));
+
+        // The menu on row 1: "Uncheck all in group" (its fourth item).
+        let p = pos2(200.0, middle(1));
+        let button = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(
+            &ctx,
+            &mut st,
+            vec![egui::Event::PointerMoved(p), button(true)],
+        );
+        frame(&ctx, &mut st, vec![button(false)]);
+        frame(&ctx, &mut st, Vec::new());
+        let menu = st.custom_lists[0].menu_rect().expect("the menu is open");
+        click(
+            &ctx,
+            &mut st,
+            pos2(menu.left() + 30.0, menu.top() + 2.0 + 3.0 * 22.0 + 11.0),
+        );
+        let group = group_items(&rows, 1);
+        assert!(group.len() > 2);
+        assert!(group.iter().all(|i| !ticks(&st)[*i]));
     }
 
     /// The group rows don't move: icon in the left column, bold name at the check boxes' x.
