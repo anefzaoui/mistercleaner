@@ -176,7 +176,10 @@ enum HotKind {
         /// Its cells without a fact, with the reason each gives on hover.
         gaps: Vec<(Rect, String)>,
     },
+    /// A table's column heading: its own hit area (one per column: the hot's rect), by its
+    /// table (item `i`).
     Column {
+        i: usize,
         hint: Option<String>,
     },
 }
@@ -526,6 +529,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 s,
                                 rect: Rect::from_min_size(pos2(cx, y), vec2(widths[c], 24.0)),
                                 kind: HotKind::Column {
+                                    i,
                                     hint: col.hint.clone(),
                                 },
                             });
@@ -1078,11 +1082,20 @@ pub fn show(
                     });
                 }
             }
-            HotKind::Column { hint } => {
+            HotKind::Column { i, hint } => {
                 if let Some(hint) = hint
                     && resp.hovered()
                 {
                     hint_shown = Some((rect.left_bottom() + vec2(0.0, 4.0), hint.clone()));
+                }
+                // The headings are the table's first row: its menu copies them, or the table.
+                if resp.secondary_clicked() {
+                    context = Some(Target::Item {
+                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        s: h.s,
+                        i: *i,
+                        row: Some(0),
+                    });
                 }
             }
         }
