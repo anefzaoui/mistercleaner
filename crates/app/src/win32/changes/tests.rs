@@ -130,6 +130,13 @@ fn sddl(sys: &Win32System, path: &Path) -> String {
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// `sddl` as Windows writes it back: well-known accounts by their short names (`BA`, `SY`).
+fn as_windows_writes(sddl: &str) -> String {
+    let sd = super::super::Descriptor::of(sddl).expect("valid SDDL");
+    // SAFETY: the descriptor just made, alive for the call.
+    unsafe { super::sddl_of(sd.0) }.expect("written as text")
+}
+
 /// A file or folder as [`snapshot`] records it: its path below the folder, content,
 /// attributes, write time and security descriptor.
 type Entry = (PathBuf, Vec<u8>, u32, u64, String);
@@ -715,7 +722,10 @@ fn an_items_security_is_set_on_it_alone_and_comes_back_exactly() {
     );
     assert_eq!(kind(sys.file_security(&f, id)), ErrorKind::Changed);
     // The held security is valid SDDL (setting it needs an administrator: the test machines).
-    assert!(super::super::Descriptor::of(HELD_SECURITY).is_ok());
+    assert_eq!(
+        as_windows_writes(HELD_SECURITY),
+        "O:BAG:SYD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
+    );
 }
 
 // ---- Files: moves ----
