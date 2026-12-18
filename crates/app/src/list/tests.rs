@@ -26,3 +26,21 @@ fn at_row(i: usize, scroll: usize, x: f32) -> Pos2 {
     pos2(x, TOP + (i as f32 - scroll as f32) * ROW_H + ROW_H / 2.0)
 }
 
+/// A list of `n` rows, ids `0..n` unless reordered, run frame by frame.
+struct Harness {
+    ctx: Context,
+    st: ListState,
+    rows: Vec<usize>,
+    levels: Vec<u8>,
+    menu: Vec<Command>,
+    take_keys: bool,
+    bar: BarShow,
+    /// The rows painted in the last frame.
+    painted: Vec<RowView>,
+    time: f64,
+    /// A second control after the list, for Tab.
+    other: Id,
+    /// Frames without the list (its page isn't shown).
+    hidden: bool,
+}
+
