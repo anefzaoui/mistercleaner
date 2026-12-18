@@ -56,6 +56,11 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
     "Win32_System_LibraryLoader",
+    # The data folder's walk (win32.rs `walk`, #83): each folder opened relative to the one held
+    # before it (NtCreateFile), and a kept link's target read from the link itself.
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_System_IO",
 ] }
 raw-window-handle = "0.6"
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
