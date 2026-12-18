@@ -42,3 +42,11 @@ impl Command {
     }
 }
 
+/// An item's height, and the menu's padding inside its border.
+const ITEM_H: f32 = 22.0;
+const PAD: f32 = 2.0;
+/// Space left of a label, between a label and its shortcut, and right of the shortcut.
+const LEFT: f32 = 24.0;
+const GAP: f32 = 32.0;
+const RIGHT: f32 = 16.0;
+
