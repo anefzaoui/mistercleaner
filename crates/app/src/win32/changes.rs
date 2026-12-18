@@ -161,3 +161,31 @@ impl Parts {
             names,
         })
     }
+
+    /// The path of the root and the first `n` names, written out (`C:\Users\…`).
+    fn joined(&self, n: usize) -> PathBuf {
+        let mut p = self.root.clone();
+        p.extend(&self.names[..n]);
+        p
+    }
+
+    /// The whole path as a `\\?\` path, for the calls that open by text (no length limit, nothing
+    /// rewritten again).
+    fn verbatim(&self) -> PathBuf {
+        let mut p = PathBuf::from(&self.verbatim_root);
+        p.extend(&self.names);
+        p
+    }
+
+    /// The parts of the folder this one is in; none for a volume's root.
+    fn parent(&self) -> Option<Parts> {
+        let mut up = self.clone();
+        up.names.pop()?;
+        Some(up)
+    }
+
+    /// The last name; none for a volume's root.
+    fn name(&self) -> Option<&OsStr> {
+        self.names.last().map(OsString::as_os_str)
+    }
+}
