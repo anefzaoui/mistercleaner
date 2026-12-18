@@ -7465,6 +7465,26 @@ mod tests {
         }
     }
 
+    /// A method that can succeed answers through the semi-synchronous wait: the owner of this
+    /// very process (Win32_Process's `GetOwner`, which only reads), its return value 0.
+    #[test]
+    fn a_wmi_method_answers_within_its_time_limit() {
+        use mcl_sysinfo::os::Wmi;
+        let path = format!("Win32_Process.Handle=\"{}\"", std::process::id());
+        let started = std::time::Instant::now();
+        let got = std::thread::spawn(move || wmi::call(r"root\cimv2", &path, "GetOwner"))
+            .join()
+            .expect("no panic")
+            .expect("GetOwner answers");
+        assert!(started.elapsed() < wmi::WAIT + std::time::Duration::from_secs(5));
+        assert_eq!(
+            got.get("ReturnValue"),
+            Some(&Wmi::Int(0)),
+            "{:?}",
+            got.keys()
+        );
+    }
+
     /// A query that can succeed gives its objects with their properties, typed, and the system
     /// ones too (`__RELPATH`, for a method call).
     #[test]
