@@ -256,6 +256,7 @@ ntdll.dll	NtCreateFile	5.0	docs: sdk-api winternl/nf-winternl-ntcreatefile.md (n
 ntdll.dll	NtCreateNamedPipeFile	5.0	NT's native API (anonymous pipes). Rust's std for the win7 targets imports it (tested on Windows 7 by the target's maintainer: doc.rust-lang.org/nightly/rustc/platform-support/win7-windows-msvc.html)
 ntdll.dll	NtDeviceIoControlFile	5.0	docs: sdk-api-src/content/winternl/nf-winternl-ntdeviceiocontrolfile.md (Windows 2000 Professional [desktop apps only])
 ntdll.dll	NtOpenFile	5.0	docs: sdk-api winternl/nf-winternl-ntopenfile.md (no version; NT's native API). Rust's std for the win7 targets imports it (tested on Windows 7 by the target's maintainer: doc.rust-lang.org/nightly/rustc/platform-support/win7-windows-msvc.html)
+ntdll.dll	NtQuerySystemInformation	5.0	docs: sdk-api winternl/nf-winternl-ntquerysysteminformation.md (no version; NT's native API)
 ntdll.dll	NtReadFile	5.0	NT's native API (the driver docs' ZwReadFile). Rust's std for the win7 targets imports it (tested on Windows 7 by the target's maintainer: doc.rust-lang.org/nightly/rustc/platform-support/win7-windows-msvc.html)
 ntdll.dll	NtWriteFile	5.0	NT's native API (the driver docs' ZwWriteFile). Rust's std for the win7 targets imports it (tested on Windows 7 by the target's maintainer: doc.rust-lang.org/nightly/rustc/platform-support/win7-windows-msvc.html)
 ntdll.dll	RtlNtStatusToDosError	5.1	docs: sdk-api-src/content/winternl/nf-winternl-rtlntstatustodoserror.md (Windows XP [desktop apps only])
