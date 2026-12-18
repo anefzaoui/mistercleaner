@@ -729,9 +729,22 @@ pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
 }
 
 /// A packaged app's logo file for `px` pixels, from its install folder.
-pub fn package_logo(folder: &Path, px: u32) -> Option<PathBuf> {
-    let xml = read_manifest(&folder.join("AppxManifest.xml"))?;
-    package_asset(folder, &manifest_logo(&xml)?, px)
+pub fn package_logo(root: &Root, px: u32) -> Option<PathBuf> {
+    let xml = root.manifest(&root.dir().join("AppxManifest.xml"))?;
+    package_asset(root, &manifest_logo(&xml)?, px)
+}
+
+/// A browser extension's folder (`<profile>\\Extensions\\<id>`) to read its icon from: its
+/// id a plain name, its profile local and reached through no link a user's program made
+/// ([`Root::new`]), and the extension's own folder, links resolved, still under that profile (a
+/// link put in its place leads elsewhere and gives no icon).
+pub fn extension_root(profile: &Path, id: &str) -> Option<Root> {
+    if !is_local(profile, &Live) || !is_extension_id(id) {
+        return None;
+    }
+    let p = Root::new(profile)?;
+    let r = Root::new(&profile.join("Extensions").join(id))?;
+    r.real.starts_with(&p.real).then_some(r)
 }
 
 /// Dotted numbers compared as numbers (`1.10.0_0` after `1.9.2_0`).
@@ -870,8 +883,9 @@ pub fn load(source: &Source, px: u32) -> Option<Pixels> {
             .and_then(|f| package_logo(&f, px))
             .and_then(|f| png_file(&f)),
         Source::Package(_) => None,
-        Source::Extension(dir) if local(dir) => extension_icon(dir, px).and_then(|f| png_file(&f)),
-        Source::Extension(_) => None,
+        Source::Extension { profile, id } => {
+            extension_root(profile, id).and_then(|r| png_file(&r, &extension_icon(&r, px)?))
+        }
         Source::File { path, .. } if !local(path) => None,
         Source::Shell(path) if !local(path) || !has_type(path, &SHELL_FILES) => None,
         _ => system_icon(source, px),
@@ -923,7 +937,7 @@ fn system_icon(source: &Source, px: u32) -> Option<Pixels> {
             let (own, class) = w::device_icon(id, px);
             own.or_else(|| class.and_then(|c| class_icon(c, px)))
         }
-        Source::Package(_) | Source::Extension(_) | Source::Bundled(_) => None,
+        Source::Package(_) | Source::Extension { .. } | Source::Bundled(_) => None,
     }
 }
 
