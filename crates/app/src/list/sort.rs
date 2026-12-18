@@ -85,3 +85,12 @@ mod tests {
         assert_eq!(cycle(Some((2, false)), 1), Some((1, true)));
     }
 
+    #[test]
+    fn numbers_sort_by_value_not_by_their_text() {
+        // As shown: "9 KB", "10 bytes", "1.5 MB", "100 KB"; by bytes.
+        let bytes = [9 * 1024, 10, 1_572_864, 100 * 1024];
+        let key = |id: usize, _| Key::Num(bytes[id] as f64);
+        assert_eq!(order(&[0, 1, 2, 3], Some((0, true)), key), [1, 0, 3, 2]);
+        assert_eq!(order(&[0, 1, 2, 3], Some((0, false)), key), [2, 3, 0, 1]);
+    }
+
