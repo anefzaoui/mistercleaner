@@ -572,3 +572,12 @@ fn view_flag(view: RegView) -> u32 {
         RegView::Bits32 => KEY_WOW64_32KEY,
     }
 }
+
+/// A key's or value's name, NUL-terminated for Windows; a name with a NUL in it would name
+/// another one: [`ErrorKind::Invalid`].
+fn reg_name(name: &str) -> SysResult<Vec<u16>> {
+    if name.contains('\0') {
+        return Err(invalid("a registry name with a NUL in it"));
+    }
+    Ok(name.encode_utf16().chain(Some(0)).collect())
+}
