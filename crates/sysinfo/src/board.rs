@@ -4,7 +4,46 @@
 //! specification (DSP0134); every reader is bounds-checked, since the table is the firmware's
 //! and can hold anything.
 
-use crate::smbios::{Smbios, Structure};
+use crate::cpu::RegValue;
+use crate::fmt;
+use crate::model::*;
+use crate::pci;
+use crate::smbios::{self, Smbios, Structure};
+
+/// How the PC started Windows: its firmware's kind, as Windows reports it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Firmware {
+    #[default]
+    Unknown,
+    /// A legacy BIOS (or UEFI's compatibility mode).
+    Bios,
+    Uefi,
+}
+
+impl Firmware {
+    pub fn name(self) -> &'static str {
+        match self {
+            Firmware::Unknown => "unknown",
+            Firmware::Bios => "Legacy BIOS",
+            Firmware::Uefi => "UEFI",
+        }
+    }
+}
+
+/// What the Motherboard page asks Windows. Every method only reads.
+pub trait BoardSystem {
+    /// Windows' build number (7601 is Windows 7 SP1).
+    fn build(&self) -> u32;
+    /// `GetSystemFirmwareTable('RSMB', 0)`'s buffer.
+    fn smbios(&self) -> Option<Vec<u8>>;
+    /// Every PCI device that is present (SetupAPI's "PCI" enumerator); none if the list
+    /// couldn't be read.
+    fn pci_devices(&self) -> Option<Vec<pci::Device>>;
+    /// How Windows was started: UEFI or legacy BIOS.
+    fn firmware(&self) -> Firmware;
+    /// A value under HKEY_LOCAL_MACHINE (Windows' copy of the firmware's names).
+    fn reg(&self, key: &str, value: &str) -> Option<RegValue>;
+}
 
 /// The firmware (type 0).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
