@@ -2378,6 +2378,12 @@ fn restore_point_here(description: &str) -> Helper {
 /// Mister Cleaner started as the restore point helper (`--restore-point <description>`, the
 /// whole command line `args`): one line on standard output (see [`Helper`]); exit code 0 when a
 /// point was begun and ended, 1 when not, 2 for a command line it doesn't take.
+///
+/// After a point is begun and ended the helper stays until its standard input is closed (at
+/// most [`HELPER_LINGER`]): System Restore finishes the point's snapshot after
+/// `END_SYSTEM_CHANGE` returns, on behalf of the process that asked, and drops it if that
+/// process has ended (Windows 10 logs "QueryFullProcessImageNameW ... The handle is invalid"
+/// from VSS and lists no point). The app closes it once the point is listed or given up on.
 pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
     use std::io::Write;
     let text = match args {
@@ -2389,61 +2395,106 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
     let _ = writeln!(out, "{}", answer.line());
     let _ = out.flush();
     match answer {
-        Helper::Begun { ended: 0, .. } => std::process::ExitCode::SUCCESS,
+        Helper::Begun { ended: 0, .. } => {
+            linger();
+            std::process::ExitCode::SUCCESS
+        }
         _ => std::process::ExitCode::from(1),
     }
 }
 
-/// How long the helper is given (a restore point is a volume snapshot: minutes on a slow disk).
+/// How long the helper stays at most after its point is ended, waiting to be let go.
+const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Waits until standard input ends (closed by the app, or none at all), or [`HELPER_LINGER`].
+fn linger() {
+    use std::io::Read;
+    let (done, ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(
+            &mut std::io::stdin().lock().take(1 << 16),
+            &mut std::io::sink(),
+        );
+        let _ = done.send(());
+    });
+    let _ = ended.recv_timeout(HELPER_LINGER);
+}
+
+/// How long the helper is given to answer (a restore point is a volume snapshot: minutes on a
+/// slow disk).
 const HELPER_TIME: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
+/// A helper that answered and may still be finishing its point: let go (its standard input
+/// closed) and waited for when dropped; killed if it doesn't end soon after.
+struct HelperRun {
+    child: std::process::Child,
+    input: Option<std::process::ChildStdin>,
+}
+
+impl Drop for HelperRun {
+    fn drop(&mut self) {
+        drop(self.input.take());
+        let started = std::time::Instant::now();
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if started.elapsed() >= std::time::Duration::from_secs(30) {
+                let _ = self.child.kill();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = self.child.wait();
+    }
+}
+
 /// The helper run: `exe` started with `--restore-point <description>` as two arguments of its
-/// own (no shell), no window, no console, its output read and parsed strictly. Killed if it
-/// takes longer than [`HELPER_TIME`].
-fn ask_helper(exe: &Path, description: &str) -> SysResult<Helper> {
-    use std::io::Read;
+/// own (no shell), no window, no console; its one line read as soon as it is written and parsed
+/// strictly. Killed if it doesn't answer within [`HELPER_TIME`]. The run is returned with the
+/// answer: the helper stays until it is dropped.
+fn ask_helper(exe: &Path, description: &str) -> SysResult<(Helper, HelperRun)> {
+    use std::io::{BufRead, Read};
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
     let failed = |e: std::io::Error| io_error(&e, "the restore point helper couldn't be run");
     let mut child = std::process::Command::new(exe)
         .arg(RESTORE_POINT_ARG)
         .arg(description)
-        .stdin(std::process::Stdio::null())
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map_err(failed)?;
     let out = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
+    let run = HelperRun {
+        input: child.stdin.take(),
+        child,
+    };
+    let (send, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
         if let Some(out) = out {
-            let _ = out.take(4096).read_to_string(&mut text);
+            let _ = std::io::BufReader::new(out.take(4096)).read_line(&mut line);
         }
-        text
+        let _ = send.send(line);
     });
-    let started = std::time::Instant::now();
-    loop {
-        match child.try_wait().map_err(failed)? {
-            Some(_) => break,
-            None if started.elapsed() >= HELPER_TIME => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(SysError::new(
-                    ErrorKind::Other,
-                    "the restore point helper didn't answer in time",
-                ));
-            }
-            None => std::thread::sleep(std::time::Duration::from_millis(250)),
+    let line = match answer.recv_timeout(HELPER_TIME) {
+        Ok(line) => line,
+        Err(_) => {
+            let mut run = run;
+            let _ = run.child.kill();
+            return Err(SysError::new(
+                ErrorKind::Other,
+                "the restore point helper didn't answer in time",
+            ));
         }
-    }
-    let text = reader.join().unwrap_or_default();
-    Helper::parse(&text).ok_or_else(|| {
+    };
+    let helper = Helper::parse(&line).ok_or_else(|| {
         SysError::new(
             ErrorKind::Other,
             "the restore point helper gave no answer it could be read by",
         )
-    })
+    })?;
+    Ok((helper, run))
 }
 
 // ---- The system, for the engine ----
@@ -3128,7 +3179,10 @@ impl System for Win32System {
             }
         }
         let before = listed()?;
-        let sequence = match ask_helper(&exe, &text)? {
+        // The helper stays while its point is looked for (see `restore_point_main`): `_run` is
+        // let go when this returns.
+        let (answer, _run) = ask_helper(&exe, &text)?;
+        let sequence = match answer {
             Helper::Missing => return Err(unsupported()),
             Helper::Refused(ERROR_SERVICE_DISABLED) => {
                 return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
@@ -3143,8 +3197,8 @@ impl System for Win32System {
             Helper::Begun { sequence, .. } => sequence,
         };
         // Made: listed now, not before, with this description. Windows 8 and later answer a
-        // second request in a day with no new point; a point made may be listed a little later,
-        // so it is looked for again for up to a minute.
+        // second request in a day with no new point; a point made is listed once its snapshot
+        // is done, so it is looked for again for up to three minutes.
         let skipped = || SysError::new(ErrorKind::Other, RESTORE_POINT_SKIPPED);
         let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
         if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
@@ -3168,8 +3222,9 @@ impl System for Win32System {
 /// What a restore point Windows didn't make (its daily limit) is reported with.
 pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows one a day";
 
-/// How long a restore point Windows made is waited for in its list.
-const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long a restore point Windows made is waited for in its list (its snapshot took about
+/// two minutes in a Windows 10 test machine on a slow disk).
+const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 #[cfg(test)]
 mod tests;
