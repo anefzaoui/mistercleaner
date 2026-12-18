@@ -1688,7 +1688,7 @@ fn folders(f: &OsFacts) -> Section {
         .row(row("System drive", drive, "Windows doesn't say"))
 }
 
-fn runtimes(f: &OsFacts) -> Section {
+fn runtimes(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
     let list = |label: &str, v: &[String], none: &str| {
         if v.is_empty() {
             Row::new(label, none)
@@ -1696,7 +1696,7 @@ fn runtimes(f: &OsFacts) -> Section {
             Row::new(label, v.join(", "))
         }
     };
-    Section::new("Runtimes")
+    let mut s = Section::new("Runtimes")
         .row(
             list(".NET Framework", &f.dotnet, "none found")
                 .hint("The older .NET many Windows programs need; Windows includes it."),
@@ -1708,7 +1708,11 @@ fn runtimes(f: &OsFacts) -> Section {
         .row(
             list("PowerShell", &f.powershell, "none found")
                 .hint("Windows' command shell for scripts."),
-        )
+        );
+    for r in crate::os_more::platform_rows(&f.more, slow, f.version) {
+        s = s.row(r);
+    }
+    s
 }
 
 fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
