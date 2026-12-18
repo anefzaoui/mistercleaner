@@ -2304,6 +2304,44 @@ fn live_perf() -> Option<mcl_sysinfo::live::Perf> {
     })
 }
 
+/// Each page file now: where it is, its size, use and peak use
+/// (`NtQuerySystemInformation(SystemPageFileInformation)`).
+fn live_page_files() -> Vec<mcl_sysinfo::live::PageFile> {
+    use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
+    use windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
+    use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+    // SAFETY: plain data, filled by the call.
+    let mut si: SYSTEM_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    unsafe { GetSystemInfo(&mut si) };
+    let page = si.dwPageSize as u64;
+    // 8-byte aligned, as the entries' pointers need.
+    let mut buf = vec![0u64; 512];
+    for _ in 0..4 {
+        let size = (buf.len() * 8) as u32;
+        let mut got = 0u32;
+        // SAFETY: `buf` holds `size` bytes and outlives the call (SystemPageFileInformation).
+        let st = unsafe { NtQuerySystemInformation(18, buf.as_mut_ptr().cast(), size, &mut got) };
+        if st == STATUS_INFO_LENGTH_MISMATCH && buf.len() < 8192 {
+            buf = vec![0u64; buf.len() * 4];
+            continue;
+        }
+        if st < 0 {
+            return Vec::new();
+        }
+        let len = (got as usize).min(buf.len() * 8);
+        // SAFETY: the first `len` bytes of `buf`, read as bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len) };
+        return mcl_sysinfo::live::page_files(
+            bytes,
+            buf.as_ptr() as usize,
+            std::mem::size_of::<usize>(),
+            page,
+        );
+    }
+    Vec::new()
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
