@@ -146,3 +146,29 @@ impl Selection {
 mod tests {
     use super::*;
 
+    const ROWS: [usize; 6] = [10, 11, 12, 13, 14, 15];
+
+    #[test]
+    fn click_ctrl_click_and_shift_click_select_like_windows() {
+        let mut s = Selection::default();
+        s.apply(Pick::Only(1), &ROWS);
+        assert_eq!(s.ids_in(&ROWS), [11]);
+        s.apply(Pick::Toggle(3), &ROWS);
+        assert_eq!(s.ids_in(&ROWS), [11, 13]);
+        // Shift from the anchor (13, the last Ctrl+click) replaces the selection.
+        s.apply(Pick::Range { to: 5, add: false }, &ROWS);
+        assert_eq!(s.ids_in(&ROWS), [13, 14, 15]);
+        // The anchor stays: Shift again goes the other way from it.
+        s.apply(Pick::Range { to: 2, add: false }, &ROWS);
+        assert_eq!(s.ids_in(&ROWS), [12, 13]);
+        assert_eq!(s.focus(), Some(12));
+        // Ctrl+Shift adds the range.
+        s.apply(Pick::Only(0), &ROWS);
+        s.apply(Pick::Toggle(4), &ROWS);
+        s.apply(Pick::Range { to: 5, add: true }, &ROWS);
+        assert_eq!(s.ids_in(&ROWS), [10, 14, 15]);
+        // Ctrl+click on a selected row takes it out.
+        s.apply(Pick::Toggle(0), &ROWS);
+        assert_eq!(s.ids_in(&ROWS), [14, 15]);
+    }
+
