@@ -108,20 +108,20 @@ fn reports_in(crashes: &Path) -> Vec<String> {
     names
 }
 
-/// The names already offered.
+/// The names already offered (the list read to [`MAX_OFFERED`]).
 fn offered(crashes: &Path) -> Vec<String> {
-    std::fs::read_to_string(crashes.join(OFFERED))
+    read(&crashes.join(OFFERED), MAX_OFFERED)
         .map(|s| s.lines().map(str::to_owned).collect())
         .unwrap_or_default()
 }
 
-/// Read a report, cut at [`MAX_TEXT`].
-fn read(path: &Path) -> Option<String> {
+/// Read a file as text, cut at `max` bytes.
+fn read(path: &Path, max: u64) -> Option<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .ok()?
-        .take(MAX_TEXT)
+        .take(max)
         .read_to_end(&mut bytes)
         .ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
@@ -135,7 +135,7 @@ pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
     let new: Vec<&String> = all.iter().filter(|n| !seen.contains(n)).collect();
     let first = new.first()?;
     let path = crashes.join(first.as_str());
-    let text = read(&path)?;
+    let text = read(&path, MAX_TEXT)?;
     let list = all.join("\r\n");
     if let Err(e) = mcl_ipc::private_write(&crashes.join(OFFERED), list.as_bytes()) {
         tracing::warn!("crash report: the list of reports shown can't be written ({e})");
