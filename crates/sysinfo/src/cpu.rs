@@ -29,6 +29,10 @@ pub enum RegValue {
     Str(String),
     Dword(u32),
     Binary(Vec<u8>),
+    /// REG_QWORD.
+    Qword(u64),
+    /// REG_MULTI_SZ: its strings.
+    Multi(Vec<String>),
 }
 
 /// One processor's clock sample from the performance counters (`\Processor Information(g,n)`).
