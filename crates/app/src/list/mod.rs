@@ -136,3 +136,9 @@ impl ListState {
         }
     }
 
+    /// Whether the context menu is open.
+    #[cfg(test)]
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
