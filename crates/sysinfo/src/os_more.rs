@@ -999,6 +999,9 @@ pub fn keyboard_row(session: &[String], m: &More) -> Row {
     }
     .hint("The keyboard layouts this user switches between, in order.")
 }
+
+/// Languages installed, code pages and region. The languages and the region tell where the PC
+/// is: hidden together with the keyboard layouts.
 pub fn language_rows(m: &More) -> Vec<Row> {
     vec![
         if m.ui_languages.is_empty() {
