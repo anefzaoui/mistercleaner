@@ -389,8 +389,16 @@ pub fn sort_key(s: &str) -> Option<Vec<u8>> {
     let flags = LCMAP_SORTKEY | NORM_IGNORECASE | SORT_DIGITSASNUMBERS;
     // SAFETY: the source is `len` UTF-16 units; with no destination Windows only counts the
     // key's bytes.
-    let need =
-        unsafe { LCMapStringW(LOCALE_USER_DEFAULT, flags, wide.as_ptr(), len, std::ptr::null_mut(), 0) };
+    let need = unsafe {
+        LCMapStringW(
+            LOCALE_USER_DEFAULT,
+            flags,
+            wide.as_ptr(),
+            len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
     if need <= 0 {
         return None;
     }
@@ -398,7 +406,14 @@ pub fn sort_key(s: &str) -> Option<Vec<u8>> {
     // SAFETY: a sort key is written as bytes into the `need` bytes given (the destination's
     // size counts bytes for LCMAP_SORTKEY).
     let got = unsafe {
-        LCMapStringW(LOCALE_USER_DEFAULT, flags, wide.as_ptr(), len, key.as_mut_ptr().cast(), need)
+        LCMapStringW(
+            LOCALE_USER_DEFAULT,
+            flags,
+            wide.as_ptr(),
+            len,
+            key.as_mut_ptr().cast(),
+            need,
+        )
     };
     if got <= 0 {
         return None;
