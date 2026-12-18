@@ -459,4 +459,48 @@ mod tests {
         assert!(summary.contains(&want), "{want:?} not in:\n{summary}");
         assert!(!summary.contains(summary::READING), "{summary}");
     }
+
+    /// A CPU reader that panics is caught (no crash report), and the pages say the facts
+    /// couldn't be read instead of "reading..." for good.
+    #[test]
+    fn a_cpu_reader_that_panics_shows_on_the_pages() {
+        let slot = Mutex::new(CpuRead::Reading);
+        let caught = AtomicBool::new(false);
+        read_cpu(&slot, || {
+            caught.store(crate::caught::catching(), Ordering::SeqCst);
+            panic!("sysinfo test: the CPU reader fails on purpose")
+        });
+        assert!(
+            caught.load(Ordering::SeqCst),
+            "the panic wasn't caught: it would be reported as a crash"
+        );
+        assert!(matches!(*slot.lock().unwrap(), CpuRead::Failed));
+
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+            },
+            ..State::default()
+        };
+        *st.cpu.lock().unwrap() = slot.into_inner().unwrap();
+        let ctx = egui::Context::default();
+        let text = |p: Arc<Page>| mcl_sysinfo::copy::page_text(&p, false);
+        let summary = text(st.page(&ctx, "summary"));
+        for line in ["Processor", "Modules and speed"] {
+            let want = format!("{line}: {}", summary::NOT_READ);
+            assert!(summary.contains(&want), "{want:?} not in:\n{summary}");
+            // (The network's line still reads on: it waits for the live values, not the CPU.)
+            let reading = format!("{line}: {}", summary::READING);
+            assert!(!summary.contains(&reading), "{summary}");
+        }
+        let cpu = text(st.page(&ctx, "cpu"));
+        assert!(
+            cpu.contains(&format!("Processor: {}", summary::NOT_READ)),
+            "{cpu}"
+        );
+        unseen(&st.live);
+    }
 }
