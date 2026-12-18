@@ -1903,6 +1903,10 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         })
     }
 
+    fn update_times(&self) -> Result<mcl_sysinfo::os_more::UpdateTimes, mcl_sysinfo::os::WmiError> {
+        wmi::update_times()
+    }
+
     fn wmi(
         &self,
         namespace: &str,
