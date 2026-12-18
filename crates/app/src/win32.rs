@@ -1436,6 +1436,29 @@ fn text_from(cap: usize, f: impl FnOnce(*mut u16, u32) -> i64) -> Option<String>
     (!s.trim().is_empty()).then_some(s)
 }
 
+/// A language's tag with its English name: "en-US: English (United States)".
+fn locale_text(tag: &str) -> Option<String> {
+    use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SENGLISHDISPLAYNAME};
+    let t = wide(tag);
+    // SAFETY: a NUL-terminated tag and a buffer of the given length.
+    let name = text_from(128, |p, n| unsafe {
+        GetLocaleInfoEx(t.as_ptr(), LOCALE_SENGLISHDISPLAYNAME, p, n as i32) as i64
+    });
+    Some(match name {
+        Some(n) => format!("{tag}: {n}"),
+        None => tag.to_string(),
+    })
+}
+
+/// A language id's tag (`0x0409` is "en-US").
+fn lcid_tag(lcid: u32) -> Option<String> {
+    use windows_sys::Win32::Globalization::LCIDToLocaleName;
+    // SAFETY: a buffer of the given length.
+    text_from(85, |p, n| unsafe {
+        LCIDToLocaleName(lcid, p, n as i32, 0) as i64
+    })
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
