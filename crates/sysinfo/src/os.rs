@@ -580,3 +580,248 @@ pub fn read(sys: &impl OsSystem) -> OsFacts {
         pending: pending(sys),
     }
 }
+
+// ---- The slow facts (WMI) ----
+
+/// Windows' licence (`SoftwareLicensingProduct`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct License {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    /// 0 unlicensed, 1 licensed, 2 to 6 grace periods and notification.
+    pub status: Option<i64>,
+    /// Minutes left in a grace period.
+    pub grace_minutes: Option<i64>,
+    /// "Retail", "OEM:DM", "Volume:MAK"... (Windows 8 on; on 7 from the description).
+    pub channel: Option<String>,
+    /// The key's last five characters: identifying.
+    pub partial_key: Option<String>,
+}
+
+/// A volume's BitLocker state (`Win32_EncryptableVolume`). Recovery keys are never read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Encryption {
+    pub letter: Option<String>,
+    /// 0 off, 1 on, 2 unknown (locked).
+    pub protection: Option<i64>,
+    /// 0 fully decrypted, 1 fully encrypted, 2 encrypting, 3 decrypting, 4 and 5 paused.
+    pub conversion: Option<i64>,
+    pub method: Option<i64>,
+    /// 0 the system's volume, 1 a fixed data volume, 2 a removable one.
+    pub kind: Option<i64>,
+}
+
+/// Virtualization-based security (`Win32_DeviceGuard`, Windows 10 on).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeviceGuard {
+    /// 0 off, 1 on but not running, 2 running.
+    pub vbs: Option<i64>,
+    /// Services: 1 Credential Guard, 2 memory integrity, 3 System Guard, 4 SMM measurement,
+    /// 5 kernel stack protection, 7 paging translation protection.
+    pub configured: Vec<i64>,
+    pub running: Vec<i64>,
+    /// What the hardware offers: 1 hypervisor, 2 Secure Boot, 3 DMA protection, 4 secure memory
+    /// overwrite, 5 NX protections, 6 SMM mitigations, 7 MBEC/GMET, 8 APIC virtualization.
+    pub available: Vec<i64>,
+    /// 0 off, 1 audit, 2 enforced: code integrity policies, kernel and user mode.
+    pub ci_policy: Option<i64>,
+    pub umci_policy: Option<i64>,
+}
+
+/// The TPM (`Win32_Tpm`, administrator only).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tpm {
+    /// "2.0, 0, 1.59": the version, its level and revision.
+    pub spec: Option<String>,
+    pub maker: Option<String>,
+    pub maker_version: Option<String>,
+    pub enabled: Option<bool>,
+    pub activated: Option<bool>,
+    pub owned: Option<bool>,
+    pub ready: Option<bool>,
+}
+
+/// An installed update (`Win32_QuickFixEngineering`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hotfix {
+    pub id: String,
+    pub kind: Option<String>,
+    pub installed: Option<String>,
+}
+
+/// The computer's domain or workgroup and the page file's management (`Win32_ComputerSystem`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Membership {
+    pub domain: Option<String>,
+    pub in_domain: Option<bool>,
+    pub workgroup: Option<String>,
+    pub managed_page_file: Option<bool>,
+}
+
+/// Everything WMI gives the page: each part read, or why not.
+#[derive(Clone, Debug)]
+pub struct OsSlow {
+    pub licenses: Result<Vec<License>, WmiError>,
+    pub bitlocker: Result<Vec<Encryption>, WmiError>,
+    pub device_guard: Result<Option<DeviceGuard>, WmiError>,
+    pub tpm: Result<Option<Tpm>, WmiError>,
+    pub hotfixes: Result<Vec<Hotfix>, WmiError>,
+    pub membership: Result<Option<Membership>, WmiError>,
+}
+
+/// Windows' own licence application id (the other products are Office and the like).
+const WINDOWS_APP: &str = "55c92734-d682-4d71-983e-d6ec3f16059f";
+
+/// The WMI namespaces and queries the page makes, by name: every one only reads. Never
+/// `Win32_Product` (a test holds it).
+pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
+    let licence_props = if build >= 9200 {
+        "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey, ProductKeyChannel"
+    } else {
+        "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey"
+    };
+    [
+        (
+            "licence",
+            r"root\cimv2",
+            format!(
+                "SELECT {licence_props} FROM SoftwareLicensingProduct WHERE ApplicationID = '{WINDOWS_APP}' AND PartialProductKey IS NOT NULL"
+            ),
+        ),
+        (
+            "bitlocker",
+            r"root\CIMV2\Security\MicrosoftVolumeEncryption",
+            "SELECT * FROM Win32_EncryptableVolume".into(),
+        ),
+        (
+            "device guard",
+            r"root\Microsoft\Windows\DeviceGuard",
+            "SELECT * FROM Win32_DeviceGuard".into(),
+        ),
+        (
+            "tpm",
+            r"root\CIMV2\Security\MicrosoftTpm",
+            "SELECT * FROM Win32_Tpm".into(),
+        ),
+        (
+            "hotfixes",
+            r"root\cimv2",
+            "SELECT HotFixID, Description, InstalledOn FROM Win32_QuickFixEngineering".into(),
+        ),
+        (
+            "membership",
+            r"root\cimv2",
+            "SELECT Domain, PartOfDomain, Workgroup, AutomaticManagedPagefile FROM Win32_ComputerSystem"
+                .into(),
+        ),
+    ]
+}
+
+fn get<'a>(r: &'a WmiRow, k: &str) -> Option<&'a Wmi> {
+    r.get(k).filter(|v| **v != Wmi::Null)
+}
+
+/// "Windows(R) Operating System, OEM_DM channel" (Windows 7's description) as "OEM_DM".
+pub fn channel_of(description: &str) -> Option<String> {
+    let d = description.trim();
+    let before = d.strip_suffix("channel")?.trim_end();
+    let word = before.rsplit([',', ' ']).next()?.trim();
+    (!word.is_empty()).then(|| crate::board::clean(word))
+}
+
+/// Reads every slow fact. Each query has its own time limit (the trait's); one that fails
+/// leaves only its part saying why.
+pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
+    let q = queries(build);
+    let run = |i: usize| sys.wmi(q[i].1, &q[i].2);
+    let licenses = run(0).map(|rows| {
+        rows.iter()
+            .take(16)
+            .map(|r| {
+                let description = get(r, "Description").and_then(Wmi::text);
+                License {
+                    name: get(r, "Name").and_then(Wmi::text),
+                    channel: get(r, "ProductKeyChannel")
+                        .and_then(Wmi::text)
+                        .or_else(|| description.as_deref().and_then(channel_of)),
+                    description,
+                    status: get(r, "LicenseStatus").and_then(Wmi::int),
+                    grace_minutes: get(r, "GracePeriodRemaining").and_then(Wmi::int),
+                    partial_key: get(r, "PartialProductKey").and_then(Wmi::text),
+                }
+            })
+            .collect()
+    });
+    let bitlocker = run(1).map(|rows| {
+        let mut v: Vec<Encryption> = rows
+            .iter()
+            .take(64)
+            .map(|r| Encryption {
+                letter: get(r, "DriveLetter").and_then(Wmi::text),
+                protection: get(r, "ProtectionStatus").and_then(Wmi::int),
+                conversion: get(r, "ConversionStatus").and_then(Wmi::int),
+                method: get(r, "EncryptionMethod").and_then(Wmi::int),
+                kind: get(r, "VolumeType").and_then(Wmi::int),
+            })
+            .collect();
+        v.sort_by(|a, b| a.letter.cmp(&b.letter));
+        v
+    });
+    let device_guard = run(2).map(|rows| {
+        rows.first().map(|r| DeviceGuard {
+            vbs: get(r, "VirtualizationBasedSecurityStatus").and_then(Wmi::int),
+            configured: get(r, "SecurityServicesConfigured").map_or(Vec::new(), Wmi::ints),
+            running: get(r, "SecurityServicesRunning").map_or(Vec::new(), Wmi::ints),
+            available: get(r, "AvailableSecurityProperties").map_or(Vec::new(), Wmi::ints),
+            ci_policy: get(r, "CodeIntegrityPolicyEnforcementStatus").and_then(Wmi::int),
+            umci_policy: get(r, "UsermodeCodeIntegrityPolicyEnforcementStatus")
+                .and_then(Wmi::int),
+        })
+    });
+    let tpm = run(3).map(|rows| {
+        rows.first().map(|r| {
+            // "Is it ready" is a method that only reads.
+            let ready = get(r, "__PATH")
+                .and_then(Wmi::text)
+                .and_then(|p| sys.wmi_call(q[3].1, &p, "IsReady").ok())
+                .and_then(|out| get(&out, "IsReady").and_then(Wmi::bool));
+            Tpm {
+                spec: get(r, "SpecVersion").and_then(Wmi::text),
+                maker: get(r, "ManufacturerIdTxt").and_then(Wmi::text),
+                maker_version: get(r, "ManufacturerVersion").and_then(Wmi::text),
+                enabled: get(r, "IsEnabled_InitialValue").and_then(Wmi::bool),
+                activated: get(r, "IsActivated_InitialValue").and_then(Wmi::bool),
+                owned: get(r, "IsOwned_InitialValue").and_then(Wmi::bool),
+                ready,
+            }
+        })
+    });
+    let hotfixes = run(4).map(|rows| {
+        rows.iter()
+            .take(1024)
+            .filter_map(|r| {
+                Some(Hotfix {
+                    id: get(r, "HotFixID").and_then(Wmi::text)?,
+                    kind: get(r, "Description").and_then(Wmi::text),
+                    installed: get(r, "InstalledOn").and_then(Wmi::text),
+                })
+            })
+            .collect()
+    });
+    let membership = run(5).map(|rows| {
+        rows.first().map(|r| Membership {
+            domain: get(r, "Domain").and_then(Wmi::text),
+            in_domain: get(r, "PartOfDomain").and_then(Wmi::bool),
+            workgroup: get(r, "Workgroup").and_then(Wmi::text),
+            managed_page_file: get(r, "AutomaticManagedPagefile").and_then(Wmi::bool),
+        })
+    });
+    OsSlow {
+        licenses,
+        bitlocker,
+        device_guard,
+        tpm,
+        hotfixes,
+        membership,
+    }
+}
