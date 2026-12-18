@@ -1852,6 +1852,21 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         unsafe { (GetACP(), GetOEMCP()) }
     }
 
+    fn region(&self) -> Option<String> {
+        use windows_sys::Win32::Globalization::{
+            GEO_FRIENDLYNAME, GEOCLASS_NATION, GetGeoInfoW, GetUserGeoID,
+        };
+        // SAFETY: a class constant; answers the user's nation's id, or GEOID_NOT_AVAILABLE.
+        let id = unsafe { GetUserGeoID(GEOCLASS_NATION as _) };
+        if id == -1 {
+            return None;
+        }
+        // SAFETY: a buffer of `n` UTF-16 units; the call writes at most that, NUL included.
+        text_from(128, |p, n| unsafe {
+            GetGeoInfoW(id, GEO_FRIENDLYNAME as _, p, n as i32, 0) as i64
+        })
+    }
+
     fn wmi(
         &self,
         namespace: &str,
