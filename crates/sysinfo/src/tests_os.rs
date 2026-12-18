@@ -1281,3 +1281,51 @@ fn rows_of<'a>(p: &'a Page, label: &str) -> Vec<&'a Row> {
         .collect()
 }
 
+/// The region, the keyboard layouts and the languages tell where the PC is: hidden together,
+/// each list's count left, each locale's language left without its country.
+#[test]
+fn where_the_pc_is_hides_with_the_identifying_details() {
+    let p = page_of(&win11_more());
+    let shown = copy::page_text(&p, false);
+    let hidden = copy::page_text(&p, true);
+    for place in [
+        "Canada",
+        "Tunisia",
+        "France",
+        "United States",
+        "fr-FR",
+        "en-US",
+    ] {
+        assert!(shown.contains(place), "{place} not shown:\n{shown}");
+        assert!(!hidden.contains(place), "{place} not hidden:\n{hidden}");
+    }
+    assert!(hidden.contains("Keyboard layouts: 2 [hidden]"), "{hidden}");
+    assert!(
+        hidden.contains("Display languages installed: 2 [hidden]"),
+        "{hidden}"
+    );
+    assert!(
+        hidden.contains("Regional format: French ([hidden])"),
+        "{hidden}"
+    );
+    assert!(hidden.contains("Country or region: [hidden]"), "{hidden}");
+    assert_eq!(copy::page_text(&copy::masked(&p), false), hidden);
+    // Every row of the masked page, one by one.
+    let masked = copy::masked(&p);
+    for s in &masked.sections {
+        for i in &s.items {
+            if let Item::Row(r) = i {
+                for place in ["Canada", "Tunisia", "France"] {
+                    assert!(!r.value.contains(place), "{}: {}", r.label, r.value);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        os_more::locale_hidden("en-US: English (United States)"),
+        "English ([hidden])"
+    );
+    assert_eq!(os_more::locale_hidden("ja-JP: Japanese"), "Japanese");
+    assert_eq!(os_more::locale_hidden("fr-FR"), "[hidden]");
+}
+
