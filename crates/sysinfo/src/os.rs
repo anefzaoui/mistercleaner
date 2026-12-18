@@ -1205,7 +1205,7 @@ fn started(f: &OsFacts, now: Option<&Live>) -> Section {
     let mut s = Section::new("Installed and started")
         .row(row(
             "Installed",
-            f.installed.map(|t| t.text()),
+            crate::os_more::when(f.installed, f.installed_at, f.more.read_at),
             "Windows doesn't say",
         ).hint(
             "When Windows was installed, or last moved to a new version (Windows 10 and 11 reset this date with each yearly update).",
