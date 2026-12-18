@@ -2145,104 +2145,28 @@ const AT_TOP: u32 = {
 /// A restore point System Restore lists: its sequence number and description.
 type Point = (u32, String);
 
-/// `ROOT\DEFAULT`, where System Restore's WMI class lives, connected in this process (COM
-/// started by the caller, kept while the answer is used).
-///
-/// # Safety
-/// COM is started on this thread and stays started while the answer lives.
-unsafe fn restore_wmi() -> windows::core::Result<windows::Win32::System::Wmi::IWbemServices> {
-    use windows::Win32::System::Com::{
-        CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE,
-        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
-    };
-    use windows::Win32::System::Wmi::{IWbemLocator, WbemLocator};
-    use windows::core::{BSTR, PCWSTR};
-    /// RPC_C_AUTHN_WINNT and RPC_C_AUTHZ_NONE (rpcdce.h).
-    const AUTHN_WINNT: u32 = 10;
-    const AUTHZ_NONE: u32 = 0;
-    // SAFETY: COM calls with their documented arguments; every pointer handed over is a local
-    // that outlives its call.
-    unsafe {
-        let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
-        let services = locator.ConnectServer(
-            &BSTR::from(r"ROOT\DEFAULT"),
-            &BSTR::new(),
-            &BSTR::new(),
-            &BSTR::new(),
-            0,
-            &BSTR::new(),
-            None,
-        )?;
-        CoSetProxyBlanket(
-            &services,
-            AUTHN_WINNT,
-            AUTHZ_NONE,
-            PCWSTR::null(),
-            RPC_C_AUTHN_LEVEL_CALL,
-            RPC_C_IMP_LEVEL_IMPERSONATE,
-            None,
-            EOAC_NONE,
-        )?;
-        Ok(services)
-    }
-}
-
-/// A failed COM call as plain data (its `HRESULT`, its message). A `windows::core::Error` holds
-/// the thread's COM error object: it must never outlive the COM scope it came from, or its
-/// release runs code COM has unloaded meanwhile (an access violation, seen in the Windows 10 test
-/// machine).
-type ComFailure = (i32, String);
-
-/// Every restore point System Restore lists (WMI's `SystemRestore` class).
-fn restore_points() -> Result<Vec<Point>, ComFailure> {
-    use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4};
-    use windows::Win32::System::Wmi::{
-        WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE,
-    };
-    use windows::core::{BSTR, w};
-    let _com = super::icon::Com::init();
-    let read = || -> windows::core::Result<Vec<Point>> {
-        let mut out = Vec::new();
-        // SAFETY: COM started above, alive until every interface here is dropped; COM calls
-        // with their documented arguments, every pointer a local that outlives its call; a
-        // VARIANT's field is read only for the type it says it holds.
-        unsafe {
-            let services = restore_wmi()?;
-            let rows = services.ExecQuery(
-                &BSTR::from("WQL"),
-                &BSTR::from("SELECT SequenceNumber, Description FROM SystemRestore"),
-                WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
-                None,
-            )?;
-            loop {
-                let mut row = [None];
-                let mut got = 0u32;
-                rows.Next(WBEM_INFINITE, &mut row, &mut got).ok()?;
-                let Some(point) = row[0].take() else {
-                    break;
-                };
-                let mut number = VARIANT::default();
-                point.Get(w!("SequenceNumber"), 0, &mut number, None, None)?;
-                let mut text = VARIANT::default();
-                point.Get(w!("Description"), 0, &mut text, None, None)?;
-                if number.Anonymous.Anonymous.vt != VT_I4 {
-                    continue;
-                }
-                let description = if text.Anonymous.Anonymous.vt == VT_BSTR {
-                    text.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
-                } else {
-                    String::new()
-                };
-                out.push((
-                    number.Anonymous.Anonymous.Anonymous.lVal as u32,
-                    description,
-                ));
-            }
-        }
-        Ok(out)
-    };
-    // Made plain data while COM is still started.
-    read().map_err(|e| (e.code().0, e.message()))
+/// Every restore point System Restore lists (WMI's `SystemRestore` class in `ROOT\DEFAULT`),
+/// through the app's one WMI helper (`win32.rs` `wmi`: COM started and ended around it, a time
+/// limit, only plain data out of it).
+fn restore_points() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
+    use mcl_sysinfo::os::Wmi;
+    let rows = super::wmi::query(
+        r"ROOT\DEFAULT",
+        "SELECT SequenceNumber, Description FROM SystemRestore",
+    )?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let Some(Wmi::Int(number)) = row.get("SequenceNumber") else {
+                return None;
+            };
+            let description = match row.get("Description") {
+                Some(Wmi::Text(text)) => text.clone(),
+                _ => String::new(),
+            };
+            Some((u32::try_from(*number).ok()?, description))
+        })
+        .collect())
 }
 
 // ---- Restore points: the helper ----
@@ -3210,21 +3134,22 @@ impl System for Win32System {
     // ---- Restore points ----
 
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
-        use windows::Win32::System::Wmi::{WBEM_E_INVALID_CLASS, WBEM_E_INVALID_NAMESPACE};
+        use mcl_sysinfo::os::WmiError;
         use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
         let unsupported =
             || SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore");
         let listed = || {
-            restore_points().map_err(|(code, message)| {
-                if code == WBEM_E_INVALID_CLASS.0 || code == WBEM_E_INVALID_NAMESPACE.0 {
-                    unsupported()
-                } else {
-                    SysError::new(
-                        ErrorKind::Other,
-                        format!("System Restore's list couldn't be read: {message}"),
-                    )
-                }
-                .with_code(i64::from(code))
+            restore_points().map_err(|e| match e {
+                WmiError::Missing => unsupported(),
+                WmiError::Failed(code) => SysError::new(
+                    ErrorKind::Other,
+                    format!("System Restore's list {}", e.why()),
+                )
+                .with_code(i64::from(code)),
+                _ => SysError::new(
+                    ErrorKind::Other,
+                    format!("System Restore's list: {}", e.why()),
+                ),
             })
         };
         let exe = self.helper.clone().ok_or_else(|| {
