@@ -405,6 +405,8 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         take_keys: true,
     };
     let state = &mut st.custom_lists[tab_ix];
+    // The rows whose names the list's edge cuts: where each name starts, in which style.
+    let mut cut: Vec<(usize, Pos2, text::Style)> = Vec::new();
     let out = list::show(ui, state, &list, |ui, row| {
         let y = row.rect.top() - o.y;
         let Some(&i) = place.get(&row.id) else {
@@ -490,6 +492,10 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
             }
         }
     });
+    // The pointer rests on a cut name: the whole name, over it.
+    if let Some(&(id, pos, style)) = cut.iter().find(|c| Some(c.0) == out.tip) {
+        list::tip(ui, pos, &name(id), style);
+    }
     list::dev(ui, state, "tree", list.id);
     if rows.is_empty() && st.custom.finding_apps() {
         text::draw(
