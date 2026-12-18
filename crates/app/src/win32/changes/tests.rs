@@ -1082,3 +1082,122 @@ impl Probe {
         }
     }
 }
+
+impl System for Probe {
+    fn now(&self) -> std::time::SystemTime {
+        self.sys.now()
+    }
+    fn user_sid(&self) -> SysResult<String> {
+        self.sys.user_sid()
+    }
+    fn reg_value(&self, key: &RegKey, name: &str) -> SysResult<Option<RegValue>> {
+        self.sys.reg_value(key, name)
+    }
+    fn reg_link_on_path(&self, key: &RegKey) -> SysResult<bool> {
+        self.sys.reg_link_on_path(key)
+    }
+    fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>> {
+        self.sys.reg_key(key)
+    }
+    fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()> {
+        self.sys.reg_set_value(key, name, value)
+    }
+    fn reg_delete_value(&mut self, key: &RegKey, name: &str) -> SysResult<()> {
+        self.sys.reg_delete_value(key, name)
+    }
+    fn reg_delete_empty_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.sys.reg_delete_empty_key(key)
+    }
+    fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
+        self.sys.reg_export_key(key)
+    }
+    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        self.sys.reg_delete_key(key)
+    }
+    fn reg_import_key(&mut self, key: &RegKey, tree: &RegTree) -> SysResult<()> {
+        self.sys.reg_import_key(key, tree)
+    }
+    fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
+        self.sys.secure_dir(path)
+    }
+    fn path_info(&self, path: &Path) -> SysResult<Option<mcl_changes::PathInfo>> {
+        self.sys.path_info(path)
+    }
+    fn canonical_path(&self, path: &Path) -> SysResult<PathBuf> {
+        self.sys.canonical_path(path)
+    }
+    fn file_id(&self, path: &Path) -> SysResult<Option<FileId>> {
+        self.sys.file_id(path)
+    }
+    fn link_on_path(&self, path: &Path) -> SysResult<Option<PathBuf>> {
+        self.sys.link_on_path(path)
+    }
+    fn folder_is_empty(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        self.sys.folder_is_empty(path, expected)
+    }
+    fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String> {
+        self.sys.file_security(path, expected)
+    }
+    fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()> {
+        self.before("set_file_security", path);
+        let sddl = match &self.held_as {
+            Some(own) if sddl == HELD_SECURITY => own.as_str(),
+            _ => sddl,
+        };
+        self.sys.set_file_security(path, expected, sddl)
+    }
+    fn move_path(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        expected: FileId,
+        into: FileId,
+    ) -> SysResult<()> {
+        self.before("move_path", from);
+        self.sys.move_path(from, to, expected, into)
+    }
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.before("delete_tree", path);
+        self.sys.delete_tree(path, expected)
+    }
+    fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+        self.before("copy_file", from);
+        self.sys.copy_file(from, to, expected)
+    }
+    fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.before("truncate_file", path);
+        self.sys.truncate_file(path, expected)
+    }
+    fn write_back(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
+        self.before("write_back", to);
+        self.sys.write_back(from, to, expected)
+    }
+    fn service_start(&self, service: &str) -> SysResult<Option<StartType>> {
+        self.sys.service_start(service)
+    }
+    fn set_service_start(&mut self, service: &str, start: StartType) -> SysResult<()> {
+        self.sys.set_service_start(service, start)
+    }
+    fn task_enabled(&self, task: &str) -> SysResult<Option<bool>> {
+        self.sys.task_enabled(task)
+    }
+    fn set_task_enabled(&mut self, task: &str, enabled: bool) -> SysResult<()> {
+        self.sys.set_task_enabled(task, enabled)
+    }
+    fn package(&self, package: &PackageId) -> SysResult<Option<mcl_changes::PackageInfo>> {
+        self.sys.package(package)
+    }
+    fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
+        self.sys.remove_package(package)
+    }
+    fn create_restore_point(&mut self, description: &str) -> SysResult<mcl_changes::RestorePoint> {
+        if self.points {
+            self.sys.create_restore_point(description)
+        } else {
+            Err(SysError::new(
+                ErrorKind::Disabled,
+                "no restore point on the computer the tests run on",
+            ))
+        }
+    }
+}
