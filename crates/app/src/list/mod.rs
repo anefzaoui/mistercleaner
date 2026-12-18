@@ -116,8 +116,9 @@ pub struct ListState {
     /// Development switches (debug builds and the `dev` feature): this row (as shown) is drawn
     /// as under the pointer, for a screenshot of that state without a mouse.
     pub dev_hover: Option<usize>,
-    /// Development switches: open the context menu on the focused row, once.
-    dev_menu: bool,
+    /// Development switches: open the context menu on the focused row, once, as the keys open it
+    /// (its first item lit) or as a right-click does (none lit).
+    dev_menu: Option<bool>,
     /// Development switches: applied (they set the selection once).
     dev_done: bool,
     /// Select the first row once there is one (a page's list that opens on its first row).
@@ -171,7 +172,7 @@ impl ListState {
             typed: String::new(),
             typed_at: 0.0,
             dev_hover: None,
-            dev_menu: false,
+            dev_menu: None,
             dev_done: false,
             select_first: false,
             shown: Vec::new(),
@@ -551,7 +552,8 @@ pub fn show(
     }
 
     // Shift+F10 / the Menu key: the menu under the focused row.
-    if (menu_key || std::mem::take(&mut st.dev_menu)) && !list.menu.is_empty() {
+    let dev_menu = st.dev_menu.take();
+    if (menu_key || dev_menu.is_some()) && !list.menu.is_empty() {
         let at = st.sel.focus_in(list.rows).map_or(g.rows.left_top(), |f| {
             let r = row_rect(f, st.scroll);
             pos2(
@@ -559,7 +561,7 @@ pub fn show(
                 r.bottom().clamp(g.rows.top(), g.rows.bottom()),
             )
         });
-        st.menu = Some(menu::Open::new(at, true));
+        st.menu = Some(menu::Open::new(at, dev_menu.unwrap_or(true)));
     }
 
     // ---- wheel -------------------------------------------------------------------------------

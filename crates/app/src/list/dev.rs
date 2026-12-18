@@ -7,7 +7,9 @@
 //! - `MCL_LIST_HOVER=<row>`: that row drawn as under the pointer;
 //! - `MCL_LIST_KEYS=marks`: the list has the keys and shows its focus mark, as after a key;
 //!   `off`: another control has the keys (the quieter selection);
-//! - `MCL_LIST_MENU=1`: the context menu open on the focused row, the list having the keys;
+//! - `MCL_LIST_MENU=1`: the context menu open on the focused row, the list having the keys, as
+//!   the keys open it (its first item lit); `MCL_LIST_MENU=2`: as a right-click opens it (none
+//!   lit);
 //! - `MCL_LIST_TIP=1`: the whole text of the row `MCL_LIST_HOVER` names, if the page cut it;
 //! - `MCL_LIST_BOX=x0,y0,x1,y1`: a selection box dragged from (x0, y0) to (x1, y1), in window
 //!   points, held there.
@@ -48,7 +50,7 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
             let all = st.shown.clone();
             let picked: Vec<usize> = rows(&spec)
                 .into_iter()
-                .filter_map(|place| all.get(place).copied())
+                .filter(|place| *place < all.len())
                 .collect();
             st.sel.apply(Pick::Clear, &all);
             for r in &picked {
@@ -58,7 +60,11 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
                 st.sel.apply(Pick::Focus(*first), &all);
             }
         }
-        st.dev_menu = switch("MCL_LIST_MENU").as_deref() == Some("1");
+        st.dev_menu = match switch("MCL_LIST_MENU").as_deref() {
+            Some("1") => Some(true),
+            Some("2") => Some(false),
+            _ => None,
+        };
         st.dev_tip = switch("MCL_LIST_TIP").as_deref() == Some("1");
         if let Some([x0, y0, x1, y1]) = switch("MCL_LIST_BOX").and_then(|v| points(&v)) {
             // As a press on blank space and a drag: rows counted from the list's first row.
@@ -71,7 +77,7 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
             st.dev_box = Some(egui::pos2(x1, y1));
             super::take_keys(ui, id);
         }
-        if st.dev_menu || switch("MCL_LIST_KEYS").as_deref() == Some("marks") {
+        if st.dev_menu.is_some() || switch("MCL_LIST_KEYS").as_deref() == Some("marks") {
             // As a right-click or a key does: the list has the keys.
             super::take_keys(ui, id);
         }
