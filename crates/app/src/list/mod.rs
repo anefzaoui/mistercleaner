@@ -601,6 +601,31 @@ pub fn show(
         .dev_hover
         .or_else(|| hover_pos.and_then(|p| row_at(p, st.scroll)))
         .filter(|_| st.menu.is_none());
+    // The pointer resting on a row: after a while, its whole text if the page cut it.
+    let now = ui.input(|i| i.time);
+    let under = hover_pos
+        .and_then(|p| row_at(p, st.scroll))
+        .filter(|_| st.menu.is_none() && st.marquee.is_none())
+        .map(|i| list.rows[i]);
+    let pressed = ui.input(|i| i.pointer.any_down());
+    st.tip = match (under, st.tip) {
+        (Some(id), Some((was, since))) if was == id && !pressed => Some((id, since)),
+        (Some(id), _) => Some((id, now)),
+        (None, _) => None,
+    };
+    out.tip = match st.tip {
+        Some((id, since)) if now - since >= TIP_DELAY => Some(id),
+        Some((_, since)) => {
+            let wait = (TIP_DELAY - (now - since)).max(0.0);
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            None
+        }
+        None => None,
+    };
+    if st.dev_tip {
+        out.tip = hovered.map(|i| list.rows[i]);
+    }
     let caret_shown = keys_used && has_keys;
     let focus_idx = st.sel.focus_in(list.rows);
     let clip = ui.clip_rect();
