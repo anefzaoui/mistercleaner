@@ -1104,3 +1104,18 @@ fn export_tree(h: &RegKeyHandle, name: String, view: u32) -> SysResult<RegTree> 
         volatile: flags & KEY_VOLATILE != 0,
     })
 }
+
+/// The key open as `h` deleted by its handle (`NtDeleteKey`): a link key opened as itself goes as
+/// the link, never what it leads to. It must have no subkeys left.
+fn delete_key_handle(h: &RegKeyHandle) -> SysResult<()> {
+    use windows_sys::Wdk::System::Registry::NtDeleteKey;
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    // SAFETY: an open key, opened with DELETE.
+    let status = unsafe { NtDeleteKey(h.0) };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "a key couldn't be removed"));
+    }
+    Ok(())
+}
