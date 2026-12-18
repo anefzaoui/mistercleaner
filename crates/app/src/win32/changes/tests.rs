@@ -116,3 +116,14 @@ fn rules(top: &Path) -> Rules {
         make: format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"),
     }
 }
+
+/// `sddl` given to `path` as Windows passes rules on (tests: an entry's own rule).
+fn set_rule(path: &Path, sddl: &str) {
+    super::super::set_rule(path, sddl).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
+/// A file or folder's security descriptor as SDDL, read as the system under test reads it.
+fn sddl(sys: &Win32System, path: &Path) -> String {
+    sys.file_security(path, id_of(sys, path))
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
