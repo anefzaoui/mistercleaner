@@ -991,6 +991,8 @@ pub struct LiveReader {
     nets: std::collections::HashMap<u64, (u64, u64)>,
     /// Each network interface's device instance id, read once.
     net_devices: std::collections::HashMap<u64, Option<String>>,
+    /// Drive letters with no media just now, asked again only now and then.
+    not_ready: mcl_sysinfo::live::NotReady,
     last: Option<std::time::Instant>,
 }
 
@@ -1047,6 +1049,7 @@ impl LiveReader {
             gpu_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
             nets: std::collections::HashMap::new(),
             net_devices: std::collections::HashMap::new(),
+            not_ready: mcl_sysinfo::live::NotReady::default(),
             last: None,
         }
     }
