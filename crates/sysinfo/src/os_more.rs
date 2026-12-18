@@ -865,3 +865,45 @@ pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool) -> Vec<Row> {
     rows
 }
 
+/// Windows Update's last check and install, and the servicing stack.
+pub fn update_rows(m: &More, slow: Got<'_, OsSlow>) -> Vec<Row> {
+    let times = slow.get().map(|s| &s.update_times);
+    let one = |label: &str,
+               at: fn(&UpdateTimes) -> (Option<i64>, Option<Stamp>),
+               reg: &Option<String>| {
+        match times {
+            Some(Ok(t)) => match at(t) {
+                (unix, Some(local)) => Row::new(
+                    label,
+                    when(Some(local), unix, m.read_at).unwrap_or_default(),
+                ),
+                _ => row(
+                    label,
+                    reg.clone().map(|r| format!("{r} (UTC)")),
+                    "never, or Windows doesn't say",
+                ),
+            },
+            Some(Err(e)) => row(label, reg.clone().map(|r| format!("{r} (UTC)")), &e.why()),
+            None => row(label, reg.clone().map(|r| format!("{r} (UTC)")), slow.why()),
+        }
+    };
+    vec![
+        one(
+            "Last checked",
+            |t| (t.checked, t.checked_local),
+            &m.update_checked,
+        ),
+        one(
+            "Last installed",
+            |t| (t.installed, t.installed_local),
+            &m.update_installed,
+        ),
+        row(
+            "Servicing stack",
+            m.servicing_stack.clone(),
+            "Windows doesn't say",
+        )
+        .hint("The part of Windows that installs updates; it is updated on its own."),
+    ]
+}
+
