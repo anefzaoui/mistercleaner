@@ -915,6 +915,10 @@ fn win11_more() -> Fake {
         Ok(vec![row(&[
             ("displayName", Wmi::Text("Windows Defender".into())),
             ("productState", Wmi::Int(397_568)),
+            (
+                "pathToSignedProductExe",
+                Wmi::Text("windowsdefender://".into()),
+            ),
         ])]),
     );
     f.wmi.insert(
@@ -1044,6 +1048,10 @@ fn the_os_page_shows_everything_windows_says_about_itself() {
     assert_eq!(
         v("Security", "Antivirus"),
         "Windows Defender: on, up to date"
+    );
+    assert_eq!(
+        icon_of(&p, "Antivirus").as_deref(),
+        Some(r"security:%SystemRoot%\System32\SecurityHealthSystray.exe")
     );
     assert_eq!(v("Security", "Microsoft Defender"), "on");
     assert_eq!(v("Security", "Tamper protection"), "off");
