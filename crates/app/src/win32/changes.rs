@@ -332,3 +332,44 @@ fn stable_ids(h: &OwnedHandle) -> SysResult<bool> {
     let fs = String::from_utf16_lossy(&name[..end]).to_ascii_uppercase();
     Ok(flags & OPEN_BY_FILE_ID != 0 && !fs.starts_with("FAT") && fs != "EXFAT")
 }
+
+/// The identity of the entry open as `h`, as [`System::file_id`] gives it: `FILE_ID_INFO`
+/// (Windows 8 and later), else the 64-bit index and the volume's 32-bit serial (Windows 7);
+/// none where the file system gives no stable id (FAT, exFAT, a network share, an id of zero).
+fn identity(h: &OwnedHandle) -> SysResult<Option<FileId>> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+    };
+    let info = by_handle(h)?;
+    if remote(h) || !stable_ids(h)? {
+        return Ok(None);
+    }
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut ids: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `ids` is the class's structure and outlives the call. Windows 7
+    // doesn't know the class and fails.
+    let got = unsafe {
+        GetFileInformationByHandleEx(
+            h.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut ids).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    } != 0;
+    let (volume, id) = if got {
+        (ids.VolumeSerialNumber, u128::from_le_bytes(ids.FileId.Identifier))
+    } else {
+        (
+            u64::from(info.dwVolumeSerialNumber),
+            (u128::from(info.nFileIndexHigh) << 32) | u128::from(info.nFileIndexLow),
+        )
+    };
+    if id == 0 {
+        return Ok(None);
+    }
+    Ok(Some(FileId {
+        volume,
+        id,
+        links: info.nNumberOfLinks,
+    }))
+}
