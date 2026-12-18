@@ -1009,7 +1009,8 @@ fn a_box_starts_beside_a_rows_content_and_a_click_there_still_selects() {
     let mut h = Harness::new(10);
     h.ends = Some(60.0);
     h.frame(vec![]);
-    h.drag(at_row(1, 0, 120.0), at_row(4, 0, 120.0), 4, Modifiers::NONE);
+    // Back over the names, it selects the rows it reaches.
+    h.drag(at_row(1, 0, 120.0), at_row(4, 0, 40.0), 4, Modifiers::NONE);
     assert_eq!(h.selected(), [1, 2, 3, 4]);
     h.click(at_row(6, 0, 120.0));
     assert_eq!(h.selected(), [6], "a click beside the name selects its row");
@@ -1089,7 +1090,7 @@ fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     h.ends = Some(60.0);
     h.frame(vec![]);
     let from = at_row(2, 0, 120.0);
-    let below = pos2(120.0, TOP + 10.0 * ROW_H + 15.0);
+    let below = pos2(40.0, TOP + 10.0 * ROW_H + 15.0);
     h.frame(vec![Event::PointerMoved(from)]);
     h.press(from, PointerButton::Primary, Modifiers::NONE);
     h.frame(vec![Event::PointerMoved(below)]);
@@ -1105,7 +1106,7 @@ fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
         "down to the last row in view"
     );
     // Back up past the top: it scrolls back.
-    let above = pos2(120.0, TOP - 5.0);
+    let above = pos2(40.0, TOP - 5.0);
     h.frame(vec![Event::PointerMoved(above)]);
     for _ in 0..60 {
         h.frame(vec![]);
