@@ -16,3 +16,55 @@ use super::{Parts, Rules, Win32System};
 
 
 // ---- Helpers ----
+
+/// A name no other test run uses.
+fn unique() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static N: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{:x}-{:x}-{}",
+        nanos,
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// A test's own registry key, `HKCU\Software\MisterCleanerTest\<unique>` (not made yet), removed
+/// with all it holds when the test ends (link keys as links, by the system under test's own
+/// walk: `RegDeleteTreeW` would follow them).
+struct TestKey(RegKey);
+
+impl TestKey {
+    fn new() -> TestKey {
+        TestKey(RegKey::new(
+            RegRoot::CurrentUser,
+            &format!(r"Software\MisterCleanerTest\{}", unique()),
+        ))
+    }
+}
+
+impl Drop for TestKey {
+    fn drop(&mut self) {
+        let mut sys = Win32System::new();
+        match sys.reg_delete_key(&self.0) {
+            Ok(()) => {}
+            Err(e) if e.kind == ErrorKind::NotFound => {}
+            Err(e) => {
+                let left = format!("the test left {} behind: {e}", self.0);
+                if std::thread::panicking() {
+                    eprintln!("{left}");
+                } else {
+                    panic!("{left}");
+                }
+            }
+        }
+        // The shared parent, once no test uses it (another test's key keeps it).
+        let _ = sys.reg_delete_empty_key(&RegKey::new(
+            RegRoot::CurrentUser,
+            r"Software\MisterCleanerTest",
+        ));
+    }
+}
