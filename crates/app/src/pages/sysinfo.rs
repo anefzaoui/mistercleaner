@@ -494,6 +494,7 @@ impl State {
         if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
             self.os.forget(READ_LIMIT);
             self.os_slow.forget(WMI_LIMIT);
+            self.os_updates.forget(UPDATES_LIMIT);
             self.ram.forget(READ_LIMIT);
             self.board.forget(READ_LIMIT);
         }
