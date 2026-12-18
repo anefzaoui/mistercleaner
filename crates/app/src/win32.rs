@@ -1584,8 +1584,11 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         // IsWow64Process2 (Windows 10 1511 on) tells an ARM64 PC that runs x64 programs.
         let mut native = None;
         if let Some(f) = icon::late(c"IsWow64Process2") {
-            type IsWow64Process2 =
-                unsafe extern "system" fn(windows_sys::Win32::Foundation::HANDLE, *mut u16, *mut u16) -> i32;
+            type IsWow64Process2 = unsafe extern "system" fn(
+                windows_sys::Win32::Foundation::HANDLE,
+                *mut u16,
+                *mut u16,
+            ) -> i32;
             // SAFETY: IsWow64Process2 has this signature (wow64apiset.h).
             let f: IsWow64Process2 = unsafe { std::mem::transmute(f) };
             let (mut process, mut machine) = (0u16, 0u16);
@@ -1703,7 +1706,9 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
     fn windows_dir(&self) -> Option<String> {
         use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
         // SAFETY: a buffer of the given length.
-        text_from(520, |p, n| unsafe { GetSystemWindowsDirectoryW(p, n) as i64 })
+        text_from(520, |p, n| unsafe {
+            GetSystemWindowsDirectoryW(p, n) as i64
+        })
     }
 
     fn system_dir(&self) -> Option<String> {
@@ -2098,10 +2103,9 @@ mod wmi {
             let flags =
                 WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
             // SAFETY: a COM call with BSTRs that outlive it.
-            let found: IEnumWbemClassObject = unsafe {
-                services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None)
-            }
-            .map_err(fail)?;
+            let found: IEnumWbemClassObject =
+                unsafe { services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None) }
+                    .map_err(fail)?;
             let deadline = std::time::Instant::now() + WAIT;
             let mut rows = Vec::new();
             while rows.len() < MAX_ROWS {
