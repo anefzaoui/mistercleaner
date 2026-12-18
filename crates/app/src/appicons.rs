@@ -587,9 +587,10 @@ fn open_under(_: &Path, _: &Path) -> Option<std::fs::File> {
 }
 
 /// `rel`, a path a manifest names relative to its folder, joined to `dir`; None when it could
-/// lead out of it: an absolute path or a drive, a UNC or device prefix, a `:` (a drive or a
-/// stream), a `..`. One leading `/` is allowed (Chrome's "/icons/a.png" means the extension's
-/// own root). The joined path, its links resolved, must still be under `dir`.
+/// lead out of it as written: an absolute path or a drive, a UNC or device prefix, a `:` (a
+/// drive or a stream), a `..`. One leading `/` is allowed (Chrome's "/icons/a.png" means the
+/// extension's own root). Where links on the way lead is checked when the file is opened
+/// ([`Root`]), on the handle it is read from.
 pub fn inside(dir: &Path, rel: &str) -> Option<PathBuf> {
     let rel = rel.trim();
     let rel = rel.strip_prefix(['/', '\\']).unwrap_or(rel);
@@ -600,12 +601,7 @@ pub fn inside(dir: &Path, rel: &str) -> Option<PathBuf> {
     {
         return None;
     }
-    let joined = dir.join(rel);
-    let (d, j) = (
-        std::fs::canonicalize(dir).ok()?,
-        std::fs::canonicalize(&joined).ok()?,
-    );
-    j.starts_with(&d).then_some(joined)
+    Some(dir.join(rel))
 }
 
 /// The value of the first `name="…"` attribute in `xml` (a whole attribute name, not the end of
