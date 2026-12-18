@@ -125,3 +125,31 @@ const PROGRAMS: &[Program] = &[
     },
 ];
 
+/// An installed program as its Uninstall entry has it.
+#[derive(Clone, Debug, Default)]
+pub struct Installed {
+    pub name: String,
+    pub display_icon: Option<String>,
+    pub install_location: Option<String>,
+}
+
+/// The programs this PC's Uninstall entries list (win32.rs `icon::uninstall_icons`): read only
+/// for the account this copy runs as ([`Account::own`]), never for a test profile.
+pub fn installed(account: &Account) -> Vec<Installed> {
+    if !account.own {
+        return Vec::new();
+    }
+    #[cfg(windows)]
+    let all = crate::win32::icon::uninstall_icons()
+        .into_iter()
+        .map(|u| Installed {
+            name: u.name,
+            display_icon: u.display_icon,
+            install_location: u.install_location,
+        })
+        .collect();
+    #[cfg(not(windows))]
+    let all = Vec::new();
+    all
+}
+
