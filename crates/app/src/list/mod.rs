@@ -234,3 +234,12 @@ pub fn show(
         st.sel.retain(list.rows);
     }
 
+    let resp = ui.interact(g.area, list.id, Sense::click());
+    let pass = ui.ctx().cumulative_frame_nr();
+    // Shown again after a gap (the page was opened): the main list takes the keys, as a
+    // dialog's first control does.
+    if list.take_keys && st.drawn.is_none_or(|d| d + 1 < pass) {
+        focus(ui, list.id);
+    }
+    st.drawn = Some(pass);
+
