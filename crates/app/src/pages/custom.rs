@@ -607,6 +607,24 @@ fn cells(f: &Finding) -> Vec<String> {
     ]
 }
 
+/// The results' header cells (Item, Size, Files, Registry): the band above the line under the
+/// titles, split between the columns; the number columns end 16 px right of their titles, for
+/// the sort chevron, and move left with them while the scroll bar shows (`shift`).
+fn result_columns(o: Pos2, shift: f32) -> [crate::list::Column; 4] {
+    let cell = |x0: f32, x1: f32| crate::list::Column {
+        rect: Rect::from_min_max(o + vec2(x0, RES_HEAD_TOP), o + vec2(x1, RES_TOP - 4.0)),
+        sortable: true,
+    };
+    [
+        cell(331.0, COL_SIZE - 90.0 - shift),
+        cell(COL_SIZE - 90.0 - shift, COL_SIZE + 16.0 - shift),
+        cell(COL_SIZE + 16.0 - shift, COL_FILES + 16.0 - shift),
+        cell(COL_FILES + 16.0 - shift, 997.0 - shift),
+    ]
+}
+
+}
+
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
 
