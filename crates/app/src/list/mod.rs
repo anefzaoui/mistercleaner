@@ -38,7 +38,9 @@ pub use dev::dev;
 pub use menu::Command;
 pub use selection::{Pick, Selection};
 
-use egui::{Color32, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Ui, pos2, vec2};
+use egui::{
+    Color32, Event, EventFilter, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Ui, pos2, vec2,
+};
 
 use crate::theme;
 
@@ -728,6 +730,51 @@ fn on_top(ui: &Ui, p: Pos2) -> bool {
     ui.ctx()
         .layer_id_at(p)
         .is_none_or(|top| top == ui.layer_id())
+}
+
+/// Where list `list`'s rows' content ends, kept from one frame to the next.
+fn ends_key(list: Id) -> Id {
+    list.with("row-ends")
+}
+
+/// The lists drawn so far (their ids), so a page's main list leaves Ctrl+A to another list that
+/// has the keys.
+fn known(ctx: &egui::Context) -> Vec<Id> {
+    ctx.data(|d| d.get_temp::<Vec<Id>>(Id::unique("mcl-lists")))
+        .unwrap_or_default()
+}
+
+fn remember(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| {
+        let all = d.get_temp_mut_or_default::<Vec<Id>>(Id::unique("mcl-lists"));
+        if !all.contains(&id) {
+            all.push(id);
+        }
+    });
+}
+
+/// A row's whole text `text`, which the page cut short, in a tip laid over the cut text (its
+/// first letter at `at`, in `style`), as Windows shows a list's cut names: drawn above
+/// everything, not taking the pointer, kept inside the window.
+pub fn tip(ui: &Ui, at: Pos2, text: &str, style: crate::text::Style) {
+    let t = theme::get();
+    let w = crate::text::width(ui, text, style);
+    let screen = ui.ctx().content_rect();
+    let size = vec2(w + 8.0, 18.0);
+    let min = pos2(
+        (at.x - 4.0).min(screen.max.x - size.x).max(screen.min.x),
+        at.y - 2.0,
+    );
+    let r = Rect::from_min_size(min, size);
+    egui::Area::new(Id::unique("mcl-list-tip"))
+        .order(Order::Tooltip)
+        .fixed_pos(min)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            crate::widgets::fill_px(ui, r, t.border);
+            crate::widgets::fill_px(ui, r.shrink(1.0), t.content_bg);
+            crate::text::draw(ui, min + vec2(4.0, 2.0), text, style, t.text, t.content_bg);
+        });
 }
 
 /// Gives list `id` the keys (a tab of its page was clicked, the page opened on it).
