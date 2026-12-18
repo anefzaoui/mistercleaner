@@ -1170,10 +1170,10 @@ fn missing(e: &std::io::Error) -> bool {
 /// made in the folder held before it, with `make`'s rule; one made at the same moment by another
 /// copy is taken and judged as any other.
 ///
-/// `step` is called with each path once it is held (tests: something tried meanwhile). The
-/// handle given is the last folder's, opened with a link not followed and not yet judged
-/// ([`hold_with`] does). Refused: why, in words for the log, and whether only because something
-/// on the way was open in another program that doesn't share it ([`busy`]).
+/// `step` is called with each path once it is held and, before the last, judged (tests: something
+/// tried meanwhile). The handle given is the last folder's, opened with a link not followed and not
+/// yet judged ([`hold_with`] does). Refused: why, in words for the log, and whether only because
+/// something on the way was open in another program that doesn't share it ([`busy`]).
 fn walk(
     dir: &std::path::Path,
     make: Option<&str>,
@@ -1238,7 +1238,6 @@ fn walk(
             opened => opened,
         }
         .map_err(|e| reached(&shown, last, &e))?;
-        step(&at);
         let next = if last {
             next
         } else {
@@ -1276,6 +1275,7 @@ fn walk(
                 }
             }
         };
+        step(&at);
         way.push(std::mem::replace(&mut here, next));
     }
     drop(way);
