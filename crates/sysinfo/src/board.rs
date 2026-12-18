@@ -1119,17 +1119,23 @@ pub fn page(f: &BoardFacts) -> Page {
                 ]
             })
             .collect();
-        sec = sec.table(Table::new(
-            vec![
-                Column::new("Slot"),
-                Column::new("Type"),
-                Column::new("Width").hint("Lanes (x16) or bits it carries."),
-                Column::new("Use"),
-                Column::new("Length"),
-                Column::new("Bus:dev.fn").hint("Where the card in it sits, as the firmware says."),
-            ],
-            rows,
-        ));
+        sec = sec.table(
+            Table::new(
+                vec![
+                    Column::new("Slot"),
+                    Column::new("Type"),
+                    Column::new("Width")
+                        .right()
+                        .hint("Lanes (x16) or bits it carries."),
+                    Column::new("Use"),
+                    Column::new("Length"),
+                    Column::new("Bus:dev.fn")
+                        .hint("Where the card in it sits, as the firmware says."),
+                ],
+                rows,
+            )
+            .source(FIRMWARE),
+        );
     }
     sections.push(sec);
 
