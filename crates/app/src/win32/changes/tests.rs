@@ -127,3 +127,37 @@ fn sddl(sys: &Win32System, path: &Path) -> String {
     sys.file_security(path, id_of(sys, path))
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
+
+/// Every file and folder under `dir` (itself included) with what a change must keep: its path
+/// below `dir`, content, attributes, write time and security descriptor. Links are listed as
+/// links, never entered.
+fn snapshot(sys: &Win32System, dir: &Path) -> Vec<(PathBuf, Vec<u8>, u32, u64, String)> {
+    use std::os::windows::fs::MetadataExt;
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(p) = todo.pop() {
+        let meta = std::fs::symlink_metadata(&p).unwrap();
+        let link = meta.file_attributes() & 0x400 != 0;
+        let content = if meta.is_file() && !link {
+            std::fs::read(&p).unwrap()
+        } else {
+            Vec::new()
+        };
+        if meta.is_dir() && !link {
+            for e in std::fs::read_dir(&p).unwrap() {
+                todo.push(e.unwrap().path());
+            }
+        }
+        out.push((
+            p.strip_prefix(dir).unwrap().to_owned(),
+            content,
+            meta.file_attributes(),
+            meta.last_write_time(),
+            sddl(sys, &p),
+        ));
+    }
+    out.sort();
+    out
+}
+
+// ---- Paths ----
