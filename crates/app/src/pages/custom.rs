@@ -1018,17 +1018,9 @@ mod tests {
             events,
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ctx, |ui| {
-                    custom(
-                        ui,
-                        Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0)),
-                        st,
-                    );
-                });
-        });
+        // The content area, as the window gives it to the page.
+        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
+        let _ = ctx.run_ui(input, |ui| custom(ui, area, st));
     }
 
     /// A left click at `p`: pressed in one frame, let go in the next (egui's click).
