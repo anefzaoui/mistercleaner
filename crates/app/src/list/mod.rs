@@ -243,3 +243,19 @@ pub fn show(
     }
     st.drawn = Some(pass);
 
+    // The menu first: a press outside it closes it and goes no further (its click neither).
+    if let Some(open) = &st.menu
+        && let Some(rect) = open.rect
+        && ui.input(|i| i.pointer.any_pressed())
+        && ui
+            .input(|i| i.pointer.press_origin())
+            .is_some_and(|p| !rect.contains(p))
+    {
+        st.menu = None;
+        st.swallow = true;
+    }
+    let eaten = st.swallow;
+    if st.swallow && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+        st.swallow = false;
+    }
+
