@@ -1399,6 +1399,48 @@ mod tests {
         assert!(group.iter().all(|i| !ticks(&st)[*i]), "all off");
     }
 
+    /// #110: the tree stretches with the window. A row below where the reference's tree ends
+    /// answers a click in a taller window, and not at the reference's size (the space under its
+    /// tree is the left column's background there).
+    #[cfg(windows)]
+    #[test]
+    fn a_taller_window_shows_more_of_the_tree() {
+        // The first row whose middle is under the reference's tree, and its middle.
+        let row = ((TREE_BOTTOM - TREE_TOP) / ROW_H).ceil() as usize;
+        let y = TREE_TOP + row as f32 * ROW_H + ROW_H / 2.0;
+        let at = pos2(item_layout(false).text + 10.0, y);
+        for (client, reached) in [(vec2(1008.0, 669.0), false), (vec2(1400.0, 900.0), true)] {
+            let ctx = egui::Context::default();
+            let mut st = PageState::default();
+            frame_in(&ctx, &mut st, client, None, Vec::new());
+            let rows = st.custom.rows(Tab::Windows).0.to_vec();
+            assert!(rows.len() > row, "{} rows", rows.len());
+            let keys = tree_keys(&rows);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            frame_in(
+                &ctx,
+                &mut st,
+                client,
+                None,
+                vec![egui::Event::PointerMoved(at), button(true)],
+            );
+            frame_in(&ctx, &mut st, client, None, vec![button(false)]);
+            let picked = st.custom_lists[0].sel.ids_in(&keys);
+            assert_eq!(
+                picked.contains(&keys[row]),
+                reached,
+                "row {row} at y {y} in a {}x{} window: selected {picked:?}",
+                client.x,
+                client.y
+            );
+        }
+    }
+
     /// #112: Space ticks the selected rows (all on if any is off), the arrows move the selection,
     /// and the context menu's group commands tick a whole group.
     #[cfg(windows)]
