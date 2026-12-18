@@ -533,13 +533,20 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         t.text,
         bg,
     );
-    // The report, to read, select and copy.
-    let bottom = r.max.y - PAD - BUTTON.1;
-    let notes_top = bottom - 12.0 - 36.0;
-    let report = Rect::from_min_max(at(PAD, 136.0), pos2(r.max.x - PAD, notes_top - 8.0));
-    report_box(ui, report, &offer.report.text);
-    // What else the person needs to know.
+    // What else the person needs to know, under the report.
     let mut notes = Vec::new();
+    match offer.unopened {
+        Some(Opened::Link) => notes.push(
+            "Your browser couldn't be opened from here: copy the link and paste it into your browser."
+                .to_owned(),
+        ),
+        Some(Opened::Folder) => notes.push(format!(
+            "The folder couldn't be opened from here. It is {}",
+            offer.folder().display()
+        )),
+        None => {}
+    }
+    let cut_note = notes.len();
     if offer.cut {
         notes.push(format!(
             "Too long for a link: only its start is filled in. Please attach {} to the issue.",
