@@ -855,10 +855,11 @@ pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool) -> Vec<Row> {
             "not for programs on Windows 7 (Internet Explorer's own only)",
         )
     } else {
-        row(
+        // Neither set: Windows' default, which is on (a value, not a missing one).
+        Row::new(
             "SmartScreen",
-            smartscreen_text(m.smartscreen.as_deref(), m.smartscreen_policy),
-            "on (the default)",
+            smartscreen_text(m.smartscreen.as_deref(), m.smartscreen_policy)
+                .unwrap_or_else(|| "on (the default)".into()),
         )
         .hint("Windows' check of programs downloaded from the internet.")
     });
