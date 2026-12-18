@@ -113,7 +113,9 @@ open-source projects that already do the job. Start with [README.md](../../READM
 3. **Pixel-exact UI.** Every window matches its reference screen pixel for pixel at 100 % scale:
    sizes, positions, colours and fonts come from the measured spec ([docs/spec/](../../docs/spec/)),
    never from a guess. A visible change is checked side by side with the reference (the
-   `verify` skill).
+   `verify` skill). One exception: System Info, and every section added after it, follows
+   Mister Cleaner's own design (the app's palette, fonts and components, light and dark) and
+   is checked against that design, not against a reference screen.
 4. Windows-only calls live in `crates/app/src/win32.rs`; the rest of the workspace is safe Rust
    (`unsafe_code = "deny"`). Test programs that have to crash or attach on purpose (such as
    `crashy`) may use `unsafe` in the functions that do it, each marked `#[allow(unsafe_code)]`

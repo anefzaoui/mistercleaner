@@ -2289,6 +2289,7 @@ dependencies = [
  "mcl-cleaners",
  "mcl-crash",
  "mcl-ipc",
+ "mcl-sysinfo",
  "mcl-version",
  "raw-window-handle",
  "serde_json",
@@ -2364,6 +2365,10 @@ dependencies = [
  "tempfile",
  "tracing",
 ]
+
+[[package]]
+name = "mcl-sysinfo"
+version = "0.1.0"
 
 [[package]]
 name = "mcl-update"

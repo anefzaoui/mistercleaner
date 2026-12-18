@@ -1,0 +1,288 @@
+//! What a System Info category shows: a page of sections, each a list of rows (a label and a
+//! value), chip lists (short facts) and tables. The app draws any page with one view; a new
+//! category only builds its [`Page`].
+
+/// One category's page.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Page {
+    /// The category's id (`cpu`, `summary`...), as nav.rs names it.
+    pub id: String,
+    pub title: String,
+    pub sections: Vec<Section>,
+}
+
+/// A group of facts under a heading; the view can fold it.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Section {
+    pub title: String,
+    /// A category whose icon the heading shows (Summary's blocks), by its id.
+    pub icon: Option<String>,
+    pub items: Vec<Item>,
+}
+
+/// One fact or group of facts in a section.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Item {
+    Row(Row),
+    Chips(Chips),
+    Table(Table),
+}
+
+/// A label and its value.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Row {
+    pub label: String,
+    pub value: String,
+    /// The value is not a fact but why there is none ("not available without a driver"): drawn
+    /// dimmed.
+    pub missing: bool,
+    /// A short plain-language explanation of the label, shown on hover.
+    pub hint: Option<String>,
+    /// The category this row opens when its label is clicked (Summary), by its id.
+    pub link: Option<String>,
+    /// Identifies this PC or its owner (a serial number, an address): masked in copies when the
+    /// user hides identifying details.
+    pub private: bool,
+    /// The item's own icon, as Windows shows it (#87): an [`icon`] key the app turns into a
+    /// picture. Never part of a copy.
+    pub icon: Option<String>,
+    /// A share to show as a bar beside the value (0 to 1): memory in use, space used, load.
+    pub bar: Option<f32>,
+}
+
+/// Keys for an item's own icon, read from Windows at run time: a device by its instance id
+/// (`device:`), a device class by its GUID (`class:`, the icon Device Manager shows for that
+/// class), or a drive letter by its kind of drive (`volume:fixed:C:\`).
+pub mod icon {
+    /// Display adapters.
+    pub const DISPLAY: &str = "class:4d36e968-e325-11ce-bfc1-08002be10318";
+    /// Disk drives.
+    pub const DISK: &str = "class:4d36e967-e325-11ce-bfc1-08002be10318";
+    /// Optical drives.
+    pub const CDROM: &str = "class:4d36e965-e325-11ce-bfc1-08002be10318";
+    /// Processors.
+    pub const PROCESSOR: &str = "class:50127dc3-0f36-415e-a6cc-4cb3be910b65";
+    /// Network adapters.
+    pub const NET: &str = "class:4d36e972-e325-11ce-bfc1-08002be10318";
+
+    /// One device, by its instance id ("SCSI\Disk&Ven_...").
+    pub fn device(instance: &str) -> String {
+        format!("device:{instance}")
+    }
+
+    /// A drive letter ("C:") on a kind of drive.
+    pub fn volume(letter: &str, kind: crate::live::DriveKind) -> String {
+        format!("volume:{}:{letter}\\", kind.name())
+    }
+}
+
+/// Short facts shown as chips after a label (instruction sets, features).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Chips {
+    pub label: String,
+    pub hint: Option<String>,
+    pub chips: Vec<Chip>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Chip {
+    pub text: String,
+    /// What the chip's state is: a plain fact, or a feature that is on or off.
+    pub state: ChipState,
+    pub hint: Option<String>,
+    /// Identifies this PC or its owner (a network's name): masked in copies when the user hides
+    /// identifying details, like a private [`Row`].
+    pub private: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ChipState {
+    #[default]
+    Plain,
+    On,
+    Off,
+}
+
+/// Rows of cells under column headings (one row per core, per module...).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Table {
+    pub columns: Vec<Column>,
+    pub rows: Vec<Vec<String>>,
+    /// Cells that identify this PC or its owner, as (row in `rows`, column): masked in copies
+    /// when the user hides identifying details, like a private [`Row`]. A whole column of them
+    /// is marked on the [`Column`] instead.
+    pub private: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Column {
+    pub title: String,
+    pub hint: Option<String>,
+    /// Numbers line up on the right.
+    pub right: bool,
+    /// Every cell under it identifies this PC or its owner (a module's serial number, an
+    /// address): masked in copies when the user hides identifying details. Never the heading.
+    pub private: bool,
+}
+
+/// What a row says when the fact needs a kernel driver, which Mister Cleaner doesn't install.
+pub const NEEDS_DRIVER: &str = "not available without a driver";
+
+impl Row {
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Row {
+        Row {
+            label: label.into(),
+            value: value.into(),
+            ..Row::default()
+        }
+    }
+
+    /// A row whose value says why the fact isn't there.
+    pub fn missing(label: impl Into<String>, why: impl Into<String>) -> Row {
+        Row {
+            missing: true,
+            ..Row::new(label, why)
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Row {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn link(mut self, page: impl Into<String>) -> Row {
+        self.link = Some(page.into());
+        self
+    }
+
+    pub fn private(mut self) -> Row {
+        self.private = true;
+        self
+    }
+
+    pub fn bar(mut self, share: f32) -> Row {
+        self.bar = Some(share.clamp(0.0, 1.0));
+        self
+    }
+
+    pub fn icon(mut self, key: impl Into<String>) -> Row {
+        self.icon = Some(key.into());
+        self
+    }
+}
+
+impl Chip {
+    pub fn plain(text: impl Into<String>) -> Chip {
+        Chip {
+            text: text.into(),
+            ..Chip::default()
+        }
+    }
+
+    pub fn on_off(text: impl Into<String>, on: bool) -> Chip {
+        Chip {
+            text: text.into(),
+            state: if on { ChipState::On } else { ChipState::Off },
+            ..Chip::default()
+        }
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Chip {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn private(mut self) -> Chip {
+        self.private = true;
+        self
+    }
+
+    /// The chip as copied: its text, with "(off)" after a feature that is off.
+    pub fn copy_text(&self) -> String {
+        match self.state {
+            ChipState::Off => format!("{} (off)", self.text),
+            _ => self.text.clone(),
+        }
+    }
+}
+
+impl Column {
+    pub fn new(title: impl Into<String>) -> Column {
+        Column {
+            title: title.into(),
+            ..Column::default()
+        }
+    }
+
+    pub fn right(mut self) -> Column {
+        self.right = true;
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<String>) -> Column {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    pub fn private(mut self) -> Column {
+        self.private = true;
+        self
+    }
+}
+
+impl Table {
+    pub fn new(columns: Vec<Column>, rows: Vec<Vec<String>>) -> Table {
+        Table {
+            columns,
+            rows,
+            ..Table::default()
+        }
+    }
+
+    /// Marks the cell in row `r` (of `rows`) and column `c` as identifying.
+    pub fn private_cell(mut self, r: usize, c: usize) -> Table {
+        self.private.push((r, c));
+        self
+    }
+
+    /// Whether the cell in row `r` (of `rows`) and column `c` identifies this PC or its owner.
+    pub fn is_private(&self, r: usize, c: usize) -> bool {
+        self.columns.get(c).is_some_and(|col| col.private) || self.private.contains(&(r, c))
+    }
+}
+
+impl Section {
+    pub fn new(title: impl Into<String>) -> Section {
+        Section {
+            title: title.into(),
+            ..Section::default()
+        }
+    }
+
+    pub fn row(mut self, row: Row) -> Section {
+        self.items.push(Item::Row(row));
+        self
+    }
+
+    pub fn chips(mut self, label: impl Into<String>, chips: Vec<Chip>) -> Section {
+        self.items.push(Item::Chips(Chips {
+            label: label.into(),
+            hint: None,
+            chips,
+        }));
+        self
+    }
+
+    pub fn table(mut self, table: Table) -> Section {
+        self.items.push(Item::Table(table));
+        self
+    }
+
+    /// Gives the last chip list a hint (an explanation of its label).
+    pub fn chips_hint(mut self, hint: impl Into<String>) -> Section {
+        if let Some(Item::Chips(c)) = self.items.last_mut() {
+            c.hint = Some(hint.into());
+        }
+        self
+    }
+}

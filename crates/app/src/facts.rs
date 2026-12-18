@@ -1,0 +1,1418 @@
+//! One view for every System Info category (#77): it draws any [`Page`] of mcl-sysinfo as
+//! foldable sections of label/value rows, chips and tables, in the app's own palette and fonts,
+//! and lets people take the facts away: a copy button on each row (on hover), on each section
+//! and for the page; a mouse selection across rows and sections; Ctrl+A and Ctrl+C; a context
+//! menu (copy the value, the row, the section, the page; select all); hover explanations of
+//! technical terms; and a switch that hides identifying details from copies.
+//!
+//! Text is egui's (the app's Segoe UI at 12 px, as its buttons and headings), so it can be
+//! measured to the character for selection, and it stays sharp at every display scale. The
+//! selection is our own (mcl-sysinfo's select.rs), over the page's pieces of text in reading
+//! order: egui's own label selection can't select a whole page from Ctrl+A or the menu, and
+//! copies in its own layout, not ours.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use egui::text::CCursor;
+use egui::{
+    Align2, Color32, CornerRadius, Event, Galley, Id, Key, Modifiers, Order, Pos2, Rect, Sense,
+    Stroke, StrokeKind, Ui, pos2, vec2,
+};
+use mcl_sysinfo::copy::{self, Piece};
+use mcl_sysinfo::select::{Caret, Selection};
+use mcl_sysinfo::{ChipState, Item, Page};
+
+use crate::theme;
+use crate::widgets::{self as w, bold, font};
+
+const PAD: f32 = 16.0;
+/// The page's title band, above the scrolled sections.
+const HEAD_H: f32 = 48.0;
+const SB_W: f32 = 10.0;
+const CARD_GAP: f32 = 12.0;
+const CARD_HEAD: f32 = 30.0;
+const ROW_H: f32 = 22.0;
+const CHIP_H: f32 = 20.0;
+const CHIP_PITCH: f32 = 26.0;
+const TEXT_PX: f32 = 12.0;
+const TITLE_PX: f32 = 16.0;
+/// The room a row keeps on its right for its copy button.
+const ROW_BUTTON: f32 = 36.0;
+/// The room an item's own icon takes before its value: 16 px and a gap.
+const ICON_ROOM: f32 = 22.0;
+/// A share's bar: its size, and the room it takes after a value.
+const BAR_W: f32 = 120.0;
+const BAR_H: f32 = 8.0;
+const BAR_ROOM: f32 = BAR_W + 16.0;
+
+/// What the view keeps between frames.
+pub struct View {
+    page: String,
+    /// How many pieces of text the page had last frame.
+    pieces: usize,
+    scroll: f32,
+    folded: HashSet<(String, usize)>,
+    sel: Option<Selection>,
+    dragging: bool,
+    menu: Option<Menu>,
+    /// "Copied" and when it was said (seconds of egui's clock).
+    flash: Option<(String, f64)>,
+    /// Copies mask identifying details (serial numbers, addresses).
+    pub hide_private: bool,
+    thumb_grab: Option<f32>,
+    demo: Demo,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View {
+            page: String::new(),
+            pieces: 0,
+            scroll: 0.0,
+            folded: HashSet::new(),
+            sel: None,
+            dragging: false,
+            menu: None,
+            flash: None,
+            hide_private: true,
+            thumb_grab: None,
+            demo: Demo::from_env(),
+        }
+    }
+}
+
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied` and
+/// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
+/// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
+/// would.
+#[derive(Default, Clone)]
+struct Demo {
+    scroll: Option<f32>,
+    select: bool,
+    menu: bool,
+    hover: bool,
+    hint: bool,
+    copied: bool,
+    applied: HashSet<String>,
+}
+
+impl Demo {
+    fn from_env() -> Demo {
+        if !(cfg!(debug_assertions) || cfg!(feature = "dev")) {
+            return Demo::default();
+        }
+        let v = std::env::var("MCL_FACTS_DEMO").unwrap_or_default();
+        let has = |k: &str| v.split(',').any(|p| p.trim() == k);
+        Demo {
+            scroll: std::env::var("MCL_FACTS_SCROLL")
+                .ok()
+                .and_then(|s| s.trim().parse().ok()),
+            select: has("select"),
+            menu: has("menu"),
+            hover: has("hover"),
+            hint: has("hint"),
+            copied: has("copied"),
+            applied: HashSet::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    /// A row, chip list or table row: the piece under the pointer (if any), its item, and the
+    /// table row.
+    Item {
+        piece: Option<usize>,
+        s: usize,
+        i: usize,
+        row: Option<usize>,
+    },
+    Section(usize),
+    Page,
+}
+
+struct Menu {
+    pos: Pos2,
+    target: Target,
+    /// The frame it opened on: that frame's press doesn't close it.
+    frame: u64,
+}
+
+/// A piece of text placed on the page (content coordinates: from the scrolled area's top-left).
+struct Run {
+    piece: usize,
+    pos: Pos2,
+    galley: Arc<Galley>,
+}
+
+enum HotKind {
+    Header,
+    Row {
+        i: usize,
+        label: Rect,
+        hint: Option<String>,
+        link: Option<String>,
+    },
+    Chip {
+        i: usize,
+        hint: Option<String>,
+    },
+    TableRow {
+        i: usize,
+        r: usize,
+    },
+    Column {
+        hint: Option<String>,
+    },
+}
+
+struct Hot {
+    s: usize,
+    rect: Rect,
+    kind: HotKind,
+}
+
+enum Paint {
+    Fill(Rect, Color32),
+    Border(Rect, Color32),
+    Line(Pos2, Pos2, Color32),
+    Chip(Rect, ChipState),
+    Arrow(Pos2, bool),
+    Icon(Rect, String),
+    /// A listed item's own icon, before its value (#87), by its key.
+    ItemIcon(Rect, String),
+    HintMark(Pos2),
+    /// A share of a whole (a disk's used space, memory in use, a load), after a value.
+    Bar(Rect, f32),
+}
+
+struct Layout {
+    runs: Vec<Run>,
+    hots: Vec<Hot>,
+    paints: Vec<Paint>,
+    /// Each section's card and its header.
+    cards: Vec<(usize, Rect, Rect)>,
+    height: f32,
+}
+
+fn piece_index(page: &Page) -> HashMap<Piece, usize> {
+    copy::pieces(page)
+        .into_iter()
+        .enumerate()
+        .map(|(n, (p, _))| (p, n))
+        .collect()
+}
+
+/// Lays the page out for a scrolled area `width` wide.
+fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> Layout {
+    let t = theme::get();
+    let idx = piece_index(page);
+    let p = ui.painter();
+    let text = |s: &str, c: Color32| p.layout_no_wrap(s.to_string(), font(TEXT_PX), c);
+    let mut l = Layout {
+        runs: Vec::new(),
+        hots: Vec::new(),
+        paints: Vec::new(),
+        cards: Vec::new(),
+        height: 0.0,
+    };
+    // One label column for the whole page, wide enough for its longest label.
+    let label_w = page
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter_map(|it| match it {
+            Item::Row(r) => Some((r.label.as_str(), r.hint.is_some())),
+            Item::Chips(c) => Some((c.label.as_str(), c.hint.is_some())),
+            Item::Table(_) => None,
+        })
+        .map(|(lab, hint)| text(lab, t.panel_dim).size().x + if hint { 18.0 } else { 0.0 })
+        .fold(0.0f32, f32::max);
+    let label_w = (label_w + 24.0).clamp(140.0, 300.0).round();
+    let (x0, x1) = (PAD, (width - PAD).round());
+    let vx = x0 + 16.0 + label_w;
+    let mut y = 0.0;
+    for (s, sec) in page.sections.iter().enumerate() {
+        let top = y;
+        let head = Rect::from_min_max(pos2(x0, y), pos2(x1, y + CARD_HEAD));
+        l.paints.push(Paint::Fill(head, t.left_bg));
+        let open = !folded(s);
+        l.paints
+            .push(Paint::Arrow(pos2(x0 + 14.0, y + CARD_HEAD / 2.0), open));
+        let mut tx = x0 + 26.0;
+        if let Some(icon) = &sec.icon {
+            l.paints.push(Paint::Icon(
+                Rect::from_min_size(pos2(tx, y + 7.0), vec2(16.0, 16.0)),
+                icon.clone(),
+            ));
+            tx += 22.0;
+        }
+        let g = p.layout_no_wrap(sec.title.clone(), bold(TEXT_PX), t.text);
+        let ty = (y + (CARD_HEAD - g.size().y) / 2.0).round();
+        l.runs.push(Run {
+            piece: idx[&Piece::Heading(s)],
+            pos: pos2(tx, ty),
+            galley: g,
+        });
+        l.hots.push(Hot {
+            s,
+            rect: head,
+            kind: HotKind::Header,
+        });
+        y += CARD_HEAD;
+        if open {
+            l.paints
+                .push(Paint::Line(pos2(x0, y - 0.5), pos2(x1, y - 0.5), t.border));
+            y += 4.0;
+            let first_paint = l.paints.len();
+            for (i, item) in sec.items.iter().enumerate() {
+                match item {
+                    Item::Row(r) => {
+                        let lc = if r.link.is_some() {
+                            t.group_text
+                        } else {
+                            t.panel_dim
+                        };
+                        let lg = text(&r.label, lc);
+                        // A missing value's sentence is read too: the labels' grey, 4.5:1 on
+                        // a row and a hovered row (theme.rs tests).
+                        let vc = if r.missing { t.panel_dim } else { t.panel_text };
+                        // A listed item's own icon goes before its value.
+                        let ix = if r.icon.is_some() { ICON_ROOM } else { 0.0 };
+                        // A share's bar follows its value.
+                        let bx = if r.bar.is_some() { BAR_ROOM } else { 0.0 };
+                        let vg = p.layout(
+                            r.value.clone(),
+                            font(TEXT_PX),
+                            vc,
+                            (x1 - ROW_BUTTON - vx - ix - bx).max(60.0),
+                        );
+                        let h = ROW_H.max(vg.size().y + 7.0).max(lg.size().y + 7.0).round();
+                        let pad = ((ROW_H - lg.size().y) / 2.0).round();
+                        let label = Rect::from_min_size(pos2(x0 + 16.0, y + pad), lg.size());
+                        if r.hint.is_some() {
+                            l.paints
+                                .push(Paint::HintMark(pos2(label.max.x + 10.0, y + ROW_H / 2.0)));
+                        }
+                        l.runs.push(Run {
+                            piece: idx[&Piece::Label(s, i)],
+                            pos: label.min,
+                            galley: lg,
+                        });
+                        if let Some(key) = &r.icon {
+                            l.paints.push(Paint::ItemIcon(
+                                Rect::from_min_size(
+                                    pos2(vx, (y + (ROW_H - 16.0) / 2.0).round()),
+                                    vec2(16.0, 16.0),
+                                ),
+                                key.clone(),
+                            ));
+                        }
+                        if let Some(share) = r.bar {
+                            l.paints.push(Paint::Bar(
+                                Rect::from_min_size(
+                                    pos2(
+                                        (vx + ix + vg.size().x + 12.0).round(),
+                                        (y + (ROW_H - BAR_H) / 2.0).round(),
+                                    ),
+                                    vec2(BAR_W, BAR_H),
+                                ),
+                                share,
+                            ));
+                        }
+                        l.runs.push(Run {
+                            piece: idx[&Piece::Value(s, i)],
+                            pos: pos2(vx + ix, y + pad),
+                            galley: vg,
+                        });
+                        l.hots.push(Hot {
+                            s,
+                            rect: Rect::from_min_max(pos2(x0 + 1.0, y), pos2(x1 - 1.0, y + h)),
+                            kind: HotKind::Row {
+                                i,
+                                label: label.expand2(vec2(2.0, 2.0)).union(Rect::from_center_size(
+                                    pos2(label.max.x + 8.0, y + ROW_H / 2.0),
+                                    vec2(12.0, 12.0),
+                                )),
+                                hint: r.hint.clone(),
+                                link: r.link.clone(),
+                            },
+                        });
+                        y += h;
+                    }
+                    Item::Chips(c) => {
+                        let lg = text(&c.label, t.panel_dim);
+                        let pad = ((ROW_H - lg.size().y) / 2.0).round();
+                        let label = Rect::from_min_size(pos2(x0 + 16.0, y + pad), lg.size());
+                        if c.hint.is_some() {
+                            l.paints
+                                .push(Paint::HintMark(pos2(label.max.x + 10.0, y + ROW_H / 2.0)));
+                        }
+                        l.runs.push(Run {
+                            piece: idx[&Piece::Label(s, i)],
+                            pos: label.min,
+                            galley: lg,
+                        });
+                        let (mut cx, mut cy) = (vx, y + 1.0);
+                        for (k, chip) in c.chips.iter().enumerate() {
+                            let col = if chip.state == ChipState::Off {
+                                t.panel_dim
+                            } else {
+                                t.text
+                            };
+                            let g = text(&chip.text, col);
+                            let cw = (g.size().x + 16.0).round();
+                            if cx + cw > x1 - ROW_BUTTON && cx > vx {
+                                cx = vx;
+                                cy += CHIP_PITCH;
+                            }
+                            let rect = Rect::from_min_size(pos2(cx, cy), vec2(cw, CHIP_H));
+                            l.paints.push(Paint::Chip(rect, chip.state));
+                            l.runs.push(Run {
+                                piece: idx[&Piece::Chip(s, i, k)],
+                                pos: pos2(cx + 8.0, (cy + (CHIP_H - g.size().y) / 2.0).round()),
+                                galley: g,
+                            });
+                            l.hots.push(Hot {
+                                s,
+                                rect,
+                                kind: HotKind::Chip {
+                                    i,
+                                    hint: chip.hint.clone(),
+                                },
+                            });
+                            cx += cw + 6.0;
+                        }
+                        let h = (cy - y) + CHIP_PITCH;
+                        // Under the chips, so a chip's own hover wins.
+                        let at = l.hots.len() - c.chips.len();
+                        l.hots.insert(
+                            at,
+                            Hot {
+                                s,
+                                rect: Rect::from_min_max(pos2(x0 + 1.0, y), pos2(x1 - 1.0, y + h)),
+                                kind: HotKind::Row {
+                                    i,
+                                    label: label.expand2(vec2(2.0, 2.0)).union(
+                                        Rect::from_center_size(
+                                            pos2(label.max.x + 8.0, y + ROW_H / 2.0),
+                                            vec2(12.0, 12.0),
+                                        ),
+                                    ),
+                                    hint: c.hint.clone(),
+                                    link: None,
+                                },
+                            },
+                        );
+                        y += h;
+                    }
+                    Item::Table(tb) => {
+                        y += 4.0;
+                        let tx = x0 + 16.0;
+                        let heads: Vec<Arc<Galley>> = tb
+                            .columns
+                            .iter()
+                            .map(|c| text(&c.title, t.panel_dim))
+                            .collect();
+                        let cells: Vec<Vec<Arc<Galley>>> = tb
+                            .rows
+                            .iter()
+                            .map(|r| {
+                                (0..tb.columns.len())
+                                    .map(|c| {
+                                        text(r.get(c).map_or("", String::as_str), t.panel_text)
+                                    })
+                                    .collect()
+                            })
+                            .collect();
+                        let widths: Vec<f32> = (0..tb.columns.len())
+                            .map(|c| {
+                                let w = cells
+                                    .iter()
+                                    .map(|r| r[c].size().x)
+                                    .fold(heads[c].size().x, f32::max);
+                                (w + 20.0).round()
+                            })
+                            .collect();
+                        let right = (tx + widths.iter().sum::<f32>()).min(x1 - 16.0);
+                        let hrow = Rect::from_min_max(pos2(tx, y), pos2(right, y + 24.0));
+                        l.paints.push(Paint::Fill(hrow, t.left_bg));
+                        l.paints.push(Paint::Line(
+                            pos2(tx, hrow.max.y - 0.5),
+                            pos2(right, hrow.max.y - 0.5),
+                            t.border,
+                        ));
+                        let mut place = |row: usize, gs: &[Arc<Galley>], top: f32, h: f32| {
+                            let mut cx = tx;
+                            for (c, g) in gs.iter().enumerate() {
+                                let gx = if tb.columns[c].right {
+                                    cx + widths[c] - 10.0 - g.size().x
+                                } else {
+                                    cx + 10.0
+                                };
+                                l.runs.push(Run {
+                                    piece: idx[&Piece::Cell(s, i, row, c)],
+                                    pos: pos2(gx.round(), (top + (h - g.size().y) / 2.0).round()),
+                                    galley: g.clone(),
+                                });
+                                cx += widths[c];
+                            }
+                        };
+                        place(0, &heads, y, 24.0);
+                        let mut cx = tx;
+                        for (c, col) in tb.columns.iter().enumerate() {
+                            l.hots.push(Hot {
+                                s,
+                                rect: Rect::from_min_size(pos2(cx, y), vec2(widths[c], 24.0)),
+                                kind: HotKind::Column {
+                                    hint: col.hint.clone(),
+                                },
+                            });
+                            cx += widths[c];
+                        }
+                        y += 24.0;
+                        for (r, gs) in cells.iter().enumerate() {
+                            place(r + 1, gs, y, ROW_H);
+                            l.hots.push(Hot {
+                                s,
+                                rect: Rect::from_min_max(pos2(tx, y), pos2(right, y + ROW_H)),
+                                kind: HotKind::TableRow { i, r: r + 1 },
+                            });
+                            y += ROW_H;
+                        }
+                        y += 4.0;
+                    }
+                }
+            }
+            // A section's bars start at one x, after its longest value, room allowing.
+            let bars = first_paint..l.paints.len();
+            let start = l.paints[bars.clone()]
+                .iter()
+                .filter_map(|p| match p {
+                    Paint::Bar(rc, _) => Some(rc.min.x),
+                    _ => None,
+                })
+                .fold(f32::MIN, f32::max);
+            for p in &mut l.paints[bars] {
+                if let Paint::Bar(rc, _) = p
+                    && start + BAR_W <= x1 - ROW_BUTTON
+                {
+                    *rc = Rect::from_min_size(pos2(start, rc.min.y), rc.size());
+                }
+            }
+            y += 6.0;
+        }
+        let card = Rect::from_min_max(pos2(x0, top), pos2(x1, y));
+        l.paints.push(Paint::Border(card, t.border));
+        l.cards.push((s, card, head));
+        y += CARD_GAP;
+    }
+    l.height = y;
+    l
+}
+
+/// The characters `range` covers in `galley`, as rectangles (one per row it spans).
+fn range_rects(galley: &Galley, range: std::ops::Range<usize>) -> Vec<Rect> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for row in &galley.rows {
+        let n = row.char_count_including_newline().0;
+        let (a, b) = (range.start.max(start), range.end.min(start + n));
+        if a < b {
+            let x0 = if a == start {
+                row.rect().min.x
+            } else {
+                galley.pos_from_cursor(CCursor::new(a)).min.x
+            };
+            let x1 = if b == start + n {
+                row.rect().max.x
+            } else {
+                galley.pos_from_cursor(CCursor::new(b)).min.x
+            };
+            out.push(Rect::from_min_max(
+                pos2(x0, row.rect().min.y),
+                pos2(x1, row.rect().max.y),
+            ));
+        }
+        start += n;
+    }
+    out
+}
+
+/// The place in the text nearest to `p` (content coordinates).
+fn hit(l: &Layout, p: Pos2) -> Option<Caret> {
+    let key = |r: &Run| {
+        let rect = Rect::from_min_size(r.pos, r.galley.size());
+        let dy = if p.y < rect.min.y - 3.0 {
+            rect.min.y - p.y
+        } else if p.y > rect.max.y + 3.0 {
+            p.y - rect.max.y
+        } else {
+            0.0
+        };
+        let dx = if p.x < rect.min.x {
+            rect.min.x - p.x
+        } else if p.x > rect.max.x {
+            p.x - rect.max.x
+        } else {
+            0.0
+        };
+        (dy, dx)
+    };
+    let run = l.runs.iter().min_by(|a, b| {
+        key(a)
+            .partial_cmp(&key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    let c = run.galley.cursor_from_pos(p - run.pos);
+    Some(Caret::new(run.piece, c.index.0))
+}
+
+/// What the page asks of its caller.
+pub enum Asked {
+    /// A Summary line was clicked: open this category.
+    Open(String),
+}
+
+fn snap(r: Rect) -> Rect {
+    Rect::from_min_max(r.min.round(), r.max.round())
+}
+
+/// Draws `page` over `r` and handles its input. `icon` gives a category's 16 px icon by id;
+/// `item_icon` what the shared icon layer (appicons.rs) needs to find a listed item's own icon,
+/// by the item's key.
+pub fn show(
+    ui: &mut Ui,
+    r: Rect,
+    page: &Page,
+    v: &mut View,
+    icon: &dyn Fn(&str) -> Option<&'static crate::icons::Icon>,
+    item_icon: &dyn Fn(&str) -> Option<crate::appicons::Known>,
+) -> Option<Asked> {
+    let t = theme::get();
+    let ctx = ui.ctx().clone();
+    let now = ui.input(|i| i.time);
+    let frame = ctx.cumulative_frame_nr();
+    let pieces = copy::pieces(page);
+    // Another page, or this one grown (the CPU read arrived): a selection's places no longer
+    // point at the same text.
+    if v.page != page.id || v.pieces != pieces.len() {
+        if v.page != page.id {
+            v.scroll = 0.0;
+        }
+        v.page = page.id.clone();
+        v.pieces = pieces.len();
+        v.sel = None;
+        v.menu = None;
+        v.dragging = false;
+    }
+    w::fill_px(ui, r, t.content_bg);
+    let mut asked = None;
+    let copy_to = |text: String, what: &str, v: &mut View| {
+        ctx.copy_text(text);
+        v.flash = Some((format!("Copied {what}"), now));
+    };
+
+    // ---- The title band: title, the identifying-details switch, Copy page ----
+    w::text(
+        ui,
+        r.min + vec2(PAD, 14.0),
+        &page.title,
+        bold(TITLE_PX),
+        t.text,
+    );
+    let copy_page =
+        Rect::from_min_size(pos2(r.max.x - PAD - 90.0, r.min.y + 12.0), vec2(90.0, 24.0));
+    if w::button(ui, copy_page, "Copy page", false, true).clicked() {
+        let text = copy::page_text(page, v.hide_private);
+        copy_to(text, "the page", v);
+    }
+    let toggle_text = "Hide identifying details in copies";
+    let tg = ui
+        .painter()
+        .layout_no_wrap(toggle_text.into(), font(TEXT_PX), t.text);
+    let tx = copy_page.min.x - 16.0 - tg.size().x;
+    let boxr = Rect::from_min_size(pos2(tx - 18.0, r.min.y + 18.0), vec2(12.0, 12.0));
+    let toggle = Rect::from_min_max(
+        boxr.min - vec2(2.0, 4.0),
+        pos2(copy_page.min.x - 12.0, boxr.max.y + 4.0),
+    );
+    let tr = ui.interact(toggle, ui.scope_id().with("facts-hide"), Sense::click());
+    if tr.clicked() {
+        v.hide_private = !v.hide_private;
+    }
+    w::fill_px(ui, boxr, t.box_border);
+    w::fill_px(ui, boxr.shrink(1.0), t.box_fill);
+    if v.hide_private {
+        tick(ui, boxr, t.tick);
+    }
+    ui.painter().galley(
+        pos2(tx, (boxr.center().y - tg.size().y / 2.0).round()),
+        tg,
+        t.text,
+    );
+    if tr.hovered() {
+        tooltip(
+            ui,
+            tr.rect.left_bottom() + vec2(0.0, 4.0),
+            "Copies show [hidden] in place of serial numbers, addresses and other details that identify this PC. The page itself still shows them.",
+        );
+    }
+    if v.demo.copied && v.demo.applied.insert(format!("copied:{}", page.id)) {
+        v.flash = Some(("Copied the page".into(), now));
+    }
+    if let Some((msg, at)) = &v.flash {
+        let left = now - at;
+        if left < 1.6 || v.demo.copied {
+            let g = ui
+                .painter()
+                .layout_no_wrap(msg.clone(), font(TEXT_PX), t.panel_dim);
+            let x = boxr.min.x - 20.0 - g.size().x;
+            ui.painter().galley(
+                pos2(x, (boxr.center().y - g.size().y / 2.0).round()),
+                g,
+                t.panel_dim,
+            );
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        } else if !v.demo.copied {
+            v.flash = None;
+        }
+    }
+
+    // ---- The scrolled sections ----
+    let view = Rect::from_min_max(
+        pos2(r.min.x, r.min.y + HEAD_H),
+        pos2(r.max.x - SB_W, r.max.y),
+    );
+    let folded_now: HashSet<usize> = v
+        .folded
+        .iter()
+        .filter(|(id, _)| *id == page.id)
+        .map(|(_, s)| *s)
+        .collect();
+    let l = layout(ui, page, view.width(), &|s| folded_now.contains(&s));
+    let max_scroll = (l.height - view.height()).max(0.0);
+    if let Some(at) = v.demo.scroll
+        && v.demo
+            .applied
+            // Again whenever the page grows (live values arrive after the first frame).
+            .insert(format!("scroll:{}:{}", page.id, l.height.round()))
+    {
+        v.scroll = at;
+    }
+    v.scroll = v.scroll.clamp(0.0, max_scroll);
+    let origin = |v: &View| pos2(view.min.x, view.min.y - v.scroll.round());
+    let pointer = ui.input(|i| i.pointer.hover_pos());
+    let over_view = pointer.is_some_and(|p| view.contains(p)) && v.menu.is_none();
+
+    // Wheel.
+    if over_view {
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        if wheel != 0.0 {
+            v.scroll = (v.scroll - wheel).clamp(0.0, max_scroll);
+        }
+    }
+    let o = origin(v);
+    let to_screen = |p: Pos2| p + o.to_vec2();
+
+    // Selection by dragging anywhere in the sections (buttons and links take clicks only).
+    let vp = ui.interact(
+        view,
+        ui.scope_id().with("facts-view"),
+        Sense::click_and_drag(),
+    );
+    let content = |p: Pos2| p - o.to_vec2();
+    if vp.drag_started_by(egui::PointerButton::Primary)
+        && let Some(start) = ui.input(|i| i.pointer.press_origin())
+    {
+        let shift = ui.input(|i| i.modifiers.shift);
+        if let Some(c) = hit(&l, content(start)) {
+            v.sel = Some(match v.sel {
+                Some(s) if shift => Selection {
+                    anchor: s.anchor,
+                    focus: c,
+                },
+                _ => Selection::at(c),
+            });
+            v.dragging = true;
+        }
+    }
+    if v.dragging {
+        if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
+            if let (Some(sel), Some(c)) = (v.sel.as_mut(), hit(&l, content(p))) {
+                sel.focus = c;
+            }
+            // Past the top or bottom: scroll along.
+            let step = if p.y < view.min.y {
+                -(view.min.y - p.y).min(40.0) / 2.0
+            } else if p.y > view.max.y {
+                (p.y - view.max.y).min(40.0) / 2.0
+            } else {
+                0.0
+            };
+            if step != 0.0 {
+                v.scroll = (v.scroll + step).clamp(0.0, max_scroll);
+                ctx.request_repaint();
+            }
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            v.dragging = false;
+        }
+    }
+    // A click anywhere in the sections (on a row too, which takes the click) lets go of the
+    // selection, or with Shift extends it; a double click selects the piece under it.
+    let (clicked, double) = ui.input(|i| {
+        (
+            i.pointer.button_clicked(egui::PointerButton::Primary),
+            i.pointer
+                .button_double_clicked(egui::PointerButton::Primary),
+        )
+    });
+    if (clicked || double) && over_view && !v.dragging {
+        let shift = ui.input(|i| i.modifiers.shift);
+        let at = pointer.and_then(|p| hit(&l, content(p)));
+        v.sel = match (v.sel, at) {
+            (_, Some(c)) if double => {
+                let len = pieces[c.piece].1.chars().count();
+                Some(Selection {
+                    anchor: Caret::new(c.piece, 0),
+                    focus: Caret::new(c.piece, len),
+                })
+            }
+            (Some(s), Some(c)) if shift => Some(Selection {
+                anchor: s.anchor,
+                focus: c,
+            }),
+            _ => None,
+        };
+    }
+
+    // Keys: Ctrl+A selects the page, Ctrl+C copies the selection, Escape lets go.
+    let texts: Vec<&str> = pieces.iter().map(|(_, s)| s.as_str()).collect();
+    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+        v.sel = Some(Selection::all(&texts));
+    }
+    if ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)))
+        && let Some(sel) = v.sel
+        && !sel.is_empty()
+    {
+        copy_to(sel.text(page, v.hide_private), "the selection", v);
+    }
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        if v.menu.is_some() {
+            v.menu = None;
+        } else {
+            v.sel = None;
+        }
+    }
+
+    // The hot areas: hover, the copy buttons, folding, links, hints, the context menu.
+    let mut hovered_row: Option<(usize, Rect)> = None;
+    let mut row_button: Option<(Rect, bool)> = None;
+    let mut hint_shown: Option<(Pos2, String)> = None;
+    let demo_hover = if v.demo.hover || v.demo.hint {
+        l.hots
+            .iter()
+            .position(|h| matches!(&h.kind, HotKind::Row { hint: Some(_), .. }))
+    } else {
+        None
+    };
+    let mut context: Option<Target> = None;
+    for (n, h) in l.hots.iter().enumerate() {
+        let rect = Rect::from_min_max(to_screen(h.rect.min), to_screen(h.rect.max));
+        if !rect.intersects(view) {
+            continue;
+        }
+        let id = ui.scope_id().with(("facts-hot", n));
+        let resp = ui.interact(rect.intersect(view), id, Sense::click());
+        let forced = demo_hover == Some(n);
+        let hovered = (resp.hovered() && !v.dragging) || forced;
+        match &h.kind {
+            HotKind::Header => {
+                if resp.clicked() {
+                    let key = (page.id.clone(), h.s);
+                    if !v.folded.remove(&key) {
+                        v.folded.insert(key);
+                    }
+                }
+                if resp.secondary_clicked() {
+                    context = Some(Target::Section(h.s));
+                }
+                // The section's copy button, always shown (when the header is in view).
+                let b = Rect::from_min_size(
+                    pos2(rect.max.x - 70.0, rect.min.y + 5.0),
+                    vec2(62.0, 20.0),
+                );
+                if view.contains_rect(b) {
+                    let br = ui.interact(b, id.with("copy"), Sense::click());
+                    copy_button(ui, b, Some("Copy"), br.hovered());
+                    if br.clicked() {
+                        let text = copy::section_text(page, h.s, v.hide_private);
+                        copy_to(text, "the section", v);
+                    }
+                }
+            }
+            HotKind::Row {
+                i,
+                label,
+                hint,
+                link,
+            } => {
+                if hovered {
+                    hovered_row = Some((n, rect.intersect(view)));
+                    let b = Rect::from_min_size(
+                        pos2(rect.max.x - 28.0, rect.min.y + 2.0),
+                        vec2(20.0, 18.0),
+                    );
+                    if view.contains_rect(b) {
+                        let br = ui.interact(b, id.with("copy"), Sense::click());
+                        if br.clicked() {
+                            let text = copy::item_text(page, h.s, *i, v.hide_private);
+                            copy_to(text, "the line", v);
+                        }
+                        // Drawn after the row's background and text (below).
+                        row_button = Some((b, br.hovered() || (forced && v.demo.hover)));
+                    }
+                }
+                let lab = Rect::from_min_max(to_screen(label.min), to_screen(label.max));
+                let lr = ui.interact(lab, id.with("label"), Sense::click());
+                if let Some(link) = link {
+                    if lr.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if lr.clicked() {
+                        asked = Some(Asked::Open(link.clone()));
+                    }
+                }
+                if let Some(hint) = hint
+                    && (lr.hovered() || (forced && v.demo.hint))
+                {
+                    hint_shown = Some((lab.left_bottom() + vec2(0.0, 6.0), hint.clone()));
+                }
+                if resp.secondary_clicked() || lr.secondary_clicked() {
+                    context = Some(Target::Item {
+                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        s: h.s,
+                        i: *i,
+                        row: None,
+                    });
+                }
+            }
+            HotKind::Chip { i, hint } => {
+                if let Some(hint) = hint
+                    && resp.hovered()
+                {
+                    hint_shown = Some((rect.left_bottom() + vec2(0.0, 6.0), hint.clone()));
+                }
+                if resp.secondary_clicked() {
+                    context = Some(Target::Item {
+                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        s: h.s,
+                        i: *i,
+                        row: None,
+                    });
+                }
+            }
+            HotKind::TableRow { i, r } => {
+                if hovered {
+                    hovered_row = Some((n, rect.intersect(view)));
+                }
+                if resp.secondary_clicked() {
+                    context = Some(Target::Item {
+                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        s: h.s,
+                        i: *i,
+                        row: Some(*r),
+                    });
+                }
+            }
+            HotKind::Column { hint } => {
+                if let Some(hint) = hint
+                    && resp.hovered()
+                {
+                    hint_shown = Some((rect.left_bottom() + vec2(0.0, 4.0), hint.clone()));
+                }
+            }
+        }
+    }
+    if vp.secondary_clicked() && context.is_none() {
+        context = Some(Target::Page);
+    }
+    if let (Some(target), Some(p)) = (context, pointer) {
+        v.menu = Some(Menu {
+            pos: p,
+            target,
+            frame,
+        });
+    }
+
+    // Demo states (dev builds): a selection from the first row with an explanation (else the
+    // first row), then a menu on it.
+    if (v.demo.select || v.demo.menu)
+        && v.demo
+            .applied
+            .insert(format!("sel:{}:{}", page.id, pieces.len()))
+    {
+        // From the middle of the first row with a hint's label to the middle of the value
+        // three rows on.
+        let row = |h: &Hot| matches!(h.kind, HotKind::Row { .. });
+        if let Some(n) = l
+            .hots
+            .iter()
+            .position(|h| matches!(h.kind, HotKind::Row { hint: Some(_), .. }))
+            .or_else(|| l.hots.iter().position(row))
+            && let HotKind::Row { i, .. } = l.hots[n].kind
+        {
+            let s = l.hots[n].s;
+            let start = piece_index(page)[&Piece::Label(s, i)];
+            let end = (start + 7).min(pieces.len() - 1);
+            v.sel = Some(Selection {
+                anchor: Caret::new(start, 2),
+                focus: Caret::new(end, pieces[end].1.chars().count() / 2),
+            });
+            if v.demo.menu
+                && let Some(h) = l.hots.get(n + 2)
+                && let HotKind::Row { i: mi, .. } = h.kind
+            {
+                v.menu = Some(Menu {
+                    pos: to_screen(h.rect.center()),
+                    target: Target::Item {
+                        piece: None,
+                        s: h.s,
+                        i: mi,
+                        row: None,
+                    },
+                    frame,
+                });
+            }
+        }
+    }
+
+    // ---- Paint the sections, clipped to the scrolled area ----
+    let painter = ui.painter().with_clip_rect(view.intersect(ui.clip_rect()));
+    for pnt in &l.paints {
+        if let Paint::Fill(rc, c) = pnt {
+            painter.rect_filled(snap(rc.translate(o.to_vec2())), 0.0, *c);
+        }
+    }
+    if let Some((_, rect)) = hovered_row {
+        painter.rect_filled(rect, 0.0, t.left_bg);
+    }
+    for pnt in &l.paints {
+        match pnt {
+            Paint::Fill(..) => {}
+            Paint::Border(rc, c) => {
+                painter.rect_stroke(
+                    snap(rc.translate(o.to_vec2())),
+                    0.0,
+                    Stroke::new(1.0, *c),
+                    StrokeKind::Inside,
+                );
+            }
+            Paint::Line(a, b, c) => {
+                painter.line_segment([to_screen(*a), to_screen(*b)], Stroke::new(1.0, *c));
+            }
+            Paint::Chip(rc, state) => {
+                let rc = snap(rc.translate(o.to_vec2()));
+                let (fill, border) = match state {
+                    ChipState::Plain => (t.left_bg, t.border),
+                    ChipState::On => (t.tint, t.accent),
+                    ChipState::Off => (t.content_bg, t.border),
+                };
+                painter.rect_filled(rc, CornerRadius::same(10), fill);
+                painter.rect_stroke(
+                    rc,
+                    CornerRadius::same(10),
+                    Stroke::new(1.0, border),
+                    StrokeKind::Inside,
+                );
+            }
+            Paint::Arrow(c, open) => arrow(&painter, to_screen(*c), *open, t.arrow),
+            Paint::Icon(rc, id) => {
+                let at = snap(rc.translate(o.to_vec2()));
+                if let Some(ic) = icon(id)
+                    && view.contains_rect(at)
+                {
+                    crate::icons::draw(ui, ic, at, Color32::WHITE);
+                }
+            }
+            Paint::ItemIcon(rc, key) => {
+                // Drawn whole or not at all, as the category icons are: the icon layer draws
+                // unclipped.
+                let at = snap(rc.translate(o.to_vec2()));
+                if let Some(k) = item_icon(key)
+                    && view.contains_rect(at)
+                {
+                    crate::appicons::draw(ui, &k, at);
+                }
+            }
+            Paint::HintMark(c) => hint_mark(&painter, to_screen(*c), t.text_dim),
+            Paint::Bar(rc, share) => {
+                // The track in the app's scroll-bar colour, outlined so it shows on white; the
+                // used part in the accent.
+                let rc = snap(rc.translate(o.to_vec2()));
+                painter.rect_filled(rc, CornerRadius::same(2), t.track);
+                let used = rc.width() * share.clamp(0.0, 1.0);
+                if used >= 1.0 {
+                    painter.rect_filled(
+                        Rect::from_min_size(rc.min, vec2(used.round(), rc.height())),
+                        CornerRadius::same(2),
+                        t.accent,
+                    );
+                }
+                painter.rect_stroke(
+                    rc,
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, t.border),
+                    StrokeKind::Inside,
+                );
+            }
+        }
+    }
+    // The selection, under its text.
+    if let Some(sel) = v.sel {
+        for run in &l.runs {
+            let len = run.galley.text().chars().count();
+            if let Some(range) = sel.range(run.piece, len) {
+                for rc in range_rects(&run.galley, range) {
+                    painter.rect_filled(
+                        rc.translate(to_screen(run.pos).to_vec2()),
+                        0.0,
+                        t.text_select,
+                    );
+                }
+            }
+        }
+    }
+    for run in &l.runs {
+        let at = to_screen(run.pos);
+        if at.y > view.max.y || at.y + run.galley.size().y < view.min.y {
+            continue;
+        }
+        painter.galley(at, run.galley.clone(), t.text);
+    }
+    if let Some((rect, hov)) = row_button {
+        copy_button(ui, rect, None, hov);
+    }
+
+    // The scroll bar.
+    if max_scroll > 0.0 {
+        let track = Rect::from_min_max(pos2(view.max.x, view.min.y), pos2(r.max.x, r.max.y));
+        w::fill_px(ui, track, t.track);
+        let th = (track.height() * view.height() / l.height).max(24.0);
+        let span = track.height() - th;
+        let ty = track.min.y + span * v.scroll / max_scroll;
+        let thumb = Rect::from_min_size(pos2(track.min.x + 2.0, ty), vec2(SB_W - 4.0, th));
+        let sr = ui.interact(
+            track,
+            ui.scope_id().with("facts-sb"),
+            Sense::click_and_drag(),
+        );
+        if sr.drag_started()
+            && let Some(p) = sr.interact_pointer_pos()
+        {
+            v.thumb_grab = Some(if thumb.contains(p) {
+                p.y - thumb.min.y
+            } else {
+                th / 2.0
+            });
+        }
+        if let (Some(grab), Some(p)) = (v.thumb_grab, sr.interact_pointer_pos())
+            && sr.dragged()
+        {
+            v.scroll =
+                ((p.y - grab - track.min.y) / span.max(1.0) * max_scroll).clamp(0.0, max_scroll);
+        }
+        if sr.drag_stopped() {
+            v.thumb_grab = None;
+        }
+        ui.painter()
+            .rect_filled(snap(thumb), CornerRadius::same(3), t.thumb);
+    }
+
+    // The hover explanation and the context menu, above everything.
+    if let Some((at, text)) = hint_shown
+        && v.menu.is_none()
+    {
+        tooltip(ui, at, &text);
+    }
+    if let Some(menu) = v.menu.take() {
+        let (open, copied) = context_menu(ui, page, &texts, menu, v, frame);
+        v.menu = open;
+        if let Some((text, what)) = copied {
+            copy_to(text, what, v);
+        }
+    }
+    asked
+}
+
+/// The piece of text right under `p`, if any.
+fn piece_at(l: &Layout, p: Pos2) -> Option<usize> {
+    l.runs
+        .iter()
+        .find(|r| {
+            Rect::from_min_size(r.pos, r.galley.size())
+                .expand(2.0)
+                .contains(p)
+        })
+        .map(|r| r.piece)
+}
+
+/// What a menu item copied: the text, and what it was ("the row").
+type Copied = Option<(String, &'static str)>;
+
+/// The context menu at `menu.pos`: returns it again while it stays open, and what an item
+/// copied.
+fn context_menu(
+    ui: &Ui,
+    page: &Page,
+    texts: &[&str],
+    menu: Menu,
+    v: &mut View,
+    frame: u64,
+) -> (Option<Menu>, Copied) {
+    let t = theme::get();
+    let hide = v.hide_private;
+    let has_sel = v.sel.is_some_and(|s| !s.is_empty());
+    let pieces = copy::pieces(page);
+    // (label, enabled, what it does)
+    enum Do {
+        CopySel,
+        Value(usize),
+        Row(usize, usize, Option<usize>),
+        Section(usize),
+        Page,
+        SelectAll,
+    }
+    let mut items: Vec<(&str, Option<Do>)> = Vec::new();
+    if has_sel {
+        items.push(("Copy selection", Some(Do::CopySel)));
+    }
+    let (value, row, section) = match menu.target {
+        Target::Item { piece, s, i, row } => {
+            // The value: the piece under the pointer, else the row's value.
+            let value = piece
+                .filter(|&n| !matches!(pieces[n].0, Piece::Label(..)))
+                .or_else(|| pieces.iter().position(|(p, _)| *p == Piece::Value(s, i)));
+            (value, Some((s, i, row)), Some(s))
+        }
+        Target::Section(s) => (None, None, Some(s)),
+        Target::Page => (None, None, None),
+    };
+    items.push(("Copy value", value.map(Do::Value)));
+    items.push(("Copy row", row.map(|(s, i, r)| Do::Row(s, i, r))));
+    items.push(("Copy section", section.map(Do::Section)));
+    items.push(("Copy page", Some(Do::Page)));
+    items.push(("", None));
+    items.push(("Select all", Some(Do::SelectAll)));
+
+    let (iw, ih) = (180.0, 24.0);
+    let h: f32 = items
+        .iter()
+        .map(|(l, _)| if l.is_empty() { 9.0 } else { ih })
+        .sum::<f32>()
+        + 8.0;
+    let screen = ui.ctx().content_rect();
+    let mut pos = menu.pos;
+    pos.x = pos.x.min(screen.max.x - iw - 4.0);
+    pos.y = pos.y.min(screen.max.y - h - 4.0);
+    let rect = Rect::from_min_size(pos, vec2(iw, h));
+    let mut result: Option<Copied> = None;
+    egui::Area::new(Id::unique("facts-menu"))
+        .order(Order::Foreground)
+        .fixed_pos(pos)
+        .show(ui.ctx(), |ui| {
+            let p = ui.painter();
+            p.rect_filled(
+                rect.translate(vec2(2.0, 2.0)),
+                0.0,
+                Color32::from_black_alpha(40),
+            );
+            p.rect_filled(rect, 0.0, t.content_bg);
+            p.rect_stroke(rect, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
+            let mut y = rect.min.y + 4.0;
+            for (n, (label, act)) in items.iter().enumerate() {
+                if label.is_empty() {
+                    p.line_segment(
+                        [
+                            pos2(rect.min.x + 8.0, y + 4.5),
+                            pos2(rect.max.x - 8.0, y + 4.5),
+                        ],
+                        Stroke::new(1.0, t.border),
+                    );
+                    y += 9.0;
+                    continue;
+                }
+                let ir = Rect::from_min_size(pos2(rect.min.x + 1.0, y), vec2(iw - 2.0, ih));
+                let resp = ui.interact(ir, Id::unique(("facts-menu-item", n)), Sense::click());
+                let on = act.is_some();
+                let hot = on && resp.hovered();
+                if hot {
+                    p.rect_filled(ir, 0.0, t.select);
+                }
+                let fg = if hot {
+                    t.select_text
+                } else if on {
+                    t.text
+                } else {
+                    t.text_dim
+                };
+                p.text(
+                    pos2(ir.min.x + 12.0, ir.center().y),
+                    Align2::LEFT_CENTER,
+                    *label,
+                    font(TEXT_PX),
+                    fg,
+                );
+                if let Some(act) = act
+                    && resp.clicked()
+                {
+                    result = Some(match act {
+                        Do::CopySel => v.sel.map(|s| (s.text(page, hide), "the selection")),
+                        Do::Value(n) => {
+                            Some((copy::piece_text(page, pieces[*n].0, hide), "the value"))
+                        }
+                        Do::Row(s, i, None) => {
+                            Some((copy::item_text(page, *s, *i, hide), "the line"))
+                        }
+                        Do::Row(s, i, Some(r)) => {
+                            Some((copy::table_row_text(page, *s, *i, *r, hide), "the line"))
+                        }
+                        Do::Section(s) => Some((copy::section_text(page, *s, hide), "the section")),
+                        Do::Page => Some((copy::page_text(page, hide), "the page")),
+                        Do::SelectAll => {
+                            v.sel = Some(Selection::all(texts));
+                            None
+                        }
+                    });
+                }
+                y += ih;
+            }
+        });
+    if let Some(copied) = result {
+        // An item was chosen: the menu closes.
+        return (None, copied);
+    }
+    // A press anywhere else closes it (not the press that opened it).
+    let pressed = ui.input(|i| i.pointer.any_pressed());
+    let inside = ui
+        .input(|i| i.pointer.interact_pos())
+        .is_some_and(|p| rect.contains(p));
+    if pressed && !inside && frame != menu.frame {
+        return (None, None);
+    }
+    (Some(menu), None)
+}
+
+/// A small copy button: two overlapping sheets, with a label when there is room.
+fn copy_button(ui: &Ui, r: Rect, label: Option<&str>, hovered: bool) {
+    let t = theme::get();
+    let p = ui.painter();
+    if hovered {
+        p.rect_filled(r, CornerRadius::same(3), t.button_hover_bg);
+        p.rect_stroke(
+            r,
+            CornerRadius::same(3),
+            Stroke::new(1.0, t.button_hover_border),
+            StrokeKind::Inside,
+        );
+    }
+    let c = if hovered { t.text } else { t.text_dim };
+    let left = r.min.x + 6.0;
+    let top = (r.center().y - 6.0).round();
+    let back = Rect::from_min_size(pos2(left + 3.0, top), vec2(8.0, 9.0));
+    let front = Rect::from_min_size(pos2(left, top + 3.0), vec2(8.0, 9.0));
+    p.rect_stroke(snap(back), 0.0, Stroke::new(1.0, c), StrokeKind::Inside);
+    p.rect_filled(
+        snap(front),
+        0.0,
+        if hovered {
+            t.button_hover_bg
+        } else {
+            t.left_bg
+        },
+    );
+    p.rect_stroke(snap(front), 0.0, Stroke::new(1.0, c), StrokeKind::Inside);
+    if let Some(label) = label {
+        p.text(
+            pos2(left + 17.0, r.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            font(TEXT_PX),
+            c,
+        );
+    }
+}
+
+/// A fold arrow: pointing right when folded, down when open.
+fn arrow(p: &egui::Painter, c: Pos2, open: bool, col: Color32) {
+    let pts = if open {
+        vec![
+            c + vec2(-4.0, -2.0),
+            c + vec2(4.0, -2.0),
+            c + vec2(0.0, 3.0),
+        ]
+    } else {
+        vec![
+            c + vec2(-2.0, -4.0),
+            c + vec2(3.0, 0.0),
+            c + vec2(-2.0, 4.0),
+        ]
+    };
+    p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+}
+
+/// The mark after a label that has an explanation: a small circled "i".
+fn hint_mark(p: &egui::Painter, c: Pos2, col: Color32) {
+    p.circle_stroke(c, 5.0, Stroke::new(1.0, col));
+    p.text(c, Align2::CENTER_CENTER, "i", font(9.0), col);
+}
+
+/// A check box's tick, in a 12 px box.
+fn tick(ui: &Ui, b: Rect, c: Color32) {
+    let p = ui.painter();
+    let o = b.min;
+    p.line_segment(
+        [o + vec2(2.5, 6.0), o + vec2(5.0, 8.5)],
+        Stroke::new(1.5, c),
+    );
+    p.line_segment(
+        [o + vec2(5.0, 8.5), o + vec2(9.5, 3.5)],
+        Stroke::new(1.5, c),
+    );
+}
+
+/// A hover explanation: wrapped text in a bordered box near `at`.
+fn tooltip(ui: &Ui, at: Pos2, text: &str) {
+    let t = theme::get();
+    let g = ui
+        .painter()
+        .layout(text.to_string(), font(TEXT_PX), t.text, 320.0);
+    let size = g.size() + vec2(16.0, 10.0);
+    let screen = ui.ctx().content_rect();
+    let pos = pos2(
+        at.x.min(screen.max.x - size.x - 4.0),
+        if at.y + size.y > screen.max.y - 4.0 {
+            at.y - size.y - 30.0
+        } else {
+            at.y
+        },
+    );
+    egui::Area::new(Id::unique("facts-tip"))
+        .order(Order::Tooltip)
+        .fixed_pos(pos)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            let r = Rect::from_min_size(pos, size);
+            let p = ui.painter();
+            p.rect_filled(
+                r.translate(vec2(2.0, 2.0)),
+                0.0,
+                Color32::from_black_alpha(40),
+            );
+            p.rect_filled(r, 0.0, t.content_bg);
+            p.rect_stroke(r, 0.0, Stroke::new(1.0, t.border), StrokeKind::Inside);
+            p.galley(pos + vec2(8.0, 5.0), g, t.text);
+        });
+}

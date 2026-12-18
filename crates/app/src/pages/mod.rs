@@ -35,46 +35,8 @@ pub struct PageState {
     pub registry_all: bool,
     /// The theme the user picked (Options > Settings), until the settings store keeps it.
     pub theme: theme::Choice,
-    /// What System Info shows about this PC, read once when first needed.
-    facts: Option<Facts>,
-}
-
-/// Read-only facts about this PC (processor, memory, disks...), for System Info.
-#[derive(Default)]
-pub struct Facts {
-    pub os: String,
-    pub cpu: String,
-    pub ram: String,
-    pub board: String,
-    pub gpu: String,
-    pub disks: Vec<String>,
-    pub optical: Vec<String>,
-}
-
-impl PageState {
-    pub fn facts(&mut self) -> &Facts {
-        self.facts.get_or_insert_with(read_facts)
-    }
-}
-
-#[cfg(windows)]
-fn read_facts() -> Facts {
-    let m = crate::win32::machine();
-    Facts {
-        os: m.os,
-        cpu: m.cpu,
-        ram: m.ram,
-        board: m.board,
-        gpu: m.gpu,
-        disks: m.disks,
-        optical: m.optical,
-    }
-}
-
-#[cfg(not(windows))]
-fn read_facts() -> Facts {
-    // Not built for other systems yet: Mister Cleaner is Windows-only for now.
-    Facts::default()
+    /// System Info's facts, read when first needed, and its view's state.
+    pub sysinfo: sysinfo::State,
 }
 
 impl Default for PageState {
@@ -90,7 +52,7 @@ impl Default for PageState {
             registry_sel: None,
             registry_all: true,
             theme: theme::Choice::default(),
-            facts: None,
+            sysinfo: sysinfo::State::default(),
         }
     }
 }
@@ -117,10 +79,10 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
     None
 }
 
-/// The second-level list of Tools and Options: buttons 150 x 34 px, every 35 px from the content
+/// The second-level list of Tools, System Info and Options: buttons 150 x 34 px, every 35 px from the content
 /// area's top (measured). Their colours and insides weren't captured yet: these follow Custom
 /// Clean's column, with each page's 16 px icon (icons.rs) before its label.
-fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
+pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<usize>, Rect) {
     let t = theme::get();
     let pages: &[Page] = s.pages();
     let list = Rect::from_min_size(r.min, vec2(150.0, r.height()));
