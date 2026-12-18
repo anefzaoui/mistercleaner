@@ -189,6 +189,19 @@ pub trait OsSystem {
     fn uptime_ms(&self) -> u64;
     /// A moment (seconds since 1970, UTC) in local time.
     fn local(&self, unix: i64) -> Option<Stamp>;
+    /// Whether the firmware has the ACPI table `sig` (`MSDM`: a Windows key in the firmware);
+    /// its contents are never read.
+    fn acpi_table(&self, sig: [u8; 4]) -> Option<bool>;
+    /// A file's version ("10.0.19041.1"); none when the file isn't there or has none.
+    fn file_version(&self, path: &str) -> Option<String>;
+    /// The ANSI and OEM code pages.
+    fn code_pages(&self) -> (u32, u32);
+    /// The user's country or region, by its name.
+    fn region(&self) -> Option<String>;
+    /// The active power plan's name.
+    fn power_plan(&self) -> Option<String>;
+    /// Windows Update's last successful check and install (its COM object), with a time limit.
+    fn update_times(&self) -> Result<crate::os_more::UpdateTimes, WmiError>;
     /// A WMI query in `namespace` (`root\cimv2`), with a time limit.
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError>;
     /// A WMI method that only reads (Win32_Tpm's `IsReady`), on the object at `path`.
