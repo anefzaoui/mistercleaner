@@ -894,26 +894,30 @@ impl<'a> Walk<'a> {
 /// Whether a Winapp2 path pattern (`DetectFile`) names a file or folder that exists, found
 /// without following reparse points.
 fn exists(walk: &mut Walk, path: &str) -> bool {
+    first_match(walk, path).is_some()
+}
+
+/// The first file or folder a Winapp2 path pattern (`DetectFile`) names that exists, found
+/// without following reparse points.
+fn first_match(walk: &mut Walk, path: &str) -> Option<PathBuf> {
     let Ok(patterns) = pattern::expand(path, walk.env, Dialect::Winapp2) else {
-        return false;
+        return None;
     };
     let mut scratch = ItemReport::default();
-    patterns.into_iter().any(|mut p| {
-        let Some(last) = p.names.pop() else {
-            return false;
-        };
+    patterns.into_iter().find_map(|mut p| {
+        let last = p.names.pop()?;
         walk.folders(&p, &mut scratch)
             .into_iter()
-            .any(|dir| match last.as_literal() {
+            .find_map(|dir| match last.as_literal() {
                 Some(name) => {
-                    matches!(kind_at(&dir.join(name)), Some(Kind::File(_) | Kind::Folder))
+                    let at = dir.join(name);
+                    matches!(kind_at(&at), Some(Kind::File(_) | Kind::Folder)).then_some(at)
                 }
-                None => fs::read_dir(&dir).is_ok_and(|read| {
-                    read.flatten().any(|e| {
-                        last.matches(&e.file_name().to_string_lossy())
-                            && e.metadata()
-                                .is_ok_and(|m| !matches!(kind_of(&m), Kind::Reparse))
-                    })
+                None => fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
+                    (last.matches(&e.file_name().to_string_lossy())
+                        && e.metadata()
+                            .is_ok_and(|m| !matches!(kind_of(&m), Kind::Reparse)))
+                    .then(|| e.path())
                 }),
             })
     })
