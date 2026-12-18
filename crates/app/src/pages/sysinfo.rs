@@ -504,6 +504,8 @@ impl State {
                 self.os.start(ctx, "operating system", readers::os);
                 self.os_slow
                     .start(ctx, "operating system's WMI facts", readers::os_slow);
+                self.os_updates
+                    .start(ctx, "Windows Update's times", readers::os_updates);
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
