@@ -1162,6 +1162,7 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| custom(ui, area, st));
         // No renderer takes the frame's textures (the labels' and icons'): let them go.
         out.textures_delta.clear();
+        out.platform_output.commands
     }
 
     /// A left click at `p`: pressed in one frame, let go in the next (egui's click).
