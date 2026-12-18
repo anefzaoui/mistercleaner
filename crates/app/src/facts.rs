@@ -84,7 +84,7 @@ impl Default for View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask` and
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
 /// would. `mask` draws every identifying value as a copy with the switch on has it, for shots
@@ -98,6 +98,8 @@ struct Demo {
     hint: bool,
     copied: bool,
     mask: bool,
+    /// A table row's first cell without a fact, hovered: its reason shows.
+    gap: bool,
     applied: HashSet<String>,
 }
 
@@ -118,6 +120,7 @@ impl Demo {
             hint: has("hint"),
             copied: has("copied"),
             mask: has("mask"),
+            gap: has("gap"),
             applied: HashSet::new(),
         }
     }
@@ -948,6 +951,12 @@ pub fn show(
         l.hots
             .iter()
             .position(|h| matches!(&h.kind, HotKind::Row { hint: Some(_), .. }))
+    } else if v.demo.gap {
+        // The first table row with a cell without a fact, in view.
+        l.hots.iter().position(|h| {
+            matches!(&h.kind, HotKind::TableRow { gaps, .. } if !gaps.is_empty())
+                && view.contains(to_screen(h.rect.center()))
+        })
     } else {
         None
     };
