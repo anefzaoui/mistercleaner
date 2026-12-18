@@ -120,6 +120,10 @@ pub struct Table {
     /// Who gave the table's facts ("this PC's firmware", "Windows"): named when a cell says a
     /// fact is missing ([`Table::missing`]).
     pub source: Option<String>,
+    /// Cells' numbers, by row (of `rows`) then column: what a sort orders them by (bytes for a
+    /// size, the number for a count), where their text alone would order "2 MB" after "10 KB".
+    /// `None` (or a short list) for a cell that has none.
+    pub keys: Vec<Vec<Option<f64>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -278,6 +282,30 @@ impl Table {
     /// Whether the cell in row `r` (of `rows`) and column `c` identifies this PC or its owner.
     pub fn is_private(&self, r: usize, c: usize) -> bool {
         self.columns.get(c).is_some_and(|col| col.private) || self.private.contains(&(r, c))
+    }
+
+    /// Gives column `c` its cells' numbers, by row (of `rows`): see [`Table::keys`].
+    pub fn column_keys(mut self, c: usize, keys: impl IntoIterator<Item = Option<f64>>) -> Table {
+        for (r, k) in keys.into_iter().enumerate() {
+            if self.keys.len() <= r {
+                self.keys.resize(r + 1, Vec::new());
+            }
+            let row = &mut self.keys[r];
+            if row.len() <= c {
+                row.resize(c + 1, None);
+            }
+            row[c] = k;
+        }
+        self
+    }
+
+    /// The number the cell in row `r` (of `rows`) and column `c` sorts by, if it has one.
+    pub fn sort_key(&self, r: usize, c: usize) -> Option<f64> {
+        self.keys
+            .get(r)
+            .and_then(|row| row.get(c))
+            .copied()
+            .flatten()
     }
 
     /// Names who gave the table's facts, for the reason a missing cell gives.
