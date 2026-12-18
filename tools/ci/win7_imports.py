@@ -178,3 +178,21 @@ def file_problems(data):
                                  "Windows 8's random numbers loaded by name: a library built its "
                                  "Windows 8 way, which ends the program on Windows 7"))
     return problems
+
+
+def programs(paths):
+    """The files to check: each path, a folder standing for every `.exe` and `.dll` directly in
+    it, sorted. A folder with none of them is an error, so a build that put its programs elsewhere
+    can't pass by checking nothing."""
+    out = []
+    for path in paths:
+        if os.path.isdir(path):
+            found = sorted(os.path.join(path, n) for n in os.listdir(path)
+                           if n.lower().endswith((".exe", ".dll"))
+                           and os.path.isfile(os.path.join(path, n)))
+            if not found:
+                raise ValueError(f"{path}: no .exe or .dll in this folder")
+            out += found
+        else:
+            out.append(path)
+    return out
