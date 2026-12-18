@@ -950,3 +950,54 @@ fn the_engine_folder_is_made_checked_and_held() {
     drop((sys, again));
     std::fs::rename(s.path().join("Mister Cleaner"), &renamed).unwrap();
 }
+
+#[test]
+fn an_engine_folder_others_could_change_is_refused() {
+    let s = scratch();
+    let sid = sid();
+    let denied = |sys: &mut Win32System, dir: &Path| {
+        let e = sys.secure_dir(dir).expect_err("refused");
+        assert_eq!(e.kind, ErrorKind::AccessDenied, "{}: {e}", dir.display());
+    };
+    let mut sys = Win32System::with_rules(rules(s.path()));
+    // Outside the top, or the top itself.
+    denied(&mut sys, &std::env::temp_dir().join(unique()));
+    denied(&mut sys, s.path());
+    // A folder on the way that Everyone may write.
+    let weak = s.path().join("weak");
+    std::fs::create_dir(&weak).unwrap();
+    set_rule(
+        &weak,
+        &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;0x1301bf;;;WD)"),
+    );
+    denied(&mut sys, &weak.join("changes"));
+    assert!(!weak.join("changes").exists());
+    // A junction on the way.
+    let real = s.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    junction(&s.path().join("j"), &real);
+    denied(&mut sys, &s.path().join("j").join("changes"));
+    assert!(!real.join("changes").exists());
+    // Something in the folder with a rule of its own letting others change it.
+    let dir = s.path().join("ok");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("journal"), b"").unwrap();
+    sys.secure_dir(&dir).unwrap();
+    set_rule(
+        &dir.join("journal"),
+        &format!("D:P(A;;FA;;;{sid})(A;;FA;;;WD)"),
+    );
+    let mut later = Win32System::with_rules(rules(s.path()));
+    denied(&mut later, &dir);
+    // A link in it.
+    std::fs::remove_file(dir.join("journal")).unwrap();
+    junction(&dir.join("link"), &real);
+    denied(&mut later, &dir);
+    // A top that lets others remove what it holds.
+    let loose = s.path().join("loose");
+    std::fs::create_dir(&loose).unwrap();
+    set_rule(&loose, &format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;WD)"));
+    let mut under_loose = Win32System::with_rules(rules(&loose));
+    denied(&mut under_loose, &loose.join("changes"));
+    drop((sys, later, under_loose));
+}
