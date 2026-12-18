@@ -2523,6 +2523,42 @@ mod tests {
         assert!(made);
     }
 
+    /// Make the Administrators the owner of the link at `link` itself, not of where it leads, as
+    /// a link made by an elevated account of the Administrators is (the built-in Administrator
+    /// account, as on CI's runner, owns what it makes itself). Elevated runs only.
+    fn owned_by_admins(link: &std::path::Path) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertStringSidToSidW, SE_FILE_OBJECT, SetSecurityInfo,
+        };
+        use windows_sys::Win32::Security::OWNER_SECURITY_INFORMATION;
+        use windows_sys::Win32::Storage::FileSystem::WRITE_OWNER;
+        let h = open_entry_for(link, WRITE_OWNER, SHARE_ALL).unwrap();
+        let admins = wide("S-1-5-32-544");
+        let mut sid = std::ptr::null_mut();
+        // SAFETY: a NUL-terminated SID string; `sid` is LocalAlloc'd, freed below.
+        assert_ne!(
+            unsafe { ConvertStringSidToSidW(admins.as_ptr(), &mut sid) },
+            0
+        );
+        // SAFETY: the link's own handle, opened for its owner; a valid SID; only the owner set.
+        let r = unsafe {
+            SetSecurityInfo(
+                h.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                sid,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        // SAFETY: the SID allocated above, no longer used.
+        unsafe { windows_sys::Win32::Foundation::LocalFree(sid) };
+        assert_eq!(r, 0, "{}", std::io::Error::from_raw_os_error(r as i32));
+        assert_eq!(link_owner(link).as_deref(), Some("S-1-5-32-544"));
+    }
+
     /// `path` as `std::fs::canonicalize` gives it, without the `\\?\` before it.
     fn canonical(path: &std::path::Path) -> std::path::PathBuf {
         let full = std::fs::canonicalize(path).unwrap();
@@ -2749,6 +2785,7 @@ mod tests {
         std::fs::create_dir_all(disk.join("AppData")).unwrap();
         let moved = users.join("Ann");
         junction(&moved, &disk);
+        owned_by_admins(&moved);
         assert!(link_kept_by_admin(&moved), "{:?}", link_owner(&moved));
         let dir = moved.join("AppData").join("MisterCleaner");
         let rule = private_rule(&sid, false);
