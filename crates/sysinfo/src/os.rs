@@ -780,8 +780,10 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
     });
     let tpm = run(3).map(|rows| {
         rows.first().map(|r| {
-            // "Is it ready" is a method that only reads.
-            let ready = get(r, "__PATH")
+            // "Is it ready" is a method that only reads, called on the object by its path in
+            // its namespace ("Win32_Tpm=@"); the full path names the computer too.
+            let ready = get(r, "__RELPATH")
+                .or_else(|| get(r, "__PATH"))
                 .and_then(Wmi::text)
                 .and_then(|p| sys.wmi_call(q[3].1, &p, "IsReady").ok())
                 .and_then(|out| get(&out, "IsReady").and_then(Wmi::bool));
