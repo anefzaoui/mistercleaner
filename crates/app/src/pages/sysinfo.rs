@@ -53,6 +53,10 @@ pub struct State {
 const SAMPLE_EVERY: Duration = Duration::from_secs(1);
 const STOP_AFTER: Duration = Duration::from_secs(2);
 
+/// How many times the live values' reader may fail (a panic) before System Info stops starting
+/// it again: a reader that fails every time would otherwise fill the log, once a second.
+const MAX_FAILURES: u32 = 3;
+
 /// What the live values' thread and the window share.
 struct LiveShared {
     /// The latest sample, and its number (0: none yet).
