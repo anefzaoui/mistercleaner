@@ -496,3 +496,153 @@ fn focus(ui: &Ui, id: Id) {
     });
 }
 
+/// A Windows list's keys while the list has them. Up / Down, Page Up / Page Down (a page of rows)
+/// and Home / End move the focus: alone they select that row, with Shift they select from the
+/// anchor to it, with Ctrl they only move the focus, with Ctrl+Shift they add that range. Space
+/// ticks the selected rows, Ctrl+Space puts the focused row in or out, Ctrl+A selects all, Ctrl+C
+/// copies (where the menu has Copy). Left / Right move between a heading and its rows. Typing
+/// selects the next row whose name starts with the letters typed (within a second of each other;
+/// one letter again and again goes through the names starting with it). Returns true for
+/// Shift+F10 / the Menu key: the context menu. Adapted from Mister Download Manager's.
+fn keyboard(ui: &Ui, st: &mut ListState, list: &List, page: usize, out: &mut Output) -> bool {
+    let rows = list.rows;
+    let n = rows.len();
+    let focus = st.sel.focus_in(rows);
+    if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
+        st.sel.apply(Pick::All, rows);
+        return false;
+    }
+    let copy = ui.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(e, Event::Copy)
+                || matches!(e, Event::Key { key: Key::C, pressed: true, modifiers, .. } if modifiers.command)
+        })
+    });
+    if copy && list.menu.contains(&Command::Copy) {
+        out.copy = Some(st.sel.ids_in(rows));
+        return false;
+    }
+    let page = page as isize;
+    let top = st.scroll as isize;
+    let last = n as isize - 1;
+    let cur = focus.map(|s| s as isize);
+    let (to, mods) = ui.input(|i| {
+        let k = |key| i.key_pressed(key) && !i.modifiers.alt;
+        let to = if k(Key::ArrowDown) {
+            Some(cur.map_or(0, |c| c + 1))
+        } else if k(Key::ArrowUp) {
+            Some(cur.map_or(0, |c| c - 1))
+        // As Explorer: first to the last (first) row in view, then a page on.
+        } else if k(Key::PageDown) {
+            let bottom = top + page - 1;
+            Some(cur.map_or(0, |c| if c < bottom { bottom } else { c + page }))
+        } else if k(Key::PageUp) {
+            Some(cur.map_or(0, |c| if c > top { top } else { c - page }))
+        } else if k(Key::Home) {
+            Some(0)
+        } else if k(Key::End) {
+            Some(last)
+        } else {
+            None
+        };
+        (to, i.modifiers)
+    });
+    if let Some(to) = to {
+        let to = to.clamp(0, last) as usize;
+        st.sel.apply(
+            match (mods.command, mods.shift) {
+                (false, false) => Pick::Only(to),
+                (true, false) => Pick::Focus(to),
+                (ctrl, true) => Pick::Range { to, add: ctrl },
+            },
+            rows,
+        );
+        st.scroll_to = Some(to);
+        st.typed.clear();
+        return false;
+    }
+    // A tree's Left and Right: to the group heading, to the heading's first row.
+    let (left, right) = ui.input(|i| {
+        (
+            i.key_pressed(Key::ArrowLeft) && i.modifiers.is_none(),
+            i.key_pressed(Key::ArrowRight) && i.modifiers.is_none(),
+        )
+    });
+    if (left || right)
+        && let Some(f) = focus
+        && !list.levels.is_empty()
+    {
+        let level = |i: usize| list.levels.get(i).copied().unwrap_or(0);
+        let to = if left {
+            (0..f).rev().find(|i| level(*i) < level(f))
+        } else {
+            (f + 1 < n && level(f + 1) > level(f)).then_some(f + 1)
+        };
+        if let Some(to) = to {
+            st.sel.apply(Pick::Only(to), rows);
+            st.scroll_to = Some(to);
+        }
+        return false;
+    }
+    let (menu, space) = ui.input(|i| {
+        (
+            i.key_pressed(Key::Menu) || (i.key_pressed(Key::F10) && i.modifiers.shift_only()),
+            i.key_pressed(Key::Space),
+        )
+    });
+    // Type-ahead (a Space while typing is part of the name).
+    let now = ui.input(|i| i.time);
+    if now - st.typed_at > 1.0 {
+        st.typed.clear();
+    }
+    let typed: String = ui.input(|i| {
+        if i.modifiers.command || i.modifiers.alt {
+            return String::new();
+        }
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    });
+    let typing = !typed.is_empty() && !(typed == " " && st.typed.is_empty());
+    if typing {
+        st.typed.push_str(&typed.to_lowercase());
+        st.typed_at = now;
+        let one_letter = st.typed.chars().all(|c| st.typed.starts_with(c));
+        let (prefix, from) = if one_letter {
+            // The same letter again: the next name starting with it.
+            (
+                st.typed.chars().take(1).collect::<String>(),
+                focus.map_or(0, |f| f + 1),
+            )
+        } else {
+            (st.typed.clone(), focus.unwrap_or(0))
+        };
+        if let Some(i) = (0..n)
+            .map(|k| (from + k) % n)
+            .find(|i| (list.name)(rows[*i]).to_lowercase().starts_with(&prefix))
+        {
+            st.sel.apply(Pick::Only(i), rows);
+            st.scroll_to = Some(i);
+        }
+    } else if space && let Some(f) = focus {
+        match (mods.command, mods.shift) {
+            (true, _) => st.sel.apply(Pick::Toggle(f), rows),
+            (false, true) => st.sel.apply(Pick::Range { to: f, add: false }, rows),
+            (false, false) => {
+                // The selected rows; with none, the focused one (as a list with check boxes).
+                let picked = st.sel.ids_in(rows);
+                out.space = Some(if picked.is_empty() {
+                    vec![rows[f]]
+                } else {
+                    picked
+                });
+            }
+        }
+    }
+    menu
+}
+
