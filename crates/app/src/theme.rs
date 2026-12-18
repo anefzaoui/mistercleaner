@@ -149,8 +149,10 @@ pub struct Theme {
     /// A list's selected rows while another control has the keys, and their text.
     pub select_off: Color32,
     pub select_off_text: Color32,
-    /// The row under the pointer.
+    /// The row under the pointer, and its edge (which tells it from both the tree's grey and
+    /// white).
     pub row_hover: Color32,
+    pub row_hover_border: Color32,
     /// A selection box dragged over a list (see-through) and its edge.
     pub marquee: Color32,
     pub marquee_border: Color32,
@@ -232,7 +234,8 @@ pub static LIGHT: Theme = Theme {
     arrow_press: rgb(0xFFFFFF),
     select_off: rgb(0xD9D9D9),
     select_off_text: rgb(0x000000),
-    row_hover: rgb(0xEAF4FD),
+    row_hover: rgb(0xE8F4FE),
+    row_hover_border: rgb(0x99C9F0),
     // Ours, as Mister Download Manager's: Windows' selection blue, a quarter opaque.
     marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
     marquee_border: rgb(0x3399FF),
@@ -310,6 +313,7 @@ pub static DARK: Theme = Theme {
     select_off: rgb(0x3D3D3D),
     select_off_text: rgb(0xE8E8E8),
     row_hover: rgb(0x233142),
+    row_hover_border: rgb(0x3A5F86),
     marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
     marquee_border: rgb(0x3399FF),
     subnav_sel: rgb(0x1E1E1E),
