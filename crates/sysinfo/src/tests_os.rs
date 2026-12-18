@@ -1412,3 +1412,28 @@ fn a_stopped_firewall_service_is_not_shown_as_on() {
     );
 }
 
+/// Hibernation as the power manager has it; the registry only when it can't say.
+#[test]
+fn hibernation_is_what_the_power_manager_says() {
+    let at = |h: Option<(bool, bool)>, reg: Option<u32>| {
+        let mut f = win11();
+        f.hibernation = h;
+        if let Some(d) = reg {
+            f.d(
+                r"SYSTEM\CurrentControlSet\Control\Power",
+                "HibernateEnabled",
+                d,
+            );
+        }
+        value(&page_of(&f), "Power and recovery", "Hibernation")
+    };
+    assert_eq!(
+        at(Some((false, false)), Some(1)),
+        "not available on this PC"
+    );
+    assert_eq!(at(Some((true, false)), Some(1)), "off");
+    assert_eq!(at(Some((true, true)), None), "on");
+    assert_eq!(at(None, Some(0)), "off");
+    assert_eq!(at(None, None), "on (Windows' default; not set)");
+}
+
