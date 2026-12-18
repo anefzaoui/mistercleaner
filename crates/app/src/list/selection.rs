@@ -93,6 +93,21 @@ impl Selection {
         }
     }
 
+    /// A selection box: `base` (the rows Ctrl kept) and the rows it touches, `focus` focused
+    /// and the anchor (where it ends now).
+    pub fn boxed(&mut self, base: &[usize], touched: &[usize], focus: Option<usize>) {
+        self.ids = base.to_vec();
+        for id in touched {
+            if !self.ids.contains(id) {
+                self.ids.push(*id);
+            }
+        }
+        if let Some(f) = focus {
+            self.focus = Some(f);
+            self.anchor = Some(f);
+        }
+    }
+
     /// Just this row, focused and the anchor.
     pub fn set(&mut self, id: usize) {
         self.ids = vec![id];
