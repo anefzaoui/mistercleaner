@@ -357,7 +357,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         let (mut cx, mut cy) = (vx, y + 1.0);
                         for (k, chip) in c.chips.iter().enumerate() {
                             let col = if chip.state == ChipState::Off {
-                                t.text_dim
+                                t.panel_dim
                             } else {
                                 t.text
                             };
