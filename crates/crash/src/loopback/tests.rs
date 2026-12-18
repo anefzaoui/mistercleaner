@@ -591,7 +591,7 @@ fn only_the_app_changing_is_a_reason_to_try_again() {
     for again in [0x8007_0018, 0x8007_012B, 24, 299] {
         assert!(transient(&code(again)), "{again:#x}");
     }
-    // Access denied, a bad parameter, a full disk, the process gone (plain and HRESULT).
+    // Access denied, a bad parameter, a full disk (plain and HRESULT).
     for not in [5, 87, 112, 0x8007_0005, 0x8007_0057, 0x8007_0070] {
         assert!(!transient(&code(not)), "{not:#x}");
     }
