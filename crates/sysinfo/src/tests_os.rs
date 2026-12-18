@@ -542,7 +542,12 @@ fn no_query_asks_for_win32_product() {
     let f = win11();
     let _ = os::read_slow(&f, 26100);
     let asked = f.asked.borrow();
-    assert_eq!(asked.len(), 6);
+    // The page's six, Security Center's antivirus and Defender's status.
+    assert_eq!(asked.len(), 8);
+    for (ns, q) in [os_more::ANTIVIRUS, os_more::DEFENDER] {
+        assert!(q.starts_with("SELECT ") && !q.to_ascii_lowercase().contains("win32_product"));
+        assert!(asked.contains(&format!("{ns}|{q}")), "{q} not asked");
+    }
     assert!(
         asked
             .iter()
