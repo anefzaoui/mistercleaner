@@ -101,3 +101,17 @@ mod tests {
         assert_eq!(order(&[0, 1, 2, 3], Some((0, true)), key), [1, 3, 0, 2]);
     }
 
+    #[test]
+    fn missing_values_come_last_in_both_directions() {
+        let v = [Some(5.0), None, Some(1.0), None, Some(3.0)];
+        let key = |id: usize, _| v[id].map_or(Key::Missing, Key::Num);
+        assert_eq!(
+            order(&[0, 1, 2, 3, 4], Some((0, true)), key),
+            [2, 4, 0, 1, 3]
+        );
+        assert_eq!(
+            order(&[0, 1, 2, 3, 4], Some((0, false)), key),
+            [0, 4, 2, 1, 3]
+        );
+    }
+
