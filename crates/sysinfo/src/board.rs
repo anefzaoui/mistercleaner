@@ -1088,7 +1088,7 @@ pub fn page(f: &BoardFacts) -> Page {
                     },
                     nr(s.length),
                     match s.address {
-                        Some((seg, b, d, f)) if seg == 0 => format!("{b}:{d}.{f}"),
+                        Some((0, b, d, f)) => format!("{b}:{d}.{f}"),
                         Some((seg, b, d, f)) => format!("{seg}:{b}:{d}.{f}"),
                         None => "none".into(),
                     },
