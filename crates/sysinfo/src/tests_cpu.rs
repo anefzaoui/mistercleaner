@@ -800,6 +800,7 @@ fn the_summary_shows_each_items_live_values() {
         }),
         volumes: vec![Volume {
             letter: "C:".into(),
+            kind: crate::live::DriveKind::Fixed,
             label: "Windows".into(),
             file_system: "NTFS".into(),
             total: 500 * GB,
@@ -829,6 +830,7 @@ fn the_summary_shows_each_items_live_values() {
             charging: true,
             on_ac: true,
         }),
+        failed: false,
     };
     f.apply_live(&now);
     let b = Basics {
@@ -836,7 +838,7 @@ fn the_summary_shows_each_items_live_values() {
         gpus: vec![Device::new("GPU X", None)],
         ..Default::default()
     };
-    let p = crate::summary::page(&b, Some(&f), Some(&now));
+    let p = crate::summary::page(&b, crate::summary::Cpu::Read(&f), Some(&now));
     let text = copy::page_text(&p, false);
     for line in [
         "Running for: 3 days 4 h 12 min",
