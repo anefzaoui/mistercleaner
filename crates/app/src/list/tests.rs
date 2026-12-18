@@ -760,3 +760,15 @@ impl Head {
         self.cells = cells;
     }
 
+    fn button(&mut self, p: Pos2, pressed: bool) {
+        self.frame(vec![
+            Event::PointerMoved(p),
+            Event::PointerButton {
+                pos: p,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+
