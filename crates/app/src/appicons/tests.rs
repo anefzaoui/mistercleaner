@@ -707,6 +707,52 @@ fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
 }
 
 #[test]
+fn a_manifests_path_never_leads_out_of_its_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ext = tmp.path().join("ext");
+    png(&ext.join("i").join("a.png"), 16);
+    // A file beside the folder, that `..` would reach.
+    png(&tmp.path().join("outside.png"), 16);
+    assert!(inside(&ext, "i/a.png").is_some());
+    assert!(inside(&ext, "/i/a.png").is_some());
+    assert!(inside(&ext, r"i\a.png").is_some());
+    let outside = tmp.path().join("outside.png").display().to_string();
+    for bad in [
+        "../outside.png",
+        r"..\outside.png",
+        "i/../../outside.png",
+        outside.as_str(),
+        r"C:\Windows\notepad.exe",
+        r"\\host\share\a.png",
+        "//host/share/a.png",
+        r"\\?\C:\a.png",
+        "i/a.png:stream",
+        "",
+        "/",
+    ] {
+        assert!(inside(&ext, bad).is_none(), "{bad}");
+    }
+    // Through the manifest: the escape gives no icon.
+    std::fs::write(
+        ext.join("manifest.json"),
+        format!(
+            r#"{{"icons": {{"16": "../outside.png", "32": {:?}}}}}"#,
+            outside
+        ),
+    )
+    .unwrap();
+    assert!(extension_icon(&ext, 16).is_none());
+    assert!(extension_icon(&ext, 32).is_none());
+    // A package's logo in a folder outside the package: none either.
+    std::fs::write(
+        ext.join("AppxManifest.xml"),
+        r#"<x Square44x44Logo="..\outside.png"/>"#,
+    )
+    .unwrap();
+    assert!(package_logo(&ext, 16).is_none());
+}
+
+#[test]
 fn an_extensions_icon_loads_at_the_size_asked() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(
