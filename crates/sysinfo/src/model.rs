@@ -48,6 +48,9 @@ pub struct Row {
     pub icon: Option<String>,
     /// A share to show as a bar beside the value (0 to 1): memory in use, space used, load.
     pub bar: Option<f32>,
+    /// What a private value reads when hidden, when not just "[hidden]": a list's count ("3
+    /// [hidden]"), which says how many without naming any.
+    pub masked_as: Option<String>,
 }
 
 /// Keys for an item's own icon, read from Windows at run time: a device by its instance id
@@ -64,10 +67,30 @@ pub mod icon {
     pub const PROCESSOR: &str = "class:50127dc3-0f36-415e-a6cc-4cb3be910b65";
     /// Network adapters.
     pub const NET: &str = "class:4d36e972-e325-11ce-bfc1-08002be10318";
+    /// Memory devices: memory modules, which Windows lists no device for.
+    pub const MEMORY: &str = "class:5099944a-f6b9-4057-a056-8c550228544c";
+    /// Sound, video and game controllers.
+    pub const MEDIA: &str = "class:4d36e96c-e325-11ce-bfc1-08002be10318";
+    /// Storage controllers (SCSI, SATA in AHCI or RAID mode, SAS, NVMe).
+    pub const STORAGE: &str = "class:4d36e97b-e325-11ce-bfc1-08002be10318";
+    /// IDE ATA/ATAPI controllers.
+    pub const IDE: &str = "class:4d36e96a-e325-11ce-bfc1-08002be10318";
+    /// Bluetooth.
+    pub const BLUETOOTH: &str = "class:e0cbf06c-cd8b-4647-bb8a-263b43f0f974";
+    /// SD host controllers (eMMC).
+    pub const SD_HOST: &str = "class:a0a588a4-c46f-4b37-b7ea-c82fe89870c6";
+    /// System devices: whatever else is built into the board.
+    pub const SYSTEM: &str = "class:4d36e97d-e325-11ce-bfc1-08002be10318";
 
     /// One device, by its instance id ("SCSI\Disk&Ven_...").
     pub fn device(instance: &str) -> String {
         format!("device:{instance}")
+    }
+
+    /// A security program by its program file (an antivirus' `pathToSignedProductExe`): the
+    /// program's own icon, or the shell's shield when there is no file to read it from.
+    pub fn security_program(exe: Option<&str>) -> String {
+        format!("security:{}", exe.unwrap_or(""))
     }
 
     /// A drive letter ("C:") on a kind of drive.
@@ -112,6 +135,16 @@ pub struct Table {
     /// when the user hides identifying details, like a private [`Row`]. A whole column of them
     /// is marked on the [`Column`] instead.
     pub private: Vec<(usize, usize)>,
+    /// Each row's own icon (#87), by its index in `rows`: an [`icon`] key drawn before the
+    /// row's first cell (a PCI device's, a memory module's). Never part of a copy.
+    pub icons: Vec<Option<String>>,
+    /// Who gave the table's facts ("this PC's firmware", "Windows"): named when a cell says a
+    /// fact is missing ([`Table::missing`]).
+    pub source: Option<String>,
+    /// Cells' numbers, by row (of `rows`) then column: what a sort orders them by (bytes for a
+    /// size, the number for a count), where their text alone would order "2 MB" after "10 KB".
+    /// `None` (or a short list) for a cell that has none.
+    pub keys: Vec<Vec<Option<f64>>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -123,10 +156,15 @@ pub struct Column {
     /// Every cell under it identifies this PC or its owner (a module's serial number, an
     /// address): masked in copies when the user hides identifying details. Never the heading.
     pub private: bool,
+    /// It takes the room a table has left over in its card (else its widest text column does).
+    pub fill: bool,
 }
 
 /// What a row says when the fact needs a kernel driver, which Mister Cleaner doesn't install.
 pub const NEEDS_DRIVER: &str = "not available without a driver";
+
+/// Who gave a table read from the firmware's own tables (SMBIOS), for [`Table::source`].
+pub const FIRMWARE: &str = "this PC's firmware";
 
 impl Row {
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Row {
@@ -158,6 +196,20 @@ impl Row {
     pub fn private(mut self) -> Row {
         self.private = true;
         self
+    }
+
+    /// Private, reading `masked` when hidden instead of "[hidden]".
+    pub fn private_as(mut self, masked: impl Into<String>) -> Row {
+        self.private = true;
+        self.masked_as = Some(masked.into());
+        self
+    }
+
+    /// What its value reads when identifying details are hidden.
+    pub fn hidden_value(&self) -> String {
+        self.masked_as
+            .clone()
+            .unwrap_or_else(|| crate::copy::HIDDEN.to_string())
     }
 
     pub fn bar(mut self, share: f32) -> Row {
@@ -228,6 +280,12 @@ impl Column {
         self.private = true;
         self
     }
+
+    /// The column takes the table's leftover width.
+    pub fn fill(mut self) -> Column {
+        self.fill = true;
+        self
+    }
 }
 
 impl Table {
@@ -245,9 +303,72 @@ impl Table {
         self
     }
 
+    /// Gives each row its own icon, by its index in `rows` (none past the list's end).
+    pub fn icons(mut self, icons: Vec<Option<String>>) -> Table {
+        self.icons = icons;
+        self
+    }
+
+    /// Row `r`'s own icon key (of `rows`), if it has one.
+    pub fn icon(&self, r: usize) -> Option<&str> {
+        self.icons.get(r).and_then(|i| i.as_deref())
+    }
+
     /// Whether the cell in row `r` (of `rows`) and column `c` identifies this PC or its owner.
     pub fn is_private(&self, r: usize, c: usize) -> bool {
         self.columns.get(c).is_some_and(|col| col.private) || self.private.contains(&(r, c))
+    }
+
+    /// Gives column `c` its cells' numbers, by row (of `rows`): see [`Table::keys`].
+    pub fn column_keys(mut self, c: usize, keys: impl IntoIterator<Item = Option<f64>>) -> Table {
+        for (r, k) in keys.into_iter().enumerate() {
+            if self.keys.len() <= r {
+                self.keys.resize(r + 1, Vec::new());
+            }
+            let row = &mut self.keys[r];
+            if row.len() <= c {
+                row.resize(c + 1, None);
+            }
+            row[c] = k;
+        }
+        self
+    }
+
+    /// The number the cell in row `r` (of `rows`) and column `c` sorts by, if it has one.
+    pub fn sort_key(&self, r: usize, c: usize) -> Option<f64> {
+        self.keys
+            .get(r)
+            .and_then(|row| row.get(c))
+            .copied()
+            .flatten()
+    }
+
+    /// Names who gave the table's facts, for the reason a missing cell gives.
+    pub fn source(mut self, source: impl Into<String>) -> Table {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// Why the cell in row `r` (of `rows`) and column `c` has no fact, when its words say it
+    /// has none ("not reported", "none", "unknown", nothing at all): a sentence for its
+    /// explanation. `None` for a cell with a fact, or past the table's end.
+    pub fn missing(&self, r: usize, c: usize) -> Option<String> {
+        let text = self.rows.get(r)?.get(c)?.trim();
+        let from = self.source.as_deref().unwrap_or("Windows or the firmware");
+        let lower = text.to_lowercase();
+        Some(match lower.as_str() {
+            "" => "Nothing to show here.".to_string(),
+            "not reported" => format!("Not reported by {from}."),
+            "none" => format!("None: {from} lists nothing here."),
+            "unknown" => format!("Unknown: {from} gives a value with no known meaning."),
+            "?" | "-" | "\u{2014}" | "n/a" => "Not known.".to_string(),
+            t if t.starts_with("not ") => {
+                let mut c = text.chars();
+                let first = c.next().map(|f| f.to_uppercase().collect::<String>());
+                format!("{}{}.", first.unwrap_or_default(), c.as_str())
+            }
+            _ => return None,
+        })
     }
 }
 

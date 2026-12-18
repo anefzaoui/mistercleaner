@@ -29,6 +29,10 @@ pub enum RegValue {
     Str(String),
     Dword(u32),
     Binary(Vec<u8>),
+    /// REG_QWORD.
+    Qword(u64),
+    /// REG_MULTI_SZ: its strings.
+    Multi(Vec<String>),
 }
 
 /// One processor's clock sample from the performance counters (`\Processor Information(g,n)`).
@@ -720,8 +724,11 @@ pub fn page(f: &CpuFacts) -> Page {
             );
         }
         let mut rows = Vec::new();
+        // Each row's numbers, by column, for sorting.
+        let mut keys = Vec::new();
         for (i, core) in t.cores.iter().enumerate() {
             let mut r = vec![i.to_string()];
+            let mut k = vec![Some(i as f64)];
             if hybrid {
                 r.push(
                     match types.get(i).copied().flatten() {
@@ -732,8 +739,10 @@ pub fn page(f: &CpuFacts) -> Page {
                     .into(),
                 );
             }
+            k.resize(r.len(), None);
             match f.clock_of(&core.threads) {
                 Some(c) => {
+                    k.extend([Some(c), Some(c / bus)]);
                     r.push(fmt::mhz(c));
                     r.push(format!("x{:.1}", c / bus));
                 }
@@ -742,11 +751,11 @@ pub fn page(f: &CpuFacts) -> Page {
                     r.push("not read".into());
                 }
             }
+            k.resize(r.len(), None);
             if live {
-                r.push(
-                    f.load_of(&core.threads)
-                        .map_or("not read".into(), |l| format!("{l:.0} %")),
-                );
+                let load = f.load_of(&core.threads);
+                k.push(load);
+                r.push(load.map_or("not read".into(), |l| format!("{l:.0} %")));
             }
             let apics: Vec<String> = core
                 .threads
@@ -767,11 +776,16 @@ pub fn page(f: &CpuFacts) -> Page {
                     .join(", "),
             );
             if hybrid {
+                k.resize(r.len(), None);
+                k.push(Some(f64::from(core.efficiency)));
                 r.push(core.efficiency.to_string());
             }
             rows.push(r);
+            keys.push(k);
         }
-        sections.push(Section::new("Cores").table(Table::new(cols, rows)));
+        let mut cores = Table::new(cols, rows).source("Windows");
+        cores.keys = keys;
+        sections.push(Section::new("Cores").table(cores));
     }
 
     // ---- Caches ----
@@ -893,7 +907,22 @@ pub fn page(f: &CpuFacts) -> Page {
                 ]
             })
             .collect();
-        s = s.table(Table::new(cols, rows));
+        type Group = (Key, Vec<Vec<u32>>);
+        let key = |f: &dyn Fn(&Group) -> f64| -> Vec<Option<f64>> {
+            groups.iter().map(|g| Some(f(g))).collect()
+        };
+        s = s.table(
+            Table::new(cols, rows)
+                .source("Windows")
+                .column_keys(
+                    0,
+                    key(&|((level, order, ..), _)| f64::from(*level) * 10.0 + f64::from(*order)),
+                )
+                .column_keys(1, key(&|(_, cores)| cores.len() as f64))
+                .column_keys(2, key(&|((_, _, size, ..), _)| f64::from(*size)))
+                .column_keys(3, key(&|((_, _, _, ways, ..), _)| f64::from(*ways)))
+                .column_keys(4, key(&|((_, _, _, _, line, ..), _)| f64::from(*line))),
+        );
         sections.push(s);
     }
 

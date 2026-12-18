@@ -456,10 +456,7 @@ pub fn basics() -> mcl_sysinfo::summary::Basics {
 
 /// Any value under HKEY_LOCAL_MACHINE: a string, a number or bytes.
 fn reg_any(key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
-    use mcl_sysinfo::cpu::RegValue;
-    use windows_sys::Win32::System::Registry::{
-        REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY,
-    };
+    use windows_sys::Win32::System::Registry::{RRF_NOEXPAND, RRF_RT_ANY};
     let (k, v) = (wide(key), wide(value));
     let mut kind = 0u32;
     let mut len = 0u32;
@@ -496,20 +493,44 @@ fn reg_any(key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
         return None;
     }
     buf.truncate(len as usize);
+    reg_decode(kind, buf)
+}
+
+/// A registry value's bytes as what they hold, by their type: text (one or a list), a 32- or
+/// 64-bit number, or bytes. A list stops at 256 entries.
+fn reg_decode(kind: u32, buf: Vec<u8>) -> Option<mcl_sysinfo::cpu::RegValue> {
+    use mcl_sysinfo::cpu::RegValue;
+    use windows_sys::Win32::System::Registry::{
+        REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_MULTI_SZ, REG_QWORD, REG_SZ,
+    };
+    let units = || -> Vec<u16> {
+        buf.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
+            .collect()
+    };
     match kind {
         REG_SZ | REG_EXPAND_SZ => {
-            let w: Vec<u16> = buf
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&c| u16::from_le_bytes(c))
-                .take_while(|&c| c != 0)
-                .collect();
+            let w: Vec<u16> = units().into_iter().take_while(|&c| c != 0).collect();
             Some(RegValue::Str(String::from_utf16_lossy(&w)))
         }
+        REG_MULTI_SZ => Some(RegValue::Multi(
+            units()
+                .split(|&c| c == 0)
+                .filter(|s| !s.is_empty())
+                .take(256)
+                .map(String::from_utf16_lossy)
+                .collect(),
+        )),
         REG_DWORD if buf.len() >= 4 => Some(RegValue::Dword(u32::from_le_bytes([
             buf[0], buf[1], buf[2], buf[3],
         ]))),
+        REG_QWORD if buf.len() >= 8 => {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&buf[..8]);
+            Some(RegValue::Qword(u64::from_le_bytes(b)))
+        }
         REG_BINARY => Some(RegValue::Binary(buf)),
         _ => None,
     }
@@ -562,17 +583,7 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
     }
 
     fn smbios(&self) -> Option<Vec<u8>> {
-        use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
-        let rsmb = u32::from_be_bytes(*b"RSMB");
-        // SAFETY: asks for the size only (no buffer).
-        let len = unsafe { GetSystemFirmwareTable(rsmb, 0, std::ptr::null_mut(), 0) };
-        if len == 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; len as usize];
-        // SAFETY: `buf` is `len` bytes long and outlives the call.
-        let got = unsafe { GetSystemFirmwareTable(rsmb, 0, buf.as_mut_ptr(), len) };
-        (got == len).then_some(buf)
+        smbios_table()
     }
 
     fn on_processor(&self, lp: mcl_sysinfo::topology::Lp, f: &mut (dyn FnMut() + Send)) -> bool {
@@ -609,22 +620,43 @@ impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
     }
 
     fn code_integrity(&self) -> Option<u32> {
-        use windows_sys::Wdk::System::SystemInformation::{
-            NtQuerySystemInformation, SystemCodeIntegrityInformation,
-        };
-        // SYSTEM_CODEINTEGRITY_INFORMATION: its length, then the options.
-        let mut info = [8u32, 0];
-        // SAFETY: `info` is the 8-byte structure the class fills, and outlives the call.
-        let st = unsafe {
-            NtQuerySystemInformation(
-                SystemCodeIntegrityInformation,
-                info.as_mut_ptr().cast(),
-                8,
-                std::ptr::null_mut(),
-            )
-        };
-        (st >= 0).then_some(info[1])
+        code_integrity_options()
     }
+}
+
+/// The firmware's SMBIOS tables as Windows keeps them (`GetSystemFirmwareTable('RSMB')`).
+fn smbios_table() -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+    let rsmb = u32::from_be_bytes(*b"RSMB");
+    // SAFETY: asks for the size only (no buffer).
+    let len = unsafe { GetSystemFirmwareTable(rsmb, 0, std::ptr::null_mut(), 0) };
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize];
+    // SAFETY: `buf` is `len` bytes long and outlives the call.
+    let got = unsafe { GetSystemFirmwareTable(rsmb, 0, buf.as_mut_ptr(), len) };
+    (got == len).then_some(buf)
+}
+
+/// The code integrity options (`SystemCodeIntegrityInformation`): test signing, memory
+/// integrity and the others.
+fn code_integrity_options() -> Option<u32> {
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemCodeIntegrityInformation,
+    };
+    // SYSTEM_CODEINTEGRITY_INFORMATION: its length, then the options.
+    let mut info = [8u32, 0];
+    // SAFETY: `info` is the 8-byte structure the class fills, and outlives the call.
+    let st = unsafe {
+        NtQuerySystemInformation(
+            SystemCodeIntegrityInformation,
+            info.as_mut_ptr().cast(),
+            8,
+            std::ptr::null_mut(),
+        )
+    };
+    (st >= 0).then_some(info[1])
 }
 
 /// Each processor's effective clock from the performance counters (`\Processor Information`),
@@ -1107,8 +1139,14 @@ impl LiveReader {
                 unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000,
             ),
             memory: live_memory(),
+            perf: live_perf(),
+            page_files: live_page_files(),
             volumes: live_volumes(&mut self.not_ready),
             battery: live_battery(),
+            now: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs() as i64),
             ..Live::default()
         };
         // Clocks and loads.
@@ -1248,6 +1286,1341 @@ impl LiveReader {
         self.nets = seen;
         out
     }
+}
+
+// ---- System Info's Operating System, RAM and Motherboard pages (#77): what their readers in
+// mcl-sysinfo (os.rs, ram.rs, board.rs) ask Windows. Only reads. Every call is in a DLL and
+// export Windows 7 SP1 has, but GetFirmwareType and IsWow64Process2, looked up at run time. ----
+
+/// Windows' build number from the registry (7601 is Windows 7 SP1).
+fn build_number() -> u32 {
+    reg_string(
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+        "CurrentBuildNumber",
+    )
+    .and_then(|b| b.parse().ok())
+    .unwrap_or(0)
+}
+
+/// How Windows was started: `GetFirmwareType` (Windows 8 on); on Windows 7, a firmware
+/// variable's read, which a legacy BIOS answers with "invalid function".
+fn firmware_kind() -> mcl_sysinfo::board::Firmware {
+    use mcl_sysinfo::board::Firmware;
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, GetLastError};
+    use windows_sys::Win32::System::WindowsProgramming::GetFirmwareEnvironmentVariableW;
+    if let Some(f) = icon::late(c"GetFirmwareType") {
+        type GetFirmwareType = unsafe extern "system" fn(*mut i32) -> i32;
+        // SAFETY: GetFirmwareType has this signature (winbase.h).
+        let f: GetFirmwareType = unsafe { std::mem::transmute(f) };
+        let mut kind = 0i32;
+        // SAFETY: `kind` receives the type.
+        if unsafe { f(&mut kind) } != 0 {
+            return match kind {
+                1 => Firmware::Bios,
+                2 => Firmware::Uefi,
+                _ => Firmware::Unknown,
+            };
+        }
+    }
+    let (name, guid) = (wide(""), wide("{00000000-0000-0000-0000-000000000000}"));
+    // SAFETY: NUL-terminated name and GUID, no buffer: the call only fails, saying why.
+    let n = unsafe {
+        GetFirmwareEnvironmentVariableW(name.as_ptr(), guid.as_ptr(), std::ptr::null_mut(), 0)
+    };
+    // SAFETY: no arguments; this thread's last error, just set.
+    if n == 0 && unsafe { GetLastError() } == ERROR_INVALID_FUNCTION {
+        Firmware::Bios
+    } else {
+        Firmware::Uefi
+    }
+}
+
+/// A key under HKEY_LOCAL_MACHINE opened in a registry view for `access`, closed when dropped.
+fn reg_open(view: mcl_sysinfo::os::View, key: &str, access: u32) -> Option<RegKeyHandle> {
+    use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
+    use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY, RegOpenKeyExW};
+    let (root, flag) = match view {
+        mcl_sysinfo::os::View::Native => (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        mcl_sysinfo::os::View::Wow32 => (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        mcl_sysinfo::os::View::User => (HKEY_CURRENT_USER, KEY_WOW64_64KEY),
+    };
+    let path = wide(key);
+    let mut h: HKEY = std::ptr::null_mut();
+    // SAFETY: `path` is NUL-terminated and outlives the call; `h` receives the opened key,
+    // which RegKeyHandle closes.
+    let r = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, access | flag, &mut h) };
+    (r == 0).then_some(RegKeyHandle(h))
+}
+
+/// A value of a key in a registry view: text, a list of texts, a number or bytes (64 KB at
+/// most).
+fn reg_in(
+    view: mcl_sysinfo::os::View,
+    key: &str,
+    value: &str,
+) -> Option<mcl_sysinfo::cpu::RegValue> {
+    use windows_sys::Win32::System::Registry::{KEY_QUERY_VALUE, RegQueryValueExW};
+    let h = reg_open(view, key, KEY_QUERY_VALUE)?;
+    let name = wide(value);
+    let (mut kind, mut len) = (0u32, 0u32);
+    // SAFETY: an open key, a NUL-terminated name; asks for the type and size only.
+    let r = unsafe {
+        RegQueryValueExW(
+            h.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    };
+    if r != 0 || len > 1 << 16 {
+        return None;
+    }
+    // Room for the NUL a string may lack.
+    let mut buf = vec![0u8; len as usize + 2];
+    // SAFETY: as above, with `buf` of at least `len` bytes, which outlives the call.
+    let r = unsafe {
+        RegQueryValueExW(
+            h.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            buf.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    buf.truncate((len as usize).min(buf.len()));
+    reg_decode(kind, buf)
+}
+
+/// The names of a key's subkeys (`values` false) or values (true), 1024 at most.
+fn reg_names(view: mcl_sysinfo::os::View, key: &str, values: bool) -> Vec<String> {
+    use windows_sys::Win32::System::Registry::{
+        KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, RegEnumKeyExW, RegEnumValueW,
+    };
+    let access = if values {
+        KEY_QUERY_VALUE
+    } else {
+        KEY_ENUMERATE_SUB_KEYS
+    };
+    let Some(h) = reg_open(view, key, access) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // A value's name is 16383 characters at most, a key's 255.
+    let mut buf = vec![0u16; 16384];
+    for i in 0..1024u32 {
+        let mut len = buf.len() as u32;
+        // SAFETY: an open key; `buf` holds `len` characters; nothing else is asked for.
+        let r = unsafe {
+            if values {
+                RegEnumValueW(
+                    h.0,
+                    i,
+                    buf.as_mut_ptr(),
+                    &mut len,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            } else {
+                RegEnumKeyExW(
+                    h.0,
+                    i,
+                    buf.as_mut_ptr(),
+                    &mut len,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            }
+        };
+        if r != 0 {
+            break;
+        }
+        let n = (len as usize).min(buf.len());
+        out.push(String::from_utf16_lossy(&buf[..n]));
+    }
+    out
+}
+
+/// Text a function writes into a buffer of `cap` characters, returning its length (with or
+/// without the NUL): up to the first NUL.
+fn text_from(cap: usize, f: impl FnOnce(*mut u16, u32) -> i64) -> Option<String> {
+    let mut buf = vec![0u16; cap];
+    let n = f(buf.as_mut_ptr(), cap as u32);
+    if n <= 0 {
+        return None;
+    }
+    let s = icon::until_nul(&buf[..(n as usize).min(cap)]);
+    (!s.trim().is_empty()).then_some(s)
+}
+
+/// A language's tag with its English name: "en-US: English (United States)".
+fn locale_text(tag: &str) -> Option<String> {
+    use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SENGLISHDISPLAYNAME};
+    let t = wide(tag);
+    // SAFETY: a NUL-terminated tag and a buffer of the given length.
+    let name = text_from(128, |p, n| unsafe {
+        GetLocaleInfoEx(t.as_ptr(), LOCALE_SENGLISHDISPLAYNAME, p, n as i32) as i64
+    });
+    Some(match name {
+        Some(n) => format!("{tag}: {n}"),
+        None => tag.to_string(),
+    })
+}
+
+/// A language id's tag (`0x0409` is "en-US").
+fn lcid_tag(lcid: u32) -> Option<String> {
+    use windows_sys::Win32::Globalization::LCIDToLocaleName;
+    // SAFETY: a buffer of the given length.
+    text_from(85, |p, n| unsafe {
+        LCIDToLocaleName(lcid, p, n as i32, 0) as i64
+    })
+}
+
+/// A keyboard layout's name ("French") by its id (`0000040C`).
+fn layout_text(klid: &str) -> Option<String> {
+    let key = format!(r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\{klid}");
+    match reg_in(mcl_sysinfo::os::View::Native, &key, "Layout Text") {
+        Some(mcl_sysinfo::cpu::RegValue::Str(s)) if !s.trim().is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+/// The id of the layout whose "Layout Id" is `id` (a layout word of `0xFnnn` names it so).
+fn layout_by_id(id: u32) -> Option<String> {
+    let layouts = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
+    let native = mcl_sysinfo::os::View::Native;
+    let id = format!("{id:04x}");
+    reg_names(native, layouts, false).into_iter().find(|k| {
+        matches!(reg_in(native, &format!(r"{layouts}\{k}"), "Layout Id"),
+            Some(mcl_sysinfo::cpu::RegValue::Str(s)) if s.trim().eq_ignore_ascii_case(&id))
+    })
+}
+
+/// Each keyboard layout this account has loaded: "French (France): French".
+fn keyboards() -> Vec<String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, HKL};
+    let mut list: [HKL; 64] = [std::ptr::null_mut(); 64];
+    // SAFETY: `list` holds the count given.
+    let n = unsafe { GetKeyboardLayoutList(list.len() as i32, list.as_mut_ptr()) };
+    let n = (n.max(0) as usize).min(list.len());
+    let mut out: Vec<String> = Vec::new();
+    for &h in &list[..n] {
+        let h = h as usize;
+        let (lang, layout) = ((h & 0xFFFF) as u32, ((h >> 16) & 0xFFFF) as u32);
+        let klid = if layout & 0xF000 == 0xF000 {
+            layout_by_id(layout & 0x0FFF)
+        } else {
+            Some(format!("{layout:08X}"))
+        };
+        let language = lcid_tag(lang)
+            .and_then(|t| locale_text(&t))
+            .map(|t| match t.split_once(": ") {
+                Some((_, name)) => name.to_string(),
+                None => t,
+            })
+            .unwrap_or_else(|| format!("language {lang:04X}"));
+        let text = match klid.as_deref().and_then(layout_text) {
+            Some(l) => format!("{language}: {l}"),
+            None => language,
+        };
+        if !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// A name from `GetComputerNameExW` (the NetBIOS name, or the DNS domain).
+fn computer_name(kind: i32) -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::GetComputerNameExW;
+    let mut buf = vec![0u16; 256];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` characters.
+    let ok = unsafe { GetComputerNameExW(kind, buf.as_mut_ptr(), &mut len) };
+    if ok == 0 {
+        return None;
+    }
+    let s = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+    (!s.trim().is_empty()).then_some(s)
+}
+
+/// What the Operating System page asks Windows (mcl-sysinfo's os.rs).
+pub struct OsWin;
+
+/// A file's version from its version resource ("10.0.19041.1"); none when the file isn't
+/// there or has none.
+fn file_version(path: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+    let name = wide(path);
+    // SAFETY: a NUL-terminated name; asks for the resource's size only.
+    let len = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), std::ptr::null_mut()) };
+    if len == 0 || len > 1 << 20 {
+        return None;
+    }
+    let mut data = vec![0u8; len as usize];
+    // SAFETY: `data` is `len` bytes long and outlives the call.
+    if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, len, data.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let root = wide("\\");
+    let mut at: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut size = 0u32;
+    // SAFETY: the resource read above; `at` receives a pointer into it.
+    if unsafe { VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut at, &mut size) } == 0
+        || at.is_null()
+        || (size as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+    {
+        return None;
+    }
+    // The pointer is inside `data` (VerQueryValueW's contract), checked for its size; read
+    // unaligned, as a resource gives no alignment promise.
+    let offset = (at as usize).checked_sub(data.as_ptr() as usize)?;
+    if offset + std::mem::size_of::<VS_FIXEDFILEINFO>() > data.len() {
+        return None;
+    }
+    // SAFETY: in bounds of `data` (checked above); VS_FIXEDFILEINFO is plain data.
+    let info: VS_FIXEDFILEINFO = unsafe { std::ptr::read_unaligned(at.cast()) };
+    let (ms, ls) = (info.dwFileVersionMS, info.dwFileVersionLS);
+    (info.dwSignature == 0xFEEF04BD)
+        .then(|| format!("{}.{}.{}.{}", ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF))
+}
+
+impl mcl_sysinfo::os::OsSystem for OsWin {
+    fn version(&self) -> (u32, u32, u32) {
+        use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
+        use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+        // SAFETY: OSVERSIONINFOW is plain data; all-zero is a valid value.
+        let mut v: OSVERSIONINFOW = unsafe { std::mem::zeroed() };
+        v.dwOSVersionInfoSize = std::mem::size_of::<OSVERSIONINFOW>() as u32;
+        // SAFETY: a sized OSVERSIONINFOW; RtlGetVersion tells the truth whatever the manifest.
+        if unsafe { RtlGetVersion(&mut v) } < 0 {
+            return (0, 0, build_number());
+        }
+        (v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber)
+    }
+
+    fn reg(
+        &self,
+        view: mcl_sysinfo::os::View,
+        key: &str,
+        value: &str,
+    ) -> Option<mcl_sysinfo::cpu::RegValue> {
+        reg_in(view, key, value)
+    }
+
+    fn subkeys(&self, view: mcl_sysinfo::os::View, key: &str) -> Vec<String> {
+        reg_names(view, key, false)
+    }
+
+    fn value_names(&self, view: mcl_sysinfo::os::View, key: &str) -> Vec<String> {
+        reg_names(view, key, true)
+    }
+
+    fn product_type(&self) -> Option<u32> {
+        use windows_sys::Win32::System::SystemInformation::GetProductInfo;
+        let (major, minor, _) = self.version();
+        let mut kind = 0u32;
+        // SAFETY: `kind` receives the product type.
+        (unsafe { GetProductInfo(major, minor, 0, 0, &mut kind) } != 0).then_some(kind)
+    }
+
+    fn arch(&self) -> mcl_sysinfo::os::Arch {
+        use windows_sys::Win32::System::SystemInformation::{GetNativeSystemInfo, SYSTEM_INFO};
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let program = if cfg!(target_arch = "x86_64") {
+            "x64"
+        } else if cfg!(target_arch = "aarch64") {
+            "ARM64"
+        } else {
+            "x86"
+        };
+        // IsWow64Process2 (Windows 10 1511 on) tells an ARM64 PC that runs x64 programs.
+        let mut native = None;
+        if let Some(f) = icon::late(c"IsWow64Process2") {
+            type IsWow64Process2 = unsafe extern "system" fn(
+                windows_sys::Win32::Foundation::HANDLE,
+                *mut u16,
+                *mut u16,
+            ) -> i32;
+            // SAFETY: IsWow64Process2 has this signature (wow64apiset.h).
+            let f: IsWow64Process2 = unsafe { std::mem::transmute(f) };
+            let (mut process, mut machine) = (0u16, 0u16);
+            // SAFETY: this process's pseudo-handle; both numbers are written.
+            if unsafe { f(GetCurrentProcess(), &mut process, &mut machine) } != 0 {
+                native = match machine {
+                    0x8664 => Some("x64"),
+                    0xAA64 => Some("ARM64"),
+                    0x014C => Some("x86"),
+                    _ => None,
+                };
+            }
+        }
+        let windows = native.unwrap_or_else(|| {
+            // SAFETY: SYSTEM_INFO is plain data, filled by the call.
+            let mut si: SYSTEM_INFO = unsafe { std::mem::zeroed() };
+            // SAFETY: as above.
+            unsafe { GetNativeSystemInfo(&mut si) };
+            // SAFETY: a union of a number and its two halves; the halves are always valid.
+            match unsafe { si.Anonymous.Anonymous.wProcessorArchitecture } {
+                9 => "x64",
+                12 => "ARM64",
+                0 => "x86",
+                _ => "",
+            }
+        });
+        mcl_sysinfo::os::Arch { windows, program }
+    }
+
+    fn firmware(&self) -> mcl_sysinfo::board::Firmware {
+        firmware_kind()
+    }
+
+    fn clean_boot(&self) -> u32 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CLEANBOOT};
+        // SAFETY: takes an index, returns a number.
+        unsafe { GetSystemMetrics(SM_CLEANBOOT) }.max(0) as u32
+    }
+
+    fn computer(&self) -> Option<String> {
+        computer_name(windows_sys::Win32::System::SystemInformation::ComputerNameNetBIOS)
+    }
+
+    fn dns_domain(&self) -> Option<String> {
+        computer_name(windows_sys::Win32::System::SystemInformation::ComputerNameDnsDomain)
+    }
+
+    fn user(&self) -> Option<String> {
+        use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+        let mut buf = vec![0u16; 257];
+        let mut len = buf.len() as u32;
+        // SAFETY: `buf` holds `len` characters.
+        let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
+        (ok != 0).then(|| icon::until_nul(&buf))
+    }
+
+    fn locales(&self) -> mcl_sysinfo::os::Locales {
+        use windows_sys::Win32::Globalization::{
+            GetSystemDefaultLocaleName, GetSystemDefaultUILanguage, GetUserDefaultLocaleName,
+            GetUserDefaultUILanguage,
+        };
+        // SAFETY: each fills a buffer of the given length.
+        let system = text_from(85, |p, n| unsafe {
+            GetSystemDefaultLocaleName(p, n as i32) as i64
+        });
+        // SAFETY: as above.
+        let user = text_from(85, |p, n| unsafe {
+            GetUserDefaultLocaleName(p, n as i32) as i64
+        });
+        // SAFETY: no arguments.
+        let (ui_system, ui_user) =
+            unsafe { (GetSystemDefaultUILanguage(), GetUserDefaultUILanguage()) };
+        mcl_sysinfo::os::Locales {
+            system: system.and_then(|t| locale_text(&t)),
+            user: user.and_then(|t| locale_text(&t)),
+            ui_system: lcid_tag(ui_system as u32).and_then(|t| locale_text(&t)),
+            ui_user: lcid_tag(ui_user as u32).and_then(|t| locale_text(&t)),
+            keyboards: keyboards(),
+        }
+    }
+
+    fn zone(&self) -> Option<mcl_sysinfo::os::Zone> {
+        use windows_sys::Win32::System::Time::{
+            DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation,
+        };
+        // SAFETY: plain data, filled by the call.
+        let mut z: DYNAMIC_TIME_ZONE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: as above.
+        let r = unsafe { GetDynamicTimeZoneInformation(&mut z) };
+        if r == u32::MAX {
+            return None;
+        }
+        let daylight_now = r == 2;
+        let extra = if daylight_now {
+            z.DaylightBias
+        } else {
+            z.StandardBias
+        };
+        // The flag's byte as a number: Windows writes a BOOLEAN there.
+        // SAFETY: the field is one byte inside `z`.
+        let dst_off = unsafe {
+            std::ptr::addr_of!(z.DynamicDaylightTimeDisabled)
+                .cast::<u8>()
+                .read()
+        } != 0;
+        let key = icon::until_nul(&z.TimeZoneKeyName);
+        (!key.is_empty()).then(|| mcl_sysinfo::os::Zone {
+            key,
+            bias: z.Bias.saturating_add(extra),
+            daylight_now,
+            dst_off,
+        })
+    }
+
+    fn windows_dir(&self) -> Option<String> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
+        // SAFETY: a buffer of the given length.
+        text_from(520, |p, n| unsafe {
+            GetSystemWindowsDirectoryW(p, n) as i64
+        })
+    }
+
+    fn system_dir(&self) -> Option<String> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+        // SAFETY: a buffer of the given length.
+        text_from(520, |p, n| unsafe { GetSystemDirectoryW(p, n) as i64 })
+    }
+
+    fn dep_policy(&self) -> Option<u32> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemDEPPolicy;
+        // SAFETY: no arguments.
+        Some(unsafe { GetSystemDEPPolicy() } as u32)
+    }
+
+    fn code_integrity(&self) -> Option<u32> {
+        code_integrity_options()
+    }
+
+    fn dma_protection(&self) -> Option<bool> {
+        use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
+        // SystemDmaGuardPolicyInformation (Windows 10 1803 on): one BOOLEAN. Earlier Windows
+        // refuse the class.
+        let mut on = 0u8;
+        // SAFETY: `on` is the one-byte structure the class fills.
+        let st = unsafe {
+            NtQuerySystemInformation(202, (&mut on as *mut u8).cast(), 1, std::ptr::null_mut())
+        };
+        (st >= 0).then_some(on != 0)
+    }
+
+    fn now(&self) -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
+    }
+
+    fn uptime_ms(&self) -> u64 {
+        // SAFETY: no arguments.
+        unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() }
+    }
+
+    fn local(&self, unix: i64) -> Option<mcl_sysinfo::os::Stamp> {
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{
+            FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime,
+        };
+        // 100-nanosecond steps since 1601.
+        let ticks = unix
+            .checked_add(11_644_473_600)?
+            .checked_mul(10_000_000)
+            .filter(|t| *t >= 0)? as u64;
+        let ft = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
+        // SAFETY: plain data, filled by the calls.
+        let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = unsafe { std::mem::zeroed() };
+        // SAFETY: valid in and out structures.
+        if unsafe { FileTimeToSystemTime(&ft, &mut utc) } == 0 {
+            return None;
+        }
+        // SAFETY: the current time zone (null), valid in and out structures.
+        if unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) } == 0 {
+            return None;
+        }
+        Some(mcl_sysinfo::os::Stamp {
+            year: local.wYear,
+            month: local.wMonth as u8,
+            day: local.wDay as u8,
+            hour: local.wHour as u8,
+            minute: local.wMinute as u8,
+        })
+    }
+
+    fn acpi_table(&self, sig: [u8; 4]) -> Option<bool> {
+        use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
+        use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+        // The provider as Windows spells it ('ACPI'), the table by its signature in memory
+        // order. Asks for the size only: the table's contents (a key) are never read.
+        let acpi = u32::from_be_bytes(*b"ACPI");
+        // SAFETY: no buffer, a zero size: the call only answers how big the table is.
+        let len = unsafe {
+            GetSystemFirmwareTable(acpi, u32::from_le_bytes(sig), std::ptr::null_mut(), 0)
+        };
+        if len > 0 {
+            return Some(true);
+        }
+        // SAFETY: reads this thread's last error, right after the call.
+        (unsafe { GetLastError() } == ERROR_NOT_FOUND).then_some(false)
+    }
+
+    fn file_version(&self, path: &str) -> Option<String> {
+        file_version(path)
+    }
+
+    fn code_pages(&self) -> (u32, u32) {
+        use windows_sys::Win32::Globalization::{GetACP, GetOEMCP};
+        // SAFETY: no arguments.
+        unsafe { (GetACP(), GetOEMCP()) }
+    }
+
+    fn region(&self) -> Option<String> {
+        use windows_sys::Win32::Globalization::{
+            GEO_FRIENDLYNAME, GEOCLASS_NATION, GetGeoInfoW, GetUserGeoID,
+        };
+        // SAFETY: a class constant; answers the user's nation's id, or GEOID_NOT_AVAILABLE.
+        let id = unsafe { GetUserGeoID(GEOCLASS_NATION as _) };
+        if id == -1 {
+            return None;
+        }
+        // SAFETY: a buffer of `n` UTF-16 units; the call writes at most that, NUL included.
+        text_from(128, |p, n| unsafe {
+            GetGeoInfoW(id, GEO_FRIENDLYNAME as _, p, n as i32, 0) as i64
+        })
+    }
+
+    fn power_plan(&self) -> Option<String> {
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::System::Power::{PowerGetActiveScheme, PowerReadFriendlyName};
+        let mut guid: *mut windows_sys::core::GUID = std::ptr::null_mut();
+        // SAFETY: the system's power settings (null); `guid` receives a GUID Windows allocates,
+        // freed below with LocalFree.
+        if unsafe { PowerGetActiveScheme(std::ptr::null_mut(), &mut guid) } != 0 || guid.is_null() {
+            return None;
+        }
+        /// Frees the GUID PowerGetActiveScheme allocated.
+        struct Freed(*mut windows_sys::core::GUID);
+        impl Drop for Freed {
+            fn drop(&mut self) {
+                // SAFETY: allocated by PowerGetActiveScheme, freed once.
+                unsafe { LocalFree(self.0.cast()) };
+            }
+        }
+        let guid = Freed(guid);
+        text_from(256, |p, n| {
+            let mut size = n * 2;
+            // SAFETY: the plan's GUID; a buffer of `size` bytes; the plan's own name (no
+            // subgroup or setting).
+            let r = unsafe {
+                PowerReadFriendlyName(
+                    std::ptr::null_mut(),
+                    guid.0,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    p.cast(),
+                    &mut size,
+                )
+            };
+            if r == 0 { i64::from(size / 2) } else { 0 }
+        })
+    }
+
+    fn service_running(&self, name: &str) -> Option<bool> {
+        use windows_sys::Win32::System::Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
+            SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+        };
+        /// Closes a service manager or service handle when dropped.
+        struct Sc(windows_sys::Win32::System::Services::SC_HANDLE);
+        impl Drop for Sc {
+            fn drop(&mut self) {
+                // SAFETY: a handle the service manager gave, closed once.
+                unsafe { CloseServiceHandle(self.0) };
+            }
+        }
+        let name = wide(name);
+        // SAFETY: this PC's service manager, asked only to connect (no administrator needed).
+        let manager =
+            unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+        if manager.is_null() {
+            return None;
+        }
+        let manager = Sc(manager);
+        // SAFETY: a NUL-terminated name; asks for the service's status only.
+        let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
+        if service.is_null() {
+            return None;
+        }
+        let service = Sc(service);
+        // SAFETY: plain data, zero is valid.
+        let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: an open service handle and room for its status.
+        let ok = unsafe { QueryServiceStatus(service.0, &mut status) };
+        (ok != 0).then_some(status.dwCurrentState == SERVICE_RUNNING)
+    }
+
+    fn hibernation(&self) -> Option<(bool, bool)> {
+        use windows_sys::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
+        // SAFETY: plain data, zero is valid.
+        let mut caps: SYSTEM_POWER_CAPABILITIES = unsafe { std::mem::zeroed() };
+        // SAFETY: room for the power manager's capabilities.
+        let ok = unsafe { GetPwrCapabilities(&mut caps) };
+        // Copied out before use (the structure is packed on some targets).
+        let (s4, file) = (caps.SystemS4, caps.HiberFilePresent);
+        ok.then_some((s4, file))
+    }
+
+    fn update_times(&self) -> Result<mcl_sysinfo::os_more::UpdateTimes, mcl_sysinfo::os::WmiError> {
+        wmi::update_times()
+    }
+
+    fn wmi(
+        &self,
+        namespace: &str,
+        query: &str,
+    ) -> Result<Vec<mcl_sysinfo::os::WmiRow>, mcl_sysinfo::os::WmiError> {
+        wmi::query(namespace, query)
+    }
+
+    fn wmi_call(
+        &self,
+        namespace: &str,
+        path: &str,
+        method: &str,
+    ) -> Result<mcl_sysinfo::os::WmiRow, mcl_sysinfo::os::WmiError> {
+        wmi::call(namespace, path, method)
+    }
+}
+
+/// What the RAM page asks Windows (mcl-sysinfo's ram.rs).
+pub struct RamWin;
+
+impl mcl_sysinfo::ram::RamSystem for RamWin {
+    fn smbios(&self) -> Option<Vec<u8>> {
+        smbios_table()
+    }
+
+    fn installed(&self) -> Option<u64> {
+        use windows_sys::Win32::System::SystemInformation::GetPhysicallyInstalledSystemMemory;
+        let mut kb = 0u64;
+        // SAFETY: `kb` receives the size.
+        (unsafe { GetPhysicallyInstalledSystemMemory(&mut kb) } != 0)
+            .then(|| kb.saturating_mul(1024))
+    }
+}
+
+/// What the Motherboard page asks Windows (mcl-sysinfo's board.rs).
+pub struct BoardWin;
+
+impl mcl_sysinfo::board::BoardSystem for BoardWin {
+    fn build(&self) -> u32 {
+        build_number()
+    }
+
+    fn smbios(&self) -> Option<Vec<u8>> {
+        smbios_table()
+    }
+
+    fn pci_devices(&self) -> Option<Vec<mcl_sysinfo::pci::Device>> {
+        pci_devices()
+    }
+
+    fn firmware(&self) -> mcl_sysinfo::board::Firmware {
+        firmware_kind()
+    }
+
+    fn reg(&self, key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
+        reg_any(key, value)
+    }
+}
+
+/// Every PCI device that is present, as SetupAPI describes it (the "PCI" enumerator); 512 at
+/// most. The PCI Express link's properties exist from Windows 8 on: Windows 7 leaves them out.
+fn pci_devices() -> Option<Vec<mcl_sysinfo::pci::Device>> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        DIGCF_ALLCLASSES, DIGCF_PRESENT, SP_DEVINFO_DATA, SetupDiEnumDeviceInfo,
+        SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW,
+    };
+    use windows_sys::Win32::Devices::Properties::{
+        DEVPKEY_Device_Address, DEVPKEY_Device_BusNumber, DEVPKEY_Device_Class,
+        DEVPKEY_Device_CompatibleIds, DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_DriverVersion,
+        DEVPKEY_Device_FriendlyName, DEVPKEY_Device_HardwareIds, DEVPKEY_Device_Manufacturer,
+        DEVPKEY_Device_ProblemCode, DEVPKEY_Device_Service,
+    };
+    use windows_sys::Win32::Foundation::DEVPROPKEY;
+    // DEVPKEY_PciDevice_*: the device's kind (1), the link's speed and width now (9, 10) and at
+    // most (11, 12).
+    let pci = |pid: u32| DEVPROPKEY {
+        fmtid: windows_sys::core::GUID::from_u128(0x3ab22e31_8264_4b4e_9af5_a8d2d8e33e62),
+        pid,
+    };
+    let enumerator = wide("PCI");
+    // SAFETY: every class's present devices under the "PCI" enumerator, no window.
+    let list = icon::dev_list(unsafe {
+        SetupDiGetClassDevsW(
+            std::ptr::null(),
+            enumerator.as_ptr(),
+            std::ptr::null_mut(),
+            DIGCF_PRESENT | DIGCF_ALLCLASSES,
+        )
+    })?;
+    let mut out = Vec::new();
+    for i in 0..mcl_sysinfo::board::MAX_PCI as u32 {
+        let mut d = SP_DEVINFO_DATA {
+            cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: d's size is set; the call fails past the last member.
+        if unsafe { SetupDiEnumDeviceInfo(list.0, i, &mut d) } == 0 {
+            break;
+        }
+        let mut buf = [0u16; 512];
+        // SAFETY: buf's length in characters is given.
+        let ok = unsafe {
+            SetupDiGetDeviceInstanceIdW(
+                list.0,
+                &d,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            continue;
+        }
+        let prop = |key: &DEVPROPKEY| device_property(list.0, &d, key);
+        let text = |key: &DEVPROPKEY| prop(key).and_then(|(t, b)| property_text(t, &b));
+        let texts = |key: &DEVPROPKEY| {
+            prop(key)
+                .map(|(t, b)| property_list(t, &b))
+                .unwrap_or_default()
+        };
+        let number = |key: &DEVPROPKEY| prop(key).and_then(|(t, b)| property_u32(t, &b));
+        let pair = |a: u32, b: u32| Some((number(&pci(a))?, number(&pci(b))?));
+        out.push(mcl_sysinfo::pci::Device {
+            instance: icon::until_nul(&buf),
+            name: text(&DEVPKEY_Device_FriendlyName)
+                .or_else(|| text(&DEVPKEY_Device_DeviceDesc))
+                .unwrap_or_default(),
+            hardware_ids: texts(&DEVPKEY_Device_HardwareIds),
+            compatible_ids: texts(&DEVPKEY_Device_CompatibleIds),
+            bus: number(&DEVPKEY_Device_BusNumber),
+            address: number(&DEVPKEY_Device_Address),
+            service: text(&DEVPKEY_Device_Service),
+            driver_version: text(&DEVPKEY_Device_DriverVersion),
+            maker: text(&DEVPKEY_Device_Manufacturer),
+            class_name: text(&DEVPKEY_Device_Class),
+            kind: number(&pci(1)),
+            link: pair(9, 10),
+            link_max: pair(11, 12),
+            problem: number(&DEVPKEY_Device_ProblemCode),
+        });
+    }
+    Some(out)
+}
+
+/// A device property's type and bytes (64 KB at most).
+fn device_property(
+    set: windows_sys::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
+    d: &windows_sys::Win32::Devices::DeviceAndDriverInstallation::SP_DEVINFO_DATA,
+    key: &windows_sys::Win32::Foundation::DEVPROPKEY,
+) -> Option<(u32, Vec<u8>)> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::SetupDiGetDevicePropertyW;
+    let mut buf = vec![0u8; 512];
+    for _ in 0..2 {
+        let (mut kind, mut need) = (0u32, 0u32);
+        // SAFETY: a member of the set, a property key; `buf` has the byte size given.
+        let ok = unsafe {
+            SetupDiGetDevicePropertyW(
+                set,
+                d,
+                key,
+                &mut kind,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                &mut need,
+                0,
+            )
+        };
+        if ok != 0 {
+            buf.truncate((need as usize).min(buf.len()));
+            return Some((kind, buf));
+        }
+        if need as usize <= buf.len() || need > 1 << 16 {
+            return None;
+        }
+        buf = vec![0u8; need as usize];
+    }
+    None
+}
+
+fn utf16_units(b: &[u8]) -> Vec<u16> {
+    b.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .collect()
+}
+
+/// A device property that is text.
+fn property_text(kind: u32, b: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Devices::Properties::DEVPROP_TYPE_STRING;
+    (kind == DEVPROP_TYPE_STRING)
+        .then(|| icon::until_nul(&utf16_units(b)))
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// A device property that is a list of texts (64 at most).
+fn property_list(kind: u32, b: &[u8]) -> Vec<String> {
+    use windows_sys::Win32::Devices::Properties::DEVPROP_TYPE_STRING_LIST;
+    if kind != DEVPROP_TYPE_STRING_LIST {
+        return Vec::new();
+    }
+    utf16_units(b)
+        .split(|&c| c == 0)
+        .filter(|s| !s.is_empty())
+        .take(64)
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// A device property that is a 32-bit number.
+fn property_u32(kind: u32, b: &[u8]) -> Option<u32> {
+    use windows_sys::Win32::Devices::Properties::DEVPROP_TYPE_UINT32;
+    (kind == DEVPROP_TYPE_UINT32 && b.len() >= 4)
+        .then(|| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// WMI, for the Operating System page's slow facts (#77): one query, or one method that only
+/// reads, at a time, on the calling thread (never the UI's), with COM started for it and ended
+/// after ([`with_com`]). A query's answers are waited for [`wmi::WAIT`] at most. `Win32_Product`
+/// is refused: querying it makes Windows Installer check, and sometimes repair, every package.
+mod wmi {
+    use mcl_sysinfo::os::{Wmi, WmiError, WmiRow};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, SAFEARRAY,
+    };
+    use windows::Win32::System::Ole::{SafeArrayAccessData, SafeArrayUnaccessData};
+    use windows::Win32::System::Variant::{VARIANT, VariantClear};
+    use windows::Win32::System::Wmi::{
+        IEnumWbemClassObject, IWbemClassObject, IWbemLocator, IWbemServices,
+        WBEM_FLAG_CONNECT_USE_MAX_WAIT, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY,
+        WBEM_GENERIC_FLAG_TYPE, WBEM_S_TIMEDOUT, WbemLocator,
+    };
+    use windows::core::{BSTR, PCWSTR};
+
+    /// The longest a query's answers are waited for, all together.
+    pub const WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+    /// Objects, properties, list entries and characters kept at most.
+    const MAX_ROWS: usize = 1024;
+    const MAX_PROPS: usize = 256;
+    const MAX_LIST: usize = 256;
+    const MAX_TEXT: usize = 4096;
+
+    /// A query that must never run.
+    pub fn refused(query: &str) -> bool {
+        query.to_ascii_lowercase().contains("win32_product")
+    }
+
+    /// Why a call failed, as the page says it.
+    pub fn error(code: i32) -> WmiError {
+        match code as u32 {
+            // Invalid namespace or class, not found, not supported.
+            0x8004_100E | 0x8004_1010 | 0x8004_1002 | 0x8004_100C => WmiError::Missing,
+            // Access denied (WMI's own, and Windows').
+            0x8004_1003 | 0x8007_0005 => WmiError::Denied,
+            // Timed out (WMI's own, and Windows' wait).
+            0x8004_3001 | 0x8007_0102 => WmiError::TimedOut,
+            _ => WmiError::Failed(code),
+        }
+    }
+
+    fn fail(e: windows::core::Error) -> WmiError {
+        error(e.code().0)
+    }
+
+    /// The namespace's services, allowed to act as this account (impersonation).
+    fn connect(namespace: &str) -> Result<IWbemServices, WmiError> {
+        let none = BSTR::new();
+        // SAFETY: COM calls with their documented arguments, each a local that outlives them;
+        // every interface is released when dropped.
+        unsafe {
+            let locator: IWbemLocator =
+                CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).map_err(fail)?;
+            let services = locator
+                .ConnectServer(
+                    &BSTR::from(namespace),
+                    &none,
+                    &none,
+                    &none,
+                    WBEM_FLAG_CONNECT_USE_MAX_WAIT.0,
+                    &none,
+                    None,
+                )
+                .map_err(fail)?;
+            CoSetProxyBlanket(
+                &services,
+                10, // RPC_C_AUTHN_WINNT
+                0,  // RPC_C_AUTHZ_NONE
+                PCWSTR::null(),
+                RPC_C_AUTHN_LEVEL_CALL,
+                RPC_C_IMP_LEVEL_IMPERSONATE,
+                None,
+                EOAC_NONE,
+            )
+            .map_err(fail)?;
+            Ok(services)
+        }
+    }
+
+    /// Runs `f` with COM started on this thread (a single-threaded apartment, as
+    /// [`super::with_com`] starts it). Everything COM made (interfaces, BSTRs, VARIANTs, and
+    /// `windows::core::Error`s, which hold the call's error object) is dropped inside `f`,
+    /// before COM ends: only plain data ([`WmiError`], rows) leaves it. An error object
+    /// released after `CoUninitialize` may call into an unloaded library. Not `with_com`
+    /// itself: its answers must be `Copy` (#108), which a query's rows aren't, and its errors
+    /// lose the HRESULT a [`WmiError`] keeps.
+    fn on_com<T>(f: impl FnOnce() -> Result<T, WmiError>) -> Result<T, WmiError> {
+        use windows::Win32::System::Com::{
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+        };
+        /// Undoes this thread's COM start when dropped.
+        struct Com;
+        impl Drop for Com {
+            fn drop(&mut self) {
+                // SAFETY: paired with the successful CoInitializeEx below, on the same thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+        // SAFETY: no arguments but the apartment's kind; balanced by `Com`.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+            .ok()
+            .map_err(fail)?;
+        let _com = Com;
+        f()
+    }
+
+    /// A WQL query's objects, each with its properties (the system ones too, such as
+    /// `__PATH`).
+    pub fn query(namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
+        if refused(query) {
+            return Err(WmiError::Denied);
+        }
+        on_com(|| {
+            let services = connect(namespace)?;
+            let flags =
+                WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
+            // SAFETY: a COM call with BSTRs that outlive it.
+            let found: IEnumWbemClassObject =
+                unsafe { services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None) }
+                    .map_err(fail)?;
+            let deadline = std::time::Instant::now() + WAIT;
+            let mut rows = Vec::new();
+            while rows.len() < MAX_ROWS {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(WmiError::TimedOut);
+                }
+                let mut one: [Option<IWbemClassObject>; 1] = [None];
+                let mut got = 0u32;
+                // SAFETY: room for one object; `got` receives how many came.
+                let hr = unsafe { found.Next(left.as_millis() as i32, &mut one, &mut got) };
+                if hr.0 == WBEM_S_TIMEDOUT.0 {
+                    return Err(WmiError::TimedOut);
+                }
+                hr.ok().map_err(fail)?;
+                match (got, one[0].take()) {
+                    (1, Some(obj)) => rows.push(row(&obj)),
+                    // No more objects (S_FALSE).
+                    _ => break,
+                }
+            }
+            Ok(rows)
+        })
+    }
+
+    /// Windows Update's last successful check and install, from its own COM object
+    /// (`IAutomaticUpdates2::Results`): its dates (UTC) become plain numbers inside the COM
+    /// scope.
+    pub fn update_times() -> Result<mcl_sysinfo::os_more::UpdateTimes, WmiError> {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::Win32::System::UpdateAgent::{AutomaticUpdates, IAutomaticUpdates2};
+        use windows::Win32::System::Variant::VT_DATE;
+        on_com(|| {
+            // SAFETY: a COM call with a known class and interface.
+            let au: IAutomaticUpdates2 =
+                unsafe { CoCreateInstance(&AutomaticUpdates, None, CLSCTX_INPROC_SERVER) }
+                    .map_err(fail)?;
+            // SAFETY: COM calls on a live object; each VARIANT is cleared when dropped.
+            let results = unsafe { au.Results() }.map_err(fail)?;
+            let date = |v: windows::core::Result<VARIANT>| -> Option<i64> {
+                let v = v.ok()?;
+                // SAFETY: the VARIANT's type is checked before its date is read.
+                let d = unsafe {
+                    (v.Anonymous.Anonymous.vt == VT_DATE)
+                        .then(|| v.Anonymous.Anonymous.Anonymous.date)
+                }?;
+                mcl_sysinfo::os_more::ole_date(d)
+            };
+            // SAFETY: COM calls on a live object.
+            let (checked, installed) = unsafe {
+                (
+                    date(results.LastSearchSuccessDate()),
+                    date(results.LastInstallationSuccessDate()),
+                )
+            };
+            Ok(mcl_sysinfo::os_more::UpdateTimes {
+                checked,
+                installed,
+                ..Default::default()
+            })
+        })
+    }
+
+    /// A method of the object at `path` that only reads (Win32_Tpm's `IsReady`), with no
+    /// arguments: its answers. Asked semi-synchronously, so the wait for them has the same
+    /// limit as a query's ([`WAIT`]): a provider that hangs can't hold the reading thread.
+    pub fn call(namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError> {
+        use windows::Win32::System::Wmi::IWbemCallResult;
+        use windows::core::{HRESULT, Interface};
+        on_com(|| {
+            let services = connect(namespace)?;
+            let mut pending: Option<IWbemCallResult> = None;
+            // SAFETY: a COM call with BSTRs that outlive it; it returns at once, `pending`
+            // receiving the call to wait for (its answers must then not be asked for here).
+            unsafe {
+                services.ExecMethod(
+                    &BSTR::from(path),
+                    &BSTR::from(method),
+                    WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_RETURN_IMMEDIATELY.0),
+                    None,
+                    None,
+                    None,
+                    Some(&mut pending),
+                )
+            }
+            .map_err(fail)?;
+            let pending = pending.ok_or(WmiError::Failed(0))?;
+            let mut status = 0i32;
+            // SAFETY: the interface's own entry, called on a live object with room for the
+            // call's status. Called through its table, as the wrapper can't tell "timed out"
+            // (a success code, the status unset) from "done".
+            let hr: HRESULT = unsafe {
+                (Interface::vtable(&pending).GetCallStatus)(
+                    Interface::as_raw(&pending),
+                    WAIT.as_millis() as i32,
+                    &mut status,
+                )
+            };
+            if hr.0 == WBEM_S_TIMEDOUT.0 {
+                return Err(WmiError::TimedOut);
+            }
+            hr.ok().map_err(fail)?;
+            HRESULT(status).ok().map_err(fail)?;
+            // SAFETY: the call is over: its answers are there, no wait.
+            let out = unsafe { pending.GetResultObject(0) }.map_err(fail)?;
+            Ok(row(&out))
+        })
+    }
+
+    /// Every property of an object, by name.
+    fn row(obj: &IWbemClassObject) -> WmiRow {
+        let mut row = WmiRow::new();
+        // SAFETY: COM calls on a live object; each VARIANT is read by its tag, then cleared.
+        unsafe {
+            if obj.BeginEnumeration(0).is_err() {
+                return row;
+            }
+            while row.len() < MAX_PROPS {
+                let mut name = BSTR::new();
+                let mut v = VARIANT::default();
+                let r = obj.Next(
+                    0,
+                    &mut name,
+                    &mut v,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                // WBEM_S_NO_MORE_DATA leaves the name empty.
+                if r.is_err() || name.is_empty() {
+                    let _ = VariantClear(&mut v);
+                    break;
+                }
+                let value = value(&v);
+                let _ = VariantClear(&mut v);
+                row.insert(name.to_string(), value);
+            }
+            let _ = obj.EndEnumeration();
+        }
+        row
+    }
+
+    fn capped(s: String) -> String {
+        if s.len() <= MAX_TEXT {
+            s
+        } else {
+            s.chars().take(MAX_TEXT).collect()
+        }
+    }
+
+    /// A VARIANT's value: nothing, a flag, a number, text, or a list of them.
+    ///
+    /// # Safety
+    /// `v` is a VARIANT as WMI filled it: its type tag says which field holds the value.
+    unsafe fn value(v: &VARIANT) -> Wmi {
+        // SAFETY: the caller's promise; each arm reads the field its tag names.
+        unsafe {
+            let inner = &*v.Anonymous.Anonymous;
+            let u = &inner.Anonymous;
+            let vt = inner.vt.0;
+            // A reference (VT_BYREF) points elsewhere: WMI gives none; read as nothing.
+            if vt & 0x4000 != 0 {
+                return Wmi::Null;
+            }
+            if vt & 0x2000 != 0 {
+                return Wmi::List(list(u.parray, vt & 0x0FFF));
+            }
+            match vt {
+                11 => Wmi::Bool(u.boolVal.0 != 0),
+                16 => Wmi::Int(u.cVal as i64),
+                17 => Wmi::Int(u.bVal as i64),
+                2 => Wmi::Int(u.iVal as i64),
+                18 => Wmi::Int(u.uiVal as i64),
+                3 | 22 => Wmi::Int(u.lVal as i64),
+                19 | 23 => Wmi::Int(u.ulVal as i64),
+                20 => Wmi::Int(u.llVal),
+                21 => Wmi::Int(i64::try_from(u.ullVal).unwrap_or(i64::MAX)),
+                4 => Wmi::Text(u.fltVal.to_string()),
+                5 => Wmi::Text(u.dblVal.to_string()),
+                8 => Wmi::Text(capped((*u.bstrVal).to_string())),
+                _ => Wmi::Null,
+            }
+        }
+    }
+
+    /// A one-dimension SAFEARRAY's entries of type `vt`; another shape or type gives none.
+    ///
+    /// # Safety
+    /// `sa` is null or a SAFEARRAY WMI made, of entries of type `vt`.
+    unsafe fn list(sa: *mut SAFEARRAY, vt: u16) -> Vec<Wmi> {
+        let mut out = Vec::new();
+        // SAFETY: the caller's promise; the array's data is locked while read, and every
+        // entry read lies inside its count times its entry size.
+        unsafe {
+            if sa.is_null() || (*sa).cDims != 1 {
+                return out;
+            }
+            let size = (*sa).cbElements as usize;
+            let want = match vt {
+                16 | 17 => 1,
+                2 | 18 | 11 => 2,
+                3 | 19 | 22 | 23 => 4,
+                20 | 21 => 8,
+                8 => std::mem::size_of::<usize>(),
+                _ => return out,
+            };
+            if size != want {
+                return out;
+            }
+            let n = ((*sa).rgsabound[0].cElements as usize).min(MAX_LIST);
+            let mut data = std::ptr::null_mut();
+            if SafeArrayAccessData(sa, &mut data).is_err() || data.is_null() {
+                return out;
+            }
+            let base = data as *const u8;
+            for i in 0..n {
+                let p = base.add(i * size);
+                out.push(match vt {
+                    16 => Wmi::Int(p.cast::<i8>().read() as i64),
+                    17 => Wmi::Int(p.read() as i64),
+                    2 => Wmi::Int(p.cast::<i16>().read_unaligned() as i64),
+                    18 => Wmi::Int(p.cast::<u16>().read_unaligned() as i64),
+                    11 => Wmi::Bool(p.cast::<i16>().read_unaligned() != 0),
+                    3 | 22 => Wmi::Int(p.cast::<i32>().read_unaligned() as i64),
+                    19 | 23 => Wmi::Int(p.cast::<u32>().read_unaligned() as i64),
+                    20 => Wmi::Int(p.cast::<i64>().read_unaligned()),
+                    21 => Wmi::Int(
+                        i64::try_from(p.cast::<u64>().read_unaligned()).unwrap_or(i64::MAX),
+                    ),
+                    // A BSTR entry: borrowed from the array, never freed here.
+                    _ => {
+                        let b = &*p.cast::<std::mem::ManuallyDrop<BSTR>>();
+                        Wmi::Text(capped(b.to_string()))
+                    }
+                });
+            }
+            let _ = SafeArrayUnaccessData(sa);
+        }
+        out
+    }
+}
+
+/// The system's memory figures (`K32GetPerformanceInfo`): commit peak, cache, kernel pools,
+/// handles, processes and threads.
+fn live_perf() -> Option<mcl_sysinfo::live::Perf> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetPerformanceInfo, PERFORMANCE_INFORMATION,
+    };
+    // SAFETY: plain data; all-zero is a valid value.
+    let mut p: PERFORMANCE_INFORMATION = unsafe { std::mem::zeroed() };
+    let cb = std::mem::size_of::<PERFORMANCE_INFORMATION>() as u32;
+    p.cb = cb;
+    // SAFETY: a sized structure.
+    if unsafe { K32GetPerformanceInfo(&mut p, cb) } == 0 {
+        return None;
+    }
+    let page = p.PageSize as u64;
+    let bytes = |pages: usize| (pages as u64).saturating_mul(page);
+    Some(mcl_sysinfo::live::Perf {
+        commit_peak: bytes(p.CommitPeak),
+        cache: bytes(p.SystemCache),
+        kernel: bytes(p.KernelTotal),
+        paged: bytes(p.KernelPaged),
+        nonpaged: bytes(p.KernelNonpaged),
+        handles: p.HandleCount,
+        processes: p.ProcessCount,
+        threads: p.ThreadCount,
+    })
+}
+
+/// Each page file now: where it is, its size, use and peak use
+/// (`NtQuerySystemInformation(SystemPageFileInformation)`).
+fn live_page_files() -> Vec<mcl_sysinfo::live::PageFile> {
+    use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
+    use windows_sys::Win32::Foundation::STATUS_INFO_LENGTH_MISMATCH;
+    use windows_sys::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
+    // SAFETY: plain data, filled by the call.
+    let mut si: SYSTEM_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    unsafe { GetSystemInfo(&mut si) };
+    let page = si.dwPageSize as u64;
+    // 8-byte aligned, as the entries' pointers need.
+    let mut buf = vec![0u64; 512];
+    for _ in 0..4 {
+        let size = (buf.len() * 8) as u32;
+        let mut got = 0u32;
+        // SAFETY: `buf` holds `size` bytes and outlives the call (SystemPageFileInformation).
+        let st = unsafe { NtQuerySystemInformation(18, buf.as_mut_ptr().cast(), size, &mut got) };
+        if st == STATUS_INFO_LENGTH_MISMATCH && buf.len() < 8192 {
+            buf = vec![0u64; buf.len() * 4];
+            continue;
+        }
+        if st < 0 {
+            return Vec::new();
+        }
+        let len = (got as usize).min(buf.len() * 8);
+        // SAFETY: the first `len` bytes of `buf`, read as bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len) };
+        return mcl_sysinfo::live::page_files(
+            bytes,
+            buf.as_ptr() as usize,
+            std::mem::size_of::<usize>(),
+            page,
+        );
+    }
+    Vec::new()
 }
 
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
@@ -3785,7 +5158,7 @@ pub mod icon {
         s.encode_wide().chain(Some(0)).collect()
     }
 
-    fn until_nul(buf: &[u16]) -> String {
+    pub(super) fn until_nul(buf: &[u16]) -> String {
         let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         String::from_utf16_lossy(&buf[..n])
     }
@@ -4358,7 +5731,7 @@ pub mod icon {
     }
 
     /// A device information set, destroyed when dropped.
-    struct DevList(HDEVINFO);
+    pub(super) struct DevList(pub(super) HDEVINFO);
     impl Drop for DevList {
         fn drop(&mut self) {
             // SAFETY: the set is ours and used no more.
@@ -4366,7 +5739,7 @@ pub mod icon {
         }
     }
 
-    fn dev_list(set: HDEVINFO) -> Option<DevList> {
+    pub(super) fn dev_list(set: HDEVINFO) -> Option<DevList> {
         (set != INVALID_HANDLE_VALUE as HDEVINFO && set != 0).then_some(DevList(set))
     }
 
@@ -4440,7 +5813,7 @@ pub mod icon {
 
     /// A function of kernel32 that Windows 7 lacks, found at run time: None where it isn't there.
     /// Never imported, so the program starts on every Windows it supports.
-    fn late(name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
+    pub(super) fn late(name: &CStr) -> Option<unsafe extern "system" fn() -> isize> {
         let k = wide(OsStr::new("kernel32.dll"));
         // SAFETY: kernel32 is loaded in every process; the name is NUL-terminated.
         let m: HMODULE = unsafe { GetModuleHandleW(k.as_ptr()) };
@@ -4643,7 +6016,7 @@ pub mod icon {
             SIID_APPLICATION, SIID_DOCNOASSOC, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET,
             SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_IMAGEFILES, SIID_KEY,
             SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS,
-            SIID_USERS, SIID_WARNING, SIID_WORLD,
+            SIID_SHIELD, SIID_USERS, SIID_WARNING, SIID_WORLD,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
@@ -4897,6 +6270,7 @@ pub mod icon {
             assert_eq!(Stock::ImageFiles.siid(), SIID_IMAGEFILES);
             assert_eq!(Stock::Key.siid(), SIID_KEY);
             assert_eq!(Stock::World.siid(), SIID_WORLD);
+            assert_eq!(Stock::Shield.siid(), SIID_SHIELD);
             assert_eq!(Stock::Network.siid(), SIID_MYNETWORK);
             assert_eq!(Stock::Application.siid(), SIID_APPLICATION);
             assert_eq!(Stock::DriveRemovable.siid(), SIID_DRIVEREMOVE);
@@ -6256,5 +7630,269 @@ mod tests {
         assert_eq!(theirs & both, both, "{theirs:#x}");
         // SAFETY: as above.
         assert_eq!(unsafe { GetThreadErrorMode() }, before);
+    }
+
+    // ---- System Info's OS, RAM and Motherboard readers (#77). ----
+
+    /// `Win32_Product` is refused before any COM call, however it is spelled.
+    #[test]
+    fn wmi_never_queries_win32_product() {
+        for q in [
+            "SELECT * FROM Win32_Product",
+            "select Name from win32_product where Name like '%'",
+        ] {
+            assert!(wmi::refused(q), "{q}");
+            assert_eq!(
+                wmi::query(r"root\cimv2", q),
+                Err(mcl_sysinfo::os::WmiError::Denied)
+            );
+        }
+        assert!(!wmi::refused("SELECT * FROM Win32_OperatingSystem"));
+    }
+
+    /// WMI's errors become what the page says: a missing namespace or class, access denied, a
+    /// time-out, anything else with its code.
+    #[test]
+    fn wmi_errors_say_why() {
+        use mcl_sysinfo::os::WmiError;
+        assert_eq!(wmi::error(0x8004_100E_u32 as i32), WmiError::Missing);
+        assert_eq!(wmi::error(0x8004_1010_u32 as i32), WmiError::Missing);
+        assert_eq!(wmi::error(0x8004_1003_u32 as i32), WmiError::Denied);
+        assert_eq!(wmi::error(0x8007_0005_u32 as i32), WmiError::Denied);
+        assert_eq!(wmi::error(0x8004_3001_u32 as i32), WmiError::TimedOut);
+        assert_eq!(
+            wmi::error(0x8004_1017_u32 as i32),
+            WmiError::Failed(0x8004_1017_u32 as i32)
+        );
+    }
+
+    /// The error paths run for real: a namespace and a class that don't exist, a property that
+    /// doesn't, a method on an object that doesn't. Each call runs on a fresh thread, so COM is
+    /// started for it and ended when it returns (WMI's libraries may be unloaded then), and its
+    /// result is dropped afterwards, on this thread: a COM error object kept past the scope that
+    /// made it would be released through unloaded code and crash (0xC0000005). Three rounds.
+    #[test]
+    fn wmi_queries_that_cannot_succeed_say_why() {
+        use mcl_sysinfo::os::{WmiError, WmiRow};
+        fn alone<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+            std::thread::spawn(f).join().expect("no panic")
+        }
+        for _ in 0..3 {
+            let namespace = alone(|| wmi::query(r"root\NoSuchNamespaceForMcl", "SELECT * FROM X"));
+            let class =
+                alone(|| wmi::query(r"root\cimv2", "SELECT * FROM Win32_NoSuchClassForMcl"));
+            let property = alone(|| {
+                wmi::query(
+                    r"root\cimv2",
+                    "SELECT NoSuchProperty FROM Win32_OperatingSystem",
+                )
+            });
+            let method: Result<WmiRow, WmiError> =
+                alone(|| wmi::call(r"root\cimv2", "Win32_NoSuchClassForMcl=@", "IsReady"));
+            assert_eq!(namespace, Err(WmiError::Missing));
+            assert_eq!(class, Err(WmiError::Missing));
+            assert!(property.is_err(), "{property:?}");
+            assert!(method.is_err(), "{method:?}");
+        }
+    }
+
+    /// A method that can succeed answers through the semi-synchronous wait: the owner of this
+    /// very process (Win32_Process's `GetOwner`, which only reads), its return value 0.
+    #[test]
+    fn a_wmi_method_answers_within_its_time_limit() {
+        use mcl_sysinfo::os::Wmi;
+        let path = format!("Win32_Process.Handle=\"{}\"", std::process::id());
+        let started = std::time::Instant::now();
+        let got = std::thread::spawn(move || wmi::call(r"root\cimv2", &path, "GetOwner"))
+            .join()
+            .expect("no panic")
+            .expect("GetOwner answers");
+        assert!(started.elapsed() < wmi::WAIT + std::time::Duration::from_secs(5));
+        assert_eq!(
+            got.get("ReturnValue"),
+            Some(&Wmi::Int(0)),
+            "{:?}",
+            got.keys()
+        );
+    }
+
+    /// A query that can succeed gives its objects with their properties, typed, and the system
+    /// ones too (`__RELPATH`, for a method call).
+    #[test]
+    fn wmi_reads_an_object_with_its_properties() {
+        use mcl_sysinfo::os::Wmi;
+        let rows = std::thread::spawn(|| {
+            wmi::query(
+                r"root\cimv2",
+                "SELECT Caption, BuildNumber, OSArchitecture, MUILanguages FROM Win32_OperatingSystem",
+            )
+        })
+        .join()
+        .expect("no panic")
+        .expect("Win32_OperatingSystem answers");
+        assert_eq!(rows.len(), 1);
+        let r = &rows[0];
+        assert!(
+            matches!(r.get("Caption"), Some(Wmi::Text(t)) if t.contains("Windows")),
+            "{r:?}"
+        );
+        assert!(matches!(r.get("BuildNumber"), Some(Wmi::Text(_))), "{r:?}");
+        assert!(
+            matches!(r.get("MUILanguages"), Some(Wmi::List(l)) if !l.is_empty()),
+            "{r:?}"
+        );
+        assert!(matches!(r.get("__RELPATH"), Some(Wmi::Text(_))), "{r:?}");
+    }
+
+    /// Registry values become what they hold, by their type; a value too short for its type
+    /// is nothing.
+    #[test]
+    fn registry_values_decode_by_type() {
+        use mcl_sysinfo::cpu::RegValue;
+        use windows_sys::Win32::System::Registry::{
+            REG_BINARY, REG_DWORD, REG_LINK, REG_MULTI_SZ, REG_QWORD, REG_SZ,
+        };
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        assert_eq!(
+            reg_decode(REG_SZ, utf16("Pro\0junk")),
+            Some(RegValue::Str("Pro".into()))
+        );
+        assert_eq!(
+            reg_decode(REG_MULTI_SZ, utf16("C:\\pagefile.sys 0 0\0\0D:\\x\0\0")),
+            Some(RegValue::Multi(vec![
+                "C:\\pagefile.sys 0 0".into(),
+                "D:\\x".into()
+            ]))
+        );
+        assert_eq!(
+            reg_decode(REG_DWORD, vec![1, 2, 0, 0]),
+            Some(RegValue::Dword(0x201))
+        );
+        assert_eq!(reg_decode(REG_DWORD, vec![1, 2]), None);
+        assert_eq!(
+            reg_decode(REG_QWORD, 0x1_0000_0002u64.to_le_bytes().to_vec()),
+            Some(RegValue::Qword(0x1_0000_0002))
+        );
+        assert_eq!(reg_decode(REG_QWORD, vec![0; 7]), None);
+        assert_eq!(
+            reg_decode(REG_BINARY, vec![9]),
+            Some(RegValue::Binary(vec![9]))
+        );
+        assert_eq!(reg_decode(REG_LINK, vec![0; 4]), None);
+        // An odd byte count and a list of thousands stay within bounds.
+        assert_eq!(
+            reg_decode(REG_SZ, vec![b'A', 0, b'B']),
+            Some(RegValue::Str("A".into()))
+        );
+        let many = utf16(&"x\0".repeat(5000));
+        assert!(
+            matches!(reg_decode(REG_MULTI_SZ, many), Some(RegValue::Multi(v)) if v.len() == 256)
+        );
+    }
+
+    /// Device properties are read only as the type they say they are.
+    #[test]
+    fn device_properties_decode_by_type() {
+        use windows_sys::Win32::Devices::Properties::{
+            DEVPROP_TYPE_STRING, DEVPROP_TYPE_STRING_LIST, DEVPROP_TYPE_UINT32,
+        };
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        assert_eq!(
+            property_text(DEVPROP_TYPE_STRING, &utf16("NVIDIA\0")),
+            Some("NVIDIA".into())
+        );
+        assert_eq!(property_text(DEVPROP_TYPE_STRING, &utf16(" \0")), None);
+        assert_eq!(property_text(DEVPROP_TYPE_UINT32, &utf16("x\0")), None);
+        assert_eq!(
+            property_list(
+                DEVPROP_TYPE_STRING_LIST,
+                &utf16("PCI\\VEN_1\0PCI\\VEN_2\0\0")
+            ),
+            vec!["PCI\\VEN_1".to_string(), "PCI\\VEN_2".to_string()]
+        );
+        assert!(property_list(DEVPROP_TYPE_STRING, &utf16("a\0")).is_empty());
+        assert_eq!(property_u32(DEVPROP_TYPE_UINT32, &[4, 0, 0, 0]), Some(4));
+        assert_eq!(property_u32(DEVPROP_TYPE_UINT32, &[4, 0]), None);
+        assert_eq!(property_u32(DEVPROP_TYPE_STRING, &[4, 0, 0, 0]), None);
+    }
+
+    /// This PC's readers answer without failing: the version, the firmware's tables, the PCI
+    /// devices, memory and page files (read-only calls; WMI is tested above).
+    #[test]
+    fn this_pcs_readers_answer() {
+        use mcl_sysinfo::board::BoardSystem;
+        use mcl_sysinfo::os::OsSystem;
+        use mcl_sysinfo::ram::RamSystem;
+        let (major, _, build) = OsWin.version();
+        assert!(major >= 6 && build >= 7600, "{major} {build}");
+        assert!(OsWin.windows_dir().is_some());
+        assert!(OsWin.local(OsWin.now()).is_some());
+        assert!(RamWin.installed().is_some_and(|b| b > 0));
+        let pci = BoardWin.pci_devices().expect("SetupAPI's PCI list");
+        assert!(
+            pci.iter().all(|d| d.instance.starts_with("PCI\\")),
+            "{pci:?}"
+        );
+        assert!(live_perf().is_some_and(|p| p.processes > 0));
+        let _ = live_page_files();
+        // The rest of the Operating System page: a file's version, code pages, the power plan,
+        // the firmware's tables answered (yes or no, never the key), the user's registry.
+        let system = OsWin.system_dir().expect("the system folder");
+        let kernel = OsWin
+            .file_version(&format!(r"{system}\kernel32.dll"))
+            .expect("kernel32's version");
+        // Its major and minor numbers may be Windows' compatibility answer (6.2) for a program
+        // without a manifest, as this test is; four numbers either way.
+        assert_eq!(kernel.split('.').count(), 4, "{kernel}");
+        assert_eq!(
+            OsWin.file_version(&format!(r"{system}\no-such-file.dll")),
+            None
+        );
+        let (ansi, oem) = OsWin.code_pages();
+        assert!(ansi > 0 && oem > 0);
+        assert!(OsWin.acpi_table(*b"MSDM").is_some());
+        assert!(OsWin.power_plan().is_some());
+        assert!(
+            !OsWin
+                .value_names(mcl_sysinfo::os::View::User, r"Control Panel\Desktop")
+                .is_empty(),
+            "the user's own registry"
+        );
+    }
+
+    /// Windows Update's COM object: asked on threads of their own, its answer (or error)
+    /// dropped after each thread's COM scope ended, as WMI's are (the COM-scope rule).
+    #[test]
+    fn windows_update_times_outlive_their_com_scope() {
+        use mcl_sysinfo::os::OsSystem;
+        for _ in 0..3 {
+            let got = std::thread::spawn(|| OsWin.update_times())
+                .join()
+                .expect("no panic");
+            match got {
+                Ok(t) => {
+                    if let Some(c) = t.checked {
+                        assert!(c > 1_000_000_000, "{c}");
+                    }
+                }
+                Err(e) => assert!(!e.why().is_empty()),
+            }
+        }
+    }
+
+    /// The service manager answers for a service that exists (the firewall's, on every
+    /// Windows) and says nothing for one that doesn't.
+    #[test]
+    fn a_services_state_is_read_without_rights() {
+        use mcl_sysinfo::os::OsSystem;
+        assert!(OsWin.service_running("mpssvc").is_some());
+        assert_eq!(OsWin.service_running("mcl-no-such-service"), None);
+    }
+
+    /// The power manager tells hibernation on every PC.
+    #[test]
+    fn hibernation_is_read_from_the_power_manager() {
+        use mcl_sysinfo::os::OsSystem;
+        assert!(OsWin.hibernation().is_some());
     }
 }

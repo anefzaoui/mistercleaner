@@ -7,6 +7,13 @@
 //! each), the CPU's on a thread of its own (pinning a thread to each processor and sampling the
 //! clocks take a few hundred milliseconds), so the window never waits.
 //!
+//! The Operating System, RAM and Motherboard pages' facts are read once per visit, each on a
+//! thread of its own started the first time its page is drawn ([`Once`]): the registry and a
+//! few calls, the firmware's tables, SetupAPI's PCI devices, and WMI (activation, BitLocker,
+//! Device Guard, TPM, updates), which can take seconds. Until they arrive the page says
+//! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
+//! says so. Leaving System Info and coming back reads them again.
+//!
 //! Each item's values (a drive's free space, memory in use, the cores' clocks and loads, an
 //! adapter's load and memory, a connection's rates) are read again about once a second by a
 //! thread of their own, only while System Info is on screen, and the pages are built again from
@@ -23,9 +30,13 @@ use std::time::{Duration, Instant};
 
 use egui::{Rect, Ui};
 use mcl_sysinfo::Page;
+use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
-use mcl_sysinfo::summary::{self, Basics, Cpu};
+use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
+use mcl_sysinfo::os_more::UpdateTimes;
+use mcl_sysinfo::ram::{self, RamFacts};
+use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
 use super::PageState;
 use crate::appicons::{Known, Stock};
@@ -45,6 +56,17 @@ pub struct State {
     live: Sampler,
     /// The live sample the pages were built from.
     live_in_pages: u64,
+    /// The Operating System (quick facts, then WMI's), RAM and Motherboard pages' facts, read
+    /// once per visit; the states the pages were built from; when System Info was last drawn.
+    os: Once<OsFacts>,
+    os_slow: Once<OsSlow>,
+    /// Windows Update's times, on their own: its COM object can take long, and the rest of
+    /// the slow facts don't wait for it.
+    os_updates: Once<Result<UpdateTimes, WmiError>>,
+    ram: Once<RamFacts>,
+    board: Once<BoardFacts>,
+    once_in_pages: [u8; 5],
+    drawn: Option<Instant>,
     pub view: facts::View,
 }
 
@@ -206,6 +228,199 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
     }
 }
 
+/// How long a one-time read may take before its page says it took too long: the quick reads,
+/// and WMI's (six queries, each given up to 15 s).
+const READ_LIMIT: Duration = Duration::from_secs(20);
+const WMI_LIMIT: Duration = Duration::from_secs(60);
+/// Windows Update's COM object, which has no time limit of its own.
+const UPDATES_LIMIT: Duration = Duration::from_secs(30);
+
+/// A one-time read as its thread has it.
+enum Slot<T> {
+    /// Not asked for on this visit.
+    Idle,
+    /// Being read since then.
+    Reading(Instant),
+    Read(Arc<T>),
+    /// Its reader panicked (or couldn't start); the log says why.
+    Failed,
+}
+
+impl<T> Clone for Slot<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Slot::Idle => Slot::Idle,
+            Slot::Reading(t) => Slot::Reading(*t),
+            Slot::Read(f) => Slot::Read(f.clone()),
+            Slot::Failed => Slot::Failed,
+        }
+    }
+}
+
+impl<T> Slot<T> {
+    /// The facts as a page takes them: a read still going after `limit` took too long.
+    fn got(&self, limit: Duration) -> Got<'_, T> {
+        match self {
+            Slot::Idle => Got::Reading,
+            Slot::Reading(since) if since.elapsed() > limit => Got::TimedOut,
+            Slot::Reading(_) => Got::Reading,
+            Slot::Read(f) => Got::Read(f),
+            Slot::Failed => Got::Failed,
+        }
+    }
+
+    /// The state a page shows, as a number: the pages are built again when it changes.
+    fn stamp(&self, limit: Duration) -> u8 {
+        match self.got(limit) {
+            Got::Reading => 1,
+            Got::TimedOut => 2,
+            Got::Read(_) => 3,
+            Got::Failed => 4,
+        }
+    }
+}
+
+/// Facts read once per visit to System Info, on a thread of their own, the first time a page
+/// that shows them is drawn. Nothing runs before that, or after the facts arrive.
+struct Once<T> {
+    slot: Arc<Mutex<Slot<T>>>,
+}
+
+impl<T> Default for Once<T> {
+    fn default() -> Self {
+        Once {
+            slot: Arc::new(Mutex::new(Slot::Idle)),
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> Once<T> {
+    /// What has been read so far.
+    fn now(&self) -> Slot<T> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Starts reading `name` (for the log and the thread's name) with `read`, unless this visit
+    /// already did. A panic is caught as the crash reports know (caught.rs): logged, no report,
+    /// and the page says the facts couldn't be read.
+    fn start(
+        &self,
+        ctx: &egui::Context,
+        name: &'static str,
+        read: impl FnOnce() -> T + Send + 'static,
+    ) {
+        let started = Instant::now();
+        {
+            let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(*s, Slot::Idle) {
+                return;
+            }
+            *s = Slot::Reading(started);
+        }
+        let slot = self.slot.clone();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("sysinfo-{}", name.replace(' ', "-")))
+            .spawn(move || {
+                // Firmware, drive and device queries fail quietly, never with a box.
+                #[cfg(windows)]
+                crate::win32::quiet_thread_errors();
+                let got = match crate::caught::catch(read) {
+                    Ok(f) => Slot::Read(Arc::new(f)),
+                    Err(payload) => {
+                        tracing::error!(
+                            "System Info: reading the {name} failed: a panic ({})",
+                            crate::caught::text(payload.as_ref())
+                        );
+                        Slot::Failed
+                    }
+                };
+                // Only into the read it was started for: a read given up on (see `forget`)
+                // that answers late is dropped.
+                let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(*s, Slot::Reading(t) if t == started) {
+                    *s = got;
+                }
+                drop(s);
+                ctx.request_repaint();
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("System Info couldn't start reading the {name}: {e}");
+            *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Slot::Failed;
+        }
+    }
+
+    /// A new visit: facts read on the last one are read again when asked for. A read still
+    /// running carries on, unless it has gone past `limit`: then it is given up on (its thread
+    /// may still be stuck in Windows; its answer, if it comes, is dropped) and read anew, so
+    /// one call that hangs can't keep the page saying "didn't answer in time" until restart.
+    fn forget(&self, limit: Duration) {
+        let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let done = match *s {
+            Slot::Read(_) | Slot::Failed => true,
+            Slot::Reading(since) => since.elapsed() > limit,
+            Slot::Idle => false,
+        };
+        if done {
+            *s = Slot::Idle;
+        }
+    }
+}
+
+/// This PC's readers for the one-time facts.
+#[cfg(windows)]
+mod readers {
+    use super::*;
+
+    pub fn os() -> OsFacts {
+        os::read(&crate::win32::OsWin)
+    }
+
+    pub fn os_slow() -> OsSlow {
+        use mcl_sysinfo::os::OsSystem;
+        let w = crate::win32::OsWin;
+        os::read_slow(&w, w.version().2)
+    }
+
+    pub fn os_updates() -> Result<UpdateTimes, WmiError> {
+        mcl_sysinfo::os_more::read_updates(&crate::win32::OsWin)
+    }
+
+    pub fn ram() -> RamFacts {
+        ram::read(&crate::win32::RamWin)
+    }
+
+    pub fn board() -> BoardFacts {
+        board::read(&crate::win32::BoardWin)
+    }
+}
+
+/// Mister Cleaner reads Windows only: elsewhere the pages say the facts couldn't be read.
+#[cfg(not(windows))]
+mod readers {
+    use super::*;
+
+    pub fn os() -> OsFacts {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn os_slow() -> OsSlow {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn os_updates() -> Result<UpdateTimes, WmiError> {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn ram() -> RamFacts {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn board() -> BoardFacts {
+        panic!("System Info reads Windows only")
+    }
+}
+
 /// The CPU's facts as their thread has them.
 #[derive(Clone, Default)]
 enum CpuRead {
@@ -275,6 +490,45 @@ impl State {
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
         self.start(ctx);
         self.live.seen(ctx);
+        // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
+        if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
+            self.os.forget(READ_LIMIT);
+            self.os_slow.forget(WMI_LIMIT);
+            self.os_updates.forget(UPDATES_LIMIT);
+            self.ram.forget(READ_LIMIT);
+            self.board.forget(READ_LIMIT);
+        }
+        self.drawn = Some(Instant::now());
+        match id {
+            "os" => {
+                self.os.start(ctx, "operating system", readers::os);
+                self.os_slow
+                    .start(ctx, "operating system's WMI facts", readers::os_slow);
+                self.os_updates
+                    .start(ctx, "Windows Update's times", readers::os_updates);
+            }
+            "ram" => self.ram.start(ctx, "memory", readers::ram),
+            "motherboard" => self.board.start(ctx, "motherboard", readers::board),
+            _ => {}
+        }
+        let (os_now, slow_now, updates_now, ram_now, board_now) = (
+            self.os.now(),
+            self.os_slow.now(),
+            self.os_updates.now(),
+            self.ram.now(),
+            self.board.now(),
+        );
+        let stamps = [
+            os_now.stamp(READ_LIMIT),
+            slow_now.stamp(WMI_LIMIT),
+            updates_now.stamp(UPDATES_LIMIT),
+            ram_now.stamp(READ_LIMIT),
+            board_now.stamp(READ_LIMIT),
+        ];
+        if stamps != self.once_in_pages {
+            self.pages.clear();
+            self.once_in_pages = stamps;
+        }
         let mut read = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if !matches!(read, CpuRead::Reading) && !self.cpu_in_pages {
             self.pages.clear();
@@ -303,11 +557,50 @@ impl State {
                         Some(f) => cpu::page(f),
                         None => waiting("cpu", "CPU", cpu.missing()),
                     },
+                    "os" => os::page(
+                        os_now.got(READ_LIMIT),
+                        slow_now.got(WMI_LIMIT),
+                        updates_now.got(UPDATES_LIMIT),
+                        live.as_ref(),
+                    ),
+                    "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
+                    "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
             .clone()
     }
+}
+
+/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM and
+/// Motherboard facts as their pages do, with two live samples a second apart, and writes each
+/// page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
+/// `motherboard.txt`). For checking the readers on a Windows with no screen to look at.
+#[cfg(windows)]
+pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    crate::win32::quiet_thread_errors();
+    let mut reader = crate::win32::LiveReader::new();
+    let _ = reader.sample();
+    std::thread::sleep(SAMPLE_EVERY);
+    let live = reader.sample();
+    let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
+    let (mem, board) = (readers::ram(), readers::board());
+    let pages = [
+        os::page(
+            Got::Read(&quick),
+            Got::Read(&slow),
+            Got::Read(&updates),
+            Some(&live),
+        ),
+        ram::page(Got::Read(&mem), Some(&live)),
+        board::page(&board),
+    ];
+    for p in pages {
+        let text = mcl_sysinfo::copy::page_text(&p, true);
+        std::fs::write(dir.join(format!("{}.txt", p.id)), text)?;
+    }
+    Ok(())
 }
 
 /// A page whose facts are still being read, or couldn't be: `why` says which.
@@ -339,7 +632,11 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
 /// icon layer never asks the shell for a folder's icon (appicons.rs `GENERIC_USES`).
 fn item_known(key: &str) -> Option<Known> {
     let mut k = Known::default();
-    if let Some(id) = key.strip_prefix("device:") {
+    if let Some(exe) = key.strip_prefix("security:") {
+        // The program's own icon, else the shell's shield (GENERIC_USES).
+        k.exe = Some(exe.to_string()).filter(|e| !e.is_empty());
+        k.stock = Some(Stock::Shield);
+    } else if let Some(id) = key.strip_prefix("device:") {
         k.device = Some(id.to_string());
     } else if let Some(g) = key.strip_prefix("class:") {
         k.device_class = Some(u128::from_str_radix(&g.replace('-', ""), 16).ok()?);
@@ -509,6 +806,163 @@ mod tests {
         unseen(&st.live);
     }
 
+    /// A one-time reader that panics is caught (no crash report), and its page says the facts
+    /// couldn't be read instead of "reading..." for good.
+    #[test]
+    fn a_one_time_reader_that_panics_shows_on_its_page() {
+        let once: Once<BoardFacts> = Once::default();
+        let ctx = egui::Context::default();
+        let caught = Arc::new(AtomicBool::new(false));
+        let c = caught.clone();
+        once.start(&ctx, "motherboard", move || {
+            c.store(crate::caught::catching(), Ordering::SeqCst);
+            panic!("sysinfo test: the motherboard reader fails on purpose")
+        });
+        wait("the failure", || matches!(once.now(), Slot::Failed));
+        assert!(
+            caught.load(Ordering::SeqCst),
+            "the panic wasn't caught: it would be reported as a crash"
+        );
+        let text = mcl_sysinfo::copy::page_text(&board::page_of(once.now().got(READ_LIMIT)), false);
+        let want = format!("Model: {}", summary::NOT_READ);
+        assert!(text.contains(&want), "{want:?} not in:\n{text}");
+    }
+
+    /// Facts are read once a visit: asking again doesn't read again; a new visit does; a read
+    /// still running is never started twice.
+    #[test]
+    fn one_time_facts_are_read_once_a_visit() {
+        static READS: AtomicU32 = AtomicU32::new(0);
+        fn read() -> RamFacts {
+            READS.fetch_add(1, Ordering::SeqCst);
+            RamFacts::default()
+        }
+        let once: Once<RamFacts> = Once::default();
+        let ctx = egui::Context::default();
+        once.start(&ctx, "memory", read);
+        wait("the facts", || matches!(once.now(), Slot::Read(_)));
+        once.start(&ctx, "memory", read);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(READS.load(Ordering::SeqCst), 1);
+        once.forget(READ_LIMIT);
+        once.start(&ctx, "memory", read);
+        wait("the second visit's facts", || {
+            READS.load(Ordering::SeqCst) == 2 && matches!(once.now(), Slot::Read(_))
+        });
+        // A read under way is kept through a new visit.
+        *once.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        once.forget(READ_LIMIT);
+        assert!(matches!(once.now(), Slot::Reading(_)));
+        once.start(&ctx, "memory", read);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(READS.load(Ordering::SeqCst), 2);
+    }
+
+    /// A read stuck past its limit is given up on at the next visit and read anew; the stuck
+    /// one's late answer doesn't replace the new one's.
+    #[test]
+    fn a_stuck_read_is_read_anew_on_the_next_visit() {
+        let once: Once<u32> = Once::default();
+        let ctx = egui::Context::default();
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        once.start(&ctx, "stuck", move || {
+            let _ = stuck.recv();
+            1
+        });
+        // Its start, moved back past the limit, as if it had hung that long.
+        let old = Instant::now()
+            .checked_sub(READ_LIMIT * 2)
+            .expect("an old enough clock");
+        *once.slot.lock().unwrap() = Slot::Reading(old);
+        once.forget(READ_LIMIT);
+        assert!(matches!(once.now(), Slot::Idle));
+        once.start(&ctx, "fresh", || 2);
+        wait("the fresh read", || matches!(once.now(), Slot::Read(_)));
+        release.send(()).expect("the stuck read waits");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(matches!(once.now(), Slot::Read(f) if *f == 2));
+    }
+
+    /// A read that goes on past its limit shows as taken too long, and the pages are built
+    /// again when that happens (the state's stamp changes).
+    #[test]
+    fn a_read_that_takes_too_long_says_so() {
+        let fresh: Slot<RamFacts> = Slot::Reading(Instant::now());
+        assert!(matches!(fresh.got(READ_LIMIT), Got::Reading));
+        let old = Instant::now()
+            .checked_sub(READ_LIMIT * 2)
+            .expect("an old enough clock");
+        let late: Slot<RamFacts> = Slot::Reading(old);
+        assert!(matches!(late.got(READ_LIMIT), Got::TimedOut));
+        assert_ne!(fresh.stamp(READ_LIMIT), late.stamp(READ_LIMIT));
+        // WMI's limit is longer: the same read is still under way for it.
+        assert!(matches!(late.got(WMI_LIMIT), Got::Reading));
+        let text = mcl_sysinfo::copy::page_text(&ram::page(late.got(READ_LIMIT), None), false);
+        let want = format!("Modules: {}", summary::TIMED_OUT);
+        assert!(text.contains(&want), "{want:?} not in:\n{text}");
+        let idle: Slot<RamFacts> = Slot::Idle;
+        assert!(matches!(idle.got(READ_LIMIT), Got::Reading));
+    }
+
+    /// Before WMI answers, the Operating System page says so on its slow parts and shows the
+    /// quick ones.
+    #[test]
+    fn the_os_page_shows_quick_facts_before_wmi_answers() {
+        let quick: Slot<OsFacts> = Slot::Read(Arc::new(OsFacts {
+            version: (10, 0, 26100),
+            product_name: Some("Windows 10 Pro".into()),
+            ..OsFacts::default()
+        }));
+        let slow: Slot<OsSlow> = Slot::Reading(Instant::now());
+        let updates: Slot<Result<UpdateTimes, WmiError>> = Slot::Reading(Instant::now());
+        let p = os::page(
+            quick.got(READ_LIMIT),
+            slow.got(WMI_LIMIT),
+            updates.got(UPDATES_LIMIT),
+            None,
+        );
+        let text = mcl_sysinfo::copy::page_text(&p, false);
+        assert!(text.contains("Windows 11 Pro"), "{text}");
+        assert!(text.contains(summary::READING), "{text}");
+    }
+
+    /// Windows Update's times come on their own: the slow facts show without them, and
+    /// Windows Update taking too long says so on its rows alone.
+    #[test]
+    fn windows_update_doesnt_hold_back_the_slow_facts() {
+        let quick: Slot<OsFacts> = Slot::Read(Arc::new(OsFacts {
+            version: (10, 0, 26100),
+            ..OsFacts::default()
+        }));
+        let slow: Slot<OsSlow> = Slot::Read(Arc::new(OsSlow {
+            licenses: Ok(vec![]),
+            bitlocker: Ok(vec![]),
+            device_guard: Err(WmiError::Missing),
+            tpm: Err(WmiError::Missing),
+            hotfixes: Ok(vec![]),
+            membership: Err(WmiError::Missing),
+            antivirus: Ok(vec![]),
+            defender: Err(WmiError::Missing),
+            read_uptime_s: 0,
+        }));
+        let old = Instant::now()
+            .checked_sub(UPDATES_LIMIT * 2)
+            .expect("an old enough clock");
+        let updates: Slot<Result<UpdateTimes, WmiError>> = Slot::Reading(old);
+        let p = os::page(
+            quick.got(READ_LIMIT),
+            slow.got(WMI_LIMIT),
+            updates.got(UPDATES_LIMIT),
+            None,
+        );
+        let text = mcl_sysinfo::copy::page_text(&p, false);
+        assert!(text.contains("Installed updates: 0 updates"), "{text}");
+        assert!(
+            text.contains(&format!("Last checked: {}", summary::TIMED_OUT)),
+            "{text}"
+        );
+    }
+
     /// Each kind of drive letter gets the shell's stock icon for it (GENERIC_USES), a device
     /// its own icon, a class its class's.
     #[test]
@@ -532,12 +986,29 @@ mod tests {
         }
         let d = item_known(&icon::device(r"PCI\VEN_10EC&DEV_8125\01")).unwrap();
         assert_eq!(d.device.as_deref(), Some(r"PCI\VEN_10EC&DEV_8125\01"));
+        let m = item_known(icon::MEMORY).unwrap();
+        assert_eq!(m.device_class, Some(0x5099944a_f6b9_4057_a056_8c550228544c));
+        assert!(
+            crate::appicons::GENERIC_USES
+                .iter()
+                .any(|(place, _)| *place == "System Info's memory modules")
+        );
         let c = item_known(icon::PROCESSOR).unwrap();
         assert_eq!(c.device_class, Some(0x50127dc3_0f36_415e_a6cc_4cb3be910b65));
         assert!(
             crate::appicons::GENERIC_USES
                 .iter()
                 .any(|(place, _)| *place == "System Info's processor")
+        );
+        let av = item_known(&icon::security_program(Some(r"C:\Program Files\AV\av.exe"))).unwrap();
+        assert_eq!(av.exe.as_deref(), Some(r"C:\Program Files\AV\av.exe"));
+        assert_eq!(av.stock, Some(Stock::Shield));
+        let none = item_known(&icon::security_program(None)).unwrap();
+        assert_eq!((none.exe, none.stock), (None, Some(Stock::Shield)));
+        assert!(
+            crate::appicons::GENERIC_USES
+                .iter()
+                .any(|(place, _)| *place == "System Info's antivirus without a program file")
         );
         assert!(item_known("volume:tape:F:\\").is_none());
         assert!(item_known("something else").is_none());
