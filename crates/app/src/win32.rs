@@ -1809,6 +1809,43 @@ mod wmi {
     }
 }
 
+fn utf16_units(b: &[u8]) -> Vec<u16> {
+    b.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
+        .collect()
+}
+
+/// A device property that is text.
+fn property_text(kind: u32, b: &[u8]) -> Option<String> {
+    use windows_sys::Win32::Devices::Properties::DEVPROP_TYPE_STRING;
+    (kind == DEVPROP_TYPE_STRING)
+        .then(|| icon::until_nul(&utf16_units(b)))
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// A device property that is a list of texts (64 at most).
+fn property_list(kind: u32, b: &[u8]) -> Vec<String> {
+    use windows_sys::Win32::Devices::Properties::DEVPROP_TYPE_STRING_LIST;
+    if kind != DEVPROP_TYPE_STRING_LIST {
+        return Vec::new();
+    }
+    utf16_units(b)
+        .split(|&c| c == 0)
+        .filter(|s| !s.is_empty())
+        .take(64)
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
+/// A device property that is a 32-bit number.
+fn property_u32(kind: u32, b: &[u8]) -> Option<u32> {
+    use windows_sys::Win32::Devices::Properties::DEVPROP_TYPE_UINT32;
+    (kind == DEVPROP_TYPE_UINT32 && b.len() >= 4)
+        .then(|| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
