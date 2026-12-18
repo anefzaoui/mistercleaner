@@ -22,3 +22,12 @@ pub enum Pick {
     Clear,
 }
 
+/// The selected rows, by id.
+#[derive(Clone, Debug, Default)]
+pub struct Selection {
+    /// Selected rows, in the order they were selected.
+    ids: Vec<usize>,
+    focus: Option<usize>,
+    anchor: Option<usize>,
+}
+
