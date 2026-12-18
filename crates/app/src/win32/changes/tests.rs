@@ -1052,6 +1052,74 @@ fn program_data_is_asked_of_windows() {
 
 // ---- What isn't supported yet ----
 
+// ---- Restore points: the helper (making one only in the test machines) ----
+
+#[test]
+fn the_restore_point_helpers_line_is_read_strictly() {
+    use super::Helper;
+    for h in [
+        Helper::Missing,
+        Helper::Refused(1058),
+        Helper::Begun {
+            sequence: 17,
+            ended: 0,
+        },
+        Helper::Begun {
+            sequence: 3,
+            ended: 5,
+        },
+    ] {
+        assert_eq!(Helper::parse(&h.line()), Some(h));
+        assert_eq!(Helper::parse(&format!("{}\n", h.line())), Some(h));
+        assert_eq!(Helper::parse(&format!("{}\r\n", h.line())), Some(h));
+    }
+    for bad in [
+        "",
+        "\n",
+        "restore-point",
+        "restore-point missing extra",
+        " restore-point missing",
+        "restore-point  missing",
+        "restore-point refused -1",
+        "restore-point refused +5",
+        "restore-point refused 99999999999",
+        "restore-point begun 1 ended",
+        "restore-point begun x ended 0",
+        "restore-point begun -1 ended 0",
+        "restore-point missing\n\n",
+        "restore-point missing\nrestore-point missing",
+        "noise\nrestore-point missing",
+    ] {
+        assert_eq!(Helper::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn the_restore_point_helper_takes_one_short_description_only() {
+    use super::{restore_point_main, restore_point_text_ok};
+    assert!(restore_point_text_ok("Mister Cleaner"));
+    assert!(restore_point_text_ok(&"x".repeat(128)));
+    assert!(!restore_point_text_ok(&"x".repeat(129)));
+    assert!(!restore_point_text_ok(""));
+    assert!(!restore_point_text_ok("a\0b"));
+    // A command line it doesn't take: exit code 2, nothing asked of Windows.
+    let long = "x".repeat(129);
+    for args in [
+        vec!["mistercleaner", "--restore-point"],
+        vec!["mistercleaner", "--restore-point", "a", "b"],
+        vec!["mistercleaner", "--restore-point", ""],
+        vec!["mistercleaner", "--restore-point", long.as_str()],
+        vec!["mistercleaner", "--other", "a"],
+    ] {
+        let args: Vec<String> = args.into_iter().map(String::from).collect();
+        assert_eq!(
+            restore_point_main(&args),
+            std::process::ExitCode::from(2),
+            "{args:?}"
+        );
+    }
+}
+
 #[test]
 fn services_tasks_and_apps_are_not_supported_yet() {
     let mut sys = Win32System::new();
