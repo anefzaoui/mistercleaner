@@ -329,7 +329,13 @@ impl<T: Send + Sync + 'static> Once<T> {
                         Slot::Failed
                     }
                 };
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = got;
+                // Only into the read it was started for: a read given up on (see `forget`)
+                // that answers late is dropped.
+                let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(*s, Slot::Reading(t) if t == started) {
+                    *s = got;
+                }
+                drop(s);
                 ctx.request_repaint();
             });
         if let Err(e) = spawned {
