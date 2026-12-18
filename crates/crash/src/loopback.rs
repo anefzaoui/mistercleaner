@@ -575,8 +575,7 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
 
 /// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
 /// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
-/// (minidump-writer opens the app's process for it and doesn't close that handle: one handle
-/// per dump stays open in the monitor, which ends soon after.)
+/// (minidump-writer opens the app's process for each dump and closes it when the dump is done.)
 #[cfg(windows)]
 fn write_dump(req: &DumpRequest, mut file: File) -> Result<File, String> {
     let context = crash_handler::CrashContext {
