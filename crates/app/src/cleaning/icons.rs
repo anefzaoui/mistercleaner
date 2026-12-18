@@ -369,4 +369,16 @@ mod tests {
         assert!(installed_as(&installed, program_name("Brave Web Browser")).is_some());
     }
 
+    #[test]
+    fn kinds_come_from_the_heading_then_the_name() {
+        assert_eq!(kind_of("Some Web Browser", "Cache"), Kind::Browser);
+        assert_eq!(kind_of("Utilities", "7-Zip"), Kind::Archiver);
+        assert_eq!(kind_of("Multimedia", "Winamp"), Kind::MediaPlayer);
+        assert_eq!(kind_of("Games", "Old Game"), Kind::GameLauncher);
+        assert_eq!(kind_of("Applications", "Adobe Acrobat"), Kind::Office);
+        assert_eq!(kind_of("Applications", "Visual Studio"), Kind::Developer);
+        assert_eq!(kind_of("Utilities", "Defender"), Kind::SystemTool);
+        assert_eq!(kind_of("Internet", "Downloader"), Kind::App);
+    }
+
 }
