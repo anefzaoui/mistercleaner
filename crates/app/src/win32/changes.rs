@@ -2217,3 +2217,8 @@ const COPIED_ATTRIBUTES: u32 = {
         | FILE_ATTRIBUTE_SYSTEM
         | FILE_ATTRIBUTE_TEMPORARY
 };
+
+/// What the entry open as `h` is.
+fn kind_of(h: &OwnedHandle) -> SysResult<Kind> {
+    super::entry_kind(h).map_err(|e| io_error(&e, "it couldn't be read"))
+}
