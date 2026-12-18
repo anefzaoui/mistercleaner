@@ -99,3 +99,20 @@ fn kind<T: std::fmt::Debug>(r: SysResult<T>) -> ErrorKind {
         Err(e) => e.kind,
     }
 }
+
+/// This account's SID.
+fn sid() -> String {
+    super::super::user_sid().expect("this account's SID")
+}
+
+/// The rules a test's engine folder is judged by: `top` stands for `%ProgramData%`, this account
+/// is trusted (the tests don't run elevated here), new folders get full control for it, the
+/// system and the Administrators.
+fn rules(top: &Path) -> Rules {
+    let sid = sid();
+    Rules {
+        top: Some(top.to_owned()),
+        trusted: vec![sid.clone()],
+        make: format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"),
+    }
+}
