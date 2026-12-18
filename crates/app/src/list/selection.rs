@@ -190,3 +190,14 @@ mod tests {
         );
     }
 
+    /// The selection is kept by id: sorted, the same rows stay selected, in the new order.
+    #[test]
+    fn the_selection_follows_its_rows_through_a_sort() {
+        let mut s = Selection::default();
+        s.apply(Pick::Only(1), &ROWS);
+        s.apply(Pick::Range { to: 2, add: false }, &ROWS);
+        let sorted = [15, 14, 13, 12, 11, 10];
+        assert_eq!(s.ids_in(&sorted), [12, 11]);
+        assert_eq!(s.focus_in(&sorted), Some(3));
+    }
+
