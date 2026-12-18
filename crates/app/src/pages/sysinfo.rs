@@ -377,4 +377,25 @@ mod tests {
             !s.shared.running.load(Ordering::SeqCst)
         });
     }
+
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    static CAUGHT: AtomicBool = AtomicBool::new(false);
+
+    /// A reader whose first sample panics, then gives an uptime of 7 s.
+    fn panics_once() -> Box<dyn FnMut() -> Live> {
+        Box::new(|| {
+            if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
+                CAUGHT.store(crate::caught::catching(), Ordering::SeqCst);
+                panic!("sysinfo test: the live reader fails on purpose");
+            }
+            Live {
+                uptime_s: Some(7),
+                ..Live::default()
+            }
+        })
+    }
+
+    fn quiet() -> Box<dyn FnMut() -> Live> {
+        Box::new(Live::default)
+    }
 }
