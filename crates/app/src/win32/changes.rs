@@ -1371,3 +1371,49 @@ fn set_basic(h: &OwnedHandle, basic: Basic) -> SysResult<()> {
 fn time(t: windows_sys::Win32::Foundation::FILETIME) -> i64 {
     ((i64::from(t.dwHighDateTime)) << 32) | i64::from(t.dwLowDateTime)
 }
+
+/// The entry open as `h` (with `DELETE`) renamed `name` in the folder open as `into`, by its
+/// handle: `NtSetInformationFile(FileRenameInformation)` with that folder as the root directory
+/// and never replacing what is there (`ReplaceIfExists` false: an entry with that name is
+/// [`ErrorKind::AlreadyExists`]). Neither path is looked up again, so a junction swapped in on
+/// either side since is never followed. Another volume is [`ErrorKind::Unsupported`].
+fn rename_into(h: &OwnedHandle, into: &OwnedHandle, name: &OsStr) -> SysResult<()> {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_RENAME_INFORMATION, FileRenameInformation, NtSetInformationFile,
+    };
+    use windows_sys::Win32::Foundation::RtlNtStatusToDosError;
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+    let wide: Vec<u16> = name.encode_wide().collect();
+    let names_at = std::mem::offset_of!(FILE_RENAME_INFORMATION, FileName);
+    // The structure, the name in place of its one-character array.
+    let size = (names_at + wide.len() * 2).max(std::mem::size_of::<FILE_RENAME_INFORMATION>());
+    let mut buf = vec![0u64; size.div_ceil(8)];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFORMATION>();
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut status_block: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    // SAFETY: `buf` is zeroed, 8-byte aligned and holds `size` bytes: the structure, then the
+    // name from its `FileName` on (written by bytes, within `buf`). `ReplaceIfExists` false.
+    let status = unsafe {
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).RootDirectory = into.as_raw_handle();
+        (*info).FileNameLength = (wide.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr().cast::<u8>(),
+            buf.as_mut_ptr().cast::<u8>().add(names_at),
+            wide.len() * 2,
+        );
+        NtSetInformationFile(
+            h.as_raw_handle(),
+            &mut status_block,
+            buf.as_ptr().cast(),
+            size as u32,
+            FileRenameInformation,
+        )
+    };
+    if status < 0 {
+        // SAFETY: converts a status code, nothing else.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        return Err(win_error(code, "it couldn't be moved"));
+    }
+    Ok(())
+}
