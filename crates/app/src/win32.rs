@@ -1277,6 +1277,39 @@ fn build_number() -> u32 {
     .unwrap_or(0)
 }
 
+/// How Windows was started: `GetFirmwareType` (Windows 8 on); on Windows 7, a firmware
+/// variable's read, which a legacy BIOS answers with "invalid function".
+fn firmware_kind() -> mcl_sysinfo::board::Firmware {
+    use mcl_sysinfo::board::Firmware;
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, GetLastError};
+    use windows_sys::Win32::System::WindowsProgramming::GetFirmwareEnvironmentVariableW;
+    if let Some(f) = icon::late(c"GetFirmwareType") {
+        type GetFirmwareType = unsafe extern "system" fn(*mut i32) -> i32;
+        // SAFETY: GetFirmwareType has this signature (winbase.h).
+        let f: GetFirmwareType = unsafe { std::mem::transmute(f) };
+        let mut kind = 0i32;
+        // SAFETY: `kind` receives the type.
+        if unsafe { f(&mut kind) } != 0 {
+            return match kind {
+                1 => Firmware::Bios,
+                2 => Firmware::Uefi,
+                _ => Firmware::Unknown,
+            };
+        }
+    }
+    let (name, guid) = (wide(""), wide("{00000000-0000-0000-0000-000000000000}"));
+    // SAFETY: NUL-terminated name and GUID, no buffer: the call only fails, saying why.
+    let n = unsafe {
+        GetFirmwareEnvironmentVariableW(name.as_ptr(), guid.as_ptr(), std::ptr::null_mut(), 0)
+    };
+    // SAFETY: no arguments; this thread's last error, just set.
+    if n == 0 && unsafe { GetLastError() } == ERROR_INVALID_FUNCTION {
+        Firmware::Bios
+    } else {
+        Firmware::Uefi
+    }
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
