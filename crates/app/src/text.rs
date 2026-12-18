@@ -205,7 +205,7 @@ pub fn width(ui: &Ui, s: &str, st: Style) -> f32 {
 /// A string a test saw drawn: its text, its pen, its style and colour.
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
-pub struct Drawn {
+pub struct Seen {
     pub text: String,
     pub pos: Pos2,
     pub style: Style,
@@ -216,12 +216,12 @@ pub struct Drawn {
 thread_local! {
     /// Tests: every string drawn on this thread since the last [`take_drawn`]. The images GDI
     /// makes can't be read back as text, so a test checks what a frame shows by this list.
-    static DRAWN: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
+    static DRAWN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Tests: the strings drawn on this thread since the last call, in the order they were drawn.
 #[cfg(test)]
-pub fn take_drawn() -> Vec<Drawn> {
+pub fn take_drawn() -> Vec<Seen> {
     DRAWN.with(|d| std::mem::take(&mut *d.borrow_mut()))
 }
 
@@ -229,7 +229,7 @@ pub fn take_drawn() -> Vec<Drawn> {
 #[cfg(test)]
 fn record(pos: Pos2, s: &str, st: Style, fg: Color32) {
     DRAWN.with(|d| {
-        d.borrow_mut().push(Drawn {
+        d.borrow_mut().push(Seen {
             text: s.to_owned(),
             pos,
             style: st,
