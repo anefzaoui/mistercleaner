@@ -3,7 +3,7 @@
 
 use egui::{Rect, Sense, Ui, pos2, vec2};
 
-use crate::list::{ListState, Selection};
+use crate::list::ListState;
 use crate::metrics as m;
 use crate::nav::{Page, Section};
 use crate::theme;
@@ -66,9 +66,9 @@ impl Default for PageState {
             custom: crate::cleaning::Custom::default(),
             custom_results: ListState::default(),
             custom_started: false,
-            custom_lists: std::array::from_fn(|_| ListState::with(Selection::one(0))),
+            custom_lists: std::array::from_fn(|_| ListState::first_selected()),
             registry: registry::REGISTRY.iter().map(|_| true).collect(),
-            registry_list: ListState::with(Selection::one(0)),
+            registry_list: ListState::first_selected(),
             registry_issues: ListState::default(),
             tools_lists: std::collections::HashMap::new(),
             registry_all: true,
