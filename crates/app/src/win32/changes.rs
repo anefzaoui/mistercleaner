@@ -1417,3 +1417,32 @@ fn rename_into(h: &OwnedHandle, into: &OwnedHandle, name: &OsStr) -> SysResult<(
     }
     Ok(())
 }
+
+/// The security descriptor of the entry open as `h` (with `READ_CONTROL`), as SDDL: owner, group,
+/// and the DACL with its protected and inherited flags (`GetSecurityInfo`).
+fn file_sddl(h: &OwnedHandle) -> SysResult<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
+    let mut sd = std::ptr::null_mut();
+    // SAFETY: an open handle; `sd` is LocalAlloc'd, freed below.
+    let r = unsafe {
+        GetSecurityInfo(
+            h.as_raw_handle(),
+            SE_FILE_OBJECT,
+            WHOLE_SD,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if r != 0 {
+        return Err(win_error(r, "its security couldn't be read"));
+    }
+    // SAFETY: the descriptor just read, alive until it is freed right after.
+    let sddl = unsafe { sddl_of(sd) };
+    // SAFETY: the descriptor GetSecurityInfo allocated, no longer used.
+    unsafe { LocalFree(sd) };
+    sddl
+}
