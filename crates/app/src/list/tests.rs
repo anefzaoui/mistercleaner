@@ -338,3 +338,24 @@ fn ctrl_a_selects_all() {
     assert_eq!(h.selected(), [0, 1, 2, 3, 4, 5]);
 }
 
+#[test]
+fn space_ticks_the_selected_rows_and_ctrl_space_selects() {
+    let mut h = Harness::new(6);
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.click_with(at_row(4, 0, 80.0), CTRL);
+    let out = h.key(Key::Space);
+    assert_eq!(out.space, Some(vec![1, 4]));
+    assert_eq!(h.selected(), [1, 4], "Space doesn't change the selection");
+    // Ctrl+Space puts the focused row in or out.
+    h.key_with(Key::Space, CTRL);
+    assert_eq!(h.selected(), [1]);
+    h.key_with(Key::Space, CTRL);
+    assert_eq!(h.selected(), [1, 4]);
+    // Nothing selected: the focused row.
+    h.click_with(at_row(1, 0, 80.0), CTRL);
+    h.click_with(at_row(4, 0, 80.0), CTRL);
+    assert!(h.selected().is_empty());
+    assert_eq!(h.key(Key::Space).space, Some(vec![4]));
+}
+
