@@ -2241,6 +2241,17 @@ fn set_rule(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
     }
 }
 
+/// Make the link at `link` one the account's unelevated programs could have made, for tests of
+/// other modules that make junctions: where the account has none (CI's runner, the built-in
+/// Administrator), what a test makes is an administrator's, so the link is given to the Users, as
+/// a program that isn't an administrator's would own it. Elsewhere it already is theirs.
+#[cfg(test)]
+pub fn make_link_theirs(link: &std::path::Path) {
+    if admin_without_split_token() {
+        set_owner_restoring(link, "S-1-5-32-545").unwrap();
+    }
+}
+
 /// Give `dir` the owner `sid` (SDDL SID string), as an administrator who restores files may: on a
 /// thread of its own, with the right to restore enabled there only (an elevated run's; tests). A
 /// link at `dir` is given it itself, not what it leads to.
