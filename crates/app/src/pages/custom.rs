@@ -508,16 +508,20 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     // What the list asked for: a box ticks its row (a heading's its group); Space and the menu
     // tick what is selected.
     let (rows, ticks) = st.custom.rows(tab);
+    let places = |ids: &[usize]| -> Vec<usize> {
+        ids.iter().filter_map(|k| place.get(k).copied()).collect()
+    };
     let mut set: Option<(Vec<usize>, bool)> = None;
     if let Some(id) = out.box_clicked {
-        let items = items_of(rows, &[id]);
+        let items = items_of(rows, &places(&[id]));
         set = Some((items.clone(), tick_all(ticks, &items)));
     }
     if let Some(ids) = &out.space {
-        let items = items_of(rows, ids);
+        let items = items_of(rows, &places(ids));
         set = Some((items.clone(), tick_all(ticks, &items)));
     }
     if let Some((command, ids)) = &out.command {
+        let ids = &places(ids);
         set = match command {
             Command::Check => Some((items_of(rows, ids), true)),
             Command::Uncheck => Some((items_of(rows, ids), false)),
