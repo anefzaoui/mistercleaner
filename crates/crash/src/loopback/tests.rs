@@ -53,11 +53,13 @@ struct Monitor {
     served: std::thread::JoinHandle<Result<(), String>>,
 }
 
+/// A monitor watching this test's process as the app's: it hears its messages, and refuses its
+/// dumps (never of the monitor's own process).
 fn monitor(dir: &Path) -> Monitor {
     monitor_of(dir, std::process::id())
 }
 
-/// The same, watching the app `app` (another process).
+/// A monitor watching the app `app`, another process, whose dumps it writes.
 fn monitor_of(dir: &Path, app: u32) -> Monitor {
     let heard = Arc::new(Mutex::new(Heard::default()));
     let key = new_key().unwrap();
