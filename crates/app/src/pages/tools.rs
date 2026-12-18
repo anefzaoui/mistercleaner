@@ -52,6 +52,7 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         // Nothing listed yet; the list takes the keys and the pointer as every list does.
         let rows = List {
             id: egui::Id::unique(("tools-list", pg.id)),
+            label: pg.label,
             geo: Geometry {
                 area: body,
                 rows: body,
@@ -64,6 +65,7 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
             rows: &[],
             levels: &[],
             check_box: &|_, _| None,
+            checked: &|_| None,
             name: &|_| String::new(),
             menu: &[],
             take_keys: false,
