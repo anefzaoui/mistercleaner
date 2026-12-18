@@ -22,17 +22,17 @@ fn fixture() -> Page {
                         Chip::on_off("VT-x", false),
                     ],
                 ),
-            Section::new("Cores").table(Table {
-                columns: vec![
+            Section::new("Cores").table(Table::new(
+                vec![
                     Column::new("Core"),
                     Column::new("Speed").right(),
                     Column::new("Threads"),
                 ],
-                rows: vec![
+                vec![
                     vec!["0".into(), "3600 MHz".into(), "0, 1".into()],
                     vec!["1".into(), "800 MHz".into(), "2, 3".into()],
                 ],
-            }),
+            )),
         ],
     }
 }
