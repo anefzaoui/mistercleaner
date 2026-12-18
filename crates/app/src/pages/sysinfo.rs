@@ -81,6 +81,15 @@ impl Default for LiveShared {
     }
 }
 
+/// Clears [`LiveShared::running`] when the thread ends, by a return or a panic.
+struct Running(Arc<LiveShared>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.store(false, Ordering::Release);
+    }
+}
+
 /// The live values' thread: started when System Info is drawn, stopped once it is not.
 #[derive(Default)]
 struct Sampler {
