@@ -149,3 +149,22 @@ impl ListState {
     }
 }
 
+/// One list, as a page describes it for a frame.
+pub struct List<'a> {
+    /// The list's own id (its keyboard focus is kept by it).
+    pub id: Id,
+    pub geo: Geometry,
+    /// The rows' ids, as shown (each row's place in the list's own order).
+    pub rows: &'a [usize],
+    /// A tree's rows' levels, as shown: 0 for a group heading, 1 for its rows. Empty: a flat list.
+    pub levels: &'a [u8],
+    /// The check box that ticks row `id` drawn at `rect`, if it has one: a click on it ticks.
+    pub check_box: &'a dyn Fn(usize, Rect) -> Option<Rect>,
+    /// Row `id`'s name, for type-ahead.
+    pub name: &'a dyn Fn(usize) -> String,
+    /// The context menu's items; none: no menu.
+    pub menu: &'a [Command],
+    /// The page's main list: it takes the keys when the page is shown.
+    pub take_keys: bool,
+}
+
