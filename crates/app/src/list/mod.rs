@@ -33,3 +33,15 @@ use egui::{Color32, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, U
 
 use crate::theme;
 
+/// A scroll bar's width.
+pub const BAR_W: f32 = scrollbar::THICK;
+
+/// When a list's scroll bar shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarShow {
+    /// Always, its thumb filling the band when every row fits (Custom Clean's tree, as measured).
+    Always,
+    /// Only while the rows don't fit; the rows then end at its left edge.
+    WhenNeeded,
+}
+
