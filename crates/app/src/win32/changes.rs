@@ -2091,3 +2091,39 @@ fn restore_point_event(
     let (code, number) = (status.nStatus, status.llSequenceNumber);
     (ok, code, number)
 }
+
+// ---- The system, for the engine ----
+
+/// Windows, as the change engine sees it: `mcl_changes::System` for real, keeping its contract
+/// (`crates/changes/src/system.rs`). One per engine: it holds the engine's folder open while it
+/// lives ([`System::secure_dir`]).
+pub struct Win32System {
+    /// The engine's folder and every folder above it, held open without delete sharing.
+    held: Vec<OwnedHandle>,
+    rules: Rules,
+}
+
+impl Default for Win32System {
+    fn default() -> Win32System {
+        Win32System::new()
+    }
+}
+
+impl Win32System {
+    pub fn new() -> Win32System {
+        Win32System {
+            held: Vec::new(),
+            rules: Rules::default(),
+        }
+    }
+
+    /// One whose engine's folder is checked by `rules` (tests: a folder of their own as the top,
+    /// the account trusted where tests don't run elevated).
+    #[cfg(test)]
+    fn with_rules(rules: Rules) -> Win32System {
+        Win32System {
+            held: Vec::new(),
+            rules,
+        }
+    }
+}
