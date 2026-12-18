@@ -586,3 +586,57 @@ fn vm_restore_point_with_system_restore_off_is_disabled() {
     eprintln!("restore point, System Restore off: {e}");
     assert_eq!(e.kind, ErrorKind::Disabled, "{e}");
 }
+
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_restore_points_are_reported_only_when_made() {
+    elevated();
+    if std::env::var("MCL_VM_SR").as_deref() != Ok("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped");
+        return;
+    }
+    let mut sys = Win32System::new();
+    let first = sys
+        .create_restore_point("Mister Cleaner test")
+        .expect("a restore point");
+    eprintln!("restore point made: {first:?}");
+    let listed = super::super::restore_points().unwrap();
+    assert!(listed.contains(&(first.sequence as u32)), "{listed:?}");
+    // Windows 8 and later make one a day: the second is never reported as made.
+    let second = sys.create_restore_point("Mister Cleaner test, again");
+    eprintln!("second restore point: {second:?}");
+    if build() >= 9200 {
+        let e = second.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Other, "{e}");
+        assert!(e.detail.contains("one a day"), "{e}");
+    } else {
+        let second = second.expect("Windows 7 makes another");
+        assert!(second.sequence > first.sequence);
+        let listed = super::super::restore_points().unwrap();
+        assert!(listed.contains(&(second.sequence as u32)), "{listed:?}");
+    }
+    // The engine records what happened, and goes on when told to.
+    let world = super::engine::World::new();
+    world.fill();
+    let mut probe = world.system();
+    probe.points = true;
+    let (mut engine, _) = Engine::open(probe, world.config()).expect("engine opens");
+    let preview = engine.preview("Test", world.changes());
+    let report = engine
+        .run(&preview, &mut |_: &mcl_changes::SysError| true)
+        .expect("batch runs");
+    eprintln!("the engine's restore point: {:?}", report.restore_point);
+    match report.restore_point {
+        Some(RestorePointRecord::Made { point }) => {
+            let listed = super::super::restore_points().unwrap();
+            assert!(listed.contains(&(point.sequence as u32)), "{listed:?}");
+        }
+        Some(RestorePointRecord::Failed { error, continued }) => {
+            assert!(continued);
+            assert!(error.contains("one a day"), "{error}");
+        }
+        None => panic!("no restore point record"),
+    }
+    let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+}
