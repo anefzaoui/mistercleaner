@@ -20,3 +20,13 @@ pub struct Column {
     pub sortable: bool,
 }
 
+/// How a header cell looks to the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Rest,
+    /// Under the pointer.
+    Hot,
+    /// The mouse button held on it.
+    Pressed,
+}
+
