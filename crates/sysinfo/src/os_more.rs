@@ -600,3 +600,27 @@ pub fn directx(version: (u32, u32, u32)) -> &'static str {
     }
 }
 
+/// SmartScreen for programs: Explorer's setting, a policy first.
+pub fn smartscreen_text(setting: Option<&str>, policy: Option<u32>) -> Option<String> {
+    if let Some(p) = policy {
+        return Some(
+            if p == 0 {
+                "off (set by a policy)"
+            } else {
+                "on (set by a policy)"
+            }
+            .into(),
+        );
+    }
+    Some(
+        match setting?.to_ascii_lowercase().as_str() {
+            "requireadmin" => "on: an administrator approves unknown programs",
+            "prompt" | "warn" => "on: warns before unknown programs",
+            "block" => "on: blocks unknown programs",
+            "off" => "off",
+            other => return Some(format!("set to \"{other}\"")),
+        }
+        .into(),
+    )
+}
+
