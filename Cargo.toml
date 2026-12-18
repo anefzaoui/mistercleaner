@@ -68,6 +68,11 @@ windows-sys = { version = "0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",
     "Win32_System_IO",
+    # The change engine's Windows side (win32/changes.rs, #18): registry keys opened as links,
+    # their flags read and deleted by handle (NtQueryKey, NtDeleteKey); restore points
+    # (srclient.dll, loaded at run time).
+    "Wdk_System_Registry",
+    "Win32_System_Restore",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the
