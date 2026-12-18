@@ -2222,3 +2222,13 @@ const COPIED_ATTRIBUTES: u32 = {
 fn kind_of(h: &OwnedHandle) -> SysResult<Kind> {
     super::entry_kind(h).map_err(|e| io_error(&e, "it couldn't be read"))
 }
+
+/// The entry open as `h` must be a plain file: a folder is [`ErrorKind::Invalid`], a link
+/// [`ErrorKind::Changed`].
+fn plain_file(h: &OwnedHandle) -> SysResult<()> {
+    match kind_of(h)? {
+        Kind::File => Ok(()),
+        Kind::Folder => Err(invalid("a folder, not a file")),
+        Kind::Link => Err(changed("a link, not a file")),
+    }
+}
