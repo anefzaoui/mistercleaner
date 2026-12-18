@@ -815,3 +815,23 @@ fn the_sorted_header_is_highlighted_and_says_its_direction() {
     assert_eq!(h.cells[0].sorted, Some(false));
 }
 
+#[test]
+fn a_header_is_lit_under_the_pointer_and_darker_while_held() {
+    let t = crate::theme::get();
+    let mut h = Head::new();
+    h.frame(vec![]);
+    h.frame(vec![Event::PointerMoved(pos2(90.0, 10.0))]);
+    assert_eq!(h.cells[1].look, Look::Hot);
+    assert_eq!(h.cells[0].look, Look::Rest);
+    assert_eq!(h.cells[1].bg(t.content_bg), t.header_hot);
+    h.button(pos2(90.0, 10.0), true);
+    h.frame(vec![]);
+    assert_eq!(h.cells[1].look, Look::Pressed);
+    assert_eq!(h.cells[1].bg(t.content_bg), t.header_press);
+    h.button(pos2(90.0, 10.0), false);
+    assert_eq!(h.cells[1].look, Look::Hot);
+    // A column that doesn't sort doesn't light.
+    h.frame(vec![Event::PointerMoved(pos2(150.0, 10.0))]);
+    assert_eq!(h.cells[2].look, Look::Rest);
+}
+
