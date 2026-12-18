@@ -768,3 +768,157 @@ fn a_rows_colours_follow_its_state() {
     );
     assert_eq!(row(false, false, true).colors(fg, bg), (fg, t.row_hover));
 }
+
+// ---- screen readers ----------------------------------------------------------------------------
+
+/// A screen reader's request: `action` on node `target`.
+fn ask(target: Id, action: egui::accesskit::Action) -> Event {
+    Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+        action,
+        target_tree: egui::accesskit::TreeId::ROOT,
+        target_node: target.accesskit_id(),
+        data: None,
+    })
+}
+
+/// The nodes of the last frame's tree update, by id.
+fn nodes(h: &Harness) -> std::collections::HashMap<egui::accesskit::NodeId, egui::accesskit::Node> {
+    h.update
+        .as_ref()
+        .expect("AccessKit is on")
+        .nodes
+        .iter()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn screen_readers_read_the_list_its_rows_and_the_focused_row() {
+    use egui::accesskit::{Action, Role, Toggled};
+    let mut h = Harness::new(3);
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.frame(vec![]);
+    let all = nodes(&h);
+    let list = &all[&Harness::id().accesskit_id()];
+    assert_eq!(list.role(), Role::ListBox);
+    assert_eq!(list.label(), Some("test list"));
+    assert_eq!(list.size_of_set(), Some(3));
+    assert!(list.is_multiselectable() && list.supports_action(Action::Focus));
+    let row = |i: usize| &all[&access::row_id(Harness::id(), i).accesskit_id()];
+    for i in 0..3 {
+        let r = row(i);
+        assert_eq!(r.role(), Role::ListBoxOption);
+        assert_eq!(
+            r.label(),
+            Some(["apple", "banana", "cherry"][i]),
+            "its name"
+        );
+        assert_eq!(r.is_selected(), Some(i == 1), "selected or not");
+        assert_eq!(r.position_in_set(), Some(i));
+        assert_eq!(r.size_of_set(), Some(3));
+        assert_eq!(
+            r.toggled(),
+            Some(Toggled::from(i % 2 == 0)),
+            "its check box"
+        );
+        assert!(r.supports_action(Action::Focus) && r.supports_action(Action::Click));
+        assert!(r.bounds().is_some(), "where it is");
+        // Under the list (through the rows' own unnamed container, which readers pass over).
+        let id = access::row_id(Harness::id(), i).accesskit_id();
+        let holder = all
+            .iter()
+            .find(|(_, n)| n.children().contains(&id))
+            .expect("a parent");
+        assert!(
+            *holder.0 == Harness::id().accesskit_id()
+                || (holder.1.label().is_none() && list.children().contains(holder.0)),
+            "the row is the list's"
+        );
+    }
+    // The list has the keys: the reader's focus is the list, the focused row its active one.
+    let u = h.update.as_ref().unwrap();
+    assert_eq!(u.focus, Harness::id().accesskit_id());
+    assert_eq!(
+        list.active_descendant(),
+        Some(access::row_id(Harness::id(), 1).accesskit_id())
+    );
+    // The keys move it.
+    h.key(Key::ArrowDown);
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert_eq!(
+        all[&Harness::id().accesskit_id()].active_descendant(),
+        Some(access::row_id(Harness::id(), 2).accesskit_id())
+    );
+    // Another control has the keys: no row is told as focused.
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert_eq!(all[&Harness::id().accesskit_id()].active_descendant(), None);
+}
+
+#[test]
+fn a_screen_reader_focuses_selects_and_scrolls_to_rows() {
+    use egui::accesskit::Action;
+    let mut h = Harness::new(30);
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.click(at_row(1, 0, 80.0));
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    let row = |i: usize| access::row_id(Harness::id(), i);
+    // Its focus on a row: that row alone selected, and the list has the keys.
+    h.frame(vec![ask(row(4), Action::Focus)]);
+    assert_eq!(h.selected(), [4]);
+    assert!(h.has_keys());
+    // Its click (UI Automation's Select): selected, the keys stay where they are.
+    h.ctx.memory_mut(|m| m.request_focus(h.other));
+    h.frame(vec![]);
+    h.frame(vec![ask(row(6), Action::Click)]);
+    assert_eq!(h.selected(), [6]);
+    assert!(!h.has_keys());
+    // Its focus on the list: the list takes the keys.
+    h.frame(vec![ask(Harness::id(), Action::Focus)]);
+    assert!(h.has_keys());
+    // A row out of view, scrolled into view.
+    assert_eq!(h.st.scroll, 0);
+    h.frame(vec![ask(row(25), Action::ScrollIntoView)]);
+    h.frame(vec![]);
+    assert!(h.st.scroll <= 25 && 25 < h.st.scroll + 10, "row 25 in view");
+    assert_eq!(h.selected(), [6], "scrolling selects nothing");
+    // Rows out of view are there too.
+    let all = nodes(&h);
+    assert!(all.contains_key(&row(0).accesskit_id()));
+    assert!(all.contains_key(&row(29).accesskit_id()));
+}
+
+#[test]
+fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
+    use egui::accesskit::Role;
+    let mut h = Harness::new(5);
+    h.levels = vec![0, 1, 1, 0, 1];
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert_eq!(all[&Harness::id().accesskit_id()].role(), Role::Tree);
+    let row = |i: usize| &all[&access::row_id(Harness::id(), i).accesskit_id()];
+    let told: Vec<_> = (0..5)
+        .map(|i| {
+            let r = row(i);
+            (r.role(), r.level(), r.position_in_set(), r.size_of_set())
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (Role::TreeItem, Some(1), Some(0), Some(2)),
+            (Role::TreeItem, Some(2), Some(0), Some(2)),
+            (Role::TreeItem, Some(2), Some(1), Some(2)),
+            (Role::TreeItem, Some(1), Some(1), Some(2)),
+            (Role::TreeItem, Some(2), Some(0), Some(1)),
+        ]
+    );
+}
