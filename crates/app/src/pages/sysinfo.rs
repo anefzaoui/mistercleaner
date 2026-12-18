@@ -351,3 +351,30 @@ fn item_known(key: &str) -> Option<Known> {
     }
     Some(k)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    /// Waits up to 10 s for `ok`.
+    fn wait(what: &str, ok: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Ends a sampler's thread: System Info is no longer drawn.
+    fn unseen(s: &Sampler) {
+        let past = Instant::now()
+            .checked_sub(STOP_AFTER * 2)
+            .expect("an old enough clock");
+        *s.shared.seen.lock().unwrap() = past;
+        wait("the live thread to end", || {
+            !s.shared.running.load(Ordering::SeqCst)
+        });
+    }
+}
