@@ -5,6 +5,9 @@
 # through the crate graph, and nothing builds for docs, notes, art or the other workflows' files.
 # A root file (Cargo.lock, the toolchain, this workflow, the analyzer) or a file no rule knows runs
 # everything.
+# Whenever Rust builds, Windows 7 SP1's build is made and checked too (windows-7, windows-link):
+# x64 and x86 with the pinned nightly, and every function its programs import checked against
+# what Windows 7 SP1 has (docs/windows-7.md).
 # Main, the nightly and a manual run always run everything: what a scoped pull request skipped is
 # caught there, and a failed run on main opens (or adds to) one issue. `ci-ok` is the one result
 # the branch rules require: it fails when a job it needs failed or was cancelled, and passes when
