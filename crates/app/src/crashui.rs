@@ -170,28 +170,46 @@ fn enc(s: &str) -> String {
 /// A new issue on the bug form, filled from `report`: its title, version and system, what
 /// happened (the description, the signature, the file), and as much of the report as fits in
 /// [`URL_BUDGET`] as the log, cut at a line. True when it was cut: the person attaches the file.
+/// Each field goes in to [`URL_FIELD`] bytes; if they are so long (or so far from plain ASCII)
+/// that no room is left for the log, they go in shorter still, so the address always fits.
 pub fn new_issue_url(report: &Report) -> (String, bool) {
+    issue_url(report, URL_FIELD)
+        .or_else(|| issue_url(report, URL_FIELD_SHORT))
+        .unwrap_or_else(|| {
+            let bare = format!("https://github.com/{REPO}/issues/new?template=bug.yml");
+            (bare, true)
+        })
+}
+
+/// A field's most bytes in the issue's address, and the fallback when even that leaves no room.
+const URL_FIELD: usize = 100;
+const URL_FIELD_SHORT: usize = 24;
+
+/// [`new_issue_url`] with each field cut to `cap` bytes; None when they leave the log no room.
+fn issue_url(report: &Report, cap: usize) -> Option<(String, bool)> {
     let file = report.file_name();
-    let or = |v: &str, other: String| if v.is_empty() { other } else { v.to_owned() };
+    let file = clip(&file, cap);
+    let or = |v: &str, other: String| {
+        let v = clip(v, cap);
+        if v.is_empty() { other } else { v.to_owned() }
+    };
     let version = or(&report.version, mcl_version::Version::current().display());
     let system = or(&report.system, "Windows".to_owned());
+    let description = or(&report.description, "Mister Cleaner crashed".to_owned());
+    let signature = clip(&report.signature, cap);
     let what = |cut: bool| {
-        let mut w = format!(
-            "{}.\n\nSignature: {}\nReport: {file}\n",
-            or(&report.description, "Mister Cleaner crashed".to_owned()),
-            report.signature
-        );
+        let mut w = format!("{description}.\n\nSignature: {signature}\nReport: {file}\n");
         if cut {
-            w.push_str(&format!(
-                "\nThe report below is cut to fit in the link: the whole of {file} is attached.\n"
-            ));
+            w.push_str(
+                "\nThe report below is cut to fit in the link: the whole file is attached.\n",
+            );
         }
         w
     };
     let head = |cut: bool| {
         format!(
             "https://github.com/{REPO}/issues/new?template=bug.yml&title={}&version={}&system={}&what={}&expected={}&log=",
-            enc(&format!("Crash report: {}", report.signature)),
+            enc(&format!("Crash report: {signature}")),
             enc(&version),
             enc(&system),
             enc(&what(cut)),
@@ -201,10 +219,14 @@ pub fn new_issue_url(report: &Report) -> (String, bool) {
     let fenced = |body: &str| format!("```\n{body}\n```\n");
     let whole = head(false) + &enc(&fenced(report.text.trim_end()));
     if whole.len() <= URL_BUDGET {
-        return (whole, false);
+        return Some((whole, false));
     }
     let head = head(true);
-    let room = URL_BUDGET.saturating_sub(head.len() + enc(&fenced("")).len());
+    // Room for a few lines at least, or the fields are too long.
+    let room = URL_BUDGET.checked_sub(head.len() + enc(&fenced("")).len())?;
+    if room < URL_BUDGET / 4 {
+        return None;
+    }
     let mut kept = String::new();
     let mut used = 0;
     for line in report.text.lines() {
@@ -216,7 +238,7 @@ pub fn new_issue_url(report: &Report) -> (String, bool) {
         kept.push_str(line);
         kept.push('\n');
     }
-    (head + &enc(&fenced(kept.trim_end())), true)
+    Some((head + &enc(&fenced(kept.trim_end())), true))
 }
 
 /// The report window's state.
