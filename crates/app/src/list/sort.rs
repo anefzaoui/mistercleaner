@@ -5,3 +5,16 @@
 //! case. Rows without a value ("needs its own code, not yet", "not reported") come last in both
 //! directions, and rows with equal keys keep their own order (a stable sort).
 
+use std::cmp::Ordering;
+
+/// A row's value in the sorted column.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Key {
+    /// A number: sizes in bytes, counts, times.
+    Num(f64),
+    /// Text, compared in lower case.
+    Text(String),
+    /// No value: after every row that has one, in both directions.
+    Missing,
+}
+
