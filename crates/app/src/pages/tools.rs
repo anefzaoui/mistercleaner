@@ -81,6 +81,7 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
             take_keys: false,
         };
         list::show(ui, st, &rows, |_, _| {});
+        list::dev(ui, st, "tools", id);
     } else {
         w::frame(ui, list);
         w::list_body(
