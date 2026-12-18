@@ -109,6 +109,19 @@ pub fn list_header_titles(ui: &Ui, r: Rect, cols: &[(&str, f32)]) {
     }
 }
 
+/// The cells of a list header drawn by [`list_header_titles`]: each column from its left edge
+/// to its divider, above the line below.
+pub fn list_header_cells(r: Rect, cols: &[(&str, f32)]) -> Vec<Rect> {
+    let mut x = r.min.x;
+    cols.iter()
+        .map(|(_, w)| {
+            let cell = Rect::from_min_max(pos2(x, r.min.y), pos2(x + w - 1.0, r.max.y - 1.0));
+            x += w;
+            cell
+        })
+        .collect()
+}
+
 /// An empty list body with a border, optionally with a grey hint in the middle.
 pub fn list_body(ui: &Ui, r: Rect, hint: &str) {
     let t = theme::get();
