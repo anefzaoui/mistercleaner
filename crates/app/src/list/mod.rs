@@ -650,7 +650,42 @@ pub fn show(
         };
         paint(ui, &view);
     }
+    if let Some(r) = marquee_rect {
+        let t = theme::get();
+        let r = r.intersect(g.area);
+        if r.width() > 0.0 && r.height() > 0.0 {
+            ui.painter().rect_filled(r, 0.0, t.marquee);
+            ui.painter().rect_stroke(
+                r,
+                0.0,
+                egui::Stroke::new(1.0, t.marquee_border),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
     ui.set_clip_rect(clip);
+
+    // For screen readers: the list, its rows in reach (in view and around it), the focused row
+    // while the list has the keys.
+    if a11y {
+        let node = access::Node {
+            list: list.id,
+            label: list.label,
+            rows: list.rows,
+            levels: list.levels,
+            active: focus_idx.filter(|_| has_keys),
+        };
+        let scroll = st.scroll;
+        access::expose(
+            ui,
+            &node,
+            access::reachable(n, scroll, page),
+            |i| row_rect(i, scroll),
+            |id| (list.name)(id),
+            |id| st.sel.contains(id),
+            |id| (list.checked)(id),
+        );
+    }
 
     // ---- scroll bar --------------------------------------------------------------------------
     if let Some(band) = bar_rect {
