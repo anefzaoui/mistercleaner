@@ -3335,7 +3335,8 @@ pub mod icon {
     /// its SIID number) lives: a file and an index, for `from_file` at any size.
     pub fn stock_location(siid: i32) -> Option<(PathBuf, i32)> {
         let s = stock_info(siid, SHGSI_ICONLOCATION)?;
-        let file = until_nul(&s.szPath);
+        // A copy first: SHSTOCKICONINFO is packed on 32-bit Windows (E0793), as above.
+        let file = until_nul(&{ s.szPath });
         (!file.is_empty()).then(|| (PathBuf::from(file), s.iIcon))
     }
 
