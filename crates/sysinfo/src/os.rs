@@ -791,6 +791,17 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             .take(16)
             .map(|r| {
                 let description = get(r, "Description").and_then(Wmi::text);
+                let eval_end = get(r, "EvaluationEndDate")
+                    .and_then(Wmi::text)
+                    .and_then(|t| crate::os_more::wmi_time(&t));
+                // "kms.example:1688": a server, with its port when one is set.
+                let server = |name: &str, port: &str| {
+                    let machine = get(r, name).and_then(Wmi::text)?;
+                    Some(match get(r, port).and_then(Wmi::int).filter(|&p| p > 0) {
+                        Some(p) => format!("{machine}:{p}"),
+                        None => machine,
+                    })
+                };
                 License {
                     name: get(r, "Name").and_then(Wmi::text),
                     channel: get(r, "ProductKeyChannel")
@@ -800,6 +811,15 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
                     status: get(r, "LicenseStatus").and_then(Wmi::int),
                     grace_minutes: get(r, "GracePeriodRemaining").and_then(Wmi::int),
                     partial_key: get(r, "PartialProductKey").and_then(Wmi::text),
+                    eval_end,
+                    eval_end_local: eval_end.and_then(|t| sys.local(t)),
+                    kms: server("KeyManagementServiceMachine", "KeyManagementServicePort"),
+                    kms_found: server(
+                        "DiscoveredKeyManagementServiceMachineName",
+                        "DiscoveredKeyManagementServiceMachinePort",
+                    ),
+                    renewal_minutes: get(r, "VLRenewalInterval").and_then(Wmi::int),
+                    retry_minutes: get(r, "VLActivationInterval").and_then(Wmi::int),
                 }
             })
             .collect()
