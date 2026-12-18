@@ -346,11 +346,18 @@ pub fn read(sys: &impl OsSystem) -> More {
         distros,
         hyperv: service("vmms"),
         vm_platform: service("vmcompute"),
+        // The family's own key names its packages; the list of every package (thousands on
+        // some PCs) is read only when that key isn't there.
         wsa: sys
-            .subkeys(View::User, packages)
+            .subkeys(View::User, &format!(r"{repository}\Families\{WSA_FAMILY}"))
             .iter()
-            .take(4096)
-            .find_map(|k| package_version(k, WSA)),
+            .find_map(|k| package_version(k, WSA))
+            .or_else(|| {
+                sys.subkeys(View::User, &packages)
+                    .iter()
+                    .take(4096)
+                    .find_map(|k| package_version(k, WSA))
+            }),
         hibernation: dword(
             sys,
             N,
