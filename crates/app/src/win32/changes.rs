@@ -625,3 +625,40 @@ fn key_flags(h: &RegKeyHandle) -> SysResult<u32> {
 const KEY_VOLATILE: u32 = 1;
 /// REG_FLAG_LINK: the key is a symbolic link to another.
 const KEY_LINK: u32 = 2;
+
+/// What walking to a key found.
+enum KeyWalk {
+    /// The key, open for the rights asked.
+    Key(RegKeyHandle),
+    /// This part of its path isn't there (none below it is either).
+    Missing,
+    /// A link key is on its way, the key itself included: nothing was opened through it.
+    Link,
+}
+
+/// `key` opened one part at a time from its hive, each part relative to the one above, opened
+/// itself even when it is a link (`REG_OPTION_OPEN_LINK`) and checked: a link ends the walk
+/// ([`KeyWalk::Link`]) before anything is read or written through it. `RegOpenKeyExW` with a
+/// whole path would follow a link in the middle of it. Each part is opened to read its flags;
+/// `key` itself for `access` too.
+fn walk_key(key: &RegKey, access: u32) -> SysResult<KeyWalk> {
+    use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+    use windows_sys::Win32::System::Registry::KEY_QUERY_VALUE;
+    let view = view_flag(key.view);
+    let names: Vec<&str> = key.path.split('\\').filter(|p| !p.is_empty()).collect();
+    let top_access = KEY_QUERY_VALUE | if names.is_empty() { access } else { 0 };
+    let mut here = open_part(hive(key.root)?, &[0], top_access, view)
+        .map_err(|c| win_error(c, "its hive couldn't be opened"))?;
+    for (i, name) in names.iter().enumerate() {
+        let wanted = KEY_QUERY_VALUE | if i + 1 == names.len() { access } else { 0 };
+        here = match open_part(here.0, &reg_name(name)?, wanted, view) {
+            Ok(h) => h,
+            Err(ERROR_FILE_NOT_FOUND) => return Ok(KeyWalk::Missing),
+            Err(c) => return Err(win_error(c, "a key on its way couldn't be opened")),
+        };
+        if key_flags(&here)? & KEY_LINK != 0 {
+            return Ok(KeyWalk::Link);
+        }
+    }
+    Ok(KeyWalk::Key(here))
+}
