@@ -94,6 +94,7 @@ impl Harness {
             }
             let list = List {
                 id: Harness::id(),
+                label: "test list",
                 geo: geo(bar),
                 rows: &rows,
                 levels: &levels,
@@ -104,6 +105,7 @@ impl Harness {
                         vec2(12.0, 12.0),
                     ))
                 },
+                checked: &|id| Some(id % 2 == 0),
                 name: &|id| ["apple", "banana", "cherry", "apricot"][id % 4].to_string(),
                 menu: &menu,
                 take_keys,
@@ -215,6 +217,7 @@ fn merge(a: Output, b: Output) -> Output {
         space: a.space.or(b.space),
         command: a.command.or(b.command),
         copy: a.copy.or(b.copy),
+        tip: b.tip.or(a.tip),
     }
 }
 
@@ -697,6 +700,7 @@ fn the_row_under_the_pointer_is_lit() {
 fn a_rows_colours_follow_its_state() {
     let t = theme::get();
     let row = |selected, active, hovered| RowView {
+        list: Harness::id(),
         id: 0,
         rect: Rect::ZERO,
         selected,
