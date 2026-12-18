@@ -637,17 +637,24 @@ fn tried(mut file: File, mut once: impl FnMut(&mut File) -> io::Result<()>) -> R
 /// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
 /// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
 /// (minidump-writer opens the app's process for each dump and closes it when the dump is done.)
+/// Tried again when the app changed while it was read ([`tried`]).
 #[cfg(windows)]
-fn write_dump(req: &DumpRequest, mut file: File) -> Result<File, String> {
+fn write_dump(req: &DumpRequest, file: File) -> Result<File, String> {
+    use minidump_writer::errors::Error;
+    use minidump_writer::minidump_writer::MinidumpWriter;
     let context = crash_handler::CrashContext {
         exception_pointers: req.exception_pointers as usize as *const _,
         process_id: req.process_id,
         thread_id: req.thread_id,
         exception_code: req.exception_code,
     };
-    minidump_writer::minidump_writer::MinidumpWriter::dump_crash_context(&context, None, &mut file)
-        .map(|()| file)
-        .map_err(|e| format!("{e:#}"))
+    tried(file, |file| {
+        MinidumpWriter::dump_crash_context(&context, None, file).map_err(|e| match e {
+            // Windows' own error, its code kept for `transient`.
+            Error::Io(e) => e,
+            other => io::Error::other(format!("{other:#}")),
+        })
+    })
 }
 
 /// Mister Cleaner's dumps are Windows' (minidump-writer's Windows calls).
