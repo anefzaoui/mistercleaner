@@ -481,3 +481,18 @@ pub fn take_keys(ui: &Ui, id: Id) {
     focus(ui, id);
 }
 
+/// Gives list `id` the keys, the arrows and Escape its own.
+fn focus(ui: &Ui, id: Id) {
+    ui.memory_mut(|m| {
+        m.request_focus_with_filter(
+            id,
+            EventFilter {
+                tab: false,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            },
+        )
+    });
+}
+
