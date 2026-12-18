@@ -843,11 +843,8 @@ fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo:
             let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
             String::from_utf16_lossy(&b[..end])
         };
-        let letter = String::from_utf16_lossy(root)
-            .trim_end_matches('\\')
-            .to_string();
         out.push(mcl_sysinfo::live::Volume {
-            letter,
+            letter: name.trim_end_matches('\\').to_string(),
             kind,
             label: if ok { text(&label) } else { String::new() },
             file_system: if ok { text(&fs) } else { String::new() },
