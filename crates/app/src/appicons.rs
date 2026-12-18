@@ -660,14 +660,14 @@ struct Fit {
 /// best fits `px` pixels: Windows keeps each logo in qualified variants beside the plain name
 /// (`Logo.targetsize-48_altform-unplated.png`, `Logo.scale-200.png`); a full-colour one, the
 /// smallest at least `px` wide, else the largest. High-contrast variants are left out.
-pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
+pub fn package_asset(root: &Root, logo: &str, px: u32) -> Option<PathBuf> {
     // The plain name needn't exist (only its variants may), so its folder is the one checked.
     let rel = logo.trim().replace('\\', "/");
     let (sub, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
     let dir = if sub.is_empty() {
-        folder.to_path_buf()
+        root.dir().to_path_buf()
     } else {
-        inside(folder, sub)?
+        inside(root.dir(), sub)?
     };
     if name.contains(':') || name == ".." {
         return None;
@@ -698,7 +698,7 @@ pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
         {
             continue;
         }
-        let Ok((w, h)) = image::image_dimensions(e.path()) else {
+        let Some((w, h)) = root.dimensions(&e.path()) else {
             continue;
         };
         let size = w.min(h);
