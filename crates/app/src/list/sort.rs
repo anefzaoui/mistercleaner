@@ -129,3 +129,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unsorted_is_the_lists_own_order_and_each_key_is_asked_once() {
+        let calls = std::cell::Cell::new(0);
+        let key = |id: usize, _| {
+            calls.set(calls.get() + 1);
+            Key::Num(-(id as f64))
+        };
+        assert_eq!(order(&[3, 1, 2], None, key), [3, 1, 2]);
+        assert_eq!(calls.get(), 0);
+        assert_eq!(order(&[3, 1, 2, 0], Some((0, true)), key), [3, 2, 1, 0]);
+        assert_eq!(calls.get(), 4);
+    }
+}
