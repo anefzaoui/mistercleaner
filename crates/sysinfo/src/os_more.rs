@@ -154,3 +154,22 @@ pub fn true_version(file: &str, (major, minor, _): (u32, u32, u32)) -> String {
     }
 }
 
+/// The drive letters in System Restore's list of protected volumes: each entry ends in
+/// "(C%3A)" (an escaped "C:").
+pub fn restore_drives(entries: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = entries
+        .iter()
+        .filter_map(|e| {
+            let at = e.rfind('(')?;
+            let inner = e.get(at + 1..)?.strip_suffix(')')?;
+            let letter = inner.chars().next().filter(char::is_ascii_alphabetic)?;
+            inner[letter.len_utf8()..]
+                .eq_ignore_ascii_case("%3A")
+                .then(|| format!("{}:", letter.to_ascii_uppercase()))
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
