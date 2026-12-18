@@ -453,6 +453,19 @@ fn the_os_page_shows_its_licence_security_and_settings() {
         value(&p, "Security", "BitLocker on C:"),
         "on, fully encrypted, XTS-AES 128"
     );
+    // Each drive's row with the drive's own icon.
+    let drive = p
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == "BitLocker on C:" => r.icon.clone(),
+            _ => None,
+        });
+    assert_eq!(
+        drive.as_deref(),
+        Some(crate::model::icon::volume("C:", crate::live::DriveKind::Fixed).as_str())
+    );
     assert_eq!(
         value(&p, "Security", "Virtualization-based security"),
         "running"
@@ -540,6 +553,22 @@ fn identifying_details_are_hidden_from_copies() {
         assert!(!hidden.contains(id), "{id} not hidden:\n{hidden}");
     }
     assert_eq!(copy::page_text(&copy::masked(&p), false), hidden);
+    // Windows' own time server says nothing about the PC: shown even when hiding.
+    assert!(hidden.contains("Time server: time.windows.com"), "{hidden}");
+}
+
+/// A company's own time server names the company: hidden with the rest.
+#[test]
+fn a_company_time_server_is_hidden() {
+    let mut f = win11();
+    f.s(
+        r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters",
+        "NtpServer",
+        "ntp1.example-corp.test,0x9",
+    );
+    let p = page_of(&f);
+    assert!(copy::page_text(&p, false).contains("ntp1.example-corp.test"));
+    assert!(!copy::page_text(&p, true).contains("example-corp"));
 }
 
 #[test]
@@ -726,6 +755,19 @@ fn values_read_as_people_write_them() {
         os::time_server("time.windows.com,0x9 pool.ntp.org,0x8"),
         "time.windows.com, pool.ntp.org"
     );
+    assert!(os::windows_time_server("time.windows.com,0x9"));
+    assert!(os::windows_time_server("TIME.WINDOWS.COM"));
+    assert!(!os::windows_time_server(
+        "time.windows.com,0x9 pool.ntp.org,0x8"
+    ));
+    assert!(!os::windows_time_server(""));
+    // Hotfix dates as the rest of the page writes them.
+    assert_eq!(os::hotfix_date("12/6/2026"), "2026-12-06");
+    assert_eq!(os::hotfix_date(" 1/31/2011 "), "2011-01-31");
+    // A FILETIME in hex (2011-01-31 00:00 UTC).
+    assert_eq!(os::hotfix_date("01cbc0d9cd994000"), "2011-01-31");
+    assert_eq!(os::hotfix_date("13/1/2026"), "13/1/2026");
+    assert_eq!(os::hotfix_date("soon"), "soon");
     assert_eq!(
         os::paging_text(&[r"C:\pagefile.sys 0 0".into()]),
         r"C:\pagefile.sys: sized by Windows"

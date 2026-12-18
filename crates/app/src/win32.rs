@@ -2273,8 +2273,6 @@ mod wmi {
         })
     }
 
-    /// A method of the object at `path` that only reads (Win32_Tpm's `IsReady`), with no
-    /// arguments: its answers.
     /// Windows Update's last successful check and install, from its own COM object
     /// (`IAutomaticUpdates2::Results`): its dates (UTC) become plain numbers inside the COM
     /// scope.
@@ -2313,24 +2311,49 @@ mod wmi {
         })
     }
 
+    /// A method of the object at `path` that only reads (Win32_Tpm's `IsReady`), with no
+    /// arguments: its answers. Asked semi-synchronously, so the wait for them has the same
+    /// limit as a query's ([`WAIT`]): a provider that hangs can't hold the reading thread.
     pub fn call(namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError> {
+        use windows::Win32::System::Wmi::IWbemCallResult;
+        use windows::core::{HRESULT, Interface};
         on_com(|| {
             let services = connect(namespace)?;
-            let mut out: Option<IWbemClassObject> = None;
-            // SAFETY: a COM call with BSTRs that outlive it; `out` receives the answers.
+            let mut pending: Option<IWbemCallResult> = None;
+            // SAFETY: a COM call with BSTRs that outlive it; it returns at once, `pending`
+            // receiving the call to wait for (its answers must then not be asked for here).
             unsafe {
                 services.ExecMethod(
                     &BSTR::from(path),
                     &BSTR::from(method),
-                    WBEM_GENERIC_FLAG_TYPE(0),
+                    WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_RETURN_IMMEDIATELY.0),
                     None,
                     None,
-                    Some(&mut out),
                     None,
+                    Some(&mut pending),
                 )
             }
             .map_err(fail)?;
-            out.map(|o| row(&o)).ok_or(WmiError::Failed(0))
+            let pending = pending.ok_or(WmiError::Failed(0))?;
+            let mut status = 0i32;
+            // SAFETY: the interface's own entry, called on a live object with room for the
+            // call's status. Called through its table, as the wrapper can't tell "timed out"
+            // (a success code, the status unset) from "done".
+            let hr: HRESULT = unsafe {
+                (Interface::vtable(&pending).GetCallStatus)(
+                    Interface::as_raw(&pending),
+                    WAIT.as_millis() as i32,
+                    &mut status,
+                )
+            };
+            if hr.0 == WBEM_S_TIMEDOUT.0 {
+                return Err(WmiError::TimedOut);
+            }
+            hr.ok().map_err(fail)?;
+            HRESULT(status).ok().map_err(fail)?;
+            // SAFETY: the call is over: its answers are there, no wait.
+            let out = unsafe { pending.GetResultObject(0) }.map_err(fail)?;
+            Ok(row(&out))
         })
     }
 
@@ -7602,6 +7625,26 @@ mod tests {
             assert!(property.is_err(), "{property:?}");
             assert!(method.is_err(), "{method:?}");
         }
+    }
+
+    /// A method that can succeed answers through the semi-synchronous wait: the owner of this
+    /// very process (Win32_Process's `GetOwner`, which only reads), its return value 0.
+    #[test]
+    fn a_wmi_method_answers_within_its_time_limit() {
+        use mcl_sysinfo::os::Wmi;
+        let path = format!("Win32_Process.Handle=\"{}\"", std::process::id());
+        let started = std::time::Instant::now();
+        let got = std::thread::spawn(move || wmi::call(r"root\cimv2", &path, "GetOwner"))
+            .join()
+            .expect("no panic")
+            .expect("GetOwner answers");
+        assert!(started.elapsed() < wmi::WAIT + std::time::Duration::from_secs(5));
+        assert_eq!(
+            got.get("ReturnValue"),
+            Some(&Wmi::Int(0)),
+            "{:?}",
+            got.keys()
+        );
     }
 
     /// A query that can succeed gives its objects with their properties, typed, and the system

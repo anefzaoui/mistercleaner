@@ -66,6 +66,18 @@ pub mod icon {
     pub const NET: &str = "class:4d36e972-e325-11ce-bfc1-08002be10318";
     /// Memory devices: memory modules, which Windows lists no device for.
     pub const MEMORY: &str = "class:5099944a-f6b9-4057-a056-8c550228544c";
+    /// Sound, video and game controllers.
+    pub const MEDIA: &str = "class:4d36e96c-e325-11ce-bfc1-08002be10318";
+    /// Storage controllers (SCSI, SATA in AHCI or RAID mode, SAS, NVMe).
+    pub const STORAGE: &str = "class:4d36e97b-e325-11ce-bfc1-08002be10318";
+    /// IDE ATA/ATAPI controllers.
+    pub const IDE: &str = "class:4d36e96a-e325-11ce-bfc1-08002be10318";
+    /// Bluetooth.
+    pub const BLUETOOTH: &str = "class:e0cbf06c-cd8b-4647-bb8a-263b43f0f974";
+    /// SD host controllers (eMMC).
+    pub const SD_HOST: &str = "class:a0a588a4-c46f-4b37-b7ea-c82fe89870c6";
+    /// System devices: whatever else is built into the board.
+    pub const SYSTEM: &str = "class:4d36e97d-e325-11ce-bfc1-08002be10318";
 
     /// One device, by its instance id ("SCSI\Disk&Ven_...").
     pub fn device(instance: &str) -> String {

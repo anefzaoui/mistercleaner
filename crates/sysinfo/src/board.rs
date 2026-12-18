@@ -627,6 +627,39 @@ pub struct Onboard {
     pub address: Option<(u16, u8, u8, u8)>,
 }
 
+/// The device class whose icon stands for a built-in device of this kind ([`onboard_kind`]'s
+/// names), when Windows lists no device at its address: the icon Device Manager shows for it.
+pub fn onboard_class_icon(kind: Option<&str>) -> &'static str {
+    match kind.unwrap_or("") {
+        "Video" => icon::DISPLAY,
+        "Sound" => icon::MEDIA,
+        "Ethernet" | "Token Ring" | "Wireless LAN" | "WWAN" => icon::NET,
+        "PATA controller" => icon::IDE,
+        "SCSI controller" | "SATA controller" | "SAS controller" | "NVMe controller"
+        | "UFS controller" => icon::STORAGE,
+        "Bluetooth" => icon::BLUETOOTH,
+        "eMMC" => icon::SD_HOST,
+        _ => icon::SYSTEM,
+    }
+}
+
+/// A built-in device's icon: the PCI device Windows lists at its address (segment 0), its own;
+/// else its kind's class icon.
+pub fn onboard_icon(d: &Onboard, pci: Option<&[pci::Device]>) -> String {
+    let own = match d.address {
+        Some((0, b, dv, f)) => pci.unwrap_or_default().iter().find(|p| {
+            p.bus == Some(u32::from(b))
+                && p.address == Some((u32::from(dv) << 16) | u32::from(f))
+                && !p.instance.is_empty()
+        }),
+        _ => None,
+    };
+    match own {
+        Some(p) => icon::device(&p.instance),
+        None => onboard_class_icon(d.kind).to_string(),
+    }
+}
+
 fn onboard_kind(v: u8) -> Option<&'static str> {
     Some(match v & 0x7F {
         0x03 => "Video",
@@ -1186,6 +1219,11 @@ pub fn page(f: &BoardFacts) -> Page {
                 ]
             })
             .collect();
+        let icons = f
+            .onboard
+            .iter()
+            .map(|d| Some(onboard_icon(d, f.pci.as_deref())))
+            .collect();
         sections.push(
             Section::new("Built-in devices").table(
                 Table::new(
@@ -1197,6 +1235,7 @@ pub fn page(f: &BoardFacts) -> Page {
                     ],
                     rows,
                 )
+                .icons(icons)
                 .source(FIRMWARE),
             ),
         );

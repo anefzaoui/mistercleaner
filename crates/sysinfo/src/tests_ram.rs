@@ -280,6 +280,7 @@ fn the_ram_page_shows_usage_slots_channels_and_modules() {
     assert_eq!(value(&p, "Usage", "Cached"), "9 GB");
     assert_eq!(value(&p, "Usage", "Non-paged pool"), "256 MB");
     assert_eq!(value(&p, "Slots and channels", "Slots"), "2 of 4 used");
+    assert_eq!(bar(&p, "Slots and channels", "Slots"), Some(0.5));
     assert_eq!(
         value(&p, "Slots and channels", "Channels"),
         "Dual channel (inferred from the slot names)"

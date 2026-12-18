@@ -489,6 +489,51 @@ pub fn filetime_unix(ft: u64) -> Option<i64> {
     secs.checked_sub(11_644_473_600).filter(|&s| s > 0)
 }
 
+/// A date in the calendar from days since 1970.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// A hotfix's "installed on" as the rest of the page writes dates ("2026-12-06"): Windows gives
+/// it as month/day/year, or on some systems as a FILETIME in hex. Anything else stays as it is.
+pub fn hotfix_date(s: &str) -> String {
+    let t = s.trim();
+    let mdy: Vec<&str> = t.split('/').collect();
+    if let [m, d, y] = mdy[..]
+        && let (Ok(m), Ok(d), Ok(y)) = (m.parse::<u32>(), d.parse::<u32>(), y.parse::<u32>())
+        && (1..=12).contains(&m)
+        && (1..=31).contains(&d)
+        && (1601..=9999).contains(&y)
+    {
+        return format!("{y:04}-{m:02}-{d:02}");
+    }
+    if t.len() == 16
+        && t.bytes().all(|b| b.is_ascii_hexdigit())
+        && let Some(unix) = u64::from_str_radix(t, 16).ok().and_then(filetime_unix)
+    {
+        let (y, m, d) = civil_from_days(unix.div_euclid(86_400));
+        return format!("{y:04}-{m:02}-{d:02}");
+    }
+    t.to_string()
+}
+
+/// Whether a time server is one of Windows' own (time.windows.com, as Windows sets it): the
+/// only ones that say nothing about where this PC is or whose it is.
+pub fn windows_time_server(s: &str) -> bool {
+    !s.trim().is_empty()
+        && s.split([',', ' '])
+            .filter(|p| !p.is_empty() && !p.starts_with("0x"))
+            .all(|p| p.eq_ignore_ascii_case("time.windows.com"))
+}
+
 /// Reads every quick fact.
 pub fn read(sys: &impl OsSystem) -> OsFacts {
     let n = View::Native;
@@ -876,7 +921,9 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
                 Some(Hotfix {
                     id: get(r, "HotFixID").and_then(Wmi::text)?,
                     kind: get(r, "Description").and_then(Wmi::text),
-                    installed: get(r, "InstalledOn").and_then(Wmi::text),
+                    installed: get(r, "InstalledOn")
+                        .and_then(Wmi::text)
+                        .map(|t| hotfix_date(&t)),
                 })
             })
             .collect()
@@ -1438,7 +1485,17 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
                     Some(l) => format!("BitLocker on {l}"),
                     None => "BitLocker on a volume without a letter".into(),
                 };
-                s = s.row(Row::new(label, bitlocker_text(e)));
+                // The drive's own icon, by its kind (VolumeType 2: a removable one).
+                let kind = if e.kind == Some(2) {
+                    crate::live::DriveKind::Removable
+                } else {
+                    crate::live::DriveKind::Fixed
+                };
+                let letter = e.letter.as_deref().unwrap_or("");
+                s = s.row(
+                    Row::new(label, bitlocker_text(e))
+                        .icon(crate::model::icon::volume(letter, kind)),
+                );
             }
         }
         Some(Ok(_)) => s = s.row(Row::new("BitLocker", "no volume can use it")),
@@ -1646,14 +1703,19 @@ fn language(f: &OsFacts) -> Section {
             ),
         ));
     }
-    s.row(
-        row(
-            "Time server",
-            f.time_server.as_deref().map(time_server),
-            NOT_SET,
-        )
-        .hint("Where Windows sets its clock from."),
+    // A company's or a country's own server says where the PC is or whose it is.
+    let server = row(
+        "Time server",
+        f.time_server.as_deref().map(time_server),
+        NOT_SET,
     )
+    .hint("Where Windows sets its clock from.");
+    let own = f.time_server.as_deref().is_some_and(windows_time_server);
+    s.row(if own || server.missing {
+        server
+    } else {
+        server.private()
+    })
     .row(row(
         "Time sync",
         f.time_sync.as_deref().map(|t| match t {

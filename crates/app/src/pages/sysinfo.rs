@@ -303,12 +303,13 @@ impl<T: Send + Sync + 'static> Once<T> {
         name: &'static str,
         read: impl FnOnce() -> T + Send + 'static,
     ) {
+        let started = Instant::now();
         {
             let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
             if !matches!(*s, Slot::Idle) {
                 return;
             }
-            *s = Slot::Reading(Instant::now());
+            *s = Slot::Reading(started);
         }
         let slot = self.slot.clone();
         let ctx = ctx.clone();
@@ -328,7 +329,13 @@ impl<T: Send + Sync + 'static> Once<T> {
                         Slot::Failed
                     }
                 };
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = got;
+                // Only into the read it was started for: a read given up on (see `forget`)
+                // that answers late is dropped.
+                let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(*s, Slot::Reading(t) if t == started) {
+                    *s = got;
+                }
+                drop(s);
                 ctx.request_repaint();
             });
         if let Err(e) = spawned {
@@ -338,10 +345,17 @@ impl<T: Send + Sync + 'static> Once<T> {
     }
 
     /// A new visit: facts read on the last one are read again when asked for. A read still
-    /// running carries on.
-    fn forget(&self) {
+    /// running carries on, unless it has gone past `limit`: then it is given up on (its thread
+    /// may still be stuck in Windows; its answer, if it comes, is dropped) and read anew, so
+    /// one call that hangs can't keep the page saying "didn't answer in time" until restart.
+    fn forget(&self, limit: Duration) {
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(*s, Slot::Read(_) | Slot::Failed) {
+        let done = match *s {
+            Slot::Read(_) | Slot::Failed => true,
+            Slot::Reading(since) => since.elapsed() > limit,
+            Slot::Idle => false,
+        };
+        if done {
             *s = Slot::Idle;
         }
     }
@@ -464,10 +478,10 @@ impl State {
         self.live.seen(ctx);
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
         if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
-            self.os.forget();
-            self.os_slow.forget();
-            self.ram.forget();
-            self.board.forget();
+            self.os.forget(READ_LIMIT);
+            self.os_slow.forget(WMI_LIMIT);
+            self.ram.forget(READ_LIMIT);
+            self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
         match id {
@@ -801,18 +815,43 @@ mod tests {
         once.start(&ctx, "memory", read);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(READS.load(Ordering::SeqCst), 1);
-        once.forget();
+        once.forget(READ_LIMIT);
         once.start(&ctx, "memory", read);
         wait("the second visit's facts", || {
             READS.load(Ordering::SeqCst) == 2 && matches!(once.now(), Slot::Read(_))
         });
         // A read under way is kept through a new visit.
         *once.slot.lock().unwrap() = Slot::Reading(Instant::now());
-        once.forget();
+        once.forget(READ_LIMIT);
         assert!(matches!(once.now(), Slot::Reading(_)));
         once.start(&ctx, "memory", read);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(READS.load(Ordering::SeqCst), 2);
+    }
+
+    /// A read stuck past its limit is given up on at the next visit and read anew; the stuck
+    /// one's late answer doesn't replace the new one's.
+    #[test]
+    fn a_stuck_read_is_read_anew_on_the_next_visit() {
+        let once: Once<u32> = Once::default();
+        let ctx = egui::Context::default();
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        once.start(&ctx, "stuck", move || {
+            let _ = stuck.recv();
+            1
+        });
+        // Its start, moved back past the limit, as if it had hung that long.
+        let old = Instant::now()
+            .checked_sub(READ_LIMIT * 2)
+            .expect("an old enough clock");
+        *once.slot.lock().unwrap() = Slot::Reading(old);
+        once.forget(READ_LIMIT);
+        assert!(matches!(once.now(), Slot::Idle));
+        once.start(&ctx, "fresh", || 2);
+        wait("the fresh read", || matches!(once.now(), Slot::Read(_)));
+        release.send(()).expect("the stuck read waits");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(matches!(once.now(), Slot::Read(f) if *f == 2));
     }
 
     /// A read that goes on past its limit shows as taken too long, and the pages are built
