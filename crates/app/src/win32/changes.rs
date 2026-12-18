@@ -1657,3 +1657,28 @@ fn delete_in(h: &OwnedHandle) -> SysResult<()> {
     }
     Ok(())
 }
+
+// ---- The engine's folder: checked, made and held ----
+
+/// Who may own and change the engine's folder, and where its checks start.
+#[derive(Clone, Debug)]
+struct Rules {
+    /// The first folder standard accounts can't change: `%ProgramData%`, asked of Windows each
+    /// time when none (tests: a folder of their own).
+    top: Option<PathBuf>,
+    /// Accounts trusted besides the system, the Administrators and TrustedInstaller (tests that
+    /// don't run elevated: the account itself).
+    trusted: Vec<String>,
+    /// The rule (SDDL) a missing folder below `top` is made with.
+    make: String,
+}
+
+impl Default for Rules {
+    fn default() -> Rules {
+        Rules {
+            top: None,
+            trusted: Vec::new(),
+            make: ADMIN_FOLDER.to_owned(),
+        }
+    }
+}
