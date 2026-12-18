@@ -18,8 +18,8 @@
 //!   quieter one when it hasn't, the row under the pointer, and a dotted focus mark on the
 //!   focused row once the keyboard is in use.
 //! - **A context menu** ([`Command`]) over the selection.
-//! - **A selection box** dragged from blank space selects the rows it touches (Ctrl adds them),
-//!   scrolling while it is dragged past the top or bottom.
+//! - **A selection box** dragged from blank space selects the rows whose content it touches (Ctrl
+//!   adds them), scrolling while it is dragged past the top or bottom.
 //! - **A row's whole text**, when the page cut it short, in a tip over it once the pointer rests
 //!   there ([`tip`]).
 //! - **Ctrl+A** on the page selects all in its main list, even before the list was clicked,
@@ -489,8 +489,9 @@ pub fn show(
         }
     }
     // A selection box, dragged from blank space (below the rows, or right of a row's own
-    // content), as in Explorer: the rows it touches are selected, with Ctrl added to those
-    // selected before; dragged past the top or bottom, the list scrolls (30 rows a second).
+    // content), as in Explorer: the rows whose content it touches are selected, with Ctrl added
+    // to those selected before; dragged past the top or bottom, the list scrolls (30 rows a
+    // second).
     let blank = |o: Pos2| match row_at(o, st.scroll) {
         None => true,
         Some(i) => ends
