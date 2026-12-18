@@ -46,7 +46,19 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
     if !cols.is_empty() {
         w::frame(ui, list);
         let hdr = Rect::from_min_size(list.min + vec2(1.0, 1.0), vec2(list.width() - 2.0, 24.0));
-        w::list_header(ui, hdr, cols);
+        // The titles sort (#111); the cells light and show the sort between the header's
+        // background and its titles.
+        let id = egui::Id::unique(("tools-list", pg.id));
+        w::list_header_back(ui, hdr);
+        let columns: Vec<list::Column> = w::list_header_cells(hdr, cols)
+            .into_iter()
+            .map(|rect| list::Column {
+                rect,
+                sortable: true,
+            })
+            .collect();
+        list::header(ui, id, &columns, st);
+        w::list_header_titles(ui, hdr, cols);
         let body = Rect::from_min_max(pos2(list.min.x + 1.0, hdr.max.y), list.max - vec2(1.0, 1.0));
         w::list_body(ui, body, "Placeholder: nothing listed yet.");
         // Nothing listed yet; the list takes the keys and the pointer as every list does.
