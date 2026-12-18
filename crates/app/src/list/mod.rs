@@ -469,3 +469,10 @@ pub fn show(
     out
 }
 
+/// Whether nothing else (a menu, a window) lies over `ui`'s layer at `p`.
+fn on_top(ui: &Ui, p: Pos2) -> bool {
+    ui.ctx()
+        .layer_id_at(p)
+        .is_none_or(|top| top == ui.layer_id())
+}
+
