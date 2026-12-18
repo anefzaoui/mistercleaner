@@ -548,3 +548,27 @@ fn vm_fat_exfat_and_network_paths_have_no_stable_id() {
     assert!(seen.unwrap().is_some());
     assert_eq!(through.unwrap(), None, "{local:?}");
 }
+
+/// Windows' build number (`CurrentBuildNumber`).
+fn build() -> u32 {
+    let sys = Win32System::new();
+    let v = sys
+        .reg_value(
+            &RegKey::new(
+                RegRoot::LocalMachine,
+                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            ),
+            "CurrentBuildNumber",
+        )
+        .unwrap()
+        .unwrap();
+    let units: Vec<u16> = v
+        .data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .take_while(|&c| c != 0)
+        .collect();
+    String::from_utf16_lossy(&units).parse().unwrap()
+}
