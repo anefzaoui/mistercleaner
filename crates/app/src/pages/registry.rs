@@ -4,9 +4,9 @@
 use egui::{Rect, Sense, Ui, pos2, vec2};
 
 use super::PageState;
-use crate::metrics::Place;
 use super::custom::{GroupIcon, ROW_H, TICK, button, button_off, group_icon, px};
 use crate::list::{self, BarShow, Command, Geometry, List};
+use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 
