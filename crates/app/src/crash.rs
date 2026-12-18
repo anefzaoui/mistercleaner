@@ -600,7 +600,14 @@ fn follow(
                 }
                 return;
             }
-            Event::ParentGone | Event::ServeFailed(_) => return,
+            Event::ParentGone => {
+                tracing::info!("the app's process is gone");
+                return;
+            }
+            Event::ServeFailed(e) => {
+                tracing::error!("crash monitor: serving the app ended: {e}");
+                return;
+            }
         }
     }
 }
