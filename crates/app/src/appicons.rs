@@ -418,21 +418,21 @@ pub fn main_program(exes: &[(PathBuf, u64)], name: &str) -> Option<PathBuf> {
         .map(|(_, p)| p.clone())
 }
 
-/// The item's icon sources, best first, in #87's order: a Windows item's or device's own icon
-/// from the system, a package's or extension's logo; then a program's own icon from its
-/// Uninstall entry's `DisplayIcon`, its detected program, its App Paths entry, its `DetectFile`
-/// and its install folder's main program (each only when its file is there); and last, always,
-/// our own icon for its kind. Every path is checked to be local ([`is_local`]) before anything
-/// touches it. Blocking (files and the registry): it runs on the loader's thread, which [`draw`]
-/// hands the item to; the dump and the tests call it directly.
+/// The item's icon sources, best first, in #87's order: a device's own icon from the system, a
+/// package's or extension's logo; then a program's own icon from the files found for the item
+/// itself (its detected program, its `DetectFile`), then from what names it elsewhere (an
+/// Uninstall entry's `DisplayIcon`, its App Paths entry, its install folder's main program), each
+/// only when its file is there; then a Windows item's stock icon (alone, or where its Windows
+/// program isn't there); and last, always, our own icon for its kind. What was found for the
+/// item comes before an Uninstall entry, which is matched by name and can be a neighbour's.
+/// Every path is checked to be local ([`is_local`]) before anything touches it. Blocking (files
+/// and the registry): it runs on the loader's thread, which [`draw`] hands the item to; the dump
+/// and the tests call it directly.
 pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     let env = |n: &str| sys.env(n);
     // A path as written, expanded, and only when local: nothing is asked about any other.
     let path = |s: &str| Some(PathBuf::from(expand(unquote(s), &env))).filter(|p| is_local(p, sys));
     let mut out = Vec::new();
-    if let Some(s) = k.stock {
-        out.push(Source::Stock(s));
-    }
     if let Some(d) = k.device.as_deref().filter(|d| !d.trim().is_empty()) {
         out.push(Source::Device(d.trim().to_string()));
     }
@@ -457,26 +457,7 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
             id: id.clone(),
         });
     }
-    if let Some((p, i)) = k
-        .display_icon
-        .as_deref()
-        .and_then(|d| parse_icon_location(d, &env))
-        && is_local(&p, sys)
-        && sys.is_file(&p)
-    {
-        out.extend(file_source(p, i));
-    }
     if let Some(p) = k.exe.as_deref().and_then(path).filter(|p| sys.is_file(p)) {
-        out.extend(file_source(p, 0));
-    }
-    if let Some(p) = k
-        .app_path
-        .as_deref()
-        .filter(|a| is_program_name(a))
-        .and_then(|a| sys.app_path(a))
-        .and_then(|a| path(&a))
-        .filter(|p| sys.is_file(p))
-    {
         out.extend(file_source(p, 0));
     }
     // A DetectFile with wildcards names no one file.
@@ -494,6 +475,25 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
             out.extend(file_source(exe, 0));
         }
     }
+    if let Some((p, i)) = k
+        .display_icon
+        .as_deref()
+        .and_then(|d| parse_icon_location(d, &env))
+        && is_local(&p, sys)
+        && sys.is_file(&p)
+    {
+        out.extend(file_source(p, i));
+    }
+    if let Some(p) = k
+        .app_path
+        .as_deref()
+        .filter(|a| is_program_name(a))
+        .and_then(|a| sys.app_path(a))
+        .and_then(|a| path(&a))
+        .filter(|p| sys.is_file(p))
+    {
+        out.extend(file_source(p, 0));
+    }
     if let Some(dir) = k
         .install_location
         .as_deref()
@@ -502,6 +502,9 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
         && let Some(exe) = main_program(&sys.exes_in(&dir), &k.name)
     {
         out.extend(file_source(exe, 0));
+    }
+    if let Some(s) = k.stock {
+        out.push(Source::Stock(s));
     }
     out.push(Source::Bundled(k.kind));
     // The same file reached two ways is read once.

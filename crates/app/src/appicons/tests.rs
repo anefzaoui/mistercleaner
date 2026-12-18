@@ -208,7 +208,6 @@ fn the_resolver_keeps_87s_order() {
     assert_eq!(
         resolve(&k, &everything()),
         [
-            Source::Stock(Stock::Folder),
             Source::Device(r"USB\VID_0000".into()),
             Source::DeviceClass(DISK_DRIVES),
             Source::Package("Vendor.Tool_abcdefghijklm".into()),
@@ -216,13 +215,15 @@ fn the_resolver_keeps_87s_order() {
                 profile: p(r"C:\Profile"),
                 id: "abc".into(),
             },
-            // DisplayIcon, the detected program, App Paths, DetectFile, the install folder's
-            // main program, then ours.
-            file(r"C:\Program Files\Tool\shown.ico"),
+            // What was found for the item (the detected program, DetectFile), then what names
+            // it elsewhere (DisplayIcon, App Paths, the install folder's main program), then the
+            // stock icon, then ours.
             file(r"C:\Program Files\Tool\detected.exe"),
-            file(r"C:\Program Files\Tool\registered.exe"),
             file(r"C:\Program Files\Tool\found.exe"),
+            file(r"C:\Program Files\Tool\shown.ico"),
+            file(r"C:\Program Files\Tool\registered.exe"),
             file(r"C:\Program Files\Tool\tool.exe"),
+            Source::Stock(Stock::Folder),
             Source::Bundled(Kind::Archiver),
         ]
     );
