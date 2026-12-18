@@ -576,6 +576,8 @@ fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
 
 // The results table: a header, then a row per ticked item, columns right-aligned at these x.
 const RES_HEAD_Y: f32 = 160.0;
+/// The top of the results' header cells (a sorted or lit header fills from here to the line).
+const RES_HEAD_TOP: f32 = 154.0;
 const RES_TOP: f32 = 182.0;
 const RES_BOTTOM: f32 = 566.0;
 const COL_SIZE: f32 = 790.0;
