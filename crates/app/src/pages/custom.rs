@@ -660,7 +660,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
     ] {
         text::draw_right(
             ui,
-            o.x + right,
+            o.x + right - shift,
             o.y + RES_HEAD_Y,
             title,
             UI_BOLD,
