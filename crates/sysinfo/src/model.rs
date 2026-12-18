@@ -52,7 +52,7 @@ pub struct Row {
 
 /// Keys for an item's own icon, read from Windows at run time: a device by its instance id
 /// (`device:`), a device class by its GUID (`class:`, the icon Device Manager shows for that
-/// class), or a drive letter (`volume:C:\`).
+/// class), or a drive letter by its kind of drive (`volume:fixed:C:\`).
 pub mod icon {
     /// Display adapters.
     pub const DISPLAY: &str = "class:4d36e968-e325-11ce-bfc1-08002be10318";
@@ -68,6 +68,11 @@ pub mod icon {
     /// One device, by its instance id ("SCSI\Disk&Ven_...").
     pub fn device(instance: &str) -> String {
         format!("device:{instance}")
+    }
+
+    /// A drive letter ("C:") on a kind of drive.
+    pub fn volume(letter: &str, kind: crate::live::DriveKind) -> String {
+        format!("volume:{}:{letter}\\", kind.name())
     }
 }
 
