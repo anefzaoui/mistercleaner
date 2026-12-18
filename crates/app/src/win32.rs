@@ -2029,28 +2029,106 @@ pub fn copy_text(s: &str) -> bool {
     }
 }
 
-/// Windows' own folder (`C:\Windows`), as the system has it: never from the environment, which
-/// the account's unelevated programs can set.
-fn system_windows_dir() -> Option<std::path::PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
-    let mut buf = [0u16; 260];
-    // SAFETY: `buf` is as long as said, and outlives the call.
-    let n = unsafe { GetSystemWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    (n > 0 && n < buf.len()).then(|| std::ffi::OsString::from_wide(&buf[..n]).into())
+/// Open `target` (a web address, a folder) as the desktop's own user, unelevated: the desktop's
+/// shell runs it (`IShellDispatch2::ShellExecute` of the desktop window's shell view, found
+/// through `IShellWindows`), the documented way for an elevated program to start something as
+/// the signed-in user. Mister Cleaner runs elevated, and a browser or a folder window started
+/// from it directly would be elevated too. With no desktop shell (Explorer not running, or
+/// replaced) nothing is started: an error, and the window offers the link to copy instead.
+/// Blocks until the shell answered: call it on a thread of its own (it starts COM there).
+pub fn open_as_desktop(target: &std::ffi::OsStr) -> std::io::Result<()> {
+    let target = windows::core::BSTR::from_wide(&wide_os(target));
+    desktop_shell_execute(&target)
+        .map_err(|e| std::io::Error::other(format!("the desktop's shell: {e}")))
 }
 
-/// Open `target` (a web address, a folder) the way the desktop opens it, through Explorer.
-/// Mister Cleaner runs elevated, and a browser or a folder window started from it directly would
-/// be elevated too; Explorer started from it hands the target to the desktop's own Explorer,
-/// which runs as the user, unelevated.
-pub fn open_in_shell(target: &std::ffi::OsStr) -> std::io::Result<()> {
-    let windows =
-        system_windows_dir().ok_or_else(|| std::io::Error::other("Windows' folder isn't known"))?;
-    std::process::Command::new(windows.join("explorer.exe"))
-        .arg(target)
-        .spawn()
-        .map(drop)
+/// `s` as UTF-16, without a terminating nul.
+fn wide_os(s: &std::ffi::OsStr) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    s.encode_wide().collect()
+}
+
+/// [`open_as_desktop`]'s COM calls, on the calling thread (made for them).
+fn desktop_shell_execute(target: &windows::core::BSTR) -> windows::core::Result<()> {
+    use windows::Win32::System::Variant::VARIANT;
+    with_com(|| {
+        let shell = desktop_shell()?;
+        let empty = VARIANT::default();
+        // No arguments, folder or verb (the default one: open), shown as it normally is.
+        // SAFETY: a COM call with its documented arguments, each a local that outlives it.
+        unsafe { shell.ShellExecute(target, &empty, &empty, &empty, &empty) }
+    })
+}
+
+/// `f` with COM started on this thread (a single-threaded apartment), ended after it: every
+/// interface `f` used is released by then.
+fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
+    use windows::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    /// Undoes this thread's COM start when dropped.
+    struct Com;
+    impl Drop for Com {
+        fn drop(&mut self) {
+            // SAFETY: paired with the successful CoInitializeEx below, on the same thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+    // SAFETY: no arguments but the apartment's kind; balanced by `Com`.
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
+    let _com = Com;
+    f()
+}
+
+/// The desktop's shell (`IShellDispatch2`), through the desktop window's shell view: an error
+/// when there is no desktop shell (Explorer not running, or another shell). COM started.
+fn desktop_shell() -> windows::core::Result<windows::Win32::UI::Shell::IShellDispatch2> {
+    use windows::Win32::System::Com::{
+        CLSCTX_LOCAL_SERVER, CoCreateInstance, IDispatch, IServiceProvider,
+    };
+    use windows::Win32::System::Variant::{VARIANT, VT_I4};
+    use windows::Win32::UI::Shell::{
+        CSIDL_DESKTOP, IShellBrowser, IShellFolderViewDual, IShellWindows, SID_STopLevelBrowser,
+        SVGIO_BACKGROUND, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+    };
+    use windows::core::Interface;
+    // Each step's failure says which step it was, for the log.
+    fn at<T>(r: windows::core::Result<T>, step: &str) -> windows::core::Result<T> {
+        r.map_err(|e| windows::core::Error::new(e.code(), format!("{step}: {}", e.message())))
+    }
+    // SAFETY: COM calls with their documented arguments; every pointer handed over is a local
+    // that outlives its call, and each interface is released when dropped.
+    unsafe {
+        let windows: IShellWindows = at(
+            CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER),
+            "the shell's windows",
+        )?;
+        let mut desktop = VARIANT::default();
+        (*desktop.Anonymous.Anonymous).vt = VT_I4;
+        (*desktop.Anonymous.Anonymous).Anonymous.lVal = CSIDL_DESKTOP as i32;
+        let empty = VARIANT::default();
+        let mut hwnd = 0i32;
+        let found: IDispatch = at(
+            windows.FindWindowSW(&desktop, &empty, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH),
+            "the desktop's window",
+        )?;
+        let services = at(found.cast::<IServiceProvider>(), "the desktop's services")?;
+        let browser: IShellBrowser = at(
+            services.QueryService(&SID_STopLevelBrowser),
+            "the desktop's browser",
+        )?;
+        let view = at(browser.QueryActiveShellView(), "the desktop's view")?;
+        let background: IDispatch = at(
+            view.GetItemObject(SVGIO_BACKGROUND),
+            "the view's background",
+        )?;
+        let folder = at(
+            background.cast::<IShellFolderViewDual>(),
+            "the view's folder",
+        )?;
+        let app = at(folder.Application(), "the shell's application")?;
+        at(app.cast(), "the shell's dispatch")
+    }
 }
 
 #[cfg(test)]
