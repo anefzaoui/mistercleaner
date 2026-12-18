@@ -191,3 +191,8 @@ impl Harness {
         self.st.sel.ids_in(&self.rows)
     }
 
+    fn has_keys(&self) -> bool {
+        self.ctx.memory(|m| m.has_focus(Harness::id()))
+    }
+}
+
