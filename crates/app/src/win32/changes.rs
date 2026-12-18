@@ -2085,57 +2085,26 @@ const AT_TOP: u32 = {
 
 // ---- Restore points ----
 
-use windows_sys::Win32::System::Restore::{RESTOREPOINTINFOW, STATEMGRSTATUS};
+/// A restore point System Restore lists: its sequence number and description.
+type Point = (u32, String);
 
-/// `SRSetRestorePointW`'s signature.
-type SetRestorePoint =
-    unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> i32;
-
-/// `SRSetRestorePointW` from srclient.dll, loaded at run time from the system's own folder (by its
-/// full path, never searched for); none where Windows has no System Restore (Server editions).
-fn restore_point_call() -> Option<SetRestorePoint> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-    let mut buf = [0u16; 260];
-    // SAFETY: `buf` holds its length in characters.
-    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
-    if n == 0 || n >= buf.len() {
-        return None;
-    }
-    let mut path = PathBuf::from(OsString::from_wide(&buf[..n]));
-    path.push("srclient.dll");
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
-    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
-    if module.is_null() {
-        return None;
-    }
-    // SAFETY: the module just loaded; the name is NUL-terminated.
-    let f = unsafe { GetProcAddress(module, c"SRSetRestorePointW".as_ptr().cast()) }?;
-    // SAFETY: SRSetRestorePointW has this signature (srrestoreptapi.h).
-    Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetRestorePoint>(f) })
-}
-
-/// The sequence numbers of every restore point System Restore lists (WMI's `SystemRestore`
-/// class, `root\default`).
-fn restore_points() -> windows::core::Result<Vec<u32>> {
+/// `ROOT\DEFAULT`, where System Restore's WMI class lives, connected in this process (COM
+/// started by the caller, kept while the answer is used).
+///
+/// # Safety
+/// COM is started on this thread and stays started while the answer lives.
+unsafe fn restore_wmi() -> windows::core::Result<windows::Win32::System::Wmi::IWbemServices> {
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE,
         RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
     };
-    use windows::Win32::System::Variant::{VARIANT, VT_I4};
-    use windows::Win32::System::Wmi::{
-        IWbemLocator, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE,
-        WbemLocator,
-    };
-    use windows::core::{BSTR, PCWSTR, w};
+    use windows::Win32::System::Wmi::{IWbemLocator, WbemLocator};
+    use windows::core::{BSTR, PCWSTR};
     /// RPC_C_AUTHN_WINNT and RPC_C_AUTHZ_NONE (rpcdce.h).
     const AUTHN_WINNT: u32 = 10;
     const AUTHZ_NONE: u32 = 0;
-    let _com = super::icon::Com::init();
-    let mut out = Vec::new();
     // SAFETY: COM calls with their documented arguments; every pointer handed over is a local
-    // that outlives its call, and each interface is released when dropped (before `_com`).
+    // that outlives its call.
     unsafe {
         let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
         let services = locator.ConnectServer(
@@ -2157,9 +2126,27 @@ fn restore_points() -> windows::core::Result<Vec<u32>> {
             None,
             EOAC_NONE,
         )?;
+        Ok(services)
+    }
+}
+
+/// Every restore point System Restore lists (WMI's `SystemRestore` class).
+fn restore_points() -> windows::core::Result<Vec<Point>> {
+    use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4};
+    use windows::Win32::System::Wmi::{
+        WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE,
+    };
+    use windows::core::{BSTR, w};
+    let _com = super::icon::Com::init();
+    let mut out = Vec::new();
+    // SAFETY: COM started above, alive until every interface here is dropped; COM calls with
+    // their documented arguments, every pointer a local that outlives its call; a VARIANT's
+    // field is read only for the type it says it holds.
+    unsafe {
+        let services = restore_wmi()?;
         let rows = services.ExecQuery(
             &BSTR::from("WQL"),
-            &BSTR::from("SELECT SequenceNumber FROM SystemRestore"),
+            &BSTR::from("SELECT SequenceNumber, Description FROM SystemRestore"),
             WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
             None,
         )?;
@@ -2170,46 +2157,103 @@ fn restore_points() -> windows::core::Result<Vec<u32>> {
             let Some(point) = row[0].take() else {
                 break;
             };
-            let mut value = VARIANT::default();
-            point.Get(w!("SequenceNumber"), 0, &mut value, None, None)?;
-            if value.Anonymous.Anonymous.vt == VT_I4 {
-                out.push(value.Anonymous.Anonymous.Anonymous.lVal as u32);
+            let mut number = VARIANT::default();
+            point.Get(w!("SequenceNumber"), 0, &mut number, None, None)?;
+            let mut text = VARIANT::default();
+            point.Get(w!("Description"), 0, &mut text, None, None)?;
+            if number.Anonymous.Anonymous.vt != VT_I4 {
+                continue;
             }
+            let description = if text.Anonymous.Anonymous.vt == VT_BSTR {
+                text.Anonymous.Anonymous.Anonymous.bstrVal.to_string()
+            } else {
+                String::new()
+            };
+            out.push((
+                number.Anonymous.Anonymous.Anonymous.lVal as u32,
+                description,
+            ));
         }
     }
     Ok(out)
 }
 
-/// A call of `SRSetRestorePointW`: the event (`BEGIN_SYSTEM_CHANGE`, `END_SYSTEM_CHANGE`), the
-/// sequence number it ends, the description. Its answer: whether it succeeded, Windows' status
-/// and the sequence number System Restore gave. The structures are packed: their fields are
-/// copied out, never borrowed.
-fn restore_point_event(
-    set: SetRestorePoint,
-    event: u32,
-    sequence: i64,
-    description: &str,
-) -> (bool, u32, i64) {
-    use windows_sys::Win32::System::Restore::MODIFY_SETTINGS;
-    let mut text = [0u16; 256];
-    for (to, from) in text.iter_mut().zip(description.encode_utf16().take(255)) {
-        *to = from;
+/// System Restore asked for a restore point named `description` through WMI
+/// (`SystemRestore.CreateRestorePoint`: `MODIFY_SETTINGS`, `BEGIN_SYSTEM_CHANGE`). WMI's own
+/// provider process makes the call to System Restore: a process that calls `SRSetRestorePointW`
+/// itself must first open its COM security to the services System Restore calls back (a
+/// process-wide setting this app doesn't make), or Windows 10 answers with a number and makes
+/// nothing. The method's return value: Windows' status, 0 when it took the request (which,
+/// from Windows 8 on, isn't proof of a new point).
+fn request_restore_point(description: &str) -> windows::core::Result<u32> {
+    use windows::Win32::System::Variant::{VARIANT, VT_I4};
+    use windows::Win32::System::Wmi::WBEM_FLAG_RETURN_WBEM_COMPLETE;
+    use windows::core::{BSTR, w};
+    use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, MODIFY_SETTINGS};
+    let _com = super::icon::Com::init();
+    // SAFETY: COM started above, alive until every interface here is dropped; COM calls with
+    // their documented arguments, every pointer a local that outlives its call; a VARIANT's
+    // field is read only for the type it says it holds.
+    unsafe {
+        let services = restore_wmi()?;
+        let class = BSTR::from("SystemRestore");
+        let method = BSTR::from("CreateRestorePoint");
+        let mut found = None;
+        services.GetObject(
+            &class,
+            WBEM_FLAG_RETURN_WBEM_COMPLETE,
+            None,
+            Some(&mut found),
+            None,
+        )?;
+        let found = found.ok_or_else(windows::core::Error::empty)?;
+        let mut signature = None;
+        found.GetMethod(
+            w!("CreateRestorePoint"),
+            0,
+            &mut signature,
+            std::ptr::null_mut(),
+        )?;
+        let given = signature
+            .ok_or_else(windows::core::Error::empty)?
+            .SpawnInstance(0)?;
+        given.Put(
+            w!("Description"),
+            0,
+            &VARIANT::from(BSTR::from(description)),
+            0,
+        )?;
+        given.Put(
+            w!("RestorePointType"),
+            0,
+            &VARIANT::from(MODIFY_SETTINGS as i32),
+            0,
+        )?;
+        given.Put(
+            w!("EventType"),
+            0,
+            &VARIANT::from(BEGIN_SYSTEM_CHANGE as i32),
+            0,
+        )?;
+        let mut answer = None;
+        services.ExecMethod(
+            &class,
+            &method,
+            WBEM_FLAG_RETURN_WBEM_COMPLETE,
+            None,
+            &given,
+            Some(&mut answer),
+            None,
+        )?;
+        let answer = answer.ok_or_else(windows::core::Error::empty)?;
+        let mut value = VARIANT::default();
+        answer.Get(w!("ReturnValue"), 0, &mut value, None, None)?;
+        Ok(if value.Anonymous.Anonymous.vt == VT_I4 {
+            value.Anonymous.Anonymous.Anonymous.lVal as u32
+        } else {
+            0
+        })
     }
-    let info = RESTOREPOINTINFOW {
-        dwEventType: event,
-        dwRestorePtType: MODIFY_SETTINGS,
-        llSequenceNumber: sequence,
-        szDescription: text,
-    };
-    let mut status = STATEMGRSTATUS {
-        nStatus: 0,
-        llSequenceNumber: 0,
-    };
-    // SAFETY: both structures are locals that outlive the call; the description is
-    // NUL-terminated within its 256 characters.
-    let ok = unsafe { set(&info, &mut status) } != 0;
-    let (code, number) = (status.nStatus, status.llSequenceNumber);
-    (ok, code, number)
 }
 
 // ---- The system, for the engine ----
@@ -2852,51 +2896,44 @@ impl System for Win32System {
     // ---- Restore points ----
 
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
+        use windows::Win32::System::Wmi::{WBEM_E_INVALID_CLASS, WBEM_E_INVALID_NAMESPACE};
         use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
-        use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
-        let set = restore_point_call().ok_or_else(|| {
-            SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore")
-        })?;
-        let listed = || {
-            restore_points().map_err(|e| {
+        let wmi_error = |e: windows::core::Error, what: &str| {
+            if e.code().0 == WBEM_E_INVALID_CLASS.0 || e.code().0 == WBEM_E_INVALID_NAMESPACE.0 {
+                SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore")
+            } else {
+                SysError::new(ErrorKind::Other, format!("{what}: {}", e.message()))
+            }
+            .with_code(i64::from(e.code().0))
+        };
+        let listed = || restore_points().map_err(|e| wmi_error(e, "System Restore's list"));
+        let before = listed()?;
+        let status = request_restore_point(description)
+            .map_err(|e| wmi_error(e, "the restore point couldn't be asked for"))?;
+        if status == ERROR_SERVICE_DISABLED {
+            return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
+                .with_code(i64::from(status)));
+        }
+        if status != 0 {
+            return Err(win_error(status, "the restore point couldn't be made"));
+        }
+        // Made: a point listed now and not before, with this description. Windows 8 and later
+        // take the request and make nothing when a point is less than a day old.
+        let after = listed()?;
+        after
+            .iter()
+            .filter(|(n, text)| text == description && !before.iter().any(|(b, _)| b == n))
+            .map(|&(n, _)| n)
+            .max()
+            .map(|n| RestorePoint {
+                sequence: u64::from(n),
+            })
+            .ok_or_else(|| {
                 SysError::new(
                     ErrorKind::Other,
-                    format!("System Restore's list couldn't be read: {}", e.message()),
+                    "Windows made no new restore point (one a day)",
                 )
-                .with_code(i64::from(e.code().0))
             })
-        };
-        let before = listed()?;
-        let (ok, code, sequence) = restore_point_event(set, BEGIN_SYSTEM_CHANGE, 0, description);
-        if !ok {
-            return Err(if code == ERROR_SERVICE_DISABLED {
-                SysError::new(ErrorKind::Disabled, "System Restore is off")
-                    .with_code(i64::from(code))
-            } else {
-                win_error(code, "the restore point couldn't be made")
-            });
-        }
-        if before.iter().any(|&n| i64::from(n) == sequence) {
-            return Err(SysError::new(
-                ErrorKind::Other,
-                "Windows made no new restore point (one a day)",
-            ));
-        }
-        let (ok, code, _) = restore_point_event(set, END_SYSTEM_CHANGE, sequence, description);
-        if !ok {
-            return Err(win_error(code, "the restore point couldn't be finished"));
-        }
-        let after = listed()?;
-        if after.iter().any(|&n| i64::from(n) == sequence) {
-            Ok(RestorePoint {
-                sequence: sequence as u64,
-            })
-        } else {
-            Err(SysError::new(
-                ErrorKind::Other,
-                format!("restore point {sequence} isn't in System Restore's list"),
-            ))
-        }
     }
 }
 

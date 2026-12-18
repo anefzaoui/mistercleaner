@@ -588,6 +588,16 @@ fn build() -> u32 {
     String::from_utf16_lossy(&units).parse().unwrap()
 }
 
+/// The description of the restore point System Restore lists as `sequence`, if it lists it.
+fn listed_as(sequence: u64) -> Option<String> {
+    let listed = super::super::restore_points().unwrap();
+    eprintln!("restore points: {listed:?}");
+    listed
+        .into_iter()
+        .find(|(n, _)| u64::from(*n) == sequence)
+        .map(|(_, text)| text)
+}
+
 #[test]
 #[ignore = "test machines only, with System Restore off (MCL_VM_SR=off)"]
 fn vm_restore_point_with_system_restore_off_is_disabled() {
@@ -626,8 +636,10 @@ fn vm_restore_points_are_reported_only_when_made() {
         .create_restore_point("Mister Cleaner test")
         .expect("a restore point");
     eprintln!("restore point made: {first:?}");
-    let listed = super::super::restore_points().unwrap();
-    assert!(listed.contains(&(first.sequence as u32)), "{listed:?}");
+    assert_eq!(
+        listed_as(first.sequence).as_deref(),
+        Some("Mister Cleaner test")
+    );
     // A day's wait: the second is never reported as made.
     sys.reg_set_value(&frequency, FREQUENCY, &minutes(24 * 60))
         .unwrap();
@@ -640,8 +652,10 @@ fn vm_restore_points_are_reported_only_when_made() {
     } else {
         let second = second.expect("Windows 7 makes another");
         assert!(second.sequence > first.sequence);
-        let listed = super::super::restore_points().unwrap();
-        assert!(listed.contains(&(second.sequence as u32)), "{listed:?}");
+        assert_eq!(
+            listed_as(second.sequence).as_deref(),
+            Some("Mister Cleaner test, again")
+        );
     }
     // The engine records what happened, and goes on when told to.
     let world = super::engine::World::new();
@@ -656,8 +670,7 @@ fn vm_restore_points_are_reported_only_when_made() {
     eprintln!("the engine's restore point: {:?}", report.restore_point);
     match report.restore_point {
         Some(RestorePointRecord::Made { point }) => {
-            let listed = super::super::restore_points().unwrap();
-            assert!(listed.contains(&(point.sequence as u32)), "{listed:?}");
+            assert!(listed_as(point.sequence).is_some());
         }
         Some(RestorePointRecord::Failed { error, continued }) => {
             assert!(continued);
