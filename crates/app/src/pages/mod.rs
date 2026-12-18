@@ -36,17 +36,21 @@ pub struct PageState {
     pub custom_tab: usize,
     /// Custom Clean's lists, ticks, the applications found and Analyze.
     pub custom: crate::cleaning::Custom,
-    /// The first row shown in Custom Clean's results.
-    pub custom_results_scroll: usize,
+    /// Custom Clean's results table: its scroll and selection.
+    pub custom_results: ListState,
     /// Whether Custom Clean's development switches were read (its first frame).
     pub custom_started: bool,
-    /// The first row shown in Custom Clean's list.
-    pub custom_scroll: usize,
-    /// The list's selected row (the first one when the page opens, as the reference).
-    pub custom_sel: Option<usize>,
+    /// The Windows and Applications tabs' lists: scroll and selection (the first row selected
+    /// when the page opens, as the reference).
+    pub custom_lists: [ListState; 2],
     pub registry: Vec<bool>,
-    /// Registry's selected row: None is the group header (selected when the page opens).
-    pub registry_sel: Option<usize>,
+    /// Registry's checks: the group heading (row 0, selected when the page opens), then a row
+    /// per check.
+    pub registry_list: ListState,
+    /// Registry's issues list.
+    pub registry_issues: ListState,
+    /// Each Tools page's list, by the page's id.
+    pub tools_lists: std::collections::HashMap<&'static str, ListState>,
     /// The issues list's select-all box.
     pub registry_all: bool,
     /// The theme the user picked (Options > Settings), until the settings store keeps it.
