@@ -22,6 +22,20 @@ impl Structure {
         u16_at(&self.data, o)
     }
 
+    pub fn dword(&self, o: usize) -> Option<u32> {
+        u32_at(&self.data, o)
+    }
+
+    pub fn qword(&self, o: usize) -> Option<u64> {
+        let b = self.data.get(o..o.checked_add(8)?)?;
+        Some(u64::from_le_bytes(b.try_into().ok()?))
+    }
+
+    /// The structure's handle, by which others point at it.
+    pub fn handle(&self) -> Option<u16> {
+        self.word(2)
+    }
+
     /// The string a byte at `o` points to (1-based; 0 is none). Firmware placeholders ("To Be
     /// Filled By O.E.M.", "Default string"...) read as none.
     pub fn string(&self, o: usize) -> Option<String> {
