@@ -991,6 +991,59 @@ fn a_box_in_an_empty_list_up_past_its_top_selects_nothing() {
     assert_eq!(h.st.scroll, 0);
 }
 
+/// An empty list (Registry's and Tools' lists before they are filled): every key, click, turn
+/// of the wheel and look by a screen reader leaves it empty and in one piece.
+#[test]
+fn an_empty_list_takes_every_key_and_click_without_harm() {
+    let mut h = Harness::new(0);
+    h.take_keys = true;
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.key_with(Key::A, CTRL);
+    h.click(at_row(2, 0, 60.0));
+    assert!(h.has_keys(), "a press in its body gives it the keys");
+    h.right_click(at_row(2, 0, 60.0));
+    assert!(h.st.menu.is_none(), "no menu without a row");
+    let keys = [
+        Key::ArrowDown,
+        Key::ArrowUp,
+        Key::ArrowLeft,
+        Key::ArrowRight,
+        Key::PageDown,
+        Key::PageUp,
+        Key::Home,
+        Key::End,
+        Key::Space,
+        Key::Enter,
+        Key::Escape,
+        Key::A,
+        Key::C,
+        Key::F10,
+    ];
+    for key in keys {
+        for mods in [Modifiers::NONE, Modifiers::SHIFT, CTRL, CTRL | Modifiers::SHIFT] {
+            h.key_with(key, mods);
+        }
+    }
+    h.frame(vec![Event::Text("a".into())]);
+    h.frame(vec![
+        Event::PointerMoved(at_row(2, 0, 60.0)),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, -3.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    assert!(h.selected().is_empty());
+    assert_eq!(h.st.scroll, 0);
+    let all = nodes(&h);
+    let list = &all[&Harness::id().accesskit_id()];
+    assert_eq!(list.size_of_set(), Some(0));
+    assert_eq!(list.active_descendant(), None);
+}
+
 #[test]
 fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     let mut h = Harness::new(40);
