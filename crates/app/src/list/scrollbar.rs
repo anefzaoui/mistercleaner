@@ -19,3 +19,15 @@ enum Part {
     Track,
 }
 
+/// The thumb's length and its top (from the band's top) for `pos` of `max`: Win32's sizing, the
+/// arrows' span times one page of whole rows over all rows, never shorter than a grip.
+fn thumb(len: f32, total: f32, page: f32, pos: f32) -> (f32, f32) {
+    let span = (len - 2.0 * THICK).max(0.0);
+    let length = (span * page / total.max(1.0))
+        .floor()
+        .clamp(8.0_f32.min(span), span);
+    let max = (total - page).max(0.0);
+    let start = THICK + ((span - length) * pos / max.max(1.0)).round();
+    (length, start)
+}
+
