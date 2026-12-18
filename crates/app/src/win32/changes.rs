@@ -945,3 +945,37 @@ fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
         }
     }
 }
+
+/// The names of the subkeys of the key open as `h` (`RegEnumKeyExW`), each in its case.
+fn subkey_names(h: &RegKeyHandle) -> SysResult<Vec<String>> {
+    use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
+    use windows_sys::Win32::System::Registry::RegEnumKeyExW;
+    let mut out = Vec::new();
+    // A key's name has 255 characters at most.
+    let mut name = [0u16; 512];
+    for i in 0.. {
+        let mut len = name.len() as u32;
+        // SAFETY: an open key; `name` holds `len` characters; the rest aren't asked for.
+        let r = unsafe {
+            RegEnumKeyExW(
+                h.0,
+                i,
+                name.as_mut_ptr(),
+                &mut len,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        match r {
+            0 => out.push(
+                String::from_utf16(&name[..len as usize])
+                    .map_err(|_| invalid("a key's name isn't valid Unicode"))?,
+            ),
+            ERROR_NO_MORE_ITEMS => break,
+            c => return Err(win_error(c, "a key's subkeys couldn't be listed")),
+        }
+    }
+    Ok(out)
+}
