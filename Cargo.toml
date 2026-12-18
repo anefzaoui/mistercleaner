@@ -55,6 +55,14 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Memory",
 ] }
 raw-window-handle = "0.6"
+# COM, for one job: opening a web address or a folder as the desktop's own user from the
+# elevated app (the desktop's IShellDispatch2, win32.rs, #15). The version eframe already brings.
+windows = { version = "0.62.2", default-features = false, features = [
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
