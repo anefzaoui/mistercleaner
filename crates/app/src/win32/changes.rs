@@ -1687,3 +1687,25 @@ impl Default for Rules {
 /// inherited) granting full control to them and the system only. (SIDs written out:
 /// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
 const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
+
+/// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
+/// machine's settings, never from the environment, which the account's programs can set).
+fn program_data() -> SysResult<PathBuf> {
+    use windows_sys::Win32::UI::Shell::{CSIDL_COMMON_APPDATA, SHGetFolderPathW};
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` holds MAX_PATH characters, as the call needs; no window or token.
+    let hr = unsafe {
+        SHGetFolderPathW(
+            std::ptr::null_mut(),
+            CSIDL_COMMON_APPDATA as i32,
+            std::ptr::null_mut(),
+            0,
+            buf.as_mut_ptr(),
+        )
+    };
+    if hr < 0 {
+        return Err(SysError::new(ErrorKind::Other, "%ProgramData% wasn't given").with_code(i64::from(hr)));
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Ok(PathBuf::from(OsString::from_wide(&buf[..n])))
+}
