@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use egui::{Color32, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
@@ -1024,6 +1024,65 @@ impl Loader {
         self.shared.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Queues `job`, starting the thread if it isn't running: never while holding the lock (a
+    /// failed start takes it again).
+    fn enqueue(&self, mut s: MutexGuard<'_, State>, job: Job) {
+        s.queue.push_back(job);
+        let start = !s.worker;
+        s.worker = true;
+        drop(s);
+        if start {
+            self.start();
+        }
+        self.shared.wake.notify_one();
+    }
+
+    fn start(&self) {
+        let weak = Arc::downgrade(&self.shared);
+        let (load, resolve) = (self.load, self.resolve);
+        let (budget, max_entries) = (self.budget, self.max_entries);
+        let work = Box::new(move || work(weak, load, resolve, budget, max_entries));
+        if let Err(e) = (self.spawn)(work) {
+            // No thread: nothing will be read. Every item shows its bundled icon instead of
+            // waiting forever; the next ask tries to start the thread again.
+            tracing::error!("the icon loader's thread didn't start ({e}): lists show our icons");
+            let mut s = self.lock();
+            s.worker = false;
+            s.queue.clear();
+            for e in s.entries.values_mut() {
+                if matches!(e.slot, Slot::Loading) {
+                    e.slot = Slot::Missing;
+                }
+            }
+            for (k, c) in s.chains.iter_mut() {
+                if c.sources.is_none() {
+                    c.sources = Some(Arc::new(vec![Source::Bundled(k.kind)]));
+                }
+            }
+        }
+    }
+
+    /// The sources of item `k` once resolved; the first ask queues it for the loader's thread
+    /// (it reads files and the registry, which the window's thread never does).
+    pub fn sources(&self, k: &Known) -> Option<Arc<Vec<Source>>> {
+        let mut s = self.lock();
+        s.clock += 1;
+        let now = s.clock;
+        if let Some(c) = s.chains.get_mut(k) {
+            c.used = now;
+            return c.sources.clone();
+        }
+        s.chains.insert(
+            k.clone(),
+            Chain {
+                sources: None,
+                used: now,
+            },
+        );
+        self.enqueue(s, Job::Resolve(k.clone()));
+        None
+    }
+
     /// Where `key` is; a key not asked for yet is queued for the loader's thread.
     pub fn status(&self, key: &Key) -> Status {
         let mut s = self.lock();
@@ -1045,13 +1104,7 @@ impl Loader {
                 bytes: 0,
             },
         );
-        s.queue.push_back(key.clone());
-        if !s.worker {
-            s.worker = true;
-            self.spawn();
-        }
-        drop(s);
-        self.shared.wake.notify_one();
+        self.enqueue(s, Job::Load(key.clone()));
         Status::Loading
     }
 
@@ -1068,6 +1121,11 @@ impl Loader {
         self.lock().loads
     }
 
+    /// How many items the thread has resolved (tests).
+    pub fn resolves(&self) -> u64 {
+        self.lock().resolves
+    }
+
     /// The bytes of pixels kept now (tests).
     pub fn bytes(&self) -> usize {
         self.lock().bytes
@@ -1079,7 +1137,8 @@ impl Loader {
         loop {
             {
                 let s = self.lock();
-                let busy = s.entries.values().any(|e| matches!(e.slot, Slot::Loading));
+                let busy = s.entries.values().any(|e| matches!(e.slot, Slot::Loading))
+                    || s.chains.values().any(|c| c.sources.is_none());
                 if !busy {
                     return true;
                 }
@@ -1094,9 +1153,6 @@ impl Loader {
     /// The texture of a ready key, made on first use (on the window's thread).
     fn texture(&self, ctx: &egui::Context, key: &Key) -> Option<TextureHandle> {
         let mut s = self.lock();
-        if s.ctx.is_none() {
-            s.ctx = Some(ctx.clone());
-        }
         let Slot::Ready { pixels, texture } = &mut s.entries.get_mut(key)?.slot else {
             return None;
         };
@@ -1111,27 +1167,6 @@ impl Loader {
             ));
         }
         texture.clone()
-    }
-
-    fn spawn(&self) {
-        let weak = Arc::downgrade(&self.shared);
-        let load = self.load;
-        let (budget, max_entries) = (self.budget, self.max_entries);
-        let started = std::thread::Builder::new()
-            .name("mcl-icons".into())
-            .spawn(move || work(weak, load, budget, max_entries));
-        if started.is_err() {
-            // No thread: nothing will be read; every source shows as missing, so each list
-            // falls back to the bundled icons instead of waiting forever.
-            let mut s = self.lock();
-            s.worker = false;
-            for e in s.entries.values_mut() {
-                if matches!(e.slot, Slot::Loading) {
-                    e.slot = Slot::Missing;
-                }
-            }
-            s.queue.clear();
-        }
     }
 }
 
