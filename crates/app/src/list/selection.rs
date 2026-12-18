@@ -122,3 +122,8 @@ impl Selection {
         self.ids.is_empty()
     }
 
+    #[cfg(test)]
+    pub fn focus(&self) -> Option<usize> {
+        self.focus
+    }
+
