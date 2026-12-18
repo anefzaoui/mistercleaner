@@ -3,6 +3,7 @@
 //! category only builds its page. The readers ask Windows through small traits the app's
 //! win32.rs answers, so they run on fixtures in tests.
 
+pub mod board;
 pub mod copy;
 pub mod cpu;
 pub mod cpuid;
