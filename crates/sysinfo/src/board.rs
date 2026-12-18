@@ -680,3 +680,89 @@ pub fn onboard(t: &Smbios) -> Vec<Onboard> {
     }
     old
 }
+
+/// Everything read for the Motherboard page.
+#[derive(Clone, Debug, Default)]
+pub struct BoardFacts {
+    pub build: u32,
+    /// The firmware's table was read (false: Windows gave none).
+    pub has_table: bool,
+    pub smbios_version: Option<String>,
+    pub bios: Option<Bios>,
+    pub system: Option<System>,
+    pub boards: Vec<Board>,
+    pub chassis: Option<Chassis>,
+    pub slots: Vec<Slot>,
+    pub ports: Vec<Port>,
+    pub onboard: Vec<Onboard>,
+    /// The PCI devices, by bus, device and function; none if the list couldn't be read.
+    pub pci: Option<Vec<pci::Device>>,
+    pub firmware: Firmware,
+    /// Windows' copy of the firmware's names (`HARDWARE\DESCRIPTION\System\BIOS`), for a PC
+    /// whose table can't be read.
+    pub reg_board: Option<String>,
+    pub reg_bios: Option<String>,
+}
+
+/// The most PCI devices listed: a real PC has well under a hundred.
+pub const MAX_PCI: usize = 512;
+/// The longest text kept from a device's or the firmware's strings.
+pub const MAX_TEXT: usize = 256;
+
+/// `s` cut to [`MAX_TEXT`] characters, its control characters dropped.
+pub fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TEXT)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Reads every fact.
+pub fn read(sys: &impl BoardSystem) -> BoardFacts {
+    let table = sys.smbios().and_then(|b| smbios::parse(&b));
+    let reg = |v: &str| match sys.reg(r"HARDWARE\DESCRIPTION\System\BIOS", v) {
+        Some(RegValue::Str(s)) => Some(clean(&s)).filter(|s| !smbios::placeholder(s)),
+        _ => None,
+    };
+    let join = |parts: Vec<Option<String>>| {
+        let v: Vec<String> = parts.into_iter().flatten().collect();
+        (!v.is_empty()).then(|| v.join(" "))
+    };
+    let mut pci = sys.pci_devices().map(|mut v| {
+        v.truncate(MAX_PCI);
+        for d in &mut v {
+            d.name = clean(&d.name);
+        }
+        v.sort_by_key(|d| pci::location(d).unwrap_or((u32::MAX, u32::MAX, u32::MAX)));
+        v
+    });
+    if let Some(v) = &mut pci {
+        v.dedup_by(|a, b| a.instance == b.instance);
+    }
+    BoardFacts {
+        build: sys.build(),
+        has_table: table.is_some(),
+        smbios_version: table.as_ref().map(|t| t.version()),
+        bios: table.as_ref().and_then(bios),
+        system: table.as_ref().and_then(system),
+        boards: table.as_ref().map(boards).unwrap_or_default(),
+        chassis: table.as_ref().and_then(chassis),
+        slots: table.as_ref().map(slots).unwrap_or_default(),
+        ports: table.as_ref().map(ports).unwrap_or_default(),
+        onboard: table.as_ref().map(onboard).unwrap_or_default(),
+        pci,
+        firmware: sys.firmware(),
+        reg_board: join(vec![
+            reg("BaseBoardManufacturer"),
+            reg("BaseBoardProduct"),
+            reg("BaseBoardVersion"),
+        ]),
+        reg_bios: join(vec![
+            reg("BIOSVendor"),
+            reg("BIOSVersion"),
+            reg("BIOSReleaseDate"),
+        ]),
+    }
+}
