@@ -831,3 +831,37 @@ fn a_purge_deletes_everything_and_enters_no_link() {
     sys.delete_tree(&ro, id_of(&sys, &ro)).unwrap();
     assert!(!ro.exists());
 }
+
+#[test]
+fn a_folder_swapped_for_a_junction_during_a_purge_is_removed_as_the_junction() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let doomed = s.path().join("doomed");
+    std::fs::create_dir_all(doomed.join("sub")).unwrap();
+    std::fs::write(doomed.join("sub").join("x"), b"x").unwrap();
+    let outside = s.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    let id = id_of(&sys, &doomed);
+    let (sub, moved) = (doomed.join("sub"), s.path().join("moved"));
+    let (swap_from, swap_link, swap_target) = (sub.clone(), moved.clone(), outside.clone());
+    let mut swapped = false;
+    super::LISTED.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move |listed: &Path| {
+            let doomed_listed = listed
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case("doomed"));
+            if doomed_listed && !swapped {
+                swapped = true;
+                std::fs::rename(&swap_from, &swap_link).unwrap();
+                junction(&swap_from, &swap_target);
+            }
+        }));
+    });
+    let result = sys.delete_tree(&doomed, id);
+    super::LISTED.with(|hook| hook.borrow_mut().take());
+    result.unwrap();
+    assert!(!doomed.exists());
+    assert_eq!(std::fs::read(outside.join("keep.txt")).unwrap(), b"keep");
+    assert_eq!(std::fs::read(moved.join("x")).unwrap(), b"x");
+}
