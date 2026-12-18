@@ -158,6 +158,87 @@ jobs:
             target
           key: ${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-cargo-${{ hashFiles('Cargo.lock') }}
 
+  # Windows 7 SP1's build (docs/windows-7.md): Rust's win7 targets, x64 and x86, with the pinned
+  # nightly and its rust-src (tools/win7/toolchain.txt, -Zbuild-std through tools/win7/cargo.ps1).
+  # GitHub has no Windows 7 runner, so what CI proves is that every crate compiles for both (tests
+  # and examples too: a reference into a packed struct, which only 32-bit Windows packs, fails
+  # here), the programs build, Windows 7 SP1 has every function they import
+  # (tools/ci/win7_imports.py: a new import Windows 7 lacks fails here), and the tests pass on the
+  # runner's newer Windows. Runs whenever the Rust job does: any Rust change can bring an import.
+  # The programs are built without link-time optimisation (a whole program optimised at once
+  # imports no more than its parts). Its cache holds cargo's downloads only, saved from main.
+  windows-7:
+    name: windows-7 (${{ matrix.arch }})
+    needs: plan
+    if: needs.plan.outputs.rust != 'false'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    env:
+      TARGET: ${{ matrix.arch == 'x86' && 'i686-win7-windows-msvc' || 'x86_64-win7-windows-msvc' }}
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain (the pinned nightly and its rust-src)
+        shell: pwsh
+        run: |
+          $toolchain = (Get-Content tools/win7/toolchain.txt -TotalCount 1).Trim()
+          if ($toolchain -notmatch '^nightly-\d{4}-\d{2}-\d{2}$') { throw "not a dated nightly: $toolchain" }
+          rustup toolchain install $toolchain --profile minimal --component rust-src
+          if ($LASTEXITCODE) { throw "rustup failed" }
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-win7-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-win7-cargo-registry-
+
+      # x86 only: aws-lc-sys has prebuilt assembly for x86_64 Windows, none for i686.
+      - name: NASM
+        if: matrix.arch == 'x86'
+        uses: ./.github/actions/nasm
+
+      - name: Every crate compiles, its tests and examples too
+        shell: pwsh
+        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} check --locked --workspace --all-targets
+
+      - name: Programs
+        shell: pwsh
+        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} build --locked --workspace --bins --release
+
+      # Every .exe and .dll the build put in its output folder.
+      - name: Windows 7 SP1 has every function the programs import
+        shell: bash
+        run: |
+          py=
+          for c in python3 python; do
+            "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break
+          done
+          [ -n "$py" ] || { echo "::error::No Python 3.11 or later on this runner (tried python3, python)."; exit 1; }
+          "$py" -I tools/ci/win7_imports.py check "target/$TARGET/release"
+
+      - name: Tests
+        shell: pwsh
+        # As the rust job's: elevated runners, and the tests that check more when elevated must.
+        env:
+          MCL_EXPECT_ELEVATED: "1"
+        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} test --locked --workspace
+
+      # One copy for both processors (x86's run saves it if x64's hasn't).
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-win7-cargo-registry-${{ hashFiles('Cargo.lock') }}
+
   ci-ok:
     name: ci-ok
     needs: [plan, analyzer, build]
