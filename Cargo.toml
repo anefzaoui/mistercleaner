@@ -82,6 +82,9 @@ windows = { version = "0.62.2", default-features = false, features = [
     "Win32_System_Ole",
     "Win32_System_Variant",
     "Win32_UI_Shell",
+    # System Restore's list of restore points (WMI's SystemRestore class), to tell whether a new
+    # one was made (win32/changes.rs, #18).
+    "Win32_System_Wmi",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"
