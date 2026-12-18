@@ -312,3 +312,40 @@ fn crash_child() {
     let _ = engine.run(&preview, &mut yes);
     panic!("the parent test was to kill this process");
 }
+
+/// Runs [`crash_child`] in a process of its own for `w`, kills it at its second move, and
+/// waits for it to end.
+pub(super) fn run_and_kill(w: &World) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "win32::changes::tests::engine::crash_child",
+            "--exact",
+            "--ignored",
+            "--test-threads=1",
+        ])
+        .env(CRASH_ROOT, w.root())
+        .env(CRASH_KEY, &w.key.path)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let marker = w.root().join("killed-here");
+    let start = std::time::Instant::now();
+    while !marker.exists() {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("the child process ended before its second move: {status}");
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "the child process never reached its second move"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    std::fs::remove_file(&marker).unwrap();
+}
