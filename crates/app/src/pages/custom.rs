@@ -422,9 +422,7 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
                 let w = text::width(ui, name, UI_BOLD);
                 let (fg, bg) = row.colors(t.group_text, t.left_bg);
                 let lit = Rect::from_min_size(at(GROUP_TEXT_X - 2.0, y), vec2(w + 4.0, ROW_H));
-                if row.lit() {
-                    crate::widgets::fill_px(ui, lit, bg);
-                }
+                row.fill(ui, lit, bg);
                 text::draw(ui, at(GROUP_TEXT_X, y + 2.0), name, UI_BOLD, fg, bg);
                 if row.caret {
                     list::focus_mark(ui, lit, fg);
@@ -477,9 +475,7 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
                 let (fg, bg) = row.colors(ink, t.left_bg);
                 // The selection covers the name only, 2 px around it, as without an icon.
                 let lit = Rect::from_min_size(at(layout.text - 2.0, y), vec2(w + 4.0, ROW_H));
-                if row.lit() {
-                    crate::widgets::fill_px(ui, lit, bg);
-                }
+                row.fill(ui, lit, bg);
                 // A long name is cut at the list's edge (its clip), as before.
                 text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
                 if row.caret {
@@ -763,9 +759,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         let ink = if f.not_yet { t.panel_dim } else { t.panel_text };
         let (fg, bg) = row.colors(ink, t.content_bg);
         let (dim, _) = row.colors(t.panel_dim, t.content_bg);
-        if row.lit() {
-            crate::widgets::fill_px(ui, row.rect, bg);
-        }
+        row.fill(ui, row.rect, bg);
         // A long name stops short of the first number.
         let clip = ui.clip_rect();
         ui.set_clip_rect(
