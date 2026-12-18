@@ -887,8 +887,16 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             in_domain: get(r, "PartOfDomain").and_then(Wmi::bool),
             workgroup: get(r, "Workgroup").and_then(Wmi::text),
             managed_page_file: get(r, "AutomaticManagedPagefile").and_then(Wmi::bool),
+            hypervisor: get(r, "HypervisorPresent").and_then(Wmi::bool),
         })
     });
+    // Security Center is on client editions; Defender's WMI from Windows 8 on.
+    let antivirus = crate::os_more::read_antivirus(sys);
+    let defender = if build >= 9200 {
+        crate::os_more::read_defender(sys)
+    } else {
+        Err(WmiError::Missing)
+    };
     OsSlow {
         licenses,
         bitlocker,
