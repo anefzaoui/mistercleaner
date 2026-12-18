@@ -154,7 +154,10 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
                 })
                 .collect(),
             Some(_) => vec![Row::new("Connections", "none is up")],
-            None => vec![Row::missing("Connections", READING)],
+            None => vec![Row::missing(
+                "Connections",
+                if failed { NOT_READ } else { READING },
+            )],
         },
         _ => vec![Row::missing("Details", LATER)],
     }
