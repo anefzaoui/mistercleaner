@@ -359,3 +359,19 @@ fn space_ticks_the_selected_rows_and_ctrl_space_selects() {
     assert_eq!(h.key(Key::Space).space, Some(vec![4]));
 }
 
+#[test]
+fn left_and_right_move_between_a_heading_and_its_rows() {
+    let mut h = Harness::new(6);
+    h.levels = vec![0, 1, 1, 0, 1, 1];
+    h.frame(vec![]);
+    h.click(at_row(5, 0, 80.0));
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.selected(), [3], "to its heading");
+    h.key(Key::ArrowLeft);
+    assert_eq!(h.selected(), [3], "a heading has none above it");
+    h.key(Key::ArrowRight);
+    assert_eq!(h.selected(), [4], "to the heading's first row");
+    h.key(Key::ArrowRight);
+    assert_eq!(h.selected(), [4], "a row has none below it");
+}
+
