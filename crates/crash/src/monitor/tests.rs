@@ -205,6 +205,72 @@ fn a_session_ending_is_no_unexplained_exit() {
     }
 }
 
+/// A dump of the app `pid`, as the app asks for one (no exception: a freeze's).
+fn dump(app: &loopback::Client, pid: u32) {
+    app.request_dump(&crash_handler::CrashContext {
+        exception_pointers: std::ptr::null(),
+        process_id: pid,
+        thread_id: 0,
+        exception_code: 0,
+    })
+    .unwrap();
+}
+
+/// A freeze the app lives through doesn't end the watch: its dump is the first outcome, and
+/// what follows still arrives over the same connection: the window answering again, a later
+/// crash's dump, the app leaving.
+#[test]
+fn a_freeze_the_app_lives_through_is_followed_by_what_comes_after() {
+    use crate::protocol::kind;
+    let dir = tempfile::tempdir().unwrap();
+    // The app is a child process: the one the monitor dumps.
+    let child = crate::test_child::Idle::start();
+    let m = MonitorArgs {
+        parent: child.id(),
+        ..args(dir.path())
+    };
+    let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+    let session = crate::protocol::Session {
+        version: "0.1.0".into(),
+        ..Default::default()
+    };
+    app.send_message(kind::SESSION, serde_json::to_vec(&session).unwrap())
+        .unwrap();
+    app.send_message(kind::FREEZE, br#"{"ui_thread":7,"seconds":8}"#)
+        .unwrap();
+    app.ping().unwrap();
+    dump(&app, child.id());
+    let Outcome::Dump {
+        dump: Some(first),
+        kind: Kind::Freeze,
+        events,
+        ..
+    } = watch.join().unwrap()
+    else {
+        panic!("the freeze's dump wasn't the outcome");
+    };
+    assert!(first.exists());
+    app.send_message(kind::RECOVERED, b"null").unwrap();
+    app.ping().unwrap();
+    dump(&app, child.id());
+    drop(app);
+    let next = |what: &str| {
+        events
+            .recv_timeout(Duration::from_secs(30))
+            .unwrap_or_else(|e| panic!("no {what}: {e}"))
+    };
+    assert!(matches!(next("recovery"), Event::Recovered));
+    match next("second dump") {
+        Event::Dump { path, kind, .. } => {
+            assert_eq!(kind, Kind::Crash);
+            assert_ne!(path, first);
+            assert!(path.exists());
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(next("leaving"), Event::Gone { clean: false, .. }));
+}
+
 /// An app that went before it gave its key (its pipe closed at once): the monitor leaves, with
 /// no report and nothing listening.
 #[test]
