@@ -2604,4 +2604,14 @@ impl System for Win32System {
             }
         }
     }
+
+    fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let (h, kind) = open_doomed(|how| reach(&parts, how))?;
+        verify(&h, &parts, expected, false)?;
+        if kind == Kind::Folder {
+            delete_in(&h)?;
+        }
+        mark_deleted(&h)
+    }
 }
