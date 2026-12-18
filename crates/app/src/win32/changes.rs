@@ -189,3 +189,19 @@ impl Parts {
         self.names.last().map(OsString::as_os_str)
     }
 }
+
+// ---- Walks: each name opened relative to the folder above, no link followed ----
+
+use super::{Kind, Relative};
+
+/// How a walk opens the folders on its way: to read their attributes only, every share mode.
+/// Nothing is held by them: what is changed is checked on its own handle, and a folder above an
+/// open entry can't be renamed meanwhile.
+const STEP: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    share: super::SHARE_ALL,
+    options: 0,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
