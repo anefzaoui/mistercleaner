@@ -50,3 +50,14 @@ const LEFT: f32 = 24.0;
 const GAP: f32 = 32.0;
 const RIGHT: f32 = 16.0;
 
+/// The open menu.
+#[derive(Clone, Debug)]
+pub(super) struct Open {
+    /// Its top-left corner (moved inside the window when it would cross an edge).
+    pub at: Pos2,
+    /// The item under the pointer or the keys.
+    pub hi: Option<usize>,
+    /// Where it was drawn last: a press outside closes it.
+    pub rect: Option<Rect>,
+}
+
