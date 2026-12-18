@@ -110,6 +110,30 @@ class FailureIssueJob(unittest.TestCase):
         self.assertIn("issues: write", job)
 
 
+class WindowsSevenJob(unittest.TestCase):
+    def job(self, name: str) -> str:
+        text = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        m = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  \S|\Z)", text)
+        self.assertIsNotNone(m, f"ci.yml has no {name} job")
+        return m.group(1)
+
+    def test_both_processors_whenever_rust_builds(self):
+        job = self.job("windows-7")
+        self.assertIn("arch: [x64, x86]", job)
+        self.assertIn("if: needs.plan.outputs.rust != 'false'", job)
+
+    def test_32_bit_compiles_tests_too(self):
+        # A reference into a packed struct (only 32-bit Windows packs some) is an error there.
+        self.assertIn("check --locked --workspace --all-targets", self.job("windows-7"))
+
+    def test_the_import_check_reads_the_whole_output_folder(self):
+        self.assertIn("\"$py\" -I tools/ci/win7_imports.py check \"target/$TARGET/release\"",
+                      self.job("windows-7"))
+
+    def test_ci_ok_needs_both_windows_7_jobs(self):
+        self.assertRegex(self.job("ci-ok"), r"needs: \[[^\]]*\bwindows-7\b[^\]]*\bwindows-link\b")
+
+
 def git_bash() -> str | None:
     """bash as `shell: bash` runs it: on Windows Git for Windows' own, never the launcher of the
     Windows Subsystem for Linux in the Windows folder."""
