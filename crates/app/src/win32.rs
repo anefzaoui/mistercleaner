@@ -737,12 +737,42 @@ const ADMIN_OWNERS: [&str; 3] = [
     "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
 ];
 
+/// Whose programs an entry's rights are judged for, so that they can't change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Others {
+    /// The account's unelevated programs ([`user_programs_token`]).
+    UserPrograms,
+    /// Programs that aren't administrators' (other accounts'): where the account's own programs
+    /// all are ([`admin_without_split_token`]), the account itself is left out as well.
+    NotAdmins,
+}
+
+/// Whether a link owned by `owner` (a SID) can only have been made by an administrator, and whose
+/// programs to judge its rights for then: owned by the Administrators, the system or
+/// TrustedInstaller ([`ADMIN_OWNERS`]); or by this account itself (`own`) where every program it
+/// runs is an administrator's (`no_split`, [`admin_without_split_token`]): the built-in
+/// Administrator, UAC turned off, or the "default owner: the object's creator" policy, where what
+/// an administrator makes is owned by the account. Never with a split token: the account's
+/// unelevated programs own what they make by the same SID.
+fn kept_owner(owner: &str, own: Option<&str>, no_split: bool) -> Option<Others> {
+    if ADMIN_OWNERS.contains(&owner) {
+        Some(Others::UserPrograms)
+    } else if no_split && own == Some(owner) {
+        Some(Others::NotAdmins)
+    } else {
+        None
+    }
+}
+
 /// The account's unelevated programs, as a token: a copy of this process's token in which the
 /// Administrators only deny, with no privilege, no more than medium integrity and the account as
 /// the owner of what it makes, as Windows gives the programs a user starts. `level`:
-/// identification to check access with it, impersonation to act as it (tests).
+/// identification to check access with it, impersonation to act as it (tests). For
+/// [`Others::NotAdmins`] (identification only), the account only denies too: what is left is
+/// what programs that aren't administrators' are given through the groups they share.
 fn user_programs_token(
     level: windows_sys::Win32::Security::SECURITY_IMPERSONATION_LEVEL,
+    others: Others,
 ) -> Option<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Security::{
@@ -771,6 +801,12 @@ fn user_programs_token(
     };
     let mut admins = sid(WinBuiltinAdministratorsSid)?;
     let mut medium = sid(WinMediumLabelSid)?;
+    let user = Token::open()?.info(windows_sys::Win32::Security::TokenUser)?;
+    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start; its SID points into
+    // the same buffer, alive until the end.
+    let user_sid = unsafe { &*(user.as_ptr() as *const windows_sys::Win32::Security::TOKEN_USER) }
+        .User
+        .Sid;
     let mut raw = std::ptr::null_mut();
     // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned right after.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &mut raw) }
@@ -780,18 +816,29 @@ fn user_programs_token(
     }
     // SAFETY: a handle just opened, owned once.
     let process = unsafe { OwnedHandle::from_raw_handle(raw) };
-    let disable = SID_AND_ATTRIBUTES {
-        Sid: admins.as_mut_ptr().cast(),
-        Attributes: 0,
+    let disable = [
+        SID_AND_ATTRIBUTES {
+            Sid: admins.as_mut_ptr().cast(),
+            Attributes: 0,
+        },
+        SID_AND_ATTRIBUTES {
+            Sid: user_sid,
+            Attributes: 0,
+        },
+    ];
+    let disabled = match others {
+        Others::UserPrograms => 1,
+        Others::NotAdmins => 2,
     };
     let mut raw = std::ptr::null_mut();
-    // SAFETY: the process token; `disable` and the SID it points to outlive the call.
+    // SAFETY: the process token; `disable` (`disabled` entries of it) and the SIDs it points to
+    // outlive the call.
     let made = unsafe {
         CreateRestrictedToken(
             std::os::windows::io::AsRawHandle::as_raw_handle(&process),
             DISABLE_MAX_PRIVILEGE,
-            1,
-            &disable,
+            disabled,
+            disable.as_ptr(),
             0,
             std::ptr::null(),
             0,
@@ -842,14 +889,12 @@ fn user_programs_token(
     if set == 0 {
         return None;
     }
-    let user = Token::open()?.info(windows_sys::Win32::Security::TokenUser)?;
-    // SAFETY: GetTokenInformation wrote a TOKEN_USER at the buffer's start; its SID points into
-    // the same buffer, alive until the end.
-    let owner = windows_sys::Win32::Security::TOKEN_OWNER {
-        Owner: unsafe { &*(user.as_ptr() as *const windows_sys::Win32::Security::TOKEN_USER) }
-            .User
-            .Sid,
-    };
+    if others == Others::NotAdmins {
+        // Only checked with: what it would own doesn't matter (nor may an account that only
+        // denies own anything).
+        return Some(token);
+    }
+    let owner = windows_sys::Win32::Security::TOKEN_OWNER { Owner: user_sid };
     // SAFETY: the copy, opened to adjust; `owner` and its SID outlive the call.
     let set = unsafe {
         SetTokenInformation(
@@ -968,6 +1013,11 @@ fn owner_of(h: &std::os::windows::io::OwnedHandle) -> Option<String> {
 /// grants their token ([`user_programs_token`]) by the entry's owner, rule and integrity label.
 /// None when it can't be told.
 fn user_programs_rights(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
+    programs_rights(h, Others::UserPrograms)
+}
+
+/// [`user_programs_rights`], for the programs `others` says.
+fn programs_rights(h: &std::os::windows::io::OwnedHandle, others: Others) -> Option<u32> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
@@ -980,7 +1030,7 @@ fn user_programs_rights(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
     };
     /// Every right the rule grants.
     const MAXIMUM_ALLOWED: u32 = 0x0200_0000;
-    let token = user_programs_token(SecurityIdentification)?;
+    let token = user_programs_token(SecurityIdentification, others)?;
     let mut sd = std::ptr::null_mut();
     // SAFETY: an open handle with READ_CONTROL; `sd` is LocalAlloc'd, freed below.
     let r = unsafe {
@@ -1035,7 +1085,9 @@ fn user_programs_rights(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
 /// Administrators, the system or TrustedInstaller (an owner an unelevated program can't give what
 /// it makes), giving those programs no right to change, retarget or remove it, in a folder that
 /// gives them no right to remove what it holds (so it can't be moved away and another put in its
-/// place). A profile moved to another disk by an administrator, and Windows' own links, are such
+/// place). Where the account has no unelevated programs (every one it runs is an administrator's,
+/// [`admin_without_split_token`]), a link the account owns is one too, judged then for programs
+/// that aren't administrators' ([`kept_owner`]). A profile moved to another disk by an administrator, and Windows' own links, are such
 /// links; a link an administrator made in the user's own folders isn't. False when it can't be
 /// told.
 pub fn link_kept_by_admin(path: &std::path::Path) -> bool {
@@ -1059,13 +1111,17 @@ fn link_kept(
     parent: Option<&std::os::windows::io::OwnedHandle>,
 ) -> bool {
     use windows_sys::Win32::Storage::FileSystem::FILE_DELETE_CHILD;
-    if !owner_of(link).is_some_and(|o| ADMIN_OWNERS.contains(&o.as_str())) {
+    let Some(owner) = owner_of(link) else {
+        return false;
+    };
+    let no_split = || !ADMIN_OWNERS.contains(&owner.as_str()) && admin_without_split_token();
+    let Some(others) = kept_owner(&owner, user_sid().as_deref(), no_split()) else {
+        return false;
+    };
+    if programs_rights(link, others).is_none_or(|r| r & CHANGE_RIGHTS != 0) {
         return false;
     }
-    if user_programs_rights(link).is_none_or(|r| r & CHANGE_RIGHTS != 0) {
-        return false;
-    }
-    parent.is_none_or(|h| user_programs_rights(h).is_some_and(|r| r & FILE_DELETE_CHILD == 0))
+    parent.is_none_or(|h| programs_rights(h, others).is_some_and(|r| r & FILE_DELETE_CHILD == 0))
 }
 
 /// What an open entry is.
@@ -2074,7 +2130,8 @@ fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                let token = user_programs_token(SecurityImpersonation).expect("the token");
+                let token = user_programs_token(SecurityImpersonation, Others::UserPrograms)
+                    .expect("the token");
                 // SAFETY: an impersonation token for this thread only, reverted below.
                 assert_ne!(
                     unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) },
@@ -4359,6 +4416,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Whose link is an administrator's (#83, found in the review of #96): one the Administrators,
+    /// the system or TrustedInstaller own, judged for the account's unelevated programs; one the
+    /// account owns only where it has no unelevated programs (no split token), judged then for
+    /// programs that aren't administrators'; never another account's or a group's of users.
+    #[test]
+    fn an_accounts_own_link_is_an_administrators_only_without_a_split_token() {
+        let own = Some("S-1-5-21-1-2-3-1001");
+        for no_split in [false, true] {
+            for admins in ADMIN_OWNERS {
+                assert_eq!(
+                    kept_owner(admins, own, no_split),
+                    Some(Others::UserPrograms)
+                );
+            }
+            assert_eq!(kept_owner("S-1-5-21-1-2-3-1002", own, no_split), None);
+            assert_eq!(kept_owner("S-1-5-32-545", own, no_split), None);
+        }
+        assert_eq!(
+            kept_owner("S-1-5-21-1-2-3-1001", own, true),
+            Some(Others::NotAdmins)
+        );
+        assert_eq!(
+            kept_owner("S-1-5-21-1-2-3-1001", own, false),
+            None,
+            "a split token: the account's unelevated programs own what they make by its SID too"
+        );
+        assert_eq!(kept_owner("S-1-5-21-1-2-3-1001", None, true), None);
     }
 
     /// A kept link's target is walked as the path asked for is (#83, found in the review of #96):
