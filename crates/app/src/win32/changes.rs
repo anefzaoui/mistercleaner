@@ -2695,7 +2695,7 @@ impl System for Win32System {
         use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
         let (from, to) = (Parts::of(from)?, Parts::of(to)?);
         let name = to.name().ok_or_else(|| invalid("a drive's own folder"))?;
-        let source = reach(&from, &READING_DATA)?;
+        let source = reach_file(&from, &READING_DATA)?;
         let info = verify(&source, &from, expected, false)?;
         plain_file(&source)?;
         let (folder, made) = destination(&to, None)?;
