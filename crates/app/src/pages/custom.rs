@@ -1292,6 +1292,18 @@ mod tests {
         println!("{} Windows tab rows", rows.len());
     }
 
+    /// One notch of the mouse wheel, toward the end of the list.
+    #[cfg(windows)]
+    fn wheel_down() -> egui::Event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, -1.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
