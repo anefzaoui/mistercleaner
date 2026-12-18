@@ -685,34 +685,36 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         t.panel_border,
     );
 
-    let visible = ((RES_BOTTOM - RES_TOP) / ROW_H).floor() as usize;
-    let max_scroll = report.findings.len().saturating_sub(visible);
-    let area = Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM));
-    let resp = ui.interact(area, ui.scope_id().with("cresults"), Sense::hover());
-    if resp.hovered() {
-        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-        if wheel != 0.0 {
-            let step = (-wheel / ROW_H).round() as isize;
-            *scroll = (*scroll as isize + step).clamp(0, max_scroll as isize) as usize;
+    let name = |id: usize| report.findings[id].label.clone();
+    let list = List {
+        id: results_id(),
+        geo,
+        rows: &ids,
+        levels: &[],
+        check_box: &|_, _| None,
+        name: &name,
+        menu: &[Command::Copy],
+        take_keys: false,
+    };
+    let out = list::show(ui, st, &list, |ui, row| {
+        let f = &report.findings[row.id];
+        let y = row.rect.top() - o.y;
+        let ink = if f.not_yet { t.panel_dim } else { t.panel_text };
+        let (fg, bg) = row.colors(ink, t.content_bg);
+        let (dim, _) = row.colors(t.panel_dim, t.content_bg);
+        if row.lit() {
+            crate::widgets::fill_px(ui, row.rect, bg);
         }
-    }
-    *scroll = (*scroll).min(max_scroll);
-    let clip = ui.clip_rect();
-    for (n, f) in report
-        .findings
-        .iter()
-        .skip(*scroll)
-        .take(visible)
-        .enumerate()
-    {
-        let y = RES_TOP + ROW_H * n as f32;
-        let fg = if f.not_yet { t.panel_dim } else { t.panel_text };
         // A long name stops short of the first number.
+        let clip = ui.clip_rect();
         ui.set_clip_rect(
-            Rect::from_min_max(o + vec2(331.0, y), o + vec2(COL_SIZE - 80.0, y + ROW_H))
-                .intersect(clip),
+            Rect::from_min_max(
+                o + vec2(331.0, y),
+                o + vec2(COL_SIZE - shift - 80.0, y + ROW_H),
+            )
+            .intersect(clip),
         );
-        let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, t.content_bg);
+        let cell = text::draw(ui, o + vec2(345.0, y + 2.0), &f.label, UI, fg, bg);
         // What it had to leave out (unreadable folders, links, unusable paths): its numbers may
         // be short, and a "0 bytes" may not mean empty.
         if f.skipped > 0 {
