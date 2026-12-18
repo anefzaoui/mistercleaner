@@ -927,3 +927,26 @@ fn a_file_with_another_hard_link_is_never_emptied() {
     assert_eq!(kind(sys.write_back(&copy, &f, id)), ErrorKind::Changed);
     assert_eq!(std::fs::read(&f).unwrap(), b"shared");
 }
+
+// ---- The engine's folder ----
+
+#[test]
+fn the_engine_folder_is_made_checked_and_held() {
+    let s = scratch();
+    let dir = s.path().join("Mister Cleaner").join("changes");
+    let mut sys = Win32System::with_rules(rules(s.path()));
+    sys.secure_dir(&dir).unwrap();
+    assert!(dir.is_dir());
+    // Held: neither it nor a folder above it can be renamed or removed meanwhile.
+    let renamed = s.path().join("renamed");
+    assert!(std::fs::rename(s.path().join("Mister Cleaner"), &renamed).is_err());
+    assert!(std::fs::rename(&dir, s.path().join("Mister Cleaner").join("x")).is_err());
+    // The engine writes in it.
+    std::fs::write(dir.join("journal"), b"{}").unwrap();
+    std::fs::create_dir_all(dir.join("holding").join("b1")).unwrap();
+    // Asked again (the engine's next start): the same answer.
+    let mut again = Win32System::with_rules(rules(s.path()));
+    again.secure_dir(&dir).unwrap();
+    drop((sys, again));
+    std::fs::rename(s.path().join("Mister Cleaner"), &renamed).unwrap();
+}
