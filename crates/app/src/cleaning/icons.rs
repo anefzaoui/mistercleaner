@@ -153,3 +153,22 @@ pub fn installed(account: &Account) -> Vec<Installed> {
     all
 }
 
+/// A name's words, lower case: "7-Zip 23.01 (x64)" is `7 zip 23 01 x64`.
+fn words(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// The Uninstall entry of the program called `name`: the first whose name starts with all of
+/// `name`'s words ("VLC Media Player" is "VLC media player 3.0.20"; "7-Zip" is
+/// "7-Zip 23.01 (x64)"). None for a name too short to tell.
+pub fn installed_as<'a>(installed: &'a [Installed], name: &str) -> Option<&'a Installed> {
+    let want = words(name);
+    if want.concat().len() < 3 {
+        return None;
+    }
+    installed.iter().find(|i| words(&i.name).starts_with(&want))
+}
+
