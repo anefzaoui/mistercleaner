@@ -190,3 +190,182 @@ pub fn package_version(name: &str, family: &str) -> Option<String> {
 
 const WSA: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid";
 
+/// Reads every quick fact of [`More`].
+pub fn read(sys: &impl OsSystem) -> More {
+    let fw_local = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
+    let fw_policy = r"SOFTWARE\Policies\Microsoft\WindowsFirewall";
+    let firewall = PROFILES
+        .iter()
+        .map(|(_, local, policy)| {
+            match dword(sys, N, &format!(r"{fw_policy}\{policy}"), "EnableFirewall") {
+                Some(p) => Firewall {
+                    on: Some(p != 0),
+                    by_policy: true,
+                },
+                None => Firewall {
+                    on: dword(sys, N, &format!(r"{fw_local}\{local}"), "EnableFirewall")
+                        .map(|d| d != 0),
+                    by_policy: false,
+                },
+            }
+        })
+        .collect();
+    let def = r"SOFTWARE\Microsoft\Windows Defender";
+    let sig = format!(r"{def}\Signature Updates");
+    let defender = DefenderReg {
+        off_by_policy: dword(
+            sys,
+            N,
+            r"SOFTWARE\Policies\Microsoft\Windows Defender",
+            "DisableAntiSpyware",
+        ) == Some(1),
+        realtime_off: dword(
+            sys,
+            N,
+            &format!(r"{def}\Real-Time Protection"),
+            "DisableRealtimeMonitoring",
+        )
+        .map(|d| d != 0),
+        signatures: text(sys, N, &sig, "AVSignatureVersion")
+            .or_else(|| text(sys, N, &sig, "ASSignatureVersion")),
+        engine: text(sys, N, &sig, "EngineVersion"),
+        updated: match sys.reg(N, &sig, "SignaturesLastUpdated") {
+            Some(RegValue::Binary(b)) => filetime_bytes(&b),
+            Some(RegValue::Qword(q)) => crate::os::filetime_unix(q),
+            _ => None,
+        },
+    };
+    let au = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\Results";
+    let layouts = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
+    let input_languages = {
+        let mut names: Vec<(u32, String)> = sys
+            .value_names(View::User, r"Keyboard Layout\Preload")
+            .into_iter()
+            .take(64)
+            .filter_map(|n| {
+                let order: u32 = n.trim().parse().ok()?;
+                let id = text(sys, View::User, r"Keyboard Layout\Preload", &n)?;
+                // A substitute ("d0010409") names the layout under `Substitutes`.
+                let id = text(sys, View::User, r"Keyboard Layout\Substitutes", &id).unwrap_or(id);
+                let name = text(sys, N, &format!(r"{layouts}\{id}"), "Layout Text")
+                    .map_or(id.clone(), |t| format!("{t} ({id})"));
+                Some((order, name))
+            })
+            .collect();
+        names.sort();
+        names.into_iter().map(|(_, n)| n).collect()
+    };
+    let lxss = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    let default_distro = text(sys, View::User, lxss, "DefaultDistribution");
+    let distros = sys
+        .subkeys(View::User, lxss)
+        .into_iter()
+        .take(64)
+        .filter_map(|k| {
+            let at = format!(r"{lxss}\{k}");
+            Some(Distro {
+                name: text(sys, View::User, &at, "DistributionName")?,
+                version: dword(sys, View::User, &at, "Version"),
+                default: default_distro.as_deref() == Some(k.as_str()),
+            })
+        })
+        .collect();
+    let program_files = text(
+        sys,
+        N,
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion",
+        "ProgramFilesDir",
+    );
+    let system_dir = sys.system_dir();
+    let packages = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let crash = r"SYSTEM\CurrentControlSet\Control\CrashControl";
+    let spp = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SPP\Clients";
+    let restore_list = match sys.reg(N, spp, "{09F7EDC5-294E-4180-AF6A-FB0E6A0E9513}") {
+        Some(RegValue::Multi(l)) => l,
+        Some(RegValue::Str(s)) => vec![s],
+        _ => Vec::new(),
+    };
+    let service = |name: &str| {
+        sys.reg(
+            N,
+            &format!(r"SYSTEM\CurrentControlSet\Services\{name}"),
+            "Start",
+        )
+        .is_some()
+    };
+    More {
+        firmware_key: sys.acpi_table(*b"MSDM"),
+        hal: system_dir
+            .as_deref()
+            .and_then(|d| sys.file_version(&format!(r"{d}\hal.dll")))
+            .map(|v| true_version(&v, sys.version())),
+        firewall,
+        smartscreen: text(
+            sys,
+            N,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer",
+            "SmartScreenEnabled",
+        ),
+        smartscreen_policy: dword(
+            sys,
+            N,
+            r"SOFTWARE\Policies\Microsoft\Windows\System",
+            "EnableSmartScreen",
+        ),
+        defender,
+        servicing_stack: newest_version(&sys.value_names(
+            N,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Version",
+        )),
+        update_checked: text(sys, N, &format!(r"{au}\Detect"), "LastSuccessTime"),
+        update_installed: text(sys, N, &format!(r"{au}\Install"), "LastSuccessTime"),
+        ui_languages: {
+            let mut v = sys.subkeys(N, r"SYSTEM\CurrentControlSet\Control\MUI\UILanguages");
+            v.truncate(64);
+            v.sort();
+            v
+        },
+        input_languages,
+        code_pages: sys.code_pages(),
+        region: sys.region(),
+        directx_runtime: text(sys, N, r"SOFTWARE\Microsoft\DirectX", "Version"),
+        wsl_package: program_files
+            .as_deref()
+            .and_then(|p| sys.file_version(&format!(r"{p}\WSL\wsl.exe"))),
+        wsl_inbox: system_dir
+            .as_deref()
+            .is_some_and(|d| sys.file_version(&format!(r"{d}\wsl.exe")).is_some()),
+        distros,
+        hyperv: service("vmms"),
+        vm_platform: service("vmcompute"),
+        wsa: sys
+            .subkeys(View::User, packages)
+            .iter()
+            .take(4096)
+            .find_map(|k| package_version(k, WSA)),
+        hibernation: dword(
+            sys,
+            N,
+            r"SYSTEM\CurrentControlSet\Control\Power",
+            "HibernateEnabled",
+        )
+        .map(|d| d != 0),
+        power_plan: sys.power_plan(),
+        crash: CrashDump {
+            kind: dword(sys, N, crash, "CrashDumpEnabled"),
+            filter_pages: dword(sys, N, crash, "FilterPages"),
+            file: text(sys, N, crash, "DumpFile"),
+            minidump_dir: text(sys, N, crash, "MinidumpDir"),
+            restart: dword(sys, N, crash, "AutoReboot"),
+        },
+        restore_drives: restore_drives(&restore_list),
+        restore_off_by_policy: dword(
+            sys,
+            N,
+            r"SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore",
+            "DisableSR",
+        ) == Some(1),
+        read_at: sys.now(),
+    }
+}
+
