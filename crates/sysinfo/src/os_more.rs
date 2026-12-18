@@ -302,6 +302,7 @@ pub fn read(sys: &impl OsSystem) -> More {
             .and_then(|d| sys.file_version(&format!(r"{d}\hal.dll")))
             .map(|v| true_version(&v, sys.version())),
         firewall,
+        firewall_service: sys.service_running("mpssvc"),
         smartscreen: text(
             sys,
             N,
