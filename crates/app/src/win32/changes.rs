@@ -1918,3 +1918,14 @@ fn refusal(rule: &Rule, more: &[String], rights: u32, inheriting: bool) -> Optio
     }
     None
 }
+
+/// What the account's programs may never be given on a folder below `%ProgramData%`, its files
+/// and folders: to write, add, delete, change its rule or take it.
+const BELOW_TOP: u32 = super::CHANGE_RIGHTS;
+
+/// What they may never be given on `%ProgramData%` itself (standard accounts may add to it on
+/// every Windows): to rename it, remove what it holds, change its rule or take it.
+const AT_TOP: u32 = {
+    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER};
+    DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER
+};
