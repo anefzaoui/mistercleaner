@@ -348,6 +348,11 @@ impl Offer {
 
     pub fn act(&mut self, a: Action) -> Effect {
         match a {
+            // The browser couldn't be opened from here: the link is copied instead, to paste.
+            Action::Report if self.unopened == Some(Opened::Link) => {
+                self.link_copied = true;
+                Effect::Copy(self.url.clone())
+            }
             Action::Report => {
                 self.reported = true;
                 Effect::OpenUrl(self.url.clone())
