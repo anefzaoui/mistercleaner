@@ -1170,22 +1170,23 @@ impl Loader {
     }
 }
 
-/// The loader's thread: reads queued keys one at a time, outside the lock; ends when the
-/// loader is gone.
+/// The loader's thread: does queued jobs one at a time, outside the lock; ends once the loader
+/// is gone (it holds only a weak reference, so it never keeps the loader alive).
 fn work(
     shared: Weak<Shared>,
     load: fn(&Source, u32) -> Option<Pixels>,
+    resolve: fn(&Known) -> Vec<Source>,
     budget: usize,
     max_entries: usize,
 ) {
     loop {
-        let Some(sh) = shared.upgrade() else {
-            return;
-        };
-        let key = {
+        let job = {
+            let Some(sh) = shared.upgrade() else {
+                return;
+            };
             let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
             match s.queue.pop_front() {
-                Some(k) => k,
+                Some(j) => j,
                 None => {
                     let (s, _) = sh
                         .wake
@@ -1196,30 +1197,53 @@ fn work(
                 }
             }
         };
-        // A source that panics (a damaged file deep in a system call's wrapper) counts as
-        // having no icon; the thread goes on.
-        let got = std::panic::catch_unwind(|| load(&key.source, key.px))
-            .ok()
-            .flatten();
-        let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.loads += 1;
-        let bytes = got.as_ref().map_or(0, |p| p.rgba.len());
-        if let Some(e) = s.entries.get_mut(&key) {
-            e.slot = match got {
-                Some(p) => Slot::Ready {
-                    pixels: Some(Arc::new(p)),
-                    texture: None,
-                },
-                None => Slot::Missing,
-            };
-            e.bytes = bytes;
-            s.bytes += bytes;
-        }
-        evict(&mut s, budget, max_entries, &key);
-        let ctx = s.ctx.clone();
-        drop(s);
-        if let Some(ctx) = ctx {
-            ctx.request_repaint();
+        // A read that panics (a damaged file deep in a system call's wrapper) counts as having
+        // no icon, said in the log; the thread goes on.
+        match job {
+            Job::Resolve(k) => {
+                let got = std::panic::catch_unwind(|| resolve(&k)).unwrap_or_else(|_| {
+                    tracing::error!("resolving an item's icon panicked: our own icon is shown");
+                    vec![Source::Bundled(k.kind)]
+                });
+                let Some(sh) = shared.upgrade() else {
+                    return;
+                };
+                let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.resolves += 1;
+                if let Some(c) = s.chains.get_mut(&k) {
+                    c.sources = Some(Arc::new(got));
+                }
+                evict(&mut s, budget, max_entries, None);
+            }
+            Job::Load(key) => {
+                let got =
+                    std::panic::catch_unwind(|| load(&key.source, key.px)).unwrap_or_else(|_| {
+                        tracing::error!(
+                            "reading an icon panicked ({} at {} px): shown as having none",
+                            kind_of(&key.source),
+                            key.px
+                        );
+                        None
+                    });
+                let Some(sh) = shared.upgrade() else {
+                    return;
+                };
+                let mut s = sh.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.loads += 1;
+                let bytes = got.as_ref().map_or(0, |p| p.rgba.len());
+                if let Some(e) = s.entries.get_mut(&key) {
+                    e.slot = match got {
+                        Some(p) => Slot::Ready {
+                            pixels: Some(Arc::new(p)),
+                            texture: None,
+                        },
+                        None => Slot::Missing,
+                    };
+                    e.bytes = bytes;
+                    s.bytes += bytes;
+                }
+                evict(&mut s, budget, max_entries, Some(&key));
+            }
         }
     }
 }
