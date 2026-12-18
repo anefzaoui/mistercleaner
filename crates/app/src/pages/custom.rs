@@ -1575,13 +1575,41 @@ mod tests {
         );
     }
 
-    /// #111: the Item column sorts by name without regard to case, and a new Analyze keeps the
-    /// sort.
+    /// #111: the Item column sorts by name without regard to case, and a new Analyze, by its
+    /// button, keeps that sort: the results' list starts afresh (no selection, at the top) and
+    /// the new results come in the same order. Analyze runs on a test profile in a temporary
+    /// folder, with its own account and definitions, never on this PC's profile.
     #[cfg(windows)]
     #[test]
     fn the_results_sort_by_name_and_a_new_analyze_keeps_the_sort() {
+        use crate::cleaning::account::{Account, memory_registry, test_env};
+        use crate::list::SortKey;
+        fn defs() -> &'static [mcl_cleaners::Item] {
+            static DEFS: std::sync::OnceLock<Vec<mcl_cleaners::Item>> = std::sync::OnceLock::new();
+            DEFS.get_or_init(|| {
+                mcl_cleaners::winapp2::parse(
+                    "fixture.ini",
+                    "[Delta Logs *]\nLangSecRef=3024\nDefault=True\nDetectFile=%ProgramFiles%\\Delta\n\
+                     FileKey1=%LocalAppData%\\Delta|*.log\n",
+                )
+                .items
+            })
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join(r"Program Files\Delta")).unwrap();
+        let account = Account {
+            env: test_env(&root),
+            registry: Arc::new(memory_registry("")),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            own: false,
+        };
         let ctx = egui::Context::default();
         let mut st = analyzed();
+        let shown = std::mem::replace(&mut st.custom.run, Run::Idle);
+        st.custom = crate::cleaning::Custom::new(defs, Some(Arc::new(account)));
+        st.custom.run = shown;
         frame(&ctx, &mut st, vec![]);
         click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
         click(
@@ -1593,9 +1621,36 @@ mod tests {
             copied_names(&ctx, &mut st),
             ["a - ten bytes", "b - nine KB", "C - not yet", "d - 1.5 MB"]
         );
-        let renewed = st.custom_results.renewed();
-        assert_eq!(renewed.sort, Some((0, true)));
-        assert_eq!(renewed.scroll, 0);
+
+        // Analyze again, by its button.
+        click(&ctx, &mut st, pos2(390.0, 598.0));
+        assert!(
+            !matches!(st.custom.run, Run::Done(_)),
+            "the button started a new Analyze"
+        );
+        assert_eq!(st.custom_results.sort, Some((0, true)), "the sort kept");
+        assert_eq!(st.custom_results.scroll, 0);
+        assert!(st.custom_results.sel.ids_in(&[0, 1, 2, 3]).is_empty());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !matches!(st.custom.run, Run::Done(_)) {
+            assert!(std::time::Instant::now() < until, "Analyze still running");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            frame(&ctx, &mut st, vec![]);
+        }
+        frame(&ctx, &mut st, vec![]);
+        // The new results, shown in the kept sort: by name, ascending (a click in the table
+        // gives it the keys back from the button).
+        click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
+        let names = copied_names(&ctx, &mut st);
+        assert!(names.len() > 1, "results: {names:?}");
+        let keys: Vec<SortKey> = names.iter().map(|n| SortKey::text(n)).collect();
+        assert!(
+            keys.windows(2).all(|w| match (&w[0], &w[1]) {
+                (SortKey::Text(a), SortKey::Text(b)) => a <= b,
+                _ => false,
+            }),
+            "sorted by name: {names:?}"
+        );
     }
 
     #[test]
