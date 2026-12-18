@@ -443,9 +443,18 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
         .expect("batch runs");
     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
     // Each held item is the Administrators' and the system's alone while held: the two moved
-    // in are given the held security, the truncation's copy the holding folder's rule.
+    // in are given the held security; the truncation's copy and each deleted key's export
+    // (`<n>.key.json`) the holding folder's rule.
     let held = held_items(engine.holding_dir());
-    assert_eq!(held.len(), 3, "{held:?}");
+    let exports = held
+        .iter()
+        .filter(|p| p.to_string_lossy().ends_with(".key.json"))
+        .count();
+    assert_eq!(
+        (held.len() - exports, exports),
+        (3, world.keys.len()),
+        "{held:?}"
+    );
     let sys = Win32System::new();
     let held_security = as_windows_writes(HELD_SECURITY);
     let (moved, copies): (Vec<_>, Vec<_>) = held
