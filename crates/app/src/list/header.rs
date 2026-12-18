@@ -39,3 +39,17 @@ pub struct Cell {
     pub sorted: Option<bool>,
 }
 
+impl Cell {
+    /// The cell's background, for the title drawn on it: `rest` while it is neither lit nor
+    /// sorted.
+    pub fn bg(&self, rest: Color32) -> Color32 {
+        let t = theme::get();
+        match self.look {
+            Look::Pressed => t.header_press,
+            Look::Hot => t.header_hot,
+            Look::Rest if self.sorted.is_some() => t.header_sorted,
+            Look::Rest => rest,
+        }
+    }
+}
+
