@@ -1034,25 +1034,45 @@ pub fn page(f: &BoardFacts) -> Page {
             ]);
             icons.push(Some(icon::device(&d.instance)));
         }
-        let mut sec = Section::new("PCI devices").table(
-            Table::new(
+        // Two tables, so each fits the page's width: what each device is, then its ids, link
+        // and driver, both by the device's place on the bus.
+        let (what, how): (Vec<Vec<String>>, Vec<Vec<String>>) = rows
+            .into_iter()
+            .map(|r| {
+                let [name, class, ids, at, link, driver] =
+                    <[String; 6]>::try_from(r).unwrap_or_default();
+                (vec![name, class, at.clone()], vec![at, ids, link, driver])
+            })
+            .unzip();
+        let at = || {
+            Column::new("Bus:dev.fn")
+                .hint("Where it sits: bus, device and function, as Windows numbers them.")
+        };
+        let mut sec = Section::new("PCI devices")
+            .table(
+                Table::new(
+                    vec![
+                        Column::new("Device"),
+                        Column::new("Class")
+                            .hint("What kind of device it is, from its PCI class code."),
+                        at(),
+                    ],
+                    what,
+                )
+                .icons(icons),
+            )
+            .table(Table::new(
                 vec![
-                    Column::new("Device"),
-                    Column::new("Class")
-                        .hint("What kind of device it is, from its PCI class code."),
+                    at(),
                     Column::new("Vendor:device")
                         .hint("The maker's and the device's PCI ids, and the chip's revision."),
-                    Column::new("Bus:dev.fn")
-                        .hint("Where it sits: bus, device and function, as Windows numbers them."),
                     Column::new("Link").hint(
                         "Its PCI Express link: generation and lanes now, and the most it can use.",
                     ),
                     Column::new("Driver").hint("The driver's service and version."),
                 ],
-                rows,
-            )
-            .icons(icons),
-        );
+                how,
+            ));
         if f.build < 9200 && list.iter().all(|d| d.link.is_none()) {
             sec = sec.row(Row::missing(
                 "PCI Express links",
