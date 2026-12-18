@@ -451,7 +451,14 @@ pub fn first_install(sys: &impl OsSystem) -> Option<i64> {
         .into_iter()
         .filter(|k| k.starts_with("Source OS"))
         .take(64)
-        .filter_map(|k| dword(sys, View::Native, &format!(r"SYSTEM\Setup\{k}"), "InstallDate"))
+        .filter_map(|k| {
+            dword(
+                sys,
+                View::Native,
+                &format!(r"SYSTEM\Setup\{k}"),
+                "InstallDate",
+            )
+        })
         .filter(|&d| d > 0)
         .min()
         .map(i64::from)
@@ -471,7 +478,11 @@ pub fn read(sys: &impl OsSystem) -> OsFacts {
         Some(RegValue::Qword(ft)) => filetime_unix(ft),
         _ => None,
     }
-    .or_else(|| dword(sys, n, CV, "InstallDate").filter(|&d| d > 0).map(i64::from));
+    .or_else(|| {
+        dword(sys, n, CV, "InstallDate")
+            .filter(|&d| d > 0)
+            .map(i64::from)
+    });
     let first = first_install(sys).filter(|f| installed.is_none_or(|i| *f < i));
     let uptime = (sys.uptime_ms() / 1000) as i64;
     let started = sys.now().checked_sub(uptime);
@@ -491,9 +502,9 @@ pub fn read(sys: &impl OsSystem) -> OsFacts {
         _ => Vec::new(),
     };
     let zone = sys.zone();
-    let zone_display = zone.as_ref().and_then(|z| {
-        text(sys, n, &format!(r"{CV}\Time Zones\{}", z.key), "Display")
-    });
+    let zone_display = zone
+        .as_ref()
+        .and_then(|z| text(sys, n, &format!(r"{CV}\Time Zones\{}", z.key), "Display"));
     let w32 = r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters";
     OsFacts {
         version,
@@ -774,8 +785,7 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             running: get(r, "SecurityServicesRunning").map_or(Vec::new(), Wmi::ints),
             available: get(r, "AvailableSecurityProperties").map_or(Vec::new(), Wmi::ints),
             ci_policy: get(r, "CodeIntegrityPolicyEnforcementStatus").and_then(Wmi::int),
-            umci_policy: get(r, "UsermodeCodeIntegrityPolicyEnforcementStatus")
-                .and_then(Wmi::int),
+            umci_policy: get(r, "UsermodeCodeIntegrityPolicyEnforcementStatus").and_then(Wmi::int),
         })
     });
     let tpm = run(3).map(|rows| {
@@ -1063,30 +1073,42 @@ fn windows(f: &OsFacts) -> Section {
         .row(Row::new("Build", build_text(f)).hint(
             "The build and, after the dot, the update revision: it grows with each monthly update.",
         ))
-        .row(Row::new(
-            "Kernel version",
-            format!("{}.{}", f.version.0, f.version.1),
-        ).hint("Windows' internal version number: 6.1 is Windows 7, 10.0 is Windows 10 and 11."))
+        .row(
+            Row::new("Kernel version", format!("{}.{}", f.version.0, f.version.1)).hint(
+                "Windows' internal version number: 6.1 is Windows 7, 10.0 is Windows 10 and 11.",
+            ),
+        )
         .row(Row::new("Architecture", arch))
         .row(row("Edition", f.edition_id.clone(), "Windows doesn't say"))
-        .row(row(
-            "Composition edition",
-            f.composition_edition.clone(),
-            if f.win10() { "Windows doesn't say" } else { "not used before Windows 10" },
-        ).hint("The edition Windows was built as; N and KN editions come without media apps."))
-        .row(row(
-            "Product type",
-            f.product_type.map(|t| format!("{t} (0x{t:X})")),
-            "Windows doesn't say",
-        ).hint("Windows' own number for its edition (GetProductInfo)."))
+        .row(
+            row(
+                "Composition edition",
+                f.composition_edition.clone(),
+                if f.win10() {
+                    "Windows doesn't say"
+                } else {
+                    "not used before Windows 10"
+                },
+            )
+            .hint("The edition Windows was built as; N and KN editions come without media apps."),
+        )
+        .row(
+            row(
+                "Product type",
+                f.product_type.map(|t| format!("{t} (0x{t:X})")),
+                "Windows doesn't say",
+            )
+            .hint("Windows' own number for its edition (GetProductInfo)."),
+        )
         .row(row(
             "Installation type",
             f.installation_type.clone(),
             "Windows doesn't say",
         ))
-        .row(row("Build lab", f.build_lab.clone(), "Windows doesn't say").hint(
-            "Where and when Microsoft built this kernel.",
-        ))
+        .row(
+            row("Build lab", f.build_lab.clone(), "Windows doesn't say")
+                .hint("Where and when Microsoft built this kernel."),
+        )
 }
 
 fn bits(arch: &str) -> &'static str {
@@ -1164,9 +1186,13 @@ fn started(f: &OsFacts, now: Option<&Live>) -> Section {
 
 fn licence(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
     let windows = |s: &OsSlow| -> Option<License> {
-        s.licenses.as_ref().ok()?.iter().find(|l| l.status == Some(1)).or_else(|| {
-            s.licenses.as_ref().ok()?.first()
-        }).cloned()
+        s.licenses
+            .as_ref()
+            .ok()?
+            .iter()
+            .find(|l| l.status == Some(1))
+            .or_else(|| s.licenses.as_ref().ok()?.first())
+            .cloned()
     };
     let lic = slow.get().and_then(windows);
     let mut s = Section::new("Licence").row(slow_row(
@@ -1188,23 +1214,34 @@ fn licence(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
                 "The key's last five characters only: Mister Cleaner never reads the whole key.",
             ));
     }
-    s.row(private_row(
-        "Product ID",
-        f.product_id.clone(),
-        "Windows doesn't say",
-    ).hint("Windows' install number (not the product key)."))
+    s.row(
+        private_row("Product ID", f.product_id.clone(), "Windows doesn't say")
+            .hint("Windows' install number (not the product key)."),
+    )
 }
 
 fn owner(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
     Section::new("Owner and computer")
-        .row(private_row("Registered owner", f.registered_owner.clone(), NOT_SET))
+        .row(private_row(
+            "Registered owner",
+            f.registered_owner.clone(),
+            NOT_SET,
+        ))
         .row(private_row(
             "Registered organization",
             f.registered_org.clone(),
             NOT_SET,
         ))
-        .row(private_row("Computer name", f.computer.clone(), "Windows doesn't say"))
-        .row(private_row("Signed-in user", f.user.clone(), "Windows doesn't say"))
+        .row(private_row(
+            "Computer name",
+            f.computer.clone(),
+            "Windows doesn't say",
+        ))
+        .row(private_row(
+            "Signed-in user",
+            f.user.clone(),
+            "Windows doesn't say",
+        ))
         .row(slow_row(
             "Domain or workgroup",
             slow,
@@ -1235,15 +1272,19 @@ const CI_HVCI_KMCI_ENABLED: u32 = 0x400;
 
 fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
     let mut s = Section::new("Security");
-    s = s.row(match f.secure_boot {
-        _ if f.win7() => Row::missing("Secure Boot", "not supported by Windows 7"),
-        _ if f.firmware == Firmware::Bios => {
-            Row::new("Secure Boot", "off (it needs UEFI firmware)")
+    s = s.row(
+        match f.secure_boot {
+            _ if f.win7() => Row::missing("Secure Boot", "not supported by Windows 7"),
+            _ if f.firmware == Firmware::Bios => {
+                Row::new("Secure Boot", "off (it needs UEFI firmware)")
+            }
+            Some(on) => Row::new("Secure Boot", if on { "on" } else { "off" }),
+            None => Row::missing("Secure Boot", "not supported by this firmware"),
         }
-        Some(on) => Row::new("Secure Boot", if on { "on" } else { "off" }),
-        None => Row::missing("Secure Boot", "not supported by this firmware"),
-    }
-    .hint("The firmware starts only signed boot programs, so malware can't load before Windows."));
+        .hint(
+            "The firmware starts only signed boot programs, so malware can't load before Windows.",
+        ),
+    );
 
     // ---- TPM ----
     s = s.row(slow_row(
@@ -1276,14 +1317,17 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
     ));
     if let Some(Ok(Some(t))) = slow.get().map(|s| &s.tpm) {
         s = s
-            .row(Row::new(
-                "TPM ready",
-                match t.ready {
-                    Some(true) => "yes",
-                    Some(false) => "no",
-                    None => "not reported",
-                },
-            ).hint("Ready for Windows to use: on, activated and taken by Windows."))
+            .row(
+                Row::new(
+                    "TPM ready",
+                    match t.ready {
+                        Some(true) => "yes",
+                        Some(false) => "no",
+                        None => "not reported",
+                    },
+                )
+                .hint("Ready for Windows to use: on, activated and taken by Windows."),
+            )
             .row(row("TPM maker", t.maker.clone(), "not reported"))
             .row(row("TPM firmware", t.maker_version.clone(), "not reported"))
             .row(row("TPM specification", t.spec.clone(), "not reported"))
@@ -1410,12 +1454,14 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
         None if f.win7() => Row::missing("Kernel DMA protection", NO_WIN7),
         None => Row::missing("Kernel DMA protection", "not available before Windows 10 1803"),
     });
-    s = s.row(match f.lsa_protection {
-        Some(0) => Row::new("LSA protection", "off"),
-        Some(_) => Row::new("LSA protection", "on"),
-        None => Row::new("LSA protection", "off (not set)"),
-    }
-    .hint("Runs the process that checks passwords as a protected one."));
+    s = s.row(
+        match f.lsa_protection {
+            Some(0) => Row::new("LSA protection", "off"),
+            Some(_) => Row::new("LSA protection", "on"),
+            None => Row::new("LSA protection", "off (not set)"),
+        }
+        .hint("Runs the process that checks passwords as a protected one."),
+    );
     s = s.row(match f.smart_app_control {
         Some(0) => Row::new("Smart App Control", "off"),
         Some(1) => Row::new("Smart App Control", "on"),
@@ -1424,18 +1470,25 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
         None if f.build() >= 22621 => Row::new("Smart App Control", "off (not set)"),
         None => Row::missing("Smart App Control", "not available before Windows 11 22H2"),
     });
-    s = s.row(row("User Account Control", uac_text(&f.uac), "not reported").hint(
-        "How Windows asks before a program makes changes as administrator.",
-    ));
-    s = s.row(row(
-        "Data Execution Prevention",
-        f.dep.map(|d| dep_text(d).to_string()),
-        "not reported",
-    ).hint("Stops code from running from memory meant for data."));
-    s = s.row(Row::new(
-        "Test signing",
-        if ci & CI_TESTSIGN != 0 { "on" } else { "off" },
-    ).hint("On, Windows loads drivers signed with test certificates."));
+    s = s.row(
+        row("User Account Control", uac_text(&f.uac), "not reported")
+            .hint("How Windows asks before a program makes changes as administrator."),
+    );
+    s = s.row(
+        row(
+            "Data Execution Prevention",
+            f.dep.map(|d| dep_text(d).to_string()),
+            "not reported",
+        )
+        .hint("Stops code from running from memory meant for data."),
+    );
+    s = s.row(
+        Row::new(
+            "Test signing",
+            if ci & CI_TESTSIGN != 0 { "on" } else { "off" },
+        )
+        .hint("On, Windows loads drivers signed with test certificates."),
+    );
     s = s.row(Row::new(
         "Kernel debugging",
         if ci & CI_DEBUGMODE != 0 { "on" } else { "off" },
@@ -1450,16 +1503,27 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
 fn language(f: &OsFacts) -> Section {
     let l = &f.locales;
     let mut s = Section::new("Language and time")
-        .row(row("Display language", l.ui_user.clone().or(l.ui_system.clone()), "Windows doesn't say").hint(
-            "The language Windows' menus and messages are in.",
+        .row(
+            row(
+                "Display language",
+                l.ui_user.clone().or(l.ui_system.clone()),
+                "Windows doesn't say",
+            )
+            .hint("The language Windows' menus and messages are in."),
+        )
+        .row(row(
+            "Windows' install language",
+            l.ui_system.clone(),
+            "Windows doesn't say",
         ))
-        .row(row("Windows' install language", l.ui_system.clone(), "Windows doesn't say"))
-        .row(row("Regional format", l.user.clone(), "Windows doesn't say").hint(
-            "How dates, times and numbers are written for this user.",
-        ))
-        .row(row("System locale", l.system.clone(), "Windows doesn't say").hint(
-            "The language older, non-Unicode programs use.",
-        ));
+        .row(
+            row("Regional format", l.user.clone(), "Windows doesn't say")
+                .hint("How dates, times and numbers are written for this user."),
+        )
+        .row(
+            row("System locale", l.system.clone(), "Windows doesn't say")
+                .hint("The language older, non-Unicode programs use."),
+        );
     s = s.row(if l.keyboards.is_empty() {
         Row::missing("Keyboard layouts", "Windows doesn't say")
     } else {
@@ -1486,11 +1550,14 @@ fn language(f: &OsFacts) -> Section {
             ),
         ));
     }
-    s.row(row(
-        "Time server",
-        f.time_server.as_deref().map(time_server),
-        NOT_SET,
-    ).hint("Where Windows sets its clock from."))
+    s.row(
+        row(
+            "Time server",
+            f.time_server.as_deref().map(time_server),
+            NOT_SET,
+        )
+        .hint("Where Windows sets its clock from."),
+    )
     .row(row(
         "Time sync",
         f.time_sync.as_deref().map(|t| match t {
@@ -1512,8 +1579,16 @@ fn folders(f: &OsFacts) -> Section {
         .filter(|d| d.ends_with(':'))
         .map(String::from);
     Section::new("Folders")
-        .row(row("Windows folder", f.windows_dir.clone(), "Windows doesn't say"))
-        .row(row("System folder", f.system_dir.clone(), "Windows doesn't say"))
+        .row(row(
+            "Windows folder",
+            f.windows_dir.clone(),
+            "Windows doesn't say",
+        ))
+        .row(row(
+            "System folder",
+            f.system_dir.clone(),
+            "Windows doesn't say",
+        ))
         .row(row("System drive", drive, "Windows doesn't say"))
 }
 
@@ -1526,15 +1601,18 @@ fn runtimes(f: &OsFacts) -> Section {
         }
     };
     Section::new("Runtimes")
-        .row(list(".NET Framework", &f.dotnet, "none found").hint(
-            "The older .NET many Windows programs need; Windows includes it.",
-        ))
-        .row(list(".NET", &f.dotnet_core, "none installed").hint(
-            "The newer .NET (Core and 5 on): each version programs can run on.",
-        ))
-        .row(list("PowerShell", &f.powershell, "none found").hint(
-            "Windows' command shell for scripts.",
-        ))
+        .row(
+            list(".NET Framework", &f.dotnet, "none found")
+                .hint("The older .NET many Windows programs need; Windows includes it."),
+        )
+        .row(
+            list(".NET", &f.dotnet_core, "none installed")
+                .hint("The newer .NET (Core and 5 on): each version programs can run on."),
+        )
+        .row(
+            list("PowerShell", &f.powershell, "none found")
+                .hint("Windows' command shell for scripts."),
+        )
 }
 
 fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
@@ -1557,8 +1635,11 @@ fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section
             for p in &l.page_files {
                 let (text, share) = live::share(p.used, p.size);
                 s = s.row(
-                    Row::new(p.path.clone(), format!("{text}, peak {}", fmt::bytes(live::round_tenth(p.peak))))
-                        .bar(share),
+                    Row::new(
+                        p.path.clone(),
+                        format!("{text}, peak {}", fmt::bytes(live::round_tenth(p.peak))),
+                    )
+                    .bar(share),
                 );
             }
         }
@@ -1607,9 +1688,18 @@ fn running(now: Option<&Live>) -> Section {
     let s = Section::new("Running now");
     match now.and_then(|l| l.perf) {
         Some(p) => s
-            .row(Row::new("Processes", p.processes.to_string()).hint("Programs and services running."))
-            .row(Row::new("Threads", p.threads.to_string()).hint("Their lines of work running side by side."))
-            .row(Row::new("Handles", p.handles.to_string()).hint("Files, keys and other objects they hold open.")),
+            .row(
+                Row::new("Processes", p.processes.to_string())
+                    .hint("Programs and services running."),
+            )
+            .row(
+                Row::new("Threads", p.threads.to_string())
+                    .hint("Their lines of work running side by side."),
+            )
+            .row(
+                Row::new("Handles", p.handles.to_string())
+                    .hint("Files, keys and other objects they hold open."),
+            ),
         None => {
             let why = if now.is_some_and(|l| l.failed) {
                 summary::NOT_READ
