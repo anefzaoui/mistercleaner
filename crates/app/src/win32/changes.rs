@@ -1330,3 +1330,39 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
     }
     Ok(())
 }
+
+/// Times and attributes set on an open entry (`FileBasicInfo`); a zero leaves that one as it is.
+#[derive(Default, Clone, Copy)]
+struct Basic {
+    created: i64,
+    accessed: i64,
+    written: i64,
+    attributes: u32,
+}
+
+/// The entry open as `h` (with `FILE_WRITE_ATTRIBUTES`) given `basic`'s times and attributes.
+fn set_basic(h: &OwnedHandle, basic: Basic) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FileBasicInfo, SetFileInformationByHandle,
+    };
+    let info = FILE_BASIC_INFO {
+        CreationTime: basic.created,
+        LastAccessTime: basic.accessed,
+        LastWriteTime: basic.written,
+        ChangeTime: 0,
+        FileAttributes: basic.attributes,
+    };
+    // SAFETY: an open handle; `info` is the class's structure and outlives the call.
+    if unsafe {
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileBasicInfo,
+            (&raw const info).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(last_error("its times or attributes couldn't be set"));
+    }
+    Ok(())
+}
