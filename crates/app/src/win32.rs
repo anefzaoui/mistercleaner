@@ -7860,4 +7860,20 @@ mod tests {
             }
         }
     }
+
+    /// The service manager answers for a service that exists (the firewall's, on every
+    /// Windows) and says nothing for one that doesn't.
+    #[test]
+    fn a_services_state_is_read_without_rights() {
+        use mcl_sysinfo::os::OsSystem;
+        assert!(OsWin.service_running("mpssvc").is_some());
+        assert_eq!(OsWin.service_running("mcl-no-such-service"), None);
+    }
+
+    /// The power manager tells hibernation on every PC.
+    #[test]
+    fn hibernation_is_read_from_the_power_manager() {
+        use mcl_sysinfo::os::OsSystem;
+        assert!(OsWin.hibernation().is_some());
+    }
 }
