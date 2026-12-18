@@ -21,24 +21,23 @@ use super::account::Account;
 use super::catalog::{self, Row};
 use crate::appicons::{self, Kind, Known, Stock, System};
 
-/// A program of Windows' own, by the group it names on the Windows tab.
-fn windows_group(name: &str) -> Option<Known> {
-    let program = |name: &str, kind: Kind, app_path: Option<&str>, exe: &str| Known {
+/// A program of Windows' own, by the group it names on the Windows tab. Its App Paths name is
+/// read only on the account this copy runs as (`own`), never for a test profile.
+fn windows_group(name: &str, own: bool) -> Option<Known> {
+    let program = |kind: Kind, app_path: Option<&str>, exe: &str, stock: Option<Stock>| Known {
         name: name.into(),
         kind,
-        app_path: app_path.map(Into::into),
+        app_path: app_path.filter(|_| own).map(Into::into),
         exe: Some(exe.into()),
         ..Default::default()
     };
     Some(match name {
         "Microsoft Edge" => program(
-            name,
             Kind::Browser,
             Some("msedge.exe"),
             r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
         ),
         "Internet Explorer" => program(
-            name,
             Kind::Browser,
             Some("IEXPLORE.EXE"),
             r"%ProgramFiles%\Internet Explorer\iexplore.exe",
@@ -78,13 +77,13 @@ fn windows_item(label: &str) -> Option<Known> {
     })
 }
 
-/// Gives the Windows tab's rows their icons: Windows' own programs' groups and the Windows items
-/// with an icon that fits. Their paths keep their `%Variables%`: this Windows' own, expanded when
-/// the icon is looked for.
-pub fn windows(rows: &mut [Row]) {
+/// Gives the Windows tab's rows their icons: Windows' own programs' groups and every Windows
+/// item. Their paths keep their `%Variables%`: this Windows' own, expanded when the icon is
+/// looked for. `own`: the rows are for the account this copy runs as, not a test profile.
+pub fn windows(rows: &mut [Row], own: bool) {
     for row in rows {
         match row {
-            Row::Group { name, icon, .. } => *icon = windows_group(name),
+            Row::Group { name, icon, .. } => *icon = windows_group(name, own),
             Row::Item {
                 group, label, icon, ..
             } => {
@@ -560,7 +559,7 @@ mod tests {
     /// none for the parts of a browser or for a group of a kind.
     #[test]
     fn the_windows_tab_names_windows_own_programs_and_items() {
-        let rows = catalog::windows_rows();
+        let rows = catalog::windows_rows(true);
         let icon_of = |want: &str| {
             rows.iter()
                 .find_map(|r| match r {

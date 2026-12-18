@@ -103,10 +103,11 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
 }
 
 /// The Windows tab: the page's own items, the same on every PC, with the icons of Windows' own
-/// programs and items ([`super::icons::windows`]).
-pub fn windows_rows() -> Vec<Row> {
+/// programs and items ([`super::icons::windows`]). `own`: for the account this copy runs as
+/// ([`super::account::Account::own`]), not a test profile.
+pub fn windows_rows(own: bool) -> Vec<Row> {
     let mut rows = page_rows(mcl_cleaners::page::PAGE_ITEMS, Tab::Windows, None);
-    super::icons::windows(&mut rows);
+    super::icons::windows(&mut rows, own);
     rows
 }
 
@@ -374,7 +375,7 @@ mod tests {
     /// reference screen.
     #[test]
     fn the_windows_tab_keeps_its_rows() {
-        let rows = windows_rows();
+        let rows = windows_rows(false);
         let n = names(&rows);
         assert_eq!(rows.len(), 50);
         assert_eq!(

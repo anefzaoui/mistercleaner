@@ -870,7 +870,7 @@ mod tests {
                 .unwrap();
         }
         // And the Windows tab, the same on every PC.
-        let windows = catalog::windows_rows();
+        let windows = catalog::windows_rows(true);
         render_rows(&windows, &theme::LIGHT)
             .save(dir.join("windows-light.png"))
             .unwrap();

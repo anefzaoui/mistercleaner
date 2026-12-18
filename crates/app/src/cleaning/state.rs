@@ -56,7 +56,10 @@ impl Custom {
     /// With the definitions `defs` gives, for `account` (`None`: the account this copy cleans,
     /// worked out when first needed).
     pub fn new(defs: fn() -> &'static [Item], account: Option<Arc<Account>>) -> Custom {
-        let windows = catalog::windows_rows();
+        let own = account
+            .as_ref()
+            .map_or_else(super::account::current_is_own, |a| a.own);
+        let windows = catalog::windows_rows(own);
         Custom {
             windows_on: catalog::defaults(&windows),
             windows,
