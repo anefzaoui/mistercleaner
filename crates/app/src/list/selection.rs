@@ -97,8 +97,10 @@ impl Selection {
     /// and the anchor (where it ends now).
     pub fn boxed(&mut self, base: &[usize], touched: &[usize], focus: Option<usize>) {
         self.ids = base.to_vec();
+        // Once each, in one pass (a box over thousands of rows is redone every frame).
+        let mut chosen: HashSet<usize> = base.iter().copied().collect();
         for id in touched {
-            if !self.ids.contains(id) {
+            if chosen.insert(*id) {
                 self.ids.push(*id);
             }
         }
