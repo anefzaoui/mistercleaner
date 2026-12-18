@@ -1907,6 +1907,40 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         })
     }
 
+    fn service_running(&self, name: &str) -> Option<bool> {
+        use windows_sys::Win32::System::Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
+            SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+        };
+        /// Closes a service manager or service handle when dropped.
+        struct Sc(windows_sys::Win32::System::Services::SC_HANDLE);
+        impl Drop for Sc {
+            fn drop(&mut self) {
+                // SAFETY: a handle the service manager gave, closed once.
+                unsafe { CloseServiceHandle(self.0) };
+            }
+        }
+        let name = wide(name);
+        // SAFETY: this PC's service manager, asked only to connect (no administrator needed).
+        let manager =
+            unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+        if manager.is_null() {
+            return None;
+        }
+        let manager = Sc(manager);
+        // SAFETY: a NUL-terminated name; asks for the service's status only.
+        let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
+        if service.is_null() {
+            return None;
+        }
+        let service = Sc(service);
+        // SAFETY: plain data, zero is valid.
+        let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: an open service handle and room for its status.
+        let ok = unsafe { QueryServiceStatus(service.0, &mut status) };
+        (ok != 0).then_some(status.dwCurrentState == SERVICE_RUNNING)
+    }
+
     fn update_times(&self) -> Result<mcl_sysinfo::os_more::UpdateTimes, mcl_sysinfo::os::WmiError> {
         wmi::update_times()
     }
