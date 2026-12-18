@@ -254,6 +254,23 @@ pub struct Offer {
     pub copied: bool,
     /// Report on GitHub was clicked (the window then says to attach the file when it was cut).
     pub reported: bool,
+    /// The browser or the folder is being opened (by the desktop's shell, on a thread of the
+    /// app's): what, and the answer to come (true: opened).
+    opening: Option<(Opened, std::sync::mpsc::Receiver<bool>)>,
+    /// What couldn't be opened from here: the window says so, and for the link Report on
+    /// GitHub becomes Copy link.
+    pub unopened: Option<Opened>,
+    /// The issue's address was copied (Copy link).
+    pub link_copied: bool,
+}
+
+/// What the window asks the desktop to open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opened {
+    /// The new issue, in the browser.
+    Link,
+    /// The crashes folder.
+    Folder,
 }
 
 /// What the person does in the window.
