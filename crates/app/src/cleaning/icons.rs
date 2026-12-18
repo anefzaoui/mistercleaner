@@ -244,3 +244,17 @@ pub fn program_name(heading: &str) -> &str {
     .unwrap_or(heading)
 }
 
+/// What is known of a program on `account`: its Uninstall entry (the account's own only), and a
+/// file found for it.
+fn program(name: &str, kind: Kind, detected: Option<PathBuf>, installed: &[Installed]) -> Known {
+    let entry = installed_as(installed, name);
+    Known {
+        name: name.into(),
+        kind,
+        display_icon: entry.and_then(|e| e.display_icon.clone()),
+        install_location: entry.and_then(|e| e.install_location.clone()),
+        detect_file: detected.map(|p| p.display().to_string()),
+        ..Default::default()
+    }
+}
+
