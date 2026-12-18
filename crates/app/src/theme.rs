@@ -162,6 +162,11 @@ pub struct Theme {
     /// The header check box of a list: its border and its bottom line.
     pub header_box_border: Color32,
     pub header_box_bottom: Color32,
+    /// A list's column header under the pointer, held, and sorted by; the sort chevron.
+    pub header_hot: Color32,
+    pub header_press: Color32,
+    pub header_sorted: Color32,
+    pub sort_arrow: Color32,
     pub action: Color32,
     pub action_hover: Color32,
     pub action_text: Color32,
