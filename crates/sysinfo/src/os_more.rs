@@ -142,3 +142,15 @@ pub fn newest_version(names: &[String]) -> Option<String> {
         .map(|n| crate::board::clean(n))
 }
 
+/// A system file's version with Windows' true major and minor numbers: a program without a
+/// manifest is told 6.2 for a newer Windows' files ("6.2.26100.2605"); the rest is right.
+pub fn true_version(file: &str, (major, minor, _): (u32, u32, u32)) -> String {
+    match file
+        .split_once('.')
+        .and_then(|(a, rest)| Some((a, rest.split_once('.')?)))
+    {
+        Some(("6", ("2", rest))) if (major, minor) > (6, 2) => format!("{major}.{minor}.{rest}"),
+        _ => file.to_string(),
+    }
+}
+
