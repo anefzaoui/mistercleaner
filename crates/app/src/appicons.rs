@@ -205,6 +205,11 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          driver), so there is no device to take an icon from; the class's is the one Device \
          Manager shows for that kind",
     ),
+    (
+        "System Info's antivirus without a program file",
+        "the shell's shield: Security Center names each product's program, but an old or \
+         broken product may name none, or a file that isn't there, leaving no icon to read",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----
