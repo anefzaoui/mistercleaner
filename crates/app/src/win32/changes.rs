@@ -2735,7 +2735,7 @@ impl System for Win32System {
 
     fn truncate_file(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         let parts = Parts::of(path)?;
-        let h = reach(&parts, &WRITING_DATA)?;
+        let h = reach_file(&parts, &WRITING_DATA)?;
         verify(&h, &parts, expected, true)?;
         plain_file(&h)?;
         let file = std::fs::File::from(
