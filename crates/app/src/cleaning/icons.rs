@@ -56,8 +56,10 @@ fn windows_group(name: &str, own: bool) -> Option<Known> {
     })
 }
 
-/// A Windows item's own icon, where Windows has one that fits it: a stock icon, or the icon of
-/// the Windows program that shows the same thing. The others show none.
+/// A Windows item's own icon: the icon of the Windows program that shows the same thing, or of
+/// Windows' own picture of it in `shell32.dll` (by resource id, the same from Windows 7 on where
+/// it has it), with the shell's stock icon that fits it for where that program or picture isn't
+/// there; or the stock icon alone. Every item of the Windows tab has one.
 fn windows_item(label: &str) -> Option<Known> {
     let stock = |s: Stock| Known {
         name: label.into(),
@@ -65,23 +67,56 @@ fn windows_item(label: &str) -> Option<Known> {
         stock: Some(s),
         ..Default::default()
     };
-    let program = |exe: &str| Known {
-        name: label.into(),
-        kind: Kind::SystemTool,
+    let program = |exe: &str, s: Stock| Known {
         exe: Some(exe.into()),
-        ..Default::default()
+        ..stock(s)
     };
+    let shell32 = |id: i32, s: Stock| Known {
+        display_icon: Some(format!(r"%SystemRoot%\System32\shell32.dll,-{id}")),
+        ..stock(s)
+    };
+    // shell32.dll's pictures, by resource id.
+    const RUN: i32 = 25;
+    const RECENT: i32 = 21;
+    const DESKTOP: i32 = 35;
+    const TASKBAR_AND_START: i32 = 40;
+    const CLIPBOARD: i32 = 16763;
+    const WINDOWS: i32 = 16782;
     Some(match label {
-        "Empty Recycle Bin" => stock(Stock::RecycleBin),
-        "Temporary Files" => program(r"%SystemRoot%\System32\cleanmgr.exe"),
-        "Thumbnail Cache" => stock(Stock::ImageFiles),
+        // Windows Explorer's items.
         "Recent Documents" => stock(Stock::Document),
+        "Run (in Start Menu)" => shell32(RUN, Stock::Application),
+        "Other Explorer MRUs" => shell32(RECENT, Stock::Folder),
+        "Thumbnail Cache" => stock(Stock::ImageFiles),
+        "Taskbar Jump Lists" => shell32(TASKBAR_AND_START, Stock::Application),
         "Network Passwords" => stock(Stock::Key),
+        // System's.
+        "Empty Recycle Bin" => stock(Stock::RecycleBin),
+        "Temporary Files" => program(r"%SystemRoot%\System32\cleanmgr.exe", Stock::Folder),
+        "Clipboard" => shell32(CLIPBOARD, Stock::Document),
+        "Memory Dumps" => stock(Stock::DriveRam),
+        "Chkdsk File Fragments" => stock(Stock::DriveFixed),
+        "Windows Log Files" => program(r"%SystemRoot%\System32\eventvwr.exe", Stock::Document),
+        "Windows Error Reporting" => program(r"%SystemRoot%\System32\wercon.exe", Stock::Warning),
         "DNS Cache" => stock(Stock::World),
-        "Windows Event Logs" => program(r"%SystemRoot%\System32\eventvwr.exe"),
-        "Font Cache" => program(r"%SystemRoot%\System32\fontview.exe"),
-        "Wipe Free Space" => stock(Stock::DriveFixed),
+        "Font Cache" => program(r"%SystemRoot%\System32\fontview.exe", Stock::Document),
+        "Start Menu Shortcuts" => shell32(TASKBAR_AND_START, Stock::Folder),
+        "Desktop Shortcuts" => shell32(DESKTOP, Stock::Folder),
+        // Advanced.
+        "Windows Event Logs" => program(r"%SystemRoot%\System32\eventvwr.exe", Stock::Document),
+        "Old Prefetch data" => stock(Stock::Folder),
+        "Menu Order Cache" => shell32(TASKBAR_AND_START, Stock::Folder),
+        "Tray Notifications Cache" => shell32(TASKBAR_AND_START, Stock::Application),
+        "Window Size/Location Cache" => stock(Stock::Application),
+        "Environment Path" => program(
+            r"%SystemRoot%\System32\SystemPropertiesAdvanced.exe",
+            Stock::Settings,
+        ),
+        "User Assist History" => stock(Stock::Users),
+        "IIS Log Files" => program(r"%SystemRoot%\System32\inetsrv\InetMgr.exe", Stock::Folder),
+        "Old Windows Installation" => shell32(WINDOWS, Stock::DriveFixed),
         "Custom Files and Folders" => stock(Stock::Folder),
+        "Wipe Free Space" => stock(Stock::DriveFixed),
         _ => return None,
     })
 }
