@@ -4697,6 +4697,10 @@ pub mod icon {
             assert_eq!(Stock::DriveNet.siid(), SIID_DRIVENET);
             assert_eq!(Stock::DriveRam.siid(), SIID_DRIVERAM);
             assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
+            assert_eq!(Stock::Network.siid(), SIID_MYNETWORK);
+            assert_eq!(Stock::Application.siid(), SIID_APPLICATION);
+            assert_eq!(Stock::Users.siid(), SIID_USERS);
+            assert_eq!(Stock::Settings.siid(), SIID_SETTINGS);
         }
 
         #[test]
