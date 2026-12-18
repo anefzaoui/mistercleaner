@@ -1582,11 +1582,15 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
         "Kernel debugging",
         if ci & CI_DEBUGMODE != 0 { "on" } else { "off" },
     ));
-    s.row(match f.developer_mode {
+    s = s.row(match f.developer_mode {
         Some(1) => Row::new("Developer Mode", "on"),
         _ if f.win10() => Row::new("Developer Mode", "off"),
         _ => Row::missing("Developer Mode", "not available before Windows 10"),
-    })
+    });
+    for r in crate::os_more::security_rows(&f.more, slow, f.win7()) {
+        s = s.row(r);
+    }
+    s
 }
 
 fn language(f: &OsFacts) -> Section {
