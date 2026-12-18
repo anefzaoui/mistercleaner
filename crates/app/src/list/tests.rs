@@ -1084,6 +1084,25 @@ fn an_empty_list_takes_every_key_and_click_without_harm() {
     assert_eq!(list.active_descendant(), None);
 }
 
+/// As in Explorer, the box selects the rows whose own content (box, icon, name) it reaches, not
+/// those it only passes beside.
+#[test]
+fn a_box_selects_only_the_rows_whose_content_it_reaches() {
+    let mut h = Harness::new(5);
+    h.ends = Some(60.0);
+    h.wide = vec![2, 4];
+    h.frame(vec![]);
+    // From below the rows up to the second, its left edge at 100: only the longer names.
+    h.drag(at_row(8, 0, 120.0), at_row(1, 0, 100.0), 6, Modifiers::NONE);
+    assert_eq!(h.selected(), [2, 4]);
+    // All beside the names: none.
+    h.drag(at_row(8, 0, 180.0), at_row(0, 0, 160.0), 6, Modifiers::NONE);
+    assert!(h.selected().is_empty());
+    // Over every name: all it spans.
+    h.drag(at_row(8, 0, 120.0), at_row(1, 0, 40.0), 6, Modifiers::NONE);
+    assert_eq!(h.selected(), [1, 2, 3, 4]);
+}
+
 #[test]
 fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     let mut h = Harness::new(40);
