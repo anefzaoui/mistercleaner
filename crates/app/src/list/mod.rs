@@ -582,7 +582,9 @@ pub fn show(
             let total = st.wheel_rest + rows;
             let whole = total.trunc();
             st.wheel_rest = total - whole;
-            st.scroll = (st.scroll as f32 + whole).max(0.0) as usize;
+            // Within the rows (an empty list, or one still being filled, doesn't move).
+            let max_scroll = n.saturating_sub(page);
+            st.scroll = (st.scroll as f32 + whole).clamp(0.0, max_scroll as f32) as usize;
         }
     }
 
