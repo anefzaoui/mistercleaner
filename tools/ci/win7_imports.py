@@ -257,3 +257,49 @@ def client_version(text):
                 return f"10.0.{build}" if build else "10.0"
             return version
     return None
+
+
+def docs_index(root):
+    """{(dll lowercased, function): (version, doc file, its text)} from an sdk-api checkout, kept in
+    `<root>/mcl-win7-index.json` once read (reading its 46,000 pages takes minutes)."""
+    import json
+
+    cache = os.path.join(root, "mcl-win7-index.json")
+    if os.path.exists(cache):
+        with open(cache, encoding="utf-8") as f:
+            return {tuple(k.split("!", 1)): tuple(v) for k, v in json.load(f).items()}
+    index = {}
+    content = os.path.join(root, "sdk-api-src", "content")
+    for folder, _, files in os.walk(content):
+        for name in files:
+            if not name.startswith("nf-") or not name.endswith(".md"):
+                continue
+            path = os.path.join(folder, name)
+            with open(path, encoding="utf-8", errors="replace") as f:
+                head = f.read(65536)  # the front matter, however long its keywords
+            if not head.startswith("---"):
+                continue
+            front = head.split("\n---", 1)[0] + "\n"
+            client = re.search(r"^req\.target-min-winverclnt:[ \t]*(.*)$", front, re.M)
+            dll = re.search(r"^req\.dll:[ \t]*(.*)$", front, re.M)
+            apis = re.search(r"^api_name:[ \t]*\n((?:[ \t]*-[ \t]*.*\n)+)", front, re.M)
+            if not client or not apis:
+                continue
+            said = " ".join(client.group(1).split()).replace(BAR, "|")
+            version = client_version(said)
+            if not version:
+                continue
+            dlls = [d.strip().lower() for d in re.split(r"[;,\s]+", dll.group(1)) if d.strip()] if dll else []
+            # Where the function is exported from (its API sets too): the docs' own list.
+            where = re.search(r"^api_location:[ \t]*\n((?:[ \t]*-[ \t]*.*\n)+)", front, re.M)
+            if where:
+                dlls += [d.lower() for d in re.findall(r"-[ \t]*(\S+)", where.group(1))]
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            for api in re.findall(r"-[ \t]*(\S+)", apis.group(1)):
+                fn = api.split(".")[-1].strip("'\"")
+                for d in dlls or [""]:
+                    index.setdefault((d, fn), (version, rel, said))
+                index.setdefault(("", fn), (version, rel, said))
+    with open(cache, "w", encoding="utf-8") as f:
+        json.dump({f"{d}!{fn}": v for (d, fn), v in index.items()}, f)
+    return index
