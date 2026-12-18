@@ -727,11 +727,12 @@ fn version_key(name: &str) -> Vec<u64> {
         .collect()
 }
 
-/// A browser extension's icon file for `px` pixels. `dir` is its version folder (holding
+/// A browser extension's icon file for `px` pixels. `root` is its version folder (holding
 /// `manifest.json`) or its id folder holding version folders (Chrome's and Edge's
 /// `Extensions\<id>\<version>`; the newest is read). The manifest's `icons` entry that fits
 /// best (the smallest at least `px`, else the largest), else its action's `default_icon`.
-pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
+pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
+    let dir = root.dir();
     let dir = if dir.join("manifest.json").is_file() {
         dir.to_path_buf()
     } else {
@@ -744,7 +745,7 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
             .filter(|p| p.join("manifest.json").is_file())
             .max_by_key(|p| version_key(&p.file_name().unwrap_or_default().to_string_lossy()))?
     };
-    let text = read_manifest(&dir.join("manifest.json"))?;
+    let text = root.manifest(&dir.join("manifest.json"))?;
     let m: serde_json::Value = serde_json::from_str(&text).ok()?;
     let sized = |v: &serde_json::Value| -> Vec<(u32, String)> {
         match v {
@@ -771,7 +772,7 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
         .min_by_key(|(s, _)| *s)
         .or_else(|| icons.iter().max_by_key(|(s, _)| *s))?;
     let file = inside(&dir, &pick.1)?;
-    file.is_file().then_some(file)
+    root.open(&file, MAX_IMAGE_FILE).map(|_| file)
 }
 
 // ---- Pixels: decoded, fitted to the size asked. ----
