@@ -1892,8 +1892,14 @@ fn running(now: Option<&Live>) -> Section {
     }
 }
 
-/// The Operating System page: quick facts `f`, WMI's `slow` ones and the live values `now`.
-pub fn page(f: Got<'_, OsFacts>, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Page {
+/// The Operating System page: quick facts `f`, WMI's `slow` ones, Windows Update's `times`
+/// (read on their own) and the live values `now`.
+pub fn page(
+    f: Got<'_, OsFacts>,
+    slow: Got<'_, OsSlow>,
+    times: Got<'_, Result<crate::os_more::UpdateTimes, WmiError>>,
+    now: Option<&Live>,
+) -> Page {
     let sections = match f.get() {
         Some(f) => vec![
             windows(f),
@@ -1906,7 +1912,7 @@ pub fn page(f: Got<'_, OsFacts>, slow: Got<'_, OsSlow>, now: Option<&Live>) -> P
             runtimes(f, slow),
             page_files(f, slow, now),
             crate::os_more::power_section(&f.more),
-            updates(f, slow),
+            updates(f, slow, times, now),
             running(now),
         ],
         None => vec![
