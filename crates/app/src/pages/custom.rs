@@ -815,6 +815,72 @@ mod tests {
         im
     }
 
+    /// The Applications tab's rows for this PC's programs, drawn as the page draws them at 100 %
+    /// (light and dark), into the folder `MCL_ROW_RENDERS` names, for a person to look at. It
+    /// shows the programs installed on this PC: it stays on the PC, never in the repository or a
+    /// pull request. Which applications: the Winapp2 entries whose program the Uninstall entries
+    /// list (no profile folder is looked at: no detection runs); their icons from those entries
+    /// and App Paths. No window opens. Run by hand:
+    /// `MCL_ROW_RENDERS=<folder> cargo test -p mcl-app this_pcs_application_rows -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes an image of this PC's programs for a person to look at"]
+    fn this_pcs_application_rows() {
+        use crate::cleaning::account::Account;
+        use crate::cleaning::{catalog, icons};
+        use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+        let Some(dir) = std::env::var_os("MCL_ROW_RENDERS") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // This PC's account for its App Paths and Uninstall entries, with no folders: nothing
+        // in the profile is looked at.
+        let account = Account {
+            env: mcl_cleaners::Env::new(),
+            registry: Arc::new(mcl_cleaners::NoRegistry),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            own: true,
+        };
+        let installed = icons::installed(&account);
+        let defs = &mcl_cleaners::definitions().items;
+        let found: Vec<bool> = defs
+            .iter()
+            .map(|d| {
+                let by_heading = catalog::kind_of(&d.application) == Kind::Browser
+                    && icons::installed_as(&installed, icons::program_name(&d.application))
+                        .is_some();
+                d.source == mcl_cleaners::Source::Winapp2
+                    && (by_heading || icons::installed_as(&installed, &d.name).is_some())
+            })
+            .collect();
+        let mut rows = catalog::app_rows(
+            PAGE_ITEMS,
+            APP_GROUPS,
+            WINDOWS_TAB_HEADINGS,
+            defs,
+            &found,
+            mcl_cleaners::WinVer(10, 0),
+        );
+        icons::applications(&mut rows, defs, &account, &installed);
+        for (name, t) in [("light", &theme::LIGHT), ("dark", &theme::DARK)] {
+            render_rows(&rows, t)
+                .save(dir.join(format!("applications-{name}.png")))
+                .unwrap();
+        }
+        // And the Windows tab, the same on every PC.
+        let windows = catalog::windows_rows();
+        render_rows(&windows, &theme::LIGHT)
+            .save(dir.join("windows-light.png"))
+            .unwrap();
+        println!(
+            "{} application rows, {} programs installed",
+            rows.len(),
+            installed.len()
+        );
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
