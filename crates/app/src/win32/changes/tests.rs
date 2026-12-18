@@ -130,7 +130,8 @@ fn sddl(sys: &Win32System, path: &Path) -> String {
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// `sddl` as Windows writes it back: well-known accounts by their short names (`BA`, `SY`).
+/// `sddl` as Windows writes it back: well-known accounts by their short names (`O:BA`, `;;;SY)`),
+/// this account too where it has one (`LA` for the built-in Administrator).
 fn as_windows_writes(sddl: &str) -> String {
     let sd = super::super::Descriptor::of(sddl).expect("valid SDDL");
     // SAFETY: the descriptor just made, alive for the call.
@@ -708,7 +709,7 @@ fn an_items_security_is_set_on_it_alone_and_comes_back_exactly() {
         .to_owned();
     let held = format!("O:{sid}G:{group}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)");
     sys.set_file_security(&d, id, &held).unwrap();
-    assert_eq!(sddl(&sys, &d), held);
+    assert_eq!(sddl(&sys, &d), as_windows_writes(&held));
     // Nothing passed on to what it holds.
     let inside = |snap: &[Entry]| {
         snap.iter()
