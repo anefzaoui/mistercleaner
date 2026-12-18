@@ -114,3 +114,27 @@ def read_imports(path):
                 out.append((dll, fn, True))
             o += 32
     return out
+
+
+def parse_version(text):
+    """`6.1` -> (6, 1); `10.0.14393` -> (10, 0, 14393)."""
+    return tuple(int(p) for p in text.split("."))
+
+
+def load_list(path=LIST):
+    """{(dll lowercased, function): (version tuple, version text, source)}"""
+    known = {}
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            if len(parts) != 4:
+                raise ValueError(f"{path}:{n}: want 4 tab-separated columns, got {len(parts)}")
+            dll, fn, version, source = parts
+            key = (dll.lower(), fn)
+            if key in known:
+                raise ValueError(f"{path}:{n}: {dll}!{fn} is listed twice")
+            known[key] = (parse_version(version), version, source)
+    return known
