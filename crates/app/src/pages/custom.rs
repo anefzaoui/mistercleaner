@@ -1577,7 +1577,6 @@ mod tests {
     #[test]
     fn the_results_sort_by_name_and_a_new_analyze_keeps_the_sort() {
         use crate::cleaning::account::{Account, memory_registry, test_env};
-        use crate::list::SortKey;
         fn defs() -> &'static [mcl_cleaners::Item] {
             static DEFS: std::sync::OnceLock<Vec<mcl_cleaners::Item>> = std::sync::OnceLock::new();
             DEFS.get_or_init(|| {
@@ -1637,12 +1636,10 @@ mod tests {
         click(&ctx, &mut st, pos2(400.0, RES_TOP + ROW_H / 2.0));
         let names = copied_names(&ctx, &mut st);
         assert!(names.len() > 1, "results: {names:?}");
-        let keys: Vec<SortKey> = names.iter().map(|n| SortKey::text(n)).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let keys = crate::list::text_keys(&names);
         assert!(
-            keys.windows(2).all(|w| match (&w[0], &w[1]) {
-                (SortKey::Text(a), SortKey::Text(b)) => a <= b,
-                _ => false,
-            }),
+            keys.windows(2).all(|w| w[0] <= w[1]),
             "sorted by name: {names:?}"
         );
     }
