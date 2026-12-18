@@ -197,3 +197,46 @@ fn parts_read_a_path_as_windows_does() {
     assert_eq!(unc.root, PathBuf::from(r"\\server\share\"));
     assert_eq!(unc.verbatim(), PathBuf::from(r"\\?\UNC\server\share\dir\f"));
 }
+
+// ---- Registry ----
+
+#[test]
+fn values_of_every_type_come_back_byte_for_byte() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let values = [
+        ("sz", value(1, &sz("text"))),
+        ("sz without its NUL", value(1, &[b'a', 0, b'b', 0])),
+        ("sz of odd length", value(1, &[b'a', 0, b'b'])),
+        ("expand", value(2, &sz(r"%SystemRoot%\x"))),
+        ("binary", value(3, &[0, 1, 2, 255])),
+        ("dword", value(4, &7u32.to_le_bytes())),
+        ("dword big endian", value(5, &7u32.to_be_bytes())),
+        ("multi", value(7, &[sz("a"), sz("b"), vec![0, 0]].concat())),
+        ("qword", value(11, &u64::MAX.to_le_bytes())),
+        ("none", value(0, &[9, 9])),
+        ("empty binary", value(3, &[])),
+        ("", value(1, &sz("the default value"))),
+        ("unknown type", value(0x1234, &[1, 2, 3])),
+    ];
+    for (name, v) in &values {
+        sys.reg_set_value(&key.0, name, v).unwrap();
+    }
+    for (name, v) in &values {
+        assert_eq!(
+            sys.reg_value(&key.0, name).unwrap().as_ref(),
+            Some(v),
+            "{name}"
+        );
+    }
+    assert_eq!(sys.reg_value(&key.0, "missing").unwrap(), None);
+    assert_eq!(sys.reg_value(&key.0.child("missing"), "x").unwrap(), None);
+    assert_eq!(
+        sys.reg_key(&key.0).unwrap(),
+        Some(KeyInfo {
+            values: values.len(),
+            subkeys: 0
+        })
+    );
+    assert_eq!(sys.reg_key(&key.0.child("missing")).unwrap(), None);
+}
