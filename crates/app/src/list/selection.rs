@@ -127,3 +127,12 @@ impl Selection {
         self.focus
     }
 
+    /// Every selected row, in list order (`rows`, as shown); ids not shown are left out.
+    pub fn ids_in(&self, rows: &[usize]) -> Vec<usize> {
+        let chosen: HashSet<usize> = self.ids.iter().copied().collect();
+        rows.iter()
+            .copied()
+            .filter(|r| chosen.contains(r))
+            .collect()
+    }
+
