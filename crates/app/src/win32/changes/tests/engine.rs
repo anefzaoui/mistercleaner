@@ -146,3 +146,24 @@ fn sorted(mut tree: RegTree) -> RegTree {
     tree.subkeys.sort_by_key(|k| k.name.to_lowercase());
     tree
 }
+
+fn yes(_: &SysError) -> bool {
+    true
+}
+
+/// Every file left in `dir`, folders not counted.
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let t = e.file_type().unwrap();
+            if t.is_dir() && !t.is_symlink() {
+                todo.push(e.path());
+            } else {
+                out.push(e.path());
+            }
+        }
+    }
+    out
+}
