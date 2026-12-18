@@ -1830,9 +1830,10 @@ pub fn page(f: Got<'_, OsFacts>, slow: Got<'_, OsSlow>, now: Option<&Live>) -> P
             security(f, slow),
             language(f),
             folders(f),
-            runtimes(f),
+            runtimes(f, slow),
             page_files(f, slow, now),
-            updates(slow),
+            crate::os_more::power_section(&f.more),
+            updates(f, slow),
             running(now),
         ],
         None => vec![
