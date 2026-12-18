@@ -54,7 +54,7 @@ pub fn ranges(mut v: Vec<u32>) -> String {
     let mut i = 0;
     while i < v.len() {
         let mut j = i;
-        while j + 1 < v.len() && v[j + 1] == v[j] + 1 {
+        while j + 1 < v.len() && v[j].checked_add(1) == Some(v[j + 1]) {
             j += 1;
         }
         out.push(match j - i {
