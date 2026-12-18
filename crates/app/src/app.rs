@@ -39,6 +39,15 @@ pub fn version_line() -> String {
     format!("v{} ({bits})", mcl_version::Version::current().display())
 }
 
+/// The bottom bar's link, right-aligned.
+const UPDATE_LINK: &str = "Check for updates";
+
+/// The bottom bar's dim text left of the link: the version line and a middle dot between them
+/// (`v0.1.0 (64-bit) · `). Our addition to the reference's bottom bar (docs/spec/bottom-bar.md).
+fn bottom_version() -> String {
+    format!("{} · ", version_line())
+}
+
 /// Debug builds: each change of section in the log, with its cause (the command line, a click,
 /// the keyboard; a second launch's `/show` logs its own line), so a test copy found on another
 /// section than it was started on can be explained.
@@ -261,11 +270,24 @@ impl App {
     fn bottom_bar(&self, ui: &Ui, r: Rect) {
         let t = theme::get();
         ui.painter().rect_filled(r, 0.0, t.header_bg);
+        let right = r.max.x - m::LINK_RIGHT_MARGIN;
+        let top = r.min.y + m::LINK_TOP;
+        // The version, dim and not part of the link, ends where the link's pen starts.
+        let link_left = right - text::width(ui, UPDATE_LINK, LINK);
         text::draw_right(
             ui,
-            r.max.x - m::LINK_RIGHT_MARGIN,
-            r.min.y + m::LINK_TOP,
-            "Check for updates",
+            link_left,
+            top,
+            &bottom_version(),
+            UI,
+            t.header_sub,
+            t.header_bg,
+        );
+        text::draw_right(
+            ui,
+            right,
+            top,
+            UPDATE_LINK,
             LINK,
             t.link,
             t.header_bg,
