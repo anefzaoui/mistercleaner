@@ -160,5 +160,6 @@ pub fn round_tenth(n: u64) -> u64 {
         return n;
     }
     let tenth = unit / 10;
-    (n + tenth / 2) / tenth * tenth
+    // A size can come from a driver (an adapter's memory, a counter's sum): never past u64.
+    n.saturating_add(tenth / 2) / tenth * tenth
 }
