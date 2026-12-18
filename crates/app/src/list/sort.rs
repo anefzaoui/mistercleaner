@@ -3,8 +3,9 @@
 //! list's own order). Each row's key is worked out once per sort, not at every comparison: a
 //! number where the column shows one (sizes in bytes, counts, dates), else the text's sort key
 //! as the user's language sorts text: without regard to case, accented letters with their own,
-//! and numbers inside a name by value, as Explorer sorts names. Rows without a value ("needs its own code, not yet", "not reported") come last in both
-//! directions, and rows with equal keys keep their own order (a stable sort).
+//! and numbers inside a name by value, as Explorer sorts names. Rows without a value ("needs its
+//! own code, not yet", "not reported") come last in both directions, and rows with equal keys
+//! keep their own order (a stable sort).
 
 use std::cmp::Ordering;
 
