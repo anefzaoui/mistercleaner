@@ -31,3 +31,36 @@ fn rows(spec: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Applies the switches to list `name` (id `id`, state `st`), after it was drawn this frame.
+pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
+    if switch("MCL_LIST").as_deref() != Some(name) {
+        return;
+    }
+    if !st.dev_done {
+        st.dev_done = true;
+        if let Some(spec) = switch("MCL_LIST_SELECT") {
+            let picked = rows(&spec);
+            let all: Vec<usize> = (0..=picked.iter().copied().max().unwrap_or(0)).collect();
+            st.sel.apply(Pick::Clear, &all);
+            for r in &picked {
+                st.sel.apply(Pick::Toggle(*r), &all);
+            }
+            if let Some(first) = picked.first() {
+                st.sel.apply(Pick::Focus(*first), &all);
+            }
+        }
+        st.dev_menu = switch("MCL_LIST_MENU").as_deref() == Some("1");
+        if st.dev_menu || switch("MCL_LIST_KEYS").as_deref() == Some("marks") {
+            // As a right-click or a key does: the list has the keys.
+            super::take_keys(ui, id);
+        }
+        ui.ctx().request_repaint();
+    }
+    st.dev_hover = switch("MCL_LIST_HOVER").and_then(|v| v.parse().ok());
+    match switch("MCL_LIST_KEYS").as_deref() {
+        Some("marks") => super::show_focus_marks(ui.ctx()),
+        Some("off") => ui.memory_mut(|m| m.surrender_focus(id)),
+        _ => {}
+    }
+}
+
