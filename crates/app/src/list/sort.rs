@@ -94,3 +94,10 @@ mod tests {
         assert_eq!(order(&[0, 1, 2, 3], Some((0, false)), key), [2, 3, 0, 1]);
     }
 
+    #[test]
+    fn text_sorts_without_regard_to_case() {
+        let names = ["banana", "Apple", "cherry", "apricot"];
+        let key = |id: usize, _| Key::text(names[id]);
+        assert_eq!(order(&[0, 1, 2, 3], Some((0, true)), key), [1, 3, 0, 2]);
+    }
+
