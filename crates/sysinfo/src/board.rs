@@ -766,3 +766,422 @@ pub fn read(sys: &impl BoardSystem) -> BoardFacts {
         ]),
     }
 }
+
+/// What a field the firmware left empty says.
+pub const NOT_REPORTED: &str = "not reported by this firmware";
+/// What every firmware field says when Windows gave no SMBIOS table.
+pub const NO_TABLE: &str = "the firmware's table (SMBIOS) couldn't be read";
+
+/// A row with the value, else one that says why there is none.
+fn row(label: &str, v: Option<String>, why: &str) -> Row {
+    match v {
+        Some(v) if !v.is_empty() => Row::new(label, v),
+        _ => Row::missing(label, why),
+    }
+}
+
+/// An identifying row (a serial number, a UUID): masked in copies when the user hides them.
+fn private_row(label: &str, v: Option<String>, why: &str) -> Row {
+    match v {
+        Some(v) if !v.is_empty() => Row::new(label, v).private(),
+        _ => Row::missing(label, why),
+    }
+}
+
+fn s(v: Option<&'static str>) -> Option<String> {
+    v.map(String::from)
+}
+
+/// "8086:7A04, revision 11", from a device's ids.
+pub fn ids_text(i: &pci::Ids) -> Option<String> {
+    let (v, d) = (i.vendor?, i.device?);
+    Some(match i.revision {
+        Some(r) => format!("{v:04X}:{d:04X} rev {r:02X}"),
+        None => format!("{v:04X}:{d:04X}"),
+    })
+}
+
+/// The chipset: the ISA/LPC bridge on bus 0 (its platform controller), and the host bridge.
+pub fn chipset(devices: &[pci::Device]) -> (Option<&pci::Device>, Option<&pci::Device>) {
+    let on_bus0 = |d: &&pci::Device| d.bus.is_none_or(|b| b == 0);
+    let of_class = |b: u8, s: u8| {
+        devices
+            .iter()
+            .filter(on_bus0)
+            .find(move |d| pci::ids(d).class.is_some_and(|c| (c.0, c.1) == (b, s)))
+    };
+    (of_class(0x06, 0x01), of_class(0x06, 0x00))
+}
+
+/// "0:28.4": bus, device and function, as Windows numbers them.
+fn place(d: &pci::Device) -> String {
+    match pci::location(d) {
+        Some((b, dev, f)) => format!("{b}:{dev}.{f}"),
+        None => "not reported".into(),
+    }
+}
+
+/// The Motherboard page.
+pub fn page(f: &BoardFacts) -> Page {
+    let why = if f.has_table { NOT_REPORTED } else { NO_TABLE };
+    let mut sections = Vec::new();
+
+    // ---- The board ----
+    let b = f.boards.first().cloned().unwrap_or_default();
+    let mut sec = Section::new("Board");
+    let model = match (&b.maker, &b.product) {
+        (Some(m), Some(p)) => Some(format!("{m} {p}")),
+        (None, Some(p)) => Some(p.clone()),
+        _ => None,
+    };
+    sec = sec
+        .row(match model {
+            Some(m) => Row::new("Model", m).hint("The motherboard: the main board every part plugs into."),
+            None => match &f.reg_board {
+                Some(r) => Row::new("Model", r.clone()),
+                None => Row::missing("Model", why),
+            },
+        })
+        .row(row("Maker", b.maker.clone(), why))
+        .row(row("Product", b.product.clone(), why))
+        .row(row("Version", b.version.clone(), why))
+        .row(private_row("Serial number", b.serial.clone(), why))
+        .row(private_row("Asset tag", b.asset_tag.clone(), why))
+        .row(row("Type", s(b.kind), why))
+        .row(row("Place in the case", b.location.clone(), why));
+    if !b.features.is_empty() {
+        sec = sec.chips(
+            "Features",
+            b.features.iter().map(|x| Chip::plain(*x)).collect(),
+        );
+    }
+    for (n, extra) in f.boards.iter().enumerate().skip(1) {
+        let name = [extra.maker.clone(), extra.product.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        sec = sec.row(row(
+            &format!("Board {}", n + 1),
+            Some(name).filter(|n| !n.is_empty()),
+            why,
+        ));
+    }
+    sections.push(sec);
+
+    // ---- The firmware ----
+    let bios = f.bios.clone().unwrap_or_default();
+    let mut sec = Section::new("Firmware (BIOS/UEFI)")
+        .row(row("Vendor", bios.vendor.clone(), why))
+        .row(match &bios.version {
+            Some(v) => Row::new("Version", v.clone()),
+            None => match &f.reg_bios {
+                Some(r) => Row::new("Version", r.clone()),
+                None => Row::missing("Version", why),
+            },
+        })
+        .row(row("Date", bios.date.clone(), why))
+        .row(row(
+            "Release",
+            bios.release.map(|(a, b)| format!("{a}.{b}")),
+            why,
+        ))
+        .row(row(
+            "Embedded controller",
+            bios.ec_release.map(|(a, b)| format!("firmware {a}.{b}")),
+            why,
+        ).hint("The small chip that runs the keyboard, fans and battery on many laptops."))
+        .row(match f.firmware {
+            Firmware::Unknown => Row::missing("Started Windows as", "Windows doesn't say"),
+            fw => Row::new("Started Windows as", fw.name()).hint(
+                "UEFI is the modern firmware; legacy BIOS (or UEFI's compatibility mode) the old one. Secure Boot needs UEFI.",
+            ),
+        })
+        .row(row("Firmware chip size", bios.rom_size.map(fmt::bytes), why))
+        .row(row(
+            "Start address",
+            bios.segment.map(|s| format!("{:05X}", (s as u32) << 4)),
+            "none (UEFI firmware)",
+        ).hint("Where a legacy BIOS sits in the first megabyte of memory."))
+        .row(row(
+            "SMBIOS version",
+            f.smbios_version.clone(),
+            NO_TABLE,
+        ).hint("The version of the standard the firmware describes the PC with."));
+    if !bios.features.is_empty() {
+        sec = sec
+            .chips(
+                "Supports",
+                bios.features.iter().map(|x| Chip::plain(*x)).collect(),
+            )
+            .chips_hint("What the firmware says it can do.");
+    }
+    sections.push(sec);
+
+    // ---- The chipset and PCI ----
+    let mut sec = Section::new("Chipset");
+    match &f.pci {
+        None => {
+            sec = sec.row(Row::missing("Chipset", "the device list couldn't be read"));
+        }
+        Some(list) => {
+            let (lpc, host) = chipset(list);
+            let dev_row = |label: &str, d: Option<&pci::Device>, hint: &str| match d {
+                Some(d) => {
+                    let ids = ids_text(&pci::ids(d));
+                    let v = match ids {
+                        Some(i) => format!("{} ({i})", d.name),
+                        None => d.name.clone(),
+                    };
+                    Row::new(label, v)
+                        .icon(icon::device(&d.instance))
+                        .hint(hint)
+                }
+                None => Row::missing(label, "none found on bus 0"),
+            };
+            sec = sec
+                .row(dev_row(
+                    "Platform controller",
+                    lpc,
+                    "The chipset's main chip (its ISA/LPC bridge): it names the chipset.",
+                ))
+                .row(dev_row(
+                    "Host bridge",
+                    host,
+                    "Where the processor meets the PCI buses.",
+                ));
+            let buses: Vec<u32> = list.iter().filter_map(|d| d.bus).collect();
+            sec = sec.row(if buses.is_empty() {
+                Row::missing("PCI buses", "not reported")
+            } else {
+                let n = {
+                    let mut b = buses.clone();
+                    b.sort_unstable();
+                    b.dedup();
+                    b.len()
+                };
+                Row::new(
+                    "PCI buses",
+                    format!("{n} in use ({})", fmt::ranges(buses)),
+                )
+                .hint("Each bridge starts a bus of its own; devices are numbered by bus.")
+            });
+            sec = sec.row(Row::new(
+                "PCI devices",
+                fmt::count(list.len(), "device", "devices"),
+            ));
+        }
+    }
+    sections.push(sec);
+
+    if let Some(list) = f.pci.as_ref().filter(|l| !l.is_empty()) {
+        let mut rows = Vec::new();
+        let mut icons = Vec::new();
+        for d in list {
+            let ids = pci::ids(d);
+            let class = match ids.class {
+                Some((b, s, p)) => pci::class_name(b, s, p).to_string(),
+                None => d.class_name.clone().unwrap_or_else(|| "not reported".into()),
+            };
+            let driver = match (&d.service, &d.driver_version) {
+                (Some(s), Some(v)) => format!("{s} {v}"),
+                (Some(s), None) => s.clone(),
+                (None, Some(v)) => v.clone(),
+                (None, None) => "no driver".into(),
+            };
+            let driver = match d.problem {
+                Some(p) if p != 0 => format!("{driver} (problem, code {p})"),
+                _ => driver,
+            };
+            rows.push(vec![
+                if d.name.is_empty() { "unnamed".into() } else { d.name.clone() },
+                class,
+                ids_text(&ids).unwrap_or_else(|| "not reported".into()),
+                place(d),
+                pci::link_text(d).unwrap_or_else(|| pci::no_link(d).into()),
+                driver,
+            ]);
+            icons.push(Some(icon::device(&d.instance)));
+        }
+        let mut sec = Section::new("PCI devices").table(
+            Table::new(
+                vec![
+                    Column::new("Device"),
+                    Column::new("Class").hint("What kind of device it is, from its PCI class code."),
+                    Column::new("Vendor:device").hint(
+                        "The maker's and the device's PCI ids, and the chip's revision.",
+                    ),
+                    Column::new("Bus:dev.fn")
+                        .hint("Where it sits: bus, device and function, as Windows numbers them."),
+                    Column::new("Link").hint(
+                        "Its PCI Express link: generation and lanes now, and the most it can use.",
+                    ),
+                    Column::new("Driver").hint("The driver's service and version."),
+                ],
+                rows,
+            )
+            .icons(icons),
+        );
+        if f.build < 9200 && list.iter().all(|d| d.link.is_none()) {
+            sec = sec.row(Row::missing(
+                "PCI Express links",
+                "not reported on Windows 7",
+            ));
+        }
+        sections.push(sec);
+    }
+
+    // ---- Slots, ports and built-in devices ----
+    let mut sec = Section::new("Expansion slots");
+    if f.slots.is_empty() {
+        sec = sec.row(Row::missing("Slots", why));
+    } else {
+        let used = f.slots.iter().filter(|s| s.in_use == Some(true)).count();
+        sec = sec.row(Row::new(
+            "Slots",
+            format!("{}, {used} in use", fmt::count(f.slots.len(), "slot", "slots")),
+        ).hint("As the firmware lists them; some boards list slots they don't have, or leave some out."));
+        let nr = |v: Option<&'static str>| v.unwrap_or("not reported").to_string();
+        let rows = f
+            .slots
+            .iter()
+            .map(|s| {
+                vec![
+                    s.name.clone().unwrap_or_else(|| "unnamed".into()),
+                    nr(s.kind),
+                    nr(s.width),
+                    match s.in_use {
+                        Some(true) => "in use".into(),
+                        Some(false) => "free".into(),
+                        None => "not reported".into(),
+                    },
+                    nr(s.length),
+                    match s.address {
+                        Some((seg, b, d, f)) if seg == 0 => format!("{b}:{d}.{f}"),
+                        Some((seg, b, d, f)) => format!("{seg}:{b}:{d}.{f}"),
+                        None => "none".into(),
+                    },
+                ]
+            })
+            .collect();
+        sec = sec.table(Table::new(
+            vec![
+                Column::new("Slot"),
+                Column::new("Type"),
+                Column::new("Width").hint("Lanes (x16) or bits it carries."),
+                Column::new("Use"),
+                Column::new("Length"),
+                Column::new("Bus:dev.fn").hint("Where the card in it sits, as the firmware says."),
+            ],
+            rows,
+        ));
+    }
+    sections.push(sec);
+
+    if !f.ports.is_empty() {
+        let nr = |v: Option<&'static str>| v.unwrap_or("not reported").to_string();
+        let rows = f
+            .ports
+            .iter()
+            .map(|p| {
+                vec![
+                    nr(p.kind),
+                    p.outside.clone().unwrap_or_else(|| "none".into()),
+                    p.inside.clone().unwrap_or_else(|| "none".into()),
+                    nr(p.connector),
+                ]
+            })
+            .collect();
+        sections.push(
+            Section::new("Ports").table(Table::new(
+                vec![
+                    Column::new("Port"),
+                    Column::new("Outside label"),
+                    Column::new("On the board"),
+                    Column::new("Connector"),
+                ],
+                rows,
+            )),
+        );
+    }
+
+    if !f.onboard.is_empty() {
+        let rows = f
+            .onboard
+            .iter()
+            .map(|d| {
+                vec![
+                    d.name.clone().unwrap_or_else(|| "unnamed".into()),
+                    d.kind.unwrap_or("other").to_string(),
+                    fmt::yes(d.enabled).to_string(),
+                    match d.address {
+                        Some((0, b, dv, f)) => format!("{b}:{dv}.{f}"),
+                        Some((seg, b, dv, f)) => format!("{seg}:{b}:{dv}.{f}"),
+                        None => "not reported".into(),
+                    },
+                ]
+            })
+            .collect();
+        sections.push(
+            Section::new("Built-in devices").table(Table::new(
+                vec![
+                    Column::new("Device"),
+                    Column::new("Kind"),
+                    Column::new("On"),
+                    Column::new("Bus:dev.fn"),
+                ],
+                rows,
+            )),
+        );
+    }
+
+    // ---- The PC and its case ----
+    let sys = f.system.clone().unwrap_or_default();
+    sections.push(
+        Section::new("PC")
+            .row(row("Maker", sys.maker.clone(), why))
+            .row(row("Model", sys.product.clone(), why))
+            .row(row("Version", sys.version.clone(), why))
+            .row(row("Family", sys.family.clone(), why))
+            .row(row("SKU", sys.sku.clone(), why).hint("The maker's number for this exact configuration."))
+            .row(private_row("Serial number", sys.serial.clone(), why))
+            .row(
+                private_row("UUID", sys.uuid.clone(), why)
+                    .hint("A number the firmware gives this PC alone."),
+            )
+            .row(row("Woke up by", s(sys.wake), why).hint("What last turned the PC on.")),
+    );
+    let c = f.chassis.clone().unwrap_or_default();
+    sections.push(
+        Section::new("Case")
+            .row(row("Type", s(c.kind), why))
+            .row(row("Maker", c.maker.clone(), why))
+            .row(row("Version", c.version.clone(), why))
+            .row(private_row("Serial number", c.serial.clone(), why))
+            .row(private_row("Asset tag", c.asset_tag.clone(), why))
+            .row(row("SKU", c.sku.clone(), why))
+            .row(Row::new("Lock", if c.lock { "present" } else { "none reported" }))
+            .row(row("At power-on", s(c.boot_state), why))
+            .row(row("Power supply at power-on", s(c.power_state), why))
+            .row(row("Cooling at power-on", s(c.thermal_state), why))
+            .row(row("Security", s(c.security), why))
+            .row(row("Height", c.height.map(|h| format!("{h} U")), why))
+            .row(row("Power cords", c.cords.map(|n| n.to_string()), why)),
+    );
+
+    // ---- Sensors ----
+    sections.push(
+        Section::new("Sensors")
+            .row(Row::missing("Fans", NEEDS_DRIVER).hint(
+                "Fan speeds, board temperatures and voltages are read from the board's monitoring chip, which needs a hardware driver.",
+            ))
+            .row(Row::missing("Board temperatures", NEEDS_DRIVER))
+            .row(Row::missing("Voltages", NEEDS_DRIVER)),
+    );
+
+    Page {
+        id: "motherboard".into(),
+        title: "Motherboard".into(),
+        sections,
+    }
+}
