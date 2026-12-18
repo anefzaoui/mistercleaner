@@ -691,3 +691,27 @@ pub fn show_focus_marks(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(Id::unique("mcl-keyboard-in-use"), true));
 }
 
+/// The rows the wheel `events` scroll: Windows' lines per notch (`lines`; `None`: a page per
+/// notch, Windows' "one screen at a time"), a page per page, and points as rows for a touchpad.
+/// With Ctrl or Shift held the wheel does something else, not this.
+pub fn wheel_rows(events: &[Event], lines: Option<f32>, page: usize, row_h: f32) -> f32 {
+    let page = page as f32;
+    let notch = lines.unwrap_or(page);
+    events
+        .iter()
+        .map(|e| match e {
+            Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+                ..
+            } if !(modifiers.ctrl || modifiers.command || modifiers.shift) => match unit {
+                egui::MouseWheelUnit::Line => -delta.y * notch,
+                egui::MouseWheelUnit::Page => -delta.y * page,
+                egui::MouseWheelUnit::Point => -delta.y / row_h,
+            },
+            _ => 0.0,
+        })
+        .sum()
+}
+
