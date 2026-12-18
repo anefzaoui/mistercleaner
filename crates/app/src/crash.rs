@@ -618,7 +618,7 @@ mod tests {
         let mut now = from;
         while now < from + ms {
             now += STEP;
-            if let Some(s) = w.tick(now, stretch) {
+            if let Some(s) = w.tick(now, stretch, false) {
                 return Some((now, s));
             }
         }
@@ -640,9 +640,9 @@ mod tests {
         let mut now = 0;
         for frame in 0..100u64 {
             now += STEP;
-            assert_eq!(w.tick(now, now - 200 + 1), None, "frame {frame}");
+            assert_eq!(w.tick(now, now - 200 + 1, false), None, "frame {frame}");
             now += STEP;
-            assert_eq!(w.tick(now, 0), None);
+            assert_eq!(w.tick(now, 0, false), None);
         }
     }
 
@@ -651,10 +651,14 @@ mod tests {
     #[test]
     fn a_sleep_in_a_frame_is_no_freeze() {
         let mut w = Watch::new(0);
-        assert_eq!(w.tick(STEP, 1), None);
+        assert_eq!(w.tick(STEP, 1, false), None);
         // An hour asleep in the middle of the frame.
         let woke = STEP + 3_600_000;
-        assert_eq!(w.tick(woke, 1), None, "the sleep was taken for a freeze");
+        assert_eq!(
+            w.tick(woke, 1, false),
+            None,
+            "the sleep was taken for a freeze"
+        );
         // Still stuck well after the wake: that one is a freeze, counted from the wake.
         let (at, secs) = run(&mut w, woke, 20_000, 1).expect("a freeze after the wake");
         assert!(at >= woke + FREEZE, "{at}");
