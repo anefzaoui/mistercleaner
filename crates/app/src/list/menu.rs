@@ -79,3 +79,102 @@ pub(super) enum Menu {
     Picked(Command),
 }
 
+/// Draws the open menu with `items` and runs its keys and clicks.
+pub(super) fn show(ui: &Ui, id: Id, open: &mut Open, items: &[Command]) -> Menu {
+    let t = theme::get();
+    let (escape, up, down, enter) = ui.input_mut(|i| {
+        (
+            i.consume_key(egui::Modifiers::NONE, Key::Escape),
+            i.consume_key(egui::Modifiers::NONE, Key::ArrowUp),
+            i.consume_key(egui::Modifiers::NONE, Key::ArrowDown),
+            i.consume_key(egui::Modifiers::NONE, Key::Enter)
+                || i.consume_key(egui::Modifiers::NONE, Key::Space),
+        )
+    });
+    if escape || items.is_empty() {
+        return Menu::Closed;
+    }
+    let n = items.len();
+    if down {
+        open.hi = Some(open.hi.map_or(0, |h| (h + 1) % n));
+    }
+    if up {
+        open.hi = Some(open.hi.map_or(n - 1, |h| (h + n - 1) % n));
+    }
+    if enter && let Some(h) = open.hi {
+        return Menu::Picked(items[h]);
+    }
+    let label_w = items
+        .iter()
+        .map(|c| text::width(ui, c.label(), UI))
+        .fold(0.0, f32::max);
+    let keys_w = items
+        .iter()
+        .map(|c| text::width(ui, c.shortcut(), UI))
+        .fold(0.0, f32::max);
+    let w = (LEFT + label_w + if keys_w > 0.0 { GAP + keys_w } else { 0.0 } + RIGHT).ceil();
+    let size = vec2(w + 2.0 * PAD, n as f32 * ITEM_H + 2.0 * PAD);
+    // Inside the window: moved left or up where it would cross the right or bottom edge.
+    let screen = ui.ctx().content_rect();
+    let at = pos2(
+        open.at.x.min(screen.right() - size.x).max(screen.left()),
+        open.at.y.min(screen.bottom() - size.y).max(screen.top()),
+    );
+    let rect = Rect::from_min_size(at, size);
+    open.rect = Some(rect);
+    let mut picked = None;
+    egui::Area::new(id.with("menu"))
+        .order(Order::Foreground)
+        .fixed_pos(at)
+        .show(ui.ctx(), |ui| {
+            ui.allocate_exact_size(size, Sense::hover());
+            let fill = |r: Rect, c| crate::widgets::fill_px(ui, r, c);
+            fill(rect, t.border);
+            fill(rect.shrink(1.0), t.content_bg);
+            for (k, c) in items.iter().enumerate() {
+                let item = Rect::from_min_size(
+                    pos2(at.x + PAD, at.y + PAD + k as f32 * ITEM_H),
+                    vec2(w, ITEM_H),
+                );
+                let resp = ui.interact(item, id.with(("menu-item", k)), Sense::click());
+                if resp.hovered() {
+                    open.hi = Some(k);
+                }
+                if resp.clicked() {
+                    picked = Some(*c);
+                }
+                let lit = open.hi == Some(k);
+                let (fg, dim, bg) = if lit {
+                    (t.select_text, t.select_text, t.select)
+                } else {
+                    (t.text, t.text_dim, t.content_bg)
+                };
+                if lit {
+                    fill(item, bg);
+                }
+                text::draw(
+                    ui,
+                    pos2(item.left() + LEFT, item.top() + 4.0),
+                    c.label(),
+                    UI,
+                    fg,
+                    bg,
+                );
+                if !c.shortcut().is_empty() {
+                    text::draw_right(
+                        ui,
+                        item.right() - RIGHT,
+                        item.top() + 4.0,
+                        c.shortcut(),
+                        UI,
+                        dim,
+                        bg,
+                    );
+                }
+            }
+        });
+    match picked {
+        Some(c) => Menu::Picked(c),
+        None => Menu::Stays,
+    }
+}
