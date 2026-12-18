@@ -1364,6 +1364,31 @@ mod tests {
         assert!(st.custom_lists[0].scroll > 0, "the tree didn't scroll");
     }
 
+    /// A finished Analyze with four findings: sizes whose text sorts differently from their
+    /// bytes, and a row whose code isn't written yet.
+    fn analyzed() -> PageState {
+        let finding = |label: &str, bytes: u64, files: u64, not_yet: bool| Finding {
+            label: label.to_string(),
+            files,
+            bytes,
+            registry: 0,
+            skipped: 0,
+            not_yet,
+        };
+        let mut st = PageState::default();
+        st.custom.run = Run::Done(Report {
+            findings: vec![
+                finding("b - nine KB", 9 * 1024, 2, false),
+                finding("C - not yet", 0, 0, true),
+                finding("a - ten bytes", 10, 1, false),
+                finding("d - 1.5 MB", 1_572_864, 30, false),
+            ],
+            stopped: None,
+            elapsed: std::time::Duration::from_millis(100),
+        });
+        st
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
