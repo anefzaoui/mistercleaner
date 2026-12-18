@@ -256,3 +256,13 @@ fn through(parts: &Parts, n: usize) -> SysResult<OwnedHandle> {
     }
     Ok(here)
 }
+
+/// The entry at `parts` itself, reached as [`through`] reaches its folder and opened in it as
+/// `last` says (a link at it opened as the link).
+fn reach(parts: &Parts, last: &Relative<'_>) -> SysResult<OwnedHandle> {
+    let name = parts
+        .name()
+        .ok_or_else(|| invalid("a drive's own folder"))?;
+    let folder = through(parts, parts.names.len() - 1)?;
+    open_in(&folder, name, last)
+}
