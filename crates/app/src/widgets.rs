@@ -86,6 +86,12 @@ pub fn list_header_back(ui: &Ui, r: Rect) {
         ],
         Stroke::new(1.0, t.border),
     );
+}
+
+/// A list header's titles, columns `(title, width)`, and the divider after each column.
+pub fn list_header_titles(ui: &Ui, r: Rect, cols: &[(&str, f32)]) {
+    let t = theme::get();
+    let p = ui.painter();
     let mut x = r.min.x;
     for (title, w) in cols {
         p.text(
