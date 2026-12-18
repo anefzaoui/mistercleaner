@@ -453,6 +453,7 @@ mod tests {
             ("label", t.panel_dim, t.content_bg, 4.5),
             ("label, hovered", t.panel_dim, t.left_bg, 4.5),
             ("value", t.panel_text, t.content_bg, 4.5),
+            ("value, hovered", t.panel_text, t.left_bg, 4.5),
             ("link", t.group_text, t.content_bg, 4.5),
             ("section heading", t.text, t.left_bg, 4.5),
             ("chip, on", t.text, t.tint, 4.5),
