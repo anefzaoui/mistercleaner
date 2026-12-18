@@ -2017,6 +2017,39 @@ pub mod icon {
         }
     }
 
+    /// The file at `path`, opened to be read, only when it is a plain file (never a link itself,
+    /// a link not followed) whose path as Windows gives it for the open handle (its final path,
+    /// every link on its way resolved) is under `root`, a folder's final path ([`real_dir`]).
+    /// The check is made on the handle the caller then reads from, so a link swapped in at any
+    /// time before the open leads out of `root` and is refused; while it is open, others may
+    /// only read the file (it can't be changed, renamed or removed meanwhile).
+    pub fn open_under(root: &Path, path: &Path) -> Option<std::fs::File> {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_READ_DATA, FILE_SHARE_READ};
+        let h = super::open_entry_for(path, FILE_READ_DATA, FILE_SHARE_READ).ok()?;
+        if !plain_file(&h) {
+            return None;
+        }
+        let real = super::final_path(&h).ok()?;
+        real.starts_with(root).then(|| std::fs::File::from(h))
+    }
+
+    /// Whether the entry open as `h` is a plain file: not a link (a junction, symbolic link or
+    /// mount point) nor a folder.
+    fn plain_file(h: &std::os::windows::io::OwnedHandle) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+            GetFileInformationByHandle,
+        };
+        // SAFETY: a plain structure, all zeros until the call fills it.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: an open handle; `info` outlives the call.
+        if unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) } == 0 {
+            return false;
+        }
+        info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) == 0
+    }
+
     /// Whether drive `letter` is on this PC (a fixed, removable, optical or RAM disk): never a
     /// network drive, whose files would be read from another computer.
     pub fn is_local_drive(letter: char) -> bool {
