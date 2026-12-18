@@ -918,16 +918,29 @@ struct Entry {
     bytes: usize,
 }
 
+/// An item's sources, once its `Known` is resolved on the loader's thread.
+struct Chain {
+    sources: Option<Arc<Vec<Source>>>,
+    used: u64,
+}
+
+/// The loader thread's work: an item to resolve, or one icon to read.
+enum Job {
+    Resolve(Known),
+    Load(Key),
+}
+
 #[derive(Default)]
 struct State {
     entries: HashMap<Key, Entry>,
-    queue: VecDeque<Key>,
+    chains: HashMap<Known, Chain>,
+    queue: VecDeque<Job>,
     bytes: usize,
     clock: u64,
     worker: bool,
-    ctx: Option<egui::Context>,
-    /// Reads done, for the tests.
+    /// Reads and resolves done, for the tests.
     loads: u64,
+    resolves: u64,
 }
 
 struct Shared {
@@ -942,7 +955,8 @@ pub struct Loader {
     load: fn(&Source, u32) -> Option<Pixels>,
     /// The most bytes of pixels kept; the least recently used go first.
     budget: usize,
-    /// The most entries kept (sources without an icon cost no pixels, but are bounded too).
+    /// The most icons kept, and the most items' sources (an icon a source doesn't have costs no
+    /// pixels, but is bounded too).
     max_entries: usize,
 }
 
@@ -1141,14 +1155,15 @@ fn work(
     }
 }
 
-/// Drops the least recently used read entries until the pixels fit `budget` and the entries
-/// `max_entries`; never one still loading, nor `keep` (just read, about to be drawn).
-fn evict(s: &mut State, budget: usize, max_entries: usize, keep: &Key) {
+/// Drops the least recently used read icons until their pixels fit `budget` and their number
+/// `max_entries`, and the least recently used resolved items over `max_entries`; never one
+/// still being read, nor `keep` (just read, about to be drawn).
+fn evict(s: &mut State, budget: usize, max_entries: usize, keep: Option<&Key>) {
     while s.bytes > budget || s.entries.len() > max_entries {
         let oldest = s
             .entries
             .iter()
-            .filter(|(k, e)| !matches!(e.slot, Slot::Loading) && *k != keep)
+            .filter(|(k, e)| !matches!(e.slot, Slot::Loading) && Some(*k) != keep)
             .min_by_key(|(_, e)| e.used)
             .map(|(k, _)| k.clone());
         let Some(k) = oldest else {
@@ -1157,6 +1172,18 @@ fn evict(s: &mut State, budget: usize, max_entries: usize, keep: &Key) {
         if let Some(e) = s.entries.remove(&k) {
             s.bytes -= e.bytes;
         }
+    }
+    while s.chains.len() > max_entries {
+        let oldest = s
+            .chains
+            .iter()
+            .filter(|(_, c)| c.sources.is_some())
+            .min_by_key(|(_, c)| c.used)
+            .map(|(k, _)| k.clone());
+        let Some(k) = oldest else {
+            break;
+        };
+        s.chains.remove(&k);
     }
 }
 
