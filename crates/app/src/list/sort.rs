@@ -199,10 +199,13 @@ mod tests {
             .collect()
     }
 
+    /// A text's key from Windows, or none.
+    type OsKey = fn(&str) -> Option<Vec<u8>>;
+
     /// Ours, and Windows' with the rules that are the same on every PC (not the user's
     /// language, which a test can't count on).
-    fn both_keys() -> Vec<fn(&str) -> Option<Vec<u8>>> {
-        let ours: fn(&str) -> Option<Vec<u8>> = |_| None;
+    fn both_keys() -> Vec<OsKey> {
+        let ours: OsKey = |_| None;
         #[cfg(windows)]
         return vec![ours, invariant];
         #[cfg(not(windows))]
