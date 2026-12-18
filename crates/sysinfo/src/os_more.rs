@@ -965,7 +965,11 @@ pub fn update_rows(m: &More, updates: Got<'_, Result<UpdateTimes, WmiError>>, at
     ]
 }
 
-/// Languages installed, the user's input languages, code pages and region.
+/// A list that tells where the PC or its owner is (languages and keyboards name countries):
+/// hidden with the identifying details, its count left ("3 [hidden]").
+fn by_place(label: &str, list: &[String], join: &str) -> Row {
+    Row::new(label, list.join(join)).private_as(format!("{} {}", list.len(), crate::copy::HIDDEN))
+}
 pub fn language_rows(m: &More) -> Vec<Row> {
     vec![
         if m.ui_languages.is_empty() {
