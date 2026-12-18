@@ -13,8 +13,8 @@
 //!   links).
 //! - **The engine's folder** is checked from `%ProgramData%` down, made where it is missing, and
 //!   held open for the engine's life ([`System::secure_dir`]).
-//! - **Restore points** go through `SRSetRestorePointW` (srclient.dll, loaded at run time), and one
-//!   is reported only when System Restore's own list has it.
+//! - **Restore points** are asked of System Restore through WMI (`SystemRestore`), and one is
+//!   reported only when System Restore's own list has it, new, with its description.
 //!
 //! Services, scheduled tasks and app removal are not supported yet: they answer
 //! [`ErrorKind::Unsupported`], so the engine refuses those changes in the preview. Their own

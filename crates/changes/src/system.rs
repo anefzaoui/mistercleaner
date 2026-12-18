@@ -466,13 +466,14 @@ pub trait System {
 
     // ---- Restore points ----
 
-    /// Creates a restore point of the system drive (`SRSetRestorePointW`,
-    /// `BEGIN_SYSTEM_CHANGE` then `END_SYSTEM_CHANGE`, type `MODIFY_SETTINGS`) and returns its
-    /// sequence number. System Restore off is [`ErrorKind::Disabled`]. Windows 8 and later make
-    /// at most one restore point a day unless
+    /// Creates a restore point of the system drive (WMI's `SystemRestore.CreateRestorePoint`,
+    /// type `MODIFY_SETTINGS`, `BEGIN_SYSTEM_CHANGE`; calling `SRSetRestorePointW` in-process
+    /// needs process-wide COM security first, or Windows 10 numbers a point it never makes) and
+    /// returns its sequence number. System Restore off is [`ErrorKind::Disabled`]. Windows 8 and
+    /// later make at most one restore point a day unless
     /// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\SystemRestorePointCreationFrequency`
     /// says otherwise: an implementation must not report a point it didn't make (it compares the
-    /// newest point System Restore lists before and after). It returns [`ErrorKind::Other`] then,
+    /// points System Restore lists before and after, by number and description). It returns [`ErrorKind::Other`] then,
     /// with "Windows made no new restore point (one a day)" as detail, and the caller decides.
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
 }
