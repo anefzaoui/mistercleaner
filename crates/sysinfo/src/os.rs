@@ -851,7 +851,9 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
                 Some(Hotfix {
                     id: get(r, "HotFixID").and_then(Wmi::text)?,
                     kind: get(r, "Description").and_then(Wmi::text),
-                    installed: get(r, "InstalledOn").and_then(Wmi::text),
+                    installed: get(r, "InstalledOn")
+                        .and_then(Wmi::text)
+                        .map(|t| hotfix_date(&t)),
                 })
             })
             .collect()
