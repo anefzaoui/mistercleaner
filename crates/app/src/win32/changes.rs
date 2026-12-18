@@ -1759,3 +1759,18 @@ fn file_rights(mask: u32) -> u32 {
     }
     out
 }
+
+/// A SID as text (`S-1-5-…`).
+///
+/// # Safety
+/// `sid` is a valid SID, alive for the call.
+unsafe fn sid_text(sid: windows_sys::Win32::Security::PSID) -> SysResult<String> {
+    use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let mut s = std::ptr::null_mut();
+    // SAFETY: as the caller promises; `s` receives a LocalAlloc'd string.
+    if unsafe { ConvertSidToStringSidW(sid, &mut s) } == 0 {
+        return Err(last_error("a SID couldn't be read"));
+    }
+    // SAFETY: the string just allocated, used only here.
+    Ok(unsafe { super::take_local_string(s) })
+}
