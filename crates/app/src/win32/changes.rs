@@ -80,3 +80,18 @@ fn changed(why: &str) -> SysError {
 fn invalid(why: &str) -> SysError {
     SysError::new(ErrorKind::Invalid, why.to_owned())
 }
+
+// ---- Paths: a full path as its volume's root and the names below it ----
+
+/// A full path as the walks use it: its volume's root (`C:\`, `\\server\share\`,
+/// `\\?\Volume{…}\`), opened by its text, and each name below it, looked up one at a time.
+#[derive(Debug, Clone, PartialEq)]
+struct Parts {
+    root: PathBuf,
+    /// The root as a `\\?\` path's start (`\\?\C:\`, `\\?\UNC\server\share\`): paths written
+    /// out from the parts are taken as they are, never shortened or rewritten again.
+    verbatim_root: String,
+    names: Vec<OsString>,
+}
+
+impl Parts {
