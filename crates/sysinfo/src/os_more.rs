@@ -970,6 +970,19 @@ pub fn update_rows(m: &More, updates: Got<'_, Result<UpdateTimes, WmiError>>, at
 fn by_place(label: &str, list: &[String], join: &str) -> Row {
     Row::new(label, list.join(join)).private_as(format!("{} {}", list.len(), crate::copy::HIDDEN))
 }
+
+/// A locale ("fr-FR: French (France)") hidden: its language without the country ("French
+/// ([hidden])"); a bare code ("fr-FR") is hidden whole.
+pub fn locale_hidden(v: &str) -> String {
+    let hidden = crate::copy::HIDDEN;
+    match v.split_once(": ") {
+        Some((_, name)) => match name.split_once(" (") {
+            Some((language, _)) => format!("{language} ({hidden})"),
+            None => name.to_string(),
+        },
+        None => hidden.to_string(),
+    }
+}
 pub fn language_rows(m: &More) -> Vec<Row> {
     vec![
         if m.ui_languages.is_empty() {
