@@ -39,3 +39,12 @@ fn elevated() {
 fn system_drive() -> String {
     std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
 }
+
+/// A key of this run under `HKLM\SOFTWARE\MisterCleanerTest`, in `view`.
+fn hklm_key(view: RegView) -> RegKey {
+    RegKey::new(
+        RegRoot::LocalMachine,
+        &format!(r"SOFTWARE\MisterCleanerTest\{}", unique()),
+    )
+    .in_view(view)
+}
