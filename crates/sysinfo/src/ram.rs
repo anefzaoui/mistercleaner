@@ -294,6 +294,7 @@ fn overview(f: &RamFacts) -> Section {
         Row::missing("Slots", why)
     } else {
         Row::new("Slots", format!("{} of {} used", filled.len(), count))
+            .bar(filled.len() as f32 / count as f32)
             .hint("Memory slots on the board, and how many hold a module.")
     });
     s = s.row(match channels(&filled) {
