@@ -243,3 +243,41 @@ fn an_item_swapped_for_a_junction_after_the_preview_is_left() {
     assert_eq!(std::fs::read(real.join("a.txt")).unwrap(), b"alpha");
     assert_eq!(files_in(engine.holding_dir()), Vec::<PathBuf>::new());
 }
+
+#[test]
+fn a_folder_above_swapped_for_a_junction_during_the_move_is_never_entered() {
+    let w = World::new();
+    w.fill();
+    let decoy = w.root().join("decoy");
+    std::fs::create_dir_all(decoy.join("item")).unwrap();
+    std::fs::write(decoy.join("item").join("bait.txt"), b"bait").unwrap();
+    let (mut engine, _) = Engine::open(w.system(), w.config()).expect("engine opens");
+    let preview = engine.preview(
+        "Test",
+        vec![Change::Remove {
+            path: w.work().join("item"),
+            root: None,
+        }],
+    );
+    let (work, moved, target) = (w.work(), w.root().join("work-real"), decoy.clone());
+    let mut swapped = false;
+    engine.system_mut().hook = Some(Box::new(move |what: &str, _: &Path| {
+        if what == "move_path" && !swapped {
+            swapped = true;
+            std::fs::rename(&work, &moved).unwrap();
+            junction(&work, &target);
+        }
+    }));
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    engine.system_mut().hook = None;
+    assert!(report.done.is_empty(), "{report:?}");
+    assert_eq!(
+        std::fs::read(decoy.join("item").join("bait.txt")).unwrap(),
+        b"bait"
+    );
+    assert_eq!(
+        std::fs::read(w.root().join("work-real").join("item").join("a.txt")).unwrap(),
+        b"alpha"
+    );
+    assert_eq!(files_in(engine.holding_dir()), Vec::<PathBuf>::new());
+}
