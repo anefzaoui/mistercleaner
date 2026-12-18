@@ -193,6 +193,8 @@ pub fn package_version(name: &str, family: &str) -> Option<String> {
 }
 
 const WSA: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid";
+/// Its package family: `Repository\Families\<family>`'s subkeys are its installed packages.
+const WSA_FAMILY: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid_8wekyb3d8bbwe";
 
 /// Reads every quick fact of [`More`].
 pub fn read(sys: &impl OsSystem) -> More {
