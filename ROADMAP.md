@@ -49,7 +49,9 @@ changelog says.
   - 🔄 Every program, browser, device and Windows item MCL lists shows its own icon, our own drawings only where the system has none ([#87](https://github.com/anefzaoui/mistercleaner/issues/87))
     - ✅ The icon source layer: programs' files, the shell, stock icons, devices, packaged apps and browser extensions, read in the background and cached by size; Windows 7 to 11
     - ✅ With the first page that draws its items' icons, the source layer's module-wide `expect(dead_code)` is taken out (the drives' stock icons keep one of their own until System Info lists drives)
-    - 📋 Custom Clean's lists (after [#81](https://github.com/anefzaoui/mistercleaner/pull/81)), then Uninstall and Startup, System Info's lists and the rest
+    - ✅ Custom Clean's lists: each browser's and program's own icon on the Applications tab, Windows' own programs and items on the Windows tab
+    - ✅ Files read for icons are checked where they really are, on the handle they are read from; a browser extension's folder must be its profile's own
+    - 📋 Uninstall and Startup, System Info's lists and the rest
 
 ## Later
 
