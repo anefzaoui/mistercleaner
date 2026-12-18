@@ -280,3 +280,300 @@ fn usage(f: Got<'_, RamFacts>, now: Option<&Live>) -> Section {
     }
     s
 }
+
+/// The slots, channels, speed and the arrays' limits.
+fn overview(f: &RamFacts) -> Section {
+    let why = if f.has_table { NOT_REPORTED } else { NO_TABLE };
+    let mut s = Section::new("Slots and channels");
+    let filled = f.filled();
+    let count = f.slot_count();
+    s = s.row(if count == 0 {
+        Row::missing("Slots", why)
+    } else {
+        Row::new(
+            "Slots",
+            format!("{} of {} used", filled.len(), count),
+        )
+        .hint("Memory slots on the board, and how many hold a module.")
+    });
+    s = s.row(match channels(&filled) {
+        Some(n) => Row::new("Channels", format!("{} (inferred from the slot names)", channel_mode(n)))
+            .hint("Modules on separate channels work side by side, so memory is faster. Read from the board's names for the slots, which most boards follow."),
+        None => Row::missing("Channels", "the board's slot names don't say"),
+    });
+    let mods: Vec<Module> = filled.iter().map(|m| (*m).clone()).collect();
+    s = s.row(summary::modules_row(&mods));
+    let arrays = f.system_arrays();
+    let max: u64 = arrays.iter().filter_map(|a| a.max_capacity).sum();
+    s = s.row(if max > 0 {
+        Row::new("Most it takes", format!("{} (as the firmware declares it)", fmt::bytes(max)))
+            .hint("The most memory the board says it supports; firmware is sometimes wrong here.")
+    } else {
+        Row::missing("Most it takes", why)
+    });
+    let ecc: Vec<&str> = arrays.iter().filter_map(|a| a.correction).collect();
+    s = s.row(match ecc.first() {
+        Some(c) => Row::new("Error correction", (*c).to_string())
+            .hint("ECC memory finds and fixes bit errors; most PCs have none."),
+        None => Row::missing("Error correction", why),
+    });
+    let forms: Vec<&str> = {
+        let mut v: Vec<&str> = filled.iter().filter_map(|m| m.form).collect();
+        v.dedup();
+        v
+    };
+    s = s.row(if forms.is_empty() {
+        Row::missing("Form factor", why)
+    } else {
+        Row::new("Form factor", forms.join(", "))
+            .hint("DIMM: desktop modules. SODIMM: the smaller laptop modules.")
+    });
+    for (n, a) in arrays.iter().enumerate().skip(1) {
+        s = s.row(Row::new(
+            format!("Memory array {}", n + 1),
+            format!(
+                "{}, {}",
+                a.location.unwrap_or("unknown place"),
+                fmt::count(a.slots.unwrap_or(0) as usize, "slot", "slots")
+            ),
+        ));
+    }
+    s
+}
+
+/// The modules, one table row per slot (filled or not), in two tables: what each is, then its
+/// speed and maker. The serial numbers are identifying cells.
+fn modules(f: &RamFacts) -> Vec<Section> {
+    let slots = f.slots();
+    if slots.is_empty() {
+        let why = if f.has_table { NOT_REPORTED } else { NO_TABLE };
+        return vec![Section::new("Modules").row(Row::missing("Modules", why))];
+    }
+    let nr = || "not reported".to_string();
+    let name = |m: &Module, n: usize| m.slot.clone().unwrap_or_else(|| format!("Slot {}", n + 1));
+    let mut what = Vec::new();
+    let mut speed = Vec::new();
+    let mut icons = Vec::new();
+    let mut private = Vec::new();
+    for (n, m) in slots.iter().enumerate() {
+        icons.push(m.size.is_some().then(|| icon::MEMORY.to_string()));
+        if m.size.is_none() {
+            what.push(vec![
+                name(m, n),
+                m.bank.clone().unwrap_or_else(nr),
+                "empty".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ]);
+            speed.push(vec![name(m, n), "empty".into(), String::new(), String::new(), String::new(), String::new()]);
+            continue;
+        }
+        what.push(vec![
+            name(m, n),
+            m.bank.clone().unwrap_or_else(nr),
+            m.size.map(fmt::bytes).unwrap_or_else(nr),
+            m.kind.map(String::from).unwrap_or_else(nr),
+            m.form.map(String::from).unwrap_or_else(nr),
+            m.rank.map(|r| r.to_string()).unwrap_or_else(nr),
+            m.voltage.map(volts).unwrap_or_else(nr),
+        ]);
+        let mts = |v: Option<u32>| v.map(|s| format!("{s} MT/s")).unwrap_or_else(nr);
+        if m.serial.is_some() {
+            private.push((speed.len(), 5));
+        }
+        speed.push(vec![
+            name(m, n),
+            mts(m.configured_speed),
+            mts(m.speed),
+            maker(m).unwrap_or_else(nr),
+            m.part_number.clone().unwrap_or_else(nr),
+            m.serial.clone().unwrap_or_else(nr),
+        ]);
+    }
+    let mut speed_table = Table::new(
+        vec![
+            Column::new("Slot"),
+            Column::new("Speed").right().hint("The speed it runs at now."),
+            Column::new("Rated").right().hint("The speed the module is made for (its standard profile)."),
+            Column::new("Maker"),
+            Column::new("Part number"),
+            Column::new("Serial number"),
+        ],
+        speed,
+    )
+    .icons(icons.clone());
+    for (r, c) in private {
+        speed_table = speed_table.private_cell(r, c);
+    }
+    vec![
+        Section::new("Modules").table(
+            Table::new(
+                vec![
+                    Column::new("Slot"),
+                    Column::new("Bank").hint("The board's name for the bank or channel the slot is on."),
+                    Column::new("Size").right(),
+                    Column::new("Type"),
+                    Column::new("Form"),
+                    Column::new("Ranks").right().hint("Sets of chips on the module that work in turn."),
+                    Column::new("Voltage").right(),
+                ],
+                what,
+            )
+            .icons(icons),
+        ),
+        Section::new("Speed and maker").table(speed_table),
+    ]
+}
+
+/// One filled module's every field.
+fn module_section(m: &Module, n: usize) -> Section {
+    let title = match &m.slot {
+        Some(s) => format!("Module in {s}"),
+        None => format!("Module {}", n + 1),
+    };
+    let row = |label: &str, v: Option<String>| match v {
+        Some(v) => Row::new(label, v),
+        None => Row::missing(label, NOT_REPORTED),
+    };
+    let width = match (m.total_width, m.data_width) {
+        (Some(t), Some(d)) if t > d => Some(format!("{t} bits ({d} data + {} for error correction)", t - d)),
+        (_, Some(d)) => Some(format!("{d} bits")),
+        (Some(t), None) => Some(format!("{t} bits")),
+        (None, None) => None,
+    };
+    let mut s = Section::new(title)
+        .row(row("Slot", m.slot.clone()).icon(icon::MEMORY))
+        .row(row("Bank", m.bank.clone()))
+        .row(row("Size", m.size.map(fmt::bytes)))
+        .row(row("Type", m.kind.map(String::from)))
+        .row(row(
+            "Type detail",
+            (!m.detail.is_empty()).then(|| m.detail.join(", ")),
+        ).hint("Unbuffered: ordinary PC memory. Registered: server memory with a buffer chip."))
+        .row(row("Form factor", m.form.map(String::from)))
+        .row(row("Speed now", m.configured_speed.map(|v| speed_text(v, m.kind))).hint(
+            "The speed the firmware set: MT/s are transfers per second, two per clock tick.",
+        ))
+        .row(row("Rated speed", m.speed.map(|v| speed_text(v, m.kind))).hint(
+            "The speed the module is made for (a faster profile, XMP or EXPO, may be set in the firmware).",
+        ))
+        .row(row("Maker", maker(m)))
+        .row(row("Part number", m.part_number.clone()))
+        .row(match &m.serial {
+            Some(v) => Row::new("Serial number", v.clone()).private(),
+            None => Row::missing("Serial number", NOT_REPORTED),
+        })
+        .row(match &m.asset_tag {
+            Some(v) => Row::new("Asset tag", v.clone()).private(),
+            None => Row::missing("Asset tag", NOT_REPORTED),
+        })
+        .row(row("Ranks", m.rank.map(rank_text)))
+        .row(row("Width", width))
+        .row(row("Voltage", m.voltage.map(volts)))
+        .row(row(
+            "Voltage range",
+            match (m.voltage_min, m.voltage_max) {
+                (Some(a), Some(b)) if a != b => Some(format!("{} to {}", volts(a), volts(b))),
+                (Some(a), _) | (None, Some(a)) => Some(volts(a)),
+                (None, None) => None,
+            },
+        ));
+    if let Some(t) = m.technology {
+        s = s.row(Row::new("Technology", t));
+    }
+    if let Some(v) = &m.firmware {
+        s = s.row(Row::new("Module firmware", v.clone()));
+    }
+    if let Some(p) = m.product_id {
+        s = s.row(Row::new("Module product id", format!("{p:04X}")));
+    }
+    if let Some((b, i)) = m.controller_maker {
+        s = s.row(Row::new("Memory controller maker", jedec::name(None, Some((b, i))).unwrap_or_default()));
+    }
+    if let Some(((b, i), rev)) = m.pmic {
+        s = s.row(Row::new(
+            "Power chip (PMIC)",
+            format!("{}, revision {rev:X}", jedec::name(None, Some((b, i))).unwrap_or_default()),
+        ).hint("DDR5 modules carry their own power management chip."));
+    }
+    if let Some(((b, i), rev)) = m.rcd {
+        s = s.row(Row::new(
+            "Clock driver (RCD)",
+            format!("{}, revision {rev:X}", jedec::name(None, Some((b, i))).unwrap_or_default()),
+        ));
+    }
+    s
+}
+
+/// What only a driver can read.
+fn timings() -> Section {
+    Section::new("Timings")
+        .row(Row::missing("Timings", NEEDS_DRIVER).hint(
+            "CAS latency, tRCD, tRP and tRAS are on the module's own chip (SPD) or in the memory controller: reading them needs a hardware driver. The firmware's table has none.",
+        ))
+        .row(Row::missing("XMP / EXPO profiles", NEEDS_DRIVER).hint(
+            "Faster profiles stored on the module's chip.",
+        ))
+        .row(Row::missing("Made in", NEEDS_DRIVER))
+        .row(Row::missing("Module temperature", NEEDS_DRIVER))
+}
+
+/// The address ranges the memory answers (type 19).
+fn address_map(f: &RamFacts) -> Option<Section> {
+    if f.mapped.is_empty() {
+        return None;
+    }
+    let rows = f
+        .mapped
+        .iter()
+        .map(|m| {
+            vec![
+                format!("{:#X}", m.start),
+                format!("{:#X}", m.end),
+                fmt::bytes(m.end.saturating_sub(m.start).saturating_add(1)),
+                m.width.map_or("not reported".into(), |w| w.to_string()),
+            ]
+        })
+        .collect();
+    Some(
+        Section::new("Address map").table(Table::new(
+            vec![
+                Column::new("Start").right(),
+                Column::new("End").right(),
+                Column::new("Size").right(),
+                Column::new("Modules per row")
+                    .right()
+                    .hint("How many modules make up one row of the range (interleaving)."),
+            ],
+            rows,
+        )),
+    )
+}
+
+/// The RAM page: usage live from `now`, the rest from the facts once read.
+pub fn page(f: Got<'_, RamFacts>, now: Option<&Live>) -> Page {
+    let mut sections = vec![usage(f, now)];
+    match f.get() {
+        Some(facts) => {
+            sections.push(overview(facts));
+            sections.extend(modules(facts));
+            for (n, m) in facts.filled().iter().enumerate() {
+                sections.push(module_section(m, n));
+            }
+            sections.push(timings());
+            sections.extend(address_map(facts));
+        }
+        None => sections.push(
+            Section::new("Slots and channels")
+                .row(Row::missing("Slots", f.why()))
+                .row(Row::missing("Modules", f.why())),
+        ),
+    }
+    Page {
+        id: "ram".into(),
+        title: "RAM".into(),
+        sections,
+    }
+}
