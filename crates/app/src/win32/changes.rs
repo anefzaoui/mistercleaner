@@ -1602,3 +1602,13 @@ const DOOMED_FILE: Relative<'static> = Relative {
     attributes: 0,
     sd: None,
 };
+
+/// [`DOOMED_FILE`] for a folder (a junction is one too), also to list it.
+const DOOMED_FOLDER: Relative<'static> = Relative {
+    access: DOOMED_FILE.access | windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY,
+    share: super::SHARE_ALL,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_OPEN,
+    attributes: 0,
+    sd: None,
+};
