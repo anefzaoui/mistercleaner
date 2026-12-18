@@ -1005,3 +1005,22 @@ fn the_os_page_shows_everything_windows_says_about_itself() {
         assert!(!hidden.contains(id), "{id} not hidden:\n{hidden}");
     }
 }
+
+#[test]
+fn the_grace_time_counts_down_with_the_uptime() {
+    let f = win11_more();
+    let facts = os::read(&f);
+    let slow = os::read_slow(&f, facts.build());
+    let at = |up: u64| {
+        let l = Live {
+            uptime_s: Some(up),
+            ..live()
+        };
+        let p = os::page(Got::Read(&facts), Got::Read(&slow), Some(&l));
+        value(&p, "Licence", "Time left")
+    };
+    // Read at an hour of uptime; a day later a day less is left.
+    assert_eq!(at(3600), "10 days 0 h 0 min of the evaluation");
+    assert_eq!(at(3600 + 86_400), "9 days 0 h 0 min of the evaluation");
+    assert_eq!(at(3600 + 20 * 86_400), "0 min of the evaluation");
+}
