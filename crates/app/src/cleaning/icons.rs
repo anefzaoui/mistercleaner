@@ -1,0 +1,50 @@
+//! Each Custom Clean row's icon (#87): what the page knows of the program or Windows item a row
+//! names, as appicons.rs's [`Known`], which finds that thing's own icon on the loader's thread.
+//!
+//! - A group naming a program (Microsoft Edge, Internet Explorer, Windows Explorer, Firefox,
+//!   Google Chrome, another browser) shows the program's icon; a group of a kind (System,
+//!   Utilities, Games) keeps our drawn group icon.
+//! - An application found by its Winapp2 entry shows its own icon; a Windows item shows Windows'
+//!   own stock or program icon where one fits it (the Recycle Bin, the thumbnails).
+//! - A part of a program's group (Firefox's Cookies, a browser heading's caches) shows none: its
+//!   program's icon is above it.
+//!
+//! On a test profile (`MCL_TEST_PROFILE`) only what is in the profile is used: its files, never
+//! this PC's App Paths or Uninstall entries. Windows' own programs and items are this Windows'.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use mcl_cleaners::{Env, Item, Limits};
+
+use super::account::Account;
+use super::catalog::{self, Row};
+use crate::appicons::{self, Kind, Known, Stock};
+
+/// A program of Windows' own, by the group it names on the Windows tab.
+fn windows_group(name: &str) -> Option<Known> {
+    let program = |name: &str, kind: Kind, app_path: Option<&str>, exe: &str| Known {
+        name: name.into(),
+        kind,
+        app_path: app_path.map(Into::into),
+        exe: Some(exe.into()),
+        ..Default::default()
+    };
+    Some(match name {
+        "Microsoft Edge" => program(
+            name,
+            Kind::Browser,
+            Some("msedge.exe"),
+            r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+        ),
+        "Internet Explorer" => program(
+            name,
+            Kind::Browser,
+            Some("IEXPLORE.EXE"),
+            r"%ProgramFiles%\Internet Explorer\iexplore.exe",
+        ),
+        "Windows Explorer" => program(name, Kind::SystemTool, None, r"%SystemRoot%\explorer.exe"),
+        _ => return None,
+    })
+}
+
