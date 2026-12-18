@@ -228,17 +228,9 @@ mod tests {
     #[test]
     fn numbers_inside_names_sort_by_value() {
         // By characters: Item 1, Item 10, Item 2, Item 9.
-        let names = ["Item 10", "Item 2", "Item 9", "Item 1", "Item 100"];
-        for key in [
-            &(|id: usize, _| Key::text(names[id])) as &dyn Fn(usize, usize) -> Key,
-            &|id: usize, _| Key::Text(plain_key(names[id])),
-        ] {
-            let sorted: Vec<&str> = order(&[0, 1, 2, 3, 4], Some((0, true)), key)
-                .into_iter()
-                .map(|i| names[i])
-                .collect();
+        for os in both_keys() {
             assert_eq!(
-                sorted,
+                sorted(&["Item 10", "Item 2", "Item 9", "Item 1", "Item 100"], os),
                 ["Item 1", "Item 2", "Item 9", "Item 10", "Item 100"]
             );
         }
