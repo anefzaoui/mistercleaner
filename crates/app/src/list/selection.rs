@@ -136,3 +136,9 @@ impl Selection {
             .collect()
     }
 
+    /// The focused row's place in `rows` (as shown).
+    pub fn focus_in(&self, rows: &[usize]) -> Option<usize> {
+        self.focus.and_then(|f| rows.iter().position(|r| *r == f))
+    }
+}
+
