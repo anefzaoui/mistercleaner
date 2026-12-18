@@ -1186,15 +1186,20 @@ pub fn page(f: &BoardFacts) -> Page {
                 ]
             })
             .collect();
-        sections.push(Section::new("Built-in devices").table(Table::new(
-            vec![
-                Column::new("Device"),
-                Column::new("Kind"),
-                Column::new("On"),
-                Column::new("Bus:dev.fn"),
-            ],
-            rows,
-        )));
+        sections.push(
+            Section::new("Built-in devices").table(
+                Table::new(
+                    vec![
+                        Column::new("Device"),
+                        Column::new("Kind"),
+                        Column::new("On"),
+                        Column::new("Bus:dev.fn"),
+                    ],
+                    rows,
+                )
+                .source(FIRMWARE),
+            ),
+        );
     }
 
     // ---- The PC and its case ----
