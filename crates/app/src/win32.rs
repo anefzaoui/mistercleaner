@@ -1846,6 +1846,41 @@ fn property_u32(kind: u32, b: &[u8]) -> Option<u32> {
         .then(|| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+/// A device property's type and bytes (64 KB at most).
+fn device_property(
+    set: windows_sys::Win32::Devices::DeviceAndDriverInstallation::HDEVINFO,
+    d: &windows_sys::Win32::Devices::DeviceAndDriverInstallation::SP_DEVINFO_DATA,
+    key: &windows_sys::Win32::Foundation::DEVPROPKEY,
+) -> Option<(u32, Vec<u8>)> {
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::SetupDiGetDevicePropertyW;
+    let mut buf = vec![0u8; 512];
+    for _ in 0..2 {
+        let (mut kind, mut need) = (0u32, 0u32);
+        // SAFETY: a member of the set, a property key; `buf` has the byte size given.
+        let ok = unsafe {
+            SetupDiGetDevicePropertyW(
+                set,
+                d,
+                key,
+                &mut kind,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                &mut need,
+                0,
+            )
+        };
+        if ok != 0 {
+            buf.truncate((need as usize).min(buf.len()));
+            return Some((kind, buf));
+        }
+        if need as usize <= buf.len() || need > 1 << 16 {
+            return None;
+        }
+        buf = vec![0u8; need as usize];
+    }
+    None
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
