@@ -60,9 +60,12 @@ pub struct State {
     /// once per visit; the states the pages were built from; when System Info was last drawn.
     os: Once<OsFacts>,
     os_slow: Once<OsSlow>,
+    /// Windows Update's times, on their own: its COM object can take long, and the rest of
+    /// the slow facts don't wait for it.
+    os_updates: Once<Result<UpdateTimes, WmiError>>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
-    once_in_pages: [u8; 4],
+    once_in_pages: [u8; 5],
     drawn: Option<Instant>,
     pub view: facts::View,
 }
