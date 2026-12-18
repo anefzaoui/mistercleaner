@@ -14,6 +14,7 @@ use mcl_changes::{
 use super::super::tests::{junction, scratch};
 use super::{Parts, Rules, Win32System};
 
+mod engine;
 
 // ---- Helpers ----
 
