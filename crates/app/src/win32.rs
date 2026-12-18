@@ -5069,6 +5069,34 @@ mod tests {
         assert!(found.is_ok(), "{found:?}");
     }
 
+    /// A COM call that fails inside [`with_com`] comes back as plain data, used after COM has
+    /// ended on the thread (#108): no COM object is released past `CoUninitialize`. The class
+    /// asked for is registered nowhere, so nothing is created.
+    #[test]
+    fn a_failed_com_call_is_plain_data_after_its_scope() {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::core::{GUID, IUnknown};
+        const NOT_REGISTERED: GUID = GUID::from_u128(0x6d5a_1c3e_0b7f_4e21_9a44_7d10_8e6c_2f35);
+        let failed = std::thread::spawn(|| {
+            let got = with_com(|| {
+                // SAFETY: a COM call with its documented arguments; it fails, as the class
+                // isn't registered.
+                unsafe { CoCreateInstance::<_, IUnknown>(&NOT_REGISTERED, None, CLSCTX_INPROC_SERVER) }
+                    .map(drop)
+            });
+            // COM has ended on this thread: the error is read and dropped here.
+            let e = got.expect_err("an unregistered class");
+            let text = e.to_string();
+            drop(e);
+            text
+        })
+        .join()
+        .expect("the thread didn't crash");
+        // REGDB_E_CLASSNOTREG, with Windows' text for it.
+        assert!(failed.ends_with("(0x80040154)"), "{failed}");
+        assert!(failed.len() > "(0x80040154)".len(), "no text: {failed}");
+    }
+
     /// Windows' own version key: there on every Windows, read for its presence only.
     #[test]
     fn the_live_registry_sees_keys_and_values_without_changing_them() {
