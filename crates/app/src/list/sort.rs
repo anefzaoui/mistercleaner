@@ -130,9 +130,44 @@ mod tests {
 
     #[test]
     fn text_sorts_without_regard_to_case() {
-        let names = ["banana", "Apple", "cherry", "apricot"];
+        // A case-sensitive sort puts the capitals first: Apple, Cherry, apricot, banana.
+        let names = ["banana", "Apple", "Cherry", "apricot"];
+        for key in [
+            &(|id: usize, _| Key::text(names[id])) as &dyn Fn(usize, usize) -> Key,
+            &|id: usize, _| Key::Text(plain_key(names[id])),
+        ] {
+            assert_eq!(order(&[0, 1, 2, 3], Some((0, true)), key), [1, 3, 0, 2]);
+        }
+    }
+
+    #[test]
+    fn numbers_inside_names_sort_by_value() {
+        // By characters: Item 1, Item 10, Item 2, Item 9.
+        let names = ["Item 10", "Item 2", "Item 9", "Item 1", "Item 100"];
+        for key in [
+            &(|id: usize, _| Key::text(names[id])) as &dyn Fn(usize, usize) -> Key,
+            &|id: usize, _| Key::Text(plain_key(names[id])),
+        ] {
+            let sorted: Vec<&str> = order(&[0, 1, 2, 3, 4], Some((0, true)), key)
+                .into_iter()
+                .map(|i| names[i])
+                .collect();
+            assert_eq!(sorted, ["Item 1", "Item 2", "Item 9", "Item 10", "Item 100"]);
+        }
+    }
+
+    /// Windows' key for the user's language: an accented letter sorts with its plain one, not
+    /// after z (as its bytes would).
+    #[cfg(windows)]
+    #[test]
+    fn accented_letters_sort_with_their_plain_ones() {
+        let names = ["zebra", "Éclair", "echo", "apple", "Ecrire"];
         let key = |id: usize, _| Key::text(names[id]);
-        assert_eq!(order(&[0, 1, 2, 3], Some((0, true)), key), [1, 3, 0, 2]);
+        let sorted: Vec<&str> = order(&[0, 1, 2, 3, 4], Some((0, true)), key)
+            .into_iter()
+            .map(|i| names[i])
+            .collect();
+        assert_eq!(sorted, ["apple", "echo", "Éclair", "Ecrire", "zebra"]);
     }
 
     #[test]
