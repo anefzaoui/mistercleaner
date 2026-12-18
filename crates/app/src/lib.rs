@@ -3,6 +3,7 @@
 //! Manager's does. `main.rs` only calls it.
 
 mod app;
+mod caught;
 mod cleaning;
 #[cfg(windows)]
 mod crash;
