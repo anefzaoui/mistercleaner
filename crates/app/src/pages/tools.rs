@@ -3,10 +3,10 @@
 use egui::{Rect, Ui, pos2, vec2};
 
 use super::{bottom_bar, heading};
+use crate::list::{self, BarShow, Geometry, List, ListState};
 use crate::nav::Page;
 use crate::widgets::{self as w};
 
-pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page) {
     heading(ui, r, pg.label, "");
     let cols: &[(&str, f32)] = match pg.id {
         "uninstall" => &[
