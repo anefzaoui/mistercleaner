@@ -567,3 +567,19 @@ fn a_dump_that_keeps_failing_is_given_up() {
     assert_eq!(calls, DUMP_TRIES);
     assert!(e.ends_with(&format!("(after {DUMP_TRIES} tries)")), "{e}");
 }
+
+/// Any other failure (the app's process can't be opened, the disk is full) is the dump's at once:
+/// another try wouldn't do better.
+#[test]
+fn a_dump_that_failed_for_another_reason_isnt_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut calls = 0;
+    let e = tried(File::create(dir.path().join("dump.dmp")).unwrap(), |_| {
+        calls += 1;
+        // ERROR_ACCESS_DENIED.
+        Err(io::Error::from_raw_os_error(5))
+    })
+    .unwrap_err();
+    assert_eq!(calls, 1);
+    assert!(!e.contains("tries"), "{e}");
+}
