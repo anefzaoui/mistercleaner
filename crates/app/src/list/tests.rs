@@ -451,3 +451,25 @@ fn the_wheel_scrolls_by_windows_lines_per_notch() {
     assert_eq!(h.st.scroll, expected);
 }
 
+#[test]
+fn the_scroll_bar_shows_only_when_the_rows_dont_fit() {
+    let mut h = Harness::new(10);
+    h.frame(vec![]);
+    assert_eq!(h.painted[0].rect.right(), 200.0, "ten rows fit: no bar");
+    let mut h = Harness::new(11);
+    h.frame(vec![]);
+    assert_eq!(
+        h.painted[0].rect.right(),
+        183.0,
+        "eleven don't: the rows end at the bar"
+    );
+    let mut h = Harness::new(3);
+    h.bar = BarShow::Always;
+    h.frame(vec![]);
+    assert_eq!(
+        h.painted[0].rect.right(),
+        200.0,
+        "a bar beside the rows takes nothing"
+    );
+}
+
