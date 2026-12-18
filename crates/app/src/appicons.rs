@@ -670,9 +670,11 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
     let dir = if dir.join("manifest.json").is_file() {
         dir.to_path_buf()
     } else {
+        // Real folders only: a link among them could lead anywhere.
         std::fs::read_dir(dir)
             .ok()?
             .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| e.path())
             .filter(|p| p.join("manifest.json").is_file())
             .max_by_key(|p| version_key(&p.file_name().unwrap_or_default().to_string_lossy()))?
