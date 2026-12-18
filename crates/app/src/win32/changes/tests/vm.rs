@@ -207,3 +207,51 @@ fn vm_hklm_keys_round_trip_in_both_views_owners_included() {
         r"SOFTWARE\MisterCleanerTest",
     ));
 }
+
+#[test]
+#[ignore = "test machines only: makes the engine's folder in %ProgramData%"]
+fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
+    elevated();
+    let top = super::super::program_data().unwrap();
+    let dir = top.join("Mister Cleaner").join("changes");
+    let mut sys = Win32System::new();
+    sys.secure_dir(&dir).unwrap();
+    for made in [top.join("Mister Cleaner"), dir.clone()] {
+        let rule = sddl(&sys, &made);
+        eprintln!("{}: {rule}", made.display());
+        assert!(rule.starts_with("O:BA"), "{}: {rule}", made.display());
+        let dacl = &rule[rule.find("D:").unwrap()..];
+        assert!(
+            dacl.starts_with("D:P") && dacl.ends_with("(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"),
+            "{}: {rule}",
+            made.display()
+        );
+    }
+    // Held: not even an administrator renames it meanwhile.
+    let moved = top.join("Mister Cleaner moved");
+    assert!(std::fs::rename(top.join("Mister Cleaner"), &moved).is_err());
+    drop(sys);
+    // A folder the Users may write, and one a standard account owns, are refused.
+    let weak = top.join(format!("MisterCleanerTest-{}", unique()));
+    std::fs::create_dir(&weak).unwrap();
+    let mut sys = Win32System::new();
+    let id = id_of(&sys, &weak);
+    sys.set_file_security(
+        &weak,
+        id,
+        "O:BAG:SYD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;BU)",
+    )
+    .unwrap();
+    assert_eq!(
+        kind(sys.secure_dir(&weak.join("changes"))),
+        ErrorKind::AccessDenied
+    );
+    sys.set_file_security(&weak, id, "O:BUG:SYD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)")
+        .unwrap();
+    assert_eq!(
+        kind(sys.secure_dir(&weak.join("changes"))),
+        ErrorKind::AccessDenied
+    );
+    assert!(!weak.join("changes").exists());
+    sys.delete_tree(&weak, id).unwrap();
+}
