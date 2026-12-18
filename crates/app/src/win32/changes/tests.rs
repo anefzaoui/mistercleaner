@@ -911,3 +911,19 @@ fn a_truncation_round_trips_through_its_copy() {
     let dir_id = id_of(&sys, dir);
     assert_eq!(kind(sys.truncate_file(dir, dir_id)), ErrorKind::Invalid);
 }
+
+#[test]
+fn a_file_with_another_hard_link_is_never_emptied() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let f = s.path().join("f.txt");
+    std::fs::write(&f, b"shared").unwrap();
+    std::fs::hard_link(&f, s.path().join("g.txt")).unwrap();
+    let id = id_of(&sys, &f);
+    assert_eq!(kind(sys.truncate_file(&f, id)), ErrorKind::Changed);
+    assert_eq!(std::fs::read(&f).unwrap(), b"shared");
+    let copy = s.path().join("copy");
+    std::fs::write(&copy, b"other").unwrap();
+    assert_eq!(kind(sys.write_back(&copy, &f, id)), ErrorKind::Changed);
+    assert_eq!(std::fs::read(&f).unwrap(), b"shared");
+}
