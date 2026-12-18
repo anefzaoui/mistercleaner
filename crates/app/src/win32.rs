@@ -372,14 +372,29 @@ pub fn wheel_lines() -> Option<f32> {
     }
 }
 
-/// `s`'s sort key as the user's language sorts text (#111): letters without regard to case,
+/// Whose rules a sort key follows: the user's language (the lists), or the same on every PC
+/// (tests).
+#[derive(Clone, Copy, Debug)]
+pub enum Collation {
+    User,
+    Invariant,
+}
+
+/// `s`'s sort key as the language `by` names sorts text (#111): letters without regard to case,
 /// accented letters with their own (É with E, not after Z), and the numbers inside a name by
 /// value ("Item 2" before "Item 10"), as Explorer sorts names. Keys compare byte by byte.
 /// `LCMapStringW` has been there since Windows 2000, `SORT_DIGITSASNUMBERS` since Windows 7;
 /// `None` if Windows can't make the key.
-pub fn sort_key(s: &str) -> Option<Vec<u8>> {
+pub fn sort_key(s: &str, by: Collation) -> Option<Vec<u8>> {
     use windows_sys::Win32::Globalization::{
         LCMAP_SORTKEY, LCMapStringW, LOCALE_USER_DEFAULT, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
+    };
+    // The invariant locale, MAKELCID(LANG_INVARIANT, SORT_DEFAULT) (windows-sys has no name for
+    // it).
+    const LOCALE_INVARIANT: u32 = 0x007F;
+    let locale = match by {
+        Collation::User => LOCALE_USER_DEFAULT,
+        Collation::Invariant => LOCALE_INVARIANT,
     };
     let wide: Vec<u16> = s.encode_utf16().collect();
     if wide.is_empty() {
@@ -389,16 +404,7 @@ pub fn sort_key(s: &str) -> Option<Vec<u8>> {
     let flags = LCMAP_SORTKEY | NORM_IGNORECASE | SORT_DIGITSASNUMBERS;
     // SAFETY: the source is `len` UTF-16 units; with no destination Windows only counts the
     // key's bytes.
-    let need = unsafe {
-        LCMapStringW(
-            LOCALE_USER_DEFAULT,
-            flags,
-            wide.as_ptr(),
-            len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
+    let need = unsafe { LCMapStringW(locale, flags, wide.as_ptr(), len, std::ptr::null_mut(), 0) };
     if need <= 0 {
         return None;
     }
@@ -407,7 +413,7 @@ pub fn sort_key(s: &str) -> Option<Vec<u8>> {
     // size counts bytes for LCMAP_SORTKEY).
     let got = unsafe {
         LCMapStringW(
-            LOCALE_USER_DEFAULT,
+            locale,
             flags,
             wide.as_ptr(),
             len,
