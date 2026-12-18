@@ -503,4 +503,38 @@ mod tests {
         );
         unseen(&st.live);
     }
+
+    /// Each kind of drive letter gets the shell's stock icon for it (GENERIC_USES), a device
+    /// its own icon, a class its class's.
+    #[test]
+    fn item_keys_become_what_the_icon_layer_needs() {
+        use mcl_sysinfo::live::DriveKind;
+        use mcl_sysinfo::model::icon;
+        for (kind, stock) in [
+            (DriveKind::Fixed, Stock::DriveFixed),
+            (DriveKind::Removable, Stock::DriveRemovable),
+            (DriveKind::Cd, Stock::DriveCd),
+            (DriveKind::Network, Stock::DriveNet),
+            (DriveKind::Ram, Stock::DriveRam),
+        ] {
+            let k = item_known(&icon::volume("E:", kind)).unwrap();
+            assert_eq!(k.stock, Some(stock), "{kind:?}");
+            assert!(
+                crate::appicons::GENERIC_USES
+                    .iter()
+                    .any(|(place, _)| *place == "System Info's drive letters")
+            );
+        }
+        let d = item_known(&icon::device(r"PCI\VEN_10EC&DEV_8125\01")).unwrap();
+        assert_eq!(d.device.as_deref(), Some(r"PCI\VEN_10EC&DEV_8125\01"));
+        let c = item_known(icon::PROCESSOR).unwrap();
+        assert_eq!(c.device_class, Some(0x50127dc3_0f36_415e_a6cc_4cb3be910b65));
+        assert!(
+            crate::appicons::GENERIC_USES
+                .iter()
+                .any(|(place, _)| *place == "System Info's processor")
+        );
+        assert!(item_known("volume:tape:F:\\").is_none());
+        assert!(item_known("something else").is_none());
+    }
 }
