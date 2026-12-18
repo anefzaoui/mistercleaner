@@ -119,15 +119,45 @@ pub fn order(
     sort: Option<(usize, bool)>,
     key: impl Fn(usize, usize) -> Key,
 ) -> Vec<usize> {
+    order_by(ids, sort, key, user_key)
+}
+
+/// [`order`] with `os` for Windows' text key.
+fn order_by(
+    ids: &[usize],
+    sort: Option<(usize, bool)>,
+    key: impl Fn(usize, usize) -> Key,
+    os: impl Fn(&str) -> Option<Vec<u8>>,
+) -> Vec<usize> {
     let Some((col, asc)) = sort else {
         return ids.to_vec();
     };
-    let mut keyed: Vec<(Key, usize)> = ids.iter().map(|&id| (key(id, col), id)).collect();
+    let keys: Vec<Key> = ids.iter().map(|&id| key(id, col)).collect();
+    let texts: Vec<&str> = keys
+        .iter()
+        .filter_map(|k| match k {
+            Key::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut text_keys = text_keys_by(&texts, os).into_iter();
+    let mut keyed: Vec<(Sorted, usize)> = keys
+        .iter()
+        .zip(ids)
+        .map(|(k, &id)| {
+            let sorted = match k {
+                Key::Num(v) => Sorted::Num(*v),
+                Key::Text(_) => Sorted::Text(text_keys.next().unwrap_or_default()),
+                Key::Missing => Sorted::Missing,
+            };
+            (sorted, id)
+        })
+        .collect();
     // `sort_by` is stable: equal keys keep the list's own order.
     keyed.sort_by(|(a, _), (b, _)| match (a, b) {
-        (Key::Missing, Key::Missing) => Ordering::Equal,
-        (Key::Missing, _) => Ordering::Greater,
-        (_, Key::Missing) => Ordering::Less,
+        (Sorted::Missing, Sorted::Missing) => Ordering::Equal,
+        (Sorted::Missing, _) => Ordering::Greater,
+        (_, Sorted::Missing) => Ordering::Less,
         _ => {
             let ord = a.cmp_present(b);
             if asc { ord } else { ord.reverse() }
