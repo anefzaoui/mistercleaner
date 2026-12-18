@@ -116,6 +116,9 @@ pub struct Column {
     pub hint: Option<String>,
     /// Numbers line up on the right.
     pub right: bool,
+    /// Every cell under it identifies this PC or its owner (a module's serial number, an
+    /// address): masked in copies when the user hides identifying details. Never the heading.
+    pub private: bool,
 }
 
 /// What a row says when the fact needs a kernel driver, which Mister Cleaner doesn't install.
