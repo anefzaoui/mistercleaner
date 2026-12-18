@@ -771,6 +771,17 @@ fn a_rows_colours_follow_its_state() {
         (t.select_off_text, t.select_off)
     );
     assert_eq!(row(false, false, true).colors(fg, bg), (fg, t.row_hover));
+    // The pointer's edge: on a hovered row only, not a selected one nor one with the focus mark.
+    assert!(row(false, false, true).edged());
+    assert!(!row(false, false, false).edged());
+    assert!(!row(true, true, true).edged());
+    assert!(
+        !RowView {
+            caret: true,
+            ..row(false, true, true)
+        }
+        .edged()
+    );
 }
 
 // ---- screen readers ----------------------------------------------------------------------------
@@ -1061,7 +1072,12 @@ fn an_empty_list_takes_every_key_and_click_without_harm() {
         Key::F10,
     ];
     for key in keys {
-        for mods in [Modifiers::NONE, Modifiers::SHIFT, CTRL, CTRL | Modifiers::SHIFT] {
+        for mods in [
+            Modifiers::NONE,
+            Modifiers::SHIFT,
+            CTRL,
+            CTRL | Modifiers::SHIFT,
+        ] {
             h.key_with(key, mods);
         }
     }
