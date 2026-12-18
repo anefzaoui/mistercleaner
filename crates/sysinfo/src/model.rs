@@ -108,6 +108,10 @@ pub enum ChipState {
 pub struct Table {
     pub columns: Vec<Column>,
     pub rows: Vec<Vec<String>>,
+    /// Cells that identify this PC or its owner, as (row in `rows`, column): masked in copies
+    /// when the user hides identifying details, like a private [`Row`]. A whole column of them
+    /// is marked on the [`Column`] instead.
+    pub private: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
