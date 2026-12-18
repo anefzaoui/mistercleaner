@@ -228,3 +228,13 @@ fn ctrl_shift() -> Modifiers {
     }
 }
 
+#[test]
+fn a_click_on_a_name_selects_the_row_and_ticks_nothing() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    let out = h.click(at_row(2, 0, 80.0));
+    assert_eq!(h.selected(), [2]);
+    assert_eq!(out, Output::default(), "nothing ticked");
+    assert!(h.has_keys(), "the click gave the list the keys");
+}
+
