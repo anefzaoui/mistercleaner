@@ -3,6 +3,7 @@
 
 use egui::{Rect, Sense, Ui, pos2, vec2};
 
+use crate::list::{ListState, Selection};
 use crate::metrics as m;
 use crate::nav::{Page, Section};
 use crate::theme;
