@@ -1273,3 +1273,60 @@ fn list(h: &OwnedHandle) -> SysResult<Vec<OsString>> {
         }
     }
 }
+
+/// The entry open as `h` (with `DELETE`, and `FILE_WRITE_ATTRIBUTES`) marked to go when its
+/// handle closes, by that handle: `FileDispositionInfoEx` with `FILE_DISPOSITION_FLAG_DELETE`,
+/// `POSIX_SEMANTICS` and `IGNORE_READONLY_ATTRIBUTE` where Windows has them (10, 1809 and
+/// later: the name goes at once, even while another program keeps the file open); else
+/// `FileDispositionInfo`, a read-only attribute taken off first (Windows refuses to delete a
+/// read-only file that way).
+fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_DISPOSITION_FLAG_DELETE,
+        FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+        FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FileDispositionInfo,
+        FileDispositionInfoEx, SetFileInformationByHandle,
+    };
+    let ex = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    };
+    // SAFETY: an open handle; `ex` is the class's structure and outlives the call.
+    if unsafe {
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileDispositionInfoEx,
+            (&raw const ex).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    } != 0
+    {
+        return Ok(());
+    }
+    let info = by_handle(h)?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_READONLY != 0 {
+        let left = info.dwFileAttributes & !FILE_ATTRIBUTE_READONLY;
+        set_basic(
+            h,
+            Basic {
+                attributes: if left == 0 { FILE_ATTRIBUTE_NORMAL } else { left },
+                ..Basic::default()
+            },
+        )?;
+    }
+    let plain = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: an open handle; `plain` is the class's structure and outlives the call.
+    if unsafe {
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const plain).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(last_error("it couldn't be deleted"));
+    }
+    Ok(())
+}
