@@ -39,10 +39,12 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     if switch("MCL_LIST").as_deref() != Some(name) {
         return;
     }
-    if !st.dev_done {
+    // A selection waits for the rows (a list still being filled has none yet).
+    let waiting = st.shown.is_empty() && switch("MCL_LIST_SELECT").is_some();
+    if !st.dev_done && !waiting {
         st.dev_done = true;
         if let Some(spec) = switch("MCL_LIST_SELECT") {
-            // Rows by their place in the list's order, picked by their ids.
+            // Rows by their place in the list's order, as last shown (a pick names a place).
             let all = st.shown.clone();
             let picked: Vec<usize> = rows(&spec)
                 .into_iter()
