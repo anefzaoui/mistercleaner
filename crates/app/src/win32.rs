@@ -1176,9 +1176,9 @@ fn open_dir(
 }
 
 /// The path of `name` in the folder open as `here`: the path Windows gives that folder (its final
-/// path, `\\?\` kept so that nothing in it is rewritten), then the name. With no link in it, it
-/// leads to that folder for as long as the folder is held, as neither it nor a folder above it
-/// can be renamed meanwhile. A volume with no drive letter is named by its GUID.
+/// path, `\\?\` kept), then the name; a volume with no drive letter is named by its GUID. For the
+/// log and the tests' hook only: the walk opens nothing by it ([`open_beneath`] does, relative to
+/// the handle), as a link put on a folder above since would send it elsewhere.
 fn beneath(
     here: &std::os::windows::io::OwnedHandle,
     name: &std::ffi::OsStr,
