@@ -121,3 +121,7 @@ impl Harness {
         result
     }
 
+    fn frame(&mut self, events: Vec<Event>) -> Output {
+        self.frame_after(1.0 / 60.0, events)
+    }
+
