@@ -3668,6 +3668,78 @@ mod tests {
         assert_eq!(link_owner(link).as_deref(), Some("S-1-5-32-544"));
     }
 
+    /// Make the empty folder `dir`, as it is, a mount point (a junction) to `target`, as
+    /// `FSCTL_SET_REPARSE_POINT` does for any program that may write to it: a link put on a
+    /// folder someone else may hold.
+    fn mount_on(dir: &std::path::Path, target: &std::path::Path) {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA};
+        let target: Vec<u16> = target.as_os_str().encode_wide().collect();
+        let sub: Vec<u16> = r"\??\"
+            .encode_utf16()
+            .chain(target.iter().copied())
+            .collect();
+        let mut names = sub.clone();
+        names.push(0);
+        names.extend(&target);
+        names.push(0);
+        let bytes = |n: usize| u16::try_from(n * 2).unwrap();
+        let mut data = Vec::new();
+        data.extend(0xA000_0003u32.to_le_bytes());
+        data.extend(bytes(4 + names.len()).to_le_bytes());
+        data.extend(0u16.to_le_bytes());
+        for field in [
+            0,
+            bytes(sub.len()),
+            bytes(sub.len() + 1),
+            bytes(target.len()),
+        ] {
+            data.extend(field.to_le_bytes());
+        }
+        data.extend(names.iter().flat_map(|c| c.to_le_bytes()));
+        let h = open_entry_for(dir, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, SHARE_ALL).unwrap();
+        reparse_control(&h, 0x0009_00A4, &data).unwrap();
+    }
+
+    /// Take the mount point off the folder `dir`, which stays as a plain folder.
+    fn unmount(dir: &std::path::Path) {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA};
+        let mut data = Vec::new();
+        data.extend(0xA000_0003u32.to_le_bytes());
+        data.extend(0u32.to_le_bytes());
+        let h = open_entry_for(dir, FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES, SHARE_ALL).unwrap();
+        reparse_control(&h, 0x0009_00AC, &data).unwrap();
+    }
+
+    /// The file system control `code` sent to the entry open as `h`, with `data`.
+    fn reparse_control(
+        h: &std::os::windows::io::OwnedHandle,
+        code: u32,
+        data: &[u8],
+    ) -> std::io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::IO::DeviceIoControl;
+        let mut got = 0u32;
+        // SAFETY: an open handle; `data` outlives the call and its length is given; no output.
+        let ok = unsafe {
+            DeviceIoControl(
+                h.as_raw_handle(),
+                code,
+                data.as_ptr().cast(),
+                u32::try_from(data.len()).unwrap(),
+                std::ptr::null_mut(),
+                0,
+                &mut got,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    }
+
     /// `path` as `std::fs::canonicalize` gives it, without the `\\?\` before it.
     fn canonical(path: &std::path::Path) -> std::path::PathBuf {
         let full = std::fs::canonicalize(path).unwrap();
@@ -3871,6 +3943,41 @@ mod tests {
             0,
             "nothing made where the link leads"
         );
+    }
+
+    /// A folder on the way, held and judged a plain folder while it is empty, made a mount point
+    /// to a folder elsewhere before the walk goes on (#83, found in the review of #96): holding a
+    /// folder doesn't stop a link being put on it while it is empty. The walk opens and makes
+    /// the next folder relative to the one it holds, never through a path that the new link
+    /// could send elsewhere, and sees the change through the handle: refused, nothing made where
+    /// the link leads.
+    #[test]
+    fn a_held_empty_folder_made_a_mount_point_on_the_way_is_refused() {
+        let tmp = scratch();
+        let roaming = tmp.path().join("Roaming");
+        std::fs::create_dir(&roaming).unwrap();
+        let dir = roaming.join("MisterCleaner");
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let rule = private_rule(&user_sid().unwrap(), false);
+        let mut set = 0;
+        let got = hold_with(&dir, false, Some(&rule), &mut |at| {
+            if at.ends_with("Roaming") {
+                set += 1;
+                as_unelevated(|| mount_on(&roaming, &elsewhere));
+            }
+        })
+        .map(|(_, path)| path);
+        assert_eq!(set, 1, "the walk passed Roaming once");
+        assert_eq!(
+            std::fs::read_dir(&elsewhere).unwrap().count(),
+            0,
+            "nothing made where the link leads"
+        );
+        unmount(&roaming);
+        let refused = got.unwrap_err();
+        assert!(!refused.busy, "{refused}");
+        assert!(refused.why.contains("changed into a link"), "{refused}");
     }
 
     /// A link an administrator made and keeps on the way (a profile moved to another disk) is
