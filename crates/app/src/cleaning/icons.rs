@@ -319,3 +319,39 @@ pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installe
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cleaning::account::{memory_registry, test_env};
+    use std::sync::Arc;
+
+    fn entry(name: &str, icon: &str) -> Installed {
+        Installed {
+            name: name.into(),
+            display_icon: Some(icon.into()),
+            install_location: None,
+        }
+    }
+
+    #[test]
+    fn an_application_is_found_among_the_installed_by_its_names_words() {
+        let installed = [
+            entry("7-Zip 23.01 (x64)", r"C:\7z\7zFM.exe"),
+            entry("VLC media player", r"C:\VLC\vlc.exe,0"),
+            entry("Steam", r"C:\Steam\steam.exe"),
+        ];
+        let icon = |n: &str| installed_as(&installed, n).and_then(|i| i.display_icon.clone());
+        assert_eq!(icon("7-Zip").as_deref(), Some(r"C:\7z\7zFM.exe"));
+        assert_eq!(
+            icon("VLC Media Player").as_deref(),
+            Some(r"C:\VLC\vlc.exe,0")
+        );
+        assert_eq!(icon("Steam").as_deref(), Some(r"C:\Steam\steam.exe"));
+        // Not a word-for-word start: not it.
+        assert_eq!(icon("Zip"), None);
+        assert_eq!(icon("Steam Cleaner Pro"), None);
+        // Too short to tell.
+        assert_eq!(icon("Go"), None);
+    }
+
+}
