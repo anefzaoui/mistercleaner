@@ -19,7 +19,7 @@ use mcl_cleaners::{Env, Item, Limits};
 
 use super::account::Account;
 use super::catalog::{self, Row};
-use crate::appicons::{self, Kind, Known, Stock};
+use crate::appicons::{self, Kind, Known, Stock, System};
 
 /// A program of Windows' own, by the group it names on the Windows tab.
 fn windows_group(name: &str) -> Option<Known> {
@@ -279,12 +279,13 @@ fn expand(s: &str, env: &Env) -> String {
     appicons::expand(s, &|n| env.get(n).and_then(|v| v.first().cloned()))
 }
 
-/// The first of `paths` that is a file, its variables the account's.
-fn first_file(paths: &[&str], env: &Env) -> Option<String> {
+/// The first of `paths` that is a file, its variables the account's. A path that isn't local
+/// (a variable redirected to a network share) is never touched ([`appicons::is_local`]).
+fn first_file(paths: &[&str], env: &Env, sys: &dyn System) -> Option<String> {
     paths
         .iter()
         .map(|p| expand(p, env))
-        .find(|p| Path::new(p).is_file())
+        .find(|p| appicons::is_local(Path::new(p), sys) && sys.is_file(Path::new(p)))
 }
 
 /// A browser's or other program's name from its Winapp2 heading: "Brave Web Browser" is Brave,
@@ -368,7 +369,7 @@ pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installe
             if account.own {
                 k.app_path = Some(p.app_path.into());
             }
-            k.exe = first_file(p.exes, &account.env);
+            k.exe = first_file(p.exes, &account.env, &appicons::Live);
             *icon = Some(k);
         } else if *kind == catalog::Kind::Browser {
             let detected = first_found.get(name.as_str()).cloned();
