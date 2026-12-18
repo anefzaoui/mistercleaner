@@ -919,18 +919,18 @@ pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool, at: i64) -> Ve
     rows
 }
 
-/// Windows Update's last check and install, and the servicing stack.
-pub fn update_rows(m: &More, slow: Got<'_, OsSlow>) -> Vec<Row> {
-    let times = slow.get().map(|s| &s.update_times);
+/// Windows Update's last check and install (`updates`, read on their own: Windows Update can
+/// take long to answer), with their age at `at`, and the servicing stack.
+pub fn update_rows(m: &More, updates: Got<'_, Result<UpdateTimes, WmiError>>, at: i64) -> Vec<Row> {
+    let times = updates.get();
     let one = |label: &str,
-               at: fn(&UpdateTimes) -> (Option<i64>, Option<Stamp>),
+               pick: fn(&UpdateTimes) -> (Option<i64>, Option<Stamp>),
                reg: &Option<String>| {
         match times {
-            Some(Ok(t)) => match at(t) {
-                (unix, Some(local)) => Row::new(
-                    label,
-                    when(Some(local), unix, m.read_at).unwrap_or_default(),
-                ),
+            Some(Ok(t)) => match pick(t) {
+                (unix, Some(local)) => {
+                    Row::new(label, when(Some(local), unix, at).unwrap_or_default())
+                }
                 _ => row(
                     label,
                     reg.clone().map(|r| format!("{r} (UTC)")),
@@ -938,7 +938,11 @@ pub fn update_rows(m: &More, slow: Got<'_, OsSlow>) -> Vec<Row> {
                 ),
             },
             Some(Err(e)) => row(label, reg.clone().map(|r| format!("{r} (UTC)")), &e.why()),
-            None => row(label, reg.clone().map(|r| format!("{r} (UTC)")), slow.why()),
+            None => row(
+                label,
+                reg.clone().map(|r| format!("{r} (UTC)")),
+                updates.why(),
+            ),
         }
     };
     vec![
