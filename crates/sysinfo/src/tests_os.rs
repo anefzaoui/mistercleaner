@@ -422,6 +422,19 @@ fn the_os_page_shows_its_licence_security_and_settings() {
         value(&p, "Security", "BitLocker on C:"),
         "on, fully encrypted, XTS-AES 128"
     );
+    // Each drive's row with the drive's own icon.
+    let drive = p
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == "BitLocker on C:" => r.icon.clone(),
+            _ => None,
+        });
+    assert_eq!(
+        drive.as_deref(),
+        Some(crate::model::icon::volume("C:", crate::live::DriveKind::Fixed).as_str())
+    );
     assert_eq!(
         value(&p, "Security", "Virtualization-based security"),
         "running"
