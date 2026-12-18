@@ -601,7 +601,12 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
     {
         action = Some(Action::Close);
     }
-    if button(ui, button_at(right), "Report on GitHub", true) {
+    let report_label = match (offer.unopened == Some(Opened::Link), offer.link_copied) {
+        (false, _) => "Report on GitHub",
+        (true, false) => "Copy link",
+        (true, true) => "Link copied",
+    };
+    if button(ui, button_at(right), report_label, true) {
         action = Some(Action::Report);
     }
     action.map(|a| offer.act(a))
