@@ -176,7 +176,7 @@ impl Chip {
         Chip {
             text: text.into(),
             state: if on { ChipState::On } else { ChipState::Off },
-            hint: None,
+            ..Chip::default()
         }
     }
 
