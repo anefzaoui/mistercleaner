@@ -73,3 +73,12 @@ pub struct CrashDump {
     pub restart: Option<u32>,
 }
 
+/// A WSL distribution of the signed-in user.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Distro {
+    pub name: String,
+    /// 1 or 2.
+    pub version: Option<u32>,
+    pub default: bool,
+}
+
