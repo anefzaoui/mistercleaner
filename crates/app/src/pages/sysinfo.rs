@@ -632,7 +632,11 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
 /// icon layer never asks the shell for a folder's icon (appicons.rs `GENERIC_USES`).
 fn item_known(key: &str) -> Option<Known> {
     let mut k = Known::default();
-    if let Some(id) = key.strip_prefix("device:") {
+    if let Some(exe) = key.strip_prefix("security:") {
+        // The program's own icon, else the shell's shield (GENERIC_USES).
+        k.exe = Some(exe.to_string()).filter(|e| !e.is_empty());
+        k.stock = Some(Stock::Shield);
+    } else if let Some(id) = key.strip_prefix("device:") {
         k.device = Some(id.to_string());
     } else if let Some(g) = key.strip_prefix("class:") {
         k.device_class = Some(u128::from_str_radix(&g.replace('-', ""), 16).ok()?);
