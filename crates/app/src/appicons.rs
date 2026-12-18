@@ -1124,12 +1124,14 @@ impl Loader {
     }
 
     /// The same loader resolving items with `resolve` (tests).
+    #[cfg(test)]
     pub fn resolving_with(mut self, resolve: fn(&Known) -> Vec<Source>) -> Self {
         self.resolve = resolve;
         self
     }
 
     /// The same loader starting its thread with `spawn` (tests).
+    #[cfg(test)]
     pub fn spawning_with(mut self, spawn: Spawn) -> Self {
         self.spawn = spawn;
         self
@@ -1223,7 +1225,8 @@ impl Loader {
         Status::Loading
     }
 
-    /// The pixels of a key that is ready and not yet made a texture (tests, the dump).
+    /// The pixels of a key that is ready and not yet made a texture (tests).
+    #[cfg(test)]
     pub fn pixels(&self, key: &Key) -> Option<Arc<Pixels>> {
         match &self.lock().entries.get(key)?.slot {
             Slot::Ready { pixels, .. } => pixels.clone(),
@@ -1232,21 +1235,25 @@ impl Loader {
     }
 
     /// How many reads the thread has done (tests).
+    #[cfg(test)]
     pub fn loads(&self) -> u64 {
         self.lock().loads
     }
 
     /// How many items the thread has resolved (tests).
+    #[cfg(test)]
     pub fn resolves(&self) -> u64 {
         self.lock().resolves
     }
 
     /// The bytes of pixels kept now (tests).
+    #[cfg(test)]
     pub fn bytes(&self) -> usize {
         self.lock().bytes
     }
 
-    /// Waits until nothing is queued or being read (tests, the dump); false on timeout.
+    /// Waits until nothing is queued or being read (tests); false on timeout.
+    #[cfg(test)]
     pub fn settle(&self, timeout: Duration) -> bool {
         let end = std::time::Instant::now() + timeout;
         loop {
