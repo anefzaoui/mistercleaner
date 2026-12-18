@@ -283,7 +283,8 @@ pub fn read(sys: &impl OsSystem) -> More {
         "ProgramFilesDir",
     );
     let system_dir = sys.system_dir();
-    let packages = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let repository = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository";
+    let packages = format!(r"{repository}\Packages");
     let crash = r"SYSTEM\CurrentControlSet\Control\CrashControl";
     let spp = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SPP\Clients";
     let restore_list = match sys.reg(N, spp, "{09F7EDC5-294E-4180-AF6A-FB0E6A0E9513}") {
