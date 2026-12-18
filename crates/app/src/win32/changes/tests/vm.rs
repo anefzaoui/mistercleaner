@@ -89,3 +89,52 @@ fn owned_tree() -> RegTree {
         volatile: false,
     }
 }
+
+/// A link key at `link` to `target`, both under HKLM in `link`'s view.
+fn hklm_link(link: &RegKey, target: &RegKey) {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, KEY_ALL_ACCESS, KEY_CREATE_LINK, REG_LINK, REG_OPTION_CREATE_LINK,
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW,
+    };
+    let path: Vec<u16> = link.path.encode_utf16().chain(Some(0)).collect();
+    let mut h = std::ptr::null_mut();
+    // SAFETY: a predefined key and a NUL-terminated path; `h` receives a key, closed below.
+    let r = unsafe {
+        RegCreateKeyExW(
+            HKEY_LOCAL_MACHINE,
+            path.as_ptr(),
+            0,
+            std::ptr::null(),
+            REG_OPTION_CREATE_LINK,
+            KEY_ALL_ACCESS | KEY_CREATE_LINK | super::super::view_flag(link.view),
+            std::ptr::null(),
+            &mut h,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(r, 0, "no link key: Windows said {r}");
+    // The target as the kernel names it: the 32-bit view's keys are under WOW6432Node.
+    let real = match (link.view, target.path.split_once('\\')) {
+        (RegView::Bits32, Some((first, rest))) if cfg!(target_pointer_width = "64") => {
+            format!(r"{first}\WOW6432Node\{rest}")
+        }
+        _ => target.path.clone(),
+    };
+    let to = format!(r"\REGISTRY\MACHINE\{real}");
+    let data: Vec<u8> = to.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let name: Vec<u16> = "SymbolicLinkValue".encode_utf16().chain(Some(0)).collect();
+    // SAFETY: the key just made; a NUL-terminated name; `data` is its length in bytes.
+    let r = unsafe {
+        let r = RegSetValueExW(
+            h,
+            name.as_ptr(),
+            0,
+            REG_LINK,
+            data.as_ptr(),
+            data.len() as u32,
+        );
+        RegCloseKey(h);
+        r
+    };
+    assert_eq!(r, 0, "the link's target couldn't be written");
+}
