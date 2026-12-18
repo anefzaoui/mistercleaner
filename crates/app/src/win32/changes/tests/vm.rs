@@ -48,3 +48,11 @@ fn hklm_key(view: RegView) -> RegKey {
     )
     .in_view(view)
 }
+
+/// `tree` with its values and subkeys in name order, all the way down.
+fn sorted(mut tree: RegTree) -> RegTree {
+    tree.values.sort_by_key(|v| v.name.to_lowercase());
+    tree.subkeys = tree.subkeys.into_iter().map(sorted).collect();
+    tree.subkeys.sort_by_key(|k| k.name.to_lowercase());
+    tree
+}
