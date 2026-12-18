@@ -93,9 +93,9 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
             }
             v
         }
-        "cpu" => match cpu {
+        "cpu" => match cpu.facts() {
             Some(f) => cpu::summary(f),
-            None => vec![Row::missing("Processor", READING)],
+            None => vec![Row::missing("Processor", cpu.missing())],
         },
         "ram" => ram_rows(b, cpu, now),
         "motherboard" => vec![
