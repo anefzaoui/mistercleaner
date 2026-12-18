@@ -1124,6 +1124,10 @@ impl LiveReader {
             page_files: live_page_files(),
             volumes: live_volumes(&mut self.not_ready),
             battery: live_battery(),
+            now: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs() as i64),
             ..Live::default()
         };
         // Clocks and loads.
