@@ -1282,6 +1282,18 @@ mod tests {
         ctx: &egui::Context,
         st: &mut PageState,
         time: Option<f64>,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
+        frame_in(ctx, st, vec2(1008.0, 751.0), time, events)
+    }
+
+    /// One frame in a window whose client area is `client` large.
+    #[cfg(windows)]
+    fn frame_in(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        client: egui::Vec2,
+        time: Option<f64>,
         mut events: Vec<egui::Event>,
     ) -> Vec<egui::OutputCommand> {
         // The keys held, as Windows reports them with the events.
@@ -1295,13 +1307,13 @@ mod tests {
             .unwrap_or_default();
         events.insert(0, egui::Event::ModifiersChanged(modifiers));
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, client)),
             time,
             events,
             ..Default::default()
         };
         // The content area, as the window gives it to the page.
-        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
+        let area = Rect::from_min_max(pos2(106.0, 60.0), client.to_pos2() - vec2(0.0, 42.0));
         let mut out = ctx.run_ui(input, |ui| custom(ui, area, st));
         // No renderer takes the frame's textures (the labels' and icons'): let them go.
         out.textures_delta.clear();
