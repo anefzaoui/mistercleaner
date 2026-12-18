@@ -552,3 +552,18 @@ fn a_dump_the_app_changed_under_is_tried_again() {
     assert_eq!(calls, 2);
     assert_eq!(std::fs::read(&path).unwrap(), b"the dump");
 }
+
+/// A dump that fails every time for that reason is given up after [`DUMP_TRIES`] tries, and its
+/// error says so (the crashed app isn't held for ever).
+#[test]
+fn a_dump_that_keeps_failing_is_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut calls = 0;
+    let e = tried(File::create(dir.path().join("dump.dmp")).unwrap(), |_| {
+        calls += 1;
+        Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH))
+    })
+    .unwrap_err();
+    assert_eq!(calls, DUMP_TRIES);
+    assert!(e.ends_with(&format!("(after {DUMP_TRIES} tries)")), "{e}");
+}
