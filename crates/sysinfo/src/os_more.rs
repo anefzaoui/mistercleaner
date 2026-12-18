@@ -432,3 +432,20 @@ pub fn read_antivirus(sys: &impl OsSystem) -> Result<Vec<Antivirus>, WmiError> {
     })
 }
 
+pub fn read_defender(sys: &impl OsSystem) -> Result<Option<Defender>, WmiError> {
+    sys.wmi(DEFENDER.0, DEFENDER.1).map(|rows| {
+        rows.first().map(|r| Defender {
+            service: get(r, "AMServiceEnabled").and_then(Wmi::bool),
+            antivirus: get(r, "AntivirusEnabled").and_then(Wmi::bool),
+            realtime: get(r, "RealTimeProtectionEnabled").and_then(Wmi::bool),
+            tamper: get(r, "IsTamperProtected").and_then(Wmi::bool),
+            signatures: get(r, "AntivirusSignatureVersion").and_then(Wmi::text),
+            updated: get(r, "AntivirusSignatureLastUpdated")
+                .and_then(Wmi::text)
+                .and_then(|t| wmi_time(&t)),
+            engine: get(r, "AMEngineVersion").and_then(Wmi::text),
+            product: get(r, "AMProductVersion").and_then(Wmi::text),
+        })
+    })
+}
+
