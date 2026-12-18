@@ -23,6 +23,9 @@ extend-ignore-re = [
   # Processor feature names as CPUID's documentation spells them (crates/sysinfo/src/cpuid.rs):
   # Intel's Total Memory Encryption, AMD's Secure Memory Encryption.
   '"(TME|SME)"',
+  # Windows' short name for Plug and Play, as its registry values spell it (`PnPInstanceId`,
+  # crates/app/src/win32.rs).
+  "PnP",
 ]
 
 [default.extend-words]
