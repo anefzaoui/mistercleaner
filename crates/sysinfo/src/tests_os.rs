@@ -1309,6 +1309,13 @@ fn where_the_pc_is_hides_with_the_identifying_details() {
         "{hidden}"
     );
     assert!(hidden.contains("Country or region: [hidden]"), "{hidden}");
+    // The time zone's cities too, its offset left.
+    assert!(
+        shown.contains("Brussels, Copenhagen, Madrid, Paris"),
+        "{shown}"
+    );
+    assert!(hidden.contains("Time zone: UTC+01:00 [hidden]"), "{hidden}");
+    assert!(!hidden.contains("Brussels"), "{hidden}");
     assert_eq!(copy::page_text(&copy::masked(&p), false), hidden);
     // Every row of the masked page, one by one.
     let masked = copy::masked(&p);
