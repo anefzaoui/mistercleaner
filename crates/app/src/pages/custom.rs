@@ -313,6 +313,167 @@ fn tick_all(ticks: &[bool], items: &[usize]) -> bool {
         .any(|i| !ticks.get(*i).copied().unwrap_or(true))
 }
 
+/// The tab's tree: its rows from the shared list ([`crate::list`]), painted as the reference
+/// draws them, with its own scroll bar. A click on a name selects; only a check box (or Space)
+/// ticks, and a heading's icon ticks its whole group.
+fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
+    use crate::list::{self, BarShow, Command, Geometry, List};
+    let t = theme::get();
+    let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
+    let tab_ix = st.custom_tab;
+    let (rows, ticks) = st.custom.rows(tab);
+    let ids: Vec<usize> = (0..rows.len()).collect();
+    let levels: Vec<u8> = rows
+        .iter()
+        .map(|r| u8::from(matches!(r, Row::Item { .. })))
+        .collect();
+    let geo = Geometry {
+        area: Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM)),
+        rows: Rect::from_min_max(at(106.0, TREE_TOP), at(SB_X, TREE_BOTTOM)),
+        row_h: ROW_H,
+        bar: Some((
+            Rect::from_min_max(at(SB_X, TREE_TOP), at(SB_X + SB_W, TREE_BOTTOM)),
+            BarShow::Always,
+        )),
+    };
+    // An item's box (12 px, a pixel of slack around it, the row's height); a heading's icon,
+    // which ticks its group.
+    let check_box = |id: usize, r: Rect| match rows.get(id) {
+        Some(Row::Item { .. }) => Some(Rect::from_min_max(
+            pos2(o.x + CHECK_X - 1.0, r.top()),
+            pos2(o.x + CHECK_X + CHECK_W + 1.0, r.bottom()),
+        )),
+        Some(Row::Group { .. }) => Some(Rect::from_min_max(
+            pos2(o.x + GROUP_ICON_X - 1.0, r.top()),
+            pos2(o.x + GROUP_ICON_X + 17.0, r.bottom()),
+        )),
+        None => None,
+    };
+    let name = |id: usize| match rows.get(id) {
+        Some(Row::Group { name, .. }) => name.clone(),
+        Some(Row::Item { label, .. }) => label.clone(),
+        None => String::new(),
+    };
+    let list = List {
+        id: tree_id(tab_ix),
+        geo,
+        rows: &ids,
+        levels: &levels,
+        check_box: &check_box,
+        name: &name,
+        menu: &[
+            Command::Check,
+            Command::Uncheck,
+            Command::CheckGroup,
+            Command::UncheckGroup,
+        ],
+        take_keys: true,
+    };
+    let state = &mut st.custom_lists[tab_ix];
+    let out = list::show(ui, state, &list, |ui, row| {
+        let y = row.rect.top() - o.y;
+        match &rows[row.id] {
+            Row::Group { name, kind, icon } => {
+                // A program's group shows the program's own icon; a group of a kind, ours.
+                match icon {
+                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(GROUP_ICON_X, y))),
+                    None => group_icon(ui, at(GROUP_ICON_X, y), icon_of(*kind)),
+                }
+                let w = text::width(ui, name, UI_BOLD);
+                let (fg, bg) = row.colors(t.group_text, t.left_bg);
+                let lit = Rect::from_min_size(at(GROUP_TEXT_X - 2.0, y), vec2(w + 4.0, ROW_H));
+                if row.lit() {
+                    crate::widgets::fill_px(ui, lit, bg);
+                }
+                text::draw(ui, at(GROUP_TEXT_X, y + 2.0), name, UI_BOLD, fg, bg);
+                if row.caret {
+                    list::focus_mark(ui, lit, fg);
+                }
+            }
+            Row::Item {
+                label: name, icon, ..
+            } => {
+                let layout = item_layout(icon.is_some());
+                let on = ticks.get(row.id).copied().unwrap_or(false);
+                px(
+                    ui,
+                    o.x + CHECK_X,
+                    o.y + y + 3.0,
+                    CHECK_W,
+                    CHECK_W,
+                    t.box_border,
+                );
+                px(
+                    ui,
+                    o.x + CHECK_X + 1.0,
+                    o.y + y + 4.0,
+                    CHECK_W - 2.0,
+                    CHECK_W - 2.0,
+                    t.box_fill,
+                );
+                if on {
+                    for &(dx, dy, len) in TICK {
+                        px(
+                            ui,
+                            o.x + CHECK_X + 3.0 + dx,
+                            o.y + y + 6.0 + dy,
+                            len,
+                            1.0,
+                            t.tick,
+                        );
+                    }
+                }
+                // The program's or Windows item's own icon, between the check box and the name;
+                // a part of its group's program (Firefox's Cookies) has none.
+                if let (Some(k), Some(x)) = (icon, layout.icon) {
+                    crate::appicons::draw(ui, k, icon_rect(at(x, y)));
+                }
+                let w = text::width(ui, name, UI);
+                let ink = if on { t.item_on } else { t.item_off };
+                let (fg, bg) = row.colors(ink, t.left_bg);
+                // The selection covers the name only, 2 px around it, as without an icon.
+                let lit = Rect::from_min_size(at(layout.text - 2.0, y), vec2(w + 4.0, ROW_H));
+                if row.lit() {
+                    crate::widgets::fill_px(ui, lit, bg);
+                }
+                // A long name is cut at the list's edge (its clip), as before.
+                text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
+                if row.caret {
+                    list::focus_mark(ui, lit, fg);
+                }
+            }
+        }
+    });
+    list::dev(ui, state, "tree", list.id);
+    if rows.is_empty() && st.custom.finding_apps() {
+        text::draw(
+            ui,
+            at(135.0, TREE_TOP + 2.0),
+            "Looking for installed applications...",
+            UI,
+            t.item_off,
+            t.left_bg,
+        );
+    } else if tab == Tab::Applications && rows.is_empty() && st.custom.apps_failed() {
+        // The search failed inside Mister Cleaner; the log says why.
+        for (n, line) in [
+            "The applications couldn't be listed.",
+            "Click the tab to try again.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            text::draw(
+                ui,
+                at(135.0, TREE_TOP + 2.0 + ROW_H * n as f32),
+                line,
+                UI,
+                t.item_off,
+                t.left_bg,
+            );
+        }
+    }
+
 }
 
 /// The panel before any Analyze: the bulb and two lines.
