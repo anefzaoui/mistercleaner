@@ -430,7 +430,13 @@ fn value(p: &Page, section: &str, label: &str) -> String {
 fn page_of(f: &Fake) -> Page {
     let facts = os::read(f);
     let slow = os::read_slow(f, facts.build());
-    os::page(Got::Read(&facts), Got::Read(&slow), Some(&live()))
+    let times = os_more::read_updates(f);
+    os::page(
+        Got::Read(&facts),
+        Got::Read(&slow),
+        Got::Read(&times),
+        Some(&live()),
+    )
 }
 
 #[test]
@@ -651,7 +657,13 @@ fn windows_7_says_what_it_cannot_tell() {
     let f = win7();
     let facts = os::read(&f);
     let slow = os::read_slow(&f, facts.build());
-    let p = os::page(Got::Read(&facts), Got::Read(&slow), Some(&live()));
+    let times = os_more::read_updates(&f);
+    let p = os::page(
+        Got::Read(&facts),
+        Got::Read(&slow),
+        Got::Read(&times),
+        Some(&live()),
+    );
     assert_eq!(value(&p, "Windows", "Name"), "Windows 7 Professional");
     assert_eq!(value(&p, "Windows", "Version"), "Service Pack 1");
     assert_eq!(value(&p, "Windows", "Build"), "7601.24545");
@@ -730,7 +742,7 @@ fn slow_facts_waiting_failing_or_timing_out_say_so() {
     );
     assert_eq!(value(&p, "Licence", "Activation"), "activated");
     // The quick facts still being read.
-    let p = os::page(Got::Reading, Got::Reading, None);
+    let p = os::page(Got::Reading, Got::Reading, Got::Reading, None);
     assert_eq!(value(&p, "Windows", "Name"), summary::READING);
     assert_eq!(value(&p, "Running now", "Processes"), summary::READING);
 }
@@ -1088,7 +1100,13 @@ fn the_grace_time_counts_down_with_the_uptime() {
             uptime_s: Some(up),
             ..live()
         };
-        let p = os::page(Got::Read(&facts), Got::Read(&slow), Some(&l));
+        let times = os_more::read_updates(&f);
+        let p = os::page(
+            Got::Read(&facts),
+            Got::Read(&slow),
+            Got::Read(&times),
+            Some(&l),
+        );
         value(&p, "Licence", "Time left")
     };
     // Read at an hour of uptime; a day later a day less is left.
