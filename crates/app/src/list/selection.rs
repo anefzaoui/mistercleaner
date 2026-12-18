@@ -201,3 +201,15 @@ mod tests {
         assert_eq!(s.focus_in(&sorted), Some(3));
     }
 
+    #[test]
+    fn rows_no_longer_shown_leave_the_selection() {
+        let mut s = Selection::one(13);
+        s.apply(Pick::Range { to: 5, add: false }, &ROWS);
+        s.retain(&[10, 11, 14]);
+        assert_eq!(s.ids_in(&ROWS), [14]);
+        assert_eq!(s.focus(), None, "the focused row went");
+        // Shift with no anchor starts at the row itself.
+        s.apply(Pick::Range { to: 1, add: false }, &ROWS);
+        assert_eq!(s.ids_in(&ROWS), [11]);
+    }
+}
