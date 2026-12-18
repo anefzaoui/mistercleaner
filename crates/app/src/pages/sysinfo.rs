@@ -255,6 +255,8 @@ impl State {
                 let spawned = std::thread::Builder::new()
                     .name("sysinfo-cpu".into())
                     .spawn(move || {
+                        // The firmware and drive queries fail quietly, never with a box.
+                        crate::win32::quiet_thread_errors();
                         read_cpu(&slot, || {
                             cpu::read(&crate::win32::CpuWin, &mcl_sysinfo::cpuid::Native)
                         });
