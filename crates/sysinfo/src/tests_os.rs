@@ -495,8 +495,24 @@ fn the_os_page_shows_its_licence_security_and_settings() {
         "running"
     );
     assert_eq!(value(&p, "Security", "Memory integrity"), "running");
-    // SmartScreen set nowhere is Windows' default: a value, not a missing one.
-    assert_eq!(value(&p, "Security", "SmartScreen"), "on (the default)");
+    // SmartScreen set nowhere is Windows' default: a value, not a missing one, said as unset.
+    assert_eq!(
+        value(&p, "Security", "SmartScreen"),
+        "on (Windows' default; not set)"
+    );
+    // The firewall set nowhere either, its service not known.
+    assert_eq!(
+        value(&p, "Security", "Firewall, domain network"),
+        "on (Windows' default; not set)"
+    );
+    assert_eq!(
+        value(&p, "Security", "Firewall service"),
+        "Windows doesn't say"
+    );
+    assert_eq!(
+        value(&p, "Power and recovery", "Hibernation"),
+        "on (Windows' default; not set)"
+    );
     let smartscreen = p
         .sections
         .iter()
