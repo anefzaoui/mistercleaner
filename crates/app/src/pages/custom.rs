@@ -739,6 +739,82 @@ mod tests {
         })
     }
 
+    /// The left column's rows as the page draws them at 100 %: icons, check boxes and labels at
+    /// the page's own positions (x relative to the column's left edge, 106).
+    #[cfg(windows)]
+    fn render_rows(rows: &[Row], t: &theme::Theme) -> image::RgbaImage {
+        let rgba = |c: Color32| image::Rgba([c.r(), c.g(), c.b(), 255]);
+        let (w, h) = (214u32, rows.len() as u32 * ROW_H as u32);
+        let mut im = image::RgbaImage::from_pixel(w, h, rgba(t.left_bg));
+        let fill = |im: &mut image::RgbaImage, x: u32, y: u32, w: u32, h: u32, c: Color32| {
+            for yy in y..(y + h).min(im.height()) {
+                for xx in x..(x + w).min(im.width()) {
+                    im.put_pixel(xx, yy, rgba(c));
+                }
+            }
+        };
+        let label_at =
+            |im: &mut image::RgbaImage, x: i64, y: i64, s: &str, st: text::Style, fg: Color32| {
+                let g = crate::win32::gdi_text(
+                    s,
+                    st.face,
+                    st.px,
+                    st.bold,
+                    st.underline,
+                    [fg.r(), fg.g(), fg.b()],
+                    [t.left_bg.r(), t.left_bg.g(), t.left_bg.b()],
+                    crate::win32::GDI_PAD,
+                );
+                let g = image::RgbaImage::from_raw(g.w as u32, g.h as u32, g.rgba).unwrap();
+                image::imageops::overlay(im, &g, x - i64::from(crate::win32::GDI_PAD), y);
+            };
+        for (n, row) in rows.iter().enumerate() {
+            let y = n as u32 * ROW_H as u32;
+            let icon = match row {
+                Row::Group { icon: Some(k), .. } | Row::Item { icon: Some(k), .. } => {
+                    icon_pixels(k)
+                }
+                Row::Group { kind, .. } => {
+                    let c = crate::icons::pixels(group_drawing(icon_of(*kind)), 16);
+                    Some(crate::appicons::Pixels {
+                        w: 16,
+                        h: 16,
+                        rgba: c
+                            .pixels
+                            .iter()
+                            .flat_map(|p| p.to_srgba_unmultiplied())
+                            .collect(),
+                    })
+                }
+                Row::Item { .. } => None,
+            };
+            if let Some(p) = icon {
+                let p = image::RgbaImage::from_raw(p.w, p.h, p.rgba).unwrap();
+                image::imageops::overlay(&mut im, &p, 7, i64::from(y));
+            }
+            match row {
+                Row::Group { name, .. } => {
+                    label_at(&mut im, 29, i64::from(y) + 2, name, UI_BOLD, t.group_text);
+                }
+                Row::Item {
+                    label, default_on, ..
+                } => {
+                    fill(&mut im, 29, y + 3, 12, 12, t.box_border);
+                    fill(&mut im, 30, y + 4, 10, 10, t.box_fill);
+                    if *default_on {
+                        for &(dx, dy, len) in TICK {
+                            let x = (32.0 + dx) as u32;
+                            fill(&mut im, x, y + 6 + dy as u32, len as u32, 1, t.tick);
+                        }
+                    }
+                    let fg = if *default_on { t.item_on } else { t.item_off };
+                    label_at(&mut im, 49, i64::from(y) + 2, label, UI, fg);
+                }
+            }
+        }
+        im
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
