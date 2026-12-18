@@ -167,3 +167,19 @@ class Archives(unittest.TestCase):
         files, problems, _ = c.files_of(data, "w-1/")
         self.assertEqual(files, {"a": b"x"})
         self.assertEqual(len(problems), 2, problems)
+
+
+class HeaderAndArms(unittest.TestCase):
+    def test_the_header_comment_and_arms_come_off_in_order(self):
+        body, arms = c.without_changes(patched())
+        self.assertEqual(body, LIB)
+        self.assertEqual(arms, [X86_ARM, ARM])
+
+    def test_a_published_file_without_changes_is_itself(self):
+        self.assertEqual(c.without_changes(LIB), (LIB, []))
+
+    def test_each_pin_allows_its_own_arms_only(self):
+        # 0.101's arm declares the function's type too; 0.2's doesn't.
+        self.assertTrue(all("pub type $name" in a for a in NEW["arms"]))
+        self.assertFalse(any("pub type $name" in a for a in OLD["arms"]))
+        self.assertTrue(all('"ole32.dll"' in a for a in OLD["arms"] | NEW["arms"]))
