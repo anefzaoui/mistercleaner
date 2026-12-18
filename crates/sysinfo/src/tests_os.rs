@@ -17,6 +17,12 @@ struct Fake {
     version: (u32, u32, u32),
     reg: HashMap<(String, String), RegValue>,
     reg32: HashMap<(String, String), RegValue>,
+    /// HKEY_CURRENT_USER.
+    regu: HashMap<(String, String), RegValue>,
+    acpi: Option<bool>,
+    /// Files' versions, by lower-case path.
+    files: HashMap<String, String>,
+    updates: Option<Result<os_more::UpdateTimes, WmiError>>,
     keys: HashMap<String, Vec<String>>,
     wmi: HashMap<String, Result<Vec<WmiRow>, WmiError>>,
     asked: std::cell::RefCell<Vec<String>>,
