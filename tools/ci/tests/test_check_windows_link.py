@@ -130,3 +130,40 @@ class Tree(unittest.TestCase):
     def test_a_file_beside_the_crate(self):
         files = tree(patched()) | {"build.rs": b"fn main() {}"}
         self.assertTrue(c.check_tree(files, PUBLISHED, NEW["arms"]))
+
+
+def targz(entries, comment=None):
+    """A .tar.gz's bytes: entries are (name, bytes) for files, (name, None) for folders, or
+    (name, "link") for a symbolic link."""
+    import io
+    import tarfile
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT,
+                      pax_headers={"comment": comment} if comment else None) as tar:
+        for name, data in entries:
+            info = tarfile.TarInfo(name)
+            if data is None:
+                info.type = tarfile.DIRTYPE
+                tar.addfile(info)
+            elif data == "link":
+                info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+class Archives(unittest.TestCase):
+    def test_files_under_the_top_folder_and_the_commit_comment(self):
+        data = targz([("w-1/", None), ("w-1/src/lib.rs", b"x"), ("w-1/README.md", b"r")], "abc")
+        files, problems, comment = c.files_of(data, "w-1/")
+        self.assertEqual(files, {"src/lib.rs": b"x", "README.md": b"r"})
+        self.assertEqual((problems, comment), ([], "abc"))
+
+    def test_anything_outside_it_or_not_a_file_is_refused(self):
+        data = targz([("w-1/a", b"x"), ("elsewhere/b", b"y"), ("w-1/l", "link")])
+        files, problems, _ = c.files_of(data, "w-1/")
+        self.assertEqual(files, {"a": b"x"})
+        self.assertEqual(len(problems), 2, problems)
