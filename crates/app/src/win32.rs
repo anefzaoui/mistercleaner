@@ -2083,7 +2083,10 @@ mod wmi {
         }
     }
 
-    /// Runs `f` with COM started on this thread.
+    /// Runs `f` with COM started on this thread. Everything COM made (interfaces, BSTRs,
+    /// VARIANTs, and `windows::core::Error`s, which hold the call's error object) is dropped
+    /// inside `f`, before COM ends: only plain data ([`WmiError`], rows) leaves it. An error
+    /// object released after `CoUninitialize` may call into an unloaded library.
     fn on_com<T>(f: impl FnOnce() -> Result<T, WmiError>) -> Result<T, WmiError> {
         match super::with_com(|| Ok(f())) {
             Ok(r) => r,
@@ -7333,32 +7336,34 @@ mod tests {
         );
     }
 
-    /// The error paths run for real, on a thread of their own as the page's reader runs: a
-    /// namespace and a class that don't exist, a property that doesn't, a method on an object
-    /// that doesn't. None of them crashes or leaves COM started; each says why.
+    /// The error paths run for real: a namespace and a class that don't exist, a property that
+    /// doesn't, a method on an object that doesn't. Each call runs on a fresh thread, so COM is
+    /// started for it and ended when it returns (WMI's libraries may be unloaded then), and its
+    /// result is dropped afterwards, on this thread: a COM error object kept past the scope that
+    /// made it would be released through unloaded code and crash (0xC0000005). Three rounds.
     #[test]
     fn wmi_queries_that_cannot_succeed_say_why() {
-        use mcl_sysinfo::os::WmiError;
-        std::thread::spawn(|| {
-            assert_eq!(
-                wmi::query(r"root\NoSuchNamespaceForMcl", "SELECT * FROM Win32_Tpm"),
-                Err(WmiError::Missing)
-            );
-            assert_eq!(
-                wmi::query(r"root\cimv2", "SELECT * FROM Win32_NoSuchClassForMcl"),
-                Err(WmiError::Missing)
-            );
-            assert!(
+        use mcl_sysinfo::os::{WmiError, WmiRow};
+        fn alone<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+            std::thread::spawn(f).join().expect("no panic")
+        }
+        for _ in 0..3 {
+            let namespace = alone(|| wmi::query(r"root\NoSuchNamespaceForMcl", "SELECT * FROM X"));
+            let class =
+                alone(|| wmi::query(r"root\cimv2", "SELECT * FROM Win32_NoSuchClassForMcl"));
+            let property = alone(|| {
                 wmi::query(
                     r"root\cimv2",
-                    "SELECT NoSuchProperty FROM Win32_OperatingSystem"
+                    "SELECT NoSuchProperty FROM Win32_OperatingSystem",
                 )
-                .is_err()
-            );
-            assert!(wmi::call(r"root\cimv2", "Win32_NoSuchClassForMcl=@", "IsReady").is_err());
-        })
-        .join()
-        .expect("no panic");
+            });
+            let method: Result<WmiRow, WmiError> =
+                alone(|| wmi::call(r"root\cimv2", "Win32_NoSuchClassForMcl=@", "IsReady"));
+            assert_eq!(namespace, Err(WmiError::Missing));
+            assert_eq!(class, Err(WmiError::Missing));
+            assert!(property.is_err(), "{property:?}");
+            assert!(method.is_err(), "{method:?}");
+        }
     }
 
     /// A query that can succeed gives its objects with their properties, typed, and the system
