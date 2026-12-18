@@ -90,7 +90,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
     }
     let pid = reporter.monitor_pid().unwrap_or_default();
     let _ = REPORTER.set(reporter);
-    std::panic::set_hook(hook(std::panic::take_hook(), report_panic));
+    std::panic::set_hook(hook(report_panic, log_caught));
     let watching = std::thread::Builder::new()
         .name("freeze watchdog".into())
         .spawn(watchdog);
