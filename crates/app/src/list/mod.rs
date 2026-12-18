@@ -1,0 +1,21 @@
+//! The one list behaviour every list, tree and table of the window shares (#112), adapted from
+//! Mister Download Manager's list (`crates/app/src/list.rs`, same owner, GPL-3.0) and painted in
+//! Mister Cleaner's own look by each page:
+//!
+//! - **Selection, separate from ticking.** A click selects a row; Ctrl adds or takes one out,
+//!   Shift selects from the anchor, Ctrl+Shift adds that range; a click on blank space clears.
+//!   Only a row's check box (a click on it) or Space ticks.
+//! - **Keys**, while the list has them (a click in it, Tab, or the page opening on it): Up and
+//!   Down move the selection, with Shift they extend it, with Ctrl only the focus moves; Home,
+//!   End, Page Up and Page Down move further; Ctrl+A selects all; Space ticks the selected rows
+//!   (all on if any is off); Ctrl+Space puts the focused row in or out of the selection; in a
+//!   tree, Left goes to a row's group heading and Right to a heading's first row (the groups
+//!   don't fold); letters typed select the next row whose name starts with them; Ctrl+C copies
+//!   where the list copies; Shift+F10 or the Menu key opens the context menu.
+//! - **Scrolling**, by whole rows: the wheel by the lines Windows is set to, the scroll bar
+//!   ([`scrollbar`]), and the keys keep the focused row in view.
+//! - **Looks:** the selected rows in the selection colour while the list has the keys and in a
+//!   quieter one when it hasn't, the row under the pointer, and a dotted focus mark on the
+//!   focused row once the keyboard is in use.
+//! - **A context menu** ([`Command`]) over the selection.
+
