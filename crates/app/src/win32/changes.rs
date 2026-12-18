@@ -1731,3 +1731,8 @@ struct Rule {
     /// The DACL is protected: nothing inherited.
     protected: bool,
 }
+
+/// INHERIT_ONLY_ACE: the entry is only for what is made inside.
+const INHERIT_ONLY: u8 = 0x08;
+/// INHERITED_ACE: the entry was passed on by the folder above.
+const INHERITED: u8 = 0x10;
