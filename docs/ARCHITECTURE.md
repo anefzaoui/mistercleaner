@@ -378,7 +378,9 @@ owner given back with the right to restore), so a held item's rule comes back ex
 engine's folder is checked from `%ProgramData%` down (for `%ProgramData%` itself, only that
 others can't rename it or remove what it holds), made where missing for the Administrators and
 the system only, and held open without delete sharing while the engine lives. A restore point
-is reported only when System Restore's own list (WMI) has a new one. Its tests run on this PC
+is asked for through WMI (`SystemRestore.CreateRestorePoint`, run in WMI's own process: called
+in this one, `SRSetRestorePointW` needs process-wide COM security first) and reported only when
+System Restore's own list has a new one with its description. Its tests run on this PC
 in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%ProgramData%`,
 restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
 with the rest of the module.
