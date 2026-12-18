@@ -115,3 +115,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn equal_keys_keep_the_lists_own_order_in_both_directions() {
+        let v = [2.0, 1.0, 2.0, 1.0, 2.0];
+        let key = |id: usize, _| Key::Num(v[id]);
+        assert_eq!(
+            order(&[0, 1, 2, 3, 4], Some((0, true)), key),
+            [1, 3, 0, 2, 4]
+        );
+        assert_eq!(
+            order(&[0, 1, 2, 3, 4], Some((0, false)), key),
+            [0, 2, 4, 1, 3]
+        );
+    }
+
