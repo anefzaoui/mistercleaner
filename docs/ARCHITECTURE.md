@@ -22,7 +22,10 @@ link and keeps it (`trust.rs`): owned by the Administrators, the system or Trust
 owner an unelevated program can't give what it makes), giving the user's unelevated programs no
 right to change or remove it, in a folder that doesn't let them remove what it holds (a profile
 moved to another disk by a junction, Windows' own links; `win32.rs` asks Windows what those
-programs may do). A link an administrator made in the user's own folders is refused: they could
+programs may do). Where the account has no unelevated programs (the built-in Administrator, or
+UAC turned off: every program it runs is an administrator's), what an administrator makes may be
+owned by the account itself, and such a link counts too, judged then for programs that aren't
+administrators'. A link an administrator made in the user's own folders is refused: they could
 move it where Mister Cleaner's folder goes.
 
 1. `MCL_DATA_DIR`, read in debug builds (tests, `cargo run`, `tools/dev/shot.ps1`) and with the
@@ -46,13 +49,17 @@ move it where Mister Cleaner's folder goes.
    `MCL_DATA_DIR` is), so its places can be checked without touching the account's.
 
 The place taken is reached from the root of its drive through held handles (`win32.rs`), never
-by a second look at the path's text: each folder on the way is opened by the path Windows gives
-the folder before it (no link in it) plus the next name, the link not followed, and held without
+by a second look at the path's text: each name on the way is opened relative to the handle of the
+folder before it (`NtCreateFile` with that handle as its root: only the name is looked up, in
+that very folder, so no link above it is followed), the link not followed, and held without
 sharing delete until the walk is over, so nothing on the way can be renamed and replaced by a link
-meanwhile. A link on the way is judged through its own handle and its folder's, and followed only
-when an administrator made it and keeps it, whenever it was put there: a junction swapped in
-after the path was first checked is refused all the same (#83). A missing folder is made in the
-folder held before it. Then the place is held for the run: opened without sharing delete, so no
+meanwhile. A held folder that is still empty could be made a link itself; once the next one is
+opened in it, it can't be, and it is checked again then (still a plain folder, the next one in
+it). A link on the way is judged through its own handle and its folder's, and followed only when
+an administrator made it and keeps it, whenever it was put there: a junction swapped in after the
+path was first checked is refused all the same (#83). A kept link is followed by reading its
+target from the link and walking that target the same way, each folder on it held and judged. A
+missing folder is made in the folder held before it, relative to its handle. Then the place is held for the run: opened without sharing delete, so no
 one can rename, remove or replace it, nor move a folder above it, until the app ends, and checked
 through that handle, so what was checked is what stays: a folder, not a link
 nor a file; and, in an elevated copy, one the user's unelevated programs neither made nor can
