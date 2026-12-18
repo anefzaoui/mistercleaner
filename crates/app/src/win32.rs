@@ -2255,6 +2255,44 @@ mod wmi {
 
     /// A method of the object at `path` that only reads (Win32_Tpm's `IsReady`), with no
     /// arguments: its answers.
+    /// Windows Update's last successful check and install, from its own COM object
+    /// (`IAutomaticUpdates2::Results`): its dates (UTC) become plain numbers inside the COM
+    /// scope.
+    pub fn update_times() -> Result<mcl_sysinfo::os_more::UpdateTimes, WmiError> {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::Win32::System::UpdateAgent::{AutomaticUpdates, IAutomaticUpdates2};
+        use windows::Win32::System::Variant::VT_DATE;
+        on_com(|| {
+            // SAFETY: a COM call with a known class and interface.
+            let au: IAutomaticUpdates2 =
+                unsafe { CoCreateInstance(&AutomaticUpdates, None, CLSCTX_INPROC_SERVER) }
+                    .map_err(fail)?;
+            // SAFETY: COM calls on a live object; each VARIANT is cleared when dropped.
+            let results = unsafe { au.Results() }.map_err(fail)?;
+            let date = |v: windows::core::Result<VARIANT>| -> Option<i64> {
+                let v = v.ok()?;
+                // SAFETY: the VARIANT's type is checked before its date is read.
+                let d = unsafe {
+                    (v.Anonymous.Anonymous.vt == VT_DATE)
+                        .then(|| v.Anonymous.Anonymous.Anonymous.date)
+                }?;
+                mcl_sysinfo::os_more::ole_date(d)
+            };
+            // SAFETY: COM calls on a live object.
+            let (checked, installed) = unsafe {
+                (
+                    date(results.LastSearchSuccessDate()),
+                    date(results.LastInstallationSuccessDate()),
+                )
+            };
+            Ok(mcl_sysinfo::os_more::UpdateTimes {
+                checked,
+                installed,
+                ..Default::default()
+            })
+        })
+    }
+
     pub fn call(namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError> {
         on_com(|| {
             let services = connect(namespace)?;
