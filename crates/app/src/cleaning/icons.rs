@@ -256,22 +256,52 @@ pub fn installed_as<'a>(installed: &'a [Installed], name: &str) -> Option<&'a In
         })
 }
 
+/// The folder names of a path as an Uninstall entry or a detection has it (quotes and an icon's
+/// `,index` aside), lower case.
+fn folder_names(s: &str) -> Vec<String> {
+    s.trim()
+        .trim_matches('"')
+        .split(['\\', '/'])
+        .map(|c| c.trim_matches('"').to_lowercase())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
 /// The Uninstall entry of the browser a Winapp2 heading names: by the heading itself, then as
-/// "<name> Browser" and "<name> Web Browser", and only then by its bare name ("Mullvad Web
-/// Browser" is "Mullvad Browser", never "Mullvad VPN"; "Brave Web Browser" is "Brave").
+/// "<name> Browser" and "<name> Web Browser" ("Mullvad Web Browser" is "Mullvad Browser", never
+/// "Mullvad VPN"), and only then by its bare name ("Brave Web Browser" is "Brave"). The bare
+/// name can be another program's ("CCleaner" for "CCleaner Web Browser"), so that entry counts
+/// only when its files sit in a folder named for the browser that its detection found too
+/// (`detected`: Brave's data is in `BraveSoftware\Brave-Browser`, as its program is); never
+/// without a detected path.
 pub fn browser_installed_as<'a>(
     installed: &'a [Installed],
     heading: &str,
+    detected: Option<&Path>,
 ) -> Option<&'a Installed> {
     let name = program_name(heading);
-    [
+    let named = [
         heading.to_string(),
         format!("{name} Browser"),
         format!("{name} Web Browser"),
-        name.to_string(),
     ]
     .iter()
-    .find_map(|n| installed_as(installed, n))
+    .find_map(|n| installed_as(installed, n));
+    if named.is_some() {
+        return named;
+    }
+    let entry = installed_as(installed, name)?;
+    let name_words: Vec<String> = words(name).into_iter().filter(|w| w.len() >= 3).collect();
+    // The detected path's folders named for the browser.
+    let ours: Vec<String> = folder_names(&detected?.display().to_string())
+        .into_iter()
+        .filter(|f| name_words.iter().any(|w| f.contains(w.as_str())))
+        .collect();
+    let mut theirs = [&entry.display_icon, &entry.install_location]
+        .into_iter()
+        .flatten()
+        .flat_map(|s| folder_names(s));
+    theirs.any(|f| ours.contains(&f)).then_some(entry)
 }
 
 /// The kind of program an application is, for our own icon when the system has none of its own:
@@ -416,7 +446,7 @@ pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installe
             *icon = Some(k);
         } else if *kind == catalog::Kind::Browser {
             let detected = first_found.get(name.as_str()).cloned();
-            let entry = browser_installed_as(installed, name);
+            let entry = browser_installed_as(installed, name, detected.as_deref());
             let mut k = program(program_name(name), Kind::Browser, detected, entry);
             k.name = name.clone();
             *icon = Some(k);
