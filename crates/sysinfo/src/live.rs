@@ -36,7 +36,31 @@ pub struct Memory {
     pub commit_limit: u64,
 }
 
-/// A drive letter on a fixed disk.
+/// What kind of drive a letter is on, for its icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DriveKind {
+    #[default]
+    Fixed,
+    Removable,
+    Cd,
+    Network,
+    Ram,
+}
+
+impl DriveKind {
+    /// Its name in an icon key ([`crate::model::icon::volume`]).
+    pub fn name(self) -> &'static str {
+        match self {
+            DriveKind::Fixed => "fixed",
+            DriveKind::Removable => "removable",
+            DriveKind::Cd => "cd",
+            DriveKind::Network => "network",
+            DriveKind::Ram => "ram",
+        }
+    }
+}
+
+/// A drive letter, with its space.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Volume {
     /// "C:".
