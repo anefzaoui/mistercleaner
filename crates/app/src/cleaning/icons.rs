@@ -179,7 +179,7 @@ pub fn kind_of(heading: &str, name: &str) -> Kind {
     let has = |ws: &[&str]| ws.iter().any(|w| name.contains(w));
     if catalog::kind_of(heading) == catalog::Kind::Browser {
         Kind::Browser
-    } else if has(&["zip", "rar", "archiv", "compress"]) {
+    } else if has(&["zip", "rar", "archive", "compress"]) {
         Kind::Archiver
     } else if heading == "Games" || has(&["game", "steam", "origin", "epic", "battle.net"]) {
         Kind::GameLauncher
