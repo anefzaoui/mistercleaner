@@ -316,6 +316,30 @@ fn a_dump_of_the_app_is_written() {
     m.ended();
 }
 
+/// The connection lives on after a dump: a frozen app that asked for one goes on, and what it
+/// says next (its recovery), a second dump (a later crash) and its leaving all still arrive.
+#[test]
+fn the_connection_lives_on_after_a_dump() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = monitor_of(dir.path(), child.id());
+    let app = m.client();
+    app.request_dump(&context(child.id())).unwrap();
+    app.send_message(7, b"after the first dump").unwrap();
+    app.ping().unwrap();
+    app.request_dump(&context(child.id())).unwrap();
+    {
+        let h = m.heard.lock().unwrap();
+        assert_eq!(h.dumps, 2, "the second dump wasn't written");
+        assert_eq!(h.messages, vec![(7, b"after the first dump".to_vec())]);
+        assert_eq!(h.disconnected, 0, "the connection closed after its dump");
+    }
+    drop(app);
+    let h = m.ended();
+    let h = h.lock().unwrap();
+    assert_eq!((h.connected, h.disconnected), (1, 1));
+}
+
 /// A monitor that takes the dump request and never answers (stuck, or gone without closing)
 /// doesn't hold the crashed app for ever: the wait ends with an error.
 #[test]
