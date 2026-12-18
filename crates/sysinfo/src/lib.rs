@@ -20,6 +20,9 @@ pub mod topology;
 pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, Section, Table};
 
 #[cfg(test)]
+mod testdata;
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(test)]
