@@ -1347,7 +1347,8 @@ fn licence(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
                 "The key's last five characters only: Mister Cleaner never reads the whole key.",
             ));
         if let Some(sl) = slow.get() {
-            for r in crate::os_more::licence_rows(l, sl, now, f.more.read_at) {
+            for r in crate::os_more::licence_rows(l, sl, now, crate::os_more::now_of(&f.more, now))
+            {
                 s = s.row(r);
             }
         }
