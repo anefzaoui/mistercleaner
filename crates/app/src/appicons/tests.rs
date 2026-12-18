@@ -956,8 +956,10 @@ fn an_extensions_icon_loads_at_the_size_asked() {
     }
 }
 
-/// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its own
-/// (`CREATE_NO_WINDOW`), so a test never shows one.
+/// A junction at `link` to `target`, made as `mklink /J` does and as the account's unelevated
+/// programs would (win32.rs `make_link_theirs`, for CI's runner, whose programs are all
+/// administrators'); `cmd` opens no window of its own (`CREATE_NO_WINDOW`), so a test never shows
+/// one.
 #[cfg(windows)]
 fn junction(link: &Path, target: &Path) {
     use std::os::windows::process::CommandExt;
@@ -974,6 +976,7 @@ fn junction(link: &Path, target: &Path) {
         .unwrap()
         .success();
     assert!(made);
+    crate::win32::make_link_theirs(link);
 }
 
 /// A file is checked where it really is, on the handle it is read from: a junction swapped in
