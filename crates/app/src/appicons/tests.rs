@@ -595,6 +595,25 @@ fn an_item_is_resolved_on_the_loaders_thread_once() {
     );
 }
 
+fn panicking_load(_: &Source, _: u32) -> Option<Pixels> {
+    panic!("a damaged file");
+}
+
+#[test]
+fn a_read_that_panics_counts_as_no_icon_and_the_thread_goes_on() {
+    let l = Loader::new(panicking_load, BUDGET, 100);
+    let key = |px| Key {
+        source: Source::Stock(Stock::Folder),
+        px,
+    };
+    l.status(&key(16));
+    l.status(&key(32));
+    assert!(l.settle(WAIT));
+    assert_eq!(l.status(&key(16)), Status::Missing);
+    assert_eq!(l.status(&key(32)), Status::Missing);
+    assert_eq!(l.loads(), 2);
+}
+
 #[test]
 fn an_icon_lands_one_texel_on_each_physical_pixel() {
     for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
