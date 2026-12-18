@@ -716,3 +716,13 @@ fn a_rows_colours_follow_its_state() {
     );
     assert_eq!(row(false, false, true).colors(fg, bg), (fg, t.row_hover));
 }
+
+/// A header of three 60 px columns at y 0 to 20, the last one not sortable, run frame by frame
+/// (#111).
+struct Head {
+    ctx: Context,
+    st: ListState,
+    time: f64,
+    cells: Vec<super::header::Cell>,
+}
+
