@@ -7,3 +7,18 @@ use egui::{Id, Key, Order, Pos2, Rect, Sense, Ui, pos2, vec2};
 use crate::text::{self, UI};
 use crate::theme;
 
+/// What a menu item does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Tick the selected rows.
+    Check,
+    /// Untick the selected rows.
+    Uncheck,
+    /// Tick every row of the selected rows' groups.
+    CheckGroup,
+    /// Untick every row of the selected rows' groups.
+    UncheckGroup,
+    /// Put the selected rows on the clipboard as text, in the order shown.
+    Copy,
+}
+
