@@ -172,3 +172,21 @@ mod tests {
         assert_eq!(s.ids_in(&ROWS), [14, 15]);
     }
 
+    #[test]
+    fn select_all_focus_and_clear() {
+        let mut s = Selection::default();
+        s.apply(Pick::All, &ROWS);
+        assert_eq!(s.ids_in(&ROWS), ROWS);
+        assert_eq!(s.focus(), Some(10));
+        s.apply(Pick::Focus(2), &ROWS);
+        assert_eq!(s.ids_in(&ROWS).len(), 6, "Ctrl+arrows only move the focus");
+        assert_eq!(s.focus_in(&ROWS), Some(2));
+        s.apply(Pick::Clear, &ROWS);
+        assert!(s.is_empty());
+        assert_eq!(
+            s.focus(),
+            Some(12),
+            "a click on blank space keeps the caret"
+        );
+    }
+
