@@ -213,6 +213,24 @@ pub fn installed_as<'a>(installed: &'a [Installed], name: &str) -> Option<&'a In
         })
 }
 
+/// The Uninstall entry of the browser a Winapp2 heading names: by the heading itself, then as
+/// "<name> Browser" and "<name> Web Browser", and only then by its bare name ("Mullvad Web
+/// Browser" is "Mullvad Browser", never "Mullvad VPN"; "Brave Web Browser" is "Brave").
+pub fn browser_installed_as<'a>(
+    installed: &'a [Installed],
+    heading: &str,
+) -> Option<&'a Installed> {
+    let name = program_name(heading);
+    [
+        heading.to_string(),
+        format!("{name} Browser"),
+        format!("{name} Web Browser"),
+        name.to_string(),
+    ]
+    .iter()
+    .find_map(|n| installed_as(installed, n))
+}
+
 /// The kind of program an application is, for our own icon when the system has none of its own:
 /// by its heading, else by words of its name.
 pub fn kind_of(heading: &str, name: &str) -> Kind {
@@ -286,9 +304,8 @@ pub fn program_name(heading: &str) -> &str {
 }
 
 /// What is known of a program on `account`: its Uninstall entry (the account's own only), and a
-/// file found for it.
-fn program(name: &str, kind: Kind, detected: Option<PathBuf>, installed: &[Installed]) -> Known {
-    let entry = installed_as(installed, name);
+/// file found for it, which comes first ([`appicons::resolve`]).
+fn program(name: &str, kind: Kind, detected: Option<PathBuf>, entry: Option<&Installed>) -> Known {
     Known {
         name: name.into(),
         kind,
@@ -335,7 +352,8 @@ pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installe
             // A browser's entries are parts of it (its caches, its cookies): the browser's icon
             // is on their heading, as on the page's own browser groups.
             if catalog::kind_of(group) != catalog::Kind::Browser {
-                *icon = Some(program(label, kind_of(group, label), detected, installed));
+                let entry = installed_as(installed, label);
+                *icon = Some(program(label, kind_of(group, label), detected, entry));
             }
         }
     }
@@ -344,7 +362,8 @@ pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installe
             continue;
         };
         if let Some(p) = PROGRAMS.iter().find(|p| p.group == name) {
-            let mut k = program(p.installed_as, Kind::Browser, None, installed);
+            let entry = installed_as(installed, p.installed_as);
+            let mut k = program(p.installed_as, Kind::Browser, None, entry);
             k.name = name.clone();
             if account.own {
                 k.app_path = Some(p.app_path.into());
@@ -353,7 +372,8 @@ pub fn applications(rows: &mut [Row], defs: &[Item], account: &Account, installe
             *icon = Some(k);
         } else if *kind == catalog::Kind::Browser {
             let detected = first_found.get(name.as_str()).cloned();
-            let mut k = program(program_name(name), Kind::Browser, detected, installed);
+            let entry = browser_installed_as(installed, name);
+            let mut k = program(program_name(name), Kind::Browser, detected, entry);
             k.name = name.clone();
             *icon = Some(k);
         }
