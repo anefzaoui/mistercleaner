@@ -54,13 +54,18 @@ struct Monitor {
 }
 
 fn monitor(dir: &Path) -> Monitor {
+    monitor_of(dir, std::process::id())
+}
+
+/// [`monitor`] for the app process `parent`.
+fn monitor_of(dir: &Path, parent: u32) -> Monitor {
     let heard = Arc::new(Mutex::new(Heard::default()));
     let key = new_key().unwrap();
     let (told, port) = mpsc::channel();
     let served = {
         let handler = Box::new(Record(heard.clone(), dir.to_path_buf()));
         std::thread::spawn(move || {
-            serve(key, std::process::id(), handler, move |p| {
+            serve(key, parent, handler, move |p| {
                 told.send(p).map_err(io::Error::other)
             })
         })
@@ -293,13 +298,15 @@ fn a_dump_of_another_process_is_refused() {
     m.ended();
 }
 
-/// A dump of the app itself (here: this test's process, with no exception) is written.
+/// A dump of the app itself (here: a child process of the test's, with no exception) is
+/// written.
 #[test]
 fn a_dump_of_the_app_is_written() {
     let dir = tempfile::tempdir().unwrap();
-    let m = monitor(dir.path());
+    let child = crate::test_child::Idle::start();
+    let m = monitor_of(dir.path(), child.id());
     let app = m.client();
-    app.request_dump(&context(std::process::id())).unwrap();
+    app.request_dump(&context(child.id())).unwrap();
     assert_eq!(m.heard.lock().unwrap().dumps, 1);
     let size = std::fs::metadata(dir.path().join("test.dmp"))
         .unwrap()
