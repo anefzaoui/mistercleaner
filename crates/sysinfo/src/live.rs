@@ -287,8 +287,10 @@ pub fn page_files(buf: &[u8], base: usize, ptr: usize, page: u64) -> Vec<PageFil
             let start = p.checked_sub(base)?;
             let bytes = buf.get(start..start.checked_add(len)?)?;
             let w: Vec<u16> = bytes
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
                 .collect();
             Some(String::from_utf16_lossy(&w))
         })()
