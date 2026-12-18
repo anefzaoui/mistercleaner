@@ -36,10 +36,10 @@ use crate::nav::{SYSINFO, Section};
 #[derive(Default)]
 pub struct State {
     basics: Option<Basics>,
-    cpu: Arc<Mutex<Option<CpuFacts>>>,
+    cpu: Arc<Mutex<CpuRead>>,
     cpu_started: bool,
     /// Pages built from what has been read, by category id; built again when the CPU's facts
-    /// arrive.
+    /// arrive (or its reader fails).
     pages: HashMap<String, Arc<Page>>,
     cpu_in_pages: bool,
     live: Sampler,
