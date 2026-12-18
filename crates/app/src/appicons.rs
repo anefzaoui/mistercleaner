@@ -777,11 +777,11 @@ pub fn extension_icon(root: &Root, px: u32) -> Option<PathBuf> {
 
 // ---- Pixels: decoded, fitted to the size asked. ----
 
-/// A PNG file's pixels: only a file of at most [`MAX_IMAGE_FILE`] bytes and [`MAX_SIDE`] pixels
-/// a side, its size read from its header before anything is decoded, and the decoder held to
-/// that size too.
-fn png_file(path: &Path) -> Option<Pixels> {
-    let bytes = read_capped(path, MAX_IMAGE_FILE)?;
+/// A PNG file's pixels, read from under `root`: only a file of at most [`MAX_IMAGE_FILE`] bytes
+/// and [`MAX_SIDE`] pixels a side, its size read from its header before anything is decoded, and
+/// the decoder held to that size too.
+fn png_file(root: &Root, path: &Path) -> Option<Pixels> {
+    let bytes = root.read(path, MAX_IMAGE_FILE)?;
     let reader = || {
         image::ImageReader::new(std::io::Cursor::new(&bytes))
             .with_guessed_format()
