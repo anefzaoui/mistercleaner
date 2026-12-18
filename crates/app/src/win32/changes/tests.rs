@@ -68,3 +68,19 @@ impl Drop for TestKey {
         ));
     }
 }
+
+/// A value of `kind` holding `data`.
+fn value(kind: u32, data: &[u8]) -> RegValue {
+    RegValue {
+        kind,
+        data: data.to_vec(),
+    }
+}
+
+/// Text as `REG_SZ` data: UTF-16, its NUL included.
+fn sz(s: &str) -> Vec<u8> {
+    s.encode_utf16()
+        .chain(Some(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
