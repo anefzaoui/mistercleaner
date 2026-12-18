@@ -245,6 +245,10 @@ impl Table {
         self
     }
 
+    /// Whether the cell in row `r` (of `rows`) and column `c` identifies this PC or its owner.
+    pub fn is_private(&self, r: usize, c: usize) -> bool {
+        self.columns.get(c).is_some_and(|col| col.private) || self.private.contains(&(r, c))
+    }
 }
 
 impl Section {
