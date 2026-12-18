@@ -731,30 +731,30 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         if f.not_yet {
             text::draw_right(
                 ui,
-                o.x + COL_REGISTRY,
+                o.x + COL_REGISTRY - shift,
                 o.y + y + 2.0,
-                "needs its own code, not yet",
+                NOT_YET,
                 UI,
-                t.panel_dim,
-                t.content_bg,
+                dim,
+                bg,
             );
-            continue;
+        } else {
+            for (value, right) in [
+                (size_text(f.bytes), COL_SIZE),
+                (count_text(f.files), COL_FILES),
+                (count_text(f.registry), COL_REGISTRY),
+            ] {
+                text::draw_right(ui, o.x + right - shift, o.y + y + 2.0, &value, UI, fg, bg);
+            }
         }
-        for (value, right) in [
-            (size_text(f.bytes), COL_SIZE),
-            (count_text(f.files), COL_FILES),
-            (count_text(f.registry), COL_REGISTRY),
-        ] {
-            text::draw_right(
-                ui,
-                o.x + right,
-                o.y + y + 2.0,
-                &value,
-                UI,
-                t.panel_text,
-                t.content_bg,
-            );
+        if row.caret {
+            list::focus_mark(ui, row.rect, fg);
         }
+    });
+    list::dev(ui, st, "results", list.id);
+    if let Some(rows) = out.copy {
+        let text = list::copy_text(&rows, |id| cells(&report.findings[id]));
+        ui.ctx().copy_text(text);
     }
 }
 
