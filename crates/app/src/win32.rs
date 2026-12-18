@@ -727,6 +727,32 @@ fn pdh_array(counter: isize) -> Option<Vec<(String, f64)>> {
     Some(out)
 }
 
+/// A network interface's device instance id (for its own icon), from the connection's entry
+/// under the network class, which names its PnP device. Every Windows from 7 keeps it there.
+fn net_device(guid: &windows_sys::core::GUID) -> Option<String> {
+    let g = format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        guid.data1,
+        guid.data2,
+        guid.data3,
+        guid.data4[0],
+        guid.data4[1],
+        guid.data4[2],
+        guid.data4[3],
+        guid.data4[4],
+        guid.data4[5],
+        guid.data4[6],
+        guid.data4[7]
+    );
+    reg_string(
+        &format!(
+            r"SYSTEM\CurrentControlSet\Control\Network\{{4D36E972-E325-11CE-BFC1-08002BE10318}}\{g}\Connection"
+        ),
+        "PnPInstanceId",
+    )
+    .filter(|id| !id.trim().is_empty())
+}
+
 /// Memory now: in use, available, committed and the commit limit.
 fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
