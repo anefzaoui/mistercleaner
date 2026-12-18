@@ -65,6 +65,7 @@ impl DriveKind {
 pub struct Volume {
     /// "C:".
     pub letter: String,
+    pub kind: DriveKind,
     pub label: String,
     /// "NTFS".
     pub file_system: String,
