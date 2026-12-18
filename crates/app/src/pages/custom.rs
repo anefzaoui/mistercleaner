@@ -741,13 +741,16 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         t.panel_border,
     );
 
-    let name = |id: usize| report.findings[id].label.clone();
+    // A row's cells, for type-ahead (by the name, first) and screen readers.
+    let name = |id: usize| cells(&report.findings[id]).join(", ");
     let list = List {
         id: results_id(),
+        label: "Results",
         geo,
         rows: &ids,
         levels: &[],
         check_box: &|_, _| None,
+        checked: &|_| None,
         name: &name,
         menu: &[Command::Copy],
         take_keys: false,
