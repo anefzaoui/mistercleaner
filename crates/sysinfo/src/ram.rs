@@ -417,7 +417,8 @@ fn modules(f: &RamFacts) -> Vec<Section> {
         ],
         speed,
     )
-    .icons(icons.clone());
+    .icons(icons.clone())
+    .source(FIRMWARE);
     for (r, c) in private {
         speed_table = speed_table.private_cell(r, c);
     }
@@ -438,7 +439,8 @@ fn modules(f: &RamFacts) -> Vec<Section> {
                 ],
                 what,
             )
-            .icons(icons),
+            .icons(icons)
+            .source(FIRMWARE),
         ),
         Section::new("Speed and maker").table(speed_table),
     ]
