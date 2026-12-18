@@ -2908,8 +2908,15 @@ impl System for Win32System {
         };
         let listed = || restore_points().map_err(|e| wmi_error(e, "System Restore's list"));
         let before = listed()?;
-        let status = request_restore_point(description)
-            .map_err(|e| wmi_error(e, "the restore point couldn't be asked for"))?;
+        // System Restore off: the method's status, or its error (`HRESULT_FROM_WIN32`) when the
+        // WMI provider raises it, as Windows 10 does.
+        let status = match request_restore_point(description) {
+            Ok(status) => status,
+            Err(e) if e.code().0 as u32 == 0x8007_0000 | ERROR_SERVICE_DISABLED => {
+                ERROR_SERVICE_DISABLED
+            }
+            Err(e) => return Err(wmi_error(e, "the restore point couldn't be asked for")),
+        };
         if status == ERROR_SERVICE_DISABLED {
             return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
                 .with_code(i64::from(status)));
