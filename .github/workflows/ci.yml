@@ -228,11 +228,13 @@ jobs:
           "$py" -I tools/ci/win7_imports.py check "target/$TARGET/release"
 
       - name: Tests
-        shell: pwsh
-        # As the rust job's: elevated runners, and the tests that check more when elevated must.
+        # From bash, as the rust job's: Git's bash makes the account the owner of what the tests
+        # make, PowerShell leaves it to the Administrators, and the link tests expect the first
+        # (#104). Elevated runners, and the tests that check more when elevated must.
+        shell: bash
         env:
           MCL_EXPECT_ELEVATED: "1"
-        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} test --locked --workspace
+        run: pwsh -NoProfile -File tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} test --locked --workspace
 
       # One copy for both processors (x86's run saves it if x64's hasn't).
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
