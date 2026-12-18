@@ -2163,3 +2163,11 @@ const SETTING_RULE: Relative<'static> = Relative {
         | windows_sys::Win32::Storage::FileSystem::WRITE_OWNER,
     ..LISTING
 };
+
+/// How a file or folder is opened to be moved: to rename it (`DELETE`). Others may keep it open
+/// only if they let it be renamed.
+const MOVING: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::DELETE
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    ..LISTING
+};
