@@ -82,7 +82,11 @@ pub fn parse(raw: &[u8]) -> Option<Smbios> {
         let mut p = o + flen;
         let mut strings = Vec::new();
         loop {
-            let end = table[p..].iter().position(|&b| b == 0).map(|e| p + e)?;
+            let Some(end) = table[p..].iter().position(|&b| b == 0).map(|e| p + e) else {
+                // A string set cut off by the table's end: the structures before it stand, this
+                // one is dropped.
+                return Some(s);
+            };
             if end == p {
                 p += 1;
                 break;
