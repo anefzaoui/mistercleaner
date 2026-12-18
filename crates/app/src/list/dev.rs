@@ -36,6 +36,19 @@ fn rows(spec: &str) -> Vec<usize> {
         .collect()
 }
 
+/// A sort as `MCL_LIST_SORT` names it: `2` (ascending) or `2,desc`.
+fn sort(spec: &str) -> Option<(usize, bool)> {
+    let (col, dir) = spec.split_once(',').unwrap_or((spec, "asc"));
+    let asc = match dir.trim() {
+        "asc" => true,
+        "desc" => false,
+        _ => return None,
+    };
+    Some((col.trim().parse().ok()?, asc))
+}
+
+}
+
 /// Applies the switches to list `name` (id `id`, state `st`), after it was drawn this frame.
 pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     if switch("MCL_LIST").as_deref() != Some(name) {
