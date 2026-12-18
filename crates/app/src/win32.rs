@@ -3433,7 +3433,8 @@ pub mod icon {
         if unsafe { SetupDiOpenDeviceInfoW(list.0, id.as_ptr(), null_mut(), 0, &mut d) } == 0 {
             return (None, None);
         }
-        let class = Some(guid_u128(&d.ClassGuid)).filter(|&c| c != 0);
+        // A copy first: SP_DEVINFO_DATA is packed on 32-bit Windows (E0793).
+        let class = Some(guid_u128(&{ d.ClassGuid })).filter(|&c| c != 0);
         let px = px.clamp(1, MAX);
         let mut h: HICON = null_mut();
         // SAFETY: d is a member of the set; the icon is ours to destroy.
