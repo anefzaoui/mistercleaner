@@ -2188,3 +2188,16 @@ const WRITING_DATA: Relative<'static> = Relative {
     options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
     ..LISTING
 };
+
+/// How a copy is made: a new file (never one that is there), written by this handle alone, with
+/// the security its folder passes on; held to be deleted again if the copy fails.
+const NEW_FILE: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES
+        | windows_sys::Win32::Storage::FileSystem::DELETE,
+    share: 0,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_NON_DIRECTORY_FILE,
+    disposition: windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
+    attributes: windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
+    sd: None,
+};
