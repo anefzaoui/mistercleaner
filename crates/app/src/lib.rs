@@ -89,6 +89,10 @@ pub const CRASH_MONITOR: &str = mcl_crash::MONITOR_ARG;
 /// The developer's switch that writes the icons of a fixed list of sources (appicons.rs `dump`).
 const DUMP_ICONS: &str = "--dump-icons";
 
+/// The switch that runs the program as the change engine's restore point helper (any build, never
+/// a window; win32/changes.rs).
+const RESTORE_POINT: &str = "--restore-point";
+
 /// What a run of the program is, chosen from its command line before anything else starts.
 #[derive(Debug, PartialEq)]
 enum Role {
@@ -100,6 +104,10 @@ enum Role {
     /// list of programs and Windows items as PNG files, at 100 % to 200 % (appicons.rs). No
     /// window.
     DumpIcons,
+    /// `--restore-point <description>` (Windows): asks System Restore for a restore point and
+    /// says what happened on one line (win32/changes.rs `restore_point_main`), for the change
+    /// engine in the app's own process. Never a window.
+    RestorePoint,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`).
     App,
 }
@@ -110,6 +118,8 @@ fn role(args: &[String]) -> Role {
         Role::Measure
     } else if args.iter().skip(1).any(|a| a == CRASH_MONITOR) {
         Role::CrashMonitor
+    } else if cfg!(windows) && args.get(1).map(String::as_str) == Some(RESTORE_POINT) {
+        Role::RestorePoint
     } else if cfg!(all(windows, any(debug_assertions, feature = "dev")))
         && args.get(1).map(String::as_str) == Some(DUMP_ICONS)
         && args.len() >= 3
@@ -147,6 +157,10 @@ pub fn main() -> std::process::ExitCode {
         // Crash reports are Windows' for now.
         #[cfg(not(windows))]
         Role::CrashMonitor => std::process::ExitCode::FAILURE,
+        #[cfg(windows)]
+        Role::RestorePoint => win32::changes::restore_point_main(&args),
+        #[cfg(not(windows))]
+        Role::RestorePoint => std::process::ExitCode::FAILURE,
         Role::App => {
             // The running copy's lock is let go of last, after the log's last line: the next
             // copy, which takes the lock, never writes to the log while this one still does.

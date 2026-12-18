@@ -2178,82 +2178,261 @@ fn restore_points() -> windows::core::Result<Vec<Point>> {
     Ok(out)
 }
 
-/// System Restore asked for a restore point named `description` through WMI
-/// (`SystemRestore.CreateRestorePoint`: `MODIFY_SETTINGS`, `BEGIN_SYSTEM_CHANGE`). WMI's own
-/// provider process makes the call to System Restore: a process that calls `SRSetRestorePointW`
-/// itself must first open its COM security to the services System Restore calls back (a
-/// process-wide setting this app doesn't make), or Windows 10 answers with a number and makes
-/// nothing. The method's return value: Windows' status, 0 when it took the request (which,
-/// from Windows 8 on, isn't proof of a new point).
-fn request_restore_point(description: &str) -> windows::core::Result<u32> {
-    use windows::Win32::System::Variant::{VARIANT, VT_I4};
-    use windows::Win32::System::Wmi::WBEM_FLAG_RETURN_WBEM_COMPLETE;
-    use windows::core::{BSTR, w};
-    use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, MODIFY_SETTINGS};
-    let _com = super::icon::Com::init();
-    // SAFETY: COM started above, alive until every interface here is dropped; COM calls with
-    // their documented arguments, every pointer a local that outlives its call; a VARIANT's
-    // field is read only for the type it says it holds.
-    unsafe {
-        let services = restore_wmi()?;
-        let class = BSTR::from("SystemRestore");
-        let method = BSTR::from("CreateRestorePoint");
-        let mut found = None;
-        services.GetObject(
-            &class,
-            WBEM_FLAG_RETURN_WBEM_COMPLETE,
-            None,
-            Some(&mut found),
-            None,
-        )?;
-        let found = found.ok_or_else(windows::core::Error::empty)?;
-        let mut signature = None;
-        found.GetMethod(
-            w!("CreateRestorePoint"),
-            0,
-            &mut signature,
-            std::ptr::null_mut(),
-        )?;
-        let given = signature
-            .ok_or_else(windows::core::Error::empty)?
-            .SpawnInstance(0)?;
-        given.Put(
-            w!("Description"),
-            0,
-            &VARIANT::from(BSTR::from(description)),
-            0,
-        )?;
-        given.Put(
-            w!("RestorePointType"),
-            0,
-            &VARIANT::from(MODIFY_SETTINGS as i32),
-            0,
-        )?;
-        given.Put(
-            w!("EventType"),
-            0,
-            &VARIANT::from(BEGIN_SYSTEM_CHANGE as i32),
-            0,
-        )?;
-        let mut answer = None;
-        services.ExecMethod(
-            &class,
-            &method,
-            WBEM_FLAG_RETURN_WBEM_COMPLETE,
-            None,
-            &given,
-            Some(&mut answer),
-            None,
-        )?;
-        let answer = answer.ok_or_else(windows::core::Error::empty)?;
-        let mut value = VARIANT::default();
-        answer.Get(w!("ReturnValue"), 0, &mut value, None, None)?;
-        Ok(if value.Anonymous.Anonymous.vt == VT_I4 {
-            value.Anonymous.Anonymous.Anonymous.lVal as u32
-        } else {
-            0
-        })
+// ---- Restore points: the helper ----
+//
+// `SRSetRestorePointW` needs its caller's COM security opened to the services System Restore
+// calls back (Microsoft's sample calls `CoInitializeSecurity` first); without it Windows 10
+// numbers a point and never makes it. `CoInitializeSecurity` is one setting for a whole process,
+// made once, so the app never calls it: it starts a copy of itself as the helper
+// (`--restore-point <description>`), which does only this and answers on one line.
+
+use windows_sys::Win32::System::Restore::{RESTOREPOINTINFOW, STATEMGRSTATUS};
+
+// The switch that starts Mister Cleaner as the restore point helper: `--restore-point
+// <description>`, nothing else on the command line. No window, no console.
+use crate::RESTORE_POINT as RESTORE_POINT_ARG;
+
+/// The longest description the helper takes, in UTF-16 units (System Restore keeps 256 with the
+/// NUL; the engine's are much shorter).
+pub const RESTORE_POINT_TEXT_MAX: usize = 128;
+
+/// A description the helper takes: not empty, at most [`RESTORE_POINT_TEXT_MAX`] units, no NUL.
+pub fn restore_point_text_ok(text: &str) -> bool {
+    let n = text.encode_utf16().count();
+    n > 0 && n <= RESTORE_POINT_TEXT_MAX && !text.contains('\0')
+}
+
+/// What the helper did, as it says it on its one line of output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Helper {
+    /// This Windows has no System Restore (no srclient.dll or no `SRSetRestorePointW`):
+    /// `restore-point missing`.
+    Missing,
+    /// `BEGIN_SYSTEM_CHANGE` refused, with Windows' status: `restore-point refused <status>`.
+    Refused(u32),
+    /// `BEGIN_SYSTEM_CHANGE` gave `sequence`; `END_SYSTEM_CHANGE` answered `ended` (0: done,
+    /// else Windows' status): `restore-point begun <sequence> ended <status>`.
+    Begun { sequence: i64, ended: u32 },
+}
+
+impl Helper {
+    /// Its line (without the line end).
+    fn line(self) -> String {
+        match self {
+            Helper::Missing => "restore-point missing".to_owned(),
+            Helper::Refused(status) => format!("restore-point refused {status}"),
+            Helper::Begun { sequence, ended } => {
+                format!("restore-point begun {sequence} ended {ended}")
+            }
+        }
     }
+
+    /// The helper's whole output read back: exactly one line as [`Helper::line`] writes it
+    /// (a `\n` or `\r\n` after it allowed), nothing else. Anything else is no answer.
+    fn parse(output: &str) -> Option<Helper> {
+        let line = output
+            .strip_suffix("\r\n")
+            .or_else(|| output.strip_suffix('\n'))
+            .unwrap_or(output);
+        if line.contains(['\r', '\n']) {
+            return None;
+        }
+        let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()) && !s.is_empty();
+        let words: Vec<&str> = line.split(' ').collect();
+        match words.as_slice() {
+            ["restore-point", "missing"] => Some(Helper::Missing),
+            ["restore-point", "refused", status] if number(status) => {
+                status.parse().ok().map(Helper::Refused)
+            }
+            ["restore-point", "begun", sequence, "ended", ended]
+                if number(sequence) && number(ended) =>
+            {
+                Some(Helper::Begun {
+                    sequence: sequence.parse().ok()?,
+                    ended: ended.parse().ok()?,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `SRSetRestorePointW`'s signature.
+type SetRestorePoint =
+    unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> i32;
+
+/// `SRSetRestorePointW` from srclient.dll, loaded at run time from the system's own folder (by its
+/// full path, never searched for); none where Windows has no System Restore (Server editions).
+fn restore_point_call() -> Option<SetRestorePoint> {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` holds its length in characters.
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let mut path = PathBuf::from(OsString::from_wide(&buf[..n]));
+    path.push("srclient.dll");
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
+    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: the module just loaded; the name is NUL-terminated.
+    let f = unsafe { GetProcAddress(module, c"SRSetRestorePointW".as_ptr().cast()) }?;
+    // SAFETY: SRSetRestorePointW has this signature (srrestoreptapi.h).
+    Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetRestorePoint>(f) })
+}
+
+/// A call of `SRSetRestorePointW`: the event (`BEGIN_SYSTEM_CHANGE`, `END_SYSTEM_CHANGE`), the
+/// sequence number it ends, the description. Its answer: whether it succeeded, Windows' status
+/// and the sequence number System Restore gave. The structures are packed: their fields are
+/// copied out, never borrowed.
+fn restore_point_event(
+    set: SetRestorePoint,
+    event: u32,
+    sequence: i64,
+    description: &str,
+) -> (bool, u32, i64) {
+    use windows_sys::Win32::System::Restore::MODIFY_SETTINGS;
+    let mut text = [0u16; 256];
+    for (to, from) in text.iter_mut().zip(description.encode_utf16().take(255)) {
+        *to = from;
+    }
+    let info = RESTOREPOINTINFOW {
+        dwEventType: event,
+        dwRestorePtType: MODIFY_SETTINGS,
+        llSequenceNumber: sequence,
+        szDescription: text,
+    };
+    let mut status = STATEMGRSTATUS {
+        nStatus: 0,
+        llSequenceNumber: 0,
+    };
+    // SAFETY: both structures are locals that outlive the call; the description is
+    // NUL-terminated within its 256 characters.
+    let ok = unsafe { set(&info, &mut status) } != 0;
+    let (code, number) = (status.nStatus, status.llSequenceNumber);
+    (ok, code, number)
+}
+
+/// The helper's work, in its own process: COM as Microsoft's sample sets it up (multithreaded,
+/// the process's security opened to the services System Restore calls back, packet privacy,
+/// impersonation, dynamic cloaking), then `BEGIN_SYSTEM_CHANGE` and `END_SYSTEM_CHANGE`.
+fn restore_point_here(description: &str) -> Helper {
+    use windows_sys::Win32::System::Com::{
+        COINIT_MULTITHREADED, CoInitializeEx, CoInitializeSecurity, EOAC_DYNAMIC_CLOAKING,
+        RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IMPERSONATE,
+    };
+    use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
+    let Some(set) = restore_point_call() else {
+        return Helper::Missing;
+    };
+    // SAFETY: no reserved pointers; called once, first thing in this process (the helper does
+    // nothing else). COM stays started until the process ends. A failure is left to show in
+    // System Restore's own answer.
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_MULTITHREADED as u32);
+        CoInitializeSecurity(
+            std::ptr::null_mut(),
+            -1,
+            std::ptr::null(),
+            std::ptr::null(),
+            RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+            RPC_C_IMP_LEVEL_IMPERSONATE,
+            std::ptr::null(),
+            EOAC_DYNAMIC_CLOAKING as u32,
+            std::ptr::null(),
+        );
+    }
+    let (ok, status, sequence) = restore_point_event(set, BEGIN_SYSTEM_CHANGE, 0, description);
+    if !ok {
+        return Helper::Refused(if status == 0 { u32::MAX } else { status });
+    }
+    let (ok, status, _) = restore_point_event(set, END_SYSTEM_CHANGE, sequence, description);
+    Helper::Begun {
+        sequence,
+        ended: if ok {
+            0
+        } else if status == 0 {
+            u32::MAX
+        } else {
+            status
+        },
+    }
+}
+
+/// Mister Cleaner started as the restore point helper (`--restore-point <description>`, the
+/// whole command line `args`): one line on standard output (see [`Helper`]); exit code 0 when a
+/// point was begun and ended, 1 when not, 2 for a command line it doesn't take.
+pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
+    use std::io::Write;
+    let text = match args {
+        [_, switch, text] if switch == RESTORE_POINT_ARG && restore_point_text_ok(text) => text,
+        _ => return std::process::ExitCode::from(2),
+    };
+    let answer = restore_point_here(text);
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{}", answer.line());
+    let _ = out.flush();
+    match answer {
+        Helper::Begun { ended: 0, .. } => std::process::ExitCode::SUCCESS,
+        _ => std::process::ExitCode::from(1),
+    }
+}
+
+/// How long the helper is given (a restore point is a volume snapshot: minutes on a slow disk).
+const HELPER_TIME: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+/// The helper run: `exe` started with `--restore-point <description>` as two arguments of its
+/// own (no shell), no window, no console, its output read and parsed strictly. Killed if it
+/// takes longer than [`HELPER_TIME`].
+fn ask_helper(exe: &Path, description: &str) -> SysResult<Helper> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let failed = |e: std::io::Error| io_error(&e, "the restore point helper couldn't be run");
+    let mut child = std::process::Command::new(exe)
+        .arg(RESTORE_POINT_ARG)
+        .arg(description)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(failed)?;
+    let out = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(out) = out {
+            let _ = out.take(4096).read_to_string(&mut text);
+        }
+        text
+    });
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait().map_err(failed)? {
+            Some(_) => break,
+            None if started.elapsed() >= HELPER_TIME => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(SysError::new(
+                    ErrorKind::Other,
+                    "the restore point helper didn't answer in time",
+                ));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(250)),
+        }
+    }
+    let text = reader.join().unwrap_or_default();
+    Helper::parse(&text).ok_or_else(|| {
+        SysError::new(
+            ErrorKind::Other,
+            "the restore point helper gave no answer it could be read by",
+        )
+    })
 }
 
 // ---- The system, for the engine ----
@@ -2265,6 +2444,8 @@ pub struct Win32System {
     /// The engine's folder and every folder above it, held open without delete sharing.
     held: Vec<OwnedHandle>,
     rules: Rules,
+    /// The program run as the restore point helper: this one.
+    helper: Option<PathBuf>,
 }
 
 impl Default for Win32System {
@@ -2278,6 +2459,7 @@ impl Win32System {
         Win32System {
             held: Vec::new(),
             rules: Rules::default(),
+            helper: std::env::current_exe().ok(),
         }
     }
 
@@ -2288,7 +2470,16 @@ impl Win32System {
         Win32System {
             held: Vec::new(),
             rules,
+            helper: std::env::current_exe().ok(),
         }
+    }
+
+    /// One whose restore points are asked of `exe` (tests: the app's own program, beside the
+    /// test program).
+    #[cfg(test)]
+    fn with_helper(mut self, exe: PathBuf) -> Win32System {
+        self.helper = Some(exe);
+        self
     }
 }
 
@@ -2898,65 +3089,74 @@ impl System for Win32System {
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
         use windows::Win32::System::Wmi::{WBEM_E_INVALID_CLASS, WBEM_E_INVALID_NAMESPACE};
         use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
-        let wmi_error = |e: windows::core::Error, what: &str| {
-            if e.code().0 == WBEM_E_INVALID_CLASS.0 || e.code().0 == WBEM_E_INVALID_NAMESPACE.0 {
-                SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore")
+        let unsupported =
+            || SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore");
+        let listed = || {
+            restore_points().map_err(|e| {
+                if e.code().0 == WBEM_E_INVALID_CLASS.0 || e.code().0 == WBEM_E_INVALID_NAMESPACE.0
+                {
+                    unsupported()
+                } else {
+                    SysError::new(
+                        ErrorKind::Other,
+                        format!("System Restore's list couldn't be read: {}", e.message()),
+                    )
+                }
+                .with_code(i64::from(e.code().0))
+            })
+        };
+        let exe = self.helper.clone().ok_or_else(|| {
+            SysError::new(ErrorKind::Other, "the restore point helper isn't known")
+        })?;
+        // The description as the helper takes it: cut to its length, never refused for it.
+        let mut text: String = description.replace('\0', " ");
+        while !restore_point_text_ok(&text) {
+            if text.is_empty() {
+                text = "Mister Cleaner".to_owned();
             } else {
-                SysError::new(ErrorKind::Other, format!("{what}: {}", e.message()))
+                text.pop();
             }
-            .with_code(i64::from(e.code().0))
-        };
-        let listed = || restore_points().map_err(|e| wmi_error(e, "System Restore's list"));
+        }
         let before = listed()?;
-        // System Restore off: the method's status, or its error (`HRESULT_FROM_WIN32`) when the
-        // WMI provider raises it, as Windows 10 does.
-        let asked = std::time::Instant::now();
-        let status = match request_restore_point(description) {
-            Ok(status) => status,
-            Err(e) if e.code().0 as u32 == 0x8007_0000 | ERROR_SERVICE_DISABLED => {
-                ERROR_SERVICE_DISABLED
+        let sequence = match ask_helper(&exe, &text)? {
+            Helper::Missing => return Err(unsupported()),
+            Helper::Refused(ERROR_SERVICE_DISABLED) => {
+                return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
+                    .with_code(i64::from(ERROR_SERVICE_DISABLED)));
             }
-            Err(e) => return Err(wmi_error(e, "the restore point couldn't be asked for")),
+            Helper::Refused(status) => {
+                return Err(win_error(status, "the restore point couldn't be made"));
+            }
+            Helper::Begun { ended, .. } if ended != 0 => {
+                return Err(win_error(ended, "the restore point couldn't be finished"));
+            }
+            Helper::Begun { sequence, .. } => sequence,
         };
-        if status == ERROR_SERVICE_DISABLED {
-            return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
-                .with_code(i64::from(status)));
+        // Made: listed now, not before, with this description. Windows 8 and later answer a
+        // second request in a day with no new point; a point made may be listed a little later,
+        // so it is looked for again for up to a minute.
+        let skipped = || SysError::new(ErrorKind::Other, RESTORE_POINT_SKIPPED);
+        let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
+        if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
+            return Err(skipped());
         }
-        if status != 0 {
-            return Err(win_error(status, "the restore point couldn't be made"));
-        }
-        // Made: a point listed now and not before, with this description. Windows 8 and later
-        // take the request at once and make nothing when a point is less than a day old; a point
-        // made (which took the time of a volume snapshot) may be listed a little later, so it is
-        // looked for again for up to a minute.
-        let made = |after: &[Point]| {
-            after
-                .iter()
-                .filter(|(n, text)| text == description && !before.iter().any(|(b, _)| b == n))
-                .map(|&(n, _)| n)
-                .max()
-        };
-        let worked = asked.elapsed() >= RESTORE_POINT_WORK;
         let looked = std::time::Instant::now();
         loop {
-            if let Some(n) = made(&listed()?) {
+            if listed()?.iter().any(|(n, t)| new(*n) && *t == text) {
                 return Ok(RestorePoint {
-                    sequence: u64::from(n),
+                    sequence: sequence as u64,
                 });
             }
-            if !worked || looked.elapsed() >= RESTORE_POINT_LISTED {
-                return Err(SysError::new(
-                    ErrorKind::Other,
-                    "Windows made no new restore point (one a day)",
-                ));
+            if looked.elapsed() >= RESTORE_POINT_LISTED {
+                return Err(skipped());
             }
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
     }
 }
 
-/// A request answered sooner than this is Windows' daily limit: no point is waited for.
-const RESTORE_POINT_WORK: std::time::Duration = std::time::Duration::from_secs(2);
+/// What a restore point Windows didn't make (its daily limit) is reported with.
+pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows one a day";
 
 /// How long a restore point Windows made is waited for in its list.
 const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(60);
