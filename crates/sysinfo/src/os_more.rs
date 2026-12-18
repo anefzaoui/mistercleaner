@@ -50,3 +50,15 @@ pub struct Firewall {
     pub by_policy: bool,
 }
 
+/// Defender from the registry (Windows 7's antispyware, and a fallback where WMI can't tell).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefenderReg {
+    /// Turned off by a policy.
+    pub off_by_policy: bool,
+    pub realtime_off: Option<bool>,
+    pub signatures: Option<String>,
+    pub engine: Option<String>,
+    /// When its signatures were last updated (seconds since 1970).
+    pub updated: Option<i64>,
+}
+
