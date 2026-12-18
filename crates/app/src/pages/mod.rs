@@ -12,7 +12,7 @@ mod custom;
 mod health;
 mod options;
 mod registry;
-mod sysinfo;
+pub(crate) mod sysinfo;
 mod tools;
 use crate::widgets::{self as w, bold, font};
 

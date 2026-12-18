@@ -22,8 +22,8 @@
 //!   by it, ascending, descending, then the list's own order; numbers by value, text as the
 //!   user's language sorts it (case aside, numbers inside names by value), rows without a value
 //!   last ([`sort`]); the focused row stays in view through a new sort.
-//! - **A selection box** dragged from blank space selects the rows it touches (Ctrl adds them),
-//!   scrolling while it is dragged past the top or bottom.
+//! - **A selection box** dragged from blank space selects the rows whose content it touches (Ctrl
+//!   adds them), scrolling while it is dragged past the top or bottom.
 //! - **A row's whole text**, when the page cut it short, in a tip over it once the pointer rests
 //!   there ([`tip`]).
 //! - **Ctrl+A** on the page selects all in its main list, even before the list was clicked,
@@ -44,6 +44,8 @@ pub use header::{Column, Look, header};
 pub use menu::Command;
 pub use selection::{Pick, Selection};
 pub use sort::Key as SortKey;
+
+use std::collections::HashMap;
 
 use egui::{
     Color32, Event, EventFilter, Id, Key, Modifiers, Order, Pos2, Rect, Sense, Ui, pos2, vec2,
@@ -165,13 +167,15 @@ struct SortedRows {
     order: Vec<usize>,
 }
 
-/// A selection box: where it started (x in points, y in rows from the first row, fractional)
-/// and the rows that stay selected under it (with Ctrl, those selected before).
+/// A selection box: where it started (x in points, y in rows from the first row, fractional),
+/// the rows that stay selected under it (with Ctrl, those selected before), and where the rows'
+/// own content ends, for each row seen while it is dragged.
 #[derive(Clone, Debug)]
 struct Marquee {
     x: f32,
     row: f32,
     base: Vec<usize>,
+    ends: HashMap<usize, f32>,
 }
 
 /// How long the pointer rests on a row before its whole text shows (Windows' hover time).
@@ -326,6 +330,25 @@ impl RowView {
     /// Whether the row has a background of its own (selected or under the pointer).
     pub fn lit(&self) -> bool {
         self.selected || self.hovered
+    }
+
+    /// Fills `r` (the row's lit part, from [`RowView::colors`]'s `bg`) when the row is lit; under
+    /// the pointer (not selected, no focus mark), with an edge too, which tells it from both a
+    /// grey and a white list.
+    pub fn fill(&self, ui: &Ui, r: Rect, bg: Color32) {
+        if !self.lit() {
+            return;
+        }
+        crate::widgets::fill_px(ui, r, bg);
+        if self.edged() {
+            edge(ui, r, theme::get().row_hover_border);
+        }
+    }
+
+    /// Whether [`RowView::fill`] draws the pointer's edge: hovered, neither selected (the
+    /// selection's colour tells it) nor framed by the focus mark.
+    pub fn edged(&self) -> bool {
+        self.hovered && !self.selected && !self.caret
     }
 
     /// The row's own content (its box, icon and name) ends at `x`: right of it is blank space,
@@ -560,8 +583,9 @@ pub fn show(
         }
     }
     // A selection box, dragged from blank space (below the rows, or right of a row's own
-    // content), as in Explorer: the rows it touches are selected, with Ctrl added to those
-    // selected before; dragged past the top or bottom, the list scrolls (30 rows a second).
+    // content), as in Explorer: the rows whose content it touches are selected, with Ctrl added
+    // to those selected before; dragged past the top or bottom, the list scrolls (30 rows a
+    // second).
     let blank = |o: Pos2| match row_at(o, st.scroll) {
         None => true,
         Some(i) => ends
@@ -570,6 +594,7 @@ pub fn show(
             .is_some_and(|(_, end)| o.x > *end),
     };
     if !eaten
+        && n > 0
         && st.menu.is_none()
         && resp.drag_started()
         && let Some(o) = ui.input(|i| i.pointer.press_origin())
@@ -585,11 +610,13 @@ pub fn show(
             } else {
                 Vec::new()
             },
+            ends: HashMap::new(),
         });
         st.marquee_rest = 0.0;
     }
     let mut marquee_rect = None;
-    if let Some(m) = &st.marquee {
+    if let Some(m) = &mut st.marquee {
+        m.ends.extend(ends.iter().copied());
         if let Some(p) = st.dev_box.or_else(|| ui.input(|i| i.pointer.latest_pos())) {
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             let max_scroll = n.saturating_sub(page);
@@ -608,11 +635,18 @@ pub fn show(
             }
             let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
             let (a, b) = (m.row.min(now), m.row.max(now));
-            let touched: Vec<usize> = if b < 0.0 || a >= n as f32 {
+            // Of the rows it spans, those whose own content it reaches from its left edge (as
+            // in Explorer, a box beside the names selects none); a row not yet seen is whole.
+            let left = m.x.min(p.x);
+            let touched: Vec<usize> = if n == 0 || b < 0.0 || a >= n as f32 {
                 Vec::new()
             } else {
                 let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
-                list.rows[lo..=hi].to_vec()
+                list.rows[lo..=hi]
+                    .iter()
+                    .copied()
+                    .filter(|id| m.ends.get(id).is_none_or(|end| left <= *end))
+                    .collect()
             };
             let at = (now.max(0.0) as usize).min(n.saturating_sub(1));
             st.sel.boxed(&m.base, &touched, list.rows.get(at).copied());
@@ -656,7 +690,9 @@ pub fn show(
             let total = st.wheel_rest + rows;
             let whole = total.trunc();
             st.wheel_rest = total - whole;
-            st.scroll = (st.scroll as f32 + whole).max(0.0) as usize;
+            // Within the rows (an empty list, or one still being filled, doesn't move).
+            let max_scroll = n.saturating_sub(page);
+            st.scroll = (st.scroll as f32 + whole).clamp(0.0, max_scroll as f32) as usize;
         }
     }
 
@@ -1107,6 +1143,21 @@ fn wheel_lines() -> Option<f32> {
 }
 
 /// A focus mark around `r`: a dotted rectangle, every other pixel of its edge.
+/// A 1 px edge inside `r`, on whole pixels.
+fn edge(ui: &Ui, r: Rect, c: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let (l, t, rr, b) = (r.left(), r.top(), r.right(), r.bottom());
+    for side in [
+        Rect::from_min_max(pos2(l, t), pos2(rr, t + 1.0)),
+        Rect::from_min_max(pos2(l, b - 1.0), pos2(rr, b)),
+        Rect::from_min_max(pos2(l, t + 1.0), pos2(l + 1.0, b - 1.0)),
+        Rect::from_min_max(pos2(rr - 1.0, t + 1.0), pos2(rr, b - 1.0)),
+    ] {
+        mesh.add_colored_rect(side, c);
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 pub fn focus_mark(ui: &Ui, r: Rect, c: Color32) {
     let mut mesh = egui::Mesh::default();
     let mut dot =

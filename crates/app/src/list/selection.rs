@@ -97,8 +97,10 @@ impl Selection {
     /// and the anchor (where it ends now).
     pub fn boxed(&mut self, base: &[usize], touched: &[usize], focus: Option<usize>) {
         self.ids = base.to_vec();
+        // Once each, in one pass (a box over thousands of rows is redone every frame).
+        let mut chosen: HashSet<usize> = base.iter().copied().collect();
         for id in touched {
-            if !self.ids.contains(id) {
+            if chosen.insert(*id) {
                 self.ids.push(*id);
             }
         }
@@ -226,5 +228,29 @@ mod tests {
         // Shift with no anchor starts at the row itself.
         s.apply(Pick::Range { to: 1, add: false }, &ROWS);
         assert_eq!(s.ids_in(&ROWS), [11]);
+    }
+
+    #[test]
+    fn a_box_keeps_the_rows_before_it_and_adds_each_touched_once() {
+        let mut s = Selection::default();
+        s.boxed(&[13, 10], &[12, 13, 14], Some(14));
+        assert_eq!(
+            s.ids,
+            [13, 10, 12, 14],
+            "the kept ones first, then the new, once each"
+        );
+        assert_eq!(s.focus(), Some(14));
+        // Redone as the box moves: from the kept ones again, not on top of the last frame's.
+        s.boxed(&[13, 10], &[15], Some(15));
+        assert_eq!(s.ids_in(&ROWS), [10, 13, 15]);
+        // A long list: every row once.
+        let all: Vec<usize> = (0..50_000).collect();
+        s.boxed(&all[..100], &all, None);
+        assert_eq!(s.ids.len(), all.len());
+        assert_eq!(
+            s.focus(),
+            Some(15),
+            "no row under the pointer: the focus stays"
+        );
     }
 }

@@ -63,8 +63,9 @@ Download Manager's list:
 - **Context menu:** Check, Uncheck, Check all in group, Uncheck all in group, for the selected
   rows.
 - **A selection box**, dragged from blank space (below the rows, or right of a name), selects the
-  rows it touches; with Ctrl it adds them to those already selected. Dragged past the list's top
-  or bottom, the list scrolls, 30 rows a second. A click beside a name still selects its row.
+  rows whose box, icon or name it reaches (passing beside a name selects nothing); with Ctrl it
+  adds them to those already selected. Dragged past the list's top or bottom, the list scrolls,
+  30 rows a second. A click beside a name still selects its row.
   The box is see-through blue (#3399FF a quarter opaque) with a #3399FF edge, ours, as Mister
   Download Manager's.
 - **A cut name**, a long name the list's edge (or, in the results, the first number) cuts short,

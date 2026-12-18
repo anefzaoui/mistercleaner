@@ -42,8 +42,10 @@ struct Harness {
     other: Id,
     /// Frames without the list (its page isn't shown).
     hidden: bool,
-    /// Where each row's own content ends (`RowView::ends_at`); none: the whole row.
+    /// Where each row's own content ends (`RowView::ends_at`); none: the whole row. The rows of
+    /// `wide` end at 150 instead (a longer name).
     ends: Option<f32>,
+    wide: Vec<usize>,
     /// A text field after the list (this id), and a second list (its state) beside it.
     text: Option<Id>,
     second: Option<ListState>,
@@ -66,6 +68,7 @@ impl Harness {
             other: Id::unique("other control"),
             hidden: false,
             ends: None,
+            wide: Vec::new(),
             text: None,
             second: None,
             update: None,
@@ -100,6 +103,7 @@ impl Harness {
         let st = &mut self.st;
         let hidden = self.hidden;
         let (ends, text) = (self.ends, self.text);
+        let wide = self.wide.clone();
         let second = &mut self.second;
         let mut out = self.ctx.run_ui(input, |ui| {
             if hidden {
@@ -125,7 +129,7 @@ impl Harness {
             };
             result = show(ui, st, &list, |ui, v| {
                 if let Some(x) = ends {
-                    v.ends_at(ui, x);
+                    v.ends_at(ui, if wide.contains(&v.id) { 150.0 } else { x });
                 }
                 painted.push(*v)
             });
@@ -767,6 +771,17 @@ fn a_rows_colours_follow_its_state() {
         (t.select_off_text, t.select_off)
     );
     assert_eq!(row(false, false, true).colors(fg, bg), (fg, t.row_hover));
+    // The pointer's edge: on a hovered row only, not a selected one nor one with the focus mark.
+    assert!(row(false, false, true).edged());
+    assert!(!row(false, false, false).edged());
+    assert!(!row(true, true, true).edged());
+    assert!(
+        !RowView {
+            caret: true,
+            ..row(false, true, true)
+        }
+        .edged()
+    );
 }
 
 // ---- screen readers ----------------------------------------------------------------------------
@@ -894,6 +909,41 @@ fn a_screen_reader_focuses_selects_and_scrolls_to_rows() {
     assert!(all.contains_key(&row(29).accesskit_id()));
 }
 
+/// The focused row is told as the list's active one only while it is there for screen readers
+/// (within reach of the view): scrolled far from it, the list points to no row that isn't there.
+#[test]
+fn the_active_row_told_is_one_screen_readers_can_reach() {
+    let mut h = Harness::new(1000);
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.click(at_row(0, 0, 80.0));
+    let first = access::row_id(Harness::id(), 0).accesskit_id();
+    let active = |h: &Harness| nodes(h)[&Harness::id().accesskit_id()].active_descendant();
+    h.frame(vec![]);
+    assert_eq!(active(&h), Some(first));
+    h.st.scroll = 900;
+    h.frame(vec![]);
+    let all = nodes(&h);
+    assert!(!all.contains_key(&first), "row 0 is out of reach");
+    assert_eq!(active(&h), None);
+    h.st.scroll = 0;
+    h.frame(vec![]);
+    assert_eq!(active(&h), Some(first));
+}
+
+/// A tree whose levels run short of its rows (a page still filling them) is told without harm.
+#[test]
+fn a_tree_with_fewer_levels_than_rows_is_told_without_harm() {
+    let mut h = Harness::new(3);
+    h.levels = vec![0, 1];
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let all = nodes(&h);
+    let last = &all[&access::row_id(Harness::id(), 2).accesskit_id()];
+    assert_eq!(last.position_in_set(), Some(2));
+}
+
 #[test]
 fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
     use egui::accesskit::Role;
@@ -970,7 +1020,8 @@ fn a_box_starts_beside_a_rows_content_and_a_click_there_still_selects() {
     let mut h = Harness::new(10);
     h.ends = Some(60.0);
     h.frame(vec![]);
-    h.drag(at_row(1, 0, 120.0), at_row(4, 0, 120.0), 4, Modifiers::NONE);
+    // Back over the names, it selects the rows it reaches.
+    h.drag(at_row(1, 0, 120.0), at_row(4, 0, 40.0), 4, Modifiers::NONE);
     assert_eq!(h.selected(), [1, 2, 3, 4]);
     h.click(at_row(6, 0, 120.0));
     assert_eq!(h.selected(), [6], "a click beside the name selects its row");
@@ -980,12 +1031,101 @@ fn a_box_starts_beside_a_rows_content_and_a_click_there_still_selects() {
 }
 
 #[test]
+fn a_box_in_an_empty_list_up_past_its_top_selects_nothing() {
+    let mut h = Harness::new(0);
+    h.frame(vec![]);
+    h.drag(at_row(5, 0, 60.0), pos2(60.0, 4.0), 6, Modifiers::NONE);
+    assert!(h.selected().is_empty());
+    let below = pos2(60.0, TOP + 10.0 * ROW_H + 15.0);
+    h.drag(at_row(5, 0, 60.0), below, 6, Modifiers::NONE);
+    assert!(h.selected().is_empty());
+    assert_eq!(h.st.scroll, 0);
+}
+
+/// An empty list (Registry's and Tools' lists before they are filled): every key, click, turn
+/// of the wheel and look by a screen reader leaves it empty and in one piece.
+#[test]
+fn an_empty_list_takes_every_key_and_click_without_harm() {
+    let mut h = Harness::new(0);
+    h.take_keys = true;
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    h.key_with(Key::A, CTRL);
+    h.click(at_row(2, 0, 60.0));
+    assert!(h.has_keys(), "a press in its body gives it the keys");
+    h.right_click(at_row(2, 0, 60.0));
+    assert!(h.st.menu.is_none(), "no menu without a row");
+    let keys = [
+        Key::ArrowDown,
+        Key::ArrowUp,
+        Key::ArrowLeft,
+        Key::ArrowRight,
+        Key::PageDown,
+        Key::PageUp,
+        Key::Home,
+        Key::End,
+        Key::Space,
+        Key::Enter,
+        Key::Escape,
+        Key::A,
+        Key::C,
+        Key::F10,
+    ];
+    for key in keys {
+        for mods in [
+            Modifiers::NONE,
+            Modifiers::SHIFT,
+            CTRL,
+            CTRL | Modifiers::SHIFT,
+        ] {
+            h.key_with(key, mods);
+        }
+    }
+    h.frame(vec![Event::Text("a".into())]);
+    h.frame(vec![
+        Event::PointerMoved(at_row(2, 0, 60.0)),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, -3.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    assert!(h.selected().is_empty());
+    assert_eq!(h.st.scroll, 0);
+    let all = nodes(&h);
+    let list = &all[&Harness::id().accesskit_id()];
+    assert_eq!(list.size_of_set(), Some(0));
+    assert_eq!(list.active_descendant(), None);
+}
+
+/// As in Explorer, the box selects the rows whose own content (box, icon, name) it reaches, not
+/// those it only passes beside.
+#[test]
+fn a_box_selects_only_the_rows_whose_content_it_reaches() {
+    let mut h = Harness::new(5);
+    h.ends = Some(60.0);
+    h.wide = vec![2, 4];
+    h.frame(vec![]);
+    // From below the rows up to the second, its left edge at 100: only the longer names.
+    h.drag(at_row(8, 0, 120.0), at_row(1, 0, 100.0), 6, Modifiers::NONE);
+    assert_eq!(h.selected(), [2, 4]);
+    // All beside the names: none.
+    h.drag(at_row(8, 0, 180.0), at_row(0, 0, 160.0), 6, Modifiers::NONE);
+    assert!(h.selected().is_empty());
+    // Over every name: all it spans.
+    h.drag(at_row(8, 0, 120.0), at_row(1, 0, 40.0), 6, Modifiers::NONE);
+    assert_eq!(h.selected(), [1, 2, 3, 4]);
+}
+
+#[test]
 fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     let mut h = Harness::new(40);
     h.ends = Some(60.0);
     h.frame(vec![]);
     let from = at_row(2, 0, 120.0);
-    let below = pos2(120.0, TOP + 10.0 * ROW_H + 15.0);
+    let below = pos2(40.0, TOP + 10.0 * ROW_H + 15.0);
     h.frame(vec![Event::PointerMoved(from)]);
     h.press(from, PointerButton::Primary, Modifiers::NONE);
     h.frame(vec![Event::PointerMoved(below)]);
@@ -1001,7 +1141,7 @@ fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
         "down to the last row in view"
     );
     // Back up past the top: it scrolls back.
-    let above = pos2(120.0, TOP - 5.0);
+    let above = pos2(40.0, TOP - 5.0);
     h.frame(vec![Event::PointerMoved(above)]);
     for _ in 0..60 {
         h.frame(vec![]);

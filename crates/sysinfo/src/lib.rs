@@ -3,12 +3,18 @@
 //! category only builds its page. The readers ask Windows through small traits the app's
 //! win32.rs answers, so they run on fixtures in tests.
 
+pub mod board;
 pub mod copy;
 pub mod cpu;
 pub mod cpuid;
 pub mod fmt;
+pub mod jedec;
 pub mod live;
 pub mod model;
+pub mod os;
+pub mod os_more;
+pub mod pci;
+pub mod ram;
 pub mod select;
 pub mod smbios;
 pub mod summary;
@@ -17,7 +23,22 @@ pub mod topology;
 pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, Section, Table};
 
 #[cfg(test)]
+mod testdata;
+
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_board;
+
+#[cfg(test)]
+mod tests_fuzz;
+
+#[cfg(test)]
+mod tests_os;
+
+#[cfg(test)]
+mod tests_ram;
 
 #[cfg(test)]
 mod tests_cpu;

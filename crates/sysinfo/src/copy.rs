@@ -136,7 +136,7 @@ pub fn render(
                     let label = get(Piece::Label(s, i));
                     let value = get(Piece::Value(s, i)).map(|(v, whole)| {
                         if hide_private && row.private {
-                            (HIDDEN.to_string(), true)
+                            (row.hidden_value(), true)
                         } else {
                             (v, whole)
                         }
@@ -278,4 +278,36 @@ pub fn piece_text(page: &Page, piece: Piece, hide_private: bool) -> String {
     render(page, hide_private, |_, p, t| {
         (p == piece).then(|| 0..t.chars().count())
     })
+}
+
+/// The page with every identifying value (a private row's value, chip or table cell) reading
+/// [`HIDDEN`], as a copy with the switch on has them: what a published screenshot shows.
+pub fn masked(page: &Page) -> Page {
+    let mut out = page.clone();
+    for sec in &mut out.sections {
+        for item in &mut sec.items {
+            match item {
+                Item::Row(r) if r.private => r.value = r.hidden_value(),
+                Item::Row(_) => {}
+                Item::Chips(c) => {
+                    for chip in c.chips.iter_mut().filter(|c| c.private) {
+                        chip.text = HIDDEN.to_string();
+                    }
+                }
+                Item::Table(t) => {
+                    let ncols = t.columns.len();
+                    for r in 0..t.rows.len() {
+                        for c in 0..ncols {
+                            if t.is_private(r, c)
+                                && let Some(cell) = t.rows[r].get_mut(c)
+                            {
+                                *cell = HIDDEN.to_string();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }

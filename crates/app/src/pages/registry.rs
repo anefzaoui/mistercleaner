@@ -110,9 +110,7 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
                 at(135.0, y),
                 vec2(text::width(ui, title, UI_BOLD) + 4.0, ROW_H),
             );
-            if row.lit() {
-                crate::widgets::fill_px(ui, lit, bg);
-            }
+            row.fill(ui, lit, bg);
             text::draw(ui, at(137.0, y + 2.0), title, UI_BOLD, fg, bg);
             if row.caret {
                 list::focus_mark(ui, lit, fg);
@@ -132,9 +130,7 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
         let ink = if on { t.item_on } else { t.item_off };
         let (fg, bg) = row.colors(ink, t.left_bg);
         let lit = Rect::from_min_size(at(155.0, y), vec2(text::width(ui, name, UI) + 4.0, ROW_H));
-        if row.lit() {
-            crate::widgets::fill_px(ui, lit, bg);
-        }
+        row.fill(ui, lit, bg);
         text::draw_unclipped(ui, at(157.0, y + 2.0), name, UI, fg, bg);
         if row.caret {
             list::focus_mark(ui, lit, fg);

@@ -149,8 +149,10 @@ pub struct Theme {
     /// A list's selected rows while another control has the keys, and their text.
     pub select_off: Color32,
     pub select_off_text: Color32,
-    /// The row under the pointer.
+    /// The row under the pointer, and its edge (which tells it from both the tree's grey and
+    /// white).
     pub row_hover: Color32,
+    pub row_hover_border: Color32,
     /// A selection box dragged over a list (see-through) and its edge.
     pub marquee: Color32,
     pub marquee_border: Color32,
@@ -186,6 +188,8 @@ pub struct Theme {
     pub tint: Color32,
     /// Behind selected text (System Info's facts).
     pub text_select: Color32,
+    /// Between a System Info table's rows: fainter than a border.
+    pub table_rule: Color32,
 
     pub icons: Icons,
 }
@@ -237,7 +241,8 @@ pub static LIGHT: Theme = Theme {
     arrow_press: rgb(0xFFFFFF),
     select_off: rgb(0xD9D9D9),
     select_off_text: rgb(0x000000),
-    row_hover: rgb(0xEAF4FD),
+    row_hover: rgb(0xE8F4FE),
+    row_hover_border: rgb(0x99C9F0),
     // Ours, as Mister Download Manager's: Windows' selection blue, a quarter opaque.
     marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
     marquee_border: rgb(0x3399FF),
@@ -265,6 +270,7 @@ pub static LIGHT: Theme = Theme {
     health_ring: rgb(0xDDE6F4),
     tint: rgb(0xDDE6F4),
     text_select: rgb(0xC5DCF5),
+    table_rule: rgb(0xE6E6E6),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x3474D0),
@@ -320,6 +326,7 @@ pub static DARK: Theme = Theme {
     select_off: rgb(0x3D3D3D),
     select_off_text: rgb(0xE8E8E8),
     row_hover: rgb(0x233142),
+    row_hover_border: rgb(0x3A5F86),
     marquee: Color32::from_rgba_unmultiplied_const(0x33, 0x99, 0xFF, 0x40),
     marquee_border: rgb(0x3399FF),
     subnav_sel: rgb(0x1E1E1E),
@@ -344,6 +351,7 @@ pub static DARK: Theme = Theme {
     health_ring: rgb(0x2C3B52),
     tint: rgb(0x2C3B52),
     text_select: rgb(0x264F78),
+    table_rule: rgb(0x333333),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x6AA7F5),
@@ -555,6 +563,19 @@ mod tests {
         }
     }
 
+    /// A hovered row stands out on the tree's grey and on the results' white, in both themes: its
+    /// edge at 1.5:1 to either (the fill alone can't, being kept light for the text on it).
+    #[test]
+    fn a_hovered_row_stands_out_on_grey_and_white() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (what, bg) in [("tree", t.left_bg), ("results", t.content_bg)] {
+                let r = contrast(t.row_hover_border, bg);
+                assert!(r >= 1.5, "{name} {what}: hover edge {r:.2}:1");
+                assert_ne!(t.row_hover, bg, "{name} {what}: hover fill");
+            }
+        }
+    }
+
     #[test]
     fn system_info_light_text_is_readable() {
         let t = &LIGHT;
@@ -577,6 +598,21 @@ mod tests {
         ] {
             let r = contrast(fg, bg);
             assert!(r >= min, "{what}: {r:.2}:1");
+        }
+    }
+
+    #[test]
+    fn table_rules_show_and_stay_fainter_than_borders() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for bg in [t.content_bg, t.left_bg] {
+                let rule = contrast(t.table_rule, bg);
+                let border = contrast(t.border, bg);
+                assert!(rule >= 1.1, "{name}: the rule doesn't show ({rule:.2}:1)");
+                assert!(
+                    rule < border,
+                    "{name}: the rule is no fainter than a border"
+                );
+            }
         }
     }
 }
