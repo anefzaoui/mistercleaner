@@ -1001,3 +1001,10 @@ fn an_engine_folder_others_could_change_is_refused() {
     denied(&mut under_loose, &loose.join("changes"));
     drop((sys, later, under_loose));
 }
+
+#[test]
+fn program_data_is_asked_of_windows() {
+    let top = super::program_data().unwrap();
+    assert!(top.is_absolute(), "{}", top.display());
+    assert!(top.is_dir(), "{}", top.display());
+}
