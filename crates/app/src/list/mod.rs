@@ -123,7 +123,31 @@ pub struct ListState {
     /// The rows (ids) in the order shown at the last frame, for what reads rows by their place
     /// (the development switches).
     shown: Vec<usize>,
+    /// A selection box being dragged.
+    marquee: Option<Marquee>,
+    /// The scroll short of a whole row while the box is dragged past an edge.
+    marquee_rest: f32,
+    /// The row under the pointer, and since when (seconds): its tip shows after a rest.
+    tip: Option<(usize, f64)>,
+    /// Development switches: the tip of the row drawn as under the pointer shows.
+    dev_tip: bool,
+    /// Development switches: a selection box held with the pointer here (window points).
+    dev_box: Option<Pos2>,
+    /// The first row's top and the rows' height at the last frame, for the development switches.
+    dev_rows: (f32, f32),
 }
+
+/// A selection box: where it started (x in points, y in rows from the first row, fractional)
+/// and the rows that stay selected under it (with Ctrl, those selected before).
+#[derive(Clone, Debug)]
+struct Marquee {
+    x: f32,
+    row: f32,
+    base: Vec<usize>,
+}
+
+/// How long the pointer rests on a row before its whole text shows (Windows' hover time).
+pub const TIP_DELAY: f64 = 0.5;
 
 impl Default for ListState {
     fn default() -> Self {
@@ -149,6 +173,12 @@ impl ListState {
             dev_done: false,
             select_first: false,
             shown: Vec::new(),
+            marquee: None,
+            marquee_rest: 0.0,
+            tip: None,
+            dev_tip: false,
+            dev_box: None,
+            dev_rows: (0.0, 1.0),
         }
     }
 
