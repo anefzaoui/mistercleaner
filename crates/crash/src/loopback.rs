@@ -14,8 +14,9 @@
 //!   message. A program that isn't the monitor can't make the app talk to it; one that isn't the
 //!   app (any program can connect to 127.0.0.1, an unelevated one beside an elevated monitor
 //!   too) is closed unheard, and the key never crosses the connection.
-//! - **What:** a dump is written only of the app the monitor watches (`--parent`): a request
-//!   naming another process is answered, and nothing is opened or written.
+//! - **What:** a dump is written only of the app the monitor watches (`--parent`), and never of
+//!   the monitor's own process (writing a dump stops every other thread of the process it dumps):
+//!   a request naming another process is answered, and nothing is opened or written.
 //! - **How much:** a few connections at a time may be proving themselves ([`MAX_PENDING`]; more
 //!   are closed at once), each within [`HELLO_WITHIN`]; a message is at most [`MAX_MESSAGE`],
 //!   checked before anything is allocated for it; the app waits for an answer at most
@@ -382,7 +383,7 @@ impl Drop for Pending {
 
 /// Listen on 127.0.0.1 for the app holding `key`, tell it the port through `ready` (the
 /// monitor's standard output), and serve it with `handler` until the handler says to stop, as
-/// minidumper's `Server::run` does. Only `parent`'s dumps are written.
+/// minidumper's `Server::run` does. Only `parent`'s dumps are written (never this process's).
 pub fn serve(
     key: Key,
     parent: u32,
