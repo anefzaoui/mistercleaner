@@ -922,3 +922,91 @@ fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
         ]
     );
 }
+
+// ---- the selection box -------------------------------------------------------------------------
+
+impl Harness {
+    /// A drag with the left button from `from` to `to`, in `steps` moves, `modifiers` held, then
+    /// let go there.
+    fn drag(&mut self, from: Pos2, to: Pos2, steps: usize, modifiers: Modifiers) {
+        self.frame(vec![Event::PointerMoved(from)]);
+        self.press(from, PointerButton::Primary, modifiers);
+        for k in 1..=steps {
+            let p = from + (to - from) * (k as f32 / steps as f32);
+            // The keys still held while it moves.
+            self.frame(vec![
+                Event::ModifiersChanged(modifiers),
+                Event::PointerMoved(p),
+            ]);
+        }
+        self.release(to, PointerButton::Primary, modifiers);
+    }
+}
+
+#[test]
+fn a_box_dragged_from_blank_space_selects_the_rows_it_touches() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    // From below the rows up to the third row.
+    h.drag(at_row(8, 0, 60.0), at_row(2, 0, 120.0), 6, Modifiers::NONE);
+    assert_eq!(h.selected(), [2, 3, 4]);
+    assert!(h.has_keys(), "the press gave the list the keys");
+    // With Ctrl, those selected before stay.
+    h.click(at_row(0, 0, 80.0));
+    h.drag(at_row(7, 0, 60.0), at_row(4, 0, 60.0), 4, CTRL);
+    assert_eq!(h.selected(), [0, 4]);
+    // Dragged back down, the box lets go of the rows it no longer touches.
+    h.frame(vec![Event::PointerMoved(at_row(8, 0, 60.0))]);
+    h.press(at_row(8, 0, 60.0), PointerButton::Primary, Modifiers::NONE);
+    for y in [3, 1, 3] {
+        h.frame(vec![Event::PointerMoved(at_row(y, 0, 60.0))]);
+    }
+    assert_eq!(h.selected(), [3, 4]);
+    h.release(at_row(3, 0, 60.0), PointerButton::Primary, Modifiers::NONE);
+}
+
+#[test]
+fn a_box_starts_beside_a_rows_content_and_a_click_there_still_selects() {
+    let mut h = Harness::new(10);
+    h.ends = Some(60.0);
+    h.frame(vec![]);
+    h.drag(at_row(1, 0, 120.0), at_row(4, 0, 120.0), 4, Modifiers::NONE);
+    assert_eq!(h.selected(), [1, 2, 3, 4]);
+    h.click(at_row(6, 0, 120.0));
+    assert_eq!(h.selected(), [6], "a click beside the name selects its row");
+    // From the row's own content (its name), a drag selects nothing new.
+    h.drag(at_row(1, 0, 30.0), at_row(4, 0, 30.0), 4, Modifiers::NONE);
+    assert_eq!(h.selected(), [6]);
+}
+
+#[test]
+fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
+    let mut h = Harness::new(40);
+    h.ends = Some(60.0);
+    h.frame(vec![]);
+    let from = at_row(2, 0, 120.0);
+    let below = pos2(120.0, TOP + 10.0 * ROW_H + 15.0);
+    h.frame(vec![Event::PointerMoved(from)]);
+    h.press(from, PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::PointerMoved(below)]);
+    // Held there half a second: 30 rows a second.
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    assert!(h.st.scroll >= 10, "scrolled: {}", h.st.scroll);
+    let picked = h.selected();
+    assert_eq!(picked.first(), Some(&2));
+    assert!(
+        *picked.last().unwrap() >= h.st.scroll + 9,
+        "down to the last row in view"
+    );
+    // Back up past the top: it scrolls back.
+    let above = pos2(120.0, TOP - 5.0);
+    h.frame(vec![Event::PointerMoved(above)]);
+    for _ in 0..60 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.st.scroll, 0);
+    h.release(above, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.selected(), [0, 1, 2]);
+}
