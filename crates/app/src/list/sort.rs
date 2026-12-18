@@ -190,6 +190,30 @@ mod tests {
         assert_eq!(order(&[0, 1, 2, 3], Some((0, false)), key), [2, 3, 0, 1]);
     }
 
+    /// `names` sorted ascending with `os` for Windows' text key.
+    fn sorted<'a>(names: &[&'a str], os: impl Fn(&str) -> Option<Vec<u8>>) -> Vec<&'a str> {
+        let ids: Vec<usize> = (0..names.len()).collect();
+        order_by(&ids, Some((0, true)), |id, _| Key::text(names[id]), os)
+            .into_iter()
+            .map(|i| names[i])
+            .collect()
+    }
+
+    /// Ours, and Windows' with the rules that are the same on every PC (not the user's
+    /// language, which a test can't count on).
+    fn both_keys() -> Vec<fn(&str) -> Option<Vec<u8>>> {
+        let ours: fn(&str) -> Option<Vec<u8>> = |_| None;
+        #[cfg(windows)]
+        return vec![ours, invariant];
+        #[cfg(not(windows))]
+        vec![ours]
+    }
+
+    #[cfg(windows)]
+    fn invariant(s: &str) -> Option<Vec<u8>> {
+        crate::win32::sort_key(s, crate::win32::Collation::Invariant)
+    }
+
     #[test]
     fn text_sorts_without_regard_to_case() {
         // A case-sensitive sort puts the capitals first: Apple, Cherry, apricot, banana.
