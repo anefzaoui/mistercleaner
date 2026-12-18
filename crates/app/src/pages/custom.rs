@@ -306,6 +306,13 @@ fn items_of(rows: &[Row], ids: &[usize]) -> Vec<usize> {
     out
 }
 
+/// What ticking `items` does: all on if any is off, else all off.
+fn tick_all(ticks: &[bool], items: &[usize]) -> bool {
+    items
+        .iter()
+        .any(|i| !ticks.get(*i).copied().unwrap_or(true))
+}
+
 }
 
 /// The panel before any Analyze: the bulb and two lines.
