@@ -303,3 +303,59 @@ def docs_index(root):
     with open(cache, "w", encoding="utf-8") as f:
         json.dump({f"{d}!{fn}": v for (d, fn), v in index.items()}, f)
     return index
+
+
+def suggest(index, known, paths):
+    """The list's missing rows for these programs' imports, as tab-separated lines to review."""
+    lines, seen = [], set()
+    for path in paths:
+        for dll, fn, _ in read_imports(path):
+            if (dll.lower(), "*") not in known and (dll.lower(), "*") not in seen:
+                seen.add((dll.lower(), "*"))
+                lines.append(f"{dll.lower()}\t*\t?\tthe DLL: the first Windows that has it")
+            key = (dll.lower(), fn)
+            if key in seen or key in known:
+                continue
+            seen.add(key)
+            hit = index.get(key) or index.get(("", fn))
+            if not hit and fn[-1:] in ("A", "W"):
+                hit = index.get(("", fn[:-1]))  # documented without its A/W ending
+            if hit:
+                lines.append(f"{dll.lower()}\t{fn}\t{hit[0]}\tdocs: {hit[1]} ({hit[2]})")
+            else:
+                lines.append(f"{dll.lower()}\t{fn}\t?\tnot documented")
+    return lines
+
+
+def main(argv):
+    if len(argv) < 3 or argv[1] not in ("list", "check", "docs"):
+        print((__doc__ or "").strip())
+        return 2
+    command = argv[1]
+    if command == "list":
+        for path in programs(argv[2:]):
+            for dll, fn, delayed in read_imports(path):
+                print(f"{dll}!{fn}" + ("\tdelay-loaded" if delayed else ""))
+        return 0
+    if command == "check":
+        paths = programs(argv[2:])
+        problems = check(paths, load_list())
+        for path, name, why in problems:
+            print(f"{os.path.basename(path)}: {name}: {why}")
+        if problems:
+            print(f"{len(problems)} import(s) Windows 7 SP1 lacks or the list doesn't know.")
+            return 1
+        names = ", ".join(os.path.basename(p) for p in paths)
+        print(f"Windows 7 SP1 has every import of {len(paths)} file(s): {names}.")
+        return 0
+    if len(argv) < 4:
+        print((__doc__ or "").strip())
+        return 2
+    known = load_list() if os.path.exists(LIST) else {}
+    for line in suggest(docs_index(argv[2]), known, programs(argv[3:])):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
