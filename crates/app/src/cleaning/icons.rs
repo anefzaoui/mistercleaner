@@ -214,3 +214,17 @@ pub fn kind_of(heading: &str, name: &str) -> Kind {
     }
 }
 
+/// `s` with its `%Variables%` given the account's values (its first value of each), so a test
+/// profile's paths stay inside it; an unknown variable stays as written (and gives no file).
+fn expand(s: &str, env: &Env) -> String {
+    appicons::expand(s, &|n| env.get(n).and_then(|v| v.first().cloned()))
+}
+
+/// The first of `paths` that is a file, its variables the account's.
+fn first_file(paths: &[&str], env: &Env) -> Option<String> {
+    paths
+        .iter()
+        .map(|p| expand(p, env))
+        .find(|p| Path::new(p).is_file())
+}
+
