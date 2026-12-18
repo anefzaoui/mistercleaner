@@ -9,6 +9,7 @@ mod cleaning;
 #[cfg(windows)]
 mod crash;
 mod crashui;
+mod facts;
 mod icons;
 mod instance;
 mod metrics;

@@ -1,5 +1,6 @@
 //! Windows-only calls (the one module allowed `unsafe`): what the header's system line shows,
-//! GDI text, the title bar's theme and Windows' app theme.
+//! GDI text, the title bar's theme and Windows' app theme, and System Info's readers (the
+//! traits of mcl-sysinfo, answered here).
 #![allow(unsafe_code)]
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -356,44 +357,38 @@ pub fn apps_use_dark_theme() -> bool {
     r == 0 && val == 0
 }
 
-// ---- Read-only facts about the PC, for System Info. Nothing here writes. ----
+// ---- System Info's readers (#77): read-only, nothing here writes. ----
 
-/// What System Info shows. Every field is read from the registry or one system call.
-pub struct Machine {
-    pub os: String,
-    pub cpu: String,
-    pub ram: String,
-    pub board: String,
-    pub gpu: String,
-    pub disks: Vec<String>,
-    pub optical: Vec<String>,
-}
-
-pub fn machine() -> Machine {
-    let (os, _) = system_lines();
-    let cpu = reg_string(
-        r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
-        "ProcessorNameString",
-    )
-    .map(|c| clean_cpu_name(&c))
-    .unwrap_or_default();
-    let ram = ram_gb()
-        .map(|g| format!("{:.1}GB", g.round()))
-        .unwrap_or_default();
+/// The quick facts the Summary shows for categories without their own readers yet: the
+/// registry and one system call each, well under 50 ms.
+pub fn basics() -> mcl_sysinfo::summary::Basics {
+    use mcl_sysinfo::summary::Device;
+    let join = |parts: [Option<String>; 3]| {
+        parts
+            .into_iter()
+            .flatten()
+            .filter(|s| !mcl_sysinfo::smbios::placeholder(s))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     let bios = r"HARDWARE\DESCRIPTION\System\BIOS";
-    let board = [
-        reg_string(bios, "BaseBoardManufacturer"),
-        reg_string(bios, "BaseBoardProduct"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" ");
-    let gpu = reg_string(
-        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000",
-        "DriverDesc",
-    )
-    .unwrap_or_default();
+    // SAFETY: MEMORYSTATUSEX is plain data; all-zero is a valid value.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: m is a valid, sized MEMORYSTATUSEX.
+    let mem = (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some(m);
+    // Each display adapter's driver (the class's numbered subkeys).
+    let mut gpus: Vec<Device> = Vec::new();
+    for n in 0..16 {
+        let key = format!(
+            r"SYSTEM\CurrentControlSet\Control\Class\{{4d36e968-e325-11ce-bfc1-08002be10318}}\{n:04}"
+        );
+        if let Some(d) = reg_string(&key, "DriverDesc")
+            && !gpus.iter().any(|g| g.name == d)
+        {
+            gpus.push(Device::new(d, None));
+        }
+    }
     // The disk driver lists its disks as device ids ("SCSI\Disk&Ven_X&Prod_MODEL\..."); the model
     // is the Prod_ part.
     let model = |id: &str| -> Option<String> {
@@ -401,32 +396,842 @@ pub fn machine() -> Machine {
         let p = p.split('\\').next()?.replace('_', " ");
         Some(p.trim().to_string())
     };
-    let disks = (0..16)
-        .filter_map(|i| {
-            reg_string(
-                r"SYSTEM\CurrentControlSet\Services\disk\Enum",
-                &i.to_string(),
-            )
+    // Each with its own icon, by its device id (#87).
+    let list = |service: &str, max: u32| -> Vec<Device> {
+        (0..max)
+            .filter_map(|i| {
+                reg_string(
+                    &format!(r"SYSTEM\CurrentControlSet\Services\{service}\Enum"),
+                    &i.to_string(),
+                )
+            })
+            .filter_map(|id| {
+                let name = model(&id)?;
+                Some(Device::new(
+                    name,
+                    Some(mcl_sysinfo::model::icon::device(&id)),
+                ))
+            })
+            .collect()
+    };
+    mcl_sysinfo::summary::Basics {
+        os: windows_version(),
+        ram_total: mem.map(|m| m.ullTotalPhys),
+        ram_free: mem.map(|m| m.ullAvailPhys),
+        board: join([
+            reg_string(bios, "BaseBoardManufacturer"),
+            reg_string(bios, "BaseBoardProduct"),
+            reg_string(bios, "BaseBoardVersion"),
+        ]),
+        system: join([
+            reg_string(bios, "SystemManufacturer"),
+            reg_string(bios, "SystemProductName"),
+            None,
+        ]),
+        bios: join([
+            reg_string(bios, "BIOSVendor"),
+            reg_string(bios, "BIOSVersion"),
+            reg_string(bios, "BIOSReleaseDate"),
+        ]),
+        gpus,
+        disks: list("disk", 16),
+        optical: list("cdrom", 8),
+    }
+}
+
+/// Any value under HKEY_LOCAL_MACHINE: a string, a number or bytes.
+fn reg_any(key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
+    use mcl_sysinfo::cpu::RegValue;
+    use windows_sys::Win32::System::Registry::{
+        REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_SZ, RRF_NOEXPAND, RRF_RT_ANY,
+    };
+    let (k, v) = (wide(key), wide(value));
+    let mut kind = 0u32;
+    let mut len = 0u32;
+    // SAFETY: k and v are NUL-terminated; asks for the type and size only (no buffer).
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE as HKEY,
+            k.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_ANY | RRF_NOEXPAND,
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut len,
+        )
+    };
+    if r != 0 || len > 1 << 16 {
+        return None;
+    }
+    let mut buf = vec![0u8; len as usize + 2];
+    let mut len = buf.len() as u32;
+    // SAFETY: as above, with `buf` of `len` bytes, which outlives the call.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE as HKEY,
+            k.as_ptr(),
+            v.as_ptr(),
+            RRF_RT_ANY | RRF_NOEXPAND,
+            &mut kind,
+            buf.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if r != 0 {
+        return None;
+    }
+    buf.truncate(len as usize);
+    match kind {
+        REG_SZ | REG_EXPAND_SZ => {
+            let w: Vec<u16> = buf
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_le_bytes(c))
+                .take_while(|&c| c != 0)
+                .collect();
+            Some(RegValue::Str(String::from_utf16_lossy(&w)))
+        }
+        REG_DWORD if buf.len() >= 4 => Some(RegValue::Dword(u32::from_le_bytes([
+            buf[0], buf[1], buf[2], buf[3],
+        ]))),
+        REG_BINARY => Some(RegValue::Binary(buf)),
+        _ => None,
+    }
+}
+
+/// What the CPU page asks Windows (mcl-sysinfo's cpu.rs). Every call exists on Windows 7 SP1.
+pub struct CpuWin;
+
+impl mcl_sysinfo::cpu::CpuSystem for CpuWin {
+    fn build(&self) -> u32 {
+        reg_string(
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+            "CurrentBuildNumber",
+        )
+        .and_then(|b| b.parse().ok())
+        .unwrap_or(0)
+    }
+
+    fn processor_info(&self) -> Option<Vec<u8>> {
+        use windows_sys::Win32::System::SystemInformation::{
+            GetLogicalProcessorInformationEx, RelationAll,
+        };
+        let mut len = 0u32;
+        // SAFETY: asks for the size only (no buffer).
+        unsafe { GetLogicalProcessorInformationEx(RelationAll, std::ptr::null_mut(), &mut len) };
+        if len == 0 {
+            return None;
+        }
+        // 8-byte aligned, as the records' affinity masks need.
+        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+        // SAFETY: `buf` holds at least `len` bytes, aligned, and outlives the call.
+        let ok = unsafe {
+            GetLogicalProcessorInformationEx(RelationAll, buf.as_mut_ptr().cast(), &mut len)
+        };
+        if ok == 0 {
+            return None;
+        }
+        let bytes: Vec<u8> = buf.iter().flat_map(|w| w.to_le_bytes()).collect();
+        Some(bytes[..len as usize].to_vec())
+    }
+
+    fn reg(&self, key: &str, value: &str) -> Option<mcl_sysinfo::cpu::RegValue> {
+        reg_any(key, value)
+    }
+
+    fn feature(&self, pf: u32) -> bool {
+        use windows_sys::Win32::System::Threading::IsProcessorFeaturePresent;
+        // SAFETY: takes a number, returns a flag.
+        unsafe { IsProcessorFeaturePresent(pf) != 0 }
+    }
+
+    fn smbios(&self) -> Option<Vec<u8>> {
+        use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+        let rsmb = u32::from_be_bytes(*b"RSMB");
+        // SAFETY: asks for the size only (no buffer).
+        let len = unsafe { GetSystemFirmwareTable(rsmb, 0, std::ptr::null_mut(), 0) };
+        if len == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; len as usize];
+        // SAFETY: `buf` is `len` bytes long and outlives the call.
+        let got = unsafe { GetSystemFirmwareTable(rsmb, 0, buf.as_mut_ptr(), len) };
+        (got == len).then_some(buf)
+    }
+
+    fn on_processor(&self, lp: mcl_sysinfo::topology::Lp, f: &mut (dyn FnMut() + Send)) -> bool {
+        use windows_sys::Win32::System::SystemInformation::GROUP_AFFINITY;
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadGroupAffinity};
+        // A short-lived thread of its own, so the caller's affinity is never changed.
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let ga = GROUP_AFFINITY {
+                        Mask: 1usize << lp.number,
+                        Group: lp.group,
+                        Reserved: [0; 3],
+                    };
+                    // SAFETY: this thread's pseudo-handle and a valid GROUP_AFFINITY.
+                    let ok = unsafe {
+                        SetThreadGroupAffinity(GetCurrentThread(), &ga, std::ptr::null_mut())
+                    };
+                    if ok == 0 {
+                        return false;
+                    }
+                    // Let the scheduler move the thread before it reads.
+                    std::thread::yield_now();
+                    f();
+                    true
+                })
+                .join()
+                .unwrap_or(false)
         })
-        .filter_map(|id| model(&id))
-        .collect();
-    let optical = (0..8)
-        .filter_map(|i| {
-            reg_string(
-                r"SYSTEM\CurrentControlSet\Services\cdrom\Enum",
-                &i.to_string(),
+    }
+
+    fn clocks(&self) -> Option<(Vec<mcl_sysinfo::cpu::ClockSample>, bool)> {
+        processor_clocks()
+    }
+
+    fn code_integrity(&self) -> Option<u32> {
+        use windows_sys::Wdk::System::SystemInformation::{
+            NtQuerySystemInformation, SystemCodeIntegrityInformation,
+        };
+        // SYSTEM_CODEINTEGRITY_INFORMATION: its length, then the options.
+        let mut info = [8u32, 0];
+        // SAFETY: `info` is the 8-byte structure the class fills, and outlives the call.
+        let st = unsafe {
+            NtQuerySystemInformation(
+                SystemCodeIntegrityInformation,
+                info.as_mut_ptr().cast(),
+                8,
+                std::ptr::null_mut(),
             )
+        };
+        (st >= 0).then_some(info[1])
+    }
+}
+
+/// Each processor's effective clock from the performance counters (`\Processor Information`),
+/// sampled twice 250 ms apart: `% Processor Performance` (Windows 8 on: includes boost), else
+/// `% of Maximum Frequency` (Windows 7), times `Processor Frequency`.
+fn processor_clocks() -> Option<(Vec<mcl_sysinfo::cpu::ClockSample>, bool)> {
+    use windows_sys::Win32::System::Performance::{
+        PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhOpenQueryW,
+    };
+    struct Query(isize);
+    impl Drop for Query {
+        fn drop(&mut self) {
+            // SAFETY: the query opened below, closed once.
+            unsafe { PdhCloseQuery(self.0 as _) };
+        }
+    }
+    let mut q = std::ptr::null_mut();
+    // SAFETY: a real-time query (no log file); `q` receives its handle.
+    if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut q) } != 0 {
+        return None;
+    }
+    let query = Query(q as isize);
+    let add = |path: &str| {
+        let w = wide(path);
+        let mut c = std::ptr::null_mut();
+        // SAFETY: the open query, a NUL-terminated path; `c` receives the counter.
+        (unsafe { PdhAddEnglishCounterW(query.0 as _, w.as_ptr(), 0, &mut c) } == 0).then_some(c)
+    };
+    let (pct, boost) = match add(r"\Processor Information(*)\% Processor Performance") {
+        Some(c) => (c, true),
+        None => (
+            add(r"\Processor Information(*)\% of Maximum Frequency")?,
+            false,
+        ),
+    };
+    let freq = add(r"\Processor Information(*)\Processor Frequency")?;
+    // SAFETY: the open query.
+    unsafe { PdhCollectQueryData(query.0 as _) };
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    // SAFETY: the open query.
+    if unsafe { PdhCollectQueryData(query.0 as _) } != 0 {
+        return None;
+    }
+    let read = |c: *mut core::ffi::c_void| pdh_array(c as isize);
+    let pcts = read(pct as _)?;
+    let freqs = read(freq as _)?;
+    let samples = pcts
+        .into_iter()
+        .filter_map(|(instance, percent)| {
+            let nominal = freqs.iter().find(|(n, _)| *n == instance)?.1;
+            Some(mcl_sysinfo::cpu::ClockSample {
+                instance,
+                percent,
+                nominal_mhz: nominal,
+            })
         })
-        .filter_map(|id| model(&id))
         .collect();
-    Machine {
-        os,
-        cpu,
-        ram,
-        board,
-        gpu,
-        disks,
-        optical,
+    Some((samples, boost))
+}
+
+/// A NUL-terminated UTF-16 string, copied.
+///
+/// # Safety
+/// `p` is null or points at a NUL-terminated UTF-16 string.
+unsafe fn take_wide(p: *const u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    let mut n = 0;
+    // SAFETY: the caller's promise: the string ends with a NUL.
+    while unsafe { *p.add(n) } != 0 {
+        n += 1;
+    }
+    // SAFETY: `n` characters were just read.
+    String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) })
+}
+
+/// One `\Processor Information`-style counter's values by instance, from the last two collects.
+fn pdh_array(counter: isize) -> Option<Vec<(String, f64)>> {
+    use windows_sys::Win32::System::Performance::{
+        PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PdhGetFormattedCounterArrayW,
+    };
+    const PDH_MORE_DATA: u32 = 0x8000_07D2;
+    // Percentages past 100 (a core boosting past its nominal clock) stay as they are.
+    const PDH_FMT_NOCAP100: u32 = 0x8000;
+    let (mut size, mut count) = (0u32, 0u32);
+    let fmt = PDH_FMT_DOUBLE | PDH_FMT_NOCAP100;
+    // SAFETY: asks for the size only.
+    let r = unsafe {
+        PdhGetFormattedCounterArrayW(
+            counter as _,
+            fmt,
+            &mut size,
+            &mut count,
+            std::ptr::null_mut(),
+        )
+    };
+    if r != PDH_MORE_DATA || size == 0 {
+        return None;
+    }
+    // Items first, their names after them, in one buffer (8-byte aligned).
+    let mut buf = vec![0u64; (size as usize).div_ceil(8)];
+    let items = buf.as_mut_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+    // SAFETY: `buf` holds `size` bytes, aligned for the items, and outlives the call.
+    let r =
+        unsafe { PdhGetFormattedCounterArrayW(counter as _, fmt, &mut size, &mut count, items) };
+    if r != 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for k in 0..count as usize {
+        // SAFETY: PDH wrote `count` items at the buffer's start; their names point into it.
+        let (name, value) = unsafe {
+            let it = &*items.add(k);
+            (take_wide(it.szName), it.FmtValue.Anonymous.doubleValue)
+        };
+        out.push((name, value));
+    }
+    Some(out)
+}
+
+/// A network interface's device instance id (for its own icon), from the connection's entry
+/// under the network class, which names its PnP device. Every Windows from 7 keeps it there.
+fn net_device(guid: &windows_sys::core::GUID) -> Option<String> {
+    let g = format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        guid.data1,
+        guid.data2,
+        guid.data3,
+        guid.data4[0],
+        guid.data4[1],
+        guid.data4[2],
+        guid.data4[3],
+        guid.data4[4],
+        guid.data4[5],
+        guid.data4[6],
+        guid.data4[7]
+    );
+    reg_string(
+        &format!(
+            r"SYSTEM\CurrentControlSet\Control\Network\{{4D36E972-E325-11CE-BFC1-08002BE10318}}\{g}\Connection"
+        ),
+        "PnPInstanceId",
+    )
+    .filter(|id| !id.trim().is_empty())
+}
+
+/// Memory now: in use, available, committed and the commit limit.
+fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: MEMORYSTATUSEX is plain data; all-zero is a valid value.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: m is a valid, sized MEMORYSTATUSEX.
+    if unsafe { GlobalMemoryStatusEx(&mut m) } == 0 {
+        return None;
+    }
+    Some(mcl_sysinfo::live::Memory {
+        total: m.ullTotalPhys,
+        available: m.ullAvailPhys,
+        committed: m.ullTotalPageFile.saturating_sub(m.ullAvailPageFile),
+        commit_limit: m.ullTotalPageFile,
+    })
+}
+
+/// Each drive letter on a fixed, removable or RAM drive, with its size and free space. A drive
+/// with no media (an empty card reader) answers "not ready" and is asked again only every
+/// [`NotReady::RETRY`](mcl_sysinfo::live::NotReady::RETRY); the calling thread fails such calls
+/// quietly ([`quiet_thread_errors`]) instead of showing Windows' "No Disk" box.
+fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo::live::Volume> {
+    use mcl_sysinfo::live::DriveKind;
+    use windows_sys::Win32::Foundation::{ERROR_NOT_READY, GetLastError};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
+    };
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+    const DRIVE_RAMDISK: u32 = 6;
+    let mut buf = [0u16; 512];
+    // SAFETY: `buf` holds 512 characters.
+    let n = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) } as usize;
+    if n == 0 || n > buf.len() {
+        return Vec::new();
+    }
+    let now = std::time::Instant::now();
+    let mut out = Vec::new();
+    for root in buf[..n].split(|&c| c == 0).filter(|r| !r.is_empty()) {
+        let name = String::from_utf16_lossy(root);
+        if not_ready.skip(&name, now) {
+            continue;
+        }
+        let mut w = root.to_vec();
+        w.push(0);
+        // Fixed, removable and RAM drives. Never a network drive (its space would be asked of
+        // another computer, which can hang) nor an optical one (asking spins the disc up).
+        // SAFETY: `w` is NUL-terminated.
+        let kind = match unsafe { GetDriveTypeW(w.as_ptr()) } {
+            DRIVE_FIXED => DriveKind::Fixed,
+            DRIVE_REMOVABLE => DriveKind::Removable,
+            DRIVE_RAMDISK => DriveKind::Ram,
+            _ => continue,
+        };
+        // The volume's name first: with no media it fails at once with "not ready", and the
+        // drive is left alone for a while.
+        let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
+        // SAFETY: both buffers hold 261 characters; the other outputs are optional.
+        let ok = unsafe {
+            GetVolumeInformationW(
+                w.as_ptr(),
+                label.as_mut_ptr(),
+                label.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                fs.as_mut_ptr(),
+                fs.len() as u32,
+            )
+        } != 0;
+        // SAFETY: a plain call, right after the one that failed.
+        if !ok && unsafe { GetLastError() } == ERROR_NOT_READY {
+            not_ready.failed(&name, now);
+            continue;
+        }
+        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
+        // SAFETY: `w` is NUL-terminated; the three numbers are written.
+        if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
+            // SAFETY: a plain call, right after the one that failed.
+            if unsafe { GetLastError() } == ERROR_NOT_READY {
+                not_ready.failed(&name, now);
+            }
+            continue;
+        }
+        not_ready.ready(&name);
+        let text = |b: &[u16]| {
+            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+            String::from_utf16_lossy(&b[..end])
+        };
+        out.push(mcl_sysinfo::live::Volume {
+            letter: name.trim_end_matches('\\').to_string(),
+            kind,
+            label: if ok { text(&label) } else { String::new() },
+            file_system: if ok { text(&fs) } else { String::new() },
+            total,
+            free,
+        });
+    }
+    out
+}
+
+/// The battery, if the PC has one.
+fn live_battery() -> Option<mcl_sysinfo::live::Battery> {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: SYSTEM_POWER_STATUS is plain data; all-zero is a valid value.
+    let mut s: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // SAFETY: `s` is written.
+    if unsafe { GetSystemPowerStatus(&mut s) } == 0
+        || s.BatteryFlag & 128 != 0
+        || s.BatteryFlag == 255
+    {
+        return None;
+    }
+    Some(mcl_sysinfo::live::Battery {
+        percent: (s.BatteryLifePercent <= 100).then_some(s.BatteryLifePercent),
+        charging: s.BatteryFlag & 8 != 0,
+        on_ac: s.ACLineStatus == 1,
+    })
+}
+
+/// A graphics adapter as the kernel's graphics interface describes it.
+struct Adapter {
+    name: String,
+    /// "luid_0x00000000_0x0000d1b4", as the GPU counters name it.
+    luid: String,
+    dedicated: Option<u64>,
+    shared: Option<u64>,
+    temperature: Option<f64>,
+}
+
+/// The graphics adapters (D3DKMTEnumAdapters2, Windows 8 on, looked up at run time so the
+/// program still starts on Windows 7): names, memory sizes, and the temperature where the
+/// driver reports it (Windows 10 1803 on).
+fn adapters() -> Vec<Adapter> {
+    use windows_sys::Wdk::Graphics::Direct3D::{
+        D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERREGISTRYINFO,
+        D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO, D3DKMT_SEGMENTSIZEINFO,
+        D3DKMTCloseAdapter, D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA,
+        KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_GETSEGMENTSIZE,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    type Enum2 = unsafe extern "system" fn(*mut D3DKMT_ENUMADAPTERS2) -> i32;
+    let gdi = wide("gdi32.dll");
+    // SAFETY: gdi32 is loaded in every GUI process; the name is NUL-terminated.
+    let module = unsafe { GetModuleHandleW(gdi.as_ptr()) };
+    if module.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: a loaded module and a NUL-terminated ASCII name.
+    let Some(f) = (unsafe { GetProcAddress(module, c"D3DKMTEnumAdapters2".as_ptr().cast()) })
+    else {
+        return Vec::new();
+    };
+    // SAFETY: D3DKMTEnumAdapters2's documented signature.
+    let enum2: Enum2 = unsafe { std::mem::transmute(f) };
+    let mut e = D3DKMT_ENUMADAPTERS2::default();
+    // SAFETY: a null list asks for the count.
+    if unsafe { enum2(&mut e) } < 0 || e.NumAdapters == 0 {
+        return Vec::new();
+    }
+    // SAFETY: D3DKMT_ADAPTERINFO is plain data; all-zero is a valid value.
+    let mut list =
+        vec![unsafe { std::mem::zeroed::<D3DKMT_ADAPTERINFO>() }; e.NumAdapters as usize];
+    e.pAdapters = list.as_mut_ptr();
+    // SAFETY: `list` holds `NumAdapters` entries and outlives the call.
+    if unsafe { enum2(&mut e) } < 0 {
+        return Vec::new();
+    }
+    list.truncate(e.NumAdapters as usize);
+    let query = |h: u32, kind, data: *mut core::ffi::c_void, size: usize| {
+        let mut q = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: h,
+            Type: kind,
+            pPrivateDriverData: data,
+            PrivateDriverDataSize: size as u32,
+        };
+        // SAFETY: `data` points at `size` bytes of the structure `kind` asks for.
+        unsafe { D3DKMTQueryAdapterInfo(&mut q) >= 0 }
+    };
+    let mut out = Vec::new();
+    for a in &list {
+        let mut reg = D3DKMT_ADAPTERREGISTRYINFO::default();
+        let name = if query(
+            a.hAdapter,
+            KMTQAITYPE_ADAPTERREGISTRYINFO,
+            (&mut reg as *mut D3DKMT_ADAPTERREGISTRYINFO).cast(),
+            std::mem::size_of_val(&reg),
+        ) {
+            let end = reg
+                .AdapterString
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(260);
+            String::from_utf16_lossy(&reg.AdapterString[..end])
+        } else {
+            String::new()
+        };
+        let mut seg = D3DKMT_SEGMENTSIZEINFO::default();
+        let sizes = query(
+            a.hAdapter,
+            KMTQAITYPE_GETSEGMENTSIZE,
+            (&mut seg as *mut D3DKMT_SEGMENTSIZEINFO).cast(),
+            std::mem::size_of_val(&seg),
+        );
+        // SAFETY: plain data; all-zero is a valid value.
+        let mut perf: D3DKMT_ADAPTER_PERFDATA = unsafe { std::mem::zeroed() };
+        let temperature = query(
+            a.hAdapter,
+            KMTQAITYPE_ADAPTERPERFDATA,
+            (&mut perf as *mut D3DKMT_ADAPTER_PERFDATA).cast(),
+            std::mem::size_of_val(&perf),
+        )
+        .then_some(perf.Temperature)
+        .filter(|&t| t > 0)
+        .map(|t| t as f64 / 10.0);
+        let close = D3DKMT_CLOSEADAPTER {
+            hAdapter: a.hAdapter,
+        };
+        // SAFETY: the handle the enumeration opened.
+        unsafe { D3DKMTCloseAdapter(&close) };
+        // Windows' software renderer has no hardware to show.
+        if name.is_empty()
+            || (sizes && seg.DedicatedVideoMemorySize == 0 && name.contains("Microsoft"))
+        {
+            continue;
+        }
+        out.push(Adapter {
+            name,
+            luid: format!(
+                "luid_0x{:08x}_0x{:08x}",
+                a.AdapterLuid.HighPart as u32, a.AdapterLuid.LowPart
+            ),
+            dedicated: sizes.then_some(seg.DedicatedVideoMemorySize),
+            shared: sizes.then_some(seg.SharedSystemMemorySize),
+            temperature,
+        });
+    }
+    out
+}
+
+/// System Info's live values (#77), read about once a second by the thread that made it (its
+/// handles never leave that thread). Every call exists on Windows 7 SP1 but the adapter list,
+/// which is looked up at run time (Windows 8 on); the counters a Windows lacks stay empty.
+pub struct LiveReader {
+    query: isize,
+    perf: Option<(isize, bool)>,
+    freq: Option<isize>,
+    util: Option<isize>,
+    gpu_engine: Option<isize>,
+    gpu_dedicated: Option<isize>,
+    gpu_shared: Option<isize>,
+    /// Each network interface's byte counts at the last sample, and when.
+    nets: std::collections::HashMap<u64, (u64, u64)>,
+    /// Each network interface's device instance id, read once.
+    net_devices: std::collections::HashMap<u64, Option<String>>,
+    /// Drive letters with no media just now, asked again only now and then.
+    not_ready: mcl_sysinfo::live::NotReady,
+    last: Option<std::time::Instant>,
+}
+
+impl Drop for LiveReader {
+    fn drop(&mut self) {
+        if self.query != 0 {
+            // SAFETY: the query opened in `new`, closed once.
+            unsafe { windows_sys::Win32::System::Performance::PdhCloseQuery(self.query as _) };
+        }
+    }
+}
+
+impl Default for LiveReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LiveReader {
+    pub fn new() -> LiveReader {
+        use windows_sys::Win32::System::Performance::{PdhAddEnglishCounterW, PdhOpenQueryW};
+        let mut q = std::ptr::null_mut();
+        // SAFETY: a real-time query (no log file); `q` receives its handle.
+        let query = if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut q) } == 0 {
+            q as isize
+        } else {
+            0
+        };
+        let add = |path: &str| -> Option<isize> {
+            if query == 0 {
+                return None;
+            }
+            let w = wide(path);
+            let mut c = std::ptr::null_mut();
+            // SAFETY: the open query, a NUL-terminated path; `c` receives the counter.
+            (unsafe { PdhAddEnglishCounterW(query as _, w.as_ptr(), 0, &mut c) } == 0)
+                .then_some(c as isize)
+        };
+        let perf = add(r"\Processor Information(*)\% Processor Performance")
+            .map(|c| (c, true))
+            .or_else(|| {
+                add(r"\Processor Information(*)\% of Maximum Frequency").map(|c| (c, false))
+            });
+        LiveReader {
+            query,
+            perf,
+            freq: add(r"\Processor Information(*)\Processor Frequency"),
+            // Task Manager's load (Windows 8 on), else the classic one.
+            util: add(r"\Processor Information(*)\% Processor Utility")
+                .or_else(|| add(r"\Processor Information(*)\% Processor Time")),
+            // Windows 10 1709 on.
+            gpu_engine: add(r"\GPU Engine(*)\Utilization Percentage"),
+            gpu_dedicated: add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
+            gpu_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
+            nets: std::collections::HashMap::new(),
+            net_devices: std::collections::HashMap::new(),
+            not_ready: mcl_sysinfo::live::NotReady::default(),
+            last: None,
+        }
+    }
+
+    /// One sample. The counters' rates need two: the first sample has no loads or clocks.
+    pub fn sample(&mut self) -> mcl_sysinfo::live::Live {
+        use mcl_sysinfo::live::Live;
+        if self.query != 0 {
+            // SAFETY: the open query.
+            unsafe {
+                windows_sys::Win32::System::Performance::PdhCollectQueryData(self.query as _)
+            };
+        }
+        let read = |c: Option<isize>| c.and_then(pdh_array).unwrap_or_default();
+        let mut live = Live {
+            uptime_s: Some(
+                // SAFETY: no arguments.
+                unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() } / 1000,
+            ),
+            memory: live_memory(),
+            volumes: live_volumes(&mut self.not_ready),
+            battery: live_battery(),
+            ..Live::default()
+        };
+        // Clocks and loads.
+        if let Some((perf, _)) = self.perf {
+            let freqs = read(self.freq);
+            live.clocks = read(Some(perf))
+                .into_iter()
+                .filter_map(|(instance, percent)| {
+                    let nominal = freqs.iter().find(|(n, _)| *n == instance)?.1;
+                    Some(mcl_sysinfo::cpu::ClockSample {
+                        instance,
+                        percent,
+                        nominal_mhz: nominal,
+                    })
+                })
+                .collect();
+        }
+        for (instance, v) in read(self.util) {
+            let v = v.clamp(0.0, 100.0);
+            if instance == "_Total" {
+                live.load = Some(v);
+            } else if !instance.ends_with("_Total") {
+                live.loads.push((instance, v));
+            }
+        }
+        live.gpus = self.gpus(&read);
+        live.nets = self.nets();
+        live
+    }
+
+    /// Each graphics adapter: its name and memory sizes and temperature (D3DKMT), its load and
+    /// memory in use (the GPU counters, by the adapter's LUID).
+    fn gpus(
+        &self,
+        read: &dyn Fn(Option<isize>) -> Vec<(String, f64)>,
+    ) -> Vec<mcl_sysinfo::live::Gpu> {
+        let engines = read(self.gpu_engine);
+        let dedicated = read(self.gpu_dedicated);
+        let shared = read(self.gpu_shared);
+        adapters()
+            .into_iter()
+            .map(|a| {
+                let luid = a.luid.to_ascii_lowercase();
+                let of = |name: &str| name.to_ascii_lowercase().contains(&luid);
+                // The busiest engine type: each type's instances (one per process) add up.
+                let mut by_type: std::collections::HashMap<String, f64> = Default::default();
+                for (name, v) in engines.iter().filter(|(n, _)| of(n)) {
+                    let kind = name.rsplit("engtype_").next().unwrap_or("").to_string();
+                    *by_type.entry(kind).or_default() += v;
+                }
+                let sum = |list: &[(String, f64)]| {
+                    let v: Vec<f64> = list.iter().filter(|(n, _)| of(n)).map(|x| x.1).collect();
+                    (!v.is_empty()).then(|| v.iter().sum::<f64>() as u64)
+                };
+                mcl_sysinfo::live::Gpu {
+                    name: a.name,
+                    load: by_type
+                        .values()
+                        .cloned()
+                        .reduce(f64::max)
+                        .map(|v| v.clamp(0.0, 100.0)),
+                    dedicated_used: sum(&dedicated),
+                    dedicated_total: a.dedicated,
+                    shared_used: sum(&shared),
+                    shared_total: a.shared,
+                    temperature: a.temperature,
+                }
+            })
+            .collect()
+    }
+
+    /// Each network adapter that is up, with its link speed and the bytes per second it moved
+    /// since the last sample.
+    fn nets(&mut self) -> Vec<mcl_sysinfo::live::Net> {
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            FreeMibTable, GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
+        };
+        let now = std::time::Instant::now();
+        let secs = self
+            .last
+            .map(|l| now.duration_since(l).as_secs_f64())
+            .filter(|s| *s > 0.0);
+        self.last = Some(now);
+        let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+        // SAFETY: `table` receives a table freed below.
+        if unsafe { GetIfTable2(&mut table) } != 0 || table.is_null() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen = std::collections::HashMap::new();
+        // SAFETY: GetIfTable2 gave `NumEntries` rows after the count.
+        let rows: &[MIB_IF_ROW2] = unsafe {
+            std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+        };
+        for r in rows {
+            // Up (1), not loopback (24); a real adapter with a connector, not a filter's copy.
+            let flags = r.InterfaceAndOperStatusFlags._bitfield;
+            if r.OperStatus != 1 || r.Type == 24 || flags & 0b101 != 0b101 || flags & 0b10 != 0 {
+                continue;
+            }
+            let text = |w: &[u16]| {
+                let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
+                String::from_utf16_lossy(&w[..end])
+            };
+            let description = text(&r.Description);
+            // A loopback adapter a capture tool or a test installs says so in its name only.
+            if description.contains("Loopback") {
+                continue;
+            }
+            // SAFETY: a union of a number and its parts; the number is always valid.
+            let luid = unsafe { r.InterfaceLuid.Value };
+            let (rx, tx) = (r.InOctets, r.OutOctets);
+            let (receive, send) = match (self.nets.get(&luid), secs) {
+                (Some(&(prx, ptx)), Some(s)) => (
+                    rx.saturating_sub(prx) as f64 / s,
+                    tx.saturating_sub(ptx) as f64 / s,
+                ),
+                _ => (0.0, 0.0),
+            };
+            seen.insert(luid, (rx, tx));
+            let device = self
+                .net_devices
+                .entry(luid)
+                .or_insert_with(|| net_device(&r.InterfaceGuid))
+                .clone();
+            out.push(mcl_sysinfo::live::Net {
+                alias: text(&r.Alias),
+                description,
+                link_bps: r.ReceiveLinkSpeed.max(r.TransmitLinkSpeed),
+                receive,
+                send,
+                device,
+            });
+        }
+        // SAFETY: the table GetIfTable2 made.
+        unsafe { FreeMibTable(table.cast()) };
+        self.nets = seen;
+        out
     }
 }
 
@@ -2769,6 +3574,27 @@ pub fn quiet_errors() {
     }
 }
 
+/// Makes Windows fail a call on a drive with no media (an empty card reader or removable drive)
+/// instead of showing its "No Disk" box, which would be a window on the user's screen and would
+/// hold the calling thread until dismissed. For the calling thread only: the process's error
+/// mode would be inherited by the programs Mister Cleaner starts. Windows 7 and later.
+pub fn quiet_thread_errors() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX, SetThreadErrorMode,
+    };
+    let mut old = 0;
+    // SAFETY: plain calls on this thread's own error mode; `old` is written.
+    let ok = unsafe {
+        SetThreadErrorMode(
+            GetThreadErrorMode() | SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX,
+            &mut old,
+        )
+    };
+    if ok == 0 {
+        tracing::warn!("couldn't quiet this thread's critical-error boxes");
+    }
+}
+
 /// The crash test's access violation (`MCL_CRASH_TEST=crash`, crash.rs): a write through a null
 /// pointer, the kind of crash the reports are about.
 #[inline(never)]
@@ -3453,7 +4279,9 @@ pub mod icon {
     /// Where the shell takes `path`'s icon from: a file and an index, as for `from_file`.
     pub fn shell_icon_location(path: &Path) -> Option<(PathBuf, i32)> {
         let fi = file_info(path, SHGFI_ICONLOCATION)?;
-        let file = until_nul(&fi.szDisplayName);
+        // A copy first: SHFILEINFOW is packed on 32-bit Windows, where a reference to its field
+        // may be unaligned (E0793).
+        let file = until_nul(&{ fi.szDisplayName });
         (!file.is_empty()).then(|| (PathBuf::from(file), fi.iIcon))
     }
 
@@ -3477,7 +4305,8 @@ pub mod icon {
     /// its SIID number) lives: a file and an index, for `from_file` at any size.
     pub fn stock_location(siid: i32) -> Option<(PathBuf, i32)> {
         let s = stock_info(siid, SHGSI_ICONLOCATION)?;
-        let file = until_nul(&s.szPath);
+        // A copy first: SHSTOCKICONINFO is packed on 32-bit Windows (E0793), as above.
+        let file = until_nul(&{ s.szPath });
         (!file.is_empty()).then(|| (PathBuf::from(file), s.iIcon))
     }
 
@@ -3574,7 +4403,8 @@ pub mod icon {
         if unsafe { SetupDiOpenDeviceInfoW(list.0, id.as_ptr(), null_mut(), 0, &mut d) } == 0 {
             return (None, None);
         }
-        let class = Some(guid_u128(&d.ClassGuid)).filter(|&c| c != 0);
+        // A copy first: SP_DEVINFO_DATA is packed on 32-bit Windows (E0793).
+        let class = Some(guid_u128(&{ d.ClassGuid })).filter(|&c| c != 0);
         let px = px.clamp(1, MAX);
         let mut h: HICON = null_mut();
         // SAFETY: d is a member of the set; the icon is ours to destroy.
@@ -5390,5 +6220,27 @@ mod tests {
         );
         assert!(is_elevated().is_some());
         assert!(user_sid().unwrap().starts_with("S-1-5-"));
+    }
+
+    /// The helper quiets only the thread that calls it: a fresh thread gets both flags, and
+    /// the thread that started it keeps its mode.
+    #[test]
+    fn quiet_thread_errors_is_for_its_own_thread() {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+        };
+        // SAFETY: a plain call on this thread's own mode.
+        let before = unsafe { GetThreadErrorMode() };
+        let theirs = std::thread::spawn(|| {
+            quiet_thread_errors();
+            // SAFETY: as above.
+            unsafe { GetThreadErrorMode() }
+        })
+        .join()
+        .unwrap();
+        let both = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+        assert_eq!(theirs & both, both, "{theirs:#x}");
+        // SAFETY: as above.
+        assert_eq!(unsafe { GetThreadErrorMode() }, before);
     }
 }

@@ -16,6 +16,10 @@ changelog says.
   - ✅ Header, sidebar, bottom bar, Custom Clean, Registry, the logo
   - ✅ System Info, with this PC's facts
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
+- 🔄 System Info: one design with the rest of the app, every detail Windows gives without a driver, everything selectable and copyable ([#77](https://github.com/anefzaoui/mistercleaner/issues/77))
+  - 🔄 The new design on Summary and CPU: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (shown for review; the other categories next)
+  - 🔄 Every item it lists shows its own icon, through the shared icon layer ([#87](https://github.com/anefzaoui/mistercleaner/issues/87)): the Summary's adapters, drives and drive letters and the processor so far
+  - 🔄 Every item shows its values, read again each second while the page is open: drives' free space, memory in use and committed, the cores' clocks and loads, the graphics adapters' load, memory and temperature, connections' speeds and rates, the battery's charge, the time since start (Summary and CPU so far)
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
@@ -27,6 +31,7 @@ changelog says.
     - ✅ The rule on unsafe code names its one exception: test programs that crash or attach on purpose (`crashy`), per function, each with its reason
     - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub through a pre-filled issue; nothing is sent by itself)
     - ✅ A test's dump of the app is written of a process of its own, never of the test program: dumping it stopped the tests beside it, and a log test ran out of time ([#94](https://github.com/anefzaoui/mistercleaner/issues/94))
+    - ✅ A dump that failed because the app loaded or unloaded a DLL while it was written is tried again, a few times at most, each failed try logged; the test that lost one now and then says why when it fails ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
@@ -51,7 +56,7 @@ changelog says.
     - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
   - 🔄 Every program, browser, device and Windows item MCL lists shows its own icon, our own drawings only where the system has none ([#87](https://github.com/anefzaoui/mistercleaner/issues/87))
     - ✅ The icon source layer: programs' files, the shell, stock icons, devices, packaged apps and browser extensions, read in the background and cached by size; Windows 7 to 11
-    - ✅ With the first page that draws its items' icons, the source layer's module-wide `expect(dead_code)` is taken out (the drives' stock icons keep one of their own until System Info lists drives)
+    - ✅ With the first page that draws its items' icons, the source layer's module-wide `expect(dead_code)` is taken out (the drives' stock icons kept one of their own until System Info listed drive letters, which it now does)
     - ✅ Custom Clean's lists: each browser's and program's own icon on the Applications tab, Windows' own programs and items on the Windows tab
     - ✅ Files read for icons are checked where they really are, on the handle they are read from; a browser extension's folder must be its profile's own
     - 📋 Uninstall and Startup, System Info's lists and the rest
@@ -60,6 +65,8 @@ changelog says.
 
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
+  - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
+  - 📋 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
 
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))

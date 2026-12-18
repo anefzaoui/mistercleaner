@@ -45,7 +45,10 @@ ROOT_FULL = [
     ".gitattributes",
     ".github/workflows/ci.yml",
     ".github/actions/affected/**",
+    ".github/actions/nasm/**",
     "tools/ci/**",
+    # Windows 7's build: its pinned nightly and the cargo that uses it (CI's windows-7 job).
+    "tools/win7/**",
     "deny.toml",
     "clippy.toml",
     ".clippy.toml",
@@ -490,6 +493,9 @@ def summary(d: Decision) -> str:
         # The build job's steps, in ci.yml: clippy, the tests, then the programs (`build --bins`).
         lines.append(f"- Rust: `cargo {{clippy,test,build --bins}} {o['cargo_args']}` on "
                      + ", ".join(leg["os"] for leg in LEGS))
+        # The windows-7 job builds the whole workspace whatever the scope: an import comes from
+        # anywhere in the program.
+        lines.append("- Windows 7 SP1: the whole workspace for x64 and x86, its imports checked")
     else:
         lines.append("- Rust: nothing to build")
     if d.affected:

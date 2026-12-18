@@ -807,37 +807,57 @@ mod tests {
     /// The app the monitor dumps in these tests: the test program itself, started on
     /// [`idle_child`], with no window and no console (a dump of the tests' own process stops
     /// every other thread while it is written, and one that held the heap's lock deadlocks the
-    /// run). Ended when dropped.
-    struct Idle(std::process::Child);
+    /// run). Ended when dropped. Its output stays open, so that the child can still write it.
+    struct Idle {
+        child: std::process::Child,
+        _out: std::io::BufReader<std::process::ChildStdout>,
+    }
 
     impl Idle {
         fn start() -> Idle {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "crash::tests::idle_child", "--ignored", "-q"])
                 .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .expect("the idle child");
-            Idle(child)
+            // Not dumped before it says it runs: a process Windows is still starting has no full
+            // list of modules yet, and a dump of it can fail. Most likely what a run under load
+            // once met: "the command length is incorrect" (ERROR_BAD_LENGTH) from the dump.
+            let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
+            let mut line = String::new();
+            while line.trim_end() != IDLE_READY {
+                line.clear();
+                let read = std::io::BufRead::read_line(&mut out, &mut line).expect("its output");
+                assert!(read > 0, "the idle child ended before it said it runs");
+            }
+            Idle { child, _out: out }
         }
     }
 
     impl Drop for Idle {
         fn drop(&mut self) {
-            drop(self.0.stdin.take());
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+            drop(self.child.stdin.take());
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 
-    /// [`Idle`]'s side: wait until its standard input closes, a minute at most.
+    /// What [`idle_child`] writes once it runs.
+    const IDLE_READY: &str = "idle child runs";
+
+    /// [`Idle`]'s side: say it runs, then wait until its standard input closes, a minute at most.
     #[test]
     #[ignore = "the dump tests start it as a process of their own"]
     fn idle_child() {
+        // Straight to the output: the test harness keeps what `println!` writes.
+        let mut out = std::io::stdout();
+        let _ = std::io::Write::write_all(&mut out, format!("{IDLE_READY}\n").as_bytes());
+        let _ = std::io::Write::flush(&mut out);
         let (done, wait) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buf = [0u8; 16];
@@ -869,7 +889,7 @@ mod tests {
         use mcl_crash::protocol::kind;
         let dir = tempfile::tempdir().unwrap();
         let child = Idle::start();
-        let pid = child.0.id();
+        let pid = child.child.id();
         let key = loopback::new_key().unwrap();
         let (events, heard) = std::sync::mpsc::channel();
         let (told, port) = std::sync::mpsc::channel();

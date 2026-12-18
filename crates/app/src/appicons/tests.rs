@@ -700,7 +700,11 @@ fn the_generic_icons_uses_only_shrink() {
     let places: Vec<&str> = GENERIC_USES.iter().map(|(place, _)| *place).collect();
     assert_eq!(
         places,
-        ["a program found by a registry key alone, with no file to read"],
+        [
+            "a program found by a registry key alone, with no file to read",
+            "System Info's drive letters",
+            "System Info's processor",
+        ],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
     for (place, why) in GENERIC_USES {

@@ -35,6 +35,19 @@ cargo clippy --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+A change to Windows calls (`win32.rs`), a dependency or the build's settings is also built for
+Windows 7 ([docs/windows-7.md](../../../docs/windows-7.md)): its x86 check compiles 32-bit, where
+a reference into a struct only 32-bit Windows packs is an error, and the import check fails on a
+function Windows 7 SP1 lacks (CI's `windows-7` job runs both). CI builds without link-time
+optimisation (`CARGO_PROFILE_RELEASE_LTO=off`, `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`), which
+keeps more imports: set both to check what CI checks.
+
+```
+tools/win7/cargo.ps1 -Arch x86 check --locked --workspace --all-targets
+tools/win7/cargo.ps1 -Arch x64 build --locked --release -p mcl-app
+python -I tools/ci/win7_imports.py check <target folder>/x86_64-win7-windows-msvc/release
+```
+
 A test that fails now and then is a bug: never rerun it until it passes. Find why, or delete it
 and say why.
 
@@ -74,19 +87,33 @@ The reference screens and the measured spec are private, outside the repository
    analyse with a reference app there: other people and agents work on it. Reference screens are
    captured passively (the maintainer clicks) or in a VM.
 
-## 4. Say what was and wasn't verified
+## 4. In a test VM (another Windows, or anything that changes the system)
+
+The test machines are Hyper-V VMs named `hv-mcl-*` (Windows 7 SP1 64-bit and 32-bit, Windows 10,
+Windows 11), each with a `clean` checkpoint; their accounts and the helper script's place are in
+the maintainer's private notes. The helper (`HvGuest.ps1`) gives `Start-HvGuest <vm> -CpuCap 50`,
+`Copy-ToHvGuest`, `Invoke-HvGuest` (a command without a desktop), `Copy-FromHvGuest` (the log
+back), `Get-HvGuestShot` (the VM's screen as a PNG, from Hyper-V's thumbnail) and `Stop-HvGuest`.
+The app itself runs on the guest's signed-in desktop through a scheduled task (`schtasks /create
+... /it`, then `/run`). Headless only: never open a VM's console. One VM at a time, never beside
+the machine it was copied from. After every run, stop it and revert:
+`Restore-VMSnapshot -VMName <vm> -Name clean`. Windows 7 runs the Windows 7 build
+([docs/windows-7.md](../../../docs/windows-7.md)), the 32-bit one on the 32-bit machine. Name the
+machines in `Verified:`.
+
+## 5. Say what was and wasn't verified
 
 ```
 Verified: <how: real window side by side / VM (which Windows) / tests only>
 Not verified: <what wasn't: an OS, a scale, a screen reader> (or "nothing left")
 ```
 
-## 5. Three strikes
+## 6. Three strikes
 
 If the same check fails three rounds in a row, stop: report what you tried, what you saw and what
 you think is wrong, and ask. No fourth blind attempt.
 
-## 6. Clean up
+## 7. Clean up
 
 Quit every MCL you started (by its process id), close windows you opened, move reference apps'
 windows back where they were, and leave VMs as you found them.

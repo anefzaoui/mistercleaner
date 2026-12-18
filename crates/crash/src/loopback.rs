@@ -32,9 +32,12 @@
 //! request is the crashed thread's `EXCEPTION_POINTERS` address, process, thread and exception
 //! code, and the monitor writes the dump with minidump-writer as minidumper's server does). A
 //! connection that asked for a dump stays open, as the app may live on after it (a freeze).
+//!
+//! The app runs on while its dump is written: a dump that failed because it loaded or unloaded a
+//! DLL meanwhile is tried again, a few times at most (`DUMP_TRIES`).
 
 use std::fs::File;
-use std::io::{self, IoSlice, Read, Write};
+use std::io::{self, IoSlice, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -76,6 +79,11 @@ pub const PING_WITHIN: Duration = Duration::from_secs(10);
 /// two; a monitor that takes longer is stuck, and the crashed app ends without its report
 /// rather than hanging.
 pub const DUMP_WITHIN: Duration = Duration::from_secs(60);
+/// How many times a dump is tried before its failure is told. Windows reads the app's list of
+/// modules while the app runs on: a DLL loaded or unloaded meanwhile fails the dump, and the next
+/// try is taken after the change (#100). A few tries are seconds at most, well within
+/// [`DUMP_WITHIN`].
+const DUMP_TRIES: u32 = 5;
 /// A dump request: `EXCEPTION_POINTERS` (as 64 bits on both processors), process, thread, code.
 const DUMP_REQUEST: usize = 8 + 4 + 4 + 4;
 /// What the monitor's port line starts with.
@@ -573,21 +581,86 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
     handler.on_minidump_created(write_dump(&req, file).map(|file| (file, path)))
 }
 
+/// Whether a dump failed only because the app changed while it was read: worth another try.
+/// MiniDumpWriteDump gives these as `HRESULT_FROM_WIN32` codes (0x8007xxxx); the plain codes are
+/// taken too.
+/// - `ERROR_BAD_LENGTH` (24): the app's list of modules changed while it was read (a DLL loaded or
+///   unloaded). Seen in 197 of 1000 dumps of a process loading and unloading a DLL, and in 10 of
+///   2000 dumps of a process a few milliseconds old, still loading its DLLs.
+/// - `ERROR_PARTIAL_COPY` (299): memory the dump was reading went away. Seen in 6 of those 2000
+///   young processes' dumps.
+///
+/// Each of those dumps was written within four tries (#100).
+fn transient(e: &io::Error) -> bool {
+    const BAD_LENGTH: i32 = 24;
+    const PARTIAL_COPY: i32 = 299;
+    const fn hresult(code: i32) -> i32 {
+        (0x8007_0000_u32 | code as u32) as i32
+    }
+    matches!(
+        e.raw_os_error(),
+        Some(c) if [BAD_LENGTH, PARTIAL_COPY, hresult(BAD_LENGTH), hresult(PARTIAL_COPY)].contains(&c)
+    )
+}
+
+/// A dump, tried again while it fails for a [`transient`] reason, at most [`DUMP_TRIES`] times in
+/// all, the file emptied before each new try; each failed try is logged. Any other failure, or
+/// the last try's, is the dump's.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn tried(
+    mut file: File,
+    mut once: impl FnMut(&mut File) -> io::Result<()>,
+) -> Result<File, String> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        let e = match once(&mut file) {
+            Ok(()) => {
+                if tries > 1 {
+                    tracing::info!("crash monitor: the dump was written at try {tries}");
+                }
+                return Ok(file);
+            }
+            Err(e) => e,
+        };
+        if tries >= DUMP_TRIES || !transient(&e) {
+            return Err(if tries > 1 {
+                format!("{e} (after {tries} tries)")
+            } else {
+                e.to_string()
+            });
+        }
+        tracing::warn!("crash monitor: try {tries} of the dump failed ({e}); trying again");
+        let emptied = file.set_len(0).and_then(|()| file.seek(SeekFrom::Start(0)));
+        if let Err(empty) = emptied {
+            return Err(format!(
+                "{e}, and the file couldn't be emptied for another try: {empty}"
+            ));
+        }
+    }
+}
+
 /// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
 /// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
-/// (minidump-writer opens the app's process for it and doesn't close that handle: one handle
-/// per dump stays open in the monitor, which ends soon after.)
+/// (minidump-writer opens the app's process for each dump and closes it when the dump is done.)
+/// Tried again when the app changed while it was read ([`tried`]).
 #[cfg(windows)]
-fn write_dump(req: &DumpRequest, mut file: File) -> Result<File, String> {
+fn write_dump(req: &DumpRequest, file: File) -> Result<File, String> {
+    use minidump_writer::errors::Error;
+    use minidump_writer::minidump_writer::MinidumpWriter;
     let context = crash_handler::CrashContext {
         exception_pointers: req.exception_pointers as usize as *const _,
         process_id: req.process_id,
         thread_id: req.thread_id,
         exception_code: req.exception_code,
     };
-    minidump_writer::minidump_writer::MinidumpWriter::dump_crash_context(&context, None, &mut file)
-        .map(|()| file)
-        .map_err(|e| format!("{e:#}"))
+    tried(file, |file| {
+        MinidumpWriter::dump_crash_context(&context, None, file).map_err(|e| match e {
+            // Windows' own error, its code kept for `transient`.
+            Error::Io(e) => e,
+            other => io::Error::other(format!("{other:#}")),
+        })
+    })
 }
 
 /// Mister Cleaner's dumps are Windows' (minidump-writer's Windows calls).

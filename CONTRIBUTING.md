@@ -18,8 +18,10 @@ Everyone who takes part follows the [Code of conduct](CODE_OF_CONDUCT.md). Who d
 | Test | `cargo test --workspace --locked` |
 | Run | `cargo run -p mcl-app` |
 
-Write here what a new contributor installs first (the language's toolchain, its version, any
-system library) and on which systems the project builds.
+Mister Cleaner builds on Windows, with Rust's stable toolchain (`rust-toolchain.toml` picks it, at
+least the workspace's `rust-version`) and Microsoft's C++ build tools. The build that also runs on
+Windows 7 SP1 takes a pinned nightly as well, installed by its own script, and NASM for its 32-bit
+version: [docs/windows-7.md](docs/windows-7.md).
 
 ## Working with an AI assistant
 

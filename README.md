@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  Made for Windows 7 SP1 to 11 · 64-bit builds today, pictured on Windows 11 · Windows 7 SP1 build planned<br>
+  Made for Windows 7 SP1 to 11 · 64-bit and 32-bit · pictured on Windows 11<br>
   no ads, no trial, no sign-up · GPL-3.0-or-later
 </p>
 
@@ -163,7 +163,7 @@ features aren't built yet.
   </tr>
   <tr>
     <td><img src="docs/images/tools-uninstall.webp" alt="The Tools section on its Uninstall page, with the list of tools on the left"><br><sub><b>Tools</b>: Uninstall, Startup, Disk Analyzer and the others (planned).</sub></td>
-    <td><img src="docs/images/system-info.webp" alt="The System Info section's summary: operating system, processor, memory, motherboard, graphics and storage"><br><sub><b>System Info</b>: this PC's hardware, read when it opens (done).</sub></td>
+    <td><img src="docs/images/system-info.webp" alt="The System Info section's Summary in foldable cards: Windows and its uptime, the processor with its clock and load bar, memory in use and committed with bars, and the motherboard"><br><sub><b>System Info</b>: this PC's hardware and its live values, every line selectable and copyable (Summary and CPU so far).</sub></td>
   </tr>
   <tr>
     <td><img src="docs/images/main-custom-clean-dark.webp" alt="Custom Clean in dark mode: the dark sidebar and lists, the items to clean, and the Analyze and Run Cleaner buttons"><br><sub><b>Dark mode</b>: Custom Clean, following Windows or chosen.</sub></td>
@@ -173,11 +173,13 @@ features aren't built yet.
 
 ## Windows versions
 
-Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. Today it builds for 64-bit Windows
-and has been tried on Windows 11. One build for all of them, Windows 7 SP1 to 11, 64-bit and
-32-bit (Rust's Windows 7 targets, drawn with OpenGL), is planned with the first releases, tested
-in virtual machines ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)). It is a
-Windows program only: there is no macOS or Linux version.
+Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. One build runs on all of them, 64-bit
+and 32-bit: it is made with Rust's Windows 7 targets, and CI checks that Windows 7 SP1 has every
+function it uses ([Windows 7](docs/windows-7.md), [#91](https://github.com/anefzaoui/mistercleaner/issues/91)).
+It has been tried on Windows 11, and in virtual machines on Windows 7 SP1 (64-bit and 32-bit) and
+Windows 10. It draws with OpenGL 2.0 or later, which a PC gets with its graphics driver. Installers
+and zips come with the first releases ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
+It is a Windows program only: there is no macOS or Linux version.
 
 ## Not a reverse-engineering project
 

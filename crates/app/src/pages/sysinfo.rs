@@ -1,133 +1,545 @@
-//! System Info (Speccy's jobs) in Speccy's look: inset panels, Verdana 11 px, blue headings;
-//! dark panels in the dark theme, our own light ones in the light theme (theme.rs). A list of parts on the left, the selected part's details on the right (Summary
-//! shows every part). Positions are measured on the reference's own window and placed at the
-//! same offsets inside the content area; the details panel takes the extra room.
+//! System Info (#77): the app's own sub-page list on the left (as Tools and Options), the
+//! picked category on the right, drawn by the one facts view (facts.rs) from the page
+//! mcl-sysinfo builds. Its colours and fonts are the rest of the app's; it is checked against
+//! our own design, not against a reference screen.
+//!
+//! Facts are read when System Info first opens: the quick ones at once (registry, one call
+//! each), the CPU's on a thread of its own (pinning a thread to each processor and sampling the
+//! clocks take a few hundred milliseconds), so the window never waits.
+//!
+//! Each item's values (a drive's free space, memory in use, the cores' clocks and loads, an
+//! adapter's load and memory, a connection's rates) are read again about once a second by a
+//! thread of their own, only while System Info is on screen, and the pages are built again from
+//! each sample.
+//!
+//! Every item the pages list (a drive, an adapter, the processor) shows its own icon as Windows
+//! has it (#87), through the shared icon layer (appicons.rs), which reads it off the UI thread
+//! at the display's pixel size and keeps it.
 
-use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use super::{Facts, PageState};
-use crate::nav::{Page, SYSINFO, Section};
-use crate::text::{self, Style};
-use crate::theme;
+use egui::{Rect, Ui};
+use mcl_sysinfo::Page;
+use mcl_sysinfo::cpu::{self, CpuFacts};
+use mcl_sysinfo::live::Live;
+use mcl_sysinfo::summary::{self, Basics, Cpu};
 
-const VERDANA: Style = Style {
-    face: "Verdana",
-    px: 11,
-    bold: false,
-    underline: false,
-};
-fn px(ui: &Ui, r: Rect, c: Color32) {
-    crate::widgets::fill_px(ui, r, c);
+use super::PageState;
+use crate::appicons::{Known, Stock};
+use crate::facts::{self, Asked};
+use crate::nav::{SYSINFO, Section};
+
+/// What System Info has read, its pages, and its view.
+#[derive(Default)]
+pub struct State {
+    basics: Option<Basics>,
+    cpu: Arc<Mutex<CpuRead>>,
+    cpu_started: bool,
+    /// Pages built from what has been read, by category id; built again when the CPU's facts
+    /// arrive (or its reader fails).
+    pages: HashMap<String, Arc<Page>>,
+    cpu_in_pages: bool,
+    live: Sampler,
+    /// The live sample the pages were built from.
+    live_in_pages: u64,
+    pub view: facts::View,
 }
 
-/// An inset panel over `r` (outer edge included).
-fn panel(ui: &Ui, r: Rect) {
-    let s = &theme::get().sysinfo;
-    for (i, c) in s.rings.iter().enumerate() {
-        px(ui, r.shrink(i as f32), *c);
+/// How often the live values are read, and how long after System Info was last drawn their
+/// thread stops.
+const SAMPLE_EVERY: Duration = Duration::from_secs(1);
+const STOP_AFTER: Duration = Duration::from_secs(2);
+
+/// How many times the live values' reader may fail (a panic) before System Info stops starting
+/// it again: a reader that fails every time would otherwise fill the log, once a second.
+const MAX_FAILURES: u32 = 3;
+
+/// What the live values' thread and the window share.
+struct LiveShared {
+    /// The latest sample, and its number (0: none yet).
+    latest: Mutex<(u64, Option<Live>)>,
+    /// When System Info was last drawn.
+    seen: Mutex<Instant>,
+    /// A thread is reading. Put back by the thread however it ends ([`Running`]), so a reader
+    /// that panicked is started again.
+    running: AtomicBool,
+    /// How many times the reader panicked.
+    failures: AtomicU32,
+}
+
+impl Default for LiveShared {
+    fn default() -> Self {
+        LiveShared {
+            latest: Mutex::new((0, None)),
+            seen: Mutex::new(Instant::now()),
+            running: AtomicBool::new(false),
+            failures: AtomicU32::new(0),
+        }
     }
-    px(ui, r.shrink(s.rings.len() as f32), s.panel);
+}
+
+/// Clears [`LiveShared::running`] when the thread ends, by a return or a panic.
+struct Running(Arc<LiveShared>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.store(false, Ordering::Release);
+    }
+}
+
+/// Makes the live values' reader, on the thread that uses it (its handles stay there).
+type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
+
+/// This PC's reader.
+fn live_reader() -> Box<dyn FnMut() -> Live> {
+    #[cfg(windows)]
+    {
+        let mut r = crate::win32::LiveReader::new();
+        Box::new(move || r.sample())
+    }
+    #[cfg(not(windows))]
+    {
+        // Mister Cleaner reads Windows only.
+        Box::new(Live::default)
+    }
+}
+
+/// The live values' thread: started when System Info is drawn, stopped once it is not.
+struct Sampler {
+    shared: Arc<LiveShared>,
+    make: MakeReader,
+}
+
+impl Default for Sampler {
+    fn default() -> Self {
+        Sampler {
+            shared: Arc::default(),
+            make: live_reader,
+        }
+    }
+}
+
+impl Sampler {
+    /// System Info is on screen: keeps the thread going (starts it if it stopped).
+    fn seen(&self, ctx: &egui::Context) {
+        *self.shared.seen.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        // Drawn again within a second even when nothing else asks, so a thread that stopped
+        // just before is started again.
+        ctx.request_repaint_after(SAMPLE_EVERY);
+        if self.shared.failures.load(Ordering::Acquire) >= MAX_FAILURES
+            || self.shared.running.swap(true, Ordering::AcqRel)
+        {
+            return;
+        }
+        let running = Running(self.shared.clone());
+        let make = self.make;
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("sysinfo-live".into())
+            .spawn(move || {
+                // A drive with no media fails quietly, never with Windows' "No Disk" box.
+                #[cfg(windows)]
+                crate::win32::quiet_thread_errors();
+                let shared = running.0.clone();
+                // Caught as the crash reports know (caught.rs): logged, no report; `running`
+                // goes back to false either way, so the next frame starts a new reader.
+                let ended = crate::caught::catch(|| sample_while_seen(&shared, make, &ctx));
+                if let Err(payload) = ended {
+                    let n = shared.failures.fetch_add(1, Ordering::AcqRel) + 1;
+                    tracing::error!(
+                        "System Info: reading the live values failed ({n} of {MAX_FAILURES} \
+                         times): a panic ({})",
+                        crate::caught::text(payload.as_ref())
+                    );
+                    if n >= MAX_FAILURES {
+                        // Given up: the pages say the values couldn't be read.
+                        let mut latest = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+                        let failed = Live {
+                            failed: true,
+                            ..Live::default()
+                        };
+                        *latest = (latest.0 + 1, Some(failed));
+                    }
+                    ctx.request_repaint();
+                }
+                drop(running);
+            });
+        if let Err(e) = spawned {
+            // The closure, and the guard in it, are gone: `running` is false again.
+            tracing::warn!("System Info couldn't start reading its live values: {e}");
+        }
+    }
+
+    /// The latest sample and its number.
+    fn latest(&self) -> (u64, Option<Live>) {
+        self.shared
+            .latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+/// Samples about once a second, until System Info hasn't been drawn for [`STOP_AFTER`].
+fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
+    let mut sample = make();
+    loop {
+        let idle = shared
+            .seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .elapsed();
+        if idle > STOP_AFTER {
+            return;
+        }
+        let now = sample();
+        {
+            let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+            l.0 += 1;
+            l.1 = Some(now);
+        }
+        ctx.request_repaint();
+        std::thread::sleep(SAMPLE_EVERY);
+    }
+}
+
+/// The CPU's facts as their thread has them.
+#[derive(Clone, Default)]
+enum CpuRead {
+    #[default]
+    Reading,
+    Read(Box<CpuFacts>),
+    /// Its reader panicked; the log says why.
+    Failed,
+}
+
+/// Reads the CPU's facts with `read` into `slot`. A panic is caught as the crash reports know
+/// (caught.rs): logged, no report, and the pages say the facts couldn't be read.
+fn read_cpu(slot: &Mutex<CpuRead>, read: impl FnOnce() -> CpuFacts) {
+    let got = match crate::caught::catch(read) {
+        Ok(f) => CpuRead::Read(Box::new(f)),
+        Err(payload) => {
+            tracing::error!(
+                "System Info: reading the CPU failed: a panic ({})",
+                crate::caught::text(payload.as_ref())
+            );
+            CpuRead::Failed
+        }
+    };
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = got;
+}
+
+impl State {
+    /// Starts reading, once.
+    fn start(&mut self, ctx: &egui::Context) {
+        if self.basics.is_none() {
+            #[cfg(windows)]
+            {
+                self.basics = Some(crate::win32::basics());
+            }
+            #[cfg(not(windows))]
+            {
+                // Mister Cleaner reads Windows only.
+                self.basics = Some(Basics::default());
+            }
+        }
+        if !self.cpu_started {
+            self.cpu_started = true;
+            #[cfg(windows)]
+            {
+                let slot = self.cpu.clone();
+                let ctx = ctx.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("sysinfo-cpu".into())
+                    .spawn(move || {
+                        // The firmware and drive queries fail quietly, never with a box.
+                        crate::win32::quiet_thread_errors();
+                        read_cpu(&slot, || {
+                            cpu::read(&crate::win32::CpuWin, &mcl_sysinfo::cpuid::Native)
+                        });
+                        ctx.request_repaint();
+                    });
+                if let Err(e) = spawned {
+                    tracing::warn!("System Info couldn't start reading the CPU: {e}");
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = ctx;
+        }
+    }
+
+    /// Category `id`'s page, from what has been read so far.
+    fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
+        self.start(ctx);
+        self.live.seen(ctx);
+        let mut read = self.cpu.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !matches!(read, CpuRead::Reading) && !self.cpu_in_pages {
+            self.pages.clear();
+            self.cpu_in_pages = true;
+        }
+        let (n, live) = self.live.latest();
+        if n != self.live_in_pages {
+            self.pages.clear();
+            self.live_in_pages = n;
+        }
+        if let (CpuRead::Read(f), Some(l)) = (&mut read, live.as_ref().filter(|l| !l.failed)) {
+            f.apply_live(l);
+        }
+        let cpu = match &read {
+            CpuRead::Reading => Cpu::Reading,
+            CpuRead::Read(f) => Cpu::Read(f),
+            CpuRead::Failed => Cpu::Failed,
+        };
+        let basics = self.basics.clone().unwrap_or_default();
+        self.pages
+            .entry(id.to_string())
+            .or_insert_with(|| {
+                Arc::new(match id {
+                    "summary" => summary::page(&basics, cpu, live.as_ref()),
+                    "cpu" => match cpu.facts() {
+                        Some(f) => cpu::page(f),
+                        None => waiting("cpu", "CPU", cpu.missing()),
+                    },
+                    other => summary::interim_page(other, &basics, cpu, live.as_ref()),
+                })
+            })
+            .clone()
+    }
+}
+
+/// A page whose facts are still being read, or couldn't be: `why` says which.
+fn waiting(id: &str, title: &str, why: &str) -> Page {
+    Page {
+        id: id.into(),
+        title: title.into(),
+        sections: vec![
+            mcl_sysinfo::Section::new("Overview").row(mcl_sysinfo::Row::missing("Processor", why)),
+        ],
+    }
 }
 
 pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<usize> {
-    let s = &theme::get().sysinfo;
-    px(ui, r, s.bg);
-    let o = r.min;
-    // Parts list: the reference's panel spans (7,7)-(170,317) of its window.
-    let nav = Rect::from_min_max(o + vec2(7.0, 7.0), o + vec2(171.0, 318.0));
-    panel(ui, nav);
-    let mut picked = None;
-    for (i, pg) in SYSINFO.iter().enumerate() {
-        let top = o.y + 23.0 + 25.0 * i as f32;
-        let row = Rect::from_min_max(
-            pos2(nav.min.x + 5.0, top - 4.0),
-            pos2(nav.max.x - 5.0, top + 17.0),
-        );
-        let resp = ui.interact(row, ui.scope_id().with(("si", pg.id)), Sense::click());
-        if resp.clicked() {
-            picked = Some(i);
-        }
-        let sel = picked.unwrap_or(page) == i;
-        let bg = if sel || resp.hovered() {
-            s.hover
-        } else {
-            s.panel
-        };
-        if bg != s.panel {
-            px(ui, row, bg);
-        }
-        part_icon(ui, pos2(o.x + 25.0, top - 1.0), pg.id);
-        text::draw(ui, pos2(o.x + 50.0, top), pg.label, VERDANA, s.heading, bg);
+    let (picked, body) = super::subnav(ui, r, Section::SysInfo, page);
+    let at = picked.unwrap_or(page);
+    let model = st.sysinfo.page(ui.ctx(), SYSINFO[at].id);
+    let icon = |id: &str| crate::icons::page(Section::SysInfo, id);
+    match facts::show(ui, body, &model, &mut st.sysinfo.view, &icon, &item_known) {
+        Some(Asked::Open(id)) => SYSINFO.iter().position(|p| p.id == id).or(picked),
+        None => picked,
     }
-    // Details: the reference's panel starts at (183,7); here it runs to the content's edges.
-    let details = Rect::from_min_max(o + vec2(183.0, 7.0), r.max - vec2(7.0, 7.0));
-    panel(ui, details);
-    let page = picked.unwrap_or(page);
-    let facts = st.facts();
-    let parts: Vec<usize> = if page == 0 {
-        (1..SYSINFO.len()).collect()
+}
+
+/// What the shared icon layer needs to find a listed item's own icon, from the key mcl-sysinfo
+/// gives the item: a device by its instance id (its class's icon when it has none), a device
+/// class by its GUID, a drive letter by the shell's stock icon for its kind of drive. A drive's
+/// own icon would come from the drive's folder, which its `autorun.inf` may point anywhere; the
+/// icon layer never asks the shell for a folder's icon (appicons.rs `GENERIC_USES`).
+fn item_known(key: &str) -> Option<Known> {
+    let mut k = Known::default();
+    if let Some(id) = key.strip_prefix("device:") {
+        k.device = Some(id.to_string());
+    } else if let Some(g) = key.strip_prefix("class:") {
+        k.device_class = Some(u128::from_str_radix(&g.replace('-', ""), 16).ok()?);
     } else {
-        vec![page]
-    };
-    let mut y = o.y + 23.0;
-    let clip = ui.clip_rect();
-    ui.set_clip_rect(details.shrink(5.0).intersect(clip));
-    for i in parts {
-        let pg: Page = SYSINFO[i];
-        part_icon(ui, pos2(o.x + 199.0, y - 1.0), pg.id);
-        text::draw(
-            ui,
-            pos2(o.x + 225.0, y),
-            pg.label,
-            VERDANA,
-            s.heading,
-            s.panel,
+        let kind = key.strip_prefix("volume:")?.split(':').next()?;
+        k.stock = Some(match kind {
+            "fixed" => Stock::DriveFixed,
+            "removable" => Stock::DriveRemovable,
+            "cd" => Stock::DriveCd,
+            "network" => Stock::DriveNet,
+            "ram" => Stock::DriveRam,
+            _ => return None,
+        });
+    }
+    Some(k)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    /// Waits up to 10 s for `ok`.
+    fn wait(what: &str, ok: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Ends a sampler's thread: System Info is no longer drawn.
+    fn unseen(s: &Sampler) {
+        let past = Instant::now()
+            .checked_sub(STOP_AFTER * 2)
+            .expect("an old enough clock");
+        *s.shared.seen.lock().unwrap() = past;
+        wait("the live thread to end", || {
+            !s.shared.running.load(Ordering::SeqCst)
+        });
+    }
+
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    static CAUGHT: AtomicBool = AtomicBool::new(false);
+
+    /// A reader whose first sample panics, then gives an uptime of 7 s.
+    fn panics_once() -> Box<dyn FnMut() -> Live> {
+        Box::new(|| {
+            if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
+                CAUGHT.store(crate::caught::catching(), Ordering::SeqCst);
+                panic!("sysinfo test: the live reader fails on purpose");
+            }
+            Live {
+                uptime_s: Some(7),
+                ..Live::default()
+            }
+        })
+    }
+
+    fn quiet() -> Box<dyn FnMut() -> Live> {
+        Box::new(Live::default)
+    }
+
+    /// A live reader that panics is caught (so the crash reports log it and report nothing),
+    /// its thread lets go of `running`, and the next frame starts a new one that reads.
+    #[test]
+    fn a_live_reader_that_panics_is_started_again() {
+        let s = Sampler {
+            shared: Arc::default(),
+            make: panics_once,
+        };
+        let ctx = egui::Context::default();
+        s.seen(&ctx);
+        wait("the failure", || {
+            s.shared.failures.load(Ordering::SeqCst) == 1
+                && !s.shared.running.load(Ordering::SeqCst)
+        });
+        assert!(
+            CAUGHT.load(Ordering::SeqCst),
+            "the panic wasn't caught: it would be reported as a crash"
         );
-        let lines = values(facts, pg.id);
-        let mut vy = y + 16.0;
-        for (line, known) in &lines {
-            text::draw(
-                ui,
-                pos2(o.x + 245.0, vy),
-                line,
-                VERDANA,
-                if *known { s.value } else { s.dim },
-                s.panel,
+        assert_eq!(s.latest().0, 0);
+        s.seen(&ctx);
+        wait("a sample from the new thread", || s.latest().0 >= 1);
+        assert_eq!(s.latest().1.and_then(|l| l.uptime_s), Some(7));
+        unseen(&s);
+    }
+
+    /// After [`MAX_FAILURES`] panics the reader isn't started again.
+    #[test]
+    fn a_live_reader_that_always_panics_is_given_up() {
+        fn always() -> Box<dyn FnMut() -> Live> {
+            Box::new(|| panic!("sysinfo test: the live reader always fails, on purpose"))
+        }
+        let s = Sampler {
+            shared: Arc::default(),
+            make: always,
+        };
+        let ctx = egui::Context::default();
+        for n in 1..=MAX_FAILURES {
+            s.seen(&ctx);
+            wait("a failure", || {
+                s.shared.failures.load(Ordering::SeqCst) == n
+                    && !s.shared.running.load(Ordering::SeqCst)
+            });
+        }
+        s.seen(&ctx);
+        assert!(!s.shared.running.load(Ordering::SeqCst), "started again");
+
+        // The pages say so instead of "reading..." for good.
+        assert!(s.latest().1.is_some_and(|l| l.failed));
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: s,
+            ..State::default()
+        };
+        *st.cpu.lock().unwrap() = CpuRead::Failed;
+        let summary = mcl_sysinfo::copy::page_text(&st.page(&ctx, "summary"), false);
+        let want = format!("Connections: {}", summary::NOT_READ);
+        assert!(summary.contains(&want), "{want:?} not in:\n{summary}");
+        assert!(!summary.contains(summary::READING), "{summary}");
+    }
+
+    /// A CPU reader that panics is caught (no crash report), and the pages say the facts
+    /// couldn't be read instead of "reading..." for good.
+    #[test]
+    fn a_cpu_reader_that_panics_shows_on_the_pages() {
+        let slot = Mutex::new(CpuRead::Reading);
+        let caught = AtomicBool::new(false);
+        read_cpu(&slot, || {
+            caught.store(crate::caught::catching(), Ordering::SeqCst);
+            panic!("sysinfo test: the CPU reader fails on purpose")
+        });
+        assert!(
+            caught.load(Ordering::SeqCst),
+            "the panic wasn't caught: it would be reported as a crash"
+        );
+        assert!(matches!(*slot.lock().unwrap(), CpuRead::Failed));
+
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+            },
+            ..State::default()
+        };
+        *st.cpu.lock().unwrap() = slot.into_inner().unwrap();
+        let ctx = egui::Context::default();
+        let text = |p: Arc<Page>| mcl_sysinfo::copy::page_text(&p, false);
+        let summary = text(st.page(&ctx, "summary"));
+        for line in ["Processor", "Modules and speed"] {
+            let want = format!("{line}: {}", summary::NOT_READ);
+            assert!(summary.contains(&want), "{want:?} not in:\n{summary}");
+            // (The network's line still reads on: it waits for the live values, not the CPU.)
+            let reading = format!("{line}: {}", summary::READING);
+            assert!(!summary.contains(&reading), "{summary}");
+        }
+        let cpu = text(st.page(&ctx, "cpu"));
+        assert!(
+            cpu.contains(&format!("Processor: {}", summary::NOT_READ)),
+            "{cpu}"
+        );
+        unseen(&st.live);
+    }
+
+    /// Each kind of drive letter gets the shell's stock icon for it (GENERIC_USES), a device
+    /// its own icon, a class its class's.
+    #[test]
+    fn item_keys_become_what_the_icon_layer_needs() {
+        use mcl_sysinfo::live::DriveKind;
+        use mcl_sysinfo::model::icon;
+        for (kind, stock) in [
+            (DriveKind::Fixed, Stock::DriveFixed),
+            (DriveKind::Removable, Stock::DriveRemovable),
+            (DriveKind::Cd, Stock::DriveCd),
+            (DriveKind::Network, Stock::DriveNet),
+            (DriveKind::Ram, Stock::DriveRam),
+        ] {
+            let k = item_known(&icon::volume("E:", kind)).unwrap();
+            assert_eq!(k.stock, Some(stock), "{kind:?}");
+            assert!(
+                crate::appicons::GENERIC_USES
+                    .iter()
+                    .any(|(place, _)| *place == "System Info's drive letters")
             );
-            vy += 13.0;
         }
-        y = vy + 11.0;
-    }
-    ui.set_clip_rect(clip);
-    picked
-}
-
-/// The lines under a part's heading; `false` marks a placeholder.
-fn values(f: &Facts, id: &str) -> Vec<(String, bool)> {
-    let some = |s: &str| {
-        if s.is_empty() {
-            vec![("Not read yet".to_string(), false)]
-        } else {
-            vec![(s.to_string(), true)]
-        }
-    };
-    match id {
-        "os" => some(&f.os),
-        "cpu" => some(&f.cpu),
-        "ram" => some(&f.ram),
-        "motherboard" => some(&f.board),
-        "graphics" => some(&f.gpu),
-        "storage" if !f.disks.is_empty() => f.disks.iter().map(|d| (d.clone(), true)).collect(),
-        "optical" if f.optical.is_empty() => vec![("No optical disk drives detected".into(), true)],
-        "optical" => f.optical.iter().map(|d| (d.clone(), true)).collect(),
-        _ => vec![("Placeholder: details come with System Info.".into(), false)],
-    }
-}
-
-/// A part's 16 px icon (icons.rs).
-fn part_icon(ui: &Ui, at: Pos2, id: &str) {
-    if let Some(icon) = crate::icons::page(Section::SysInfo, id) {
-        let r = Rect::from_min_size(at, vec2(16.0, 16.0));
-        crate::icons::draw(ui, icon, r, Color32::WHITE);
+        let d = item_known(&icon::device(r"PCI\VEN_10EC&DEV_8125\01")).unwrap();
+        assert_eq!(d.device.as_deref(), Some(r"PCI\VEN_10EC&DEV_8125\01"));
+        let c = item_known(icon::PROCESSOR).unwrap();
+        assert_eq!(c.device_class, Some(0x50127dc3_0f36_415e_a6cc_4cb3be910b65));
+        assert!(
+            crate::appicons::GENERIC_USES
+                .iter()
+                .any(|(place, _)| *place == "System Info's processor")
+        );
+        assert!(item_known("volume:tape:F:\\").is_none());
+        assert!(item_known("something else").is_none());
     }
 }
