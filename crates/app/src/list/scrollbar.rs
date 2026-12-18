@@ -105,3 +105,61 @@ pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &
     }
     *pos = pos.clamp(0.0, max);
 
+    // ---- paint -------------------------------------------------------------------------------
+    let t = theme::get();
+    let held = (resp.is_pointer_button_down_on() || resp.dragged())
+        .then(|| {
+            if grab.is_some() {
+                Some(Part::Thumb)
+            } else {
+                resp.interact_pointer_pos().map(|q| part_at(along(q), *pos))
+            }
+        })
+        .flatten();
+    let hot = held
+        .is_none()
+        .then(|| resp.hover_pos().map(|q| part_at(along(q), *pos)))
+        .flatten();
+    let fill = |r: Rect, c| crate::widgets::fill_px(ui, r, c);
+    fill(track, t.track);
+    for (part, tip, up) in [
+        (Part::Up, track.top() + 5.0, true),
+        (Part::Down, track.bottom() - 7.0, false),
+    ] {
+        let boxed = if part == Part::Up {
+            Rect::from_min_size(track.min, vec2(THICK, THICK))
+        } else {
+            Rect::from_min_size(
+                pos2(track.left(), track.bottom() - THICK),
+                vec2(THICK, THICK),
+            )
+        };
+        let ink = if held == Some(part) {
+            fill(boxed, t.arrow_press_bg);
+            t.arrow_press
+        } else if hot == Some(part) {
+            fill(boxed, t.arrow_hot_bg);
+            t.arrow
+        } else {
+            t.arrow
+        };
+        chevron(ui, pos2(track.left() + 8.0, tip), up, ink);
+    }
+    let (length, start) = thumb(len, total, page, *pos);
+    let ink = if held == Some(Part::Thumb) {
+        t.thumb_press
+    } else if hot == Some(Part::Thumb) {
+        t.thumb_hot
+    } else {
+        t.thumb
+    };
+    fill(
+        Rect::from_min_size(pos2(track.left(), track.top() + start), vec2(THICK, length)),
+        ink,
+    );
+    Bar {
+        changed: *pos != before,
+        pressed,
+    }
+}
+
