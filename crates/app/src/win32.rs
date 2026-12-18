@@ -4653,6 +4653,19 @@ pub fn quiet_thread_errors() {
     }
 }
 
+/// Whether the calling thread fails a call on a drive with no media quietly: its error mode
+/// has both of [`quiet_thread_errors`]'s flags. For the tests of each thread that touches
+/// drives (#101).
+#[cfg(test)]
+pub fn thread_errors_are_quiet() -> bool {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+    };
+    let both = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+    // SAFETY: a plain call that reads this thread's own mode.
+    unsafe { GetThreadErrorMode() & both == both }
+}
+
 /// The crash test's access violation (`MCL_CRASH_TEST=crash`, crash.rs): a write through a null
 /// pointer, the kind of crash the reports are about.
 #[inline(never)]
@@ -4721,8 +4734,9 @@ fn wide_os(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().collect()
 }
 
-/// [`open_as_desktop`]'s COM calls, on the calling thread (made for them).
-fn desktop_shell_execute(target: &windows::core::BSTR) -> windows::core::Result<()> {
+/// [`open_as_desktop`]'s COM calls, on the calling thread (made for them). `target` is only
+/// lent to the COM scope; its error comes back as plain data (#108).
+fn desktop_shell_execute(target: &windows::core::BSTR) -> std::io::Result<()> {
     use windows::Win32::System::Variant::VARIANT;
     with_com(|| {
         let shell = desktop_shell()?;
@@ -4734,8 +4748,10 @@ fn desktop_shell_execute(target: &windows::core::BSTR) -> windows::core::Result<
 }
 
 /// `f` with COM started on this thread (a single-threaded apartment), ended after it: every
-/// interface `f` used is released by then.
-fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
+/// interface `f` used is released by then. Nothing of COM's leaves the scope (#108): `T` is
+/// `Copy`, which no interface, `BSTR` or `VARIANT` is, and an error comes back as plain data
+/// ([`com_error`]), made while COM is still started.
+fn with_com<T: Copy>(f: impl FnOnce() -> windows::core::Result<T>) -> std::io::Result<T> {
     use windows::Win32::System::Com::{
         COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
     };
@@ -4748,9 +4764,23 @@ fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> windows::core::R
         }
     }
     // SAFETY: no arguments but the apartment's kind; balanced by `Com`.
-    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
+        .ok()
+        .map_err(com_error)?;
     let _com = Com;
-    f()
+    // Made plain before `_com` ends COM: a `windows::core::Error` holds the thread's error
+    // object (`IErrorInfo`), and releasing it after `CoUninitialize` can call into a DLL that
+    // is gone (an access violation).
+    f().map_err(com_error)
+}
+
+/// A COM error as plain data, its text and its code, holding no COM object: it can outlive the
+/// COM scope it was made in.
+fn com_error(e: windows::core::Error) -> std::io::Error {
+    let code = e.code().0 as u32;
+    let message = e.message();
+    drop(e);
+    std::io::Error::other(format!("{message} ({code:#010x})"))
 }
 
 /// The desktop's shell (`IShellDispatch2`), through the desktop window's shell view: an error
@@ -6160,6 +6190,36 @@ mod tests {
             .join()
             .unwrap();
         assert!(found.is_ok(), "{found:?}");
+    }
+
+    /// A COM call that fails inside [`with_com`] comes back as plain data, used after COM has
+    /// ended on the thread (#108): no COM object is released past `CoUninitialize`. The class
+    /// asked for is registered nowhere, so nothing is created.
+    #[test]
+    fn a_failed_com_call_is_plain_data_after_its_scope() {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::core::{GUID, IUnknown};
+        const NOT_REGISTERED: GUID = GUID::from_u128(0x6d5a_1c3e_0b7f_4e21_9a44_7d10_8e6c_2f35);
+        let failed = std::thread::spawn(|| {
+            let got = with_com(|| {
+                // SAFETY: a COM call with its documented arguments; it fails, as the class
+                // isn't registered.
+                unsafe {
+                    CoCreateInstance::<_, IUnknown>(&NOT_REGISTERED, None, CLSCTX_INPROC_SERVER)
+                }
+                .map(drop)
+            });
+            // COM has ended on this thread: the error is read and dropped here.
+            let e = got.expect_err("an unregistered class");
+            let text = e.to_string();
+            drop(e);
+            text
+        })
+        .join()
+        .expect("the thread didn't crash");
+        // REGDB_E_CLASSNOTREG, with Windows' text for it.
+        assert!(failed.ends_with("(0x80040154)"), "{failed}");
+        assert!(failed.len() > "(0x80040154)".len(), "no text: {failed}");
     }
 
     /// Windows' own version key: there on every Windows, read for its presence only.

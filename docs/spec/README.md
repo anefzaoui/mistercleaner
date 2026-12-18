@@ -15,3 +15,8 @@ and the raw measurements are private and stay outside this repository.
   <bold 0|1> <text>` tells where GDI puts a string's ink inside its cell.
 - A visible change is checked with `tools/dev/shot.ps1` (an off-screen screenshot) and
   `tools/dev/compare.py` / `tools/dev/align.py` (pixel diffs against the reference screen).
+
+## Pages
+
+- [Custom Clean](custom-clean.md): its list, and its rows' own icons, a deliberate difference
+  from the reference.
