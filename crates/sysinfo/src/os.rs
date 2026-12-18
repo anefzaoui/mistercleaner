@@ -366,7 +366,7 @@ pub fn dotnet_runtimes(sys: &impl OsSystem) -> Vec<String> {
                 .filter(|s| !s.is_empty())
                 .take(64)
                 .collect();
-            versions.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+            versions.sort_by_key(|v| std::cmp::Reverse(version_key(v)));
             versions.dedup();
             let short = fx.trim_start_matches("Microsoft.").trim_end_matches(".App");
             for ver in versions {
