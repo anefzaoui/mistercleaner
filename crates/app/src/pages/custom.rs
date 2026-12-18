@@ -62,6 +62,42 @@ pub(super) const ROW_H: f32 = 18.0;
 const TREE_BOTTOM: f32 = 621.0;
 const SB_X: f32 = 303.0;
 const SB_W: f32 = 17.0;
+/// A group's icon, and the left edge of a group's name.
+const GROUP_ICON_X: f32 = 113.0;
+const GROUP_TEXT_X: f32 = 135.0;
+/// An item's check box: its left edge and its width, border included (12 x 12).
+const CHECK_X: f32 = 135.0;
+const CHECK_W: f32 = 12.0;
+/// Where an item's name starts when it has no icon of its own: 8 px right of its check box.
+const ITEM_TEXT_X: f32 = 155.0;
+
+/// Where an item row's parts go, x in client pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ItemLayout {
+    /// The row's own icon (16 x 16), when it has one.
+    icon: Option<f32>,
+    /// The name's left edge.
+    text: f32,
+}
+
+/// An item row's layout: `[check box] [icon] name` (#87). A row with an icon of its own has it
+/// where the name would start, and its name after it, the gap of the app's other lists with
+/// icons ([`super::ICON_TEXT_GAP`]) away. A row without one (a browser's parts) is laid out as
+/// the measured reference's rows: check box, then name. The reference draws no icon on item
+/// rows: this is a deliberate difference (docs/spec/custom-clean.md).
+fn item_layout(has_icon: bool) -> ItemLayout {
+    if has_icon {
+        ItemLayout {
+            icon: Some(ITEM_TEXT_X),
+            text: ITEM_TEXT_X + super::LIST_ICON + super::ICON_TEXT_GAP,
+        }
+    } else {
+        ItemLayout {
+            icon: None,
+            text: ITEM_TEXT_X,
+        }
+    }
+}
 
 /// The classic 8 x 7 check mark, as pixel runs (dx, dy, length) from its top-left.
 pub(super) const TICK: &[(f32, f32, f32)] = &[
