@@ -593,7 +593,16 @@ fn address_map(f: &RamFacts) -> Option<Section> {
                 ],
                 rows,
             )
-            .source(FIRMWARE),
+            .source(FIRMWARE)
+            .column_keys(0, f.mapped.iter().map(|m| Some(m.start as f64)))
+            .column_keys(1, f.mapped.iter().map(|m| Some(m.end as f64)))
+            .column_keys(
+                2,
+                f.mapped
+                    .iter()
+                    .map(|m| Some(m.end.saturating_sub(m.start).saturating_add(1) as f64)),
+            )
+            .column_keys(3, f.mapped.iter().map(|m| m.width.map(f64::from))),
         ),
     )
 }
