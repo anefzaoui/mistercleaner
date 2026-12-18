@@ -519,6 +519,11 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                             });
                             y += ROW_H;
                         }
+                        // The table's frame, over its header band and rows.
+                        l.paints.push(Paint::Border(
+                            Rect::from_min_max(pos2(tx, top), pos2(right, y)),
+                            t.border,
+                        ));
                         y += 4.0;
                     }
                 }
