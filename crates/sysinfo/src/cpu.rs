@@ -724,8 +724,11 @@ pub fn page(f: &CpuFacts) -> Page {
             );
         }
         let mut rows = Vec::new();
+        // Each row's numbers, by column, for sorting.
+        let mut keys = Vec::new();
         for (i, core) in t.cores.iter().enumerate() {
             let mut r = vec![i.to_string()];
+            let mut k = vec![Some(i as f64)];
             if hybrid {
                 r.push(
                     match types.get(i).copied().flatten() {
@@ -736,8 +739,10 @@ pub fn page(f: &CpuFacts) -> Page {
                     .into(),
                 );
             }
+            k.resize(r.len(), None);
             match f.clock_of(&core.threads) {
                 Some(c) => {
+                    k.extend([Some(c), Some(c / bus)]);
                     r.push(fmt::mhz(c));
                     r.push(format!("x{:.1}", c / bus));
                 }
@@ -746,11 +751,11 @@ pub fn page(f: &CpuFacts) -> Page {
                     r.push("not read".into());
                 }
             }
+            k.resize(r.len(), None);
             if live {
-                r.push(
-                    f.load_of(&core.threads)
-                        .map_or("not read".into(), |l| format!("{l:.0} %")),
-                );
+                let load = f.load_of(&core.threads);
+                k.push(load);
+                r.push(load.map_or("not read".into(), |l| format!("{l:.0} %")));
             }
             let apics: Vec<String> = core
                 .threads
@@ -771,11 +776,16 @@ pub fn page(f: &CpuFacts) -> Page {
                     .join(", "),
             );
             if hybrid {
+                k.resize(r.len(), None);
+                k.push(Some(f64::from(core.efficiency)));
                 r.push(core.efficiency.to_string());
             }
             rows.push(r);
+            keys.push(k);
         }
-        sections.push(Section::new("Cores").table(Table::new(cols, rows).source("Windows")));
+        let mut cores = Table::new(cols, rows).source("Windows");
+        cores.keys = keys;
+        sections.push(Section::new("Cores").table(cores));
     }
 
     // ---- Caches ----
