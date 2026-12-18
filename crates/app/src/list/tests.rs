@@ -491,3 +491,15 @@ fn the_thumb_drags() {
     assert!(h.has_keys(), "a press on the bar gives the list the keys");
 }
 
+#[test]
+fn a_click_on_the_track_pages() {
+    let mut h = Harness::new(100);
+    h.frame(vec![]);
+    let below_thumb = pos2(190.0, TOP + 150.0);
+    h.click(below_thumb);
+    assert_eq!(h.st.scroll, 10, "a page of ten rows");
+    let above_thumb = pos2(190.0, TOP + 20.0);
+    h.click(above_thumb);
+    assert_eq!(h.st.scroll, 0);
+}
+
