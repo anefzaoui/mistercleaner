@@ -527,3 +527,28 @@ fn a_message_past_the_limit_closes_the_connection() {
     drop(app);
     m.ended();
 }
+
+/// `ERROR_BAD_LENGTH` as MiniDumpWriteDump gives it (`HRESULT_FROM_WIN32`): the app's modules
+/// changed while its dump was read.
+const DUMP_BAD_LENGTH: i32 = 0x8007_0018_u32 as i32;
+
+/// A dump that failed once because the app changed while it was read (a DLL loaded meanwhile) is
+/// tried again, from an emptied file: the file holds the second try's dump only (#100).
+#[test]
+fn a_dump_the_app_changed_under_is_tried_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dump.dmp");
+    let mut calls = 0;
+    let file = tried(File::create(&path).unwrap(), |f| {
+        calls += 1;
+        if calls == 1 {
+            f.write_all(b"the first try's half dump")?;
+            return Err(io::Error::from_raw_os_error(DUMP_BAD_LENGTH));
+        }
+        f.write_all(b"the dump")
+    })
+    .unwrap();
+    drop(file);
+    assert_eq!(calls, 2);
+    assert_eq!(std::fs::read(&path).unwrap(), b"the dump");
+}
