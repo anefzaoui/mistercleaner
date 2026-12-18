@@ -404,3 +404,13 @@ pub struct UpdateTimes {
     pub installed_local: Option<crate::os::Stamp>,
 }
 
+/// The WMI queries this module makes, each only reads.
+pub const ANTIVIRUS: (&str, &str) = (
+    r"root\SecurityCenter2",
+    "SELECT displayName, productState FROM AntiVirusProduct",
+);
+pub const DEFENDER: (&str, &str) = (
+    r"root\Microsoft\Windows\Defender",
+    "SELECT AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, IsTamperProtected, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AMEngineVersion, AMProductVersion FROM MSFT_MpComputerStatus",
+);
+
