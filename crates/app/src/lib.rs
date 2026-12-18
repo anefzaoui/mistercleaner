@@ -118,7 +118,8 @@ enum Role {
     /// text "Copy page" gives, identifying details hidden: to check the readers on a Windows
     /// with no screen to look at (a test VM). No window.
     DumpSysinfo,
-    /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`).
+    /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
+    /// `MCL_SIZE`).
     App,
 }
 
@@ -216,6 +217,32 @@ fn zoom() -> f32 {
         .unwrap_or(1.0)
 }
 
+/// `MCL_SIZE=WxH` (debug and `dev` builds): the window's client size at 100 %, in points, for
+/// shots of the pages at another size than the default one: the reference screen's 1008x669, a
+/// larger window. Each side from 200 to 4000; anything else is ignored.
+fn size_switch(v: Option<&str>) -> Option<[f32; 2]> {
+    if !cfg!(any(debug_assertions, feature = "dev")) {
+        return None;
+    }
+    let (w, h) = v?.trim().split_once(['x', 'X'])?;
+    let side = |s: &str| {
+        s.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|n| (200.0..=4000.0).contains(n))
+    };
+    Some([side(w)?, side(h)?])
+}
+
+/// The window's client size and its smallest size, at 100 %: the default one, or `asked`
+/// (`MCL_SIZE`). A size under the default lowers the smallest size to it, for that run only, so
+/// a test copy can show the reference screen's size.
+fn window_size(asked: Option<[f32; 2]>) -> ([f32; 2], [f32; 2]) {
+    let default = [metrics::CLIENT_W, metrics::CLIENT_H];
+    let size = asked.unwrap_or(default);
+    (size, [default[0].min(size[0]), default[1].min(size[1])])
+}
+
 /// The main window, unless another copy runs: then this launch hands it its command line
 /// (instance.rs) and ends. With the running copy's lock, for the caller to let go of.
 fn app() -> (eframe::Result, Option<instance::Instance>) {
@@ -239,12 +266,12 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     let inbox = instance.serve();
     let start = start_section().or_else(|| instance.start());
     let zoom = zoom();
-    let size = [metrics::CLIENT_W * zoom, metrics::CLIENT_H * zoom];
+    let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Mister Cleaner")
         .with_icon(Arc::new(window_icon()))
-        .with_inner_size(size)
-        .with_min_inner_size(size);
+        .with_inner_size([size[0] * zoom, size[1] * zoom])
+        .with_min_inner_size([min[0] * zoom, min[1] * zoom]);
     // MCL_POS=x,y: where a test copy's window opens (tools/dev/shot.ps1 opens it off every
     // screen, not activated, so screenshots never disturb the desktop).
     if let Some((x, y)) = std::env::var("MCL_POS").ok().and_then(|v| {
@@ -352,5 +379,33 @@ mod tests {
         // A description that is another role's switch stays the helper's description.
         assert_eq!(role(&line("--restore-point --crash-monitor")), helper);
         assert_eq!(role(&line("--restore-point --dump-icons out")), helper);
+    }
+
+    #[test]
+    fn the_size_switch_reads_width_by_height() {
+        if !cfg!(any(debug_assertions, feature = "dev")) {
+            assert_eq!(size_switch(Some("1008x669")), None);
+            return;
+        }
+        assert_eq!(size_switch(Some("1008x669")), Some([1008.0, 669.0]));
+        assert_eq!(size_switch(Some(" 1400 X 900 ")), Some([1400.0, 900.0]));
+        for bad in ["", "1008", "1008x", "x669", "wide", "100x669", "1008x5000"] {
+            assert_eq!(size_switch(Some(bad)), None, "{bad:?}");
+        }
+        assert_eq!(size_switch(None), None);
+    }
+
+    #[test]
+    fn the_smallest_size_stays_unless_a_smaller_one_is_asked() {
+        let default = [metrics::CLIENT_W, metrics::CLIENT_H];
+        assert_eq!(window_size(None), (default, default));
+        assert_eq!(
+            window_size(Some([1400.0, 900.0])),
+            ([1400.0, 900.0], default)
+        );
+        assert_eq!(
+            window_size(Some([1008.0, 669.0])),
+            ([1008.0, 669.0], [1008.0, 669.0])
+        );
     }
 }

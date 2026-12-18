@@ -11,6 +11,7 @@ use egui::{Color32, Pos2, Rect, Sense, Ui, pos2, vec2};
 use super::PageState;
 use crate::cleaning::task::{Finding, Report};
 use crate::cleaning::{Kind, Row, Run, Tab, Wake};
+use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 use mcl_cleaners::Stopped;
@@ -119,8 +120,10 @@ pub(super) fn px(ui: &Ui, x: f32, y: f32, w: f32, h: f32, c: Color32) {
 pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // Client coordinates: the content area starts at (106, 60).
     let t = theme::get();
-    let o = r.min - vec2(106.0, 60.0);
-    let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
+    // Measured from the top-left, or kept at their distance from the bottom-right (metrics.rs).
+    let p = Place::new(r);
+    let o = p.origin();
+    let at = |x: f32, y: f32| p.at(x, y);
 
     // The background work wakes the window when it is done, and while it runs the window draws
     // again a few times a second for the progress.
@@ -195,10 +198,10 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     } else {
         Tab::Applications
     };
-    tree(ui, o, st, tab);
+    tree(ui, p, st, tab);
 
     // Results panel and buttons (white area right of the list).
-    let panel = Rect::from_min_max(at(330.0, 103.0), at(998.0, 572.0));
+    let panel = Rect::from_min_max(at(330.0, 103.0), pos2(p.right(998.0), p.bottom(572.0)));
     ui.painter().rect_stroke(
         panel,
         0.0,
@@ -206,13 +209,13 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         egui::StrokeKind::Inside,
     );
     match &st.custom.run {
-        Run::Idle => empty_state(ui, o),
+        Run::Idle => empty_state(ui, p),
         Run::Finding => {
-            progress_bar(ui, o, 0.0);
+            progress_bar(ui, p, 0.0);
             panel_line(ui, o, 0, "Looking for installed applications...", true);
         }
         Run::Running(a) => {
-            progress_bar(ui, o, a.fraction());
+            progress_bar(ui, p, a.fraction());
             let title = if a.is_cancelled() {
                 "Stopping..."
             } else {
@@ -242,13 +245,17 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             );
         }
         Run::Done(report) => {
-            progress_bar(ui, o, 1.0);
-            results(ui, o, report, &mut st.custom_results);
+            progress_bar(ui, p, 1.0);
+            results(ui, p, report, &mut st.custom_results);
         }
     }
 
     let busy = matches!(st.custom.run, Run::Running(_) | Run::Finding);
-    let analyze = Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0));
+    // The buttons keep their distance from the bottom; Run Cleaner and its note, from the right.
+    let analyze = Rect::from_min_max(
+        pos2(p.x(330.0), p.bottom(582.0)),
+        pos2(p.x(451.0), p.bottom(614.0)),
+    );
     if button(ui, analyze, if busy { "Cancel" } else { "Analyze" }) {
         if !busy {
             // A new Analyze: new rows, the same sort.
@@ -259,13 +266,16 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
     button_off(
         ui,
-        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
+        Rect::from_min_max(
+            pos2(p.right(877.0), p.bottom(582.0)),
+            pos2(p.right(998.0), p.bottom(614.0)),
+        ),
         "Run Cleaner",
     );
     text::draw_right(
         ui,
-        o.x + 867.0,
-        o.y + 591.0,
+        p.right(867.0),
+        p.bottom(591.0),
         "Run Cleaner isn't available yet.",
         UI,
         t.panel_dim,
@@ -341,9 +351,12 @@ fn tick_all(ticks: &[bool], items: &[usize]) -> bool {
 /// The tab's tree: its rows from the shared list ([`crate::list`]), painted as the reference
 /// draws them, with its own scroll bar. A click on a name selects; only a check box (or Space)
 /// ticks, and a heading's icon ticks its whole group.
-fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
+fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
+    let o = p.origin();
+    // The tree stretches: its bottom keeps the reference's distance from the window's.
+    let bottom = p.bottom(TREE_BOTTOM);
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
     let tab_ix = st.custom_tab;
     let (rows, ticks) = st.custom.rows(tab);
@@ -357,11 +370,11 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         .map(|r| u8::from(matches!(r, Row::Item { .. })))
         .collect();
     let geo = Geometry {
-        area: Rect::from_min_max(at(106.0, 96.0), at(SB_X, TREE_BOTTOM)),
-        rows: Rect::from_min_max(at(106.0, TREE_TOP), at(SB_X, TREE_BOTTOM)),
+        area: Rect::from_min_max(at(106.0, 96.0), pos2(p.x(SB_X), bottom)),
+        rows: Rect::from_min_max(at(106.0, TREE_TOP), pos2(p.x(SB_X), bottom)),
         row_h: ROW_H,
         bar: Some((
-            Rect::from_min_max(at(SB_X, TREE_TOP), at(SB_X + SB_W, TREE_BOTTOM)),
+            Rect::from_min_max(at(SB_X, TREE_TOP), pos2(p.x(SB_X + SB_W), bottom)),
             BarShow::Always,
         )),
     };
@@ -558,9 +571,15 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
     }
 }
 
-/// The panel before any Analyze: the bulb and two lines.
-fn empty_state(ui: &Ui, o: Pos2) {
+/// The panel before any Analyze: the bulb and two lines, in the middle of the panel however
+/// large it is (whole pixels).
+fn empty_state(ui: &Ui, p: Place) {
     let t = theme::get();
+    let o = p.origin()
+        + vec2(
+            ((p.right(998.0) - p.x(998.0)) / 2.0).round(),
+            ((p.bottom(572.0) - p.y(572.0)) / 2.0).round(),
+        );
     // The reference's bulb ink is at (657, 295), 14 x 21; ours sits 5 px and 1 px into its box.
     crate::icons::draw(
         ui,
@@ -589,17 +608,20 @@ fn empty_state(ui: &Ui, o: Pos2) {
 }
 
 /// The bar above the panel (the reference's, measured while it analyzes: 628 x 12 at (330, 76))
-/// and the share done, in bold, right of it.
-fn progress_bar(ui: &Ui, o: Pos2, fraction: f32) {
+/// and the share done, in bold, right of it. In a wider window the bar grows and the share keeps
+/// its distance from the right edge.
+fn progress_bar(ui: &Ui, p: Place, fraction: f32) {
     let t = theme::get();
-    let (x, y, w, h) = (330.0, 76.0, 628.0, 12.0);
+    let o = p.origin();
+    let (x, y, h) = (330.0, 76.0, 12.0);
+    let w = p.right(x + 628.0) - p.x(x);
     let done = (w * fraction.clamp(0.0, 1.0)).round();
     px(ui, o.x + x, o.y + y, done, h, t.progress);
     px(ui, o.x + x + done, o.y + y, w - done, h, t.progress_track);
     let pct = format!("{}%", (fraction.clamp(0.0, 1.0) * 100.0).floor() as u32);
     text::draw_right(
         ui,
-        o.x + 990.0,
+        p.right(990.0),
         o.y + 77.0,
         &pct,
         UI_BOLD,
@@ -700,9 +722,14 @@ const NOT_YET: &str = "needs its own code, not yet";
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
 /// the context menu copies them, and a scroll bar shows when they don't all fit.
-fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListState) {
+fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListState) {
     use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
+    let o = p.origin();
+    // The table stretches: its bottom and right edges keep the reference's distance from the
+    // window's, and the number columns move with the right edge (`grow`).
+    let (right, bottom) = (p.right(997.0), p.bottom(RES_BOTTOM));
+    let grow = p.right(0.0) - p.x(0.0);
     let summary = match report.stopped {
         None => format!(
             "Analysis done: {} to clean, {}, in {:.1} s.",
@@ -728,23 +755,24 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
     // Shown in the headers' sort, each key worked out once per sort.
     let ids = st.sorted(&all, |id, col| sort_key(&report.findings[id], col));
     let geo = Geometry {
-        area: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
-        rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), o + vec2(997.0, RES_BOTTOM)),
+        area: Rect::from_min_max(o + vec2(331.0, RES_TOP), pos2(right, bottom)),
+        rows: Rect::from_min_max(o + vec2(331.0, RES_TOP), pos2(right, bottom)),
         row_h: ROW_H,
         bar: Some((
             Rect::from_min_max(
-                o + vec2(997.0 - list::BAR_W, RES_TOP),
-                o + vec2(997.0, RES_BOTTOM),
+                pos2(right - list::BAR_W, o.y + RES_TOP),
+                pos2(right, bottom),
             ),
             BarShow::WhenNeeded,
         )),
     };
-    // While the scroll bar shows, the numbers move left by its width.
+    // While the scroll bar shows, the numbers move left by its width; in a wider window they
+    // move right with the right edge.
     let shift = if geo.bar_shown(ids.len()) {
         list::BAR_W
     } else {
         0.0
-    };
+    } - grow;
     // The headers sort (#111): a click sorts by a column, then the other way, then not at all.
     let heads = list::header(ui, results_id(), &result_columns(o, shift), st);
     for (cell, (title, right)) in heads.iter().skip(1).zip([
@@ -774,7 +802,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         ui,
         o.x + 331.0,
         o.y + RES_TOP - 4.0,
-        666.0,
+        right - (o.x + 331.0),
         1.0,
         t.panel_border,
     );
@@ -1254,6 +1282,18 @@ mod tests {
         ctx: &egui::Context,
         st: &mut PageState,
         time: Option<f64>,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::OutputCommand> {
+        frame_in(ctx, st, vec2(1008.0, 751.0), time, events)
+    }
+
+    /// One frame in a window whose client area is `client` large.
+    #[cfg(windows)]
+    fn frame_in(
+        ctx: &egui::Context,
+        st: &mut PageState,
+        client: egui::Vec2,
+        time: Option<f64>,
         mut events: Vec<egui::Event>,
     ) -> Vec<egui::OutputCommand> {
         // The keys held, as Windows reports them with the events.
@@ -1267,13 +1307,13 @@ mod tests {
             .unwrap_or_default();
         events.insert(0, egui::Event::ModifiersChanged(modifiers));
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, client)),
             time,
             events,
             ..Default::default()
         };
         // The content area, as the window gives it to the page.
-        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
+        let area = Rect::from_min_max(pos2(106.0, 60.0), client.to_pos2() - vec2(0.0, 42.0));
         let mut out = ctx.run_ui(input, |ui| custom(ui, area, st));
         // No renderer takes the frame's textures (the labels' and icons'): let them go.
         out.textures_delta.clear();
@@ -1357,6 +1397,48 @@ mod tests {
         assert!(group.iter().all(|i| ticks(&st)[*i]), "all on");
         click(&ctx, &mut st, pos2(GROUP_ICON_X + 8.0, middle(head)));
         assert!(group.iter().all(|i| !ticks(&st)[*i]), "all off");
+    }
+
+    /// #110: the tree stretches with the window. A row below where the reference's tree ends
+    /// answers a click in a taller window, and not at the reference's size (the space under its
+    /// tree is the left column's background there).
+    #[cfg(windows)]
+    #[test]
+    fn a_taller_window_shows_more_of_the_tree() {
+        // The first row whose middle is under the reference's tree, and its middle.
+        let row = ((TREE_BOTTOM - TREE_TOP) / ROW_H).ceil() as usize;
+        let y = TREE_TOP + row as f32 * ROW_H + ROW_H / 2.0;
+        let at = pos2(item_layout(false).text + 10.0, y);
+        for (client, reached) in [(vec2(1008.0, 669.0), false), (vec2(1400.0, 900.0), true)] {
+            let ctx = egui::Context::default();
+            let mut st = PageState::default();
+            frame_in(&ctx, &mut st, client, None, Vec::new());
+            let rows = st.custom.rows(Tab::Windows).0.to_vec();
+            assert!(rows.len() > row, "{} rows", rows.len());
+            let keys = tree_keys(&rows);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            frame_in(
+                &ctx,
+                &mut st,
+                client,
+                None,
+                vec![egui::Event::PointerMoved(at), button(true)],
+            );
+            frame_in(&ctx, &mut st, client, None, vec![button(false)]);
+            let picked = st.custom_lists[0].sel.ids_in(&keys);
+            assert_eq!(
+                picked.contains(&keys[row]),
+                reached,
+                "row {row} at y {y} in a {}x{} window: selected {picked:?}",
+                client.x,
+                client.y
+            );
+        }
     }
 
     /// #112: Space ticks the selected rows (all on if any is off), the arrows move the selection,
@@ -1615,8 +1697,10 @@ mod tests {
             ["a - ten bytes", "b - nine KB", "C - not yet", "d - 1.5 MB"]
         );
 
-        // Analyze again, by its button.
-        click(&ctx, &mut st, pos2(390.0, 598.0));
+        // Analyze again, by its button: measured at y 598 on the reference, it keeps its distance
+        // from the bottom of the test's taller window (#110).
+        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
+        click(&ctx, &mut st, pos2(390.0, Place::new(area).bottom(598.0)));
         assert!(
             !matches!(st.custom.run, Run::Done(_)),
             "the button started a new Analyze"

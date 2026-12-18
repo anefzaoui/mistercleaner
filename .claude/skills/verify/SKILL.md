@@ -90,6 +90,10 @@ The reference screens and the measured spec are private, outside the repository
    what the change draws offline at those scales (text: `MCL_TEXT_RENDERS=<folder> cargo test -p
    mcl-app renders -- --ignored` writes before and after images at 100 to 250 %), or run the
    app in a VM with that display scale.
+   A change to a page's layout is also shot at other window sizes (`-Size WxH`, debug and
+   `dev` builds): at the reference screen's `-Size 1008x669` the page matches its shot from
+   main pixel for pixel, and at the default and a larger size (`-Size 1400x900`) its lists
+   reach as close to the bottom bar as at the reference size ([docs/spec/resizing.md](../../../docs/spec/resizing.md)).
 2. `python -I tools/dev/compare.py <ours.png> <reference.png> -o <diff.png>` writes a diff image
    and the share of differing pixels; look at the diff, not only the number. Expected
    differences (our own icons and logo, the real system line, placeholder data) are listed, the

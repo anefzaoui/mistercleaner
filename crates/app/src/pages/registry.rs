@@ -6,6 +6,7 @@ use egui::{Rect, Sense, Ui, pos2, vec2};
 use super::PageState;
 use super::custom::{GroupIcon, ROW_H, TICK, button, button_off, group_icon, px};
 use crate::list::{self, BarShow, Command, Geometry, List};
+use crate::metrics::Place;
 use crate::text::{self, UI, UI_BOLD};
 use crate::theme;
 
@@ -54,8 +55,11 @@ const HEADER_TICK: &[(f32, f32, f32)] = &[
 /// The checks' list: the group heading (row 0), then a row per check, on the shared list
 /// ([`crate::list`]). A click on a name selects; a check box (or Space) ticks, the heading's icon
 /// ticks every check.
-fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
+fn checks(ui: &mut Ui, p: Place, st: &mut PageState) {
     let t = theme::get();
+    let o = p.origin();
+    // The list reaches as close to the bottom as on the reference.
+    let bottom = p.bottom(621.0);
     let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
     let top = 68.0;
     let ids: Vec<usize> = (0..=REGISTRY.len()).collect();
@@ -87,8 +91,8 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
         id: egui::Id::unique("registry-checks"),
         label: title,
         geo: Geometry {
-            area: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
-            rows: Rect::from_min_max(at(106.0, top), at(326.0, 621.0)),
+            area: Rect::from_min_max(at(106.0, top), pos2(p.x(326.0), bottom)),
+            rows: Rect::from_min_max(at(106.0, top), pos2(p.x(326.0), bottom)),
             row_h: ROW_H,
             bar: None,
         },
@@ -169,23 +173,33 @@ fn checks(ui: &mut Ui, o: egui::Pos2, st: &mut PageState) {
 
 pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     let t = theme::get();
-    let o = r.min - vec2(106.0, 60.0);
-    let at = |x: f32, y: f32| pos2(o.x + x, o.y + y);
+    // Measured from the top-left, or kept at their distance from the bottom-right (metrics.rs).
+    let p = Place::new(r);
+    let o = p.origin();
+    let at = |x: f32, y: f32| p.at(x, y);
 
     // Left column: one group, "Registry Cleaner", and its check boxes. The tree sits 2 px right of
     // Custom Clean's.
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
-    checks(ui, o, st);
+    checks(ui, p, st);
 
-    // The issues list: a 1 px frame, a 34 px header with column dividers, and an empty body.
-    let list = Rect::from_min_max(at(330.0, 115.0), at(998.0, 572.0));
+    // The issues list: a 1 px frame, a 34 px header with column dividers, and an empty body. It
+    // stretches: its bottom and right edges keep the reference's distance from the window's.
+    let list = Rect::from_min_max(at(330.0, 115.0), pos2(p.right(998.0), p.bottom(572.0)));
     ui.painter().rect_stroke(
         list,
         0.0,
         egui::Stroke::new(1.0, t.panel_border),
         egui::StrokeKind::Inside,
     );
-    px(ui, o.x + 331.0, o.y + 149.0, 666.0, 1.0, t.panel_border);
+    px(
+        ui,
+        o.x + 331.0,
+        o.y + 149.0,
+        list.width() - 2.0,
+        1.0,
+        t.panel_border,
+    );
     // The titles sort (#111), each cell between its dividers; the check box's column doesn't.
     let columns: Vec<list::Column> = COLUMNS
         .iter()
@@ -256,11 +270,14 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         id: issues_id(),
         label: "Issues",
         geo: Geometry {
-            area: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
-            rows: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
+            area: Rect::from_min_max(at(331.0, 150.0), list.max - vec2(1.0, 1.0)),
+            rows: Rect::from_min_max(at(331.0, 150.0), list.max - vec2(1.0, 1.0)),
             row_h: ROW_H,
             bar: Some((
-                Rect::from_min_max(at(997.0 - list::BAR_W, 150.0), at(997.0, 571.0)),
+                Rect::from_min_max(
+                    pos2(list.max.x - 1.0 - list::BAR_W, o.y + 150.0),
+                    list.max - vec2(1.0, 1.0),
+                ),
                 BarShow::WhenNeeded,
             )),
         },
@@ -277,12 +294,18 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
 
     button(
         ui,
-        Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0)),
+        Rect::from_min_max(
+            pos2(p.x(330.0), p.bottom(582.0)),
+            pos2(p.x(451.0), p.bottom(614.0)),
+        ),
         "Scan for Issues",
     );
     button_off(
         ui,
-        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
+        Rect::from_min_max(
+            pos2(p.right(877.0), p.bottom(582.0)),
+            pos2(p.right(998.0), p.bottom(614.0)),
+        ),
         "Fix selected Issues...",
     );
 }
