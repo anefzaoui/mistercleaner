@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
@@ -563,6 +564,35 @@ fn the_thread_ends_once_the_loader_is_gone() {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+static RESOLVED_ON: Mutex<Vec<Option<String>>> = Mutex::new(Vec::new());
+
+fn noted_resolve(k: &Known) -> Vec<Source> {
+    let name = std::thread::current().name().map(String::from);
+    RESOLVED_ON.lock().unwrap().push(name);
+    vec![Source::Stock(Stock::Folder), Source::Bundled(k.kind)]
+}
+
+#[test]
+fn an_item_is_resolved_on_the_loaders_thread_once() {
+    let l = Loader::new(fake_load, BUDGET, 100).resolving_with(noted_resolve);
+    let k = Known {
+        name: "A program".into(),
+        kind: Kind::App,
+        ..Default::default()
+    };
+    // The page's ask returns at once; the thread resolves it.
+    assert_eq!(l.sources(&k), None);
+    assert!(l.settle(WAIT));
+    let want = vec![Source::Stock(Stock::Folder), Source::Bundled(Kind::App)];
+    assert_eq!(l.sources(&k).as_deref(), Some(&want));
+    assert_eq!(l.sources(&k).as_deref(), Some(&want));
+    assert_eq!(l.resolves(), 1);
+    assert_eq!(
+        *RESOLVED_ON.lock().unwrap(),
+        vec![Some("mcl-icons".to_string())]
+    );
 }
 
 #[test]
