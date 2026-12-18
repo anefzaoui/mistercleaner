@@ -871,22 +871,35 @@ pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool, at: i64) -> Ve
             rows.push(row("Defender engine", d.engine.clone(), &why));
         }
     }
+    // The service first: stopped, no profile filters anything, whatever its setting says.
+    rows.push(
+        match m.firewall_service {
+            Some(true) => Row::new("Firewall service", "running"),
+            Some(false) => Row::new("Firewall service", "stopped: the firewall filters nothing"),
+            None => Row::missing("Firewall service", "Windows doesn't say"),
+        }
+        .hint("Windows Defender Firewall's service (mpssvc): the profiles below only filter while it runs."),
+    );
+    let stopped = m.firewall_service == Some(false);
     for ((name, ..), fw) in PROFILES.iter().zip(&m.firewall) {
         let label = format!("Firewall, {}", name.to_lowercase());
-        rows.push(match fw.on {
-            Some(on) => Row::new(
-                label,
-                format!(
-                    "{}{}",
-                    if on { "on" } else { "off" },
-                    if fw.by_policy {
-                        " (set by a policy)"
-                    } else {
-                        ""
-                    }
-                ),
+        let set = match fw.on {
+            Some(on) => format!(
+                "{}{}",
+                if on { "on" } else { "off" },
+                if fw.by_policy {
+                    " (set by a policy)"
+                } else {
+                    ""
+                }
             ),
-            None => Row::new(label, "on (the default)"),
+            // Nothing in the registry: what Windows does then, said as such.
+            None => "on (Windows' default; not set)".to_string(),
+        };
+        rows.push(if stopped {
+            Row::new(label, format!("off: its service is stopped (set {set})"))
+        } else {
+            Row::new(label, set)
         });
     }
     rows.push(if win7 {
