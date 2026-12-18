@@ -1180,12 +1180,18 @@ impl LiveReader {
                 _ => (0.0, 0.0),
             };
             seen.insert(luid, (rx, tx));
+            let device = self
+                .net_devices
+                .entry(luid)
+                .or_insert_with(|| net_device(&r.InterfaceGuid))
+                .clone();
             out.push(mcl_sysinfo::live::Net {
                 alias: text(&r.Alias),
                 description,
                 link_bps: r.ReceiveLinkSpeed.max(r.TransmitLinkSpeed),
                 receive,
                 send,
+                device,
             });
         }
         // SAFETY: the table GetIfTable2 made.
