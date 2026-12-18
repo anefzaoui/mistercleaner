@@ -538,6 +538,32 @@ impl State {
     }
 }
 
+/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM and
+/// Motherboard facts as their pages do, with two live samples a second apart, and writes each
+/// page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
+/// `motherboard.txt`). For checking the readers on a Windows with no screen to look at.
+#[cfg(windows)]
+pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    crate::win32::quiet_thread_errors();
+    let mut reader = crate::win32::LiveReader::new();
+    let _ = reader.sample();
+    std::thread::sleep(SAMPLE_EVERY);
+    let live = reader.sample();
+    let (quick, slow) = (readers::os(), readers::os_slow());
+    let (mem, board) = (readers::ram(), readers::board());
+    let pages = [
+        os::page(Got::Read(&quick), Got::Read(&slow), Some(&live)),
+        ram::page(Got::Read(&mem), Some(&live)),
+        board::page(&board),
+    ];
+    for p in pages {
+        let text = mcl_sysinfo::copy::page_text(&p, true);
+        std::fs::write(dir.join(format!("{}.txt", p.id)), text)?;
+    }
+    Ok(())
+}
+
 /// A page whose facts are still being read, or couldn't be: `why` says which.
 fn waiting(id: &str, title: &str, why: &str) -> Page {
     Page {
