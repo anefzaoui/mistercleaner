@@ -282,3 +282,23 @@ fn by_handle(
     }
     Ok(info)
 }
+
+/// Whether the entry open as `h` is on another computer (a network share): its ids aren't
+/// stable there.
+fn remote(h: &OwnedHandle) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_REMOTE_PROTOCOL_INFO, FileRemoteProtocolInfo, GetFileInformationByHandleEx,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: FILE_REMOTE_PROTOCOL_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` is the class's structure and outlives the call. Windows
+    // answers only for a file on a network share.
+    unsafe {
+        GetFileInformationByHandleEx(
+            h.as_raw_handle(),
+            FileRemoteProtocolInfo,
+            (&raw mut info).cast(),
+            std::mem::size_of::<FILE_REMOTE_PROTOCOL_INFO>() as u32,
+        ) != 0
+    }
+}
