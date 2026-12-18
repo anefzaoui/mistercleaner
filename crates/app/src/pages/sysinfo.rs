@@ -736,6 +736,98 @@ mod tests {
         unseen(&st.live);
     }
 
+    /// A one-time reader that panics is caught (no crash report), and its page says the facts
+    /// couldn't be read instead of "reading..." for good.
+    #[test]
+    fn a_one_time_reader_that_panics_shows_on_its_page() {
+        let once: Once<BoardFacts> = Once::default();
+        let ctx = egui::Context::default();
+        let caught = Arc::new(AtomicBool::new(false));
+        let c = caught.clone();
+        once.start(&ctx, "motherboard", move || {
+            c.store(crate::caught::catching(), Ordering::SeqCst);
+            panic!("sysinfo test: the motherboard reader fails on purpose")
+        });
+        wait("the failure", || matches!(once.now(), Slot::Failed));
+        assert!(
+            caught.load(Ordering::SeqCst),
+            "the panic wasn't caught: it would be reported as a crash"
+        );
+        let text = mcl_sysinfo::copy::page_text(
+            &board::page_of(once.now().got(READ_LIMIT)),
+            false,
+        );
+        let want = format!("Model: {}", summary::NOT_READ);
+        assert!(text.contains(&want), "{want:?} not in:\n{text}");
+    }
+
+    /// Facts are read once a visit: asking again doesn't read again; a new visit does; a read
+    /// still running is never started twice.
+    #[test]
+    fn one_time_facts_are_read_once_a_visit() {
+        static READS: AtomicU32 = AtomicU32::new(0);
+        fn read() -> RamFacts {
+            READS.fetch_add(1, Ordering::SeqCst);
+            RamFacts::default()
+        }
+        let once: Once<RamFacts> = Once::default();
+        let ctx = egui::Context::default();
+        once.start(&ctx, "memory", read);
+        wait("the facts", || matches!(once.now(), Slot::Read(_)));
+        once.start(&ctx, "memory", read);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(READS.load(Ordering::SeqCst), 1);
+        once.forget();
+        once.start(&ctx, "memory", read);
+        wait("the second visit's facts", || {
+            READS.load(Ordering::SeqCst) == 2 && matches!(once.now(), Slot::Read(_))
+        });
+        // A read under way is kept through a new visit.
+        *once.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        once.forget();
+        assert!(matches!(once.now(), Slot::Reading(_)));
+        once.start(&ctx, "memory", read);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(READS.load(Ordering::SeqCst), 2);
+    }
+
+    /// A read that goes on past its limit shows as taken too long, and the pages are built
+    /// again when that happens (the state's stamp changes).
+    #[test]
+    fn a_read_that_takes_too_long_says_so() {
+        let fresh: Slot<RamFacts> = Slot::Reading(Instant::now());
+        assert!(matches!(fresh.got(READ_LIMIT), Got::Reading));
+        let old = Instant::now()
+            .checked_sub(READ_LIMIT * 2)
+            .expect("an old enough clock");
+        let late: Slot<RamFacts> = Slot::Reading(old);
+        assert!(matches!(late.got(READ_LIMIT), Got::TimedOut));
+        assert_ne!(fresh.stamp(READ_LIMIT), late.stamp(READ_LIMIT));
+        // WMI's limit is longer: the same read is still under way for it.
+        assert!(matches!(late.got(WMI_LIMIT), Got::Reading));
+        let text = mcl_sysinfo::copy::page_text(&ram::page(late.got(READ_LIMIT), None), false);
+        let want = format!("Modules: {}", summary::TIMED_OUT);
+        assert!(text.contains(&want), "{want:?} not in:\n{text}");
+        let idle: Slot<RamFacts> = Slot::Idle;
+        assert!(matches!(idle.got(READ_LIMIT), Got::Reading));
+    }
+
+    /// Before WMI answers, the Operating System page says so on its slow parts and shows the
+    /// quick ones.
+    #[test]
+    fn the_os_page_shows_quick_facts_before_wmi_answers() {
+        let quick: Slot<OsFacts> = Slot::Read(Arc::new(OsFacts {
+            version: (10, 0, 26100),
+            product_name: Some("Windows 10 Pro".into()),
+            ..OsFacts::default()
+        }));
+        let slow: Slot<OsSlow> = Slot::Reading(Instant::now());
+        let p = os::page(quick.got(READ_LIMIT), slow.got(WMI_LIMIT), None);
+        let text = mcl_sysinfo::copy::page_text(&p, false);
+        assert!(text.contains("Windows 11 Pro"), "{text}");
+        assert!(text.contains(summary::READING), "{text}");
+    }
+
     /// Each kind of drive letter gets the shell's stock icon for it (GENERIC_USES), a device
     /// its own icon, a class its class's.
     #[test]
