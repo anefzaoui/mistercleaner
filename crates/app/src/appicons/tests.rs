@@ -128,9 +128,9 @@ fn a_missing_display_icon_file_passes_to_the_next_source() {
         ..Default::default()
     };
     let k = Known {
-        name: "App",
-        display_icon: Some(r"C:\Gone\gone.exe,0"),
-        install_location: Some(r"C:\App"),
+        name: "App".into(),
+        display_icon: Some(r"C:\Gone\gone.exe,0".into()),
+        install_location: Some(r"C:\App".into()),
         ..Default::default()
     };
     assert_eq!(
@@ -176,17 +176,17 @@ fn everything() -> Fake {
 #[test]
 fn the_resolver_keeps_87s_order() {
     let k = Known {
-        name: "Tool",
+        name: "Tool".into(),
         kind: Kind::Archiver,
-        display_icon: Some(r#""%ProgramFiles%\Tool\shown.ico",0"#),
-        install_location: Some(r#""C:\Program Files\Tool""#),
-        exe: Some(r"%ProgramFiles%\Tool\detected.exe"),
-        app_path: Some("tool.exe"),
-        detect_file: Some(r"%ProgramFiles%\Tool\data.cfg"),
-        package: Some("Vendor.Tool_abcdefghijklm"),
-        extension: Some(Path::new(r"C:\Ext\abc")),
+        display_icon: Some(r#""%ProgramFiles%\Tool\shown.ico",0"#.into()),
+        install_location: Some(r#""C:\Program Files\Tool""#.into()),
+        exe: Some(r"%ProgramFiles%\Tool\detected.exe".into()),
+        app_path: Some("tool.exe".into()),
+        detect_file: Some(r"%ProgramFiles%\Tool\data.cfg".into()),
+        package: Some("Vendor.Tool_abcdefghijklm".into()),
+        extension: Some(p(r"C:\Ext\abc")),
         stock: Some(Stock::Folder),
-        device: Some(r"USB\VID_0000"),
+        device: Some(r"USB\VID_0000".into()),
         device_class: Some(DISK_DRIVES),
     };
     let file = |s: &str| Source::File {
@@ -217,12 +217,12 @@ fn the_resolver_keeps_87s_order() {
 fn the_resolver_falls_back_to_our_icon_for_the_kind_and_only_last() {
     // Nothing on the system: only ours.
     let k = Known {
-        name: "Ghost",
+        name: "Ghost".into(),
         kind: Kind::GameLauncher,
-        display_icon: Some(r"C:\Gone\ghost.exe"),
-        install_location: Some(r"C:\Gone"),
-        app_path: Some("ghost.exe"),
-        detect_file: Some(r"C:\Gone\*.exe"),
+        display_icon: Some(r"C:\Gone\ghost.exe".into()),
+        install_location: Some(r"C:\Gone".into()),
+        app_path: Some("ghost.exe".into()),
+        detect_file: Some(r"C:\Gone\*.exe".into()),
         ..Default::default()
     };
     assert_eq!(
@@ -241,10 +241,10 @@ fn the_resolver_falls_back_to_our_icon_for_the_kind_and_only_last() {
 #[test]
 fn the_same_file_reached_twice_is_read_once() {
     let k = Known {
-        name: "Tool",
-        display_icon: Some(r"C:\Program Files\Tool\tool.exe,0"),
-        exe: Some(r"C:\Program Files\Tool\tool.exe"),
-        install_location: Some(r"C:\Program Files\Tool"),
+        name: "Tool".into(),
+        display_icon: Some(r"C:\Program Files\Tool\tool.exe,0".into()),
+        exe: Some(r"C:\Program Files\Tool\tool.exe".into()),
+        install_location: Some(r"C:\Program Files\Tool".into()),
         ..Default::default()
     };
     let s = resolve(&k, &everything());
@@ -254,8 +254,8 @@ fn the_same_file_reached_twice_is_read_once() {
 #[test]
 fn a_detect_folder_gives_its_main_program() {
     let k = Known {
-        name: "Tool",
-        detect_file: Some(r"%ProgramFiles%\Tool"),
+        name: "Tool".into(),
+        detect_file: Some(r"%ProgramFiles%\Tool".into()),
         ..Default::default()
     };
     assert_eq!(

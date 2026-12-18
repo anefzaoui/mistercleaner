@@ -155,32 +155,33 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
 
 // ---- What a page knows, and the sources it gives. ----
 
-/// What a page knows about one item. Every field is optional; text fields are as the registry
-/// or the definitions have them (quotes, `%Variables%`), [`resolve`] cleans them.
-#[derive(Clone, Debug, Default)]
-pub struct Known<'a> {
+/// What a page knows about one item, as it has it (quotes, `%Variables%`): every field but the
+/// name and kind is optional. Owned, so a page hands it over and the loader's thread resolves it
+/// (files and the registry are read there, never on the window's thread).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Known {
     /// The item's name, to pick the main program of an install folder.
-    pub name: &'a str,
+    pub name: String,
     /// What kind of program it is, for our own icon when the system has none.
     pub kind: Kind,
     /// An Uninstall entry's `DisplayIcon`.
-    pub display_icon: Option<&'a str>,
+    pub display_icon: Option<String>,
     /// An Uninstall entry's `InstallLocation`.
-    pub install_location: Option<&'a str>,
+    pub install_location: Option<String>,
     /// A program file found for the item (a running program, a known path).
-    pub exe: Option<&'a str>,
+    pub exe: Option<String>,
     /// The program's App Paths name (`firefox.exe`).
-    pub app_path: Option<&'a str>,
+    pub app_path: Option<String>,
     /// A Winapp2 entry's `DetectFile` (a file or a folder).
-    pub detect_file: Option<&'a str>,
-    /// A packaged app's family name, full name or install folder.
-    pub package: Option<&'a str>,
+    pub detect_file: Option<String>,
+    /// A packaged app's family name or full name (never a path).
+    pub package: Option<String>,
     /// A browser extension's folder.
-    pub extension: Option<&'a Path>,
+    pub extension: Option<PathBuf>,
     /// A Windows item's stock icon.
     pub stock: Option<Stock>,
     /// A device's instance id.
-    pub device: Option<&'a str>,
+    pub device: Option<String>,
     /// A device class's GUID.
     pub device_class: Option<u128>,
 }
@@ -351,28 +352,32 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     if let Some(s) = k.stock {
         out.push(Source::Stock(s));
     }
-    if let Some(d) = k.device.filter(|d| !d.trim().is_empty()) {
+    if let Some(d) = k.device.as_deref().filter(|d| !d.trim().is_empty()) {
         out.push(Source::Device(d.trim().to_string()));
     }
     if let Some(c) = k.device_class {
         out.push(Source::DeviceClass(c));
     }
-    if let Some(p) = k.package.filter(|p| !p.trim().is_empty()) {
+    if let Some(p) = k.package.as_deref().filter(|p| !p.trim().is_empty()) {
         out.push(Source::Package(p.trim().to_string()));
     }
-    if let Some(e) = k.extension.filter(|e| sys.is_dir(e)) {
-        out.push(Source::Extension(e.to_path_buf()));
+    if let Some(e) = k.extension.as_ref().filter(|e| sys.is_dir(e)) {
+        out.push(Source::Extension(e.clone()));
     }
-    if let Some((p, i)) = k.display_icon.and_then(|d| parse_icon_location(d, &env))
+    if let Some((p, i)) = k
+        .display_icon
+        .as_deref()
+        .and_then(|d| parse_icon_location(d, &env))
         && sys.is_file(&p)
     {
         out.push(file_source(p, i));
     }
-    if let Some(p) = k.exe.map(path).filter(|p| sys.is_file(p)) {
+    if let Some(p) = k.exe.as_deref().map(path).filter(|p| sys.is_file(p)) {
         out.push(file_source(p, 0));
     }
     if let Some(p) = k
         .app_path
+        .as_deref()
         .and_then(|a| sys.app_path(a))
         .map(|a| path(&a))
         .filter(|p| sys.is_file(p))
@@ -380,17 +385,26 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
         out.push(file_source(p, 0));
     }
     // A DetectFile with wildcards names no one file.
-    if let Some(p) = k.detect_file.filter(|d| !d.contains(['*', '?'])).map(path) {
+    if let Some(p) = k
+        .detect_file
+        .as_deref()
+        .filter(|d| !d.contains(['*', '?']))
+        .map(path)
+    {
         if sys.is_file(&p) {
             out.push(file_source(p, 0));
         } else if sys.is_dir(&p)
-            && let Some(exe) = main_program(&sys.exes_in(&p), k.name)
+            && let Some(exe) = main_program(&sys.exes_in(&p), &k.name)
         {
             out.push(file_source(exe, 0));
         }
     }
-    if let Some(dir) = k.install_location.map(path).filter(|d| sys.is_dir(d))
-        && let Some(exe) = main_program(&sys.exes_in(&dir), k.name)
+    if let Some(dir) = k
+        .install_location
+        .as_deref()
+        .map(path)
+        .filter(|d| sys.is_dir(d))
+        && let Some(exe) = main_program(&sys.exes_in(&dir), &k.name)
     {
         out.push(file_source(exe, 0));
     }
@@ -1066,8 +1080,8 @@ pub fn dump(dir: &Path) -> std::io::Result<String> {
     let browser = |exe: &str, extra: Option<&str>| {
         resolve(
             &Known {
-                app_path: Some(exe),
-                exe: extra,
+                app_path: Some(exe.into()),
+                exe: extra.map(Into::into),
                 kind: Kind::Browser,
                 ..Default::default()
             },
@@ -1124,9 +1138,9 @@ pub fn dump(dir: &Path) -> std::io::Result<String> {
         .find_map(|u| {
             let s = resolve(
                 &Known {
-                    name: &u.name,
-                    display_icon: u.display_icon.as_deref(),
-                    install_location: u.install_location.as_deref(),
+                    name: u.name,
+                    display_icon: u.display_icon,
+                    install_location: u.install_location,
                     ..Default::default()
                 },
                 &sys,
