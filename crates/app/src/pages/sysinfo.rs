@@ -213,6 +213,22 @@ enum CpuRead {
     Failed,
 }
 
+/// Reads the CPU's facts with `read` into `slot`. A panic is caught as the crash reports know
+/// (caught.rs): logged, no report, and the pages say the facts couldn't be read.
+fn read_cpu(slot: &Mutex<CpuRead>, read: impl FnOnce() -> CpuFacts) {
+    let got = match crate::caught::catch(read) {
+        Ok(f) => CpuRead::Read(Box::new(f)),
+        Err(payload) => {
+            tracing::error!(
+                "System Info: reading the CPU failed: a panic ({})",
+                crate::caught::text(payload.as_ref())
+            );
+            CpuRead::Failed
+        }
+    };
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = got;
+}
+
 impl State {
     /// Starts reading, once.
     fn start(&mut self, ctx: &egui::Context) {
