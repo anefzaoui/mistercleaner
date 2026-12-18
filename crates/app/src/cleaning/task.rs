@@ -394,6 +394,51 @@ mod tests {
 [Beta Cache *]\nLangSecRef=3023\nDetect=HKCU\\Software\\Beta\nFileKey1=%AppData%\\Beta|*.tmp|RECURSE\nRegKey1=HKCU\\Software\\Beta|MRU\n\
 [Gamma *]\nLangSecRef=3021\nDetectFile=%ProgramFiles%\\Gamma\nFileKey1=%LocalAppData%\\Gamma|*\n";
 
+    /// A loader that notes whether its thread's drive errors are quiet (the loader runs first
+    /// thing on the task's own thread), then gives `defs`.
+    #[cfg(windows)]
+    fn noting_loader(defs: &'static [Item], quiet: mpsc::Sender<bool>) -> Loader {
+        Box::new(move || {
+            let _ = quiet.send(crate::win32::thread_errors_are_quiet());
+            defs
+        })
+    }
+
+    /// Detection's thread walks folders that can be on a drive with no media: it fails such a
+    /// call quietly, never with Windows' "No Disk" box (#101).
+    #[cfg(windows)]
+    #[test]
+    fn detections_thread_fails_a_drive_without_media_quietly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, quiet) = mpsc::channel();
+        let d = Detecting::start(
+            noting_loader(defs(INI), tx),
+            account(tmp.path(), ""),
+            || {},
+        );
+        assert!(quiet.recv_timeout(Duration::from_secs(30)).unwrap());
+        wait(|| ready(d.poll()));
+    }
+
+    /// Analyze's thread too (#101).
+    #[cfg(windows)]
+    #[test]
+    fn analyzes_thread_fails_a_drive_without_media_quietly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (tx, quiet) = mpsc::channel();
+        let a = Analyzing::start(
+            vec![Selected {
+                label: "Utilities - Alpha Logs".into(),
+                defs: vec!["winapp2/Alpha Logs".into()],
+            }],
+            noting_loader(defs(INI), tx),
+            account(tmp.path(), ""),
+            || {},
+        );
+        assert!(quiet.recv_timeout(Duration::from_secs(30)).unwrap());
+        wait(|| ready(a.poll()));
+    }
+
     #[test]
     fn detection_lists_the_found_applications() {
         let tmp = tempfile::tempdir().unwrap();
