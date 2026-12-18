@@ -2127,15 +2127,14 @@ fn set_rule(dir: &std::path::Path, sddl: &str) -> std::io::Result<()> {
     }
 }
 
-/// Give `dir` the owner `sid` (SDDL SID string) and the rule `dacl` (SDDL, `D:...`; empty: the
-/// rule is left as it is), as an administrator who restores files may: on a thread of its own,
-/// with the right to restore enabled there only (an elevated run's; tests).
+/// Give `dir` the owner `sid` (SDDL SID string), as an administrator who restores files may: on a
+/// thread of its own, with the right to restore enabled there only (an elevated run's; tests). A
+/// link at `dir` is given it itself, not what it leads to.
 #[cfg(test)]
 fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSidToSidW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+        ConvertStringSidToSidW, SE_FILE_OBJECT, SetSecurityInfo,
     };
     use windows_sys::Win32::Security::{
         AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
@@ -2146,7 +2145,6 @@ fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> 
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcessToken, SetThreadToken,
     };
-    let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
     let sid_text = wide(sid);
     std::thread::scope(|scope| {
         scope
@@ -2216,32 +2214,38 @@ fn set_owner_restoring(dir: &std::path::Path, sid: &str) -> std::io::Result<()> 
                 if unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) } == 0 {
                     return Err(last());
                 }
-                let mut owner = std::ptr::null_mut();
-                // SAFETY: a NUL-terminated SID string; `owner` is LocalAlloc'd, freed below.
-                let result =
+                // Opened with the right to restore: the right to change the owner is granted.
+                let entry = open_entry_for(
+                    dir,
+                    windows_sys::Win32::Storage::FileSystem::WRITE_OWNER,
+                    SHARE_ALL,
+                );
+                let result = entry.and_then(|entry| {
+                    let mut owner = std::ptr::null_mut();
+                    // SAFETY: a NUL-terminated SID string; `owner` is LocalAlloc'd, freed below.
                     if unsafe { ConvertStringSidToSidW(sid_text.as_ptr(), &mut owner) } == 0 {
-                        Err(last())
-                    } else {
-                        // SAFETY: a NUL-terminated path and a valid SID; only the owner is set.
-                        let r = unsafe {
-                            SetNamedSecurityInfoW(
-                                path.as_ptr(),
-                                SE_FILE_OBJECT,
-                                OWNER_SECURITY_INFORMATION,
-                                owner,
-                                std::ptr::null_mut(),
-                                std::ptr::null(),
-                                std::ptr::null(),
-                            )
-                        };
-                        // SAFETY: the SID allocated above, no longer used.
-                        unsafe { windows_sys::Win32::Foundation::LocalFree(owner) };
-                        if r == 0 {
-                            Ok(())
-                        } else {
-                            Err(std::io::Error::from_raw_os_error(r as i32))
-                        }
+                        return Err(last());
+                    }
+                    // SAFETY: an open handle and a valid SID; only the owner is set.
+                    let r = unsafe {
+                        SetSecurityInfo(
+                            entry.as_raw_handle(),
+                            SE_FILE_OBJECT,
+                            OWNER_SECURITY_INFORMATION,
+                            owner,
+                            std::ptr::null_mut(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                        )
                     };
+                    // SAFETY: the SID allocated above, no longer used.
+                    unsafe { windows_sys::Win32::Foundation::LocalFree(owner) };
+                    if r == 0 {
+                        Ok(())
+                    } else {
+                        Err(std::io::Error::from_raw_os_error(r as i32))
+                    }
+                });
                 // SAFETY: back to the process's token.
                 unsafe { RevertToSelf() };
                 result
