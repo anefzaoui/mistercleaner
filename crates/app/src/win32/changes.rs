@@ -2127,3 +2127,13 @@ impl Win32System {
         }
     }
 }
+
+/// Services, scheduled tasks and app removal: their own steps, after Run Cleaner (#19).
+fn not_yet(what: &str) -> SysError {
+    SysError::new(ErrorKind::Unsupported, format!("{what}: not supported yet"))
+}
+
+/// A target that isn't there, for a method that needs it.
+fn not_found(what: &str) -> SysError {
+    SysError::new(ErrorKind::NotFound, format!("{what} isn't there"))
+}
