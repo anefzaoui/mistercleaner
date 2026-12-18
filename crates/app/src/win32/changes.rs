@@ -43,16 +43,23 @@ fn win_error(code: u32, what: &str) -> SysError {
         ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_INVALID_DRIVE | ERROR_BAD_NETPATH
         | ERROR_BAD_NET_NAME | ERROR_KEY_DELETED => ErrorKind::NotFound,
         ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS => ErrorKind::AlreadyExists,
-        ERROR_ACCESS_DENIED | ERROR_PRIVILEGE_NOT_HELD | ERROR_WRITE_PROTECT
+        ERROR_ACCESS_DENIED
+        | ERROR_PRIVILEGE_NOT_HELD
+        | ERROR_WRITE_PROTECT
         | ERROR_CANT_ACCESS_FILE => ErrorKind::AccessDenied,
-        ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_USER_MAPPED_FILE
+        ERROR_SHARING_VIOLATION
+        | ERROR_LOCK_VIOLATION
+        | ERROR_USER_MAPPED_FILE
         | ERROR_SERVICE_MARKED_FOR_DELETE => ErrorKind::InUse,
         ERROR_SERVICE_DISABLED => ErrorKind::Disabled,
         ERROR_NOT_SAME_DEVICE | ERROR_NOT_SUPPORTED | ERROR_CALL_NOT_IMPLEMENTED => {
             ErrorKind::Unsupported
         }
-        ERROR_INVALID_NAME | ERROR_BAD_PATHNAME | ERROR_FILENAME_EXCED_RANGE
-        | ERROR_INVALID_PARAMETER | ERROR_DIRECTORY => ErrorKind::Invalid,
+        ERROR_INVALID_NAME
+        | ERROR_BAD_PATHNAME
+        | ERROR_FILENAME_EXCED_RANGE
+        | ERROR_INVALID_PARAMETER
+        | ERROR_DIRECTORY => ErrorKind::Invalid,
         _ => ErrorKind::Other,
     };
     SysError::new(kind, what.to_owned()).with_code(i64::from(code))
@@ -357,7 +364,10 @@ fn identity(h: &OwnedHandle) -> SysResult<Option<FileId>> {
         )
     } != 0;
     let (volume, id) = if got {
-        (ids.VolumeSerialNumber, u128::from_le_bytes(ids.FileId.Identifier))
+        (
+            ids.VolumeSerialNumber,
+            u128::from_le_bytes(ids.FileId.Identifier),
+        )
     } else {
         (
             u64::from(info.dwVolumeSerialNumber),
@@ -382,8 +392,8 @@ fn long_form(path: &Path) -> PathBuf {
     let mut buf = vec![0u16; 512];
     loop {
         // SAFETY: a NUL-terminated path; `buf` holds `buf.len()` characters.
-        let n = unsafe { GetLongPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
-            as usize;
+        let n =
+            unsafe { GetLongPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
         if n == 0 {
             return path.to_owned();
         }
@@ -549,9 +559,7 @@ use windows_sys::Win32::System::Registry::{HKEY, REG_OPTION_OPEN_LINK, RegOpenKe
 /// `HKCC` are views of other keys, whose writes may land in another hive than the one read:
 /// [`ErrorKind::Invalid`] (the engine never hands them).
 fn hive(root: RegRoot) -> SysResult<HKEY> {
-    use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS,
-    };
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS};
     match root {
         RegRoot::LocalMachine => Ok(HKEY_LOCAL_MACHINE),
         RegRoot::Users => Ok(HKEY_USERS),
@@ -588,7 +596,15 @@ fn open_part(parent: HKEY, name: &[u16], access: u32, view: u32) -> Result<RegKe
     let mut h = std::ptr::null_mut();
     // SAFETY: a key open as `parent` (or a predefined one), a NUL-terminated name; `h` receives a
     // key, owned right after.
-    let r = unsafe { RegOpenKeyExW(parent, name.as_ptr(), REG_OPTION_OPEN_LINK, access | view, &mut h) };
+    let r = unsafe {
+        RegOpenKeyExW(
+            parent,
+            name.as_ptr(),
+            REG_OPTION_OPEN_LINK,
+            access | view,
+            &mut h,
+        )
+    };
     if r != 0 {
         return Err(r);
     }
@@ -739,7 +755,8 @@ fn create_part(
                 class.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
                 options,
                 access | made | KEY_QUERY_VALUE | view,
-                sa.as_ref().map_or(std::ptr::null(), |s| s as *const SECURITY_ATTRIBUTES),
+                sa.as_ref()
+                    .map_or(std::ptr::null(), |s| s as *const SECURITY_ATTRIBUTES),
                 &mut h,
                 &mut disposition,
             )
@@ -839,16 +856,7 @@ fn set_value(h: &RegKeyHandle, name: &str, value: &RegValue) -> SysResult<()> {
     let wide = reg_name(name)?;
     let len = u32::try_from(value.data.len()).map_err(|_| invalid("a value too large"))?;
     // SAFETY: an open key, a NUL-terminated name; the data is `len` bytes.
-    let r = unsafe {
-        RegSetValueExW(
-            h.0,
-            wide.as_ptr(),
-            0,
-            value.kind,
-            value.data.as_ptr(),
-            len,
-        )
-    };
+    let r = unsafe { RegSetValueExW(h.0, wide.as_ptr(), 0, value.kind, value.data.as_ptr(), len) };
     if r != 0 {
         return Err(win_error(r, "a value couldn't be written"));
     }
@@ -1000,7 +1008,9 @@ unsafe fn sddl_of(sd: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR) -> Sys
         )
     };
     if ok == 0 {
-        return Err(last_error("a security descriptor couldn't be written as text"));
+        return Err(last_error(
+            "a security descriptor couldn't be written as text",
+        ));
     }
     // SAFETY: the string just allocated, used only here.
     Ok(unsafe { super::take_local_string(s) })
@@ -1055,7 +1065,10 @@ fn stored_name(h: &RegKeyHandle, given: &str) -> String {
     if status < 0 {
         return given.to_owned();
     }
-    let bytes: &[u8] = &buf.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+    let bytes: &[u8] = &buf
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect::<Vec<u8>>();
     let n = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
     let units: Vec<u16> = bytes
         .get(16..16 + n)
@@ -1148,7 +1161,8 @@ fn delete_key_tree(h: &RegKeyHandle, view: u32) -> SysResult<()> {
 /// Windows asks for it.
 fn set_key_sddl(h: &RegKeyHandle, sddl: &str) -> SysResult<()> {
     use windows_sys::Win32::System::Registry::RegSetKeySecurity;
-    let sd = super::Descriptor::of(sddl).map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
+    let sd = super::Descriptor::of(sddl)
+        .map_err(|e| io_error(&e, "a security descriptor that isn't valid"))?;
     // SAFETY: an open key with WRITE_DAC and WRITE_OWNER; `sd` lives until the end.
     let set = || unsafe { RegSetKeySecurity(h.0, WHOLE_SD, sd.0) };
     let mut r = set();
@@ -1310,7 +1324,11 @@ fn mark_deleted(h: &OwnedHandle) -> SysResult<()> {
         set_basic(
             h,
             Basic {
-                attributes: if left == 0 { FILE_ATTRIBUTE_NORMAL } else { left },
+                attributes: if left == 0 {
+                    FILE_ATTRIBUTE_NORMAL
+                } else {
+                    left
+                },
                 ..Basic::default()
             },
         )?;
@@ -1578,7 +1596,9 @@ fn destination(to: &Parts, into: Option<FileId>) -> SysResult<(OwnedHandle, Made
         if at_place(&here, &folder) {
             Ok(())
         } else {
-            Err(changed("the destination's folder isn't where its path says"))
+            Err(changed(
+                "the destination's folder isn't where its path says",
+            ))
         }
     });
     match ok {
@@ -1704,7 +1724,9 @@ fn program_data() -> SysResult<PathBuf> {
         )
     };
     if hr < 0 {
-        return Err(SysError::new(ErrorKind::Other, "%ProgramData% wasn't given").with_code(i64::from(hr)));
+        return Err(
+            SysError::new(ErrorKind::Other, "%ProgramData% wasn't given").with_code(i64::from(hr)),
+        );
     }
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Ok(PathBuf::from(OsString::from_wide(&buf[..n])))
@@ -1784,8 +1806,11 @@ fn read_rule(h: &OwnedHandle) -> SysResult<Rule> {
         GetAclInformation, GetSecurityDescriptorControl, OWNER_SECURITY_INFORMATION,
         SE_DACL_PROTECTED,
     };
-    let (mut owner, mut dacl, mut sd) =
-        (std::ptr::null_mut(), std::ptr::null_mut::<ACL>(), std::ptr::null_mut());
+    let (mut owner, mut dacl, mut sd) = (
+        std::ptr::null_mut(),
+        std::ptr::null_mut::<ACL>(),
+        std::ptr::null_mut(),
+    );
     // SAFETY: an open handle; `owner` and `dacl` point into `sd`, LocalAlloc'd, freed below.
     let r = unsafe {
         GetSecurityInfo(
@@ -1869,7 +1894,10 @@ fn read_rule(h: &OwnedHandle) -> SysResult<Rule> {
             _ => 8,
         };
         if sid_at + 8 > entry.len() {
-            return Err(SysError::new(ErrorKind::AccessDenied, "an access rule entry that can't be read"));
+            return Err(SysError::new(
+                ErrorKind::AccessDenied,
+                "an access rule entry that can't be read",
+            ));
         }
         // SAFETY: the SID inside the entry, which lies inside `sd`.
         let sid = unsafe { sid_text(p.add(sid_at).cast()) }?;
@@ -1902,7 +1930,10 @@ fn trusted_sid(sid: &str, more: &[String]) -> bool {
 /// `inheriting` (what is made inside gets them).
 fn refusal(rule: &Rule, more: &[String], rights: u32, inheriting: bool) -> Option<String> {
     if !trusted_sid(&rule.owner, more) || rule.owner == "S-1-3-0" || rule.owner == "S-1-3-4" {
-        return Some(format!("its owner is {}, not the system or the Administrators", rule.owner));
+        return Some(format!(
+            "its owner is {}, not the system or the Administrators",
+            rule.owner
+        ));
     }
     let Some(dacl) = &rule.dacl else {
         return Some("it has no access rule: everyone may change it".to_owned());
@@ -1926,7 +1957,9 @@ const BELOW_TOP: u32 = super::CHANGE_RIGHTS;
 /// What they may never be given on `%ProgramData%` itself (standard accounts may add to it on
 /// every Windows): to rename it, remove what it holds, change its rule or take it.
 const AT_TOP: u32 = {
-    use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER,
+    };
     DELETE | FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER
 };
 
