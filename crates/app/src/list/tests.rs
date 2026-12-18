@@ -736,3 +736,27 @@ impl Head {
         }
     }
 
+    fn frame(&mut self, mut events: Vec<Event>) {
+        self.time += 1.0 / 60.0;
+        events.insert(0, Event::ModifiersChanged(held(&events)));
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let st = &mut self.st;
+        let mut cells = Vec::new();
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let cols: Vec<Column> = (0..3)
+                .map(|i| Column {
+                    rect: Rect::from_min_size(pos2(60.0 * i as f32, 0.0), vec2(59.0, 20.0)),
+                    sortable: i < 2,
+                })
+                .collect();
+            cells = header(ui, Id::unique("test header"), &cols, st);
+        });
+        out.textures_delta.clear();
+        self.cells = cells;
+    }
+
