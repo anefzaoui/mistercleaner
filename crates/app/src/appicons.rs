@@ -17,8 +17,11 @@
 
 // The pages call this layer as they get real items (#87's order of work: Custom Clean after #81,
 // then Uninstall, Startup and System Info); until the first one does, only the dump and the tests
-// use it. Taken out with the first page's wiring.
-#![allow(dead_code)]
+// use it. An `expect`, so it fails the build once nothing is unused (ROADMAP, under #87).
+#![expect(
+    dead_code,
+    reason = "unused until the first page draws its items' icons (#87)"
+)]
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
