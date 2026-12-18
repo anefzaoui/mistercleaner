@@ -76,6 +76,11 @@ pub const PING_WITHIN: Duration = Duration::from_secs(10);
 /// two; a monitor that takes longer is stuck, and the crashed app ends without its report
 /// rather than hanging.
 pub const DUMP_WITHIN: Duration = Duration::from_secs(60);
+/// How many times a dump is tried before its failure is told. Windows reads the app's list of
+/// modules while the app runs on: a DLL loaded or unloaded meanwhile fails the dump, and the next
+/// try is taken after the change (#100). A few tries are seconds at most, well within
+/// [`DUMP_WITHIN`].
+const DUMP_TRIES: u32 = 5;
 /// A dump request: `EXCEPTION_POINTERS` (as 64 bits on both processors), process, thread, code.
 const DUMP_REQUEST: usize = 8 + 4 + 4 + 4;
 /// What the monitor's port line starts with.
