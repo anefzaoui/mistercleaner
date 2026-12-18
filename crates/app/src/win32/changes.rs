@@ -393,3 +393,23 @@ fn long_form(path: &Path) -> PathBuf {
         buf.resize(n, 0);
     }
 }
+
+/// Text compared as Windows compares names: without case.
+fn fold(p: &Path) -> String {
+    p.to_string_lossy().to_lowercase()
+}
+
+/// Whether the entry open as `h` is at `parts`' place: the path Windows gives the handle (its
+/// final path, `\\?\` taken off) and the path's own, short names made long, compared without
+/// case. A junction followed in the middle of a path shows here as another place.
+fn at_place(h: &OwnedHandle, parts: &Parts) -> bool {
+    let Ok(real) = super::final_path(h) else {
+        return false;
+    };
+    let given = long_form(&parts.verbatim());
+    let plain = |p: &Path| {
+        let wide: Vec<u16> = p.as_os_str().encode_wide().collect();
+        PathBuf::from(OsString::from_wide(&super::plain(&wide)))
+    };
+    fold(&real) == fold(&plain(&given))
+}
