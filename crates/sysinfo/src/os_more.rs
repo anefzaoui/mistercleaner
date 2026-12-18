@@ -530,6 +530,21 @@ pub fn ole_date(days: f64) -> Option<i64> {
     Some(((days - 25569.0) * 86400.0).round() as i64)
 }
 
+/// Windows Update's last check and install, in local time too: read on a thread of its own, as
+/// its COM object can take long, so the rest of the slow facts don't wait for it.
+pub fn read_updates(sys: &impl OsSystem) -> Result<UpdateTimes, WmiError> {
+    sys.update_times().map(|t| UpdateTimes {
+        checked_local: t.checked.and_then(|x| sys.local(x)),
+        installed_local: t.installed.and_then(|x| sys.local(x)),
+        ..t
+    })
+}
+
+/// The time the page's ages count to: the live sample's, else when the facts were read.
+pub fn now_of(m: &More, live: Option<&Live>) -> i64 {
+    live.and_then(|l| l.now).unwrap_or(m.read_at)
+}
+
 // ---- How they read ----
 
 /// Security Center's antivirus state: "on, up to date".
