@@ -137,3 +137,12 @@ impl Harness {
         ])
     }
 
+    fn release(&mut self, p: Pos2, button: PointerButton, modifiers: Modifiers) -> Output {
+        self.frame(vec![Event::PointerButton {
+            pos: p,
+            button,
+            pressed: false,
+            modifiers,
+        }])
+    }
+
