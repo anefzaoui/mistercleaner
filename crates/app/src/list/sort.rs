@@ -217,12 +217,11 @@ mod tests {
     #[test]
     fn text_sorts_without_regard_to_case() {
         // A case-sensitive sort puts the capitals first: Apple, Cherry, apricot, banana.
-        let names = ["banana", "Apple", "Cherry", "apricot"];
-        for key in [
-            &(|id: usize, _| Key::text(names[id])) as &dyn Fn(usize, usize) -> Key,
-            &|id: usize, _| Key::Text(plain_key(names[id])),
-        ] {
-            assert_eq!(order(&[0, 1, 2, 3], Some((0, true)), key), [1, 3, 0, 2]);
+        for os in both_keys() {
+            assert_eq!(
+                sorted(&["banana", "Apple", "Cherry", "apricot"], os),
+                ["Apple", "apricot", "banana", "Cherry"]
+            );
         }
     }
 
