@@ -897,3 +897,51 @@ fn key_info(h: &RegKeyHandle) -> SysResult<(Option<String>, KeyInfo)> {
         }
     }
 }
+
+/// Every value of the key open as `h`, raw, in the order Windows lists them (`RegEnumValueW`).
+/// A name that isn't valid Unicode is [`ErrorKind::Invalid`]: what couldn't be written back is
+/// never recorded.
+fn all_values(h: &RegKeyHandle) -> SysResult<Vec<NamedValue>> {
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS};
+    use windows_sys::Win32::System::Registry::RegEnumValueW;
+    let mut out = Vec::new();
+    let mut name = vec![0u16; 16_384];
+    let mut data = vec![0u8; 4096];
+    let mut i = 0u32;
+    loop {
+        let mut name_len = name.len() as u32;
+        let mut data_len = data.len() as u32;
+        let mut kind = 0u32;
+        // SAFETY: an open key; `name` holds `name_len` characters and `data` `data_len` bytes.
+        let r = unsafe {
+            RegEnumValueW(
+                h.0,
+                i,
+                name.as_mut_ptr(),
+                &mut name_len,
+                std::ptr::null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut data_len,
+            )
+        };
+        match r {
+            0 => {
+                let text = String::from_utf16(&name[..name_len as usize])
+                    .map_err(|_| invalid("a value's name isn't valid Unicode"))?;
+                out.push(NamedValue {
+                    name: text,
+                    value: RegValue {
+                        kind,
+                        data: data[..data_len as usize].to_vec(),
+                    },
+                });
+                i += 1;
+            }
+            // The data didn't fit (the name always does: 16,383 characters at most).
+            ERROR_MORE_DATA => data.resize((data_len as usize).max(data.len() * 2), 0),
+            ERROR_NO_MORE_ITEMS => return Ok(out),
+            c => return Err(win_error(c, "a key's values couldn't be listed")),
+        }
+    }
+}
