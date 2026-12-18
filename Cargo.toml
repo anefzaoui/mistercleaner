@@ -42,6 +42,8 @@ image = { version = "0.25.10", default-features = false, features = ["png"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_System_SystemInformation",
+    # Text sorted as the user's language sorts it (win32.rs `sort_key`, #111).
+    "Win32_Globalization",
     "Win32_System_Registry",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
