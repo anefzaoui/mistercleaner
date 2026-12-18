@@ -1962,3 +1962,67 @@ fn restore_point_call() -> Option<SetRestorePoint> {
     // SAFETY: SRSetRestorePointW has this signature (srrestoreptapi.h).
     Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetRestorePoint>(f) })
 }
+
+/// The sequence numbers of every restore point System Restore lists (WMI's `SystemRestore`
+/// class, `root\default`).
+fn restore_points() -> windows::core::Result<Vec<u32>> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, CoCreateInstance, CoSetProxyBlanket, EOAC_NONE,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+    };
+    use windows::Win32::System::Variant::{VARIANT, VT_I4};
+    use windows::Win32::System::Wmi::{
+        IWbemLocator, WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE,
+        WbemLocator,
+    };
+    use windows::core::{BSTR, PCWSTR, w};
+    /// RPC_C_AUTHN_WINNT and RPC_C_AUTHZ_NONE (rpcdce.h).
+    const AUTHN_WINNT: u32 = 10;
+    const AUTHZ_NONE: u32 = 0;
+    let _com = super::icon::Com::init();
+    let mut out = Vec::new();
+    // SAFETY: COM calls with their documented arguments; every pointer handed over is a local
+    // that outlives its call, and each interface is released when dropped (before `_com`).
+    unsafe {
+        let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER)?;
+        let services = locator.ConnectServer(
+            &BSTR::from(r"ROOT\DEFAULT"),
+            &BSTR::new(),
+            &BSTR::new(),
+            &BSTR::new(),
+            0,
+            &BSTR::new(),
+            None,
+        )?;
+        CoSetProxyBlanket(
+            &services,
+            AUTHN_WINNT,
+            AUTHZ_NONE,
+            PCWSTR::null(),
+            RPC_C_AUTHN_LEVEL_CALL,
+            RPC_C_IMP_LEVEL_IMPERSONATE,
+            None,
+            EOAC_NONE,
+        )?;
+        let rows = services.ExecQuery(
+            &BSTR::from("WQL"),
+            &BSTR::from("SELECT SequenceNumber FROM SystemRestore"),
+            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+            None,
+        )?;
+        loop {
+            let mut row = [None];
+            let mut got = 0u32;
+            rows.Next(WBEM_INFINITE, &mut row, &mut got).ok()?;
+            let Some(point) = row[0].take() else {
+                break;
+            };
+            let mut value = VARIANT::default();
+            point.Get(w!("SequenceNumber"), 0, &mut value, None, None)?;
+            if value.Anonymous.Anonymous.vt == VT_I4 {
+                out.push(value.Anonymous.Anonymous.Anonymous.lVal as u32);
+            }
+        }
+    }
+    Ok(out)
+}
