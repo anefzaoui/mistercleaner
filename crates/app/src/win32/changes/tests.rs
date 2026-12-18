@@ -84,3 +84,18 @@ fn sz(s: &str) -> Vec<u8> {
         .flat_map(u16::to_le_bytes)
         .collect()
 }
+
+/// The identity of what is at `path` (it must be there).
+fn id_of(sys: &Win32System, path: &Path) -> FileId {
+    sys.file_id(path)
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        .unwrap_or_else(|| panic!("{} has no identity", path.display()))
+}
+
+/// The error kind of a result that must have failed.
+fn kind<T: std::fmt::Debug>(r: SysResult<T>) -> ErrorKind {
+    match r {
+        Ok(v) => panic!("succeeded: {v:?}"),
+        Err(e) => e.kind,
+    }
+}
