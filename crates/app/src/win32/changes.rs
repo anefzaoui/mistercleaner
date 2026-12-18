@@ -796,3 +796,38 @@ fn create_key(
     }
     create_part(here.0, last, view, rights, new, link)
 }
+
+// ---- Registry: values, sizes, exports ----
+
+/// The value `name` of the key open as `h`, raw (`RegQueryValueExW`: type and bytes as stored,
+/// nothing expanded or added); `None` when there is no such value.
+fn query_value(h: &RegKeyHandle, name: &str) -> SysResult<Option<RegValue>> {
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
+    use windows_sys::Win32::System::Registry::RegQueryValueExW;
+    let wide = reg_name(name)?;
+    let mut data = vec![0u8; 256];
+    loop {
+        let mut kind = 0u32;
+        let mut len = data.len() as u32;
+        // SAFETY: an open key, a NUL-terminated name; `data` holds `len` bytes.
+        let r = unsafe {
+            RegQueryValueExW(
+                h.0,
+                wide.as_ptr(),
+                std::ptr::null(),
+                &mut kind,
+                data.as_mut_ptr(),
+                &mut len,
+            )
+        };
+        match r {
+            0 => {
+                data.truncate(len as usize);
+                return Ok(Some(RegValue { kind, data }));
+            }
+            ERROR_MORE_DATA => data.resize((len as usize).max(data.len() * 2), 0),
+            ERROR_FILE_NOT_FOUND => return Ok(None),
+            c => return Err(win_error(c, "a value couldn't be read")),
+        }
+    }
+}
