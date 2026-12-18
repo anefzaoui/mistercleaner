@@ -1472,3 +1472,17 @@ fn set_file_sddl(h: &OwnedHandle, sddl: &str) -> SysResult<()> {
     }
     Ok(())
 }
+
+/// The content of the file open as `from` (to read) copied into the one open as `to` (to write)
+/// from their starts, and `to` cut at the content's end; the bytes copied.
+fn copy_content(from: &OwnedHandle, to: &OwnedHandle) -> SysResult<u64> {
+    use std::io::{Seek, SeekFrom};
+    let fail = |e: std::io::Error| io_error(&e, "its content couldn't be copied");
+    let mut source = std::fs::File::from(from.try_clone().map_err(fail)?);
+    let mut target = std::fs::File::from(to.try_clone().map_err(fail)?);
+    source.seek(SeekFrom::Start(0)).map_err(fail)?;
+    target.seek(SeekFrom::Start(0)).map_err(fail)?;
+    let n = std::io::copy(&mut source, &mut target).map_err(fail)?;
+    target.set_len(n).map_err(fail)?;
+    Ok(n)
+}
