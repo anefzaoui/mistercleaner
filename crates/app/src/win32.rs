@@ -2777,7 +2777,9 @@ pub mod icon {
         use super::*;
         use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection};
         use windows_sys::Win32::UI::Shell::{
-            SIID_DRIVEFIXED, SIID_FOLDER, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL,
+            SIID_APPLICATION, SIID_DOCNOASSOC, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET,
+            SIID_DRIVEREMOVE, SIID_FOLDER, SIID_IMAGEFILES, SIID_KEY, SIID_MYNETWORK, SIID_PRINTER,
+            SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS, SIID_USERS, SIID_WORLD,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
@@ -3027,6 +3029,17 @@ pub mod icon {
             assert_eq!(Stock::Folder.siid(), SIID_FOLDER);
             assert_eq!(Stock::DriveFixed.siid(), SIID_DRIVEFIXED);
             assert_eq!(Stock::Printer.siid(), SIID_PRINTER);
+            assert_eq!(Stock::Document.siid(), SIID_DOCNOASSOC);
+            assert_eq!(Stock::ImageFiles.siid(), SIID_IMAGEFILES);
+            assert_eq!(Stock::Key.siid(), SIID_KEY);
+            assert_eq!(Stock::World.siid(), SIID_WORLD);
+            assert_eq!(Stock::Network.siid(), SIID_MYNETWORK);
+            assert_eq!(Stock::Application.siid(), SIID_APPLICATION);
+            assert_eq!(Stock::DriveRemovable.siid(), SIID_DRIVEREMOVE);
+            assert_eq!(Stock::DriveCd.siid(), SIID_DRIVECD);
+            assert_eq!(Stock::DriveNet.siid(), SIID_DRIVENET);
+            assert_eq!(Stock::Users.siid(), SIID_USERS);
+            assert_eq!(Stock::Settings.siid(), SIID_SETTINGS);
         }
 
         #[test]
