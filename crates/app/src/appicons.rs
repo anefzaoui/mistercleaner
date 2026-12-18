@@ -948,11 +948,18 @@ struct Shared {
     wake: Condvar,
 }
 
+/// Starts the loader's thread with `work`; Err when no thread can be made.
+pub type Spawn = fn(Box<dyn FnOnce() + Send>) -> std::io::Result<()>;
+
 /// The icons read so far and the thread that reads them, shared by every list of the window.
+/// The thread holds only a weak reference: when the window's memory lets go of the loader, the
+/// thread ends.
 #[derive(Clone)]
 pub struct Loader {
     shared: Arc<Shared>,
     load: fn(&Source, u32) -> Option<Pixels>,
+    resolve: fn(&Known) -> Vec<Source>,
+    spawn: Spawn,
     /// The most bytes of pixels kept; the least recently used go first.
     budget: usize,
     /// The most icons kept, and the most items' sources (an icon a source doesn't have costs no
@@ -969,6 +976,19 @@ impl Default for Loader {
     }
 }
 
+/// An item's sources on this PC.
+fn resolve_live(k: &Known) -> Vec<Source> {
+    resolve(k, &Live)
+}
+
+/// The loader's thread, named for the log.
+fn spawn_thread(work: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name("mcl-icons".into())
+        .spawn(work)
+        .map(drop)
+}
+
 impl Loader {
     pub fn new(
         load: fn(&Source, u32) -> Option<Pixels>,
@@ -981,12 +1001,26 @@ impl Loader {
                 wake: Condvar::new(),
             }),
             load,
+            resolve: resolve_live,
+            spawn: spawn_thread,
             budget,
             max_entries,
         }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+    /// The same loader resolving items with `resolve` (tests).
+    pub fn resolving_with(mut self, resolve: fn(&Known) -> Vec<Source>) -> Self {
+        self.resolve = resolve;
+        self
+    }
+
+    /// The same loader starting its thread with `spawn` (tests).
+    pub fn spawning_with(mut self, spawn: Spawn) -> Self {
+        self.spawn = spawn;
+        self
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
         self.shared.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
