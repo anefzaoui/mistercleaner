@@ -1008,3 +1008,30 @@ fn program_data_is_asked_of_windows() {
     assert!(top.is_absolute(), "{}", top.display());
     assert!(top.is_dir(), "{}", top.display());
 }
+
+// ---- What isn't supported yet ----
+
+#[test]
+fn services_tasks_and_apps_are_not_supported_yet() {
+    let mut sys = Win32System::new();
+    let unsupported = |e: SysError| {
+        assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
+        assert!(e.detail.contains("not supported yet"), "{e}");
+    };
+    unsupported(sys.service_start("Spooler").unwrap_err());
+    unsupported(
+        sys.set_service_start("Spooler", StartType::Manual)
+            .unwrap_err(),
+    );
+    unsupported(sys.task_enabled(r"\Microsoft\Windows\x").unwrap_err());
+    unsupported(
+        sys.set_task_enabled(r"\Microsoft\Windows\x", false)
+            .unwrap_err(),
+    );
+    let package = PackageId {
+        kind: PackageKind::Desktop,
+        id: r"HKLM\x".to_owned(),
+    };
+    unsupported(sys.package(&package).unwrap_err());
+    unsupported(sys.remove_package(&package).unwrap_err());
+}
