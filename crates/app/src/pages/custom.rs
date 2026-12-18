@@ -277,6 +277,30 @@ fn tree_id(tab: usize) -> egui::Id {
     egui::Id::unique(("custom-tree", tab))
 }
 
+/// The tree's row ids: each row by what it names (a heading by its name, an item by its group
+/// and label), so the selection stays on its rows when the rows around them change (the
+/// Applications tab filled or found again). A name met twice gets its own id by its count.
+pub(super) fn tree_keys(rows: &[Row]) -> Vec<usize> {
+    use std::hash::{Hash, Hasher};
+    let mut seen = std::collections::HashMap::<u64, usize>::new();
+    rows.iter()
+        .map(|row| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            match row {
+                Row::Group { name, .. } => (0u8, name).hash(&mut h),
+                Row::Item { group, label, .. } => (1u8, group, label).hash(&mut h),
+            }
+            let base = h.finish();
+            let n = seen.entry(base).or_insert(0);
+            *n += 1;
+            if *n > 1 {
+                (base, *n).hash(&mut h);
+            }
+            h.finish() as usize
+        })
+        .collect()
+}
+
 /// The rows of the group row `i` is in (a heading's, or its own heading's): the items under the
 /// heading, up to the next one.
 pub(super) fn group_items(rows: &[Row], i: usize) -> Vec<usize> {
@@ -874,6 +898,42 @@ mod tests {
         assert_eq!(size_text(35 * 1024 * 1024 + 900_000), "35 MB");
         assert_eq!(size_text(1_395_864_371), "1.2 GB");
         assert!(size_text(u64::MAX).ends_with(" TB"));
+    }
+
+    /// #112: a tree row keeps its id when rows come or go around it, so the selection stays on
+    /// it; a name met twice still gets two ids.
+    #[test]
+    fn tree_rows_keep_their_ids_when_the_rows_around_them_change() {
+        let group = |name: &str| Row::Group {
+            name: name.into(),
+            kind: Kind::Applications,
+            icon: None,
+        };
+        let item = |group: &str, label: &str| Row::Item {
+            group: group.into(),
+            label: label.into(),
+            default_on: false,
+            defs: Vec::new(),
+            icon: None,
+        };
+        let before = [group("Utilities"), item("Utilities", "7-Zip")];
+        let after = [
+            group("Multimedia"),
+            item("Multimedia", "VLC"),
+            group("Utilities"),
+            item("Utilities", "7-Zip"),
+            item("Utilities", "7-Zip"),
+        ];
+        let (b, a) = (tree_keys(&before), tree_keys(&after));
+        assert_eq!(b[0], a[2], "the heading");
+        assert_eq!(b[1], a[3], "the item");
+        assert_ne!(a[3], a[4], "the same name twice");
+        let mut all = a.clone();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), a.len(), "every row its own id");
+        // A heading and an item of the same words are two rows.
+        assert_ne!(tree_keys(&[group("X")])[0], tree_keys(&[item("X", "X")])[0]);
     }
 
     #[test]
