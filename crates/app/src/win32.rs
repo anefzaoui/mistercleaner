@@ -969,7 +969,12 @@ fn open_with(
     follow: bool,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use windows_sys::Win32::Storage::FileSystem::{FILE_READ_ATTRIBUTES, READ_CONTROL};
-    open_path(path, READ_CONTROL | FILE_READ_ATTRIBUTES | more, share, follow)
+    open_path(
+        path,
+        READ_CONTROL | FILE_READ_ATTRIBUTES | more,
+        share,
+        follow,
+    )
 }
 
 /// The file or folder at `path` opened by its text (CreateFileW, a folder too) for the rights
@@ -1327,7 +1332,9 @@ fn open_relative(
         RootDirectory: here.as_raw_handle(),
         ObjectName: &object,
         Attributes: OBJ_CASE_INSENSITIVE,
-        SecurityDescriptor: how.sd.map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
+        SecurityDescriptor: how
+            .sd
+            .map_or(std::ptr::null(), |sd| sd.0.cast_const().cast()),
         SecurityQualityOfService: std::ptr::null(),
     };
     // SAFETY: a plain structure, all zeros until the call fills it.
