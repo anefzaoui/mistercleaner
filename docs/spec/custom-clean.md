@@ -26,7 +26,8 @@ so an item that names one has its icon between its check box and its name:
   keeps the reference's layout: check box, then name at x 155.
 - Group headings keep the reference's layout: their icon stays in the left column, so the outline
   of headings and indented items reads as it does there.
-- A click anywhere on the row, the icon and the name included, ticks or unticks it, as before.
+- A click on the name or the icon selects the row; only the check box ticks it
+  ([#112](https://github.com/anefzaoui/mistercleaner/issues/112), below).
 
 ## Checking it against the reference
 
