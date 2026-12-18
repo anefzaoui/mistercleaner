@@ -196,6 +196,8 @@ pub trait System {
     fn app_path(&self, exe: &str) -> Option<String>;
     /// The `.exe` files directly in `dir`, with their sizes.
     fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)>;
+    /// Whether drive `letter` (upper case) is on this PC, not a network drive.
+    fn local_drive(&self, letter: char) -> bool;
 }
 
 /// This PC.
@@ -214,6 +216,13 @@ impl System for Live {
     fn app_path(&self, exe: &str) -> Option<String> {
         app_path(exe)
     }
+    fn local_drive(&self, letter: char) -> bool {
+        #[cfg(windows)]
+        let local = crate::win32::icon::is_local_drive(letter);
+        #[cfg(not(windows))]
+        let local = letter.is_ascii_alphabetic();
+        local
+    }
     fn exes_in(&self, dir: &Path) -> Vec<(PathBuf, u64)> {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return Vec::new();
@@ -227,6 +236,42 @@ impl System for Live {
             })
             .collect()
     }
+}
+
+// ---- Only local paths. ----
+
+/// Whether `p` may be read: an absolute path on a local drive (`C:\…`), checked after its
+/// variables are expanded. Never a network path (`\\host\share`, `//host`, `\\?\UNC\…`), a
+/// `\\?\` or `\\.\` device path, a relative path, a path with a second `:` (a stream), or a
+/// path on a network drive. An unelevated program writes the values these paths come from (its
+/// DisplayIcon and InstallLocation, its App Paths entry, its browser's extension folders); MCL
+/// runs elevated, and opening a network path would connect to that computer with the account's
+/// credentials, and could hang the read for a long time.
+pub fn is_local(p: &Path, sys: &dyn System) -> bool {
+    let s = p.as_os_str().to_string_lossy();
+    let mut c = s.chars();
+    let (Some(letter), Some(colon), Some(sep)) = (c.next(), c.next(), c.next()) else {
+        return false;
+    };
+    letter.is_ascii_alphabetic()
+        && colon == ':'
+        && matches!(sep, '\\' | '/')
+        && !s[2..].contains(':')
+        && sys.local_drive(letter.to_ascii_uppercase())
+}
+
+/// Whether `s` is a packaged app's family or full name (letters, digits, `.`, `-`, `_`, `~`),
+/// never a path.
+pub fn is_package_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 256
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '~'))
+}
+
+/// Whether `s` is a program's file name as App Paths keys them (`firefox.exe`), never a path.
+fn is_program_name(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 255 && !s.contains(['\\', '/', ':']) && s != "." && s != ".."
 }
 
 /// `%Name%` replaced by the variable's value; an unknown one is left as it is.
@@ -298,19 +343,27 @@ pub fn parse_icon_location(
     (!path.is_empty()).then(|| (PathBuf::from(path), index))
 }
 
-/// A file's own icon: from the file itself when it holds icons, else the shell's for it.
-fn file_source(path: PathBuf, index: i32) -> Source {
-    const ICON_FILES: [&str; 8] = ["exe", "dll", "ico", "icl", "cpl", "ocx", "scr", "mun"];
-    let holds_icons = path.extension().is_some_and(|x| {
-        ICON_FILES
-            .iter()
-            .any(|e| x.to_string_lossy().eq_ignore_ascii_case(e))
-    });
-    if holds_icons {
-        Source::File { path, index }
-    } else {
-        Source::Shell(path)
-    }
+/// The kinds of file the shell's own icon is asked for ([`Source::Shell`]): ones whose icon is
+/// inside them. Never a shortcut, an internet shortcut, a library or a search connector (their
+/// icon is wherever they point, which may be another computer), nor a folder (its `desktop.ini`
+/// may point anywhere too).
+const SHELL_FILES: [&str; 4] = ["exe", "dll", "cpl", "ico"];
+
+/// The kinds of file that hold their icons themselves.
+const ICON_FILES: [&str; 8] = ["exe", "dll", "ico", "icl", "cpl", "ocx", "scr", "mun"];
+
+fn has_type(path: &Path, types: &[&str]) -> bool {
+    path.extension().is_some_and(|x| {
+        let x = x.to_string_lossy();
+        types.iter().any(|e| x.eq_ignore_ascii_case(e))
+    })
+}
+
+/// A file's own icon, read from the file itself: only for a file that holds icons (a program,
+/// a library, an icon file). Any other file's icon would come from its type's settings, which
+/// an unelevated program may point anywhere, so it gives none.
+fn file_source(path: PathBuf, index: i32) -> Option<Source> {
+    has_type(&path, &ICON_FILES).then_some(Source::File { path, index })
 }
 
 /// Words of a program file's name that say it isn't the program itself.
@@ -344,10 +397,13 @@ pub fn main_program(exes: &[(PathBuf, u64)], name: &str) -> Option<PathBuf> {
 /// from the system, a package's or extension's logo; then a program's own icon from its
 /// Uninstall entry's `DisplayIcon`, its detected program, its App Paths entry, its `DetectFile`
 /// and its install folder's main program (each only when its file is there); and last, always,
-/// our own icon for its kind.
+/// our own icon for its kind. Every path is checked to be local ([`is_local`]) before anything
+/// touches it. Blocking (files and the registry): it runs on the loader's thread, which [`draw`]
+/// hands the item to; the dump and the tests call it directly.
 pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     let env = |n: &str| sys.env(n);
-    let path = |s: &str| PathBuf::from(expand(unquote(s), &env));
+    // A path as written, expanded, and only when local: nothing is asked about any other.
+    let path = |s: &str| Some(PathBuf::from(expand(unquote(s), &env))).filter(|p| is_local(p, sys));
     let mut out = Vec::new();
     if let Some(s) = k.stock {
         out.push(Source::Stock(s));
@@ -358,55 +414,66 @@ pub fn resolve(k: &Known, sys: &dyn System) -> Vec<Source> {
     if let Some(c) = k.device_class {
         out.push(Source::DeviceClass(c));
     }
-    if let Some(p) = k.package.as_deref().filter(|p| !p.trim().is_empty()) {
-        out.push(Source::Package(p.trim().to_string()));
+    if let Some(p) = k
+        .package
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| is_package_name(p))
+    {
+        out.push(Source::Package(p.to_string()));
     }
-    if let Some(e) = k.extension.as_ref().filter(|e| sys.is_dir(e)) {
+    if let Some(e) = k
+        .extension
+        .as_ref()
+        .filter(|e| is_local(e, sys) && sys.is_dir(e))
+    {
         out.push(Source::Extension(e.clone()));
     }
     if let Some((p, i)) = k
         .display_icon
         .as_deref()
         .and_then(|d| parse_icon_location(d, &env))
+        && is_local(&p, sys)
         && sys.is_file(&p)
     {
-        out.push(file_source(p, i));
+        out.extend(file_source(p, i));
     }
-    if let Some(p) = k.exe.as_deref().map(path).filter(|p| sys.is_file(p)) {
-        out.push(file_source(p, 0));
+    if let Some(p) = k.exe.as_deref().and_then(path).filter(|p| sys.is_file(p)) {
+        out.extend(file_source(p, 0));
     }
     if let Some(p) = k
         .app_path
         .as_deref()
+        .filter(|a| is_program_name(a))
         .and_then(|a| sys.app_path(a))
-        .map(|a| path(&a))
+        .and_then(|a| path(&a))
         .filter(|p| sys.is_file(p))
     {
-        out.push(file_source(p, 0));
+        out.extend(file_source(p, 0));
     }
     // A DetectFile with wildcards names no one file.
     if let Some(p) = k
         .detect_file
         .as_deref()
         .filter(|d| !d.contains(['*', '?']))
-        .map(path)
+        .and_then(path)
     {
         if sys.is_file(&p) {
-            out.push(file_source(p, 0));
+            out.extend(file_source(p, 0));
         } else if sys.is_dir(&p)
             && let Some(exe) = main_program(&sys.exes_in(&p), &k.name)
         {
-            out.push(file_source(exe, 0));
+            out.extend(file_source(exe, 0));
         }
     }
     if let Some(dir) = k
         .install_location
         .as_deref()
-        .map(path)
+        .and_then(path)
         .filter(|d| sys.is_dir(d))
         && let Some(exe) = main_program(&sys.exes_in(&dir), &k.name)
     {
-        out.push(file_source(exe, 0));
+        out.extend(file_source(exe, 0));
     }
     out.push(Source::Bundled(k.kind));
     // The same file reached two ways is read once.
@@ -631,19 +698,19 @@ pub fn fit(p: Pixels, px: u32) -> Pixels {
 /// icons aren't read here: [`draw`] draws them as `icons::draw` does.
 pub fn load(source: &Source, px: u32) -> Option<Pixels> {
     let px = px.clamp(1, 256);
+    let local = |p: &Path| is_local(p, &Live);
     let p = match source {
         Source::Bundled(_) => None,
-        Source::Package(name) => {
-            let folder = if name.contains(['\\', '/']) {
-                Some(PathBuf::from(name))
-            } else {
-                package_folder(name)
-            };
-            folder
-                .and_then(|f| package_logo(&f, px))
-                .and_then(|f| png_file(&f))
-        }
-        Source::Extension(dir) => extension_icon(dir, px).and_then(|f| png_file(&f)),
+        // A name only: Windows says where the package is, and that place is checked too.
+        Source::Package(name) if is_package_name(name) => package_folder(name)
+            .filter(|f| local(f))
+            .and_then(|f| package_logo(&f, px))
+            .and_then(|f| png_file(&f)),
+        Source::Package(_) => None,
+        Source::Extension(dir) if local(dir) => extension_icon(dir, px).and_then(|f| png_file(&f)),
+        Source::Extension(_) => None,
+        Source::File { path, .. } if !local(path) => None,
+        Source::Shell(path) if !local(path) || !has_type(path, &SHELL_FILES) => None,
         _ => system_icon(source, px),
     };
     p.filter(|p| p.w > 0 && p.h > 0 && p.rgba.iter().skip(3).step_by(4).any(|&a| a > 0))
@@ -675,7 +742,11 @@ fn package_folder(_: &str) -> Option<PathBuf> {
 #[cfg(windows)]
 fn system_icon(source: &Source, px: u32) -> Option<Pixels> {
     use crate::win32::icon as w;
-    let located = |loc: Option<(PathBuf, i32)>| loc.and_then(|(f, i)| w::from_file(&f, i, px));
+    // A location the shell or a device class names is read only when it is local too.
+    let located = |loc: Option<(PathBuf, i32)>| {
+        loc.filter(|(f, _)| is_local(f, &Live))
+            .and_then(|(f, i)| w::from_file(&f, i, px))
+    };
     match source {
         Source::File { path, index } => w::from_file(path, *index, px),
         Source::Shell(path) => w::shell_image(path, px)
@@ -701,6 +772,7 @@ fn class_icon(class: u128, px: u32) -> Option<Pixels> {
     w::device_class_icon_paths(class)
         .iter()
         .filter_map(|p| parse_icon_location(p, &env))
+        .filter(|(f, _)| is_local(f, &Live))
         .find_map(|(f, i)| w::from_file(&f, i, px))
         .or_else(|| w::device_class_icon(class))
 }
