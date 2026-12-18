@@ -588,3 +588,15 @@ pub fn crash_text(c: &CrashDump) -> Option<String> {
     })
 }
 
+/// The DirectX Windows comes with, by its version: what the registry's DirectX 9 number
+/// doesn't say.
+pub fn directx(version: (u32, u32, u32)) -> &'static str {
+    match version {
+        (10, ..) => "DirectX 12",
+        (6, 3, _) => "DirectX 11.2",
+        (6, 2, _) => "DirectX 11.1",
+        (6, 1, _) => "DirectX 11 (11.1 with the Platform Update)",
+        _ => "DirectX 11 or older",
+    }
+}
+
