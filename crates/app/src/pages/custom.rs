@@ -427,6 +427,10 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
                 if row.caret {
                     list::focus_mark(ui, lit, fg);
                 }
+                row.ends_at(ui, lit.right());
+                if at(GROUP_TEXT_X, y).x + w > row.rect.right() {
+                    cut.push((row.id, at(GROUP_TEXT_X, y + 2.0), UI_BOLD));
+                }
             }
             Row::Item {
                 label: name, icon, ..
@@ -478,6 +482,10 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
                 text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
                 if row.caret {
                     list::focus_mark(ui, lit, fg);
+                }
+                row.ends_at(ui, lit.right());
+                if at(layout.text, y).x + w > row.rect.right() {
+                    cut.push((row.id, at(layout.text, y + 2.0), UI));
                 }
             }
         }
