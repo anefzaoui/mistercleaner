@@ -150,16 +150,10 @@ impl App {
             t.header_title,
             bg,
         );
-        let bits = if cfg!(target_pointer_width = "64") {
-            "64-bit"
-        } else {
-            "32-bit"
-        };
-        let version = format!("v{} ({bits})", env!("CARGO_PKG_VERSION"));
         text::draw(
             ui,
             o + vec2(m::VERSION_POS.0, m::VERSION_POS.1),
-            &version,
+            &version_line(),
             UI,
             t.header_sub,
             bg,
