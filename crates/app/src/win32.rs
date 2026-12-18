@@ -980,6 +980,8 @@ pub struct LiveReader {
     gpu_shared: Option<isize>,
     /// Each network interface's byte counts at the last sample, and when.
     nets: std::collections::HashMap<u64, (u64, u64)>,
+    /// Each network interface's device instance id, read once.
+    net_devices: std::collections::HashMap<u64, Option<String>>,
     last: Option<std::time::Instant>,
 }
 
@@ -1035,6 +1037,7 @@ impl LiveReader {
             gpu_dedicated: add(r"\GPU Adapter Memory(*)\Dedicated Usage"),
             gpu_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
             nets: std::collections::HashMap::new(),
+            net_devices: std::collections::HashMap::new(),
             last: None,
         }
     }
