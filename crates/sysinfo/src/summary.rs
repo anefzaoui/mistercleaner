@@ -124,7 +124,7 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
                 v.push(
                     Row::new(label, text)
                         .bar(used)
-                        .icon(format!("volume:{}\\", vol.letter)),
+                        .icon(icon::volume(&vol.letter, vol.kind)),
                 );
             }
             v
