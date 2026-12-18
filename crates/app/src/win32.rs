@@ -4149,10 +4149,10 @@ mod tests {
     /// rule doesn't matter (on another disk it often lets the account change what it holds, not
     /// remove it). See [`clear`] for how it is emptied. Anything left behind fails the test: no
     /// test leaves a folder only an administrator can remove.
-    struct Scratch(std::path::PathBuf);
+    pub(super) struct Scratch(std::path::PathBuf);
 
     impl Scratch {
-        fn path(&self) -> &std::path::Path {
+        pub(super) fn path(&self) -> &std::path::Path {
             &self.0
         }
     }
@@ -4182,7 +4182,7 @@ mod tests {
 
     /// A [`Scratch`] folder, new. On a disk without access rules (FAT, exFAT) these tests can't
     /// run (they check access rules and make junctions): the test fails, saying so.
-    fn scratch() -> Scratch {
+    pub(super) fn scratch() -> Scratch {
         let dir = tempfile::Builder::new()
             .prefix("mcl-win32-")
             .tempdir()
@@ -4430,7 +4430,7 @@ mod tests {
 
     /// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its
     /// own (`CREATE_NO_WINDOW`), so a test never shows one.
-    fn junction(link: &std::path::Path, target: &std::path::Path) {
+    pub(super) fn junction(link: &std::path::Path, target: &std::path::Path) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")
