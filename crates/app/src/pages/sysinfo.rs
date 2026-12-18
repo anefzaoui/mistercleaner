@@ -16,7 +16,7 @@
 //! has it (#87), through the shared icon layer (appicons.rs), which reads it off the UI thread
 //! at the display's pixel size and keeps it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -45,92 +45,7 @@ pub struct State {
     live: Sampler,
     /// The live sample the pages were built from.
     live_in_pages: u64,
-    icons: ItemIcons,
     pub view: facts::View,
-}
-
-/// An icon's key and its size in pixels.
-type IconKey = (String, u32);
-/// The icons the reader threads have read: the pixels, or `None` when Windows has no icon.
-type IconsRead = Arc<Mutex<HashMap<IconKey, Option<egui::ColorImage>>>>;
-
-/// The listed items' own icons, by key and pixel size.
-#[derive(Default)]
-struct ItemIcons {
-    read: IconsRead,
-    asked: HashSet<IconKey>,
-    textures: HashMap<IconKey, Option<egui::TextureHandle>>,
-    /// The one thread that reads them, one after another (with a thread per icon, drives'
-    /// icons went missing now and then).
-    reader: Option<std::sync::mpsc::Sender<IconKey>>,
-}
-
-impl ItemIcons {
-    /// Item `key`'s icon at 16 points on this display: once read, else asks for it.
-    fn get(&mut self, ctx: &egui::Context, key: &str) -> Option<egui::TextureHandle> {
-        let px = (16.0 * ctx.pixels_per_point()).round().max(1.0) as u32;
-        let k = (key.to_string(), px);
-        if let Some(t) = self.textures.get(&k) {
-            return t.clone();
-        }
-        let ready = self
-            .read
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&k);
-        if let Some(image) = ready {
-            let t = image.map(|i| {
-                ctx.load_texture(
-                    format!("item-icon:{key}:{px}"),
-                    i,
-                    egui::TextureOptions::LINEAR,
-                )
-            });
-            self.textures.insert(k, t.clone());
-            return t;
-        }
-        if self.asked.insert(k.clone()) {
-            #[cfg(windows)]
-            {
-                if self.reader.is_none() {
-                    self.reader = self.start_reader(ctx);
-                }
-                if let Some(tx) = &self.reader {
-                    // The thread only ends with the window, when nothing asks any more.
-                    let _ = tx.send(k);
-                }
-            }
-        }
-        None
-    }
-
-    /// Starts the thread that reads the icons asked for.
-    #[cfg(windows)]
-    fn start_reader(&self, ctx: &egui::Context) -> Option<std::sync::mpsc::Sender<IconKey>> {
-        let (tx, rx) = std::sync::mpsc::channel::<IconKey>();
-        let slot = self.read.clone();
-        let ctx = ctx.clone();
-        let spawned = std::thread::Builder::new()
-            .name("sysinfo-icons".into())
-            .spawn(move || {
-                for k in rx {
-                    let image = crate::win32::device_icon(&k.0, k.1).map(|(w, h, rgba)| {
-                        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)
-                    });
-                    slot.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(k, image);
-                    ctx.request_repaint();
-                }
-            });
-        match spawned {
-            Ok(_) => Some(tx),
-            Err(e) => {
-                tracing::warn!("System Info couldn't start reading icons: {e}");
-                None
-            }
-        }
-    }
 }
 
 /// How often the live values are read, and how long after System Info was last drawn their
