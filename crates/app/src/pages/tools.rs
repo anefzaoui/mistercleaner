@@ -63,7 +63,7 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         w::list_body(ui, body, "Placeholder: nothing listed yet.");
         // Nothing listed yet; the list takes the keys and the pointer as every list does.
         let rows = List {
-            id: egui::Id::unique(("tools-list", pg.id)),
+            id,
             geo: Geometry {
                 area: body,
                 rows: body,
