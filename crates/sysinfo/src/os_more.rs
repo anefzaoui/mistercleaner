@@ -355,6 +355,7 @@ pub fn read(sys: &impl OsSystem) -> More {
             "HibernateEnabled",
         )
         .map(|d| d != 0),
+        hibernation_now: sys.hibernation(),
         power_plan: sys.power_plan(),
         crash: CrashDump {
             kind: dword(sys, N, crash, "CrashDumpEnabled"),
