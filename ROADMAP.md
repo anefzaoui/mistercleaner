@@ -59,6 +59,7 @@ changelog says.
     - ✅ With the first page that draws its items' icons, the source layer's module-wide `expect(dead_code)` is taken out (the drives' stock icons kept one of their own until System Info listed drive letters, which it now does)
     - ✅ Custom Clean's lists: each browser's and program's own icon on the Applications tab, Windows' own programs and items on the Windows tab
     - ✅ Files read for icons are checked where they really are, on the handle they are read from; a browser extension's folder must be its profile's own
+    - ✅ In Custom Clean, an item's own icon sits between its check box and its name; group headings keep theirs in the left column (a deliberate difference from the reference, in docs/spec)
     - 📋 Uninstall and Startup, System Info's lists and the rest
 
 ## Later
