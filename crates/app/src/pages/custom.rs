@@ -716,7 +716,7 @@ fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListStat
         "Item",
         UI_BOLD,
         t.panel_text,
-        t.content_bg,
+        heads[0].bg(t.content_bg),
     );
     px(
         ui,
