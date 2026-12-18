@@ -2232,3 +2232,16 @@ fn plain_file(h: &OwnedHandle) -> SysResult<()> {
         Kind::Link => Err(changed("a link, not a file")),
     }
 }
+
+/// Whether `inner`'s parts start with `outer`'s (or are them), compared as Windows compares
+/// names: without case.
+fn within(inner: &Parts, outer: &Parts) -> bool {
+    let same = |a: &OsStr, b: &OsStr| fold(Path::new(a)) == fold(Path::new(b));
+    same(inner.root.as_os_str(), outer.root.as_os_str())
+        && inner.names.len() >= outer.names.len()
+        && inner
+            .names
+            .iter()
+            .zip(&outer.names)
+            .all(|(a, b)| same(a, b))
+}
