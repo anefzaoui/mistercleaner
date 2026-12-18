@@ -396,3 +396,40 @@ fn typing_selects_the_next_name_starting_with_it() {
     assert_eq!(h.selected(), [4], "the same letter again: the next one");
 }
 
+#[test]
+fn the_wheel_scrolls_by_windows_lines_per_notch() {
+    let notch = |dy: f32, unit| Event::MouseWheel {
+        unit,
+        delta: vec2(0.0, dy),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    };
+    let line = egui::MouseWheelUnit::Line;
+    assert_eq!(wheel_rows(&[notch(-1.0, line)], Some(3.0), 10, ROW_H), 3.0);
+    assert_eq!(wheel_rows(&[notch(1.0, line)], Some(5.0), 10, ROW_H), -5.0);
+    assert_eq!(
+        wheel_rows(&[notch(-1.0, line)], None, 10, ROW_H),
+        10.0,
+        "a screen"
+    );
+    let page = egui::MouseWheelUnit::Page;
+    assert_eq!(wheel_rows(&[notch(-1.0, page)], Some(3.0), 10, ROW_H), 10.0);
+    let point = egui::MouseWheelUnit::Point;
+    assert_eq!(
+        wheel_rows(&[notch(-36.0, point)], Some(3.0), 10, ROW_H),
+        2.0
+    );
+    let ctrl = Event::MouseWheel {
+        unit: line,
+        delta: vec2(0.0, -1.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: CTRL,
+    };
+    assert_eq!(
+        wheel_rows(&[ctrl], Some(3.0), 10, ROW_H),
+        0.0,
+        "Ctrl zooms, not this"
+    );
+
