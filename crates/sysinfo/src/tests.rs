@@ -283,7 +283,11 @@ fn a_masked_page_hides_every_identifying_value_and_nothing_else() {
 #[test]
 fn a_table_cell_without_a_fact_says_why_and_still_copies_its_words() {
     let t = Table::new(
-        vec![Column::new("Port"), Column::new("Label"), Column::new("Clock")],
+        vec![
+            Column::new("Port"),
+            Column::new("Label"),
+            Column::new("Clock"),
+        ],
         vec![
             vec!["not reported".into(), "none".into(), "not read".into()],
             vec!["USB".into(), "".into(), "unknown".into()],
@@ -301,7 +305,10 @@ fn a_table_cell_without_a_fact_says_why_and_still_copies_its_words() {
     );
     assert_eq!(t.missing(0, 2).as_deref(), Some("Not read."));
     assert_eq!(t.missing(1, 1).as_deref(), Some("Nothing to show here."));
-    assert!(t.missing(1, 2).is_some_and(|w| w.starts_with("Unknown: this PC's firmware")));
+    assert!(
+        t.missing(1, 2)
+            .is_some_and(|w| w.starts_with("Unknown: this PC's firmware"))
+    );
     assert_eq!(t.missing(2, 2).as_deref(), Some("Not known."));
     // Facts, and places past the table's end, have no reason.
     for (r, c) in [(1, 0), (2, 0), (2, 1), (3, 0), (0, 3)] {
