@@ -201,7 +201,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
     tree(ui, p, st, tab);
 
     // Results panel and buttons (white area right of the list).
-    let panel = Rect::from_min_max(at(330.0, 103.0), at(998.0, 572.0));
+    let panel = Rect::from_min_max(at(330.0, 103.0), pos2(p.right(998.0), p.bottom(572.0)));
     ui.painter().rect_stroke(
         panel,
         0.0,
