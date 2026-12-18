@@ -500,3 +500,12 @@ pub fn wmi_time(s: &str) -> Option<i64> {
         .unwrap_or(0);
     Some(days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset * 60)
 }
+
+/// An OLE date (days since 1899-12-30, as Windows Update gives its times) in seconds since
+/// 1970; none for zero or a date out of range.
+pub fn ole_date(days: f64) -> Option<i64> {
+    if !days.is_finite() || days <= 0.0 || days > 2_958_465.0 {
+        return None;
+    }
+    Some(((days - 25569.0) * 86400.0).round() as i64)
+}
