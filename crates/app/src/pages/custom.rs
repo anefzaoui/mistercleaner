@@ -729,6 +729,16 @@ mod tests {
         assert_eq!(plural(2_000, "file", "files"), "2,000 files");
     }
 
+    /// The first icon `k`'s sources give at 16 px, as the page shows it.
+    #[cfg(windows)]
+    fn icon_pixels(k: &crate::appicons::Known) -> Option<crate::appicons::Pixels> {
+        use crate::appicons::{self as a, Source};
+        a::resolve(k, &a::Live).iter().find_map(|s| match s {
+            Source::Bundled(kind) => Some(a::bundled(*kind, 16)),
+            _ => a::load(s, 16),
+        })
+    }
+
     #[test]
     fn every_kind_of_group_has_an_icon() {
         for kind in [
