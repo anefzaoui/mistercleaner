@@ -42,6 +42,13 @@ struct Harness {
     other: Id,
     /// Frames without the list (its page isn't shown).
     hidden: bool,
+    /// Where each row's own content ends (`RowView::ends_at`); none: the whole row.
+    ends: Option<f32>,
+    /// A text field after the list (this id), and a second list (its state) beside it.
+    text: Option<Id>,
+    second: Option<ListState>,
+    /// What the last frame told screen readers, once AccessKit is on.
+    update: Option<egui::accesskit::TreeUpdate>,
 }
 
 impl Harness {
@@ -58,6 +65,10 @@ impl Harness {
             time: 0.0,
             other: Id::unique("other control"),
             hidden: false,
+            ends: None,
+            text: None,
+            second: None,
+            update: None,
         }
     }
 
@@ -88,6 +99,8 @@ impl Harness {
         );
         let st = &mut self.st;
         let hidden = self.hidden;
+        let (ends, text) = (self.ends, self.text);
+        let second = &mut self.second;
         let mut out = self.ctx.run_ui(input, |ui| {
             if hidden {
                 return;
@@ -110,7 +123,41 @@ impl Harness {
                 menu: &menu,
                 take_keys,
             };
-            result = show(ui, st, &list, |_, v| painted.push(*v));
+            result = show(ui, st, &list, |ui, v| {
+                if let Some(x) = ends {
+                    v.ends_at(ui, x);
+                }
+                painted.push(*v)
+            });
+            if let Some(id) = text {
+                let mut s = String::new();
+                ui.put(
+                    Rect::from_min_size(pos2(100.0, 250.0), vec2(80.0, 20.0)),
+                    egui::TextEdit::singleline(&mut s).id(id),
+                );
+            }
+            if let Some(st2) = second {
+                let g2 = Geometry {
+                    area: Rect::from_min_max(pos2(210.0, 0.0), pos2(390.0, 100.0)),
+                    rows: Rect::from_min_max(pos2(210.0, 0.0), pos2(390.0, 100.0)),
+                    row_h: ROW_H,
+                    bar: None,
+                };
+                let rows2 = [0, 1, 2];
+                let list2 = List {
+                    id: Id::unique("second list"),
+                    label: "second list",
+                    geo: g2,
+                    rows: &rows2,
+                    levels: &[],
+                    check_box: &|_, _| None,
+                    checked: &|_| None,
+                    name: &|_| String::new(),
+                    menu: &[],
+                    take_keys: false,
+                };
+                show(ui, st2, &list2, |_, _| {});
+            }
             // Another control below the list, for the keyboard's Tab.
             ui.interact(
                 Rect::from_min_size(pos2(0.0, 250.0), vec2(80.0, 20.0)),
@@ -120,6 +167,7 @@ impl Harness {
         });
         out.textures_delta.clear();
         self.painted = painted;
+        self.update = out.platform_output.accesskit_update.take();
         result
     }
 
