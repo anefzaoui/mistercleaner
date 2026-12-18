@@ -165,3 +165,172 @@ pub fn uuid(b: &[u8], version: (u8, u8)) -> Option<String> {
     let rest: String = b[8..].iter().map(|x| format!("{x:02X}")).collect();
     Some(format!("{d1:08X}-{d2:04X}-{d3:04X}-{}-{}", &rest[..4], &rest[4..]))
 }
+
+/// The board (type 2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Board {
+    pub maker: Option<String>,
+    pub product: Option<String>,
+    pub version: Option<String>,
+    /// Identifying: hidden from copies on request.
+    pub serial: Option<String>,
+    pub asset_tag: Option<String>,
+    /// "Motherboard", "Daughter board"...
+    pub kind: Option<&'static str>,
+    /// "Hosting board", "Replaceable"...
+    pub features: Vec<&'static str>,
+    pub location: Option<String>,
+}
+
+/// The boards' records (the first is the motherboard).
+pub fn boards(t: &Smbios) -> Vec<Board> {
+    t.of_kind(2)
+        .map(|s| {
+            let f = s.byte(0x09).unwrap_or(0);
+            Board {
+                maker: s.string(0x04),
+                product: s.string(0x05),
+                version: s.string(0x06),
+                serial: s.string(0x07),
+                asset_tag: s.string(0x08),
+                features: [
+                    (0, "Hosting board"),
+                    (1, "Needs a daughter board"),
+                    (2, "Removable"),
+                    (3, "Replaceable"),
+                    (4, "Hot-swappable"),
+                ]
+                .into_iter()
+                .filter(|(b, _)| f & (1 << b) != 0)
+                .map(|(_, n)| n)
+                .collect(),
+                location: s.string(0x0A),
+                kind: s.byte(0x0D).and_then(|v| {
+                    Some(match v {
+                        0x03 => "Server blade",
+                        0x04 => "Connectivity switch",
+                        0x05 => "System management module",
+                        0x06 => "Processor module",
+                        0x07 => "I/O module",
+                        0x08 => "Memory module",
+                        0x09 => "Daughter board",
+                        0x0A => "Motherboard",
+                        0x0B => "Processor and memory module",
+                        0x0C => "Processor and I/O module",
+                        0x0D => "Interconnect board",
+                        _ => return None,
+                    })
+                }),
+            }
+        })
+        .collect()
+}
+
+/// The case (type 3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chassis {
+    pub maker: Option<String>,
+    /// "Desktop", "Laptop", "Mini PC"...
+    pub kind: Option<&'static str>,
+    pub lock: bool,
+    pub version: Option<String>,
+    /// Identifying: hidden from copies on request.
+    pub serial: Option<String>,
+    pub asset_tag: Option<String>,
+    /// At power-on: the case, its power supply, its cooling ("Safe", "Warning"...).
+    pub boot_state: Option<&'static str>,
+    pub power_state: Option<&'static str>,
+    pub thermal_state: Option<&'static str>,
+    pub security: Option<&'static str>,
+    /// Rack units, and how many power cords.
+    pub height: Option<u8>,
+    pub cords: Option<u8>,
+    pub sku: Option<String>,
+}
+
+fn state(v: u8) -> Option<&'static str> {
+    Some(match v {
+        0x03 => "Safe",
+        0x04 => "Warning",
+        0x05 => "Critical",
+        0x06 => "Non-recoverable",
+        _ => return None,
+    })
+}
+
+/// A case type byte (bits 6 to 0).
+pub fn chassis_kind(v: u8) -> Option<&'static str> {
+    const NAMES: &[&str] = &[
+        "Desktop",
+        "Low-profile desktop",
+        "Pizza box",
+        "Mini tower",
+        "Tower",
+        "Portable",
+        "Laptop",
+        "Notebook",
+        "Hand-held",
+        "Docking station",
+        "All-in-one",
+        "Sub-notebook",
+        "Space-saving",
+        "Lunch box",
+        "Main server chassis",
+        "Expansion chassis",
+        "Sub-chassis",
+        "Bus expansion chassis",
+        "Peripheral chassis",
+        "RAID chassis",
+        "Rack mount chassis",
+        "Sealed-case PC",
+        "Multi-system chassis",
+        "CompactPCI",
+        "AdvancedTCA",
+        "Blade",
+        "Blade enclosure",
+        "Tablet",
+        "Convertible",
+        "Detachable",
+        "IoT gateway",
+        "Embedded PC",
+        "Mini PC",
+        "Stick PC",
+    ];
+    match v & 0x7F {
+        0..=2 => None,
+        n => NAMES.get(n as usize - 3).copied(),
+    }
+}
+
+/// The case's record.
+pub fn chassis(t: &Smbios) -> Option<Chassis> {
+    let s = t.of_kind(3).next()?;
+    let ty = s.byte(0x05).unwrap_or(0);
+    // The SKU string follows the contained elements' records (2.7).
+    let sku = match (s.byte(0x13), s.byte(0x14)) {
+        (Some(n), Some(m)) => s.string(0x15 + n as usize * m as usize),
+        _ => None,
+    };
+    Some(Chassis {
+        maker: s.string(0x04),
+        kind: chassis_kind(ty),
+        lock: ty & 0x80 != 0,
+        version: s.string(0x06),
+        serial: s.string(0x07),
+        asset_tag: s.string(0x08),
+        boot_state: s.byte(0x09).and_then(state),
+        power_state: s.byte(0x0A).and_then(state),
+        thermal_state: s.byte(0x0B).and_then(state),
+        security: s.byte(0x0C).and_then(|v| {
+            Some(match v {
+                0x03 => "None",
+                0x04 => "External interface locked out",
+                0x05 => "External interface enabled",
+                _ => return None,
+            })
+        }),
+        height: s.byte(0x11).filter(|&h| h != 0),
+        cords: s.byte(0x12).filter(|&c| c != 0),
+        sku,
+    })
+}
