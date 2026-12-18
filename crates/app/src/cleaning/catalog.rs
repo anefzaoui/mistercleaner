@@ -102,9 +102,12 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
     rows
 }
 
-/// The Windows tab: the page's own items, the same on every PC.
+/// The Windows tab: the page's own items, the same on every PC, with the icons of Windows' own
+/// programs and items ([`super::icons::windows`]).
 pub fn windows_rows() -> Vec<Row> {
-    page_rows(mcl_cleaners::page::PAGE_ITEMS, Tab::Windows, None)
+    let mut rows = page_rows(mcl_cleaners::page::PAGE_ITEMS, Tab::Windows, None);
+    super::icons::windows(&mut rows);
+    rows
 }
 
 /// The Applications tab, for the definitions `defs` of which `found[i]` says whether `defs[i]`'s
