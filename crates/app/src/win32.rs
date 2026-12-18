@@ -1273,8 +1273,10 @@ fn link_target(h: &std::os::windows::io::OwnedHandle) -> std::io::Result<std::pa
     let name: Vec<u16> = buf
         .get(start..start + len)
         .ok_or_else(short)?
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| u16::from_le_bytes(*b))
         .collect();
     let path = nt_to_full(&name).ok_or_else(|| other("a target given by a device's name"))?;
     Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
