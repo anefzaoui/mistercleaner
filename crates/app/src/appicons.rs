@@ -970,6 +970,10 @@ pub struct Loader {
 /// 32 MiB: about 500 icons at 128 px (64 px at 200 %), thousands at list sizes.
 pub const BUDGET: usize = 32 << 20;
 
+/// How often a list with an icon still being read is drawn again: the thread never wakes the
+/// window itself (holding the window would keep both alive).
+const POLL: Duration = Duration::from_millis(50);
+
 impl Default for Loader {
     fn default() -> Self {
         Loader::new(load, BUDGET, 8192)
@@ -1297,16 +1301,21 @@ fn place(r: Rect, ppp: f32) -> (Rect, u32) {
     )
 }
 
-/// Draws the first of `sources` (from [`resolve`]) that has an icon over `r` (a square, in
-/// points): made at `r`'s exact size in physical pixels and `r` snapped to whole pixels, so each
-/// texel lands on one pixel of the screen. While a source is read nothing is drawn there (no
-/// stand-in flashing first); a source without an icon passes to the next; our own bundled icon
-/// ends every list.
-pub fn draw(ui: &Ui, sources: &[Source], r: Rect) {
+/// Draws item `k`'s icon over `r` (a square, in points): the first of its sources that has one,
+/// made at `r`'s exact size in physical pixels and `r` snapped to whole pixels, so each texel
+/// lands on one pixel of the screen. The page only says what it knows: the item is resolved and
+/// its icons read on the loader's thread, never this one. While that runs nothing is drawn there
+/// (no stand-in flashing first) and the window is drawn again shortly; a source without an icon
+/// passes to the next; our own bundled icon ends every list.
+pub fn draw(ui: &Ui, k: &Known, r: Rect) {
     let ctx = ui.ctx();
     let (at, px) = place(r, ctx.pixels_per_point());
     let loader = loader(ctx);
-    for source in sources {
+    let Some(sources) = loader.sources(k) else {
+        ctx.request_repaint_after(POLL);
+        return;
+    };
+    for source in sources.iter() {
         if let Source::Bundled(kind) = source {
             icons::draw(ui, kind.icon(), r, Color32::WHITE);
             return;
@@ -1316,7 +1325,10 @@ pub fn draw(ui: &Ui, sources: &[Source], r: Rect) {
             px,
         };
         match loader.status(&key) {
-            Status::Loading => return,
+            Status::Loading => {
+                ctx.request_repaint_after(POLL);
+                return;
+            }
             Status::Missing => continue,
             Status::Ready => {
                 if let Some(tex) = loader.texture(ctx, &key) {
