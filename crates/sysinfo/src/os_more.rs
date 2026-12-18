@@ -536,3 +536,42 @@ pub fn age(secs: i64) -> String {
         s => crate::fmt::count((s / 86400) as usize, "day", "days"),
     }
 }
+
+/// The edition a `GetProductInfo` number (its SKU) names, for the common ones (`PRODUCT_*` in
+/// Windows' SDK).
+pub fn sku_name(n: u32) -> Option<&'static str> {
+    Some(match n {
+        1 => "Ultimate",
+        2 => "Home Basic",
+        3 => "Home Premium",
+        4 => "Enterprise",
+        6 => "Business",
+        7 => "Server Standard",
+        8 => "Server Datacenter",
+        10 => "Server Enterprise",
+        11 => "Starter",
+        27 => "Enterprise N",
+        28 => "Ultimate N",
+        48 => "Pro",
+        49 => "Pro N",
+        72 => "Enterprise Evaluation",
+        98 => "Home N",
+        99 => "Home China",
+        100 => "Home Single Language",
+        101 => "Home",
+        103 => "Pro with Media Center",
+        121 => "Education",
+        122 => "Education N",
+        125 => "Enterprise LTSC",
+        126 => "Enterprise LTSC N",
+        161 => "Pro for Workstations",
+        162 => "Pro for Workstations N",
+        164 => "Pro Education",
+        171 => "Enterprise G",
+        175 => "Enterprise multi-session",
+        188 => "IoT Enterprise",
+        191 => "IoT Enterprise LTSC",
+        _ => return None,
+    })
+}
+
