@@ -2569,4 +2569,11 @@ impl System for Win32System {
         verify(&h, &parts, expected, false)?;
         file_sddl(&h)
     }
+
+    fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()> {
+        let parts = Parts::of(path)?;
+        let h = reach(&parts, &SETTING_RULE)?;
+        verify(&h, &parts, expected, false)?;
+        set_file_sddl(&h, sddl)
+    }
 }
