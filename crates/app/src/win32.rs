@@ -1846,6 +1846,12 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         file_version(path)
     }
 
+    fn code_pages(&self) -> (u32, u32) {
+        use windows_sys::Win32::Globalization::{GetACP, GetOEMCP};
+        // SAFETY: no arguments.
+        unsafe { (GetACP(), GetOEMCP()) }
+    }
+
     fn wmi(
         &self,
         namespace: &str,
