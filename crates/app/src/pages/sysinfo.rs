@@ -926,6 +926,43 @@ mod tests {
         assert!(text.contains(summary::READING), "{text}");
     }
 
+    /// Windows Update's times come on their own: the slow facts show without them, and
+    /// Windows Update taking too long says so on its rows alone.
+    #[test]
+    fn windows_update_doesnt_hold_back_the_slow_facts() {
+        let quick: Slot<OsFacts> = Slot::Read(Arc::new(OsFacts {
+            version: (10, 0, 26100),
+            ..OsFacts::default()
+        }));
+        let slow: Slot<OsSlow> = Slot::Read(Arc::new(OsSlow {
+            licenses: Ok(vec![]),
+            bitlocker: Ok(vec![]),
+            device_guard: Err(WmiError::Missing),
+            tpm: Err(WmiError::Missing),
+            hotfixes: Ok(vec![]),
+            membership: Err(WmiError::Missing),
+            antivirus: Ok(vec![]),
+            defender: Err(WmiError::Missing),
+            read_uptime_s: 0,
+        }));
+        let old = Instant::now()
+            .checked_sub(UPDATES_LIMIT * 2)
+            .expect("an old enough clock");
+        let updates: Slot<Result<UpdateTimes, WmiError>> = Slot::Reading(old);
+        let p = os::page(
+            quick.got(READ_LIMIT),
+            slow.got(WMI_LIMIT),
+            updates.got(UPDATES_LIMIT),
+            None,
+        );
+        let text = mcl_sysinfo::copy::page_text(&p, false);
+        assert!(text.contains("Installed updates: 0 updates"), "{text}");
+        assert!(
+            text.contains(&format!("Last checked: {}", summary::TIMED_OUT)),
+            "{text}"
+        );
+    }
+
     /// Each kind of drive letter gets the shell's stock icon for it (GENERIC_USES), a device
     /// its own icon, a class its class's.
     #[test]
