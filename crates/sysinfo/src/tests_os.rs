@@ -948,6 +948,7 @@ fn win11_more() -> Fake {
         "EnableFirewall",
         1,
     );
+    f.firewall_service = Some(true);
     let fw = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
     f.d(&format!(r"{fw}\DomainProfile"), "EnableFirewall", 1);
     f.d(&format!(r"{fw}\StandardProfile"), "EnableFirewall", 0);
@@ -1059,6 +1060,7 @@ fn the_os_page_shows_everything_windows_says_about_itself() {
         v("Security", "Defender signatures"),
         "1.421.123.0, 2 days old"
     );
+    assert_eq!(v("Security", "Firewall service"), "running");
     assert_eq!(v("Security", "Firewall, domain network"), "on");
     assert_eq!(v("Security", "Firewall, private network"), "off");
     assert_eq!(
