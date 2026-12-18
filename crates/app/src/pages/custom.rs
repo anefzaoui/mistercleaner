@@ -1,6 +1,7 @@
 //! Custom Clean: the Windows and Applications lists of what to clean, and the results panel.
 //! Positions are client-area pixels (the content area starts at x 106, y 60), measured from the
-//! reference screen (docs/spec/).
+//! reference screen (docs/spec/). Each program and Windows item a row names shows its own icon
+//! (appicons.rs, #87), in the group icons' column.
 
 use std::sync::Arc;
 
