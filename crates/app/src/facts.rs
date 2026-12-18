@@ -578,14 +578,15 @@ fn snap(r: Rect) -> Rect {
 }
 
 /// Draws `page` over `r` and handles its input. `icon` gives a category's 16 px icon by id;
-/// `item_icon` a listed item's own icon by its key (none until it has been read).
+/// `item_icon` what the shared icon layer (appicons.rs) needs to find a listed item's own icon,
+/// by the item's key.
 pub fn show(
     ui: &mut Ui,
     r: Rect,
     page: &Page,
     v: &mut View,
     icon: &dyn Fn(&str) -> Option<&'static crate::icons::Icon>,
-    item_icon: &mut dyn FnMut(&str) -> Option<egui::TextureHandle>,
+    item_icon: &dyn Fn(&str) -> Option<crate::appicons::Known>,
 ) -> Option<Asked> {
     let t = theme::get();
     let ctx = ui.ctx().clone();
@@ -1035,13 +1036,13 @@ pub fn show(
                 }
             }
             Paint::ItemIcon(rc, key) => {
-                if let Some(tex) = item_icon(key) {
-                    painter.image(
-                        tex.id(),
-                        snap(rc.translate(o.to_vec2())),
-                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
+                // Drawn whole or not at all, as the category icons are: the icon layer draws
+                // unclipped.
+                let at = snap(rc.translate(o.to_vec2()));
+                if let Some(k) = item_icon(key)
+                    && view.contains_rect(at)
+                {
+                    crate::appicons::draw(ui, &k, at);
                 }
             }
             Paint::HintMark(c) => hint_mark(&painter, to_screen(*c), t.text_dim),
