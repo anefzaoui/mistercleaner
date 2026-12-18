@@ -373,3 +373,23 @@ fn identity(h: &OwnedHandle) -> SysResult<Option<FileId>> {
         links: info.nNumberOfLinks,
     }))
 }
+
+/// `path` with its short (8.3) names made long (`GetLongPathNameW`), or as it is when Windows
+/// can't (a part missing).
+fn long_form(path: &Path) -> PathBuf {
+    use windows_sys::Win32::Storage::FileSystem::GetLongPathNameW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: a NUL-terminated path; `buf` holds `buf.len()` characters.
+        let n = unsafe { GetLongPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) }
+            as usize;
+        if n == 0 {
+            return path.to_owned();
+        }
+        if n < buf.len() {
+            return PathBuf::from(OsString::from_wide(&buf[..n]));
+        }
+        buf.resize(n, 0);
+    }
+}
