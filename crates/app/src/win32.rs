@@ -1371,6 +1371,59 @@ fn reg_in(
     reg_decode(kind, buf)
 }
 
+/// The names of a key's subkeys (`values` false) or values (true), 1024 at most.
+fn reg_names(view: mcl_sysinfo::os::View, key: &str, values: bool) -> Vec<String> {
+    use windows_sys::Win32::System::Registry::{
+        KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, RegEnumKeyExW, RegEnumValueW,
+    };
+    let access = if values {
+        KEY_QUERY_VALUE
+    } else {
+        KEY_ENUMERATE_SUB_KEYS
+    };
+    let Some(h) = reg_open(view, key, access) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    // A value's name is 16383 characters at most, a key's 255.
+    let mut buf = vec![0u16; 16384];
+    for i in 0..1024u32 {
+        let mut len = buf.len() as u32;
+        // SAFETY: an open key; `buf` holds `len` characters; nothing else is asked for.
+        let r = unsafe {
+            if values {
+                RegEnumValueW(
+                    h.0,
+                    i,
+                    buf.as_mut_ptr(),
+                    &mut len,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            } else {
+                RegEnumKeyExW(
+                    h.0,
+                    i,
+                    buf.as_mut_ptr(),
+                    &mut len,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            }
+        };
+        if r != 0 {
+            break;
+        }
+        let n = (len as usize).min(buf.len());
+        out.push(String::from_utf16_lossy(&buf[..n]));
+    }
+    out
+}
+
 // ---- Start-up (startup.rs, instance.rs): the access rule of the folders MCL makes, the mark the
 // installer looks for, the window coming forward, and what the log's first line says. ----
 
