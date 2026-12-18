@@ -113,21 +113,20 @@ enum Role {
     App,
 }
 
-/// The role `args` (the whole command line, the program first) asks for.
+/// The role `args` (the whole command line, the program first) asks for: chosen by the first
+/// argument alone, so what follows it (a restore point's description, say) never picks
+/// another. The crash monitor is always started with its switch first (`mcl_crash`'s client).
 fn role(args: &[String]) -> Role {
-    if cfg!(windows) && args.get(1).map(String::as_str) == Some("--measure") && args.len() >= 6 {
-        Role::Measure
-    } else if args.iter().skip(1).any(|a| a == CRASH_MONITOR) {
-        Role::CrashMonitor
-    } else if cfg!(windows) && args.get(1).map(String::as_str) == Some(RESTORE_POINT) {
-        Role::RestorePoint
-    } else if cfg!(all(windows, any(debug_assertions, feature = "dev")))
-        && args.get(1).map(String::as_str) == Some(DUMP_ICONS)
-        && args.len() >= 3
-    {
-        Role::DumpIcons
-    } else {
-        Role::App
+    match args.get(1).map(String::as_str) {
+        Some("--measure") if cfg!(windows) && args.len() >= 6 => Role::Measure,
+        Some(CRASH_MONITOR) => Role::CrashMonitor,
+        Some(RESTORE_POINT) if cfg!(windows) => Role::RestorePoint,
+        Some(DUMP_ICONS)
+            if cfg!(all(windows, any(debug_assertions, feature = "dev"))) && args.len() >= 3 =>
+        {
+            Role::DumpIcons
+        }
+        _ => Role::App,
     }
 }
 
@@ -298,11 +297,8 @@ mod tests {
             role(&line("--crash-monitor s --data d --parent 42")),
             Role::CrashMonitor
         );
-        // Anywhere on the command line, as MDM's monitor finds its argument.
-        assert_eq!(
-            role(&line("--section custom --crash-monitor")),
-            Role::CrashMonitor
-        );
+        // Only in the first place: the monitor is always started so.
+        assert_eq!(role(&line("--section custom --crash-monitor")), Role::App);
         // The icon dump: a developer's switch, in the first place, with its folder.
         let dump = if cfg!(all(windows, any(debug_assertions, feature = "dev"))) {
             Role::DumpIcons
@@ -324,5 +320,8 @@ mod tests {
         assert_eq!(role(&line("--restore-point Mister Cleaner")), helper);
         assert_eq!(role(&line("--restore-point")), helper);
         assert_eq!(role(&line("--section custom --restore-point x")), Role::App);
+        // A description that is another role's switch stays the helper's description.
+        assert_eq!(role(&line("--restore-point --crash-monitor")), helper);
+        assert_eq!(role(&line("--restore-point --dump-icons out")), helper);
     }
 }
