@@ -161,15 +161,56 @@ fn words(s: &str) -> Vec<String> {
         .collect()
 }
 
-/// The Uninstall entry of the program called `name`: the first whose name starts with all of
-/// `name`'s words ("VLC Media Player" is "VLC media player 3.0.20"; "7-Zip" is
-/// "7-Zip 23.01 (x64)"). None for a name too short to tell.
+/// Whether the words left after a program's name in an Uninstall entry's name say only which
+/// build it is: versions (`2025.9.0`, `v3`), architectures (`(x64)`, `x86`, `64-bit`) and
+/// locales (`en-US`). "Mullvad VPN" isn't a build of "Mullvad", nor "After Effects" of "Adobe".
+fn only_build(rest: &[String]) -> bool {
+    let digits = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit());
+    let letters2 = |w: &str| w.len() == 2 && w.chars().all(|c| c.is_ascii_alphabetic());
+    let mut i = 0;
+    while i < rest.len() {
+        let w = rest[i].as_str();
+        // A locale is a language and a region: `en us`.
+        if letters2(w) && rest.get(i + 1).is_some_and(|n| letters2(n)) {
+            i += 2;
+            continue;
+        }
+        let build = digits(w)
+            || w.strip_prefix('v').is_some_and(digits)
+            || matches!(
+                w,
+                "x64" | "x86" | "x32" | "amd64" | "arm64" | "ia64" | "win64" | "win32" | "bit"
+            );
+        if !build {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The Uninstall entry of the program called `name`: one whose name is `name` word for word,
+/// else one whose name is `name` followed only by its build ([`only_build`]: "VLC Media Player"
+/// is "VLC media player 3.0.20", "7-Zip" is "7-Zip 23.01 (x64)"). None for a name too short to
+/// tell, and for a name that is only the start of another program's ("CCleaner" isn't
+/// "CCleaner Browser"): that row gets our own icon, never a neighbour's.
 pub fn installed_as<'a>(installed: &'a [Installed], name: &str) -> Option<&'a Installed> {
     let want = words(name);
     if want.concat().len() < 3 {
         return None;
     }
-    installed.iter().find(|i| words(&i.name).starts_with(&want))
+    let rest = |i: &Installed| {
+        let w = words(&i.name);
+        w.starts_with(&want).then(|| w[want.len()..].to_vec())
+    };
+    installed
+        .iter()
+        .find(|i| rest(i).is_some_and(|r| r.is_empty()))
+        .or_else(|| {
+            installed
+                .iter()
+                .find(|i| rest(i).is_some_and(|r| only_build(&r)))
+        })
 }
 
 /// The kind of program an application is, for our own icon when the system has none of its own:
