@@ -152,7 +152,10 @@ mod tests {
                 .into_iter()
                 .map(|i| names[i])
                 .collect();
-            assert_eq!(sorted, ["Item 1", "Item 2", "Item 9", "Item 10", "Item 100"]);
+            assert_eq!(
+                sorted,
+                ["Item 1", "Item 2", "Item 9", "Item 10", "Item 100"]
+            );
         }
     }
 
