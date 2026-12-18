@@ -94,6 +94,8 @@ pub enum Stock {
     Key,
     /// The world: the internet.
     World,
+    /// A shield: security (an antivirus with no program file to read its icon from).
+    Shield,
 }
 
 impl Stock {
@@ -119,6 +121,7 @@ impl Stock {
             Stock::Key => 81,
             Stock::World => 13,
             Stock::Warning => 78,
+            Stock::Shield => 77,
         }
     }
 }
@@ -201,6 +204,11 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
          firmware names a device that Windows doesn't list at its address (turned off, or no \
          driver), so there is no device to take an icon from; the class's is the one Device \
          Manager shows for that kind",
+    ),
+    (
+        "System Info's antivirus without a program file",
+        "the shell's shield: Security Center names each product's program, but an old or \
+         broken product may name none, or a file that isn't there, leaving no icon to read",
     ),
 ];
 

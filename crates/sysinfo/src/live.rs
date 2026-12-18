@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 pub struct Live {
     /// Seconds since Windows started.
     pub uptime_s: Option<u64>,
+    /// When it was sampled, in seconds since 1970 (UTC): what ages ("3 hours ago") count to.
+    pub now: Option<i64>,
     pub memory: Option<Memory>,
     pub volumes: Vec<Volume>,
     /// Each logical processor's load, % (its `\Processor Information` instance name).

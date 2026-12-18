@@ -136,7 +136,7 @@ pub fn render(
                     let label = get(Piece::Label(s, i));
                     let value = get(Piece::Value(s, i)).map(|(v, whole)| {
                         if hide_private && row.private {
-                            (HIDDEN.to_string(), true)
+                            (row.hidden_value(), true)
                         } else {
                             (v, whole)
                         }
@@ -287,7 +287,7 @@ pub fn masked(page: &Page) -> Page {
     for sec in &mut out.sections {
         for item in &mut sec.items {
             match item {
-                Item::Row(r) if r.private => r.value = HIDDEN.to_string(),
+                Item::Row(r) if r.private => r.value = r.hidden_value(),
                 Item::Row(_) => {}
                 Item::Chips(c) => {
                     for chip in c.chips.iter_mut().filter(|c| c.private) {

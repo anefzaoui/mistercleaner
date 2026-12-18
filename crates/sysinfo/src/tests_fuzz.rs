@@ -238,3 +238,24 @@ fn odd_wmi_answers_never_panic() {
         let _ = r["Description"].text().as_deref().map(os::channel_of);
     }
 }
+
+#[test]
+fn random_dates_volume_lists_and_package_names_never_panic() {
+    use crate::os_more::*;
+    let mut rng = Rng(0x5EED_0007);
+    let chars = [
+        '0', '1', '9', '2', '+', '-', '.', '(', ')', '%', '3', 'A', ':', 'é', '_', 'x',
+    ];
+    for _ in 0..5000 {
+        let n = rng.below(30);
+        let s: String = (0..n).map(|_| chars[rng.below(chars.len())]).collect();
+        let _ = wmi_time(&s);
+        let _ = restore_drives(std::slice::from_ref(&s));
+        let _ = package_version(&s, "x");
+        let _ = newest_version(std::slice::from_ref(&s));
+        let bytes: Vec<u8> = (0..rng.below(12)).map(|_| rng.next() as u8).collect();
+        let _ = filetime_bytes(&bytes);
+        let _ = ole_date(f64::from_bits(rng.next()));
+        let _ = antivirus_text(rng.next() as i64);
+    }
+}

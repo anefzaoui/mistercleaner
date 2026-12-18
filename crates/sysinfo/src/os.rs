@@ -25,6 +25,8 @@ use crate::cpu::RegValue;
 pub enum View {
     Native,
     Wow32,
+    /// HKEY_CURRENT_USER: the signed-in user's own settings (the system's view).
+    User,
 }
 
 /// A WMI property's value.
@@ -187,6 +189,24 @@ pub trait OsSystem {
     fn uptime_ms(&self) -> u64;
     /// A moment (seconds since 1970, UTC) in local time.
     fn local(&self, unix: i64) -> Option<Stamp>;
+    /// Whether the firmware has the ACPI table `sig` (`MSDM`: a Windows key in the firmware);
+    /// its contents are never read.
+    fn acpi_table(&self, sig: [u8; 4]) -> Option<bool>;
+    /// A file's version ("10.0.19041.1"); none when the file isn't there or has none.
+    fn file_version(&self, path: &str) -> Option<String>;
+    /// The ANSI and OEM code pages.
+    fn code_pages(&self) -> (u32, u32);
+    /// The user's country or region, by its name.
+    fn region(&self) -> Option<String>;
+    /// The active power plan's name.
+    fn power_plan(&self) -> Option<String>;
+    /// Windows Update's last successful check and install (its COM object). It has no time
+    /// limit of its own: it is read on a thread of its own, the page's limit applying.
+    fn update_times(&self) -> Result<crate::os_more::UpdateTimes, WmiError>;
+    /// Whether the service `name` is running (the service manager); none when it can't say.
+    fn service_running(&self, name: &str) -> Option<bool>;
+    /// Hibernation as the power manager has it: possible on this PC, and on (its file there).
+    fn hibernation(&self) -> Option<(bool, bool)>;
     /// A WMI query in `namespace` (`root\cimv2`), with a time limit.
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError>;
     /// A WMI method that only reads (Win32_Tpm's `IsReady`), on the object at `path`.
@@ -235,6 +255,8 @@ pub struct OsFacts {
     /// When Windows was installed, or last upgraded to a new version (10 and 11 reset it), and
     /// the earliest install the upgrades remember.
     pub installed: Option<Stamp>,
+    /// The same, in seconds since 1970: for the time since.
+    pub installed_at: Option<i64>,
     pub first_installed: Option<Stamp>,
     /// When Windows last started (now less the time it has run).
     pub started: Option<Stamp>,
@@ -274,6 +296,8 @@ pub struct OsFacts {
     pub developer_mode: Option<u32>,
     /// What waits for a restart.
     pub pending: Vec<&'static str>,
+    /// The rest: security, servicing, languages, platforms, power and recovery.
+    pub more: crate::os_more::More,
 }
 
 impl OsFacts {
@@ -564,6 +588,7 @@ pub fn read(sys: &impl OsSystem) -> OsFacts {
         build_lab: text(sys, n, CV, "BuildLabEx").or_else(|| text(sys, n, CV, "BuildLab")),
         installation_type: text(sys, n, CV, "InstallationType"),
         installed: installed.and_then(|t| sys.local(t)),
+        installed_at: installed,
         first_installed: first.and_then(|t| sys.local(t)),
         started: started.and_then(|t| sys.local(t)),
         registered_owner: text(sys, n, CV, "RegisteredOwner"),
@@ -634,6 +659,7 @@ pub fn read(sys: &impl OsSystem) -> OsFacts {
             "AllowDevelopmentWithoutDevLicense",
         ),
         pending: pending(sys),
+        more: crate::os_more::read(sys),
     }
 }
 
@@ -652,6 +678,15 @@ pub struct License {
     pub channel: Option<String>,
     /// The key's last five characters: identifying.
     pub partial_key: Option<String>,
+    /// An evaluation's end (Windows 8 on), in seconds since 1970 and in local time.
+    pub eval_end: Option<i64>,
+    pub eval_end_local: Option<Stamp>,
+    /// A KMS client's server: the one set ("kms.example:1688") and the one found in DNS.
+    pub kms: Option<String>,
+    pub kms_found: Option<String>,
+    /// Minutes between a KMS client's renewals, and between its tries while not activated.
+    pub renewal_minutes: Option<i64>,
+    pub retry_minutes: Option<i64>,
 }
 
 /// A volume's BitLocker state (`Win32_EncryptableVolume`). Recovery keys are never read.
@@ -712,6 +747,9 @@ pub struct Membership {
     pub in_domain: Option<bool>,
     pub workgroup: Option<String>,
     pub managed_page_file: Option<bool>,
+    /// A hypervisor runs under Windows (Hyper-V, or Windows in a virtual machine; Windows 8
+    /// on).
+    pub hypervisor: Option<bool>,
 }
 
 /// Everything WMI gives the page: each part read, or why not.
@@ -723,6 +761,10 @@ pub struct OsSlow {
     pub tpm: Result<Option<Tpm>, WmiError>,
     pub hotfixes: Result<Vec<Hotfix>, WmiError>,
     pub membership: Result<Option<Membership>, WmiError>,
+    pub antivirus: Result<Vec<crate::os_more::Antivirus>, WmiError>,
+    pub defender: Result<Option<crate::os_more::Defender>, WmiError>,
+    /// Seconds since Windows started when this was read: a grace period counts down from it.
+    pub read_uptime_s: u64,
 }
 
 /// Windows' own licence application id (the other products are Office and the like).
@@ -731,10 +773,18 @@ const WINDOWS_APP: &str = "55c92734-d682-4d71-983e-d6ec3f16059f";
 /// The WMI namespaces and queries the page makes, by name: every one only reads. Never
 /// `Win32_Product` (a test holds it).
 pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
+    let kms = "KeyManagementServiceMachine, KeyManagementServicePort, DiscoveredKeyManagementServiceMachineName, DiscoveredKeyManagementServiceMachinePort, VLRenewalInterval, VLActivationInterval";
     let licence_props = if build >= 9200 {
-        "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey, ProductKeyChannel"
+        format!(
+            "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey, ProductKeyChannel, EvaluationEndDate, {kms}"
+        )
     } else {
-        "Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey"
+        format!("Name, Description, LicenseStatus, GracePeriodRemaining, PartialProductKey, {kms}")
+    };
+    let membership = if build >= 9200 {
+        "SELECT Domain, PartOfDomain, Workgroup, AutomaticManagedPagefile, HypervisorPresent FROM Win32_ComputerSystem"
+    } else {
+        "SELECT Domain, PartOfDomain, Workgroup, AutomaticManagedPagefile FROM Win32_ComputerSystem"
     };
     [
         (
@@ -764,12 +814,7 @@ pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
             r"root\cimv2",
             "SELECT HotFixID, Description, InstalledOn FROM Win32_QuickFixEngineering".into(),
         ),
-        (
-            "membership",
-            r"root\cimv2",
-            "SELECT Domain, PartOfDomain, Workgroup, AutomaticManagedPagefile FROM Win32_ComputerSystem"
-                .into(),
-        ),
+        ("membership", r"root\cimv2", membership.into()),
     ]
 }
 
@@ -795,6 +840,17 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             .take(16)
             .map(|r| {
                 let description = get(r, "Description").and_then(Wmi::text);
+                let eval_end = get(r, "EvaluationEndDate")
+                    .and_then(Wmi::text)
+                    .and_then(|t| crate::os_more::wmi_time(&t));
+                // "kms.example:1688": a server, with its port when one is set.
+                let server = |name: &str, port: &str| {
+                    let machine = get(r, name).and_then(Wmi::text)?;
+                    Some(match get(r, port).and_then(Wmi::int).filter(|&p| p > 0) {
+                        Some(p) => format!("{machine}:{p}"),
+                        None => machine,
+                    })
+                };
                 License {
                     name: get(r, "Name").and_then(Wmi::text),
                     channel: get(r, "ProductKeyChannel")
@@ -804,6 +860,15 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
                     status: get(r, "LicenseStatus").and_then(Wmi::int),
                     grace_minutes: get(r, "GracePeriodRemaining").and_then(Wmi::int),
                     partial_key: get(r, "PartialProductKey").and_then(Wmi::text),
+                    eval_end,
+                    eval_end_local: eval_end.and_then(|t| sys.local(t)),
+                    kms: server("KeyManagementServiceMachine", "KeyManagementServicePort"),
+                    kms_found: server(
+                        "DiscoveredKeyManagementServiceMachineName",
+                        "DiscoveredKeyManagementServiceMachinePort",
+                    ),
+                    renewal_minutes: get(r, "VLRenewalInterval").and_then(Wmi::int),
+                    retry_minutes: get(r, "VLActivationInterval").and_then(Wmi::int),
                 }
             })
             .collect()
@@ -873,8 +938,16 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             in_domain: get(r, "PartOfDomain").and_then(Wmi::bool),
             workgroup: get(r, "Workgroup").and_then(Wmi::text),
             managed_page_file: get(r, "AutomaticManagedPagefile").and_then(Wmi::bool),
+            hypervisor: get(r, "HypervisorPresent").and_then(Wmi::bool),
         })
     });
+    // Security Center is on client editions; Defender's WMI from Windows 8 on.
+    let antivirus = crate::os_more::read_antivirus(sys);
+    let defender = if build >= 9200 {
+        crate::os_more::read_defender(sys)
+    } else {
+        Err(WmiError::Missing)
+    };
     OsSlow {
         licenses,
         bitlocker,
@@ -882,6 +955,9 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
         tpm,
         hotfixes,
         membership,
+        antivirus,
+        defender,
+        read_uptime_s: sys.uptime_ms() / 1000,
     }
 }
 
@@ -1125,6 +1201,9 @@ fn windows(f: &OsFacts) -> Section {
                 "Windows' internal version number: 6.1 is Windows 7, 10.0 is Windows 10 and 11.",
             ),
         )
+        .row(row("HAL", f.more.hal.clone(), "Windows doesn't say").hint(
+            "The hardware abstraction layer: the part of Windows between its kernel and the board.",
+        ))
         .row(Row::new("Architecture", arch))
         .row(row("Edition", f.edition_id.clone(), "Windows doesn't say"))
         .row(
@@ -1142,7 +1221,10 @@ fn windows(f: &OsFacts) -> Section {
         .row(
             row(
                 "Product type",
-                f.product_type.map(|t| format!("{t} (0x{t:X})")),
+                f.product_type.map(|t| match crate::os_more::sku_name(t) {
+                    Some(name) => format!("{t} (0x{t:X}): {name}"),
+                    None => format!("{t} (0x{t:X})"),
+                }),
                 "Windows doesn't say",
             )
             .hint("Windows' own number for its edition (GetProductInfo)."),
@@ -1169,7 +1251,11 @@ fn started(f: &OsFacts, now: Option<&Live>) -> Section {
     let mut s = Section::new("Installed and started")
         .row(row(
             "Installed",
-            f.installed.map(|t| t.text()),
+            crate::os_more::when(
+                f.installed,
+                f.installed_at,
+                crate::os_more::now_of(&f.more, now),
+            ),
             "Windows doesn't say",
         ).hint(
             "When Windows was installed, or last moved to a new version (Windows 10 and 11 reset this date with each yearly update).",
@@ -1231,7 +1317,7 @@ fn started(f: &OsFacts, now: Option<&Live>) -> Section {
     s
 }
 
-fn licence(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+fn licence(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
     let windows = |s: &OsSlow| -> Option<License> {
         s.licenses
             .as_ref()
@@ -1260,7 +1346,14 @@ fn licence(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
             .row(private_row("Partial product key", l.partial_key.as_ref().map(|k| format!("...-{k}")), "not reported").hint(
                 "The key's last five characters only: Mister Cleaner never reads the whole key.",
             ));
+        if let Some(sl) = slow.get() {
+            for r in crate::os_more::licence_rows(l, sl, now, crate::os_more::now_of(&f.more, now))
+            {
+                s = s.row(r);
+            }
+        }
     }
+    s = s.row(crate::os_more::firmware_key_row(&f.more));
     s.row(
         private_row("Product ID", f.product_id.clone(), "Windows doesn't say")
             .hint("Windows' install number (not the product key)."),
@@ -1317,7 +1410,7 @@ const CI_TESTSIGN: u32 = 0x02;
 const CI_DEBUGMODE: u32 = 0x80;
 const CI_HVCI_KMCI_ENABLED: u32 = 0x400;
 
-fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
+fn security(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
     let mut s = Section::new("Security");
     s = s.row(
         match f.secure_boot {
@@ -1550,46 +1643,60 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
         "Kernel debugging",
         if ci & CI_DEBUGMODE != 0 { "on" } else { "off" },
     ));
-    s.row(match f.developer_mode {
+    s = s.row(match f.developer_mode {
         Some(1) => Row::new("Developer Mode", "on"),
         _ if f.win10() => Row::new("Developer Mode", "off"),
         _ => Row::missing("Developer Mode", "not available before Windows 10"),
-    })
+    });
+    let at = crate::os_more::now_of(&f.more, now);
+    for r in crate::os_more::security_rows(&f.more, slow, f.win7(), at) {
+        s = s.row(r);
+    }
+    s
 }
 
 fn language(f: &OsFacts) -> Section {
     let l = &f.locales;
+    // A locale names a country ("French (France)"): hidden with the region and the keyboard
+    // layouts, its language left.
+    let locale = |label: &str, v: Option<String>| match v {
+        Some(v) if !v.is_empty() => {
+            let masked = crate::os_more::locale_hidden(&v);
+            Row::new(label, v).private_as(masked)
+        }
+        _ => Row::missing(label, "Windows doesn't say"),
+    };
     let mut s = Section::new("Language and time")
         .row(
-            row(
+            locale(
                 "Display language",
                 l.ui_user.clone().or(l.ui_system.clone()),
-                "Windows doesn't say",
             )
             .hint("The language Windows' menus and messages are in."),
         )
-        .row(row(
-            "Windows' install language",
-            l.ui_system.clone(),
-            "Windows doesn't say",
-        ))
+        .row(locale("Windows' install language", l.ui_system.clone()))
         .row(
-            row("Regional format", l.user.clone(), "Windows doesn't say")
+            locale("Regional format", l.user.clone())
                 .hint("How dates, times and numbers are written for this user."),
         )
         .row(
-            row("System locale", l.system.clone(), "Windows doesn't say")
+            locale("System locale", l.system.clone())
                 .hint("The language older, non-Unicode programs use."),
         );
-    s = s.row(if l.keyboards.is_empty() {
-        Row::missing("Keyboard layouts", "Windows doesn't say")
-    } else {
-        Row::new("Keyboard layouts", l.keyboards.join("; "))
-    });
+    s = s.row(crate::os_more::keyboard_row(&l.keyboards, &f.more));
+    for r in crate::os_more::language_rows(&f.more) {
+        s = s.row(r);
+    }
     s = s.row(match &f.zone {
         Some(z) => {
             let name = f.zone_display.clone().unwrap_or_else(|| z.key.clone());
-            Row::new("Time zone", name)
+            // Its cities name countries ("Tokyo, Osaka"): hidden with the region, its offset
+            // left.
+            Row::new("Time zone", name).private_as(format!(
+                "{} {}",
+                utc_offset(z.bias),
+                crate::copy::HIDDEN
+            ))
         }
         None => Row::missing("Time zone", "Windows doesn't say"),
     });
@@ -1654,7 +1761,7 @@ fn folders(f: &OsFacts) -> Section {
         .row(row("System drive", drive, "Windows doesn't say"))
 }
 
-fn runtimes(f: &OsFacts) -> Section {
+fn runtimes(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
     let list = |label: &str, v: &[String], none: &str| {
         if v.is_empty() {
             Row::new(label, none)
@@ -1662,7 +1769,7 @@ fn runtimes(f: &OsFacts) -> Section {
             Row::new(label, v.join(", "))
         }
     };
-    Section::new("Runtimes")
+    let mut s = Section::new("Runtimes")
         .row(
             list(".NET Framework", &f.dotnet, "none found")
                 .hint("The older .NET many Windows programs need; Windows includes it."),
@@ -1674,7 +1781,11 @@ fn runtimes(f: &OsFacts) -> Section {
         .row(
             list("PowerShell", &f.powershell, "none found")
                 .hint("Windows' command shell for scripts."),
-        )
+        );
+    for r in crate::os_more::platform_rows(&f.more, slow, f.version) {
+        s = s.row(r);
+    }
+    s
 }
 
 fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
@@ -1711,8 +1822,17 @@ fn page_files(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section
     s
 }
 
-fn updates(slow: Got<'_, OsSlow>) -> Section {
+fn updates(
+    f: &OsFacts,
+    slow: Got<'_, OsSlow>,
+    times: Got<'_, Result<crate::os_more::UpdateTimes, WmiError>>,
+    now: Option<&Live>,
+) -> Section {
     let mut s = Section::new("Updates");
+    let at = crate::os_more::now_of(&f.more, now);
+    for r in crate::os_more::update_rows(&f.more, times, at) {
+        s = s.row(r);
+    }
     match slow.get().map(|s| &s.hotfixes) {
         Some(Ok(list)) => {
             s = s.row(Row::new(
@@ -1778,20 +1898,27 @@ fn running(now: Option<&Live>) -> Section {
     }
 }
 
-/// The Operating System page: quick facts `f`, WMI's `slow` ones and the live values `now`.
-pub fn page(f: Got<'_, OsFacts>, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Page {
+/// The Operating System page: quick facts `f`, WMI's `slow` ones, Windows Update's `times`
+/// (read on their own) and the live values `now`.
+pub fn page(
+    f: Got<'_, OsFacts>,
+    slow: Got<'_, OsSlow>,
+    times: Got<'_, Result<crate::os_more::UpdateTimes, WmiError>>,
+    now: Option<&Live>,
+) -> Page {
     let sections = match f.get() {
         Some(f) => vec![
             windows(f),
             started(f, now),
-            licence(f, slow),
+            licence(f, slow, now),
             owner(f, slow),
-            security(f, slow),
+            security(f, slow, now),
             language(f),
             folders(f),
-            runtimes(f),
+            runtimes(f, slow),
             page_files(f, slow, now),
-            updates(slow),
+            crate::os_more::power_section(&f.more),
+            updates(f, slow, times, now),
             running(now),
         ],
         None => vec![

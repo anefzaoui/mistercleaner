@@ -1124,6 +1124,10 @@ impl LiveReader {
             page_files: live_page_files(),
             volumes: live_volumes(&mut self.not_ready),
             battery: live_battery(),
+            now: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs() as i64),
             ..Live::default()
         };
         // Clocks and loads.
@@ -1314,16 +1318,18 @@ fn firmware_kind() -> mcl_sysinfo::board::Firmware {
 
 /// A key under HKEY_LOCAL_MACHINE opened in a registry view for `access`, closed when dropped.
 fn reg_open(view: mcl_sysinfo::os::View, key: &str, access: u32) -> Option<RegKeyHandle> {
+    use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
     use windows_sys::Win32::System::Registry::{KEY_WOW64_32KEY, KEY_WOW64_64KEY, RegOpenKeyExW};
-    let flag = match view {
-        mcl_sysinfo::os::View::Native => KEY_WOW64_64KEY,
-        mcl_sysinfo::os::View::Wow32 => KEY_WOW64_32KEY,
+    let (root, flag) = match view {
+        mcl_sysinfo::os::View::Native => (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        mcl_sysinfo::os::View::Wow32 => (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        mcl_sysinfo::os::View::User => (HKEY_CURRENT_USER, KEY_WOW64_64KEY),
     };
     let path = wide(key);
     let mut h: HKEY = std::ptr::null_mut();
     // SAFETY: `path` is NUL-terminated and outlives the call; `h` receives the opened key,
     // which RegKeyHandle closes.
-    let r = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, path.as_ptr(), 0, access | flag, &mut h) };
+    let r = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, access | flag, &mut h) };
     (r == 0).then_some(RegKeyHandle(h))
 }
 
@@ -1530,6 +1536,46 @@ fn computer_name(kind: i32) -> Option<String> {
 
 /// What the Operating System page asks Windows (mcl-sysinfo's os.rs).
 pub struct OsWin;
+
+/// A file's version from its version resource ("10.0.19041.1"); none when the file isn't
+/// there or has none.
+fn file_version(path: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+    let name = wide(path);
+    // SAFETY: a NUL-terminated name; asks for the resource's size only.
+    let len = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), std::ptr::null_mut()) };
+    if len == 0 || len > 1 << 20 {
+        return None;
+    }
+    let mut data = vec![0u8; len as usize];
+    // SAFETY: `data` is `len` bytes long and outlives the call.
+    if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, len, data.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let root = wide("\\");
+    let mut at: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut size = 0u32;
+    // SAFETY: the resource read above; `at` receives a pointer into it.
+    if unsafe { VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut at, &mut size) } == 0
+        || at.is_null()
+        || (size as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+    {
+        return None;
+    }
+    // The pointer is inside `data` (VerQueryValueW's contract), checked for its size; read
+    // unaligned, as a resource gives no alignment promise.
+    let offset = (at as usize).checked_sub(data.as_ptr() as usize)?;
+    if offset + std::mem::size_of::<VS_FIXEDFILEINFO>() > data.len() {
+        return None;
+    }
+    // SAFETY: in bounds of `data` (checked above); VS_FIXEDFILEINFO is plain data.
+    let info: VS_FIXEDFILEINFO = unsafe { std::ptr::read_unaligned(at.cast()) };
+    let (ms, ls) = (info.dwFileVersionMS, info.dwFileVersionLS);
+    (info.dwSignature == 0xFEEF04BD)
+        .then(|| format!("{}.{}.{}.{}", ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF))
+}
 
 impl mcl_sysinfo::os::OsSystem for OsWin {
     fn version(&self) -> (u32, u32, u32) {
@@ -1781,6 +1827,133 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
             hour: local.wHour as u8,
             minute: local.wMinute as u8,
         })
+    }
+
+    fn acpi_table(&self, sig: [u8; 4]) -> Option<bool> {
+        use windows_sys::Win32::Foundation::{ERROR_NOT_FOUND, GetLastError};
+        use windows_sys::Win32::System::SystemInformation::GetSystemFirmwareTable;
+        // The provider as Windows spells it ('ACPI'), the table by its signature in memory
+        // order. Asks for the size only: the table's contents (a key) are never read.
+        let acpi = u32::from_be_bytes(*b"ACPI");
+        // SAFETY: no buffer, a zero size: the call only answers how big the table is.
+        let len = unsafe {
+            GetSystemFirmwareTable(acpi, u32::from_le_bytes(sig), std::ptr::null_mut(), 0)
+        };
+        if len > 0 {
+            return Some(true);
+        }
+        // SAFETY: reads this thread's last error, right after the call.
+        (unsafe { GetLastError() } == ERROR_NOT_FOUND).then_some(false)
+    }
+
+    fn file_version(&self, path: &str) -> Option<String> {
+        file_version(path)
+    }
+
+    fn code_pages(&self) -> (u32, u32) {
+        use windows_sys::Win32::Globalization::{GetACP, GetOEMCP};
+        // SAFETY: no arguments.
+        unsafe { (GetACP(), GetOEMCP()) }
+    }
+
+    fn region(&self) -> Option<String> {
+        use windows_sys::Win32::Globalization::{
+            GEO_FRIENDLYNAME, GEOCLASS_NATION, GetGeoInfoW, GetUserGeoID,
+        };
+        // SAFETY: a class constant; answers the user's nation's id, or GEOID_NOT_AVAILABLE.
+        let id = unsafe { GetUserGeoID(GEOCLASS_NATION as _) };
+        if id == -1 {
+            return None;
+        }
+        // SAFETY: a buffer of `n` UTF-16 units; the call writes at most that, NUL included.
+        text_from(128, |p, n| unsafe {
+            GetGeoInfoW(id, GEO_FRIENDLYNAME as _, p, n as i32, 0) as i64
+        })
+    }
+
+    fn power_plan(&self) -> Option<String> {
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::System::Power::{PowerGetActiveScheme, PowerReadFriendlyName};
+        let mut guid: *mut windows_sys::core::GUID = std::ptr::null_mut();
+        // SAFETY: the system's power settings (null); `guid` receives a GUID Windows allocates,
+        // freed below with LocalFree.
+        if unsafe { PowerGetActiveScheme(std::ptr::null_mut(), &mut guid) } != 0 || guid.is_null() {
+            return None;
+        }
+        /// Frees the GUID PowerGetActiveScheme allocated.
+        struct Freed(*mut windows_sys::core::GUID);
+        impl Drop for Freed {
+            fn drop(&mut self) {
+                // SAFETY: allocated by PowerGetActiveScheme, freed once.
+                unsafe { LocalFree(self.0.cast()) };
+            }
+        }
+        let guid = Freed(guid);
+        text_from(256, |p, n| {
+            let mut size = n * 2;
+            // SAFETY: the plan's GUID; a buffer of `size` bytes; the plan's own name (no
+            // subgroup or setting).
+            let r = unsafe {
+                PowerReadFriendlyName(
+                    std::ptr::null_mut(),
+                    guid.0,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    p.cast(),
+                    &mut size,
+                )
+            };
+            if r == 0 { i64::from(size / 2) } else { 0 }
+        })
+    }
+
+    fn service_running(&self, name: &str) -> Option<bool> {
+        use windows_sys::Win32::System::Services::{
+            CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
+            SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS,
+        };
+        /// Closes a service manager or service handle when dropped.
+        struct Sc(windows_sys::Win32::System::Services::SC_HANDLE);
+        impl Drop for Sc {
+            fn drop(&mut self) {
+                // SAFETY: a handle the service manager gave, closed once.
+                unsafe { CloseServiceHandle(self.0) };
+            }
+        }
+        let name = wide(name);
+        // SAFETY: this PC's service manager, asked only to connect (no administrator needed).
+        let manager =
+            unsafe { OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT) };
+        if manager.is_null() {
+            return None;
+        }
+        let manager = Sc(manager);
+        // SAFETY: a NUL-terminated name; asks for the service's status only.
+        let service = unsafe { OpenServiceW(manager.0, name.as_ptr(), SERVICE_QUERY_STATUS) };
+        if service.is_null() {
+            return None;
+        }
+        let service = Sc(service);
+        // SAFETY: plain data, zero is valid.
+        let mut status: SERVICE_STATUS = unsafe { std::mem::zeroed() };
+        // SAFETY: an open service handle and room for its status.
+        let ok = unsafe { QueryServiceStatus(service.0, &mut status) };
+        (ok != 0).then_some(status.dwCurrentState == SERVICE_RUNNING)
+    }
+
+    fn hibernation(&self) -> Option<(bool, bool)> {
+        use windows_sys::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
+        // SAFETY: plain data, zero is valid.
+        let mut caps: SYSTEM_POWER_CAPABILITIES = unsafe { std::mem::zeroed() };
+        // SAFETY: room for the power manager's capabilities.
+        let ok = unsafe { GetPwrCapabilities(&mut caps) };
+        // Copied out before use (the structure is packed on some targets).
+        let (s4, file) = (caps.SystemS4, caps.HiberFilePresent);
+        ok.then_some((s4, file))
+    }
+
+    fn update_times(&self) -> Result<mcl_sysinfo::os_more::UpdateTimes, mcl_sysinfo::os::WmiError> {
+        wmi::update_times()
     }
 
     fn wmi(
@@ -2146,6 +2319,44 @@ mod wmi {
                 }
             }
             Ok(rows)
+        })
+    }
+
+    /// Windows Update's last successful check and install, from its own COM object
+    /// (`IAutomaticUpdates2::Results`): its dates (UTC) become plain numbers inside the COM
+    /// scope.
+    pub fn update_times() -> Result<mcl_sysinfo::os_more::UpdateTimes, WmiError> {
+        use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+        use windows::Win32::System::UpdateAgent::{AutomaticUpdates, IAutomaticUpdates2};
+        use windows::Win32::System::Variant::VT_DATE;
+        on_com(|| {
+            // SAFETY: a COM call with a known class and interface.
+            let au: IAutomaticUpdates2 =
+                unsafe { CoCreateInstance(&AutomaticUpdates, None, CLSCTX_INPROC_SERVER) }
+                    .map_err(fail)?;
+            // SAFETY: COM calls on a live object; each VARIANT is cleared when dropped.
+            let results = unsafe { au.Results() }.map_err(fail)?;
+            let date = |v: windows::core::Result<VARIANT>| -> Option<i64> {
+                let v = v.ok()?;
+                // SAFETY: the VARIANT's type is checked before its date is read.
+                let d = unsafe {
+                    (v.Anonymous.Anonymous.vt == VT_DATE)
+                        .then(|| v.Anonymous.Anonymous.Anonymous.date)
+                }?;
+                mcl_sysinfo::os_more::ole_date(d)
+            };
+            // SAFETY: COM calls on a live object.
+            let (checked, installed) = unsafe {
+                (
+                    date(results.LastSearchSuccessDate()),
+                    date(results.LastInstallationSuccessDate()),
+                )
+            };
+            Ok(mcl_sysinfo::os_more::UpdateTimes {
+                checked,
+                installed,
+                ..Default::default()
+            })
         })
     }
 
@@ -5786,7 +5997,7 @@ pub mod icon {
             SIID_APPLICATION, SIID_DOCNOASSOC, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET,
             SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_IMAGEFILES, SIID_KEY,
             SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS,
-            SIID_USERS, SIID_WARNING, SIID_WORLD,
+            SIID_SHIELD, SIID_USERS, SIID_WARNING, SIID_WORLD,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
@@ -6040,6 +6251,7 @@ pub mod icon {
             assert_eq!(Stock::ImageFiles.siid(), SIID_IMAGEFILES);
             assert_eq!(Stock::Key.siid(), SIID_KEY);
             assert_eq!(Stock::World.siid(), SIID_WORLD);
+            assert_eq!(Stock::Shield.siid(), SIID_SHIELD);
             assert_eq!(Stock::Network.siid(), SIID_MYNETWORK);
             assert_eq!(Stock::Application.siid(), SIID_APPLICATION);
             assert_eq!(Stock::DriveRemovable.siid(), SIID_DRIVEREMOVE);
@@ -7604,5 +7816,64 @@ mod tests {
         );
         assert!(live_perf().is_some_and(|p| p.processes > 0));
         let _ = live_page_files();
+        // The rest of the Operating System page: a file's version, code pages, the power plan,
+        // the firmware's tables answered (yes or no, never the key), the user's registry.
+        let system = OsWin.system_dir().expect("the system folder");
+        let kernel = OsWin
+            .file_version(&format!(r"{system}\kernel32.dll"))
+            .expect("kernel32's version");
+        // Its major and minor numbers may be Windows' compatibility answer (6.2) for a program
+        // without a manifest, as this test is; four numbers either way.
+        assert_eq!(kernel.split('.').count(), 4, "{kernel}");
+        assert_eq!(
+            OsWin.file_version(&format!(r"{system}\no-such-file.dll")),
+            None
+        );
+        let (ansi, oem) = OsWin.code_pages();
+        assert!(ansi > 0 && oem > 0);
+        assert!(OsWin.acpi_table(*b"MSDM").is_some());
+        assert!(OsWin.power_plan().is_some());
+        assert!(
+            !OsWin
+                .value_names(mcl_sysinfo::os::View::User, r"Control Panel\Desktop")
+                .is_empty(),
+            "the user's own registry"
+        );
+    }
+
+    /// Windows Update's COM object: asked on threads of their own, its answer (or error)
+    /// dropped after each thread's COM scope ended, as WMI's are (the COM-scope rule).
+    #[test]
+    fn windows_update_times_outlive_their_com_scope() {
+        use mcl_sysinfo::os::OsSystem;
+        for _ in 0..3 {
+            let got = std::thread::spawn(|| OsWin.update_times())
+                .join()
+                .expect("no panic");
+            match got {
+                Ok(t) => {
+                    if let Some(c) = t.checked {
+                        assert!(c > 1_000_000_000, "{c}");
+                    }
+                }
+                Err(e) => assert!(!e.why().is_empty()),
+            }
+        }
+    }
+
+    /// The service manager answers for a service that exists (the firewall's, on every
+    /// Windows) and says nothing for one that doesn't.
+    #[test]
+    fn a_services_state_is_read_without_rights() {
+        use mcl_sysinfo::os::OsSystem;
+        assert!(OsWin.service_running("mpssvc").is_some());
+        assert_eq!(OsWin.service_running("mcl-no-such-service"), None);
+    }
+
+    /// The power manager tells hibernation on every PC.
+    #[test]
+    fn hibernation_is_read_from_the_power_manager() {
+        use mcl_sysinfo::os::OsSystem;
+        assert!(OsWin.hibernation().is_some());
     }
 }

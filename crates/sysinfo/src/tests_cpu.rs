@@ -800,6 +800,7 @@ fn the_summary_shows_each_items_live_values() {
     const GB: u64 = 1 << 30;
     let now = Live {
         uptime_s: Some(3 * 86_400 + 4 * 3600 + 12 * 60 + 5),
+        now: None,
         memory: Some(Memory {
             total: 32 * GB,
             available: 20 * GB,

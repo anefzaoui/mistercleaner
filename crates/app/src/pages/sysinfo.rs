@@ -33,7 +33,8 @@ use mcl_sysinfo::Page;
 use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
-use mcl_sysinfo::os::{self, OsFacts, OsSlow};
+use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
+use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
@@ -59,9 +60,12 @@ pub struct State {
     /// once per visit; the states the pages were built from; when System Info was last drawn.
     os: Once<OsFacts>,
     os_slow: Once<OsSlow>,
+    /// Windows Update's times, on their own: its COM object can take long, and the rest of
+    /// the slow facts don't wait for it.
+    os_updates: Once<Result<UpdateTimes, WmiError>>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
-    once_in_pages: [u8; 4],
+    once_in_pages: [u8; 5],
     drawn: Option<Instant>,
     pub view: facts::View,
 }
@@ -228,6 +232,8 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
 /// and WMI's (six queries, each given up to 15 s).
 const READ_LIMIT: Duration = Duration::from_secs(20);
 const WMI_LIMIT: Duration = Duration::from_secs(60);
+/// Windows Update's COM object, which has no time limit of its own.
+const UPDATES_LIMIT: Duration = Duration::from_secs(30);
 
 /// A one-time read as its thread has it.
 enum Slot<T> {
@@ -376,6 +382,10 @@ mod readers {
         os::read_slow(&w, w.version().2)
     }
 
+    pub fn os_updates() -> Result<UpdateTimes, WmiError> {
+        mcl_sysinfo::os_more::read_updates(&crate::win32::OsWin)
+    }
+
     pub fn ram() -> RamFacts {
         ram::read(&crate::win32::RamWin)
     }
@@ -395,6 +405,10 @@ mod readers {
     }
 
     pub fn os_slow() -> OsSlow {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn os_updates() -> Result<UpdateTimes, WmiError> {
         panic!("System Info reads Windows only")
     }
 
@@ -480,6 +494,7 @@ impl State {
         if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
             self.os.forget(READ_LIMIT);
             self.os_slow.forget(WMI_LIMIT);
+            self.os_updates.forget(UPDATES_LIMIT);
             self.ram.forget(READ_LIMIT);
             self.board.forget(READ_LIMIT);
         }
@@ -489,20 +504,24 @@ impl State {
                 self.os.start(ctx, "operating system", readers::os);
                 self.os_slow
                     .start(ctx, "operating system's WMI facts", readers::os_slow);
+                self.os_updates
+                    .start(ctx, "Windows Update's times", readers::os_updates);
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
             _ => {}
         }
-        let (os_now, slow_now, ram_now, board_now) = (
+        let (os_now, slow_now, updates_now, ram_now, board_now) = (
             self.os.now(),
             self.os_slow.now(),
+            self.os_updates.now(),
             self.ram.now(),
             self.board.now(),
         );
         let stamps = [
             os_now.stamp(READ_LIMIT),
             slow_now.stamp(WMI_LIMIT),
+            updates_now.stamp(UPDATES_LIMIT),
             ram_now.stamp(READ_LIMIT),
             board_now.stamp(READ_LIMIT),
         ];
@@ -541,6 +560,7 @@ impl State {
                     "os" => os::page(
                         os_now.got(READ_LIMIT),
                         slow_now.got(WMI_LIMIT),
+                        updates_now.got(UPDATES_LIMIT),
                         live.as_ref(),
                     ),
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
@@ -564,10 +584,15 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     let _ = reader.sample();
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
-    let (quick, slow) = (readers::os(), readers::os_slow());
+    let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
     let pages = [
-        os::page(Got::Read(&quick), Got::Read(&slow), Some(&live)),
+        os::page(
+            Got::Read(&quick),
+            Got::Read(&slow),
+            Got::Read(&updates),
+            Some(&live),
+        ),
         ram::page(Got::Read(&mem), Some(&live)),
         board::page(&board),
     ];
@@ -607,7 +632,11 @@ pub fn sysinfo(ui: &mut Ui, r: Rect, page: usize, st: &mut PageState) -> Option<
 /// icon layer never asks the shell for a folder's icon (appicons.rs `GENERIC_USES`).
 fn item_known(key: &str) -> Option<Known> {
     let mut k = Known::default();
-    if let Some(id) = key.strip_prefix("device:") {
+    if let Some(exe) = key.strip_prefix("security:") {
+        // The program's own icon, else the shell's shield (GENERIC_USES).
+        k.exe = Some(exe.to_string()).filter(|e| !e.is_empty());
+        k.stock = Some(Stock::Shield);
+    } else if let Some(id) = key.strip_prefix("device:") {
         k.device = Some(id.to_string());
     } else if let Some(g) = key.strip_prefix("class:") {
         k.device_class = Some(u128::from_str_radix(&g.replace('-', ""), 16).ok()?);
@@ -885,10 +914,53 @@ mod tests {
             ..OsFacts::default()
         }));
         let slow: Slot<OsSlow> = Slot::Reading(Instant::now());
-        let p = os::page(quick.got(READ_LIMIT), slow.got(WMI_LIMIT), None);
+        let updates: Slot<Result<UpdateTimes, WmiError>> = Slot::Reading(Instant::now());
+        let p = os::page(
+            quick.got(READ_LIMIT),
+            slow.got(WMI_LIMIT),
+            updates.got(UPDATES_LIMIT),
+            None,
+        );
         let text = mcl_sysinfo::copy::page_text(&p, false);
         assert!(text.contains("Windows 11 Pro"), "{text}");
         assert!(text.contains(summary::READING), "{text}");
+    }
+
+    /// Windows Update's times come on their own: the slow facts show without them, and
+    /// Windows Update taking too long says so on its rows alone.
+    #[test]
+    fn windows_update_doesnt_hold_back_the_slow_facts() {
+        let quick: Slot<OsFacts> = Slot::Read(Arc::new(OsFacts {
+            version: (10, 0, 26100),
+            ..OsFacts::default()
+        }));
+        let slow: Slot<OsSlow> = Slot::Read(Arc::new(OsSlow {
+            licenses: Ok(vec![]),
+            bitlocker: Ok(vec![]),
+            device_guard: Err(WmiError::Missing),
+            tpm: Err(WmiError::Missing),
+            hotfixes: Ok(vec![]),
+            membership: Err(WmiError::Missing),
+            antivirus: Ok(vec![]),
+            defender: Err(WmiError::Missing),
+            read_uptime_s: 0,
+        }));
+        let old = Instant::now()
+            .checked_sub(UPDATES_LIMIT * 2)
+            .expect("an old enough clock");
+        let updates: Slot<Result<UpdateTimes, WmiError>> = Slot::Reading(old);
+        let p = os::page(
+            quick.got(READ_LIMIT),
+            slow.got(WMI_LIMIT),
+            updates.got(UPDATES_LIMIT),
+            None,
+        );
+        let text = mcl_sysinfo::copy::page_text(&p, false);
+        assert!(text.contains("Installed updates: 0 updates"), "{text}");
+        assert!(
+            text.contains(&format!("Last checked: {}", summary::TIMED_OUT)),
+            "{text}"
+        );
     }
 
     /// Each kind of drive letter gets the shell's stock icon for it (GENERIC_USES), a device
@@ -927,6 +999,16 @@ mod tests {
             crate::appicons::GENERIC_USES
                 .iter()
                 .any(|(place, _)| *place == "System Info's processor")
+        );
+        let av = item_known(&icon::security_program(Some(r"C:\Program Files\AV\av.exe"))).unwrap();
+        assert_eq!(av.exe.as_deref(), Some(r"C:\Program Files\AV\av.exe"));
+        assert_eq!(av.stock, Some(Stock::Shield));
+        let none = item_known(&icon::security_program(None)).unwrap();
+        assert_eq!((none.exe, none.stock), (None, Some(Stock::Shield)));
+        assert!(
+            crate::appicons::GENERIC_USES
+                .iter()
+                .any(|(place, _)| *place == "System Info's antivirus without a program file")
         );
         assert!(item_known("volume:tape:F:\\").is_none());
         assert!(item_known("something else").is_none());

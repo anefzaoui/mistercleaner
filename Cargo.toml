@@ -87,6 +87,9 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Time",
     "Win32_System_WindowsProgramming",
     "Win32_UI_Input_KeyboardAndMouse",
+    # The firewall's service state on the Operating System page (#77): the service manager, in
+    # advapi32 as on Windows 7.
+    "Win32_System_Services",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the
@@ -99,6 +102,8 @@ windows = { version = "0.62.2", default-features = false, features = [
     # WMI, for the Operating System page's licence, BitLocker, Device Guard, TPM and updates
     # (win32.rs `wmi`, #77): ole32 and oleaut32, which the line above already brings.
     "Win32_System_Wmi",
+    # Windows Update's last check and install, from its own COM object (win32.rs `wmi`, #77).
+    "Win32_System_UpdateAgent",
 ] }
 # The log (crates/crash, logs.rs), at the versions Mister Download Manager's lock has.
 tracing = "0.1.44"

@@ -48,6 +48,9 @@ pub struct Row {
     pub icon: Option<String>,
     /// A share to show as a bar beside the value (0 to 1): memory in use, space used, load.
     pub bar: Option<f32>,
+    /// What a private value reads when hidden, when not just "[hidden]": a list's count ("3
+    /// [hidden]"), which says how many without naming any.
+    pub masked_as: Option<String>,
 }
 
 /// Keys for an item's own icon, read from Windows at run time: a device by its instance id
@@ -82,6 +85,12 @@ pub mod icon {
     /// One device, by its instance id ("SCSI\Disk&Ven_...").
     pub fn device(instance: &str) -> String {
         format!("device:{instance}")
+    }
+
+    /// A security program by its program file (an antivirus' `pathToSignedProductExe`): the
+    /// program's own icon, or the shell's shield when there is no file to read it from.
+    pub fn security_program(exe: Option<&str>) -> String {
+        format!("security:{}", exe.unwrap_or(""))
     }
 
     /// A drive letter ("C:") on a kind of drive.
@@ -187,6 +196,20 @@ impl Row {
     pub fn private(mut self) -> Row {
         self.private = true;
         self
+    }
+
+    /// Private, reading `masked` when hidden instead of "[hidden]".
+    pub fn private_as(mut self, masked: impl Into<String>) -> Row {
+        self.private = true;
+        self.masked_as = Some(masked.into());
+        self
+    }
+
+    /// What its value reads when identifying details are hidden.
+    pub fn hidden_value(&self) -> String {
+        self.masked_as
+            .clone()
+            .unwrap_or_else(|| crate::copy::HIDDEN.to_string())
     }
 
     pub fn bar(mut self, share: f32) -> Row {
