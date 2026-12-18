@@ -229,8 +229,9 @@ pub trait System {
     /// Whether a key exists and how much is directly in it; `Ok(None)` when missing.
     fn reg_key(&self, key: &RegKey) -> SysResult<Option<KeyInfo>>;
 
-    /// Writes a value (`RegSetValueExW`, the type and bytes as given), creating the key and any
-    /// missing keys above it (`RegCreateKeyExW`, default security).
+    /// Writes a value (`NtSetValueKey`, the type and bytes as given: `RegSetValueExW` may add a
+    /// NUL to a string that has none), creating the key and any missing keys above it
+    /// (`RegCreateKeyExW`, default security).
     fn reg_set_value(&mut self, key: &RegKey, name: &str, value: &RegValue) -> SysResult<()>;
 
     /// Removes a value. A missing value or key is [`ErrorKind::NotFound`].
