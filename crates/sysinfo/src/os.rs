@@ -1690,7 +1690,13 @@ fn language(f: &OsFacts) -> Section {
     s = s.row(match &f.zone {
         Some(z) => {
             let name = f.zone_display.clone().unwrap_or_else(|| z.key.clone());
-            Row::new("Time zone", name)
+            // Its cities name countries ("Tokyo, Osaka"): hidden with the region, its offset
+            // left.
+            Row::new("Time zone", name).private_as(format!(
+                "{} {}",
+                utc_offset(z.bias),
+                crate::copy::HIDDEN
+            ))
         }
         None => Row::missing("Time zone", "Windows doesn't say"),
     });
