@@ -375,3 +375,24 @@ fn left_and_right_move_between_a_heading_and_its_rows() {
     assert_eq!(h.selected(), [4], "a row has none below it");
 }
 
+#[test]
+fn typing_selects_the_next_name_starting_with_it() {
+    let mut h = Harness::new(8);
+    h.frame(vec![]);
+    h.click(at_row(0, 0, 80.0));
+    let text = |s: &str| Event::Text(s.into());
+    h.frame(vec![text("c")]);
+    assert_eq!(h.selected(), [2], "cherry");
+    h.frame(vec![text("a")]);
+    // "ca" matches nothing: the selection stays.
+    assert_eq!(h.selected(), [2]);
+    h.frame_after(2.0, vec![text("a")]);
+    assert_eq!(
+        h.selected(),
+        [3],
+        "a second later, a new search from the focus: apricot"
+    );
+    h.frame_after(0.1, vec![text("a")]);
+    assert_eq!(h.selected(), [4], "the same letter again: the next one");
+}
+
