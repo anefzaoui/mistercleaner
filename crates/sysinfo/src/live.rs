@@ -4,6 +4,8 @@
 
 use crate::cpu::ClockSample;
 use crate::fmt;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// One sample of everything live. A part Windows didn't give is empty or `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -192,4 +194,33 @@ pub fn round_tenth(n: u64) -> u64 {
     let tenth = unit / 10;
     // A size can come from a driver (an adapter's memory, a counter's sum): never past u64.
     n.saturating_add(tenth / 2) / tenth * tenth
+}
+
+/// Drive letters that answered "not ready" (an empty card reader or removable drive): asked
+/// again only every [`NotReady::RETRY`], so an empty slot costs nothing on most samples.
+#[derive(Debug, Default)]
+pub struct NotReady {
+    since: HashMap<String, Instant>,
+}
+
+impl NotReady {
+    /// How long a drive that wasn't ready is left alone.
+    pub const RETRY: Duration = Duration::from_secs(10);
+
+    /// Whether drive `root` failed less than [`Self::RETRY`] before `now`: not asked this time.
+    pub fn skip(&self, root: &str, now: Instant) -> bool {
+        self.since
+            .get(root)
+            .is_some_and(|t| now.saturating_duration_since(*t) < Self::RETRY)
+    }
+
+    /// Drive `root` wasn't ready at `now`.
+    pub fn failed(&mut self, root: &str, now: Instant) {
+        self.since.insert(root.to_string(), now);
+    }
+
+    /// Drive `root` answered: asked every time again.
+    pub fn ready(&mut self, root: &str) {
+        self.since.remove(root);
+    }
 }
