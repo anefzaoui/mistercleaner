@@ -677,3 +677,19 @@ fn the_focus_mark_shows_once_the_keys_are_used() {
     assert!(h.painted.iter().all(|r| !r.caret), "the mouse again: gone");
 }
 
+#[test]
+fn the_row_under_the_pointer_is_lit() {
+    let mut h = Harness::new(5);
+    h.frame(vec![Event::PointerMoved(at_row(3, 0, 80.0))]);
+    h.frame(vec![]);
+    let lit: Vec<usize> = h
+        .painted
+        .iter()
+        .filter(|r| r.hovered)
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(lit, [3]);
+    h.frame(vec![Event::PointerMoved(pos2(300.0, 280.0))]);
+    assert!(h.painted.iter().all(|r| !r.hovered));
+}
+
