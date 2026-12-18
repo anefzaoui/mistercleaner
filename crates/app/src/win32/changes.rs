@@ -1937,3 +1937,28 @@ use windows_sys::Win32::System::Restore::{RESTOREPOINTINFOW, STATEMGRSTATUS};
 /// `SRSetRestorePointW`'s signature.
 type SetRestorePoint =
     unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> i32;
+
+/// `SRSetRestorePointW` from srclient.dll, loaded at run time from the system's own folder (by its
+/// full path, never searched for); none where Windows has no System Restore (Server editions).
+fn restore_point_call() -> Option<SetRestorePoint> {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` holds its length in characters.
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    let mut path = PathBuf::from(OsString::from_wide(&buf[..n]));
+    path.push("srclient.dll");
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
+    let module = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if module.is_null() {
+        return None;
+    }
+    // SAFETY: the module just loaded; the name is NUL-terminated.
+    let f = unsafe { GetProcAddress(module, c"SRSetRestorePointW".as_ptr().cast()) }?;
+    // SAFETY: SRSetRestorePointW has this signature (srrestoreptapi.h).
+    Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetRestorePoint>(f) })
+}
