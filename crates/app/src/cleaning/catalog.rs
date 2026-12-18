@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, HashSet};
 use mcl_cleaners::page::{PageItem, Tab};
 use mcl_cleaners::{Item, Source, WinVer};
 
+use crate::appicons::Known;
+
 /// What kind of group a heading is, for its icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -27,6 +29,9 @@ pub enum Row {
     Group {
         name: String,
         kind: Kind,
+        /// What is known of the program it names (a browser, Windows Explorer), for its own
+        /// icon; none for a group of a kind (System, Utilities), drawn with our group icon.
+        icon: Option<Known>,
     },
     Item {
         /// The group it shows under, for the results ("Firefox - Cookies").
@@ -36,6 +41,9 @@ pub enum Row {
         /// The definition items that do its job, by id; empty when it needs Mister Cleaner's
         /// own code, which isn't written yet.
         defs: Vec<String>,
+        /// What is known of the program or Windows item it names, for its own icon; none for
+        /// a part of its group's program (Firefox's Cookies), under that program's icon.
+        icon: Option<Known>,
     },
 }
 
@@ -79,6 +87,7 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             rows.push(Row::Group {
                 name: p.group.to_string(),
                 kind: kind_of(p.group),
+                icon: None,
             });
             last = Some(p.group);
         }
@@ -87,14 +96,19 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             label: p.label.to_string(),
             default_on: p.default_on,
             defs: p.definitions.iter().map(|d| d.to_string()).collect(),
+            icon: None,
         });
     }
     rows
 }
 
-/// The Windows tab: the page's own items, the same on every PC.
-pub fn windows_rows() -> Vec<Row> {
-    page_rows(mcl_cleaners::page::PAGE_ITEMS, Tab::Windows, None)
+/// The Windows tab: the page's own items, the same on every PC, with the icons of Windows' own
+/// programs and items ([`super::icons::windows`]). `own`: for the account this copy runs as
+/// ([`super::account::Account::own`]), not a test profile.
+pub fn windows_rows(own: bool) -> Vec<Row> {
+    let mut rows = page_rows(mcl_cleaners::page::PAGE_ITEMS, Tab::Windows, None);
+    super::icons::windows(&mut rows, own);
+    rows
 }
 
 /// The Applications tab, for the definitions `defs` of which `found[i]` says whether `defs[i]`'s
@@ -171,6 +185,7 @@ pub fn app_rows(
         rows.push(Row::Group {
             name: h.to_string(),
             kind: kind_of(h),
+            icon: None,
         });
         for d in items {
             rows.push(Row::Item {
@@ -179,6 +194,7 @@ pub fn app_rows(
                 // An entry that warns starts unticked whatever it says.
                 default_on: d.default_on && d.warning.is_none(),
                 defs: vec![d.id.clone()],
+                icon: None,
             });
         }
     }
@@ -304,7 +320,7 @@ mod tests {
         assert_eq!(
             rows.iter()
                 .find_map(|r| match r {
-                    Row::Group { name, kind } if name == "Some Web Browser" => Some(*kind),
+                    Row::Group { name, kind, .. } if name == "Some Web Browser" => Some(*kind),
                     _ => None,
                 })
                 .unwrap(),
@@ -359,7 +375,7 @@ mod tests {
     /// reference screen.
     #[test]
     fn the_windows_tab_keeps_its_rows() {
-        let rows = windows_rows();
+        let rows = windows_rows(false);
         let n = names(&rows);
         assert_eq!(rows.len(), 50);
         assert_eq!(
@@ -381,7 +397,7 @@ mod tests {
         let groups: Vec<(&str, Kind)> = rows
             .iter()
             .filter_map(|r| match r {
-                Row::Group { name, kind } => Some((name.as_str(), *kind)),
+                Row::Group { name, kind, .. } => Some((name.as_str(), *kind)),
                 _ => None,
             })
             .collect();

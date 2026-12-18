@@ -20,6 +20,9 @@ pub struct Account {
     pub windows: WinVer,
     /// Folders never listed: Mister Cleaner's own (its data folder, its program's folder).
     pub protected: Vec<PathBuf>,
+    /// The account this copy runs as, on this PC: its programs' App Paths and Uninstall entries
+    /// may be read for their icons. False for a test profile, which shows only what is in it.
+    pub own: bool,
 }
 
 /// The test profile a development copy was pointed at, if any.
@@ -30,6 +33,12 @@ fn test_profile() -> Option<PathBuf> {
     std::env::var_os("MCL_TEST_PROFILE")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+}
+
+/// Whether this copy looks at the account it runs as (no test profile): [`Account::own`] of
+/// [`Account::current`], known without working the account out.
+pub fn current_is_own() -> bool {
+    test_profile().is_none()
 }
 
 /// Whether a development copy's switches (`MCL_ANALYZE`, `MCL_CUSTOM_TAB`) may start Custom
@@ -73,6 +82,7 @@ impl Account {
                     // The profile's own Windows version, not this PC's: nothing real is read.
                     windows: test_windows(&read("windows.txt")),
                     protected,
+                    own: false,
                 }
             }
             None => Account {
@@ -80,6 +90,7 @@ impl Account {
                 registry: own_registry(),
                 windows: windows_version(),
                 protected,
+                own: true,
             },
         }
     }

@@ -169,7 +169,7 @@ fn everything() -> Fake {
         ]
         .map(PathBuf::from)
         .into(),
-        dirs: vec![p(r"C:\Program Files\Tool"), p(r"C:\Ext\abc")],
+        dirs: vec![p(r"C:\Program Files\Tool"), p(r"C:\Profile\Extensions\abc")],
         app_paths: HashMap::from([(
             "tool.exe".into(),
             r#""%ProgramFiles%\Tool\registered.exe""#.into(),
@@ -196,7 +196,7 @@ fn the_resolver_keeps_87s_order() {
         app_path: Some("tool.exe".into()),
         detect_file: Some(r"%ProgramFiles%\Tool\found.exe".into()),
         package: Some("Vendor.Tool_abcdefghijklm".into()),
-        extension: Some(p(r"C:\Ext\abc")),
+        extension: Some((p(r"C:\Profile"), "abc".into())),
         stock: Some(Stock::Folder),
         device: Some(r"USB\VID_0000".into()),
         device_class: Some(DISK_DRIVES),
@@ -208,18 +208,22 @@ fn the_resolver_keeps_87s_order() {
     assert_eq!(
         resolve(&k, &everything()),
         [
-            Source::Stock(Stock::Folder),
             Source::Device(r"USB\VID_0000".into()),
             Source::DeviceClass(DISK_DRIVES),
             Source::Package("Vendor.Tool_abcdefghijklm".into()),
-            Source::Extension(p(r"C:\Ext\abc")),
-            // DisplayIcon, the detected program, App Paths, DetectFile, the install folder's
-            // main program, then ours.
-            file(r"C:\Program Files\Tool\shown.ico"),
+            Source::Extension {
+                profile: p(r"C:\Profile"),
+                id: "abc".into(),
+            },
+            // What was found for the item (the detected program, DetectFile), then what names
+            // it elsewhere (DisplayIcon, App Paths, the install folder's main program), then the
+            // stock icon, then ours.
             file(r"C:\Program Files\Tool\detected.exe"),
-            file(r"C:\Program Files\Tool\registered.exe"),
             file(r"C:\Program Files\Tool\found.exe"),
+            file(r"C:\Program Files\Tool\shown.ico"),
+            file(r"C:\Program Files\Tool\registered.exe"),
             file(r"C:\Program Files\Tool\tool.exe"),
+            Source::Stock(Stock::Folder),
             Source::Bundled(Kind::Archiver),
         ]
     );
@@ -269,7 +273,7 @@ fn a_network_path_anywhere_is_never_touched() {
         exe: Some(r"%Share%\a.exe".into()),
         app_path: Some("evil.exe".into()),
         detect_file: Some("//host/share/a.exe".into()),
-        extension: Some(p(r"Z:\ext")),
+        extension: Some((p(r"Z:\profile"), "abc".into())),
         package: Some(r"\\host\share\pkg".into()),
         ..Default::default()
     };
@@ -696,10 +700,7 @@ fn the_generic_icons_uses_only_shrink() {
     let places: Vec<&str> = GENERIC_USES.iter().map(|(place, _)| *place).collect();
     assert_eq!(
         places,
-        [
-            "Custom Clean's Windows and Applications tabs",
-            "a program found by a registry key alone, with no file to read",
-        ],
+        ["a program found by a registry key alone, with no file to read"],
         "the generic icon uses changed: {GENERIC_USES:#?}"
     );
     for (place, why) in GENERIC_USES {
@@ -708,6 +709,11 @@ fn the_generic_icons_uses_only_shrink() {
 }
 
 // ---- Packaged apps' logos. ----
+
+/// The folder at `d`, to read from.
+fn root(d: &Path) -> Root {
+    Root::new(d).expect("a plain folder")
+}
 
 fn png(path: &Path, size: u32) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -752,7 +758,7 @@ fn a_packages_logo_variant_fits_the_size_asked() {
     png(&a.join("AppList.targetsize-256_contrast-black.png"), 256);
     png(&a.join("Other.targetsize-32.png"), 32);
     let pick = |px| {
-        package_asset(tmp.path(), r"Assets\AppList.png", px)
+        package_asset(&root(tmp.path()), r"Assets\AppList.png", px)
             .unwrap()
             .file_name()
             .unwrap()
@@ -781,13 +787,14 @@ fn a_package_folder_gives_its_logo_through_its_manifest() {
     )
     .unwrap();
     png(&tmp.path().join("Assets").join("L.targetsize-32.png"), 32);
-    let logo = package_logo(tmp.path(), 32).unwrap();
+    let r = root(tmp.path());
+    let logo = package_logo(&r, 32).unwrap();
     assert!(logo.ends_with("L.targetsize-32.png"));
-    let p = png_file(&logo).map(|p| fit(p, 32)).unwrap();
+    let p = png_file(&r, &logo).map(|p| fit(p, 32)).unwrap();
     assert_eq!((p.w, p.h), (32, 32));
     assert_eq!(&p.rgba[..4], &[0, 120, 215, 255]);
     // No manifest: nothing.
-    assert!(package_logo(&tmp.path().join("Assets"), 32).is_none());
+    assert!(package_logo(&root(&tmp.path().join("Assets")), 32).is_none());
 }
 
 // ---- Browser extensions' icons. ----
@@ -807,7 +814,7 @@ fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
         png(&v.join("i").join(format!("{s}.png")), s);
     }
     let name = |d: &Path, px| {
-        extension_icon(d, px)
+        extension_icon(&root(d), px)
             .unwrap()
             .file_name()
             .unwrap()
@@ -835,9 +842,9 @@ fn an_extensions_manifest_gives_the_icon_nearest_the_size() {
         r#"{"icons": {"16": "gone.png"}}"#,
     )
     .unwrap();
-    assert!(extension_icon(&old, 16).is_none());
+    assert!(extension_icon(&root(&old), 16).is_none());
     std::fs::write(old.join("manifest.json"), "not json").unwrap();
-    assert!(extension_icon(&old, 16).is_none());
+    assert!(extension_icon(&root(&old), 16).is_none());
 }
 
 #[test]
@@ -875,15 +882,15 @@ fn a_manifests_path_never_leads_out_of_its_folder() {
         ),
     )
     .unwrap();
-    assert!(extension_icon(&ext, 16).is_none());
-    assert!(extension_icon(&ext, 32).is_none());
+    assert!(extension_icon(&root(&ext), 16).is_none());
+    assert!(extension_icon(&root(&ext), 32).is_none());
     // A package's logo in a folder outside the package: none either.
     std::fs::write(
         ext.join("AppxManifest.xml"),
         r#"<x Square44x44Logo="..\outside.png"/>"#,
     )
     .unwrap();
-    assert!(package_logo(&ext, 16).is_none());
+    assert!(package_logo(&root(&ext), 16).is_none());
 }
 
 #[test]
@@ -892,22 +899,23 @@ fn files_and_images_are_read_within_their_limits() {
     // Too many pixels: refused from the header, before decoding.
     let big = tmp.path().join("big.png");
     png(&big, MAX_SIDE + 1);
+    let r = root(tmp.path());
     let t = std::time::Instant::now();
-    assert!(png_file(&big).is_none());
+    assert!(png_file(&r, &big).is_none());
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
     let ok = tmp.path().join("ok.png");
     png(&ok, MAX_SIDE);
     assert_eq!(
-        png_file(&ok).map(|p| (p.w, p.h)),
+        png_file(&r, &ok).map(|p| (p.w, p.h)),
         Some((MAX_SIDE, MAX_SIDE))
     );
     // Too many bytes: never read.
     let huge = tmp.path().join("huge.png");
     std::fs::write(&huge, vec![0u8; MAX_IMAGE_FILE as usize + 1]).unwrap();
-    assert!(png_file(&huge).is_none());
-    assert!(read_capped(&huge, MAX_IMAGE_FILE).is_none());
+    assert!(png_file(&r, &huge).is_none());
+    assert!(r.read(&huge, MAX_IMAGE_FILE).is_none());
     assert_eq!(
-        read_capped(&ok, MAX_IMAGE_FILE).map(|b| b.is_empty()),
+        r.read(&ok, MAX_IMAGE_FILE).map(|b| b.is_empty()),
         Some(false)
     );
     // A manifest larger than any real one: not read.
@@ -916,22 +924,127 @@ fn files_and_images_are_read_within_their_limits() {
     text.push_str(&"x".repeat(MAX_MANIFEST as usize));
     text.push_str("\"}");
     std::fs::write(&m, text).unwrap();
-    assert!(extension_icon(tmp.path(), 16).is_none());
+    assert!(extension_icon(&r, 16).is_none());
     std::fs::write(&m, r#"{"icons": {"16": "ok.png"}}"#).unwrap();
-    assert!(extension_icon(tmp.path(), 16).is_some());
+    assert!(extension_icon(&r, 16).is_some());
 }
 
 #[test]
 fn an_extensions_icon_loads_at_the_size_asked() {
     let tmp = tempfile::tempdir().unwrap();
+    let ext = tmp.path().join("Extensions").join("abc");
+    std::fs::create_dir_all(&ext).unwrap();
     std::fs::write(
-        tmp.path().join("manifest.json"),
+        ext.join("manifest.json"),
         r#"{"browser_action": {"default_icon": "icon.png"}}"#,
     )
     .unwrap();
-    png(&tmp.path().join("icon.png"), 19);
-    let p = load(&Source::Extension(tmp.path().into()), 40).unwrap();
+    png(&ext.join("icon.png"), 19);
+    let source = Source::Extension {
+        profile: tmp.path().into(),
+        id: "abc".into(),
+    };
+    let p = load(&source, 40).unwrap();
     assert_eq!((p.w, p.h), (40, 40));
+    // An id that is a path reads nothing.
+    for id in ["..", r"..\abc", "a/b", ""] {
+        let source = Source::Extension {
+            profile: tmp.path().into(),
+            id: id.into(),
+        };
+        assert!(load(&source, 40).is_none(), "{id}");
+    }
+}
+
+/// A junction at `link` to `target`, made as `mklink /J` does and as the account's unelevated
+/// programs would (win32.rs `make_link_theirs`, for CI's runner, whose programs are all
+/// administrators'); `cmd` opens no window of its own (`CREATE_NO_WINDOW`), so a test never shows
+/// one.
+#[cfg(windows)]
+fn junction(link: &Path, target: &Path) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let made = std::process::Command::new("cmd")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(target)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(made);
+    crate::win32::make_link_theirs(link);
+}
+
+/// A file is checked where it really is, on the handle it is read from: a junction swapped in
+/// for a folder after the manifest's path passed its check leads out of the folder, and gives
+/// nothing; a link as the file itself gives nothing either.
+#[cfg(windows)]
+#[test]
+fn a_link_swapped_in_after_the_check_leads_nowhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ext = tmp.path().join("ext");
+    let outside = tmp.path().join("outside");
+    png(&ext.join("i").join("a.png"), 16);
+    png(&outside.join("a.png"), 16);
+    std::fs::write(ext.join("manifest.json"), r#"{"icons": {"16": "i/a.png"}}"#).unwrap();
+    let r = root(&ext);
+    let file = inside(r.dir(), "i/a.png").expect("the path as written stays inside");
+    assert!(png_file(&r, &file).is_some());
+    // Now `i` becomes a junction to a folder outside, after the check.
+    std::fs::remove_dir_all(ext.join("i")).unwrap();
+    junction(&ext.join("i"), &outside);
+    assert!(
+        ext.join("i").join("a.png").is_file(),
+        "the junction leads out"
+    );
+    assert!(png_file(&r, &file).is_none());
+    assert!(r.read(&file, MAX_IMAGE_FILE).is_none());
+    assert!(extension_icon(&r, 16).is_none());
+    // The folder itself a junction: refused as a folder to read from.
+    let link = tmp.path().join("link");
+    junction(&link, &outside);
+    assert!(Root::new(&link).is_none());
+}
+
+/// An extension's folder must be its profile's own: a junction put in its place (to anywhere,
+/// even to another of the profile's folders' outside), or a profile reached through a link the
+/// account's programs made, gives no icon.
+#[cfg(windows)]
+#[test]
+fn an_extension_folder_that_is_a_link_gives_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let profile = tmp.path().join("profile");
+    let elsewhere = tmp.path().join("elsewhere");
+    std::fs::create_dir_all(profile.join("Extensions")).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(
+        elsewhere.join("manifest.json"),
+        r#"{"icons": {"16": "a.png"}}"#,
+    )
+    .unwrap();
+    png(&elsewhere.join("a.png"), 16);
+    junction(&profile.join("Extensions").join("abc"), &elsewhere);
+    assert!(extension_root(&profile, "abc").is_none());
+    // The same files in a real folder of the profile: read.
+    let own = profile.join("Extensions").join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::copy(elsewhere.join("manifest.json"), own.join("manifest.json")).unwrap();
+    png(&own.join("a.png"), 16);
+    assert!(extension_root(&profile, "own").is_some());
+    // The profile reached through a junction the account's programs made (in their own
+    // folder): nothing, even though the extension's folder is real.
+    let via = tmp.path().join("via");
+    junction(&via, &profile);
+    assert!(extension_root(&via, "own").is_none());
+    // A link further up the way: the same.
+    let up = tmp.path().join("up");
+    junction(&up, tmp.path());
+    assert!(up.join("profile").join("Extensions").join("own").is_dir());
+    assert!(extension_root(&up.join("profile"), "own").is_none());
 }
 
 // ---- The system's own icons, read for real (Windows). ----

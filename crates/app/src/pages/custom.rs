@@ -1,6 +1,7 @@
 //! Custom Clean: the Windows and Applications lists of what to clean, and the results panel.
 //! Positions are client-area pixels (the content area starts at x 106, y 60), measured from the
-//! reference screen (docs/spec/).
+//! reference screen (docs/spec/). Each program and Windows item a row names shows its own icon
+//! (appicons.rs, #87), in the group icons' column.
 
 use std::sync::Arc;
 
@@ -196,8 +197,12 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         }
         let selected = st.custom_sel == Some(i);
         match row {
-            Row::Group { name, kind } => {
-                group_icon(ui, at(113.0, y), icon_of(*kind));
+            Row::Group { name, kind, icon } => {
+                // A program's group shows the program's own icon; a group of a kind, ours.
+                match icon {
+                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(113.0, y))),
+                    None => group_icon(ui, at(113.0, y), icon_of(*kind)),
+                }
                 let w = text::width(ui, name, UI_BOLD);
                 let (fg, bg) = if selected {
                     (t.select_text, t.select)
@@ -209,7 +214,14 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 }
                 text::draw(ui, at(135.0, y + 2.0), name, UI_BOLD, fg, bg);
             }
-            Row::Item { label: name, .. } => {
+            Row::Item {
+                label: name, icon, ..
+            } => {
+                // The program's or Windows item's own icon, in the group icons' column, left of
+                // the check box; a part of its group's program (Firefox's Cookies) has none.
+                if let Some(k) = icon {
+                    crate::appicons::draw(ui, k, icon_rect(at(113.0, y)));
+                }
                 let on = states.get(i).copied().unwrap_or(false);
                 px(ui, o.x + 135.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
                 px(ui, o.x + 136.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
@@ -663,10 +675,15 @@ fn chevron(ui: &Ui, c: Pos2, up: bool) {
     }
 }
 
-/// A group's 16 x 16 icon.
-pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
+/// A row's 16 x 16 icon square, its top-left at `at`.
+fn icon_rect(at: Pos2) -> Rect {
+    Rect::from_min_size(at, vec2(16.0, 16.0))
+}
+
+/// A group's drawing (icons.rs `groups`).
+fn group_drawing(icon: GroupIcon) -> &'static crate::icons::Icon {
     use crate::icons::groups as g;
-    let icon = match icon {
+    match icon {
         Registry => &g::REGISTRY,
         Browser => &g::BROWSER,
         Explorer => &g::EXPLORER,
@@ -676,9 +693,12 @@ pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
         Internet => &g::INTERNET,
         Utilities => &g::UTILITIES,
         Windows => &g::WINDOWS,
-    };
-    let r = Rect::from_min_size(at, vec2(16.0, 16.0));
-    crate::icons::draw(ui, icon, r, Color32::WHITE);
+    }
+}
+
+/// A group's 16 x 16 icon.
+pub(super) fn group_icon(ui: &Ui, at: Pos2, icon: GroupIcon) {
+    crate::icons::draw(ui, group_drawing(icon), icon_rect(at), Color32::WHITE);
 }
 
 #[cfg(test)]
@@ -707,6 +727,160 @@ mod tests {
         assert_eq!(count_text(1_234_567), "1,234,567");
         assert_eq!(plural(1, "file", "files"), "1 file");
         assert_eq!(plural(2_000, "file", "files"), "2,000 files");
+    }
+
+    /// The first icon `k`'s sources give at 16 px, as the page shows it.
+    #[cfg(windows)]
+    fn icon_pixels(k: &crate::appicons::Known) -> Option<crate::appicons::Pixels> {
+        use crate::appicons::{self as a, Source};
+        a::resolve(k, &a::Live).iter().find_map(|s| match s {
+            Source::Bundled(kind) => Some(a::bundled(*kind, 16)),
+            _ => a::load(s, 16),
+        })
+    }
+
+    /// The left column's rows as the page draws them at 100 %: icons, check boxes and labels at
+    /// the page's own positions (x relative to the column's left edge, 106).
+    #[cfg(windows)]
+    fn render_rows(rows: &[Row], t: &theme::Theme) -> image::RgbaImage {
+        let rgba = |c: Color32| image::Rgba([c.r(), c.g(), c.b(), 255]);
+        let (w, h) = (214u32, rows.len() as u32 * ROW_H as u32);
+        let mut im = image::RgbaImage::from_pixel(w, h, rgba(t.left_bg));
+        let fill = |im: &mut image::RgbaImage, x: u32, y: u32, w: u32, h: u32, c: Color32| {
+            for yy in y..(y + h).min(im.height()) {
+                for xx in x..(x + w).min(im.width()) {
+                    im.put_pixel(xx, yy, rgba(c));
+                }
+            }
+        };
+        let label_at =
+            |im: &mut image::RgbaImage, x: i64, y: i64, s: &str, st: text::Style, fg: Color32| {
+                let g = crate::win32::gdi_text(
+                    s,
+                    st.face,
+                    st.px,
+                    st.bold,
+                    st.underline,
+                    [fg.r(), fg.g(), fg.b()],
+                    [t.left_bg.r(), t.left_bg.g(), t.left_bg.b()],
+                    crate::win32::GDI_PAD,
+                );
+                let g = image::RgbaImage::from_raw(g.w as u32, g.h as u32, g.rgba).unwrap();
+                image::imageops::overlay(im, &g, x - i64::from(crate::win32::GDI_PAD), y);
+            };
+        for (n, row) in rows.iter().enumerate() {
+            let y = n as u32 * ROW_H as u32;
+            let icon = match row {
+                Row::Group { icon: Some(k), .. } | Row::Item { icon: Some(k), .. } => {
+                    icon_pixels(k)
+                }
+                Row::Group { kind, .. } => {
+                    let c = crate::icons::pixels(group_drawing(icon_of(*kind)), 16);
+                    Some(crate::appicons::Pixels {
+                        w: 16,
+                        h: 16,
+                        rgba: c
+                            .pixels
+                            .iter()
+                            .flat_map(|p| p.to_srgba_unmultiplied())
+                            .collect(),
+                    })
+                }
+                Row::Item { .. } => None,
+            };
+            if let Some(p) = icon {
+                let p = image::RgbaImage::from_raw(p.w, p.h, p.rgba).unwrap();
+                image::imageops::overlay(&mut im, &p, 7, i64::from(y));
+            }
+            match row {
+                Row::Group { name, .. } => {
+                    label_at(&mut im, 29, i64::from(y) + 2, name, UI_BOLD, t.group_text);
+                }
+                Row::Item {
+                    label, default_on, ..
+                } => {
+                    fill(&mut im, 29, y + 3, 12, 12, t.box_border);
+                    fill(&mut im, 30, y + 4, 10, 10, t.box_fill);
+                    if *default_on {
+                        for &(dx, dy, len) in TICK {
+                            let x = (32.0 + dx) as u32;
+                            fill(&mut im, x, y + 6 + dy as u32, len as u32, 1, t.tick);
+                        }
+                    }
+                    let fg = if *default_on { t.item_on } else { t.item_off };
+                    label_at(&mut im, 49, i64::from(y) + 2, label, UI, fg);
+                }
+            }
+        }
+        im
+    }
+
+    /// The Applications tab's rows for this PC's programs, drawn as the page draws them at 100 %
+    /// (light and dark), into the folder `MCL_ROW_RENDERS` names, for a person to look at. It
+    /// shows the programs installed on this PC: it stays on the PC, never in the repository or a
+    /// pull request. Which applications: the Winapp2 entries whose program the Uninstall entries
+    /// list (no profile folder is looked at: no detection runs); their icons from those entries
+    /// and App Paths. No window opens. Run by hand:
+    /// `MCL_ROW_RENDERS=<folder> cargo test -p mcl-app this_pcs_application_rows -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes an image of this PC's programs for a person to look at"]
+    fn this_pcs_application_rows() {
+        use crate::cleaning::account::Account;
+        use crate::cleaning::{catalog, icons};
+        use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+        let Some(dir) = std::env::var_os("MCL_ROW_RENDERS") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // This PC's account for its App Paths and Uninstall entries, with no folders: nothing
+        // in the profile is looked at.
+        let account = Account {
+            env: mcl_cleaners::Env::new(),
+            registry: Arc::new(mcl_cleaners::NoRegistry),
+            windows: mcl_cleaners::WinVer(10, 0),
+            protected: Vec::new(),
+            own: true,
+        };
+        let installed = icons::installed(&account);
+        let defs = &mcl_cleaners::definitions().items;
+        let found: Vec<bool> = defs
+            .iter()
+            .map(|d| {
+                // A browser heading by its bare name too, to show that one whose bare name is
+                // another program's ("CCleaner") never takes that program's icon.
+                let by_heading = catalog::kind_of(&d.application) == Kind::Browser
+                    && icons::installed_as(&installed, icons::program_name(&d.application))
+                        .is_some();
+                d.source == mcl_cleaners::Source::Winapp2
+                    && (by_heading || icons::installed_as(&installed, &d.name).is_some())
+            })
+            .collect();
+        let mut rows = catalog::app_rows(
+            PAGE_ITEMS,
+            APP_GROUPS,
+            WINDOWS_TAB_HEADINGS,
+            defs,
+            &found,
+            mcl_cleaners::WinVer(10, 0),
+        );
+        icons::applications(&mut rows, defs, &account, &installed);
+        for (name, t) in [("light", &theme::LIGHT), ("dark", &theme::DARK)] {
+            render_rows(&rows, t)
+                .save(dir.join(format!("applications-{name}.png")))
+                .unwrap();
+        }
+        // And the Windows tab, the same on every PC.
+        let windows = catalog::windows_rows(true);
+        render_rows(&windows, &theme::LIGHT)
+            .save(dir.join("windows-light.png"))
+            .unwrap();
+        println!(
+            "{} application rows, {} programs installed",
+            rows.len(),
+            installed.len()
+        );
     }
 
     #[test]

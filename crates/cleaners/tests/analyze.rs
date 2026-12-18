@@ -8,7 +8,7 @@ use std::time::Duration;
 use mcl_cleaners::sources::Source;
 use mcl_cleaners::{
     Env, Item, Limits, MemoryRegistry, NoRegistry, Options, Progress, RegKey, Stopped, Target,
-    analyze, cleanerml, detect_all, detected, real_path, winapp2,
+    analyze, cleanerml, detect_all, detected, detected_paths, real_path, winapp2,
 };
 
 struct Fixture {
@@ -597,6 +597,37 @@ fn detection() {
     assert!(detected(&item, &f.env, &reg));
     f.dir(r"Local\Vendor Inc\App");
     assert!(detected(&item, &f.env, &NoRegistry));
+}
+
+/// The paths a detection found, wildcards resolved: where the application's icon is looked
+/// for. A registry detection gives none; a link is never one.
+#[test]
+fn detected_paths_are_the_files_and_folders_found() {
+    let f = Fixture::new();
+    let item = winapp2_item(
+        "[Det *]\nLangSecRef=3021\nDetectFile=%LocalAppData%\\Vendor*\\App\nDetectFile2=%AppData%\\Tool\\tool.exe\nDetect=HKCU\\Software\\Vendor\nFileKey1=%LocalAppData%\\X|*\n",
+    );
+    let limits = Limits::default();
+    assert!(detected_paths(&item, &f.env, &limits, 4).is_empty());
+    let app = f.dir(r"Local\Vendor Inc\App");
+    assert_eq!(
+        detected_paths(&item, &f.env, &limits, 4),
+        std::slice::from_ref(&app)
+    );
+    let exe = f.file(r"Roaming\Tool\tool.exe", 10);
+    assert_eq!(
+        detected_paths(&item, &f.env, &limits, 4),
+        [app.clone(), exe]
+    );
+    assert_eq!(detected_paths(&item, &f.env, &limits, 1), [app]);
+    // A wildcard as the last name: the entry that matches.
+    let item = winapp2_item(
+        "[Wild *]\nLangSecRef=3021\nDetectFile=%AppData%\\Tool\\*.exe\nFileKey1=%LocalAppData%\\X|*\n",
+    );
+    assert_eq!(
+        detected_paths(&item, &f.env, &limits, 4),
+        [f.root.join(r"Roaming\Tool\tool.exe")]
+    );
 }
 
 /// Analyze over every vendored item, on an empty fake profile: nothing found, nothing unusable
