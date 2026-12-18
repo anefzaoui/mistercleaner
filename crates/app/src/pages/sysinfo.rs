@@ -815,18 +815,43 @@ mod tests {
         once.start(&ctx, "memory", read);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(READS.load(Ordering::SeqCst), 1);
-        once.forget();
+        once.forget(READ_LIMIT);
         once.start(&ctx, "memory", read);
         wait("the second visit's facts", || {
             READS.load(Ordering::SeqCst) == 2 && matches!(once.now(), Slot::Read(_))
         });
         // A read under way is kept through a new visit.
         *once.slot.lock().unwrap() = Slot::Reading(Instant::now());
-        once.forget();
+        once.forget(READ_LIMIT);
         assert!(matches!(once.now(), Slot::Reading(_)));
         once.start(&ctx, "memory", read);
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(READS.load(Ordering::SeqCst), 2);
+    }
+
+    /// A read stuck past its limit is given up on at the next visit and read anew; the stuck
+    /// one's late answer doesn't replace the new one's.
+    #[test]
+    fn a_stuck_read_is_read_anew_on_the_next_visit() {
+        let once: Once<u32> = Once::default();
+        let ctx = egui::Context::default();
+        let (release, stuck) = std::sync::mpsc::channel::<()>();
+        once.start(&ctx, "stuck", move || {
+            let _ = stuck.recv();
+            1
+        });
+        // Its start, moved back past the limit, as if it had hung that long.
+        let old = Instant::now()
+            .checked_sub(READ_LIMIT * 2)
+            .expect("an old enough clock");
+        *once.slot.lock().unwrap() = Slot::Reading(old);
+        once.forget(READ_LIMIT);
+        assert!(matches!(once.now(), Slot::Idle));
+        once.start(&ctx, "fresh", || 2);
+        wait("the fresh read", || matches!(once.now(), Slot::Read(_)));
+        release.send(()).expect("the stuck read waits");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(matches!(once.now(), Slot::Read(f) if *f == 2));
     }
 
     /// A read that goes on past its limit shows as taken too long, and the pages are built
