@@ -1533,6 +1533,46 @@ fn computer_name(kind: i32) -> Option<String> {
 /// What the Operating System page asks Windows (mcl-sysinfo's os.rs).
 pub struct OsWin;
 
+/// A file's version from its version resource ("10.0.19041.1"); none when the file isn't
+/// there or has none.
+fn file_version(path: &str) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+    let name = wide(path);
+    // SAFETY: a NUL-terminated name; asks for the resource's size only.
+    let len = unsafe { GetFileVersionInfoSizeW(name.as_ptr(), std::ptr::null_mut()) };
+    if len == 0 || len > 1 << 20 {
+        return None;
+    }
+    let mut data = vec![0u8; len as usize];
+    // SAFETY: `data` is `len` bytes long and outlives the call.
+    if unsafe { GetFileVersionInfoW(name.as_ptr(), 0, len, data.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let root = wide("\\");
+    let mut at: *mut core::ffi::c_void = std::ptr::null_mut();
+    let mut size = 0u32;
+    // SAFETY: the resource read above; `at` receives a pointer into it.
+    if unsafe { VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut at, &mut size) } == 0
+        || at.is_null()
+        || (size as usize) < std::mem::size_of::<VS_FIXEDFILEINFO>()
+    {
+        return None;
+    }
+    // The pointer is inside `data` (VerQueryValueW's contract), checked for its size; read
+    // unaligned, as a resource gives no alignment promise.
+    let offset = (at as usize).checked_sub(data.as_ptr() as usize)?;
+    if offset + std::mem::size_of::<VS_FIXEDFILEINFO>() > data.len() {
+        return None;
+    }
+    // SAFETY: in bounds of `data` (checked above); VS_FIXEDFILEINFO is plain data.
+    let info: VS_FIXEDFILEINFO = unsafe { std::ptr::read_unaligned(at.cast()) };
+    let (ms, ls) = (info.dwFileVersionMS, info.dwFileVersionLS);
+    (info.dwSignature == 0xFEEF04BD)
+        .then(|| format!("{}.{}.{}.{}", ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF))
+}
+
 impl mcl_sysinfo::os::OsSystem for OsWin {
     fn version(&self) -> (u32, u32, u32) {
         use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
