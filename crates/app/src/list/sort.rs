@@ -37,3 +37,12 @@ impl Key {
     }
 }
 
+/// The sort after a click on column `col`'s header: ascending, then descending, then none.
+pub fn cycle(sort: Option<(usize, bool)>, col: usize) -> Option<(usize, bool)> {
+    match sort {
+        Some((c, true)) if c == col => Some((c, false)),
+        Some((c, false)) if c == col => None,
+        _ => Some((col, true)),
+    }
+}
+
