@@ -2451,4 +2451,27 @@ impl System for Win32System {
         }
         delete_key_handle(&h)
     }
+
+    fn reg_export_key(&self, key: &RegKey) -> SysResult<Option<RegTree>> {
+        use windows_sys::Win32::System::Registry::KEY_READ;
+        let given = key_names(key)?
+            .last()
+            .copied()
+            .unwrap_or_default()
+            .to_owned();
+        let Some(h) = open_key(key, KEY_READ)? else {
+            return Ok(None);
+        };
+        let name = stored_name(&h, &given);
+        export_tree(&h, name, view_flag(key.view)).map(Some)
+    }
+
+    fn reg_delete_key(&mut self, key: &RegKey) -> SysResult<()> {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        use windows_sys::Win32::System::Registry::KEY_ENUMERATE_SUB_KEYS;
+        key_names(key)?;
+        let h =
+            open_key(key, DELETE | KEY_ENUMERATE_SUB_KEYS)?.ok_or_else(|| not_found("the key"))?;
+        delete_key_tree(&h, view_flag(key.view))
+    }
 }
