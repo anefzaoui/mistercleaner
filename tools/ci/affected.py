@@ -46,6 +46,8 @@ ROOT_FULL = [
     ".github/workflows/ci.yml",
     ".github/actions/affected/**",
     "tools/ci/**",
+    # Windows 7's build: its pinned nightly and the cargo that uses it (CI's windows-7 job).
+    "tools/win7/**",
     "deny.toml",
     "clippy.toml",
     ".clippy.toml",
