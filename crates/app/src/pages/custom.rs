@@ -1459,4 +1459,82 @@ mod tests {
             let _ = icon_of(kind);
         }
     }
+
+    /// #112: a result's name cut short of the numbers shows whole over itself once the pointer
+    /// rests on it; a name that fits shows no tip.
+    #[cfg(windows)]
+    #[test]
+    fn a_cut_result_name_shows_whole_when_the_pointer_rests_on_it() {
+        let finding = |label: String| Finding {
+            label,
+            files: 1,
+            bytes: 10,
+            registry: 0,
+            skipped: 0,
+            not_yet: false,
+        };
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        st.custom.run = Run::Done(Report {
+            findings: vec![finding("Long ".repeat(40)), finding("Short".into())],
+            stopped: None,
+            elapsed: std::time::Duration::from_millis(100),
+        });
+        let tip_shown = |ctx: &egui::Context| {
+            ctx.memory(|m| {
+                m.areas().is_visible(&egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("mcl-list-tip"),
+                ))
+            })
+        };
+        let row = |i: usize| pos2(400.0, RES_TOP + i as f32 * ROW_H + ROW_H / 2.0);
+        frame_at(&ctx, &mut st, Some(0.0), Vec::new());
+        frame_at(
+            &ctx,
+            &mut st,
+            Some(0.1),
+            vec![egui::Event::PointerMoved(row(0))],
+        );
+        assert!(!tip_shown(&ctx), "not at once");
+        frame_at(&ctx, &mut st, Some(0.7), Vec::new());
+        frame_at(&ctx, &mut st, Some(0.72), Vec::new());
+        assert!(tip_shown(&ctx), "the cut name, whole");
+        frame_at(
+            &ctx,
+            &mut st,
+            Some(0.8),
+            vec![egui::Event::PointerMoved(row(1))],
+        );
+        frame_at(&ctx, &mut st, Some(1.5), Vec::new());
+        frame_at(&ctx, &mut st, Some(1.52), Vec::new());
+        assert!(!tip_shown(&ctx), "a name that fits has none");
+    }
+
+    /// #112: Ctrl+A on the page selects every row of its tree, even while another control has
+    /// the keys (the tree wasn't clicked); the tree takes them.
+    #[cfg(windows)]
+    #[test]
+    fn ctrl_a_on_the_page_selects_the_whole_tree() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        frame(&ctx, &mut st, Vec::new());
+        let elsewhere = egui::Id::unique("another control");
+        ctx.memory_mut(|m| m.request_focus(elsewhere));
+        frame(&ctx, &mut st, Vec::new());
+        frame(
+            &ctx,
+            &mut st,
+            vec![egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        let keys = tree_keys(st.custom.rows(Tab::Windows).0);
+        assert_eq!(st.custom_lists[0].sel.ids_in(&keys), keys);
+        assert!(ctx.memory(|m| m.has_focus(tree_id(0))));
+    }
 }
