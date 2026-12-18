@@ -1396,7 +1396,17 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>) -> Section {
                     Some(l) => format!("BitLocker on {l}"),
                     None => "BitLocker on a volume without a letter".into(),
                 };
-                s = s.row(Row::new(label, bitlocker_text(e)));
+                // The drive's own icon, by its kind (VolumeType 2: a removable one).
+                let kind = if e.kind == Some(2) {
+                    crate::live::DriveKind::Removable
+                } else {
+                    crate::live::DriveKind::Fixed
+                };
+                let letter = e.letter.as_deref().unwrap_or("");
+                s = s.row(
+                    Row::new(label, bitlocker_text(e))
+                        .icon(crate::model::icon::volume(letter, kind)),
+                );
             }
         }
         Some(Ok(_)) => s = s.row(Row::new("BitLocker", "no volume can use it")),
