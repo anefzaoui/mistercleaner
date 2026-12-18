@@ -143,24 +143,32 @@ program's own PDB (`analyze.rs`), the log's last lines, and every account's fold
 the log. `mcl-symbolicate` reads a `.dmp` with a release's symbols zip; it opens the files the
 dump names only with `--native-debug-info`, and only on a local drive.
 
-The app's side is `crash.rs` and `crashui.rs`. Only the running copy starts a monitor, once its
-log has started, with the data folder's `crashes` folder made first with the data folder's own
-rule; the monitor is the same windowed program, so it has no console and no window, and it runs
-as the app does (elevated when the app is). The app attaches crash-handler for native crashes
-(`win32.rs`), sets a panic hook that sends the panic and asks for a dump once, and runs a freeze
-watchdog: each frame is two timed stretches (its logic and its drawing, in `Shell`), and one
-running past 8 s is told to the monitor with the window thread's processor time and dumped while
-still stuck (a tick that came very late is the computer waking, not a freeze). The main window's
-procedure tells the monitor when Windows ends the session, and a normal close sends the clean
-mark. The monitor writes each report and leaves with the app (`<data>\logs\monitor.log`). The
-next start offers the newest report not offered before (`crashes\offered.txt` lists those
-shown), in a window drawn over the dimmed main one: what happened, the report to read, select
-and copy, Open folder, and Report on GitHub, which opens the bug form filled in through the
-desktop's Explorer (so the browser runs unelevated), its address kept under 7000 characters by
-cutting the report at a line and asking for the `.txt` to be attached. Nothing is sent by
-itself. Debug and `dev` builds read `MCL_CRASH_TEST=crash|panic|freeze|spin` (the window crashes,
-panics, deadlocks, or runs for 12 s, once the monitor is connected, with Windows' error boxes
-off) and `MCL_CRASH_TEST=report` (the report window from a made-up report).
+The app's side is `crash.rs` and `crashui.rs`. Only the running copy starts a monitor, once its log
+has started, with the data folder's `crashes` folder made first with the data folder's own rule;
+the monitor is the same windowed program, so it has no console and no window, and it runs as the
+app does (elevated when the app is). The app attaches crash-handler for native crashes
+(`win32.rs`), sets a panic hook that sends the panic's message and place and asks for a dump once
+(no backtrace: naming it would load debug info in the crashing app; the dump has the stacks), and
+runs a freeze watchdog: each frame is two timed stretches (its logic and its drawing, in `Shell`),
+and one running past 8 s is told to the monitor with the window thread's processor time and dumped
+while still stuck (a tick that came very late is the computer waking, not a freeze; the panic
+hook's own time on the window thread isn't counted). A panic Mister Cleaner catches itself (a
+background task's, run through `caught.rs`) is only logged: it closed nothing. The connection stays
+open after a dump, so a freeze the window recovers from, a later crash and the close are still
+heard (a second report for a second problem). The main window's procedure tells the monitor when
+Windows ends the session, and a normal close sends the clean mark. The monitor writes each report
+and leaves with the app (`<data>\logs\monitor.log`). The next start offers the newest report not
+offered before (`crashes\offered.txt` lists those shown), in a window drawn over the dimmed main
+one: what happened, the report to read, select and copy, Open folder, and Report on GitHub, which
+opens the bug form filled in. The link and the folder are opened by the desktop's own shell
+(`IShellDispatch2::ShellExecute` of the desktop's shell view, found through `IShellWindows`: the
+documented way to start something as the signed-in user, unelevated); with no desktop shell nothing
+is started, and the window offers to copy the link instead. The address is kept under 2000
+characters (the shell's documented limit for URLs is 2083), each field cut short and the report cut
+at a line, asking for the `.txt` to be attached. Nothing is sent by itself. Debug and `dev` builds
+read `MCL_CRASH_TEST=crash|panic|freeze|spin|spin-crash` (the window crashes, panics, deadlocks,
+runs for 12 s, or runs for 12 s and crashes 4 s later, once the monitor is connected, with Windows'
+error boxes off) and `MCL_CRASH_TEST=report` (the report window from a made-up report).
 
 ## The change engine (`crates/changes`)
 
