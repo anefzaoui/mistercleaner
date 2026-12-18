@@ -267,7 +267,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [plan, analyzer, build]
+    needs: [plan, analyzer, build, windows-7, windows-link]
     if: always()
     runs-on: ${{ vars.RULEBOOK_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
