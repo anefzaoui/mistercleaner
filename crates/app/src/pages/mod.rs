@@ -15,6 +15,21 @@ mod sysinfo;
 mod tools;
 use crate::widgets::{self as w, bold, font};
 
+/// A list item's icon, square, at 100 % (scaled with the window at higher display scales).
+pub(super) const LIST_ICON: f32 = 16.0;
+
+/// The space between a list item's icon and its label, in every list that has both: the
+/// sub-page lists of Tools, System Info and Options, and Custom Clean's rows with an icon of
+/// their own. Measured on the sub-page lists: 8 px from the icon's right edge to the label's
+/// first ink at 100 %.
+pub(super) const ICON_TEXT_GAP: f32 = 8.0;
+
+/// A sub-page's icon, from its button's left edge.
+const SUBNAV_ICON_X: f32 = 12.0;
+
+/// A sub-page's label, from its button's left edge: after its icon and the gap (36 px).
+const SUBNAV_TEXT_X: f32 = SUBNAV_ICON_X + LIST_ICON + ICON_TEXT_GAP;
+
 /// Check box states, tabs, scroll positions and selections that live across frames.
 pub struct PageState {
     pub custom_tab: usize,
@@ -107,12 +122,15 @@ pub(super) fn subnav(ui: &mut Ui, r: Rect, s: Section, sel: usize) -> (Option<us
             crate::widgets::fill_px(ui, Rect::from_min_size(item.min, vec2(3.0, 34.0)), t.accent);
         }
         if let Some(icon) = crate::icons::page(s, pg.id) {
-            let at = Rect::from_min_size(item.min + vec2(12.0, 9.0), vec2(16.0, 16.0));
+            let at = Rect::from_min_size(
+                item.min + vec2(SUBNAV_ICON_X, 9.0),
+                vec2(LIST_ICON, LIST_ICON),
+            );
             crate::icons::draw(ui, icon, at, egui::Color32::WHITE);
         }
         crate::text::draw(
             ui,
-            pos2(item.min.x + 36.0, item.min.y + 10.0),
+            pos2(item.min.x + SUBNAV_TEXT_X, item.min.y + 10.0),
             pg.label,
             if on {
                 crate::text::UI_BOLD

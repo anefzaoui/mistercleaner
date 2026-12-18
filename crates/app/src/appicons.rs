@@ -1327,6 +1327,10 @@ fn work(
     budget: usize,
     max_entries: usize,
 ) {
+    // A program listed on a removable or optical drive with no media in it fails quietly,
+    // never with Windows' "No Disk" box (#101).
+    #[cfg(windows)]
+    crate::win32::quiet_thread_errors();
     // COM for the shell's calls, from the thread's start until its work returns: on this stack,
     // so it ends here and not in a thread-local's destructor.
     let _com = com();

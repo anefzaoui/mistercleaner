@@ -25,6 +25,11 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   builds and the `dev` feature only; the ones that start work refuse without a test profile).
   `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
+- Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A release build
+  hands its launch to a copy of Mister Cleaner that is already running, whatever
+  `MCL_DATA_DIR` says, and that copy, if it is a release, ignores `MCL_NO_FOREGROUND` and comes
+  to the front. Before starting a copy, check for running ones (`Get-Process mistercleaner`)
+  and leave alone every copy you didn't start.
 
 ## 1. Cheap checks
 

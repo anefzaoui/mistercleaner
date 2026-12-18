@@ -1,7 +1,8 @@
 //! Custom Clean: the Windows and Applications lists of what to clean, and the results panel.
 //! Positions are client-area pixels (the content area starts at x 106, y 60), measured from the
 //! reference screen (docs/spec/). Each program and Windows item a row names shows its own icon
-//! (appicons.rs, #87), in the group icons' column.
+//! (appicons.rs, #87): a group's in the left column, an item's between its check box and its
+//! name (docs/spec/custom-clean.md says why that differs from the reference).
 
 use std::sync::Arc;
 
@@ -62,6 +63,42 @@ pub(super) const ROW_H: f32 = 18.0;
 const TREE_BOTTOM: f32 = 621.0;
 const SB_X: f32 = 303.0;
 const SB_W: f32 = 17.0;
+/// A group's icon, and the left edge of a group's name.
+const GROUP_ICON_X: f32 = 113.0;
+const GROUP_TEXT_X: f32 = 135.0;
+/// An item's check box: its left edge and its width, border included (12 x 12).
+const CHECK_X: f32 = 135.0;
+const CHECK_W: f32 = 12.0;
+/// Where an item's name starts when it has no icon of its own: 8 px right of its check box.
+const ITEM_TEXT_X: f32 = 155.0;
+
+/// Where an item row's parts go, x in client pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ItemLayout {
+    /// The row's own icon (16 x 16), when it has one.
+    icon: Option<f32>,
+    /// The name's left edge.
+    text: f32,
+}
+
+/// An item row's layout: `[check box] [icon] name` (#87). A row with an icon of its own has it
+/// where the name would start, and its name after it, the gap of the app's other lists with
+/// icons ([`super::ICON_TEXT_GAP`]) away. A row without one (a browser's parts) is laid out as
+/// the measured reference's rows: check box, then name. The reference draws no icon on item
+/// rows: this is a deliberate difference (docs/spec/custom-clean.md).
+fn item_layout(has_icon: bool) -> ItemLayout {
+    if has_icon {
+        ItemLayout {
+            icon: Some(ITEM_TEXT_X),
+            text: ITEM_TEXT_X + super::LIST_ICON + super::ICON_TEXT_GAP,
+        }
+    } else {
+        ItemLayout {
+            icon: None,
+            text: ITEM_TEXT_X,
+        }
+    }
+}
 
 /// The classic 8 x 7 check mark, as pixel runs (dx, dy, length) from its top-left.
 pub(super) const TICK: &[(f32, f32, f32)] = &[
@@ -200,8 +237,8 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
             Row::Group { name, kind, icon } => {
                 // A program's group shows the program's own icon; a group of a kind, ours.
                 match icon {
-                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(113.0, y))),
-                    None => group_icon(ui, at(113.0, y), icon_of(*kind)),
+                    Some(k) => crate::appicons::draw(ui, k, icon_rect(at(GROUP_ICON_X, y))),
+                    None => group_icon(ui, at(GROUP_ICON_X, y), icon_of(*kind)),
                 }
                 let w = text::width(ui, name, UI_BOLD);
                 let (fg, bg) = if selected {
@@ -210,25 +247,54 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                     (t.group_text, t.left_bg)
                 };
                 if selected {
-                    px(ui, o.x + 133.0, o.y + y, w + 4.0, ROW_H, t.select);
+                    px(
+                        ui,
+                        o.x + GROUP_TEXT_X - 2.0,
+                        o.y + y,
+                        w + 4.0,
+                        ROW_H,
+                        t.select,
+                    );
                 }
-                text::draw(ui, at(135.0, y + 2.0), name, UI_BOLD, fg, bg);
+                text::draw(ui, at(GROUP_TEXT_X, y + 2.0), name, UI_BOLD, fg, bg);
             }
             Row::Item {
                 label: name, icon, ..
             } => {
-                // The program's or Windows item's own icon, in the group icons' column, left of
-                // the check box; a part of its group's program (Firefox's Cookies) has none.
-                if let Some(k) = icon {
-                    crate::appicons::draw(ui, k, icon_rect(at(113.0, y)));
-                }
+                let layout = item_layout(icon.is_some());
                 let on = states.get(i).copied().unwrap_or(false);
-                px(ui, o.x + 135.0, o.y + y + 3.0, 12.0, 12.0, t.box_border);
-                px(ui, o.x + 136.0, o.y + y + 4.0, 10.0, 10.0, t.box_fill);
+                px(
+                    ui,
+                    o.x + CHECK_X,
+                    o.y + y + 3.0,
+                    CHECK_W,
+                    CHECK_W,
+                    t.box_border,
+                );
+                px(
+                    ui,
+                    o.x + CHECK_X + 1.0,
+                    o.y + y + 4.0,
+                    CHECK_W - 2.0,
+                    CHECK_W - 2.0,
+                    t.box_fill,
+                );
                 if on {
                     for &(dx, dy, len) in TICK {
-                        px(ui, o.x + 138.0 + dx, o.y + y + 6.0 + dy, len, 1.0, t.tick);
+                        px(
+                            ui,
+                            o.x + CHECK_X + 3.0 + dx,
+                            o.y + y + 6.0 + dy,
+                            len,
+                            1.0,
+                            t.tick,
+                        );
                     }
+                }
+                // The program's or Windows item's own icon, between the check box and the name;
+                // a part of its group's program (Firefox's Cookies) has none.
+                if let (Some(k), Some(x)) = (icon, layout.icon) {
+                    crate::appicons::draw(ui, k, icon_rect(at(x, y)));
                 }
                 let w = text::width(ui, name, UI);
                 let (fg, bg) = if selected {
@@ -238,10 +304,19 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 } else {
                     (t.item_off, t.left_bg)
                 };
+                // The selection covers the name only, 2 px around it, as without an icon.
                 if selected {
-                    px(ui, o.x + 153.0, o.y + y, w + 4.0, ROW_H, t.select);
+                    px(
+                        ui,
+                        o.x + layout.text - 2.0,
+                        o.y + y,
+                        w + 4.0,
+                        ROW_H,
+                        t.select,
+                    );
                 }
-                text::draw_unclipped(ui, at(155.0, y + 2.0), name, UI, fg, bg);
+                // A long name is cut at the list's edge (its clip), as before.
+                text::draw_unclipped(ui, at(layout.text, y + 2.0), name, UI, fg, bg);
             }
         }
     }
@@ -788,27 +863,45 @@ mod tests {
                 }
                 Row::Item { .. } => None,
             };
-            if let Some(p) = icon {
+            // x from the column's left edge, as the page places them.
+            let col = |x: f32| (x - 106.0) as i64;
+            let (icon_x, text_x) = match row {
+                Row::Group { .. } => (Some(GROUP_ICON_X), GROUP_TEXT_X),
+                Row::Item { icon, .. } => {
+                    let l = item_layout(icon.is_some());
+                    (l.icon, l.text)
+                }
+            };
+            if let (Some(p), Some(x)) = (icon, icon_x) {
                 let p = image::RgbaImage::from_raw(p.w, p.h, p.rgba).unwrap();
-                image::imageops::overlay(&mut im, &p, 7, i64::from(y));
+                image::imageops::overlay(&mut im, &p, col(x), i64::from(y));
             }
             match row {
                 Row::Group { name, .. } => {
-                    label_at(&mut im, 29, i64::from(y) + 2, name, UI_BOLD, t.group_text);
+                    label_at(
+                        &mut im,
+                        col(text_x),
+                        i64::from(y) + 2,
+                        name,
+                        UI_BOLD,
+                        t.group_text,
+                    );
                 }
                 Row::Item {
                     label, default_on, ..
                 } => {
-                    fill(&mut im, 29, y + 3, 12, 12, t.box_border);
-                    fill(&mut im, 30, y + 4, 10, 10, t.box_fill);
+                    let bx = col(CHECK_X) as u32;
+                    let side = CHECK_W as u32;
+                    fill(&mut im, bx, y + 3, side, side, t.box_border);
+                    fill(&mut im, bx + 1, y + 4, side - 2, side - 2, t.box_fill);
                     if *default_on {
                         for &(dx, dy, len) in TICK {
-                            let x = (32.0 + dx) as u32;
+                            let x = (bx as f32 + 3.0 + dx) as u32;
                             fill(&mut im, x, y + 6 + dy as u32, len as u32, 1, t.tick);
                         }
                     }
                     let fg = if *default_on { t.item_on } else { t.item_off };
-                    label_at(&mut im, 49, i64::from(y) + 2, label, UI, fg);
+                    label_at(&mut im, col(text_x), i64::from(y) + 2, label, UI, fg);
                 }
             }
         }
@@ -871,16 +964,146 @@ mod tests {
                 .save(dir.join(format!("applications-{name}.png")))
                 .unwrap();
         }
-        // And the Windows tab, the same on every PC.
-        let windows = catalog::windows_rows(true);
-        render_rows(&windows, &theme::LIGHT)
-            .save(dir.join("windows-light.png"))
-            .unwrap();
+        // The Windows tab, the same on every PC, is `windows_tab_rows`'s.
         println!(
             "{} application rows, {} programs installed",
             rows.len(),
             installed.len()
         );
+    }
+
+    /// A row without an icon of its own (a browser's parts) is laid out as before: the check
+    /// box, then the name at x 155, as the measured reference.
+    #[test]
+    fn a_row_without_an_icon_keeps_the_references_layout() {
+        assert_eq!(
+            item_layout(false),
+            ItemLayout {
+                icon: None,
+                text: 155.0
+            }
+        );
+    }
+
+    /// A row with an icon of its own: the icon where the name started, the name after it.
+    #[test]
+    fn a_rows_own_icon_sits_between_its_box_and_its_name() {
+        let l = item_layout(true);
+        let icon = l.icon.expect("an icon");
+        // Right of the check box, with the gap the name had from it.
+        assert_eq!(icon, ITEM_TEXT_X);
+        assert!(icon >= CHECK_X + CHECK_W, "{icon}");
+        // Left of the name, 16 px wide, then the gap of the app's other lists.
+        assert_eq!(l.text, icon + 16.0 + 8.0);
+        assert_eq!(l.text - item_layout(false).text, 24.0);
+    }
+
+    /// The gap between a row's icon and its name is the sub-page lists' (Tools, Options), from
+    /// one constant: the two kinds of list can't drift apart.
+    #[test]
+    fn the_icon_to_name_gap_is_the_sub_page_lists() {
+        let l = item_layout(true);
+        assert_eq!(
+            l.text - (l.icon.unwrap() + super::super::LIST_ICON),
+            super::super::ICON_TEXT_GAP
+        );
+        assert_eq!(super::super::SUBNAV_TEXT_X - 12.0 - 16.0, 8.0);
+    }
+
+    /// One frame of the page at 100 %, in a window of the app's size, with `events`.
+    #[cfg(windows)]
+    fn frame(ctx: &egui::Context, st: &mut PageState, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+            events,
+            ..Default::default()
+        };
+        // The content area, as the window gives it to the page.
+        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
+        let mut out = ctx.run_ui(input, |ui| custom(ui, area, st));
+        // No renderer takes the frame's textures (the labels' and icons'): let them go.
+        out.textures_delta.clear();
+    }
+
+    /// A left click at `p`: pressed in one frame, let go in the next (egui's click).
+    #[cfg(windows)]
+    fn click(ctx: &egui::Context, st: &mut PageState, p: Pos2) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: p,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        frame(ctx, st, vec![egui::Event::PointerMoved(p), button(true)]);
+        frame(ctx, st, vec![button(false)]);
+    }
+
+    /// A click on a row's own icon, or on its name now right of the icon, ticks or unticks it
+    /// as a click on its name did before; so does a click on a row without an icon. The page
+    /// runs headless (no window), on the Windows tab, which needs no search.
+    #[cfg(windows)]
+    #[test]
+    fn a_click_on_a_rows_icon_or_its_name_toggles_it() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        frame(&ctx, &mut st, Vec::new());
+        let (rows, _) = st.custom.rows(Tab::Windows);
+        let visible = ((TREE_BOTTOM - TREE_TOP) / ROW_H) as usize;
+        let first = |icon: bool| {
+            rows.iter()
+                .take(visible)
+                .position(|r| matches!(r, Row::Item { icon: i, .. } if i.is_some() == icon))
+                .expect("such a row on the first page")
+        };
+        let (with, without) = (first(true), first(false));
+        let ticked = |st: &PageState, i: usize| st.custom.rows(Tab::Windows).1[i];
+        let middle = |i: usize| TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0;
+        let l = item_layout(true);
+
+        let before = ticked(&st, with);
+        click(&ctx, &mut st, pos2(l.icon.unwrap() + 8.0, middle(with)));
+        assert_eq!(ticked(&st, with), !before, "a click on the icon");
+        click(&ctx, &mut st, pos2(l.text + 10.0, middle(with)));
+        assert_eq!(ticked(&st, with), before, "a click on the name");
+        assert_eq!(st.custom_sel, Some(with));
+
+        let before = ticked(&st, without);
+        click(
+            &ctx,
+            &mut st,
+            pos2(item_layout(false).text + 10.0, middle(without)),
+        );
+        assert_eq!(ticked(&st, without), !before, "a row without an icon");
+    }
+
+    /// The group rows don't move: icon in the left column, bold name at the check boxes' x.
+    #[test]
+    fn group_rows_keep_their_place() {
+        assert_eq!(GROUP_ICON_X, 113.0);
+        assert_eq!(GROUP_TEXT_X, CHECK_X);
+    }
+
+    /// Every row of the Windows tab, drawn as the page draws them at 100 % (light and dark), into
+    /// the folder `MCL_ROW_RENDERS` names, for a person to look at, and for a pull request's
+    /// before and after: the tab lists Windows' own items with Windows' own icons, the same on
+    /// every PC (unlike the Applications tab's render above). No window opens. Run by hand:
+    /// `MCL_ROW_RENDERS=<folder> cargo test -p mcl-app windows_tab_rows -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "writes images of the Windows tab's rows for a person to look at"]
+    fn windows_tab_rows() {
+        let Some(dir) = std::env::var_os("MCL_ROW_RENDERS") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rows = crate::cleaning::catalog::windows_rows(true);
+        for (name, t) in [("light", &theme::LIGHT), ("dark", &theme::DARK)] {
+            render_rows(&rows, t)
+                .save(dir.join(format!("windows-tab-{name}.png")))
+                .unwrap();
+        }
+        println!("{} Windows tab rows", rows.len());
     }
 
     #[test]
