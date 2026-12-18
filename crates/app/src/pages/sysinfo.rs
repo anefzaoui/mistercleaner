@@ -473,7 +473,8 @@ impl State {
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
-                self.os_slow.start(ctx, "operating system's WMI facts", readers::os_slow);
+                self.os_slow
+                    .start(ctx, "operating system's WMI facts", readers::os_slow);
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
@@ -753,10 +754,7 @@ mod tests {
             caught.load(Ordering::SeqCst),
             "the panic wasn't caught: it would be reported as a crash"
         );
-        let text = mcl_sysinfo::copy::page_text(
-            &board::page_of(once.now().got(READ_LIMIT)),
-            false,
-        );
+        let text = mcl_sysinfo::copy::page_text(&board::page_of(once.now().got(READ_LIMIT)), false);
         let want = format!("Model: {}", summary::NOT_READ);
         assert!(text.contains(&want), "{want:?} not in:\n{text}");
     }
