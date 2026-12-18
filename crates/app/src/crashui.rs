@@ -558,14 +558,22 @@ fn body(ui: &mut Ui, r: Rect, offer: &mut Offer) -> Option<Effect> {
         1 => notes.push("1 more report from before is in the folder.".to_owned()),
         n => notes.push(format!("{n} more reports from before are in the folder.")),
     }
+    // The report, to read, select and copy, taking the room the notes leave.
+    let bottom = r.max.y - PAD - BUTTON.1;
+    let notes_top = bottom - 12.0 - 18.0 * notes.len() as f32;
+    let report = Rect::from_min_max(at(PAD, 136.0), pos2(r.max.x - PAD, notes_top - 8.0));
+    report_box(ui, report, &offer.report.text);
+    // A long note (a folder's path) ends at the window's margin.
+    let mut notes_ui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+    notes_ui.set_clip_rect(Rect::from_min_max(
+        pos2(r.min.x + PAD, notes_top),
+        pos2(r.max.x - PAD, bottom),
+    ));
     for (i, n) in notes.iter().enumerate() {
-        let fg = if i == 0 && offer.cut && offer.reported {
-            t.text
-        } else {
-            t.text_dim
-        };
+        let said = (i == cut_note && offer.cut && offer.reported) || i < cut_note;
+        let fg = if said { t.text } else { t.text_dim };
         text::draw(
-            ui,
+            &notes_ui,
             pos2(r.min.x + PAD, notes_top + 18.0 * i as f32),
             n,
             UI,
