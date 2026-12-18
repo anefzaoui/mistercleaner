@@ -115,6 +115,16 @@ pub struct ListState {
     dev_menu: bool,
     /// Development switches: applied (they set the selection once).
     dev_done: bool,
+    /// The sorted column and whether ascending (`None`: the list's own order).
+    pub sort: Option<(usize, bool)>,
+    /// The last sort worked out: for which sort, of which rows, and their order.
+    sorted: Option<SortedRows>,
+    /// Development switches: this header cell drawn as lit or held, for a screenshot.
+    pub dev_header: Option<(usize, Look)>,
+    /// Where the list's column headers were drawn this frame (their cells together).
+    header_rect: Option<Rect>,
+}
+
 }
 
 impl Default for ListState {
