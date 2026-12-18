@@ -5042,11 +5042,21 @@ mod tests {
         let meta = std::fs::symlink_metadata(path)?;
         let folder = meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0;
         if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !folder {
-            return if folder {
-                std::fs::remove_dir(path)
-            } else {
-                std::fs::remove_file(path)
-            };
+            if folder {
+                return std::fs::remove_dir(path);
+            }
+            // Windows 7 refuses to delete a read-only file (Windows 10 and later remove it
+            // anyway): its read-only mark goes first. Never through a link (that would change
+            // its target).
+            let link = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+            let mut perms = meta.permissions();
+            if perms.readonly() && !link {
+                // On Windows this clears the read-only attribute alone (no Unix mode bits).
+                #[allow(clippy::permissions_set_readonly_false)]
+                perms.set_readonly(false);
+                std::fs::set_permissions(path, perms)?;
+            }
+            return std::fs::remove_file(path);
         }
         // Where it can't be rewritten (an elevated copy's rule cuts its owner's rights), the
         // folder above lets it be removed once empty.
