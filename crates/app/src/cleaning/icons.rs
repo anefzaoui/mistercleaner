@@ -415,6 +415,48 @@ mod tests {
         assert_eq!(icon("Go"), None);
     }
 
+    /// Only a version, an architecture or a locale may follow the name; anything else is another
+    /// program.
+    #[test]
+    fn only_a_build_may_follow_a_programs_name() {
+        let builds = [
+            "Mozilla Firefox (x64 en-US)",
+            "Mozilla Firefox 2025.9.0",
+            "Mozilla Firefox v3",
+            "Mozilla Firefox (64-bit)",
+            "Mozilla Firefox x86 fr-FR 140.0.1",
+        ];
+        for name in builds {
+            let installed = [entry(name, r"C:\Firefox\firefox.exe")];
+            assert!(
+                installed_as(&installed, "Mozilla Firefox").is_some(),
+                "{name}"
+            );
+        }
+        let others = [
+            "Mozilla Firefox ESR",
+            "Mozilla Firefox Developer Edition",
+            "Mozilla Firefox en",
+            "Mozilla Maintenance Service",
+        ];
+        for name in others {
+            let installed = [entry(name, r"C:\Firefox\firefox.exe")];
+            assert!(
+                installed_as(&installed, "Mozilla Firefox").is_none(),
+                "{name}"
+            );
+        }
+        // The name itself, word for word, before a build of it.
+        let installed = [
+            entry("Steam 2.10", r"C:\Old\steam.exe"),
+            entry("Steam", r"C:\Steam\steam.exe"),
+        ];
+        assert_eq!(
+            installed_as(&installed, "Steam").map(|i| i.name.as_str()),
+            Some("Steam")
+        );
+    }
+
     #[test]
     fn a_browsers_heading_names_its_program() {
         assert_eq!(program_name("Brave Web Browser"), "Brave");
