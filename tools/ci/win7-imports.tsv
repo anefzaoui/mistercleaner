@@ -322,6 +322,7 @@ pdh.dll	PdhCollectQueryData	5.1	docs: sdk-api-src/content/pdh/nf-pdh-pdhcollectq
 pdh.dll	PdhGetFormattedCounterArrayW	5.1	docs: sdk-api-src/content/pdh/nf-pdh-pdhgetformattedcounterarraya.md (Windows XP [desktop apps only])
 pdh.dll	PdhOpenQueryW	5.1	docs: sdk-api-src/content/pdh/nf-pdh-pdhopenquerya.md (Windows XP [desktop apps only])
 powrprof.dll	*	6.0	exports PowerGetActiveScheme since Windows 6.0 (docs)
+powrprof.dll	GetPwrCapabilities	5.1	docs: sdk-api-src/content/powerbase/nf-powerbase-getpwrcapabilities.md (Windows XP [desktop apps only])
 powrprof.dll	PowerGetActiveScheme	6.0	docs: sdk-api-src/content/powersetting/nf-powersetting-powergetactivescheme.md (Windows Vista [desktop apps only])
 powrprof.dll	PowerReadFriendlyName	6.0	docs: sdk-api-src/content/powersetting/nf-powersetting-powerreadfriendlyname.md (Windows Vista [desktop apps only])
 setupapi.dll	*	5.0	exports SetupDiCreateDeviceInfoList since Windows 5.0 (docs)
