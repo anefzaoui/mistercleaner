@@ -182,3 +182,19 @@ pub struct RowView {
     pub caret: bool,
 }
 
+impl RowView {
+    /// The text and background colours of a row whose own are `fg` on `bg`: the selection's, the
+    /// quieter selection's, the pointer's, or its own.
+    pub fn colors(&self, fg: Color32, bg: Color32) -> (Color32, Color32) {
+        let t = theme::get();
+        if self.selected && self.active {
+            (t.select_text, t.select)
+        } else if self.selected {
+            (t.select_off_text, t.select_off)
+        } else if self.hovered {
+            (fg, t.row_hover)
+        } else {
+            (fg, bg)
+        }
+    }
+
