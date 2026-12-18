@@ -433,3 +433,20 @@ pub fn show(
     }
     ui.set_clip_rect(clip);
 
+    // ---- scroll bar --------------------------------------------------------------------------
+    if let Some(band) = bar_rect {
+        let mut pos = st.scroll as f32;
+        let bar = scrollbar::bar(
+            ui,
+            list.id.with("bar"),
+            band,
+            n as f32,
+            page as f32,
+            &mut pos,
+        );
+        if bar.changed {
+            st.scroll = (pos.round() as usize).min(max_scroll);
+            ui.ctx().request_repaint();
+        }
+    }
+
