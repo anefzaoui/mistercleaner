@@ -460,6 +460,105 @@ fn module(s: &Structure) -> Module {
     }
 }
 
+/// A memory array (type 16): the slots of one memory controller, as the firmware declares them.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Array {
+    pub handle: Option<u16>,
+    /// "System board", "Add-on card"...
+    pub location: Option<&'static str>,
+    /// "System memory", "Video memory"...: only system memory counts as the PC's memory.
+    pub usage: Option<&'static str>,
+    pub system_memory: bool,
+    /// "None", "Single-bit ECC"...
+    pub correction: Option<&'static str>,
+    /// Bytes, as the firmware declares them (2.7's extended field past 2 TB).
+    pub max_capacity: Option<u64>,
+    /// How many slots it has.
+    pub slots: Option<u16>,
+}
+
+/// Every memory array.
+pub fn arrays(t: &Smbios) -> Vec<Array> {
+    t.of_kind(16).map(array).collect()
+}
+
+fn array(s: &Structure) -> Array {
+    let usage_byte = s.byte(0x05).unwrap_or(0);
+    let max_capacity = match s.dword(0x07) {
+        Some(0x8000_0000) => s.qword(0x0F).filter(|&b| b != 0),
+        Some(0) | None => None,
+        Some(kb) => Some(kb as u64 * 1024),
+    };
+    Array {
+        handle: s.handle(),
+        location: s.byte(0x04).and_then(|v| {
+            Some(match v {
+                0x03 => "System board",
+                0x04 => "ISA add-on card",
+                0x05 => "EISA add-on card",
+                0x06 => "PCI add-on card",
+                0x07 => "MCA add-on card",
+                0x08 => "PCMCIA add-on card",
+                0x09 => "Proprietary add-on card",
+                0x0A => "NuBus",
+                0xA0..=0xA4 => "PC-98 add-on card",
+                0xA5 => "CXL add-on card",
+                _ => return None,
+            })
+        }),
+        usage: match usage_byte {
+            0x03 => Some("System memory"),
+            0x04 => Some("Video memory"),
+            0x05 => Some("Flash memory"),
+            0x06 => Some("Non-volatile RAM"),
+            0x07 => Some("Cache memory"),
+            _ => None,
+        },
+        system_memory: usage_byte == 0x03,
+        correction: s.byte(0x06).and_then(|v| {
+            Some(match v {
+                0x03 => "None",
+                0x04 => "Parity",
+                0x05 => "Single-bit ECC",
+                0x06 => "Multi-bit ECC",
+                0x07 => "CRC",
+                _ => return None,
+            })
+        }),
+        max_capacity,
+        slots: s.word(0x0D).filter(|&n| n != 0),
+    }
+}
+
+/// A range of addresses a memory array answers (type 19), in bytes, end included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Mapped {
+    pub start: u64,
+    pub end: u64,
+    pub array: Option<u16>,
+    /// How many modules make up one row of the range.
+    pub width: Option<u8>,
+}
+
+/// Every mapped range of memory arrays.
+pub fn mapped(t: &Smbios) -> Vec<Mapped> {
+    t.of_kind(19)
+        .filter_map(|s| {
+            let (start, end) = match (s.dword(0x04)?, s.dword(0x08)?) {
+                // Past 4 TB the 2.7 extended fields have bytes.
+                (0xFFFF_FFFF, _) => (s.qword(0x0F)?, s.qword(0x17)?),
+                (a, b) => (a as u64 * 1024, (b as u64 * 1024).saturating_add(1023)),
+            };
+            (end > start).then_some(Mapped {
+                start,
+                end,
+                array: s.word(0x0C),
+                width: s.byte(0x0E).filter(|&w| w != 0),
+            })
+        })
+        .collect()
+}
+
 /// A module's form factor byte (DSP0134, "Memory Device — Form Factor").
 pub fn form_factor(v: u8) -> Option<&'static str> {
     Some(match v {
