@@ -40,3 +40,68 @@ pub struct Bar {
     pub pressed: bool,
 }
 
+/// A vertical scroll bar over `track` (its whole 17 px band, arrows included), in rows: `total`
+/// rows, `page` of them fully in view, `pos` the first one shown (a fraction while the thumb is
+/// dragged). Painted in the theme's colours: the band, the arrows, the thumb, and the part under
+/// the pointer or held down in its own shade.
+pub fn bar(ui: &mut Ui, id: egui::Id, track: Rect, total: f32, page: f32, pos: &mut f32) -> Bar {
+    let len = track.height();
+    let max = (total - page).max(0.0);
+    let resp = ui.interact(track, id, Sense::click_and_drag());
+    let along = |q: Pos2| q.y - track.top();
+    let part_at = |u: f32, pos: f32| {
+        let (length, start) = thumb(len, total, page, pos);
+        if u < THICK {
+            Part::Up
+        } else if u >= len - THICK {
+            Part::Down
+        } else if u >= start && u < start + length {
+            Part::Thumb
+        } else {
+            Part::Track
+        }
+    };
+    let before = *pos;
+    let grab_id = id.with("grab");
+    let pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed());
+    // The thumb is grabbed where the button went down (egui calls it a drag only once the
+    // pointer has moved on: taken then, the thumb would jump).
+    if pressed && let Some(q) = ui.input(|i| i.pointer.press_origin()) {
+        let u = along(q);
+        let (_, start) = thumb(len, total, page, *pos);
+        if part_at(u, *pos) == Part::Thumb {
+            ui.ctx().data_mut(|d| d.insert_temp(grab_id, u - start));
+        }
+    }
+    let grab = ui.ctx().data(|d| d.get_temp::<f32>(grab_id));
+    if resp.is_pointer_button_down_on()
+        && let Some(grab) = grab
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let (length, _) = thumb(len, total, page, *pos);
+        let span = len - 2.0 * THICK;
+        if span > length {
+            *pos = (along(q) - grab - THICK) / (span - length) * max;
+        }
+    }
+    if !resp.is_pointer_button_down_on() {
+        ui.ctx().data_mut(|d| d.remove::<f32>(grab_id));
+    }
+    // An arrow or the track: on the press, then again while held (not while the thumb is
+    // grabbed). The track pages toward the pointer and stops under it.
+    if grab.is_none()
+        && auto_repeat(ui, &resp)
+        && let Some(q) = resp.interact_pointer_pos()
+    {
+        let u = along(q);
+        let (_, start) = thumb(len, total, page, *pos);
+        *pos += match part_at(u, *pos) {
+            Part::Up => -1.0,
+            Part::Down => 1.0,
+            Part::Track if u < start => -page,
+            Part::Track => page,
+            Part::Thumb => 0.0,
+        };
+    }
+    *pos = pos.clamp(0.0, max);
+
