@@ -172,3 +172,45 @@ pub fn installed_as<'a>(installed: &'a [Installed], name: &str) -> Option<&'a In
     installed.iter().find(|i| words(&i.name).starts_with(&want))
 }
 
+/// The kind of program an application is, for our own icon when the system has none of its own:
+/// by its heading, else by words of its name.
+pub fn kind_of(heading: &str, name: &str) -> Kind {
+    let name = name.to_lowercase();
+    let has = |ws: &[&str]| ws.iter().any(|w| name.contains(w));
+    if catalog::kind_of(heading) == catalog::Kind::Browser {
+        Kind::Browser
+    } else if has(&["zip", "rar", "archiv", "compress"]) {
+        Kind::Archiver
+    } else if heading == "Games" || has(&["game", "steam", "origin", "epic", "battle.net"]) {
+        Kind::GameLauncher
+    } else if heading == "Multimedia" || has(&["player", "media", "music", "video"]) {
+        Kind::MediaPlayer
+    } else if has(&[
+        "office",
+        "word",
+        "excel",
+        "powerpoint",
+        "outlook",
+        "onenote",
+        "acrobat",
+        "reader",
+        "pdf",
+    ]) {
+        Kind::Office
+    } else if has(&[
+        "visual studio",
+        "code",
+        "git",
+        "python",
+        "java",
+        "node",
+        "sdk",
+    ]) {
+        Kind::Developer
+    } else if matches!(heading, "Utilities" | "Windows") {
+        Kind::SystemTool
+    } else {
+        Kind::App
+    }
+}
+
