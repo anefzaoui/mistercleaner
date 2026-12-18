@@ -25,6 +25,7 @@ changelog says.
     - ✅ Windows' side in `win32.rs`: the registry in both views, the firmware's tables, SetupAPI's PCI devices, WMI through one helper with a time limit, all in DLLs Windows 7 has
     - ✅ Read once per visit, off the window's thread, saying "reading...", failed or too slow until they arrive
     - ✅ Tables across the whole card in a frame, numbers on the right, a dim dash for a missing fact with its reason on hover (every System Info table, CPU's too)
+    - ✅ Operating System with all Windows says about itself: the activation's time left, an evaluation's end, a KMS client's server and renewals, a key in the firmware (never read), the HAL, the antivirus, Defender, the firewall per profile, SmartScreen, Windows Update's last check and install, the servicing stack, display and input languages, code pages and region, DirectX, WSL and its distributions, Hyper-V, the Android subsystem, hibernation, the power plan, crash dumps and System Restore
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
