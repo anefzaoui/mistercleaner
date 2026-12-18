@@ -134,3 +134,84 @@ fn the_firmwares_record_reads_every_field() {
     let none = smbios::parse(&rsmb(2, 4, &[St::new(0, 0x12).qword(0x0A, 0xFFFF_FFFF)])).unwrap();
     assert!(board::bios(&none).unwrap().features.is_empty());
 }
+
+#[test]
+fn the_pcs_uuid_follows_its_smbios_versions_byte_order() {
+    let b = [
+        0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE,
+        0xFF,
+    ];
+    assert_eq!(
+        board::uuid(&b, (2, 6)).as_deref(),
+        Some("00112233-4455-6677-8899-AABBCCDDEEFF")
+    );
+    assert_eq!(
+        board::uuid(&b, (2, 5)).as_deref(),
+        Some("33221100-5544-7766-8899-AABBCCDDEEFF")
+    );
+    assert_eq!(board::uuid(&[0; 16], (3, 0)), None, "not set");
+    assert_eq!(board::uuid(&[0xFF; 16], (3, 0)), None, "not present");
+    assert_eq!(board::uuid(&[1; 15], (3, 0)), None, "too short");
+    let t = smbios::parse(&table()).unwrap();
+    let s = board::system(&t).unwrap();
+    assert_eq!(s.product.as_deref(), Some("MS-7D25"));
+    assert_eq!(s.wake, Some("Power switch"));
+    assert_eq!(s.sku, None, "a placeholder is no value");
+    assert_eq!(s.family.as_deref(), Some("Desktop family"));
+}
+
+#[test]
+fn the_board_and_the_case_read_their_kind_features_and_states() {
+    let t = smbios::parse(&table()).unwrap();
+    let b = &board::boards(&t)[0];
+    assert_eq!(b.kind, Some("Motherboard"));
+    assert_eq!(b.features, vec!["Hosting board", "Replaceable"]);
+    assert_eq!(b.asset_tag, None);
+    let c = board::chassis(&t).unwrap();
+    assert_eq!(c.kind, Some("Desktop"));
+    assert!(!c.lock);
+    assert_eq!(c.boot_state, Some("Safe"));
+    assert_eq!(c.security, Some("None"));
+    assert_eq!(c.sku.as_deref(), Some("CASE-SKU"));
+    assert_eq!(board::chassis_kind(0x80 | 0x09), Some("Laptop"));
+    assert_eq!(board::chassis_kind(0x24), Some("Stick PC"));
+    assert_eq!(board::chassis_kind(0x7F), None);
+}
+
+#[test]
+fn slots_ports_and_built_in_devices_read_from_the_table() {
+    let t = smbios::parse(&table()).unwrap();
+    let s = board::slots(&t);
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[0].kind, Some("PCI Express Gen 4 x16"));
+    assert_eq!(s[0].width, Some("x16"));
+    assert_eq!(s[0].in_use, Some(true));
+    assert_eq!(s[0].address, Some((0, 1, 0, 0)));
+    assert_eq!(s[1].kind, Some("M.2 Socket 3 (key M)"));
+    assert_eq!(s[1].in_use, Some(false));
+    assert_eq!(s[1].address, None, "all ones: no address");
+    let p = &board::ports(&t)[0];
+    assert_eq!(
+        (p.kind, p.connector, p.outside.as_deref()),
+        (Some("USB"), Some("USB"), Some("USB 3.2"))
+    );
+    let o = &board::onboard(&t)[0];
+    assert_eq!(o.kind, Some("Ethernet"));
+    assert!(o.enabled);
+    assert_eq!(o.address, Some((0, 3, 0, 0)));
+    // The old record (type 10): two bytes per device.
+    let old = smbios::parse(&rsmb(
+        2,
+        4,
+        &[St::new(10, 8)
+            .byte(0x04, 0x83)
+            .string(0x05, "Onboard video")
+            .byte(0x06, 0x07)
+            .string(0x07, "Onboard sound")],
+    ))
+    .unwrap();
+    let o = board::onboard(&old);
+    assert_eq!(o.len(), 2);
+    assert_eq!((o[0].kind, o[0].enabled), (Some("Video"), true));
+    assert_eq!((o[1].kind, o[1].enabled), (Some("Sound"), false));
+}
