@@ -255,3 +255,150 @@ fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
     assert!(!weak.join("changes").exists());
     sys.delete_tree(&weak, id).unwrap();
 }
+
+/// What a test of the engine in the real places acts on: a folder at the drive's root with
+/// items owned by the system, a file of its own in System32 owned by TrustedInstaller, keys in
+/// HKLM in both views and in the account's hive.
+struct RealWorld {
+    work: PathBuf,
+    system32: PathBuf,
+    keys: Vec<RegKey>,
+    user: TestKey,
+}
+
+impl RealWorld {
+    fn new() -> RealWorld {
+        let root = PathBuf::from(format!(
+            r"{}\MisterCleanerTest-{}",
+            system_drive(),
+            unique()
+        ));
+        let mut dir = [0u16; 260];
+        // SAFETY: `dir` holds its length in characters.
+        let n = unsafe {
+            windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW(
+                dir.as_mut_ptr(),
+                dir.len() as u32,
+            )
+        } as usize;
+        let system32 = PathBuf::from(String::from_utf16_lossy(&dir[..n]))
+            .join(format!("MisterCleanerTest-{}.dat", unique()));
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        RealWorld {
+            work: root.join("work"),
+            system32,
+            keys: vec![hklm_key(RegView::Native), hklm_key(RegView::Bits32)],
+            user: TestKey::new(),
+        }
+    }
+
+    fn fill(&self) {
+        let mut sys = Win32System::new();
+        let root = self.work.parent().unwrap();
+        sample_folder(&self.work.join("item"), &root.join("outside"));
+        let by_system = self.work.join("item").join("by-system.txt");
+        std::fs::write(&by_system, b"the system's").unwrap();
+        sys.set_file_security(
+            &by_system,
+            id_of(&sys, &by_system),
+            "O:SYG:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)",
+        )
+        .unwrap();
+        let log = self.work.join("t.log");
+        std::fs::write(&log, b"a log the system owns").unwrap();
+        sys.set_file_security(
+            &log,
+            id_of(&sys, &log),
+            "O:SYG:SYD:PAI(A;;FA;;;SY)(A;;FA;;;BA)",
+        )
+        .unwrap();
+        std::fs::write(&self.system32, b"in System32").unwrap();
+        sys.set_file_security(
+            &self.system32,
+            id_of(&sys, &self.system32),
+            &format!("O:{TI}G:SYD:P(A;;FA;;;{TI})(A;;FA;;;BA)(A;;0x1200a9;;;SY)"),
+        )
+        .unwrap();
+        for key in &self.keys {
+            sample_tree(&mut sys, &key.child("tree"));
+            sys.reg_import_key(&key.child("tree").child("owned"), &owned_tree())
+                .unwrap();
+            sys.reg_set_value(key, "gone", &value(11, &7u64.to_le_bytes()))
+                .unwrap();
+        }
+        sys.reg_set_value(&self.user.0, "gone", &value(1, &sz("old")))
+            .unwrap();
+    }
+
+    fn changes(&self) -> Vec<Change> {
+        let mut out = vec![
+            Change::Remove {
+                path: self.work.join("item"),
+                root: None,
+            },
+            Change::Remove {
+                path: self.system32.clone(),
+                root: None,
+            },
+            Change::Truncate {
+                path: self.work.join("t.log"),
+                root: None,
+            },
+            Change::DeleteValue {
+                key: self.user.0.clone(),
+                name: "gone".to_owned(),
+            },
+        ];
+        for key in &self.keys {
+            out.push(Change::DeleteKey {
+                key: key.child("tree"),
+            });
+            out.push(Change::DeleteValue {
+                key: key.clone(),
+                name: "gone".to_owned(),
+            });
+            out.push(Change::SetValue {
+                key: key.child("made"),
+                name: "v".to_owned(),
+                value: value(4, &[1, 0, 0, 0]),
+            });
+        }
+        out
+    }
+
+    /// Everything the changes touch, as an undo must give it back (see `engine::World::state`).
+    fn state(&self) -> impl PartialEq + std::fmt::Debug + use<> {
+        let sys = Win32System::new();
+        let mut files = snapshot(&sys, &self.work);
+        files.retain(|e| !e.0.as_os_str().is_empty());
+        let system32 = (
+            std::fs::read(&self.system32).ok(),
+            sys.file_id(&self.system32)
+                .unwrap()
+                .map(|id| sys.file_security(&self.system32, id).unwrap()),
+        );
+        let keys: Vec<_> = self
+            .keys
+            .iter()
+            .chain([&self.user.0])
+            .map(|k| sys.reg_export_key(k).unwrap().map(sorted))
+            .collect();
+        (files, system32, keys)
+    }
+}
+
+impl Drop for RealWorld {
+    fn drop(&mut self) {
+        let mut sys = Win32System::new();
+        let root = self.work.parent().unwrap();
+        if let Ok(Some(id)) = sys.file_id(root) {
+            let _ = sys.delete_tree(root, id);
+        }
+        if let Ok(Some(id)) = sys.file_id(&self.system32) {
+            let _ = sys.delete_tree(&self.system32, id);
+        }
+        for key in &self.keys {
+            let _ = sys.reg_delete_key(key);
+        }
+    }
+}
