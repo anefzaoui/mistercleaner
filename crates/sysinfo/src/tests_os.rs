@@ -1392,3 +1392,23 @@ fn each_antivirus_shows_with_its_own_icon() {
     );
 }
 
+/// A stopped firewall service filters nothing, whatever the profiles are set to.
+#[test]
+fn a_stopped_firewall_service_is_not_shown_as_on() {
+    let mut f = win11_more();
+    f.firewall_service = Some(false);
+    let p = page_of(&f);
+    assert_eq!(
+        value(&p, "Security", "Firewall service"),
+        "stopped: the firewall filters nothing"
+    );
+    assert_eq!(
+        value(&p, "Security", "Firewall, domain network"),
+        "off: its service is stopped (set on)"
+    );
+    assert_eq!(
+        value(&p, "Security", "Firewall, public network"),
+        "off: its service is stopped (set on (set by a policy))"
+    );
+}
+
