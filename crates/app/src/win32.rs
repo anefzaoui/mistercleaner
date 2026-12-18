@@ -4349,9 +4349,13 @@ mod tests {
         assert!(link_kept_by_admin(&windows), "{:?}", link_owner(&windows));
     }
 
-    /// A junction at `link` to `target`, made as `mklink /J` does.
+    /// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its
+    /// own (`CREATE_NO_WINDOW`), so a test never shows one.
     fn junction(link: &std::path::Path, target: &std::path::Path) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
             .arg("/C")
             .arg("mklink")
             .arg("/J")
