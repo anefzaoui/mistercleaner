@@ -162,6 +162,25 @@ impl ListState {
         }
     }
 
+    /// `ids` (the list's own order) in the list's sort. Each row's key, `key(id, column)`, is
+    /// worked out once per sort: again only when the sort or the rows change (a page whose
+    /// rows' values change under the same ids shows them in a [`ListState::renewed`] state).
+    pub fn sorted(&mut self, ids: &[usize], key: impl Fn(usize, usize) -> SortKey) -> Vec<usize> {
+        if let Some(s) = &self.sorted
+            && s.sort == self.sort
+            && s.ids == ids
+        {
+            return s.order.clone();
+        }
+        let order = sort::order(ids, self.sort, key);
+        self.sorted = Some(SortedRows {
+            sort: self.sort,
+            ids: ids.to_vec(),
+            order: order.clone(),
+        });
+        order
+    }
+
         }
     }
 
