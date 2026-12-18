@@ -90,6 +90,9 @@ pub struct Chip {
     /// What the chip's state is: a plain fact, or a feature that is on or off.
     pub state: ChipState,
     pub hint: Option<String>,
+    /// Identifies this PC or its owner (a network's name): masked in copies when the user hides
+    /// identifying details, like a private [`Row`].
+    pub private: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
