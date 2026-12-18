@@ -2148,3 +2148,18 @@ const LISTING: Relative<'static> = Relative {
     attributes: 0,
     sd: None,
 };
+
+/// How a file or folder's security descriptor is read.
+const READING_RULE: Relative<'static> = Relative {
+    access: windows_sys::Win32::Storage::FileSystem::READ_CONTROL
+        | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    ..LISTING
+};
+
+/// How a file or folder's security descriptor is set.
+const SETTING_RULE: Relative<'static> = Relative {
+    access: READING_RULE.access
+        | windows_sys::Win32::Storage::FileSystem::WRITE_DAC
+        | windows_sys::Win32::Storage::FileSystem::WRITE_OWNER,
+    ..LISTING
+};
