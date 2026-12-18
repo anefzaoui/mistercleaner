@@ -525,6 +525,16 @@ mod tests {
                 ("arrow, held", t.arrow_press, t.arrow_press_bg, 3.0),
                 ("thumb, hovered", t.thumb_hot, t.track, 2.0),
                 ("thumb, held", t.thumb_press, t.track, 2.0),
+                // #111: the column headers' titles and the sort chevron on each state.
+                ("header title, hovered", t.panel_text, t.header_hot, 4.5),
+                ("header title, held", t.panel_text, t.header_press, 4.5),
+                ("header title, sorted", t.panel_text, t.header_sorted, 4.5),
+                ("Tools header title, hovered", t.text, t.header_hot, 4.5),
+                ("Tools header title, held", t.text, t.header_press, 4.5),
+                ("Tools header title, sorted", t.text, t.header_sorted, 4.5),
+                ("sort chevron, sorted", t.sort_arrow, t.header_sorted, 3.0),
+                ("sort chevron, hovered", t.sort_arrow, t.header_hot, 3.0),
+                ("sort chevron, held", t.sort_arrow, t.header_press, 3.0),
             ] {
                 let r = contrast(fg, bg);
                 assert!(r >= min, "{name} {what}: {r:.2}:1");
