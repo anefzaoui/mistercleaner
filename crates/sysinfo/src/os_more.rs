@@ -825,7 +825,7 @@ pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool, at: i64) -> Ve
             rows.push(row(
                 "Defender signatures",
                 w.signatures.clone().map(|v| match w.updated {
-                    Some(t) if m.read_at >= t => format!("{v}, {} old", age(m.read_at - t)),
+                    Some(t) if at >= t => format!("{v}, {} old", age(at - t)),
                     _ => v,
                 }),
                 "not reported",
@@ -863,7 +863,7 @@ pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool, at: i64) -> Ve
             rows.push(row(
                 "Defender signatures",
                 d.signatures.clone().map(|v| match d.updated {
-                    Some(t) if m.read_at >= t => format!("{v}, {} old", age(m.read_at - t)),
+                    Some(t) if at >= t => format!("{v}, {} old", age(at - t)),
                     _ => v,
                 }),
                 &why,
