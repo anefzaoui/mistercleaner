@@ -749,3 +749,12 @@ pub fn focus_mark(ui: &Ui, r: Rect, c: Color32) {
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
+/// The rows `ids` as text for the clipboard: one line each, its cells (`cells`) apart by tabs, in
+/// the order given (the order shown).
+pub fn copy_text(ids: &[usize], cells: impl Fn(usize) -> Vec<String>) -> String {
+    ids.iter()
+        .map(|id| cells(*id).join("\t"))
+        .collect::<Vec<_>>()
+        .join("\r\n")
+}
+
