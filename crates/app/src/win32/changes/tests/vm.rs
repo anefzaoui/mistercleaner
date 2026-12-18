@@ -598,13 +598,26 @@ fn vm_restore_points_are_reported_only_when_made() {
         return;
     }
     let mut sys = Win32System::new();
+    // Windows 8 and later make one restore point a day, counted from the last one (the test
+    // machine's own may be recent): the first is asked for with no wait, the second with a day's.
+    let frequency = RegKey::new(
+        RegRoot::LocalMachine,
+        r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore",
+    );
+    const FREQUENCY: &str = "SystemRestorePointCreationFrequency";
+    let minutes = |n: u32| value(4, &n.to_le_bytes());
+    let old = sys.reg_value(&frequency, FREQUENCY).unwrap();
+    sys.reg_set_value(&frequency, FREQUENCY, &minutes(0))
+        .unwrap();
     let first = sys
         .create_restore_point("Mister Cleaner test")
         .expect("a restore point");
     eprintln!("restore point made: {first:?}");
     let listed = super::super::restore_points().unwrap();
     assert!(listed.contains(&(first.sequence as u32)), "{listed:?}");
-    // Windows 8 and later make one a day: the second is never reported as made.
+    // A day's wait: the second is never reported as made.
+    sys.reg_set_value(&frequency, FREQUENCY, &minutes(24 * 60))
+        .unwrap();
     let second = sys.create_restore_point("Mister Cleaner test, again");
     eprintln!("second restore point: {second:?}");
     if build() >= 9200 {
@@ -641,4 +654,10 @@ fn vm_restore_points_are_reported_only_when_made() {
     }
     let undo = engine.undo_batch(report.batch.unwrap(), UndoOptions::default());
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    match old {
+        Some(old) => sys.reg_set_value(&frequency, FREQUENCY, &old).unwrap(),
+        None => {
+            sys.reg_delete_value(&frequency, FREQUENCY).unwrap();
+        }
+    }
 }
