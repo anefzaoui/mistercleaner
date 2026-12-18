@@ -161,3 +161,19 @@ fn snapshot(sys: &Win32System, dir: &Path) -> Vec<(PathBuf, Vec<u8>, u32, u64, S
 }
 
 // ---- Paths ----
+
+#[test]
+fn parts_refuse_what_isnt_one_files_full_path() {
+    for bad in [
+        r"relative\path",
+        r"\no\drive",
+        r"C:\a\..\b",
+        r"C:\file.txt:stream",
+        r"C:\file.txt::$DATA",
+        r"\\.\PhysicalDrive0",
+        "C:\\a\0b",
+    ] {
+        let e = Parts::of(Path::new(bad)).expect_err(bad);
+        assert_eq!(e.kind, ErrorKind::Invalid, "{bad}: {e}");
+    }
+}
