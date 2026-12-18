@@ -337,12 +337,23 @@ pub trait System {
     fn file_security(&self, path: &Path, expected: FileId) -> SysResult<String>;
 
     /// Sets the security descriptor of the file or folder at `path` to `sddl` exactly (owner,
-    /// group, DACL, protected as `sddl` says: `SetSecurityInfo` on a handle opened and checked
-    /// against `expected`, with `WRITE_DAC | WRITE_OWNER`). The engine sets a held item's to
-    /// [`HELD_SECURITY`] right after it moves it into the holding area, and puts its own back
-    /// before it moves it back. Only the item's own: what is inside a held folder keeps its
-    /// rights, and the engine acts on it only through [`System::delete_tree`]'s walk and the
-    /// folder's move back.
+    /// group, DACL, protected and auto-inherited as `sddl` says, its inherited entries as
+    /// given), on that item alone: `SetKernelObjectSecurity` (`NtSetSecurityObject`) on a
+    /// handle opened and checked against `expected`, with `WRITE_DAC | WRITE_OWNER`. Never
+    /// `SetSecurityInfo`, which passes inheritable entries down to what a folder holds and
+    /// takes them again from the folder it is in now (the holding area's). An owner Windows
+    /// refuses to an administrator (the system, TrustedInstaller, another account) is given
+    /// back with the right to restore (`SeRestorePrivilege`), as a backup program does. The
+    /// engine sets a held item's to [`HELD_SECURITY`] right after it moves it into the holding
+    /// area, and puts its own back before it moves it back. Only the item's own: what is
+    /// inside a held folder keeps its rights, and the engine acts on it only through
+    /// [`System::delete_tree`]'s walk and the folder's move back.
+    ///
+    /// The limit of a held item's lock: a program that opened the item, or something in it,
+    /// before it was locked keeps its handle; and what is inside a held folder with rights of
+    /// its own stays openable by its full path (Windows lets anyone pass through folders they
+    /// can't open). Neither lets a program steer the engine: a purge is anchored on the item's
+    /// identity and goes by handle, and an undo moves only the top item back.
     fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()>;
 
     /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist,
