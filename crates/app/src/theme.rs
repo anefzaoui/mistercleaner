@@ -166,6 +166,8 @@ pub struct Theme {
     pub tint: Color32,
     /// Behind selected text (System Info's facts).
     pub text_select: Color32,
+    /// Between a System Info table's rows: fainter than a border.
+    pub table_rule: Color32,
 
     pub icons: Icons,
 }
@@ -228,6 +230,7 @@ pub static LIGHT: Theme = Theme {
     health_ring: rgb(0xDDE6F4),
     tint: rgb(0xDDE6F4),
     text_select: rgb(0xC5DCF5),
+    table_rule: rgb(0xE6E6E6),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x3474D0),
@@ -293,6 +296,7 @@ pub static DARK: Theme = Theme {
     health_ring: rgb(0x2C3B52),
     tint: rgb(0x2C3B52),
     text_select: rgb(0x264F78),
+    table_rule: rgb(0x333333),
     icons: Icons {
         sidebar: rgb(0xFFFFFF),
         hero: rgb(0x6AA7F5),
