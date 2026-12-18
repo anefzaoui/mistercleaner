@@ -1515,3 +1515,77 @@ const MAKE_FOLDER: Relative<'static> = Relative {
     attributes: windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY,
     sd: None,
 };
+
+/// The folder `to` goes into, reached from its volume's root as [`through`] reaches one (no link
+/// followed), the missing folders made one at a time relative to the one above. `into`: the
+/// identity the nearest folder that was there must have (the one the engine checked), compared
+/// on its handle. The folder's own final path is compared with `to`'s folder's. Its handle and
+/// what was made; any difference is [`ErrorKind::Changed`], nothing made left behind.
+fn destination(to: &Parts, into: Option<FileId>) -> SysResult<(OwnedHandle, Made)> {
+    let folder = to.parent().ok_or_else(|| invalid("a drive's own folder"))?;
+    let mut here = open_root(&folder.root)?;
+    let mut made = Made::default();
+    let checked = |h: &OwnedHandle| -> SysResult<()> {
+        match (into, identity(h)?) {
+            (None, _) => Ok(()),
+            (Some(want), Some(got)) if want.volume == got.volume && want.id == got.id => Ok(()),
+            _ => Err(changed("the destination's folder isn't the one checked")),
+        }
+    };
+    let mut there = true;
+    for name in &folder.names {
+        if there {
+            match open_in(&here, name, &STEP) {
+                Ok(next) => {
+                    match super::entry_kind(&next) {
+                        Ok(Kind::Folder) => {}
+                        Ok(Kind::Link) => {
+                            return Err(changed(
+                                "a link (junction, symbolic link or mount point) is on the \
+                                 destination's way",
+                            ));
+                        }
+                        _ => return Err(changed("a file is on the destination's way")),
+                    }
+                    here = next;
+                    continue;
+                }
+                Err(e) if e.kind == ErrorKind::NotFound => {
+                    there = false;
+                    checked(&here)?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let next = match open_in(&here, name, &MAKE_FOLDER) {
+            Ok(next) => next,
+            Err(e) => {
+                made.undo();
+                return Err(if e.kind == ErrorKind::AlreadyExists {
+                    changed("a folder on the destination's way was made meanwhile")
+                } else {
+                    e
+                });
+            }
+        };
+        made.0.push(
+            next.try_clone()
+                .map_err(|e| io_error(&e, "a folder's handle couldn't be copied"))?,
+        );
+        here = next;
+    }
+    let ok = if there { checked(&here) } else { Ok(()) }.and_then(|()| {
+        if at_place(&here, &folder) {
+            Ok(())
+        } else {
+            Err(changed("the destination's folder isn't where its path says"))
+        }
+    });
+    match ok {
+        Ok(()) => Ok((here, made)),
+        Err(e) => {
+            made.undo();
+            Err(e)
+        }
+    }
+}
