@@ -291,6 +291,8 @@ pub struct OsFacts {
     pub developer_mode: Option<u32>,
     /// What waits for a restart.
     pub pending: Vec<&'static str>,
+    /// The rest: security, servicing, languages, platforms, power and recovery.
+    pub more: crate::os_more::More,
 }
 
 impl OsFacts {
@@ -607,6 +609,7 @@ pub fn read(sys: &impl OsSystem) -> OsFacts {
             "AllowDevelopmentWithoutDevLicense",
         ),
         pending: pending(sys),
+        more: crate::os_more::read(sys),
     }
 }
 
