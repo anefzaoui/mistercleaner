@@ -13,8 +13,9 @@
 //!   links).
 //! - **The engine's folder** is checked from `%ProgramData%` down, made where it is missing, and
 //!   held open for the engine's life ([`System::secure_dir`]).
-//! - **Restore points** are asked of System Restore through WMI (`SystemRestore`), and one is
-//!   reported only when System Restore's own list has it, new, with its description.
+//! - **Restore points** are asked of a helper run of the app itself (`--restore-point`, no
+//!   window), which calls `SRSetRestorePointW` with the COM security it needs; one is reported
+//!   only when System Restore's own list (WMI) has it, new, with its description.
 //!
 //! Services, scheduled tasks and app removal are not supported yet: they answer
 //! [`ErrorKind::Unsupported`], so the engine refuses those changes in the preview. Their own

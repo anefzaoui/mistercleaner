@@ -466,14 +466,21 @@ pub trait System {
 
     // ---- Restore points ----
 
-    /// Creates a restore point of the system drive (WMI's `SystemRestore.CreateRestorePoint`,
-    /// type `MODIFY_SETTINGS`, `BEGIN_SYSTEM_CHANGE`; calling `SRSetRestorePointW` in-process
-    /// needs process-wide COM security first, or Windows 10 numbers a point it never makes) and
-    /// returns its sequence number. System Restore off is [`ErrorKind::Disabled`]. Windows 8 and
-    /// later make at most one restore point a day unless
+    /// Creates a restore point of the system drive (`SRSetRestorePointW`, type
+    /// `MODIFY_SETTINGS`, `BEGIN_SYSTEM_CHANGE` then `END_SYSTEM_CHANGE`) and returns its
+    /// sequence number. `SRSetRestorePointW` needs its caller's COM security opened to the
+    /// services System Restore calls back (`CoInitializeSecurity`, one setting for a whole
+    /// process; without it Windows 10 numbers a point it never makes), so the app asks a helper
+    /// copy of itself (`--restore-point`, no window). System Restore off is
+    /// [`ErrorKind::Disabled`].
+    ///
+    /// An implementation never reports a point it didn't make: a point counts only when System
+    /// Restore lists it, new, with its description. Windows 8 and later make at most one restore
+    /// point a day (unless
     /// `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore\SystemRestorePointCreationFrequency`
-    /// says otherwise: an implementation must not report a point it didn't make (it compares the
-    /// points System Restore lists before and after, by number and description). It returns [`ErrorKind::Other`] then,
-    /// with "Windows made no new restore point (one a day)" as detail, and the caller decides.
+    /// says otherwise): a second request that day is reported as skipped, [`ErrorKind::Other`]
+    /// with "restore point skipped: Windows allows one a day", and the caller decides. What the
+    /// person is told: the restore point is an extra; the engine's journal and its exact undo
+    /// are the way back either way.
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
 }
