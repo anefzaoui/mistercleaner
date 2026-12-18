@@ -757,7 +757,7 @@ fn a_packages_logo_variant_fits_the_size_asked() {
     png(&a.join("AppList.targetsize-256_contrast-black.png"), 256);
     png(&a.join("Other.targetsize-32.png"), 32);
     let pick = |px| {
-        package_asset(tmp.path(), r"Assets\AppList.png", px)
+        package_asset(&root(tmp.path()), r"Assets\AppList.png", px)
             .unwrap()
             .file_name()
             .unwrap()
@@ -786,13 +786,14 @@ fn a_package_folder_gives_its_logo_through_its_manifest() {
     )
     .unwrap();
     png(&tmp.path().join("Assets").join("L.targetsize-32.png"), 32);
-    let logo = package_logo(tmp.path(), 32).unwrap();
+    let r = root(tmp.path());
+    let logo = package_logo(&r, 32).unwrap();
     assert!(logo.ends_with("L.targetsize-32.png"));
-    let p = png_file(&logo).map(|p| fit(p, 32)).unwrap();
+    let p = png_file(&r, &logo).map(|p| fit(p, 32)).unwrap();
     assert_eq!((p.w, p.h), (32, 32));
     assert_eq!(&p.rgba[..4], &[0, 120, 215, 255]);
     // No manifest: nothing.
-    assert!(package_logo(&tmp.path().join("Assets"), 32).is_none());
+    assert!(package_logo(&root(&tmp.path().join("Assets")), 32).is_none());
 }
 
 // ---- Browser extensions' icons. ----
@@ -888,7 +889,7 @@ fn a_manifests_path_never_leads_out_of_its_folder() {
         r#"<x Square44x44Logo="..\outside.png"/>"#,
     )
     .unwrap();
-    assert!(package_logo(&ext, 16).is_none());
+    assert!(package_logo(&root(&ext), 16).is_none());
 }
 
 #[test]
