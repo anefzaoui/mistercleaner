@@ -12,3 +12,11 @@ use super::sort::cycle;
 use crate::theme;
 use crate::widgets::fill_px;
 
+/// A column's header cell: where it is (the part a click sorts, and that lights), and whether
+/// a click sorts by it.
+#[derive(Clone, Copy, Debug)]
+pub struct Column {
+    pub rect: Rect,
+    pub sortable: bool,
+}
+
