@@ -183,15 +183,23 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     px(ui, o.x + 106.0, o.y + 60.0, 220.0, r.height(), t.left_bg);
     checks(ui, p, st);
 
-    // The issues list: a 1 px frame, a 34 px header with column dividers, and an empty body.
-    let list = Rect::from_min_max(at(330.0, 115.0), at(998.0, 572.0));
+    // The issues list: a 1 px frame, a 34 px header with column dividers, and an empty body. It
+    // stretches: its bottom and right edges keep the reference's distance from the window's.
+    let list = Rect::from_min_max(at(330.0, 115.0), pos2(p.right(998.0), p.bottom(572.0)));
     ui.painter().rect_stroke(
         list,
         0.0,
         egui::Stroke::new(1.0, t.panel_border),
         egui::StrokeKind::Inside,
     );
-    px(ui, o.x + 331.0, o.y + 149.0, 666.0, 1.0, t.panel_border);
+    px(
+        ui,
+        o.x + 331.0,
+        o.y + 149.0,
+        list.width() - 2.0,
+        1.0,
+        t.panel_border,
+    );
     // The titles sort (#111), each cell between its dividers; the check box's column doesn't.
     let columns: Vec<list::Column> = COLUMNS
         .iter()
@@ -262,11 +270,14 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         id: issues_id(),
         label: "Issues",
         geo: Geometry {
-            area: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
-            rows: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
+            area: Rect::from_min_max(at(331.0, 150.0), list.max - vec2(1.0, 1.0)),
+            rows: Rect::from_min_max(at(331.0, 150.0), list.max - vec2(1.0, 1.0)),
             row_h: ROW_H,
             bar: Some((
-                Rect::from_min_max(at(997.0 - list::BAR_W, 150.0), at(997.0, 571.0)),
+                Rect::from_min_max(
+                    pos2(list.max.x - 1.0 - list::BAR_W, o.y + 150.0),
+                    list.max - vec2(1.0, 1.0),
+                ),
                 BarShow::WhenNeeded,
             )),
         },
