@@ -604,6 +604,14 @@ fn cells(f: &Finding) -> Vec<String> {
     ]
 }
 
+/// What a row that needs code not written yet says in place of its numbers.
+const NOT_YET: &str = "needs its own code, not yet";
+
+/// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
+/// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
+/// the context menu copies them, and a scroll bar shows when they don't all fit.
+fn results(ui: &mut Ui, o: Pos2, report: &Report, st: &mut crate::list::ListState) {
+    use crate::list::{self, BarShow, Command, Geometry, List};
     let t = theme::get();
     let summary = match report.stopped {
         None => format!(
