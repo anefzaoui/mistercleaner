@@ -220,9 +220,12 @@ pub fn round_tenth(n: u64) -> u64 {
     if unit == 1 {
         return n;
     }
-    let tenth = unit / 10;
-    // A size can come from a driver (an adapter's memory, a counter's sum): never past u64.
-    n.saturating_add(tenth / 2) / tenth * tenth
+    // In tenths of the unit, exactly: a tenth of 1024^k isn't a whole number of bytes, and
+    // rounding with one would land just under the unit (1 GB would read "1024 MB"). A size can
+    // come from a driver (an adapter's memory, a counter's sum): never past u64.
+    let (n, unit) = (n as u128, unit as u128);
+    let tenths = (n * 10 + unit / 2) / unit;
+    u64::try_from(tenths * unit / 10).unwrap_or(u64::MAX)
 }
 
 /// Drive letters that answered "not ready" (an empty card reader or removable drive): asked

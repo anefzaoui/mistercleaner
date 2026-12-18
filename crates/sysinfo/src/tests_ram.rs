@@ -1,6 +1,7 @@
 //! The RAM category: memory arrays, modules, channels and the page.
 
 use crate::copy;
+use crate::fmt;
 use crate::jedec;
 use crate::live::{Live, Memory, Perf};
 use crate::model::icon;
@@ -345,4 +346,16 @@ fn before_its_readers_answer_the_ram_page_says_why() {
         value(&p, "Slots and channels", "Slots"),
         "the firmware's table (SMBIOS) couldn't be read"
     );
+}
+
+/// A size of exactly a whole unit reads in that unit: 1 GB, not "1024 MB".
+#[test]
+fn whole_units_round_to_themselves() {
+    use crate::live::round_tenth;
+    for n in [1u64 << 10, 1 << 20, 1 << 30, 1 << 40, 3 << 30, 16 << 30] {
+        assert_eq!(round_tenth(n), n, "{n}");
+    }
+    assert_eq!(fmt::bytes(round_tenth(1 << 30)), "1 GB");
+    assert_eq!(fmt::bytes(round_tenth((1 << 30) + (1 << 28))), "1.3 GB");
+    assert_eq!(round_tenth(u64::MAX), u64::MAX);
 }
