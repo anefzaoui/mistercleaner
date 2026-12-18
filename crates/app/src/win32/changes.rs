@@ -438,3 +438,98 @@ fn verify(
     }
     by_handle(h)
 }
+
+// ---- The right to restore: an owner put back as it was ----
+
+/// `f` run with the right to restore (`SeRestorePrivilege`, which administrators have, turned
+/// off) turned on for this thread only, then off again: Windows lets a file or key be given back
+/// an owner other than the account itself or the Administrators (the system, TrustedInstaller,
+/// another account) only with it, as a backup program restoring them does. Nothing is taken: the
+/// owner put back is the one the item had. Refused ([`ErrorKind::AccessDenied`]) where the
+/// process doesn't have the right.
+fn restoring<T>(f: impl FnOnce() -> T) -> SysResult<T> {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Foundation::{ERROR_NOT_ALL_ASSIGNED, GetLastError, LUID};
+    use windows_sys::Win32::Security::{
+        AdjustTokenPrivileges, DuplicateTokenEx, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW,
+        RevertToSelf, SE_PRIVILEGE_ENABLED, SecurityImpersonation, TOKEN_ADJUST_PRIVILEGES,
+        TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenImpersonation,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken, SetThreadToken,
+    };
+    /// Back to the process's own token when dropped, however `f` ends.
+    struct Reverted;
+    impl Drop for Reverted {
+        fn drop(&mut self) {
+            // SAFETY: ends this thread's impersonation, set below.
+            unsafe { RevertToSelf() };
+        }
+    }
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: this process's pseudo-handle; `raw` receives a handle, owned right after.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut raw) } == 0 {
+        return Err(last_error("this program's token couldn't be opened"));
+    }
+    // SAFETY: a handle just opened, owned once.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: the process token; `raw` receives a handle, owned right after.
+    if unsafe {
+        DuplicateTokenEx(
+            process.as_raw_handle(),
+            TOKEN_ADJUST_PRIVILEGES | TOKEN_IMPERSONATE | TOKEN_QUERY,
+            std::ptr::null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut raw,
+        )
+    } == 0
+    {
+        return Err(last_error("this program's token couldn't be copied"));
+    }
+    // SAFETY: a handle just made, owned once.
+    let token = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut luid = LUID {
+        LowPart: 0,
+        HighPart: 0,
+    };
+    let name = super::wide("SeRestorePrivilege");
+    // SAFETY: a NUL-terminated name; `luid` receives its number.
+    if unsafe { LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut luid) } == 0 {
+        return Err(last_error("the right to restore isn't known"));
+    }
+    let privileges = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        Privileges: [LUID_AND_ATTRIBUTES {
+            Luid: luid,
+            Attributes: SE_PRIVILEGE_ENABLED,
+        }],
+    };
+    // SAFETY: the copy, opened to adjust; `privileges` outlives the call. A token without the
+    // right "succeeds" with ERROR_NOT_ALL_ASSIGNED, checked right after.
+    let adjusted = unsafe {
+        AdjustTokenPrivileges(
+            token.as_raw_handle(),
+            0,
+            &privileges,
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } != 0;
+    // SAFETY: reads this thread's last error, nothing else.
+    let error = unsafe { GetLastError() };
+    if !adjusted || error == ERROR_NOT_ALL_ASSIGNED {
+        return Err(win_error(
+            if adjusted { error } else { 5 },
+            "this program doesn't have the right to restore",
+        ));
+    }
+    // SAFETY: an impersonation token for this thread only, reverted when `_back` drops.
+    if unsafe { SetThreadToken(std::ptr::null(), token.as_raw_handle()) } == 0 {
+        return Err(last_error("the right to restore couldn't be taken up"));
+    }
+    let _back = Reverted;
+    Ok(f())
+}
