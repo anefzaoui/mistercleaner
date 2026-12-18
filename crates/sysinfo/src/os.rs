@@ -192,3 +192,102 @@ pub trait OsSystem {
     /// A WMI method that only reads (Win32_Tpm's `IsReady`), on the object at `path`.
     fn wmi_call(&self, namespace: &str, path: &str, method: &str) -> Result<WmiRow, WmiError>;
 }
+
+const CV: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+
+/// A string value, cleaned and capped; none when empty.
+fn text(sys: &impl OsSystem, view: View, key: &str, value: &str) -> Option<String> {
+    match sys.reg(view, key, value)? {
+        RegValue::Str(s) => Some(crate::board::clean(&s)).filter(|s| !s.is_empty()),
+        _ => None,
+    }
+}
+
+fn dword(sys: &impl OsSystem, view: View, key: &str, value: &str) -> Option<u32> {
+    match sys.reg(view, key, value)? {
+        RegValue::Dword(d) => Some(d),
+        _ => None,
+    }
+}
+
+/// The User Account Control settings (`Policies\System`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Uac {
+    pub enabled: Option<u32>,
+    pub consent: Option<u32>,
+    pub secure_desktop: Option<u32>,
+}
+
+/// Everything the quick readers give (the registry and one call each).
+#[derive(Clone, Debug, Default)]
+pub struct OsFacts {
+    pub version: (u32, u32, u32),
+    pub ubr: Option<u32>,
+    pub product_name: Option<String>,
+    pub edition_id: Option<String>,
+    pub composition_edition: Option<String>,
+    pub product_type: Option<u32>,
+    pub display_version: Option<String>,
+    pub release_id: Option<String>,
+    pub csd_version: Option<String>,
+    pub build_lab: Option<String>,
+    pub installation_type: Option<String>,
+    /// When Windows was installed, or last upgraded to a new version (10 and 11 reset it), and
+    /// the earliest install the upgrades remember.
+    pub installed: Option<Stamp>,
+    pub first_installed: Option<Stamp>,
+    /// When Windows last started (now less the time it has run).
+    pub started: Option<Stamp>,
+    pub registered_owner: Option<String>,
+    pub registered_org: Option<String>,
+    pub product_id: Option<String>,
+    pub computer: Option<String>,
+    pub dns_domain: Option<String>,
+    pub user: Option<String>,
+    pub arch: Arch,
+    pub firmware: Firmware,
+    pub secure_boot: Option<bool>,
+    pub fast_startup: Option<bool>,
+    pub clean_boot: u32,
+    pub locales: Locales,
+    pub zone: Option<Zone>,
+    /// The time zone's display name ("(UTC+01:00) Amsterdam, Berlin...").
+    pub zone_display: Option<String>,
+    pub time_server: Option<String>,
+    pub time_sync: Option<String>,
+    pub windows_dir: Option<String>,
+    pub system_dir: Option<String>,
+    pub dotnet: Vec<String>,
+    pub dotnet_core: Vec<String>,
+    pub powershell: Vec<String>,
+    /// The page files' setting (`PagingFiles`): "C:\pagefile.sys 0 0", "?:\pagefile.sys"...
+    pub paging: Vec<String>,
+    pub uac: Uac,
+    pub dep: Option<u32>,
+    pub code_integrity: Option<u32>,
+    /// Virtualization-based security and memory integrity as set in the registry (Device Guard).
+    pub vbs_setting: Option<u32>,
+    pub hvci_setting: Option<u32>,
+    pub lsa_protection: Option<u32>,
+    pub smart_app_control: Option<u32>,
+    pub dma_protection: Option<bool>,
+    pub developer_mode: Option<u32>,
+    /// What waits for a restart.
+    pub pending: Vec<&'static str>,
+}
+
+impl OsFacts {
+    pub fn build(&self) -> u32 {
+        self.version.2
+    }
+
+    /// Windows 7 (and Server 2008 R2): build 7601 and below.
+    pub fn win7(&self) -> bool {
+        self.build() < 9200
+    }
+
+    /// Windows 10 or later.
+    pub fn win10(&self) -> bool {
+        self.version.0 >= 10
+    }
+}
