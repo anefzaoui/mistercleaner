@@ -771,10 +771,7 @@ pub fn page(f: &CpuFacts) -> Page {
             }
             rows.push(r);
         }
-        sections.push(Section::new("Cores").table(Table {
-            columns: cols,
-            rows,
-        }));
+        sections.push(Section::new("Cores").table(Table::new(cols, rows)));
     }
 
     // ---- Caches ----
@@ -896,10 +893,7 @@ pub fn page(f: &CpuFacts) -> Page {
                 ]
             })
             .collect();
-        s = s.table(Table {
-            columns: cols,
-            rows,
-        });
+        s = s.table(Table::new(cols, rows));
         sections.push(s);
     }
 
