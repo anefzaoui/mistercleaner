@@ -370,6 +370,34 @@ fn filled_modules_show_the_memory_class_icon() {
 }
 
 #[test]
+fn module_sizes_ranks_and_voltages_sort_by_their_numbers() {
+    let f = ram::read(&Fake(Some(table())));
+    let p = ram::page(Got::Read(&f), None);
+    let tables: Vec<Table> = p
+        .sections
+        .iter()
+        .filter(|s| s.title == "Modules" || s.title == "Speed and maker")
+        .filter_map(|s| match &s.items[0] {
+            Item::Table(t) => Some(t.clone()),
+            _ => None,
+        })
+        .collect();
+    let (what, speed) = (&tables[0], &tables[1]);
+    for (r, row) in what.rows.iter().enumerate() {
+        if row[2] == "empty" {
+            // An empty slot has nothing to sort by.
+            assert_eq!(what.sort_key(r, 2), None);
+            assert_eq!(speed.sort_key(r, 1), None);
+        } else {
+            let bytes = what.sort_key(r, 2).expect("a size");
+            assert_eq!(fmt::bytes(bytes as u64), row[2], "{row:?}");
+            let mts = speed.sort_key(r, 1).expect("a speed");
+            assert_eq!(format!("{mts} MT/s"), speed.rows[r][1]);
+        }
+    }
+}
+
+#[test]
 fn before_its_readers_answer_the_ram_page_says_why() {
     let p = ram::page(Got::Reading, None);
     assert_eq!(value(&p, "Usage", "In use"), summary::READING);
