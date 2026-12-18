@@ -209,3 +209,12 @@ fn held(events: &[Event]) -> Modifiers {
         .unwrap_or_default()
 }
 
+fn merge(a: Output, b: Output) -> Output {
+    Output {
+        box_clicked: a.box_clicked.or(b.box_clicked),
+        space: a.space.or(b.space),
+        command: a.command.or(b.command),
+        copy: a.copy.or(b.copy),
+    }
+}
+
