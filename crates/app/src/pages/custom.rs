@@ -474,6 +474,35 @@ fn tree(ui: &mut Ui, o: Pos2, st: &mut PageState, tab: Tab) {
         }
     }
 
+    // What the list asked for: a box ticks its row (a heading's its group); Space and the menu
+    // tick what is selected.
+    let (rows, ticks) = st.custom.rows(tab);
+    let mut set: Option<(Vec<usize>, bool)> = None;
+    if let Some(id) = out.box_clicked {
+        let items = items_of(rows, &[id]);
+        set = Some((items.clone(), tick_all(ticks, &items)));
+    }
+    if let Some(ids) = &out.space {
+        let items = items_of(rows, ids);
+        set = Some((items.clone(), tick_all(ticks, &items)));
+    }
+    if let Some((command, ids)) = &out.command {
+        set = match command {
+            Command::Check => Some((items_of(rows, ids), true)),
+            Command::Uncheck => Some((items_of(rows, ids), false)),
+            Command::CheckGroup | Command::UncheckGroup => {
+                let mut items: Vec<usize> =
+                    ids.iter().flat_map(|i| group_items(rows, *i)).collect();
+                items.sort_unstable();
+                items.dedup();
+                Some((items, *command == Command::CheckGroup))
+            }
+            Command::Copy => None,
+        };
+    }
+    if let Some((items, on)) = set {
+        st.custom.set(tab, &items, on);
+    }
 }
 
 /// The panel before any Analyze: the bulb and two lines.
