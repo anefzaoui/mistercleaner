@@ -138,3 +138,20 @@ def load_list(path=LIST):
                 raise ValueError(f"{path}:{n}: {dll}!{fn} is listed twice")
             known[key] = (parse_version(version), version, source)
     return known
+
+
+def read_file(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def header_versions(data):
+    """(operating system version, subsystem version) a PE file's optional header asks for, each a
+    (major, minor) pair (at the same offsets in PE32 and PE32+)."""
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[:2] != b"MZ" or data[pe : pe + 4] != b"PE\0\0":
+        raise ValueError("not a Windows program")
+    opt = pe + 24
+    os_major, os_minor = struct.unpack_from("<HH", data, opt + 40)
+    sub_major, sub_minor = struct.unpack_from("<HH", data, opt + 48)
+    return (os_major, os_minor), (sub_major, sub_minor)
