@@ -30,4 +30,7 @@ mod tests;
 mod tests_board;
 
 #[cfg(test)]
+mod tests_ram;
+
+#[cfg(test)]
 mod tests_cpu;
