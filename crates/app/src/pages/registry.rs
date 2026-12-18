@@ -294,12 +294,18 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
 
     button(
         ui,
-        Rect::from_min_max(at(330.0, 582.0), at(451.0, 614.0)),
+        Rect::from_min_max(
+            pos2(p.x(330.0), p.bottom(582.0)),
+            pos2(p.x(451.0), p.bottom(614.0)),
+        ),
         "Scan for Issues",
     );
     button_off(
         ui,
-        Rect::from_min_max(at(877.0, 582.0), at(998.0, 614.0)),
+        Rect::from_min_max(
+            pos2(p.right(877.0), p.bottom(582.0)),
+            pos2(p.right(998.0), p.bottom(614.0)),
+        ),
         "Fix selected Issues...",
     );
 }
