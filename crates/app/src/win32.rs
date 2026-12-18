@@ -7430,4 +7430,30 @@ mod tests {
             matches!(reg_decode(REG_MULTI_SZ, many), Some(RegValue::Multi(v)) if v.len() == 256)
         );
     }
+
+    /// Device properties are read only as the type they say they are.
+    #[test]
+    fn device_properties_decode_by_type() {
+        use windows_sys::Win32::Devices::Properties::{
+            DEVPROP_TYPE_STRING, DEVPROP_TYPE_STRING_LIST, DEVPROP_TYPE_UINT32,
+        };
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        assert_eq!(
+            property_text(DEVPROP_TYPE_STRING, &utf16("NVIDIA\0")),
+            Some("NVIDIA".into())
+        );
+        assert_eq!(property_text(DEVPROP_TYPE_STRING, &utf16(" \0")), None);
+        assert_eq!(property_text(DEVPROP_TYPE_UINT32, &utf16("x\0")), None);
+        assert_eq!(
+            property_list(
+                DEVPROP_TYPE_STRING_LIST,
+                &utf16("PCI\\VEN_1\0PCI\\VEN_2\0\0")
+            ),
+            vec!["PCI\\VEN_1".to_string(), "PCI\\VEN_2".to_string()]
+        );
+        assert!(property_list(DEVPROP_TYPE_STRING, &utf16("a\0")).is_empty());
+        assert_eq!(property_u32(DEVPROP_TYPE_UINT32, &[4, 0, 0, 0]), Some(4));
+        assert_eq!(property_u32(DEVPROP_TYPE_UINT32, &[4, 0]), None);
+        assert_eq!(property_u32(DEVPROP_TYPE_STRING, &[4, 0, 0, 0]), None);
+    }
 }
