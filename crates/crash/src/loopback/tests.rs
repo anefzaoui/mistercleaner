@@ -298,28 +298,71 @@ fn a_dump_of_another_process_is_refused() {
     m.ended();
 }
 
-/// A dump of the app itself (here: this test's process, with no exception) is written.
+/// Set in the app's process that [`a_dump_of_the_app_is_written`] starts.
+const DUMPED_APP: &str = "MCL_TEST_DUMPED_APP";
+
+/// The test that process runs.
+const APP_TEST: &str = "loopback::tests::the_app_asks_for_a_dump_of_itself";
+
+/// The app's part of [`a_dump_of_the_app_is_written`], in a process of its own (it does nothing
+/// in a normal run, where [`DUMPED_APP`] isn't set): told the monitor's key and port on its
+/// standard input, it asks for a dump of itself.
+#[test]
+fn the_app_asks_for_a_dump_of_itself() {
+    if std::env::var_os(DUMPED_APP).is_none() {
+        return;
+    }
+    let mut told = io::stdin().lock();
+    let key = read_key_line(&mut told).expect("the monitor's key");
+    let port = read_port_line(&mut told).expect("the monitor's port");
+    let app = Client::connect(port, &key).expect("the app's connection");
+    app.request_dump(&context(std::process::id()))
+        .expect("the dump");
+}
+
+/// A dump of the app (with no exception) is written, from outside as the monitor writes it: the
+/// app is a process of its own, this test program again running the test above. Writing a dump
+/// stops every other thread of the process it dumps for as long as it takes; a dump of this test
+/// program once took 9 s on a CI runner, the tests running beside it stopped with it, and a log
+/// test ran out of time (#94).
 #[test]
 fn a_dump_of_the_app_is_written() {
     let dir = tempfile::tempdir().unwrap();
-    let m = monitor(dir.path());
-    let app = m.client();
-    app.request_dump(&context(std::process::id())).unwrap();
-    assert_eq!(m.heard.lock().unwrap().dumps, 1);
+    let mut app = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", APP_TEST, "--test-threads=1", "--nocapture"])
+        .env(DUMPED_APP, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the app's process starts");
+    let app_id = app.id();
+    let m = monitor_of(dir.path(), app_id);
+    let mut told = app.stdin.take().unwrap();
+    told.write_all((key_line(&m.key) + &port_line(m.port)).as_bytes())
+        .unwrap();
+    drop(told);
+    let out = app.wait_with_output().unwrap();
+    let said =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains(&format!("test {APP_TEST} ... ok")),
+        "the app ran: {said}"
+    );
+    assert_eq!(m.ended().lock().unwrap().dumps, 1);
     let size = std::fs::metadata(dir.path().join("test.dmp"))
         .unwrap()
         .len();
     assert!(size > 1000, "a dump of {size} bytes");
-    // Never of this test program: writing a dump stops every other thread of the process it
-    // dumps, the tests running beside this one too (#94).
+    // Of the app, never of this test program.
     let dumped = dumped_process(&dir.path().join("test.dmp"));
     assert_ne!(
         dumped,
         Some(std::process::id()),
         "the test program dumped itself"
     );
-    drop(app);
-    m.ended();
+    assert_eq!(dumped, Some(app_id), "a dump of the app's process");
 }
 
 /// The process a dump was written of, as its own record says.
