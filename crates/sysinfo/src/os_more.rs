@@ -777,30 +777,35 @@ pub fn firmware_key_row(m: &More) -> Row {
 }
 
 /// Antivirus, Defender, the firewall and SmartScreen.
-pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool) -> Vec<Row> {
+pub fn security_rows(m: &More, slow: Got<'_, OsSlow>, win7: bool, at: i64) -> Vec<Row> {
     let mut rows = Vec::new();
-    rows.push(
-        match slow.get().map(|s| &s.antivirus) {
-            Some(Ok(list)) if list.is_empty() => Row::new("Antivirus", "none registered"),
-            Some(Ok(list)) => Row::new(
+    let hint = "The antivirus programs Windows' Security Center knows, and their state.";
+    match slow.get().map(|s| &s.antivirus) {
+        Some(Ok(list)) if list.is_empty() => {
+            rows.push(Row::new("Antivirus", "none registered").hint(hint))
+        }
+        // One row each, with the program's own icon.
+        Some(Ok(list)) => rows.extend(list.iter().map(|a| {
+            Row::new(
                 "Antivirus",
-                list.iter()
-                    .map(|a| match a.state {
-                        Some(st) => format!("{}: {}", a.name, antivirus_text(st)),
-                        None => a.name.clone(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            ),
-            Some(Err(WmiError::Missing)) => Row::missing(
+                match a.state {
+                    Some(st) => format!("{}: {}", a.name, antivirus_text(st)),
+                    None => a.name.clone(),
+                },
+            )
+            .icon(crate::model::icon::security_program(a.exe.as_deref()))
+            .hint(hint)
+        })),
+        Some(Err(WmiError::Missing)) => rows.push(
+            Row::missing(
                 "Antivirus",
                 "Security Center isn't on this edition (Windows Server)",
-            ),
-            Some(Err(e)) => Row::missing("Antivirus", e.why()),
-            None => Row::missing("Antivirus", slow.why()),
-        }
-        .hint("The antivirus programs Windows' Security Center knows, and their state."),
-    );
+            )
+            .hint(hint),
+        ),
+        Some(Err(e)) => rows.push(Row::missing("Antivirus", e.why()).hint(hint)),
+        None => rows.push(Row::missing("Antivirus", slow.why()).hint(hint)),
+    }
     let onoff = |b: Option<bool>| b.map(|b| if b { "on" } else { "off" }.to_string());
     let d = &m.defender;
     match slow.get().map(|s| &s.defender) {
