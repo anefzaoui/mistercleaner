@@ -406,3 +406,177 @@ pub fn powershell(sys: &impl OsSystem) -> Vec<String> {
     }
     out
 }
+
+/// What waits for Windows to restart: component servicing, Windows Update, files to replace.
+pub fn pending(sys: &impl OsSystem) -> Vec<&'static str> {
+    let v = View::Native;
+    let has = |parent: &str, name: &str| {
+        sys.subkeys(v, parent)
+            .iter()
+            .any(|k| k.eq_ignore_ascii_case(name))
+    };
+    let mut out = Vec::new();
+    if has(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing",
+        "RebootPending",
+    ) {
+        out.push("Windows component updates");
+    }
+    if has(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update",
+        "RebootRequired",
+    ) {
+        out.push("Windows Update");
+    }
+    if sys
+        .reg(
+            v,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager",
+            "PendingFileRenameOperations",
+        )
+        .is_some_and(|r| match r {
+            RegValue::Multi(l) => l.iter().any(|s| !s.is_empty()),
+            _ => true,
+        })
+    {
+        out.push("files to replace");
+    }
+    out
+}
+
+/// The earliest install the feature updates remember (`Setup\Source OS (Updated on ...)`
+/// keys), as seconds since 1970.
+pub fn first_install(sys: &impl OsSystem) -> Option<i64> {
+    sys.subkeys(View::Native, r"SYSTEM\Setup")
+        .into_iter()
+        .filter(|k| k.starts_with("Source OS"))
+        .take(64)
+        .filter_map(|k| dword(sys, View::Native, &format!(r"SYSTEM\Setup\{k}"), "InstallDate"))
+        .filter(|&d| d > 0)
+        .min()
+        .map(i64::from)
+}
+
+/// A FILETIME (100 ns since 1601) as seconds since 1970.
+pub fn filetime_unix(ft: u64) -> Option<i64> {
+    let secs = (ft / 10_000_000) as i64;
+    secs.checked_sub(11_644_473_600).filter(|&s| s > 0)
+}
+
+/// Reads every quick fact.
+pub fn read(sys: &impl OsSystem) -> OsFacts {
+    let n = View::Native;
+    let version = sys.version();
+    let installed = match sys.reg(n, CV, "InstallTime") {
+        Some(RegValue::Qword(ft)) => filetime_unix(ft),
+        _ => None,
+    }
+    .or_else(|| dword(sys, n, CV, "InstallDate").filter(|&d| d > 0).map(i64::from));
+    let first = first_install(sys).filter(|f| installed.is_none_or(|i| *f < i));
+    let uptime = (sys.uptime_ms() / 1000) as i64;
+    let started = sys.now().checked_sub(uptime);
+    let policies = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+    let paging = match sys.reg(
+        n,
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management",
+        "PagingFiles",
+    ) {
+        Some(RegValue::Multi(l)) => l
+            .into_iter()
+            .map(|s| crate::board::clean(&s))
+            .filter(|s| !s.is_empty())
+            .take(26)
+            .collect(),
+        Some(RegValue::Str(s)) if !s.trim().is_empty() => vec![crate::board::clean(&s)],
+        _ => Vec::new(),
+    };
+    let zone = sys.zone();
+    let zone_display = zone.as_ref().and_then(|z| {
+        text(sys, n, &format!(r"{CV}\Time Zones\{}", z.key), "Display")
+    });
+    let w32 = r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters";
+    OsFacts {
+        version,
+        ubr: dword(sys, n, CV, "UBR"),
+        product_name: text(sys, n, CV, "ProductName"),
+        edition_id: text(sys, n, CV, "EditionID"),
+        composition_edition: text(sys, n, CV, "CompositionEditionID"),
+        product_type: sys.product_type(),
+        display_version: text(sys, n, CV, "DisplayVersion"),
+        release_id: text(sys, n, CV, "ReleaseId"),
+        csd_version: text(sys, n, CV, "CSDVersion"),
+        build_lab: text(sys, n, CV, "BuildLabEx").or_else(|| text(sys, n, CV, "BuildLab")),
+        installation_type: text(sys, n, CV, "InstallationType"),
+        installed: installed.and_then(|t| sys.local(t)),
+        first_installed: first.and_then(|t| sys.local(t)),
+        started: started.and_then(|t| sys.local(t)),
+        registered_owner: text(sys, n, CV, "RegisteredOwner"),
+        registered_org: text(sys, n, CV, "RegisteredOrganization"),
+        product_id: text(sys, n, CV, "ProductId"),
+        computer: sys.computer(),
+        dns_domain: sys.dns_domain(),
+        user: sys.user(),
+        arch: sys.arch(),
+        firmware: sys.firmware(),
+        secure_boot: dword(
+            sys,
+            n,
+            r"SYSTEM\CurrentControlSet\Control\SecureBoot\State",
+            "UEFISecureBootEnabled",
+        )
+        .map(|d| d == 1),
+        fast_startup: dword(
+            sys,
+            n,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Power",
+            "HiberbootEnabled",
+        )
+        .map(|d| d == 1),
+        clean_boot: sys.clean_boot(),
+        locales: sys.locales(),
+        zone,
+        zone_display,
+        time_server: text(sys, n, w32, "NtpServer"),
+        time_sync: text(sys, n, w32, "Type"),
+        windows_dir: sys.windows_dir(),
+        system_dir: sys.system_dir(),
+        dotnet: dotnet_framework(sys),
+        dotnet_core: dotnet_runtimes(sys),
+        powershell: powershell(sys),
+        paging,
+        uac: Uac {
+            enabled: dword(sys, n, policies, "EnableLUA"),
+            consent: dword(sys, n, policies, "ConsentPromptBehaviorAdmin"),
+            secure_desktop: dword(sys, n, policies, "PromptOnSecureDesktop"),
+        },
+        dep: sys.dep_policy(),
+        code_integrity: sys.code_integrity(),
+        vbs_setting: dword(
+            sys,
+            n,
+            r"SYSTEM\CurrentControlSet\Control\DeviceGuard",
+            "EnableVirtualizationBasedSecurity",
+        ),
+        hvci_setting: dword(
+            sys,
+            n,
+            r"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity",
+            "Enabled",
+        ),
+        lsa_protection: dword(sys, n, r"SYSTEM\CurrentControlSet\Control\Lsa", "RunAsPPL"),
+        smart_app_control: dword(
+            sys,
+            n,
+            r"SYSTEM\CurrentControlSet\Control\CI\Policy",
+            "VerifiedAndReputablePolicyState",
+        ),
+        dma_protection: sys.dma_protection(),
+        developer_mode: dword(
+            sys,
+            n,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock",
+            "AllowDevelopmentWithoutDevLicense",
+        ),
+        pending: pending(sys),
+    }
+}
