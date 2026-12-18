@@ -635,7 +635,7 @@ pub fn package_asset(folder: &Path, logo: &str, px: u32) -> Option<PathBuf> {
 
 /// A packaged app's logo file for `px` pixels, from its install folder.
 pub fn package_logo(folder: &Path, px: u32) -> Option<PathBuf> {
-    let xml = std::fs::read_to_string(folder.join("AppxManifest.xml")).ok()?;
+    let xml = read_manifest(&folder.join("AppxManifest.xml"))?;
     package_asset(folder, &manifest_logo(&xml)?, px)
 }
 
@@ -661,9 +661,8 @@ pub fn extension_icon(dir: &Path, px: u32) -> Option<PathBuf> {
             .filter(|p| p.join("manifest.json").is_file())
             .max_by_key(|p| version_key(&p.file_name().unwrap_or_default().to_string_lossy()))?
     };
-    let text = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
-    // A byte-order mark is allowed in front.
-    let m: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let text = read_manifest(&dir.join("manifest.json"))?;
+    let m: serde_json::Value = serde_json::from_str(&text).ok()?;
     let sized = |v: &serde_json::Value| -> Vec<(u32, String)> {
         match v {
             serde_json::Value::Object(o) => o
