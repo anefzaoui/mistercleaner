@@ -178,6 +178,8 @@ impl ListState {
 pub struct List<'a> {
     /// The list's own id (its keyboard focus is kept by it).
     pub id: Id,
+    /// Its name, for screen readers.
+    pub label: &'a str,
     pub geo: Geometry,
     /// The rows' ids, as shown (each row's place in the list's own order).
     pub rows: &'a [usize],
@@ -185,7 +187,9 @@ pub struct List<'a> {
     pub levels: &'a [u8],
     /// The check box that ticks row `id` drawn at `rect`, if it has one: a click on it ticks.
     pub check_box: &'a dyn Fn(usize, Rect) -> Option<Rect>,
-    /// Row `id`'s name, for type-ahead.
+    /// Row `id`'s check box ticked or not, for screen readers; none: it has no box.
+    pub checked: &'a dyn Fn(usize) -> Option<bool>,
+    /// Row `id`'s name, for type-ahead and screen readers.
     pub name: &'a dyn Fn(usize) -> String,
     /// The context menu's items; none: no menu.
     pub menu: &'a [Command],
