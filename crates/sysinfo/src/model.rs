@@ -185,6 +185,11 @@ impl Chip {
         self
     }
 
+    pub fn private(mut self) -> Chip {
+        self.private = true;
+        self
+    }
+
     /// The chip as copied: its text, with "(off)" after a feature that is off.
     pub fn copy_text(&self) -> String {
         match self.state {
