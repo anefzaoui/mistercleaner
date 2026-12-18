@@ -531,6 +531,40 @@ fn a_thread_that_wont_start_leaves_our_own_icons_and_no_deadlock() {
     assert_eq!(loads, 0);
 }
 
+static ENDED: AtomicUsize = AtomicUsize::new(0);
+
+fn watched_spawn(work: Box<dyn FnOnce() + Send>) -> std::io::Result<()> {
+    std::thread::spawn(move || {
+        work();
+        ENDED.fetch_add(1, Ordering::SeqCst);
+    });
+    Ok(())
+}
+
+#[test]
+fn the_thread_ends_once_the_loader_is_gone() {
+    let l = Loader::new(fake_load, BUDGET, 100).spawning_with(watched_spawn);
+    l.status(&Key {
+        source: Source::Stock(Stock::Folder),
+        px: 16,
+    });
+    assert!(l.settle(WAIT));
+    assert_eq!(
+        ENDED.load(Ordering::SeqCst),
+        0,
+        "ended while the loader was alive"
+    );
+    drop(l);
+    let end = std::time::Instant::now() + WAIT;
+    while ENDED.load(Ordering::SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < end,
+            "the thread outlived its loader"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn an_icon_lands_one_texel_on_each_physical_pixel() {
     for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
