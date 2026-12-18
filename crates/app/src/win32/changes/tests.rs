@@ -343,3 +343,26 @@ fn sample_tree(sys: &mut Win32System, key: &RegKey) {
     };
     sys.reg_import_key(key, &tree).unwrap();
 }
+
+#[test]
+fn a_key_exported_removed_and_imported_comes_back_exactly() {
+    let key = TestKey::new();
+    let mut sys = Win32System::new();
+    let made = key.0.child("made");
+    sample_tree(&mut sys, &made);
+    let before = sys.reg_export_key(&made).unwrap().expect("exported");
+    assert_eq!(before.name, "made");
+    assert_eq!(before.subkeys.len(), 3);
+    let classy = &before.subkeys[0];
+    assert_eq!(classy.class.as_deref(), Some("SomeClass"));
+    assert!(before.subkeys[2].volatile);
+    assert!(before.subkeys.iter().all(|s| s.security.is_some()));
+    let ruled = before.subkeys[1].security.as_deref().unwrap();
+    assert!(ruled.contains("D:P"), "{ruled}");
+    sys.reg_delete_key(&made).unwrap();
+    assert_eq!(sys.reg_key(&made).unwrap(), None);
+    assert_eq!(sys.reg_export_key(&made).unwrap(), None);
+    sys.reg_import_key(&made, &before).unwrap();
+    let after = sys.reg_export_key(&made).unwrap().expect("imported");
+    assert_eq!(after, before);
+}
