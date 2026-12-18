@@ -106,7 +106,10 @@ pub fn channel(m: &Module) -> Option<String> {
     let controller = names.iter().flatten().find_map(|s| after(s, "CONTROLLER"));
     for s in names.into_iter().flatten() {
         if let Some(c) = after(s, "CHANNEL") {
-            return Some(format!("{}{c}", controller.map_or(String::new(), |k| format!("{k}-"))));
+            return Some(format!(
+                "{}{c}",
+                controller.map_or(String::new(), |k| format!("{k}-"))
+            ));
         }
     }
     // "DIMM_A1", "DIMMB2", "A1": a letter followed by a digit.
@@ -290,11 +293,8 @@ fn overview(f: &RamFacts) -> Section {
     s = s.row(if count == 0 {
         Row::missing("Slots", why)
     } else {
-        Row::new(
-            "Slots",
-            format!("{} of {} used", filled.len(), count),
-        )
-        .hint("Memory slots on the board, and how many hold a module.")
+        Row::new("Slots", format!("{} of {} used", filled.len(), count))
+            .hint("Memory slots on the board, and how many hold a module.")
     });
     s = s.row(match channels(&filled) {
         Some(n) => Row::new("Channels", format!("{} (inferred from the slot names)", channel_mode(n)))
@@ -306,8 +306,11 @@ fn overview(f: &RamFacts) -> Section {
     let arrays = f.system_arrays();
     let max: u64 = arrays.iter().filter_map(|a| a.max_capacity).sum();
     s = s.row(if max > 0 {
-        Row::new("Most it takes", format!("{} (as the firmware declares it)", fmt::bytes(max)))
-            .hint("The most memory the board says it supports; firmware is sometimes wrong here.")
+        Row::new(
+            "Most it takes",
+            format!("{} (as the firmware declares it)", fmt::bytes(max)),
+        )
+        .hint("The most memory the board says it supports; firmware is sometimes wrong here.")
     } else {
         Row::missing("Most it takes", why)
     });
@@ -367,7 +370,14 @@ fn modules(f: &RamFacts) -> Vec<Section> {
                 String::new(),
                 String::new(),
             ]);
-            speed.push(vec![name(m, n), "empty".into(), String::new(), String::new(), String::new(), String::new()]);
+            speed.push(vec![
+                name(m, n),
+                "empty".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ]);
             continue;
         }
         what.push(vec![
@@ -395,8 +405,12 @@ fn modules(f: &RamFacts) -> Vec<Section> {
     let mut speed_table = Table::new(
         vec![
             Column::new("Slot"),
-            Column::new("Speed").right().hint("The speed it runs at now."),
-            Column::new("Rated").right().hint("The speed the module is made for (its standard profile)."),
+            Column::new("Speed")
+                .right()
+                .hint("The speed it runs at now."),
+            Column::new("Rated")
+                .right()
+                .hint("The speed the module is made for (its standard profile)."),
             Column::new("Maker"),
             Column::new("Part number"),
             Column::new("Serial number"),
@@ -412,11 +426,14 @@ fn modules(f: &RamFacts) -> Vec<Section> {
             Table::new(
                 vec![
                     Column::new("Slot"),
-                    Column::new("Bank").hint("The board's name for the bank or channel the slot is on."),
+                    Column::new("Bank")
+                        .hint("The board's name for the bank or channel the slot is on."),
                     Column::new("Size").right(),
                     Column::new("Type"),
                     Column::new("Form"),
-                    Column::new("Ranks").right().hint("Sets of chips on the module that work in turn."),
+                    Column::new("Ranks")
+                        .right()
+                        .hint("Sets of chips on the module that work in turn."),
                     Column::new("Voltage").right(),
                 ],
                 what,
@@ -438,7 +455,10 @@ fn module_section(m: &Module, n: usize) -> Section {
         None => Row::missing(label, NOT_REPORTED),
     };
     let width = match (m.total_width, m.data_width) {
-        (Some(t), Some(d)) if t > d => Some(format!("{t} bits ({d} data + {} for error correction)", t - d)),
+        (Some(t), Some(d)) if t > d => Some(format!(
+            "{t} bits ({d} data + {} for error correction)",
+            t - d
+        )),
         (_, Some(d)) => Some(format!("{d} bits")),
         (Some(t), None) => Some(format!("{t} bits")),
         (None, None) => None,
@@ -490,18 +510,30 @@ fn module_section(m: &Module, n: usize) -> Section {
         s = s.row(Row::new("Module product id", format!("{p:04X}")));
     }
     if let Some((b, i)) = m.controller_maker {
-        s = s.row(Row::new("Memory controller maker", jedec::name(None, Some((b, i))).unwrap_or_default()));
+        s = s.row(Row::new(
+            "Memory controller maker",
+            jedec::name(None, Some((b, i))).unwrap_or_default(),
+        ));
     }
     if let Some(((b, i), rev)) = m.pmic {
-        s = s.row(Row::new(
-            "Power chip (PMIC)",
-            format!("{}, revision {rev:X}", jedec::name(None, Some((b, i))).unwrap_or_default()),
-        ).hint("DDR5 modules carry their own power management chip."));
+        s = s.row(
+            Row::new(
+                "Power chip (PMIC)",
+                format!(
+                    "{}, revision {rev:X}",
+                    jedec::name(None, Some((b, i))).unwrap_or_default()
+                ),
+            )
+            .hint("DDR5 modules carry their own power management chip."),
+        );
     }
     if let Some(((b, i), rev)) = m.rcd {
         s = s.row(Row::new(
             "Clock driver (RCD)",
-            format!("{}, revision {rev:X}", jedec::name(None, Some((b, i))).unwrap_or_default()),
+            format!(
+                "{}, revision {rev:X}",
+                jedec::name(None, Some((b, i))).unwrap_or_default()
+            ),
         ));
     }
     s
@@ -537,9 +569,8 @@ fn address_map(f: &RamFacts) -> Option<Section> {
             ]
         })
         .collect();
-    Some(
-        Section::new("Address map").table(Table::new(
-            vec![
+    Some(Section::new("Address map").table(Table::new(
+        vec![
                 Column::new("Start").right(),
                 Column::new("End").right(),
                 Column::new("Size").right(),
@@ -547,9 +578,8 @@ fn address_map(f: &RamFacts) -> Option<Section> {
                     .right()
                     .hint("How many modules make up one row of the range (interleaving)."),
             ],
-            rows,
-        )),
-    )
+        rows,
+    )))
 }
 
 /// The RAM page: usage live from `now`, the rest from the facts once read.
