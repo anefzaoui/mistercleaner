@@ -55,7 +55,7 @@ changelog says.
     - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
   - 🔄 Every program, browser, device and Windows item MCL lists shows its own icon, our own drawings only where the system has none ([#87](https://github.com/anefzaoui/mistercleaner/issues/87))
     - ✅ The icon source layer: programs' files, the shell, stock icons, devices, packaged apps and browser extensions, read in the background and cached by size; Windows 7 to 11
-    - 📋 With the first page that draws its items' icons, the source layer's `expect(dead_code)` is taken out
+    - ✅ System Info draws its items' icons through the layer, and the layer's module-wide `expect(dead_code)` is narrowed to what is still unused
     - 📋 Custom Clean's lists (after [#81](https://github.com/anefzaoui/mistercleaner/pull/81)), then Uninstall and Startup, System Info's lists and the rest
 
 ## Later
