@@ -158,6 +158,17 @@ pub const GENERIC_USES: &[(&str, &str)] = &[
         "a program found by a registry key alone, with no file to read",
         "Bundled(kind): the system has no icon of the program's own",
     ),
+    (
+        "System Info's drive letters",
+        "the shell's stock icon for the kind of drive: a drive's own icon comes from its \
+         folder, whose autorun.inf may point anywhere, and the shell is never asked for a \
+         folder's icon",
+    ),
+    (
+        "System Info's processor",
+        "its device class's icon: Windows gives processors no icon of their own, so the class's \
+         is the one Device Manager shows for each",
+    ),
 ];
 
 // ---- What a page knows, and the sources it gives. ----
