@@ -6017,4 +6017,26 @@ mod tests {
         assert!(is_elevated().is_some());
         assert!(user_sid().unwrap().starts_with("S-1-5-"));
     }
+
+    /// The helper quiets only the thread that calls it: a fresh thread gets both flags, and
+    /// the thread that started it keeps its mode.
+    #[test]
+    fn quiet_thread_errors_is_for_its_own_thread() {
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            GetThreadErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+        };
+        // SAFETY: a plain call on this thread's own mode.
+        let before = unsafe { GetThreadErrorMode() };
+        let theirs = std::thread::spawn(|| {
+            quiet_thread_errors();
+            // SAFETY: as above.
+            unsafe { GetThreadErrorMode() }
+        })
+        .join()
+        .unwrap();
+        let both = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+        assert_eq!(theirs & both, both, "{theirs:#x}");
+        // SAFETY: as above.
+        assert_eq!(unsafe { GetThreadErrorMode() }, before);
+    }
 }
