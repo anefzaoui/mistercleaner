@@ -851,6 +851,13 @@ mod tests {
         }
         let d = item_known(&icon::device(r"PCI\VEN_10EC&DEV_8125\01")).unwrap();
         assert_eq!(d.device.as_deref(), Some(r"PCI\VEN_10EC&DEV_8125\01"));
+        let m = item_known(icon::MEMORY).unwrap();
+        assert_eq!(m.device_class, Some(0x5099944a_f6b9_4057_a056_8c550228544c));
+        assert!(
+            crate::appicons::GENERIC_USES
+                .iter()
+                .any(|(place, _)| *place == "System Info's memory modules")
+        );
         let c = item_known(icon::PROCESSOR).unwrap();
         assert_eq!(c.device_class, Some(0x50127dc3_0f36_415e_a6cc_4cb3be910b65));
         assert!(
