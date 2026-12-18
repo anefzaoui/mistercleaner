@@ -18,3 +18,9 @@ pub enum Key {
     Missing,
 }
 
+impl Key {
+    /// Text as it sorts: lower-cased once, here.
+    pub fn text(s: &str) -> Key {
+        Key::Text(s.to_lowercase())
+    }
+
