@@ -382,6 +382,10 @@ mod readers {
         os::read_slow(&w, w.version().2)
     }
 
+    pub fn os_updates() -> Result<UpdateTimes, WmiError> {
+        mcl_sysinfo::os_more::read_updates(&crate::win32::OsWin)
+    }
+
     pub fn ram() -> RamFacts {
         ram::read(&crate::win32::RamWin)
     }
@@ -401,6 +405,10 @@ mod readers {
     }
 
     pub fn os_slow() -> OsSlow {
+        panic!("System Info reads Windows only")
+    }
+
+    pub fn os_updates() -> Result<UpdateTimes, WmiError> {
         panic!("System Info reads Windows only")
     }
 
