@@ -253,3 +253,57 @@ impl NotReady {
         self.since.remove(root);
     }
 }
+
+/// The page files in `NtQuerySystemInformation(SystemPageFileInformation)`'s buffer: entries of
+/// next-entry offset, size, use and peak (in pages of `page` bytes), and the file's name as a
+/// counted string whose text pointer points into the same buffer, which starts at address
+/// `base`. Pointers are `ptr` bytes (8 on 64-bit Windows, 4 on 32-bit). Every offset and pointer
+/// is checked against the buffer: what doesn't fit ends the list.
+pub fn page_files(buf: &[u8], base: usize, ptr: usize, page: u64) -> Vec<PageFile> {
+    use crate::topology::{u16_at, u32_at};
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    // A PC has a page file per drive at most.
+    for _ in 0..26 {
+        let (Some(next), Some(size), Some(used), Some(peak)) = (
+            u32_at(buf, at),
+            u32_at(buf, at + 4),
+            u32_at(buf, at + 8),
+            u32_at(buf, at + 12),
+        ) else {
+            break;
+        };
+        // The name's counted string: length in bytes, then (aligned) the text's address.
+        let name = (|| {
+            let len = u16_at(buf, at + 16)? as usize;
+            let p_at = at + 16 + ptr;
+            let p = match ptr {
+                8 => u64::from_le_bytes(buf.get(p_at..p_at + 8)?.try_into().ok()?) as usize,
+                _ => u32_at(buf, p_at)? as usize,
+            };
+            let start = p.checked_sub(base)?;
+            let bytes = buf.get(start..start.checked_add(len)?)?;
+            let w: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            Some(String::from_utf16_lossy(&w))
+        })()
+        .unwrap_or_default();
+        let path = name.strip_prefix(r"\??\").unwrap_or(&name).to_string();
+        out.push(PageFile {
+            path,
+            size: size as u64 * page,
+            used: used as u64 * page,
+            peak: peak as u64 * page,
+        });
+        if next == 0 {
+            break;
+        }
+        let Some(n) = at.checked_add(next as usize).filter(|&n| n < buf.len()) else {
+            break;
+        };
+        at = n;
+    }
+    out
+}
