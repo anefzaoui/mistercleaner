@@ -1035,3 +1035,11 @@ fn services_tasks_and_apps_are_not_supported_yet() {
     unsupported(sys.package(&package).unwrap_err());
     unsupported(sys.remove_package(&package).unwrap_err());
 }
+
+#[test]
+fn the_account_and_the_clock_are_read() {
+    let sys = Win32System::new();
+    assert!(sys.user_sid().unwrap().starts_with("S-1-5-"));
+    let now = sys.now();
+    assert!(now > std::time::UNIX_EPOCH);
+}
