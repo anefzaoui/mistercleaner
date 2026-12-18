@@ -308,3 +308,62 @@ pub fn show(
         menu_key = keyboard(ui, st, list, page, &mut out);
     }
 
+    // ---- pointer -----------------------------------------------------------------------------
+    let mods = ui.input(|i| i.modifiers);
+    let pointer_click = ui.input(|i| i.pointer.any_click());
+    if !eaten
+        && let Some(pos) = resp.interact_pointer_pos()
+        && g.area.contains(pos)
+    {
+        if resp.clicked() && pointer_click {
+            let row = row_at(pos, st.scroll);
+            let on_box = row.is_some_and(|i| {
+                (list.check_box)(list.rows[i], row_rect(i, st.scroll))
+                    .is_some_and(|b| b.contains(pos))
+            });
+            if let (Some(i), true) = (row, on_box) {
+                // The box ticks its row and leaves the selection as it is; the focus moves there.
+                out.box_clicked = Some(list.rows[i]);
+                st.sel.apply(Pick::Focus(i), list.rows);
+            } else {
+                // Windows: Ctrl+click puts a row in or out, Shift+click selects from the anchor,
+                // Ctrl+Shift+click adds that range; a click on blank space clears (not with Ctrl).
+                let pick = match (row, mods.command, mods.shift) {
+                    (Some(i), false, false) => Some(Pick::Only(i)),
+                    (Some(i), true, false) => Some(Pick::Toggle(i)),
+                    (Some(to), ctrl, true) => Some(Pick::Range { to, add: ctrl }),
+                    (None, false, _) => Some(Pick::Clear),
+                    (None, true, _) => None,
+                };
+                if let Some(pick) = pick {
+                    st.sel.apply(pick, list.rows);
+                }
+            }
+        }
+        if resp.secondary_clicked() {
+            // A right-click inside the selection keeps it (the menu acts on all of it); outside,
+            // the row alone is selected; on blank space the selection is cleared.
+            let row = row_at(pos, st.scroll);
+            let pick = match row {
+                Some(i) if st.sel.contains(list.rows[i]) => Pick::Focus(i),
+                Some(i) => Pick::Only(i),
+                None => Pick::Clear,
+            };
+            st.sel.apply(pick, list.rows);
+            if !list.menu.is_empty() && row.is_some() {
+                st.menu = Some(menu::Open::new(pos, false));
+            }
+        }
+    }
+    // Shift+F10 / the Menu key: the menu under the focused row.
+    if (menu_key || std::mem::take(&mut st.dev_menu)) && !list.menu.is_empty() {
+        let at = st.sel.focus_in(list.rows).map_or(g.rows.left_top(), |f| {
+            let r = row_rect(f, st.scroll);
+            pos2(
+                r.left() + 20.0,
+                r.bottom().clamp(g.rows.top(), g.rows.bottom()),
+            )
+        });
+        st.menu = Some(menu::Open::new(at, true));
+    }
+
