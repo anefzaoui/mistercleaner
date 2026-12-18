@@ -559,3 +559,30 @@ fn a_right_click_opens_the_menu_on_the_selection() {
     assert_eq!(out, Output::default());
 }
 
+#[test]
+fn the_menu_key_opens_the_menu_and_its_keys_pick() {
+    let mut h = Harness::new(6);
+    h.frame(vec![]);
+    h.click(at_row(3, 0, 80.0));
+    h.key_with(Key::F10, SHIFT);
+    assert!(h.st.menu_open());
+    // Opened by the keys: its first item is lit; Down to the second, Enter picks it.
+    h.key(Key::ArrowDown);
+    assert_eq!(
+        h.selected(),
+        [3],
+        "the list's keys wait while the menu is open"
+    );
+    let out = h.key(Key::Enter);
+    assert_eq!(out.command, Some((Command::Uncheck, vec![3])));
+    // The Menu key, then Escape.
+    h.key(Key::Menu);
+    assert!(h.st.menu_open());
+    h.key(Key::Escape);
+    assert!(!h.st.menu_open());
+    assert!(
+        h.has_keys(),
+        "Escape closes the menu, the list keeps the keys"
+    );
+}
+
