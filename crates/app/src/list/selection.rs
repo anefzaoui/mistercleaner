@@ -3,3 +3,22 @@
 //! range starts). Kept by the row's own id (its place in the list's own order), so it survives
 //! sorting. Adapted from Mister Download Manager's `selection.rs` (same owner, GPL-3.0).
 
+use std::collections::HashSet;
+
+/// What a click or key asked for, by row index in the list as shown.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    /// Click / arrow keys: only this row.
+    Only(usize),
+    /// Ctrl+click, Ctrl+Space: this row in or out; the anchor moves to it.
+    Toggle(usize),
+    /// Shift+click / Shift+arrows: anchor to this row (`add`: Ctrl too, the rest stays).
+    Range { to: usize, add: bool },
+    /// Ctrl+arrows: the focus moves, the selection stays.
+    Focus(usize),
+    /// Ctrl+A.
+    All,
+    /// A click on blank space.
+    Clear,
+}
+
