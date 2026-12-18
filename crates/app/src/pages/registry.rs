@@ -245,7 +245,7 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
     // The issues found: none until Scan for Issues is written; the list takes the keys and the
     // pointer as every list does.
     let issues = List {
-        id: egui::Id::unique("registry-issues"),
+        id: issues_id(),
         geo: Geometry {
             area: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
             rows: Rect::from_min_max(at(331.0, 150.0), at(997.0, 571.0)),
