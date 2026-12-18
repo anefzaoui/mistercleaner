@@ -277,6 +277,20 @@ fn tree_id(tab: usize) -> egui::Id {
     egui::Id::unique(("custom-tree", tab))
 }
 
+/// The rows of the group row `i` is in (a heading's, or its own heading's): the items under the
+/// heading, up to the next one.
+pub(super) fn group_items(rows: &[Row], i: usize) -> Vec<usize> {
+    let Some(head) = (0..=i.min(rows.len().saturating_sub(1)))
+        .rev()
+        .find(|k| matches!(rows[*k], Row::Group { .. }))
+    else {
+        return Vec::new();
+    };
+    (head + 1..rows.len())
+        .take_while(|k| matches!(rows[*k], Row::Item { .. }))
+        .collect()
+}
+
 }
 
 /// The panel before any Analyze: the bulb and two lines.
