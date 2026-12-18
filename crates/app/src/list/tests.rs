@@ -183,3 +183,7 @@ impl Harness {
         out
     }
 
+    fn key(&mut self, key: Key) -> Output {
+        self.key_with(key, Modifiers::NONE)
+    }
+
