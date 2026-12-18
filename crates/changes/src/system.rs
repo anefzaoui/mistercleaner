@@ -1,6 +1,6 @@
 //! Every call the engine makes into Windows, behind one trait. The real implementation lives in
-//! the app's `win32.rs` (the only module allowed `unsafe`); this crate's tests use
-//! [`FakeSystem`](crate::fake::FakeSystem).
+//! the app's `win32/changes.rs` (`Win32System`, part of `win32.rs`, the only module allowed
+//! `unsafe`); this crate's tests use [`FakeSystem`](crate::fake::FakeSystem).
 //!
 //! # The contract an implementation keeps
 //!
@@ -41,7 +41,7 @@
 //! 7. **Unicode only.** A name or path that isn't valid UTF-16 (an unpaired surrogate) is
 //!    [`ErrorKind::Invalid`]; the engine never records what it couldn't write back.
 //!
-//! # The checklist `win32.rs` is reviewed against
+//! # The checklist `win32/changes.rs` is reviewed against
 //!
 //! The fake keeps the contract in this crate's tests; the real implementation can only be
 //! checked by reading it and by running it in a VM. Its review goes through these, one by one,
