@@ -2876,14 +2876,11 @@ impl System for Win32System {
                 win_error(code, "the restore point couldn't be made")
             });
         }
-        let none_new = || {
-            SysError::new(
+        if before.iter().any(|&n| i64::from(n) == sequence) {
+            return Err(SysError::new(
                 ErrorKind::Other,
                 "Windows made no new restore point (one a day)",
-            )
-        };
-        if before.iter().any(|&n| i64::from(n) == sequence) {
-            return Err(none_new());
+            ));
         }
         let (ok, code, _) = restore_point_event(set, END_SYSTEM_CHANGE, sequence, description);
         if !ok {
@@ -2895,7 +2892,10 @@ impl System for Win32System {
                 sequence: sequence as u64,
             })
         } else {
-            Err(none_new())
+            Err(SysError::new(
+                ErrorKind::Other,
+                format!("restore point {sequence} isn't in System Restore's list"),
+            ))
         }
     }
 }
