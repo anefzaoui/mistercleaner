@@ -934,14 +934,30 @@ fn files_and_images_are_read_within_their_limits() {
 #[test]
 fn an_extensions_icon_loads_at_the_size_asked() {
     let tmp = tempfile::tempdir().unwrap();
+    let ext = tmp.path().join("Extensions").join("abc");
+    std::fs::create_dir_all(&ext).unwrap();
     std::fs::write(
-        tmp.path().join("manifest.json"),
+        ext.join("manifest.json"),
         r#"{"browser_action": {"default_icon": "icon.png"}}"#,
     )
     .unwrap();
-    png(&tmp.path().join("icon.png"), 19);
-    let p = load(&Source::Extension(tmp.path().into()), 40).unwrap();
+    png(&ext.join("icon.png"), 19);
+    let source = Source::Extension {
+        profile: tmp.path().into(),
+        id: "abc".into(),
+    };
+    let p = load(&source, 40).unwrap();
     assert_eq!((p.w, p.h), (40, 40));
+    // An id that is a path reads nothing.
+    for id in ["..", r"..\abc", "a/b", ""] {
+        let source = Source::Extension {
+            profile: tmp.path().into(),
+            id: id.into(),
+        };
+        assert!(load(&source, 40).is_none(), "{id}");
+    }
+}
+
 }
 
 // ---- The system's own icons, read for real (Windows). ----
