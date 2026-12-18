@@ -854,3 +854,46 @@ fn set_value(h: &RegKeyHandle, name: &str, value: &RegValue) -> SysResult<()> {
     }
     Ok(())
 }
+
+/// What `RegQueryInfoKeyW` says of the key open as `h`: its class (none when empty), and how
+/// many subkeys and values are directly in it.
+fn key_info(h: &RegKeyHandle) -> SysResult<(Option<String>, KeyInfo)> {
+    use windows_sys::Win32::Foundation::ERROR_MORE_DATA;
+    use windows_sys::Win32::System::Registry::RegQueryInfoKeyW;
+    let mut class = vec![0u16; 256];
+    loop {
+        let mut class_len = class.len() as u32;
+        let (mut subkeys, mut values) = (0u32, 0u32);
+        let null = std::ptr::null_mut();
+        // SAFETY: an open key; `class` holds `class_len` characters; the counts are locals.
+        let r = unsafe {
+            RegQueryInfoKeyW(
+                h.0,
+                class.as_mut_ptr(),
+                &mut class_len,
+                null,
+                &mut subkeys,
+                null,
+                null,
+                &mut values,
+                null,
+                null,
+                null,
+                std::ptr::null_mut(),
+            )
+        };
+        match r {
+            0 => {
+                let name = String::from_utf16(&class[..class_len as usize])
+                    .map_err(|_| invalid("a key's class isn't valid Unicode"))?;
+                let info = KeyInfo {
+                    values: values as usize,
+                    subkeys: subkeys as usize,
+                };
+                return Ok(((!name.is_empty()).then_some(name), info));
+            }
+            ERROR_MORE_DATA if class.len() < 1 << 16 => class.resize(class.len() * 4, 0),
+            c => return Err(win_error(c, "a key couldn't be read")),
+        }
+    }
+}
