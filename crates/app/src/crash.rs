@@ -48,7 +48,8 @@ const LOGIC: u8 = 0;
 const DRAWING: u8 = 1;
 /// A freeze was reported and the window hasn't answered since.
 static FROZEN: AtomicBool = AtomicBool::new(false);
-/// A panic was reported: one dump per run (a panic while the first unwinds adds nothing).
+/// A panic nothing catches was reported: one dump per run (a panic while the first unwinds adds
+/// nothing). Caught panics never set it.
 static PANICKED: AtomicBool = AtomicBool::new(false);
 /// The window thread's id as Windows knows it.
 static UI_THREAD: OnceLock<u32> = OnceLock::new();
