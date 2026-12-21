@@ -843,11 +843,14 @@ struct VolumeState {
     dirty_asked: Option<Duration>,
 }
 
+/// The drives and the volumes' names Windows lists, or none of either when it couldn't.
+type Listed = (Option<Vec<DiskDevice>>, Option<Vec<String>>);
+
 /// The page's reader, kept while the page is on screen: what is asked once, and what again.
 pub struct Reader<P> {
     probe: P,
     windows: Option<String>,
-    list: Slot<(Option<Vec<DiskDevice>>, Option<Vec<String>>)>,
+    list: Slot<Listed>,
     drives: BTreeMap<String, DriveState>,
     volumes: BTreeMap<String, VolumeState>,
     bitlocker: Slot<Result<Vec<Encryption>, WmiError>>,
