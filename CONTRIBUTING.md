@@ -64,6 +64,12 @@ What CI checks on every pull request:
 A failing check says what to fix. A false alarm is worth an issue: the check gets better, and
 nobody works around it.
 
+Once a week the `Supply chain` run reads the whole history for secrets and paths into user folders,
+so a line a later commit of the same pull request took out is still found. In tests and comments,
+write such a path with a name that stands for anyone (`user`, `name`, `someone`). A made-up path
+already in the history can be accepted, line by line, with its reason; a secret never:
+[tools/ci/history_scan.py](tools/ci/history_scan.py) says how.
+
 ### Changelog entries
 
 Each change people notice is one file in [changes/](changes/), never an edit of CHANGELOG.md:
