@@ -19,7 +19,7 @@ Debloat is one new section in the sidebar, with 13 pages:
 | Privacy | Diagnostic data, ads and tips, activity history, search and Bing, location, speech and typing, what apps may use, account and sync | [#31](https://github.com/anefzaoui/mistercleaner/issues/31) |
 | AI features | Copilot, Recall and Click to Do, the AI parts of Windows, AI inside apps | [#31](https://github.com/anefzaoui/mistercleaner/issues/31) |
 | Edge and other programs | Microsoft Edge, other browsers, Office, developer tools, graphics drivers | [#143](https://github.com/anefzaoui/mistercleaner/issues/143) |
-| Update settings | Pause (at most 35 days), restarts and notices, which updates and when, drivers, sharing downloads, Windows Insider; nothing here stops security updates | [#34](https://github.com/anefzaoui/mistercleaner/issues/34) |
+| Update settings | Windows' own pause (at most 35 days, it ends by itself), restarts and notices, which updates and when, drivers, sharing downloads, Windows Insider; no other setting here stops or delays security updates | [#34](https://github.com/anefzaoui/mistercleaner/issues/34) |
 | Performance | Power and start-up, visual effects, games and graphics, background work, storage | [#33](https://github.com/anefzaoui/mistercleaner/issues/33) |
 | Services and tasks | Windows' services and scheduled tasks that belong to no other feature | [#32](https://github.com/anefzaoui/mistercleaner/issues/32) |
 | Network | DNS, block lists (the hosts file), sharing and discovery, IP settings | [#35](https://github.com/anefzaoui/mistercleaner/issues/35) |
