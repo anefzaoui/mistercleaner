@@ -2,7 +2,12 @@
   "permissions": {
     "deny": [
       "Read(//**/.env)",
-      "Read(//**/.env.*)",
+      "Read(//**/.env.local)",
+      "Read(//**/.env.*.local)",
+      "Read(//**/.env.development)",
+      "Read(//**/.env.production)",
+      "Read(//**/.env.staging)",
+      "Read(//**/.env.test)",
       "Read(/k/**)",
       "Read(~/.ssh/**)",
       "Read(~/.aws/**)",
@@ -27,11 +32,14 @@
       "Bash(git checkout -- *)",
       "Bash(git restore .)",
       "Bash(git push --force*)",
+      "Bash(git push --mirror*)",
       "Bash(git push -f*)",
       "Bash(gh pr merge * --admin*)",
       "Bash(gh pr merge * --auto*)",
-      "Bash(gh api */merge)",
-      "Bash(gh api */merge *)",
+      "Bash(gh api -X PUT */merge*)",
+      "Bash(gh api --method PUT */merge*)",
+      "Bash(gh api */merge -X PUT*)",
+      "Bash(gh api */merge --method PUT*)",
       "PowerShell(git stash)",
       "PowerShell(git stash pop*)",
       "PowerShell(git stash push*)",
@@ -50,11 +58,14 @@
       "PowerShell(git checkout -- *)",
       "PowerShell(git restore .)",
       "PowerShell(git push --force*)",
+      "PowerShell(git push --mirror*)",
       "PowerShell(git push -f*)",
       "PowerShell(gh pr merge * --admin*)",
       "PowerShell(gh pr merge * --auto*)",
-      "PowerShell(gh api */merge)",
-      "PowerShell(gh api */merge *)"
+      "PowerShell(gh api -X PUT */merge*)",
+      "PowerShell(gh api --method PUT */merge*)",
+      "PowerShell(gh api */merge -X PUT*)",
+      "PowerShell(gh api */merge --method PUT*)"
     ]
   },
   "hooks": {
@@ -73,7 +84,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|mcp__.*(merge_pull_request|auto_?merge).*)$",
+        "matcher": "^(Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|mcp__.*(run_in_terminal|merge_pull_request|auto_?merge).*)$",
         "hooks": [
           {
             "type": "command",
