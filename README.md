@@ -81,7 +81,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
   for pixel from measured screens, with placeholder content
   ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
 - ✅ **System Info** reads this PC's operating system, processor, memory, motherboard, graphics,
-  storage and optical drives, and changes nothing. Audio, peripherals and network come later
+  storage, optical drives and network, and changes nothing. Audio and peripherals come later
   ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
 - 📋 **Health Check**, every **Tools** page and every **Options** page laid out exactly: they
   show a first form today, and wait on measured reference screens
