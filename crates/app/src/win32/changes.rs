@@ -3204,7 +3204,9 @@ impl System for Win32System {
 /// `pause` between two looks. Windows 8 and later answer a second request in a day with the
 /// number of a point already listed and make none: [`RESTORE_POINT_SKIPPED`]. A point made is
 /// listed once its snapshot is done; one still not listed after `wait` is
-/// [`RESTORE_POINT_NOT_LISTED`], never reported as made.
+/// [`RESTORE_POINT_NOT_LISTED`], never reported as made. A read of the list that times out counts
+/// as not listed yet: the snapshot being made slows a slow disk, and one read has a much shorter
+/// limit than the whole wait. Any other error ends the wait.
 fn listed_in_time(
     before: &[Point],
     sequence: i64,
@@ -3219,7 +3221,11 @@ fn listed_in_time(
     let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
     let looked = std::time::Instant::now();
     loop {
-        let list = listed().map_err(list_error)?;
+        let list = match listed() {
+            Ok(list) => list,
+            Err(mcl_sysinfo::os::WmiError::TimedOut) => Vec::new(),
+            Err(e) => return Err(list_error(e)),
+        };
         if list.iter().any(|(n, t)| new(*n) && t == text) {
             return Ok(RestorePoint {
                 sequence: sequence as u64,

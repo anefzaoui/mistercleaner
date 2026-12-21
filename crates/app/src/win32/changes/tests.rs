@@ -1115,6 +1115,86 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
     }
 }
 
+/// While the snapshot is made on a slow disk, one read of the list can take longer than a WMI
+/// query is given: a read that timed out says nothing about the point, so the next look decides.
+#[test]
+fn a_restore_point_list_read_that_times_out_is_not_listed_yet() {
+    use super::listed_in_time;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let text = "Mister Cleaner: Test";
+    let mut looks = 0;
+    let mut pauses = 0;
+    let made = listed_in_time(
+        &[],
+        8,
+        text,
+        || {
+            looks += 1;
+            match looks {
+                1 | 3 => Err(WmiError::TimedOut),
+                2 => Ok(Vec::new()),
+                _ => Ok(vec![(8, text.to_owned())]),
+            }
+        },
+        Duration::from_secs(60),
+        || pauses += 1,
+    );
+    assert_eq!(made.map(|p| p.sequence), Ok(8));
+    assert_eq!((looks, pauses), (4, 3));
+}
+
+/// A list whose every read times out is given up on when the whole wait is over, as a point not
+/// listed in time; an error after a timed-out read still ends the wait.
+#[test]
+fn restore_point_list_reads_that_time_out_never_outlast_the_wait() {
+    use super::{RESTORE_POINT_NOT_LISTED, listed_in_time};
+    use mcl_sysinfo::os::WmiError;
+    use std::time::{Duration, Instant};
+    let wait = Duration::from_millis(60);
+    let mut looks = 0;
+    let started = Instant::now();
+    let e = listed_in_time(
+        &[],
+        8,
+        "Mister Cleaner: Test",
+        || {
+            looks += 1;
+            assert!(looks <= 100, "still looking after the wait");
+            std::thread::sleep(Duration::from_millis(10));
+            Err(WmiError::TimedOut)
+        },
+        wait,
+        || {},
+    )
+    .unwrap_err();
+    assert_eq!(
+        (e.kind, e.detail.as_str()),
+        (ErrorKind::Other, RESTORE_POINT_NOT_LISTED)
+    );
+    assert!(started.elapsed() >= wait, "gave up early");
+    // Timed out once, then refused: refused.
+    let mut looks = 0;
+    let e = listed_in_time(
+        &[],
+        8,
+        "Mister Cleaner: Test",
+        || {
+            looks += 1;
+            Err(if looks == 1 {
+                WmiError::TimedOut
+            } else {
+                WmiError::Denied
+            })
+        },
+        Duration::from_secs(60),
+        || {},
+    )
+    .unwrap_err();
+    assert!(e.detail.contains("access denied"), "{e}");
+    assert_eq!(looks, 2);
+}
+
 /// A list that can't be read fails the point at the first look, saying why: waiting wouldn't
 /// help.
 #[test]
