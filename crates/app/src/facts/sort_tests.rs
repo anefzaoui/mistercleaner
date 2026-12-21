@@ -18,6 +18,8 @@ struct Harness {
     time: f64,
     nodes: Vec<(NodeId, Node)>,
     copied: Option<String>,
+    /// Where the last frame painted selected text.
+    painted: Vec<Rect>,
 }
 
 impl Harness {
@@ -31,6 +33,7 @@ impl Harness {
             time: 0.0,
             nodes: Vec::new(),
             copied: None,
+            painted: Vec::new(),
         };
         h.frame(vec![]);
         h.frame(vec![]);
@@ -61,6 +64,15 @@ impl Harness {
             show(ui, area, page, view, &|_| None, &|_| None);
         });
         out.textures_delta.clear();
+        let selected = crate::theme::get().text_select;
+        self.painted = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill == selected => Some(r.rect),
+                _ => None,
+            })
+            .collect();
         for c in out.platform_output.commands {
             if let egui::OutputCommand::CopyText(t) = c {
                 self.copied = Some(t);
@@ -406,6 +418,22 @@ fn each_table_remembers_its_own_sort() {
     h.page = first;
     h.frame(vec![]);
     assert_eq!(h.shown()[..5], BY_SIZE);
+}
+
+/// The selected text is painted on the row it belongs to, wherever the sort puts the row.
+#[test]
+fn the_selection_is_painted_on_its_row() {
+    let mut h = Harness::new(page(vec![table(&LINES)]));
+    let p = in_row(&h.row("echo").1, 20.0);
+    h.double_click(p);
+    for order in [BY_SIZE, BY_SIZE_DOWN, OWN] {
+        h.sort_by("Size");
+        assert_eq!(h.shown()[..5], order);
+        let row = h.row("echo").1.bounds().unwrap();
+        assert_eq!(h.painted.len(), 1, "{:?}", h.painted);
+        let y = f64::from(h.painted[0].center().y);
+        assert!(y > row.y0 && y < row.y1, "{:?} {row:?}", h.painted);
+    }
 }
 
 /// The context menu's "Copy row" copies the row it was opened on, also when a refresh moves the
