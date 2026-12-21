@@ -533,7 +533,8 @@ fn layout(
                                 };
                                 // The sorted title leaves room for its chevron.
                                 let gx = if row == 0 && sorted_by == Some(c) {
-                                    gx.min(cx + widths[c] - list::CHEVRON_ROOM - g.size().x)
+                                    let end = (cx + widths[c]).min(right);
+                                    gx.min(end - list::CHEVRON_ROOM - g.size().x)
                                 } else {
                                     gx
                                 };
@@ -549,7 +550,10 @@ fn layout(
                         place(0, &heads, &|_| None, y, 24.0);
                         let mut cx = tx;
                         let heads_at = widths.iter().map(|w| {
-                            let cell = Rect::from_min_size(pos2(cx, y), vec2(*w, 24.0));
+                            // A table wider than its card ends at its frame.
+                            let end = (cx + w).min(right);
+                            let cell =
+                                Rect::from_min_max(pos2(cx.min(right), y), pos2(end, y + 24.0));
                             cx += w;
                             cell
                         });

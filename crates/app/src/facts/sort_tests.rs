@@ -506,3 +506,19 @@ fn headers_are_no_keyboard_stop() {
     }
     assert_eq!(h.copied_rows(), BY_SIZE);
 }
+
+/// A table wider than its card is cut at the frame: so is its last header, whose chevron would
+/// otherwise be drawn outside.
+#[test]
+fn the_headers_of_a_table_wider_than_its_card_end_at_its_frame() {
+    let mut wide = table(&LINES);
+    for row in &mut wide.rows {
+        row[1] = format!("{} {}", row[1], "x".repeat(110));
+    }
+    let h = Harness::new(page(vec![wide]));
+    let frame = h.role(Role::Table)[0].1.bounds().unwrap();
+    for (_, head) in h.role(Role::ColumnHeader) {
+        let b = head.bounds().unwrap();
+        assert!(b.x1 <= frame.x1, "{:?}: {b:?} in {frame:?}", head.label());
+    }
+}
