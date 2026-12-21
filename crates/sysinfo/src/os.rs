@@ -530,6 +530,17 @@ pub fn hotfix_date(s: &str) -> String {
     t.to_string()
 }
 
+/// The day a hotfix's date (as [`hotfix_date`] writes it) names, as a number to sort by; none
+/// for a date Windows gave in a form of its own.
+pub fn hotfix_day(date: &str) -> Option<f64> {
+    let ymd: Vec<u32> = date
+        .split('-')
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    let [y, m, d] = ymd[..] else { return None };
+    Some(f64::from(y) * 10_000.0 + f64::from(m) * 100.0 + f64::from(d))
+}
+
 /// Whether a time server is one of Windows' own (time.windows.com, as Windows sets it): the
 /// only ones that say nothing about where this PC is or whose it is.
 pub fn windows_time_server(s: &str) -> bool {
@@ -1859,7 +1870,12 @@ fn updates(
                         ],
                         rows,
                     )
-                    .source("Windows"),
+                    .source("Windows")
+                    .column_keys(
+                        2,
+                        list.iter()
+                            .map(|h| h.installed.as_deref().and_then(hotfix_day)),
+                    ),
                 );
             }
         }
