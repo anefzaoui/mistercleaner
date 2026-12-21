@@ -88,16 +88,20 @@ fn the_monitor_has_a_log_of_its_own() {
 /// doesn't answer); `out` gets what it lets through.
 #[derive(Clone)]
 struct Held {
-    open: Arc<(Mutex<bool>, Condvar)>,
+    /// How many more writes it lets through ([`Held::ALL`]: every one).
+    lets: Arc<(Mutex<usize>, Condvar)>,
     out: Arc<Mutex<Vec<u8>>>,
     /// A write is waiting for the disk now (the log's thread holds a line it took).
     waiting: Arc<AtomicBool>,
 }
 
 impl Held {
+    const ALL: usize = usize::MAX;
+
     fn new(open: bool) -> Held {
+        let lets = if open { Held::ALL } else { 0 };
         Held {
-            open: Arc::new((Mutex::new(open), Condvar::new())),
+            lets: Arc::new((Mutex::new(lets), Condvar::new())),
             out: Arc::new(Mutex::new(Vec::new())),
             waiting: Arc::new(AtomicBool::new(false)),
         }
@@ -116,8 +120,13 @@ impl Held {
     }
 
     fn set(&self, open: bool) {
-        *self.open.0.lock().unwrap() = open;
-        self.open.1.notify_all();
+        self.let_through(if open { Held::ALL } else { 0 });
+    }
+
+    /// Let `writes` more writes through, and hold those after them.
+    fn let_through(&self, writes: usize) {
+        *self.lets.0.lock().unwrap() = writes;
+        self.lets.1.notify_all();
     }
 
     fn text(&self) -> String {
@@ -143,11 +152,14 @@ impl Held {
 
 impl Write for Held {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let (open, cv) = &*self.open;
-        let mut open = open.lock().unwrap();
-        while !*open {
+        let (lets, cv) = &*self.lets;
+        let mut lets = lets.lock().unwrap();
+        while *lets == 0 {
             self.waiting.store(true, Ordering::SeqCst);
-            open = cv.wait(open).unwrap();
+            lets = cv.wait(lets).unwrap();
+        }
+        if *lets != Held::ALL {
+            *lets -= 1;
         }
         self.waiting.store(false, Ordering::SeqCst);
         self.out.lock().unwrap().extend_from_slice(buf);
@@ -239,6 +251,12 @@ fn a_slow_disk_slows_only_the_logs_thread() {
 fn a_full_queue_drops_lines_and_says_how_many() {
     let disk = Held::new(false);
     let log = disk.log(8);
+    // The log's thread holds a line of its own at the disk before the others are logged, so no
+    // place in the queue frees up meanwhile. (It could take "line 0" as late as just before
+    // "line 99": that line then found a place and took the count with it, rightly, and none was
+    // left for "after", #105. The next test has that case.)
+    log.clone().write_all(b"first\n").unwrap();
+    disk.until_held();
     let took = log_from_another_thread(&log, 100);
     assert!(took < Duration::from_secs(1), "{took:?}");
     assert!(!log.flush_within(Duration::from_millis(50)), "still held");
@@ -251,37 +269,66 @@ fn a_full_queue_drops_lines_and_says_how_many() {
     assert!(log.shared.done.wait_for(waited, deadline));
     writeln!(log.clone(), "after").unwrap();
     assert!(log.flush_within(Duration::from_secs(5)));
-    let text = disk.text();
-    let lines: Vec<&str> = text.lines().collect();
-    // The lines that fit, in order, each count before the line that came after its gap, and the
-    // line logged after: every line logged is either written or counted.
-    assert_eq!(lines.last(), Some(&"after"), "{lines:?}");
-    let (mut kept, mut dropped, mut next) = (0, 0, 0);
-    for l in &lines[..lines.len() - 1] {
-        if let Some(k) = l.strip_prefix("line ") {
-            let k: usize = k.parse().unwrap();
-            assert!(k >= next, "out of order: {lines:?}");
-            (kept, next) = (kept + 1, k + 1);
-        } else {
-            dropped += dropped_in(l).unwrap_or_else(|| panic!("{l}"));
-        }
-    }
-    assert!(
-        kept <= 9,
-        "the queue's 8 and the one being written: {lines:?}"
-    );
-    assert_eq!(kept + dropped, 100, "{lines:?}");
-    assert!(
-        dropped_in(lines[lines.len() - 2]).is_some(),
-        "the count comes before the next line: {lines:?}"
-    );
+    // The line being written and the queue's 8, in order, the count, and the line logged after.
+    let mut want = vec!["first".to_owned()];
+    want.extend((0..8).map(|k| format!("line {k}")));
+    want.extend(["(92 dropped)".to_owned(), "after".to_owned()]);
+    assert_eq!(kept_and_dropped(&disk.text()), want);
     // Memory kept them all.
     let recent = log.recent();
-    assert_eq!(recent.len(), 101);
+    assert_eq!(recent.len(), 102);
     assert_eq!(
-        (recent[0].as_str(), recent[100].as_str()),
-        ("line 0", "after")
+        (recent[0].as_str(), recent[101].as_str()),
+        ("first", "after")
     );
+}
+
+/// A place that frees up while lines are being dropped: the next line takes it, and the count of
+/// those dropped before it goes with it, in the gap they left. Lines dropped after it are counted
+/// anew, before the line that follows them.
+#[test]
+fn each_gap_has_its_own_count_where_its_lines_were() {
+    let disk = Held::new(false);
+    let log = disk.log(2);
+    let mut w = log.clone();
+    writeln!(w, "first").unwrap();
+    disk.until_held();
+    log_from_another_thread(&log, 10);
+    // "first" is written, and the log's thread takes "line 0" to the disk: one place is free.
+    disk.let_through(1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert!(log.shared.done.wait_for(1, deadline));
+    disk.until_held();
+    writeln!(w, "in the free place").unwrap();
+    writeln!(w, "dropped again").unwrap();
+
+    disk.set(true);
+    let waited = log.hand().queued;
+    assert!(log.shared.done.wait_for(waited, deadline));
+    writeln!(w, "after").unwrap();
+    assert!(log.flush_within(Duration::from_secs(5)));
+    assert_eq!(
+        kept_and_dropped(&disk.text()),
+        [
+            "first",
+            "line 0",
+            "line 1",
+            "(8 dropped)",
+            "in the free place",
+            "(1 dropped)",
+            "after"
+        ]
+    );
+}
+
+/// The lines of a log, each count of dropped lines as "(<n> dropped)".
+fn kept_and_dropped(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| match dropped_in(l) {
+            Some(n) => format!("({n} dropped)"),
+            None => l.to_owned(),
+        })
+        .collect()
 }
 
 /// The count of lines in a "… dropped" line of the log's own.
