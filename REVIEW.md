@@ -29,7 +29,8 @@ These need no reviewer's eye; CI fails with the place, the reason and the fix.
   bidirectional, zero-width); changelog fragments in their one form; the AI assistants' files in
   step with AGENTS.md.
 - **CI** (`.github/workflows/ci.yml`, one required check `ci-ok`): the project's own build, lint
-  and test for the areas the change touches; everything on the default branch and nightly.
+  and test for the areas the change touches; everything on the default branch and nightly. The
+  tests of the guard on Claude Code sessions (`.claude/hooks/tests`) run every time.
 - **Docs** (`.github/workflows/docs.yml`): spelling, and links between the repository's files.
 - **CodeQL** and **Supply chain**: static analysis; secrets and invisible characters in the whole
   tree and history.
@@ -54,7 +55,7 @@ What is left to judge:
 ## CI and the method's own files (strict review)
 
 - **Triggered by:** `.github/` (workflows, actions, CODEOWNERS, issue forms, configs), tests,
-  REVIEW.md, the verify skill, `.github/rulebook/`.
+  REVIEW.md, the verify skill, `.github/rulebook/`, `.claude/` (settings, the guard).
   - [ ] Judged by the default branch's copy of these rules, never the pull request's.
   - [ ] Actions are pinned by full commit SHA, with the version in a comment.
   - [ ] Each job has the least permissions it needs; the workflow's default is `{}` or read-only.
@@ -67,6 +68,11 @@ What is left to judge:
   - [ ] A move of AI Rulebook's pin (`.github/actions/rulebook-toolbox`) comes with a read of what
         changed in the toolbox between the two commits.
   - [ ] A test was not loosened, skipped or deleted to make a pull request pass.
+- **Triggered by:** `.claude/settings.json`, `.claude/guard.json`, `.claude/hooks/`.
+  - [ ] Read before Claude Code is opened on the branch: its hooks run on the reader's machine.
+  - [ ] A changed guard rule has a test of the act it refuses and of ordinary commands that look like
+        it. Nothing lets a subagent merge, or anyone discard work or force push.
+  - [ ] A new deny rule stops no ordinary command: unlike the guard's rules, no setting lifts it.
 
 ## Merges and conflicts
 
