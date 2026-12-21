@@ -103,9 +103,8 @@ struct How<'a> {
 }
 
 /// Run crashy in `mode` and wait (up to 90 s: reading the dump's symbols takes a while in a
-/// debug build) for its report: the report is written whole, then put in place, so the first
-/// `.txt` seen is the whole report. Then wait for crashy's monitor to be done (it leaves once the
-/// report is made), so nothing is left running and the data folder can go.
+/// debug build) for its report, then for crashy's monitor to be done (it leaves once the report
+/// is made): what it left is read only then, nothing is left running and the data folder can go.
 fn run(mode: &str, how: How) -> Run {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();
@@ -146,27 +145,57 @@ fn run(mode: &str, how: How) -> Run {
     let crashes = data.join("crashes");
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        let txt = std::fs::read_dir(&crashes).ok().and_then(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .find(|p| p.extension().is_some_and(|x| x == "txt"))
-        });
-        if let Some(t) = txt {
-            let text = std::fs::read_to_string(&t).unwrap();
-            let mut files: Vec<String> = std::fs::read_dir(&crashes)
-                .unwrap()
-                .flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect();
-            files.sort();
-            wait_until_gone(monitor);
-            return Run { text, files };
+        if report_in(&crashes).is_some() {
+            return left_in(&crashes, || wait_until_gone(monitor));
         }
         if Instant::now() > deadline {
             panic!("no report for {mode} in {}", crashes.display());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// The report in the crashes folder, once there is one.
+fn report_in(crashes: &Path) -> Option<PathBuf> {
+    std::fs::read_dir(crashes)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "txt"))
+}
+
+/// What the monitor left in the crashes folder, read once `done` says it is done. Its report
+/// appears before that: the monitor writes it whole as `<name>.txt.part`, links it as
+/// `<name>.txt`, and only then removes the `.part`. Read at the report's first sight, the folder
+/// sometimes still had both (#126).
+fn left_in(crashes: &Path, done: impl FnOnce()) -> Run {
+    done();
+    let report = report_in(crashes).expect("the report stays");
+    let mut files: Vec<String> = std::fs::read_dir(crashes)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    Run {
+        text: std::fs::read_to_string(report).unwrap(),
+        files,
+    }
+}
+
+/// The crashes folder is read after the monitor is done with it, not while the report's `.part`
+/// is still beside it; a `.part` the monitor leaves behind is seen.
+#[test]
+fn the_crashes_folder_is_read_once_the_monitor_is_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let part = dir.path().join("a-crash.txt.part");
+    std::fs::write(&part, "the report").unwrap();
+    std::fs::hard_link(&part, dir.path().join("a-crash.txt")).unwrap();
+    let left = left_in(dir.path(), || {});
+    assert_eq!(left.files, ["a-crash.txt", "a-crash.txt.part"]);
+    let left = left_in(dir.path(), || std::fs::remove_file(&part).unwrap());
+    assert_eq!(left.files, ["a-crash.txt"]);
+    assert_eq!(left.text, "the report");
 }
 
 /// Wait until process `pid` has ended (up to a minute), asking Windows' own `tasklist`.
