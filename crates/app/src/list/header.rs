@@ -118,19 +118,24 @@ pub fn header_cells(ui: &mut Ui, id: Id, cols: &[Column], st: &mut ListState) ->
     cells
 }
 
+/// `r` as a screen reader's node takes it: in points, since egui scales the whole tree to pixels
+/// at its root.
+pub fn bounds(r: Rect) -> egui::accesskit::Rect {
+    egui::accesskit::Rect {
+        x0: r.left().into(),
+        y0: r.top().into(),
+        x1: r.right().into(),
+        y1: r.bottom().into(),
+    }
+}
+
 /// Tells screen readers of header `id`: its title and, sorted by it, which way.
 fn describe(ui: &Ui, id: Id, col: &Column, sorted: Option<bool>) {
-    let ppp = f64::from(ui.ctx().pixels_per_point());
     ui.ctx().accesskit_node_builder(id, |b| {
         b.set_role(Role::ColumnHeader);
         b.set_label(col.title);
         b.add_action(Action::Click);
-        b.set_bounds(egui::accesskit::Rect {
-            x0: f64::from(col.rect.left()) * ppp,
-            y0: f64::from(col.rect.top()) * ppp,
-            x1: f64::from(col.rect.right()) * ppp,
-            y1: f64::from(col.rect.bottom()) * ppp,
-        });
+        b.set_bounds(bounds(col.rect));
         if let Some(asc) = sorted {
             let (dir, words) = if asc {
                 (SortDirection::Ascending, "sorted ascending")

@@ -157,6 +157,7 @@ pub fn table_ui(ui: &mut Ui, id: Id, rect: Rect, label: &str, t: &Table) -> Ui {
     ui.ctx().accesskit_node_builder(id, |b| {
         b.set_role(Role::Table);
         b.set_label(label);
+        b.set_bounds(list::bounds(rect));
         b.set_row_count(t.rows.len());
         b.set_column_count(t.columns.len());
     });
