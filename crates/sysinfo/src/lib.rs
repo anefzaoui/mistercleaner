@@ -19,6 +19,7 @@ pub mod select;
 pub mod smbios;
 pub mod storage;
 pub mod storage_decode;
+pub mod storage_page;
 pub mod summary;
 pub mod topology;
 
@@ -44,6 +45,9 @@ mod tests_os;
 
 #[cfg(test)]
 mod tests_ram;
+
+#[cfg(test)]
+mod tests_storage;
 
 #[cfg(test)]
 mod tests_storage_decode;
