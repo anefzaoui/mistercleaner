@@ -5,9 +5,14 @@
 #![cfg(windows)]
 
 use std::io::BufRead;
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+/// A console program started with this has no console window, whatever started the tests; the
+/// programs it starts (crashy's monitor) share its windowless console.
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// crashy's program name.
 const CRASHY: &str = "crashy.exe";
@@ -125,7 +130,7 @@ fn run(mode: &str, how: How) -> Run {
         cmd.env("CRASHY_MONITOR_LATE_MS", late.as_millis().to_string());
     }
     cmd.envs(how.env.iter().map(|(k, v)| (k, v)));
-    cmd.stdout(Stdio::piped());
+    cmd.stdout(Stdio::piped()).creation_flags(CREATE_NO_WINDOW);
     let mut child = Running(
         cmd.spawn()
             .expect("examples/crashy is built with the tests"),
@@ -206,6 +211,7 @@ fn wait_until_gone(pid: u32) {
         // then its pid), an "INFO: …" line once it is gone.
         let out = Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .expect("tasklist runs");
         assert!(out.status.success(), "tasklist failed: {out:?}");
