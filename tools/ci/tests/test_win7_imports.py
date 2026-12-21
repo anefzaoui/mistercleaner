@@ -310,7 +310,7 @@ class TheCommand(unittest.TestCase):
         self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
         self.assertIn("bad.exe: api-ms-win-core-synch-l1-2-0.dll!WaitOnAddress", failed.stdout)
 
-    def test_a_developer_switchs_import_fails_the_deep_check(self):
+    def test_an_import_only_a_debug_build_has_fails_the_deep_check(self):
         # What CI missed (#107): a release program without an import only the debug one has.
         with tempfile.TemporaryDirectory() as d:
             for build, names in (("release", ["CreateFileW"]), ("debug", ["CreateFileW", "NoRow"])):
