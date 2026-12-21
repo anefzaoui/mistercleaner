@@ -169,7 +169,9 @@ jobs:
   # (tools/ci/win7_imports.py: a new import Windows 7 lacks fails here), and the tests pass on the
   # runner's newer Windows. Runs whenever the Rust job does: any Rust change can bring an import.
   # The programs are built without link-time optimisation (a whole program optimised at once
-  # imports no more than its parts). Its cache holds cargo's downloads only, saved from main.
+  # imports no more than its parts). Its cache holds cargo's downloads only (the registry, and the
+  # git dependencies' repositories without their checkouts, which cargo makes again), saved from
+  # main.
   windows-7:
     name: windows-7 (${{ matrix.arch }})
     needs: plan
@@ -198,10 +200,13 @@ jobs:
           if ($LASTEXITCODE) { throw "rustup failed" }
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo-cache
         with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-win7-cargo-registry-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-win7-cargo-registry-
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-win7-cargo-downloads-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-win7-cargo-downloads-
 
       # x86 only: aws-lc-sys has prebuilt assembly for x86_64 Windows, none for i686.
       - name: NASM
@@ -238,11 +243,13 @@ jobs:
 
       # One copy for both processors (x86's run saves it if x64's hasn't).
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-win7-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-win7-cargo-downloads-${{ hashFiles('Cargo.lock') }}
 
   # windows-link patched into every build for Windows 7's (Cargo.toml [patch.crates-io]): the owner's
   # fork anefzaoui/windows-link, pinned by commit. Cargo.lock carries no checksum for a git source:
