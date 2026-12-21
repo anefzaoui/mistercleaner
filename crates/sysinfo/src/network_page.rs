@@ -505,12 +505,16 @@ impl<'a> Card<'a> {
             Ok(w) if w.state != 1 => return vec![Row::missing("Wi-Fi network", "not connected")],
             Ok(w) => w,
         };
-        let c = w.connection.as_ref();
-        let why = if gated { LOCATION } else { NOT_TOLD };
-        let row = |label: &str, v: Option<String>| match v {
-            Some(v) => Row::new(label, v),
-            None => Row::missing(label, why),
+        let (c, q) = (w.connection.as_ref(), w.quality.as_ref());
+        let or = |why: &'static str| {
+            move |label: &str, v: Option<String>| match v {
+                Some(v) => Row::new(label, v),
+                None => Row::missing(label, why),
+            }
         };
+        let row = or(if gated { LOCATION } else { NOT_TOLD });
+        // What the connection's quality tells needs no location: without it, that isn't why.
+        let free = or("Windows or its driver doesn't say");
         let mut v = vec![
             private(match c.map(|c| ssid(&c.ssid)) {
                 Some(None) => Row::missing("Wi-Fi network", "a hidden name"),
@@ -521,8 +525,13 @@ impl<'a> Card<'a> {
                 "The hardware address of the router or access point it is connected to (BSSID).",
             ),
         ];
-        let quality = c.map(|c| c.quality.min(100));
-        let signal = match (quality, w.rssi) {
+        let links = q.map_or(&[][..], |q| &q.links);
+        let quality = c
+            .map(|c| c.quality)
+            .or(q.map(|q| q.percent))
+            .map(|p| p.min(100));
+        let dbm = w.rssi.or_else(|| links.iter().map(|l| l.dbm).max());
+        let signal = match (quality, dbm) {
             (Some(q), Some(d)) => Row::new("Wi-Fi signal", format!("{q} % ({d} dBm)")),
             (Some(q), None) => Row::new("Wi-Fi signal", format!("{q} %")),
             (None, Some(d)) => Row::new("Wi-Fi signal", format!("{d} dBm")),
@@ -533,7 +542,15 @@ impl<'a> Card<'a> {
             Some(q) => signal.bar(q as f32 / 100.0),
             None => signal,
         });
-        let khz = c.and_then(|c| c.frequency_khz);
+        // Of several links, the one on the channel Windows names; with one, that one.
+        let link = match w.channel {
+            Some(n) => links
+                .iter()
+                .find(|l| channel(l.khz) == Some(n))
+                .or(links.first().filter(|_| links.len() == 1)),
+            None => links.first(),
+        };
+        let khz = c.and_then(|c| c.frequency_khz).or(link.map(|l| l.khz));
         v.push(
             match (w.channel.or_else(|| khz.and_then(channel)), khz.and_then(band)) {
                 (Some(n), Some(b)) => Row::new("Wi-Fi channel", format!("{n} ({b})")),
@@ -543,9 +560,28 @@ impl<'a> Card<'a> {
             }
             .hint("The slice of the radio band it uses. 2.4 GHz reaches further, 5 and 6 GHz are faster."),
         );
-        v.push(row(
+        if links.len() > 1 {
+            let one = |l: &Link| {
+                let band = band(l.khz).map(|b| format!("{b}, ")).unwrap_or_default();
+                let at = match channel(l.khz) {
+                    Some(n) => format!("channel {n}"),
+                    None => format!("{} MHz", l.khz / 1000),
+                };
+                format!("{band}{at}, {} dBm", l.dbm)
+            };
+            v.push(
+                Row::new(
+                    "Wi-Fi links",
+                    links.iter().map(one).collect::<Vec<_>>().join("; "),
+                )
+                .hint("Wi-Fi 7 can use several radio links at once."),
+            );
+        }
+        v.push(free(
             "Wi-Fi standard",
-            c.map(|c| phy(c.phy).map_or_else(|| format!("unknown ({})", c.phy), str::to_string)),
+            c.map(|c| c.phy)
+                .or(q.map(|q| q.phy))
+                .map(|n| phy(n).map_or_else(|| format!("unknown ({n})"), str::to_string)),
         ));
         v.push(
             row(
@@ -559,15 +595,11 @@ impl<'a> Card<'a> {
         );
         let rate = |kbps: u32| live::link(u64::from(kbps) * 1000);
         v.push(
-            row(
+            free(
                 "Wi-Fi rate",
-                c.map(|c| {
-                    format!(
-                        "{} receiving, {} sending",
-                        rate(c.receive_kbps),
-                        rate(c.send_kbps)
-                    )
-                }),
+                c.map(|c| (c.receive_kbps, c.send_kbps))
+                    .or(q.map(|q| (q.receive_kbps, q.send_kbps)))
+                    .map(|(r, s)| format!("{} receiving, {} sending", rate(r), rate(s))),
             )
             .hint("What the radio link carries now; it changes with the signal."),
         );

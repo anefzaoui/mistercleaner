@@ -15,7 +15,7 @@ use std::ptr::{null, null_mut};
 use mcl_sysinfo::cpu::RegValue;
 use mcl_sysinfo::network::{
     Adapter, Address, Counters, Interface, Neighbour, NetDevice, NetSystem, Params, Profile, Proxy,
-    Route, Wifi, WifiConnection, WifiError,
+    Route, Wifi, WifiConnection, WifiError, quality,
 };
 use mcl_sysinfo::os::{OsSystem, Stamp};
 use mcl_sysinfo::os_more::Firewall;
@@ -506,6 +506,11 @@ type AccessPointsFn = unsafe extern "system" fn(
 ) -> u32;
 type FreeFn = unsafe extern "system" fn(*const c_void);
 
+/// `wlan_intf_opcode_realtime_connection_quality` (wlanapi.h of the Windows 11 24H2 SDK), which
+/// windows-sys doesn't have yet. "It omits location-sensitive information, and for that reason it
+/// doesn't require location access privileges" (`WLAN_INTF_OPCODE`'s documentation).
+const REALTIME_CONNECTION_QUALITY: wlan::WLAN_INTF_OPCODE = 19;
+
 /// Wi-Fi's functions, from wlanapi.dll.
 struct Wlan {
     handle: HANDLE,
@@ -579,15 +584,23 @@ impl Wlan {
         Ok(w)
     }
 
-    /// One of an interface's values, as a `T`.
-    fn value<T: Copy>(&self, g: &GUID, what: wlan::WLAN_INTF_OPCODE) -> Option<T> {
+    /// One of an interface's values, as the bytes Windows gave.
+    fn bytes(&self, g: &GUID, what: wlan::WLAN_INTF_OPCODE) -> Option<Vec<u8>> {
         let (mut len, mut p) = (0u32, null_mut());
         // SAFETY: the open session, an interface it listed; `p` receives memory freed below.
         let r = unsafe { (self.query)(self.handle, g, what, null(), &mut len, &mut p, null_mut()) };
         let m = WlanMemory(p, self.free);
-        (r == 0 && !p.is_null() && len as usize >= std::mem::size_of::<T>())
+        (r == 0 && !p.is_null())
+            // SAFETY: Windows gave `len` bytes there.
+            .then(|| unsafe { std::slice::from_raw_parts(m.0.cast::<u8>(), len as usize) }.to_vec())
+    }
+
+    /// One of an interface's values, as a `T`.
+    fn value<T: Copy>(&self, g: &GUID, what: wlan::WLAN_INTF_OPCODE) -> Option<T> {
+        let b = self.bytes(g, what)?;
+        (b.len() >= std::mem::size_of::<T>())
             // SAFETY: at least a whole `T` of plain data is there.
-            .then(|| unsafe { m.0.cast::<T>().read_unaligned() })
+            .then(|| unsafe { b.as_ptr().cast::<T>().read_unaligned() })
     }
 
     fn read(&self, ask: bool) -> Result<Vec<Wifi>, WifiError> {
@@ -637,6 +650,12 @@ impl Wlan {
                     frequency_khz: self.frequency(g, &a, s.bSecurityEnabled),
                 }
             });
+        // Windows' own way to tell how good the connection is without the location. An older
+        // Windows doesn't know it, and answers with an error.
+        let quality = (connected && !ask)
+            .then(|| self.bytes(g, REALTIME_CONNECTION_QUALITY))
+            .flatten()
+            .and_then(|b| quality(&b));
         let number = |what| connected.then(|| self.value::<u32>(g, what)).flatten();
         Wifi {
             guid: guid_text(g),
@@ -646,6 +665,7 @@ impl Wlan {
                 .map(|n| n as i32)
                 .filter(|n| (-150..0).contains(n)),
             connection,
+            quality,
         }
     }
 

@@ -101,8 +101,12 @@ impl NetSystem for Fake {
             self.asked.set(self.asked.get() + 1);
         }
         self.wifi.clone().map(|mut l| {
-            if !ask {
-                l.iter_mut().for_each(|w| w.connection = None);
+            for w in &mut l {
+                if ask {
+                    w.quality = None;
+                } else {
+                    w.connection = None;
+                }
             }
             l
         })
@@ -355,6 +359,16 @@ fn pc() -> Fake {
                 auth: 9,
                 cipher: 4,
                 frequency_khz: Some(5_180_000),
+            }),
+            quality: Some(Quality {
+                phy: 11,
+                percent: 88,
+                receive_kbps: 2_400_000,
+                send_kbps: 1_200_000,
+                links: vec![Link {
+                    khz: 5_180_000,
+                    dbm: -56,
+                }],
             }),
         }]),
         slow_reads: Cell::new(0),
@@ -640,6 +654,61 @@ fn a_password_with_a_separator_in_it_stays_hidden() {
     }
 }
 
+/// `WLAN_REALTIME_CONNECTION_QUALITY` as Windows lays it out: six numbers, then the links.
+fn quality_bytes(phy: u32, percent: u32, links: &[(u32, i32)]) -> Vec<u8> {
+    let mut b = Vec::new();
+    for n in [
+        phy,
+        percent,
+        2_400_000,
+        1_200_000,
+        u32::from(links.len() > 1),
+        links.len() as u32,
+    ] {
+        b.extend(n.to_le_bytes());
+    }
+    for &(frequency, dbm) in links {
+        b.extend([1, 0xAA, 0xAA, 0xAA]);
+        b.extend(frequency.to_le_bytes());
+        b.extend(80u32.to_le_bytes());
+        b.extend(dbm.to_le_bytes());
+        // Its set of rates: a length and 126 of them.
+        b.extend([0; 4 + 126 * 2]);
+    }
+    b
+}
+
+#[test]
+fn a_wifi_connections_quality_is_read_link_by_link() {
+    let link = |khz, dbm| Link { khz, dbm };
+    let two = quality(&quality_bytes(
+        11,
+        90,
+        &[(5_180_000, -50), (5_975_000, -61)],
+    ))
+    .unwrap();
+    assert_eq!(
+        two,
+        Quality {
+            phy: 11,
+            percent: 90,
+            receive_kbps: 2_400_000,
+            send_kbps: 1_200_000,
+            links: vec![link(5_180_000, -50), link(5_975_000, -61)],
+        }
+    );
+    // The field is named for MHz and documented in kHz: either is understood.
+    let mhz = quality(&quality_bytes(10, 90, &[(5180, -50)])).unwrap();
+    assert_eq!(mhz.links, [link(5_180_000, -50)]);
+    // A count larger than the memory given, and memory cut short.
+    let mut b = quality_bytes(10, 90, &[(5180, -50)]);
+    b[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(quality(&b).unwrap().links.len(), 1);
+    assert_eq!(quality(&b[..100]).unwrap().links.len(), 0);
+    assert_eq!(quality(&b[..23]), None);
+    assert_eq!(quality(&[]), None);
+}
+
 #[test]
 fn wifi_numbers_read_as_people_know_them() {
     assert_eq!(band(2_412_000), Some("2.4 GHz"));
@@ -783,8 +852,57 @@ fn wifi_never_asks_for_the_location() {
         "{}",
         name.value
     );
-    assert_eq!(value(w, "Wi-Fi channel"), "36");
+    // What needs no location still shows, from the connection's quality.
+    for (label, want) in [
+        ("Wi-Fi signal", "88 % (-52 dBm)"),
+        ("Wi-Fi channel", "36 (5 GHz)"),
+        ("Wi-Fi standard", "Wi-Fi 7 (802.11be)"),
+        ("Wi-Fi rate", "2.4 Gbit/s receiving, 1.2 Gbit/s sending"),
+    ] {
+        assert_eq!(value(w, label), want, "{label}");
+    }
+    for label in ["Wi-Fi access point", "Wi-Fi security"] {
+        let r = rows(w, label)[0];
+        assert!(r.missing && r.value.contains("location"), "{}", r.value);
+    }
+    assert!(rows(w, "Wi-Fi links").is_empty());
+}
+
+/// Where Windows gives no quality either, the reason isn't the location.
+#[test]
+fn wifi_without_its_quality_says_a_true_reason() {
+    let mut f = Fake {
+        build: WIFI_ASKS_LOCATION,
+        ..pc()
+    };
+    f.wifi.as_mut().unwrap()[0].quality = None;
+    let p = first(f);
+    let w = section(&p, "Wireless");
+    for label in ["Wi-Fi standard", "Wi-Fi rate"] {
+        let r = rows(w, label)[0];
+        assert!(r.missing && !r.value.contains("location"), "{}", r.value);
+    }
     assert_eq!(value(w, "Wi-Fi signal"), "-52 dBm");
+    assert_eq!(value(w, "Wi-Fi channel"), "36");
+}
+
+/// Wi-Fi 7 can use several radio links at once: each has its channel and signal.
+#[test]
+fn a_wifi_connection_over_two_links_shows_both() {
+    let mut f = Fake {
+        build: WIFI_ASKS_LOCATION,
+        ..pc()
+    };
+    let w = &mut f.wifi.as_mut().unwrap()[0];
+    w.quality.as_mut().unwrap().links.push(Link {
+        khz: 5_975_000,
+        dbm: -61,
+    });
+    let p = first(f);
+    assert_eq!(
+        value(section(&p, "Wireless"), "Wi-Fi links"),
+        "5 GHz, channel 36, -56 dBm; 6 GHz, channel 5, -61 dBm"
+    );
 }
 
 // ---- The page ----

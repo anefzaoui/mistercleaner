@@ -23,7 +23,9 @@
 //! | Network name, Public, Private or Domain | the Network List Manager (COM) | 7 |
 //! | The firewall on that kind of network | its policy, else its settings | 7 |
 //! | Wi-Fi signal, channel | `WlanQueryInterface` | 7 (signal in dBm: when the driver tells) |
-//! | Wi-Fi network, access point, band, standard, security, rates | `WlanQueryInterface`, `WlanGetNetworkBssList` | 7 to 11 23H2; from 11 24H2 on only with permission to read the PC's location, which Mister Cleaner doesn't ask for |
+//! | Wi-Fi band, standard, rates | `WlanQueryInterface` (the connection), `WlanGetNetworkBssList`; from 11 24H2 on `WlanQueryInterface` (the connection's quality), which needs no permission | 7 |
+//! | Each link of a Wi-Fi 7 connection over several | `WlanQueryInterface` (the connection's quality) | 11 24H2 |
+//! | Wi-Fi network, access point, security | `WlanQueryInterface` (the connection) | 7 to 11 23H2; from 11 24H2 on only with permission to read the PC's location, which Mister Cleaner doesn't ask for |
 //! | Driver, version, date, provider, maker, problem code | SetupAPI's device properties | 7 |
 //! | Routes | `GetIpForwardTable2` | 7 |
 //! | Neighbours (ARP and NDP) | `GetIpNetTable2` | 7 |
@@ -194,6 +196,29 @@ pub struct Wifi {
     pub channel: Option<u32>,
     pub rssi: Option<i32>,
     pub connection: Option<WifiConnection>,
+    /// How good the connection is, asked for where `connection` can't be.
+    pub quality: Option<Quality>,
+}
+
+/// A Wi-Fi connection's quality (`WLAN_REALTIME_CONNECTION_QUALITY`): nothing that tells where
+/// the PC is, so Windows gives it without the permission to read the PC's location.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Quality {
+    pub phy: i32,
+    /// Signal quality, 0 to 100.
+    pub percent: u32,
+    /// Kilobits per second.
+    pub receive_kbps: u32,
+    pub send_kbps: u32,
+    /// One, or with Wi-Fi 7 several at once.
+    pub links: Vec<Link>,
+}
+
+/// One of a Wi-Fi connection's radio links.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Link {
+    pub khz: u32,
+    pub dbm: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -399,6 +424,35 @@ pub fn kind(a: &Adapter, i: Option<&Interface>, d: Option<&NetDevice>) -> Kind {
         53 => Kind::Virtual,
         _ => Kind::Other,
     }
+}
+
+/// Reads `WLAN_REALTIME_CONNECTION_QUALITY` (wlanapi.h): six numbers, then the links, each its
+/// number, frequency, width, signal and set of rates.
+pub fn quality(b: &[u8]) -> Option<Quality> {
+    const HEAD: usize = 24;
+    // 4 + 4 + 4 + 4, then a length and 126 rates of two bytes.
+    const LINK: usize = 272;
+    let number = |at: usize| {
+        let four = b.get(at..at + 4)?;
+        Some(u32::from_le_bytes(four.try_into().ok()?))
+    };
+    let count = number(HEAD - 4)? as usize;
+    let links = b[HEAD..].chunks_exact(LINK).take(count).filter_map(|l| {
+        let number = |at: usize| Some(u32::from_le_bytes(l.get(at..at + 4)?.try_into().ok()?));
+        // Named for MHz, documented in kHz: no channel is at 100 GHz, or below 100 MHz.
+        let f = number(4)?;
+        Some(Link {
+            khz: if f < 100_000 { f * 1000 } else { f },
+            dbm: number(12)? as i32,
+        })
+    });
+    Some(Quality {
+        phy: number(0)? as i32,
+        percent: number(4)?,
+        receive_kbps: number(8)?,
+        send_kbps: number(12)?,
+        links: links.collect(),
+    })
 }
 
 /// Who made a route. Windows calls its own routes "manual" by origin, as it does those set by
