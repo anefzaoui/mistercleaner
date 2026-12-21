@@ -191,6 +191,15 @@ fn the_applications_tabs_groups_have_their_detecting_headings() {
     }
 }
 
+/// The vendored data of the checkout under test. Cargo names that checkout when it runs a test.
+/// `env!` alone names the one the test was compiled in: checkouts that share a target folder share
+/// the compiled test too, so it would read another checkout's files, or a removed one's (#119).
+fn data_dir() -> PathBuf {
+    let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    // Unset when the test program is started without Cargo.
+    std::env::var_os("CARGO_MANIFEST_DIR").map_or(built_in, |dir| Path::new(&dir).join("data"))
+}
+
 /// The bytes of a vendored file; a failure says which file and what the system answered.
 fn read(path: &Path) -> Vec<u8> {
     std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
@@ -228,7 +237,7 @@ fn files_under(data: &Path) -> BTreeSet<String> {
 fn vendored_files_match_their_manifest() {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
-    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    let data = data_dir();
     let manifest = String::from_utf8(read(&data.join("SHA256SUMS"))).expect("UTF-8");
     let listed: BTreeMap<&str, &str> = manifest
         .lines()
