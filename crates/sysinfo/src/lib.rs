@@ -11,6 +11,7 @@ pub mod fmt;
 pub mod jedec;
 pub mod live;
 pub mod model;
+pub mod order;
 pub mod os;
 pub mod os_more;
 pub mod pci;
@@ -42,3 +43,6 @@ mod tests_ram;
 
 #[cfg(test)]
 mod tests_cpu;
+
+#[cfg(test)]
+mod tests_sort;
