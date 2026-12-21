@@ -215,9 +215,11 @@ jobs:
         if: matrix.arch == 'x86'
         uses: ./.github/actions/nasm
 
-      - name: Every crate compiles, its tests and examples too
+      # Built, not only checked: the same errors, and the Tests step then has nothing to compile.
+      # Its debug programs are checked after the tests.
+      - name: Every crate builds, its tests and examples too
         shell: pwsh
-        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} check --locked --workspace --all-targets
+        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} build --locked --workspace --all-targets
 
       - name: Programs
         shell: pwsh
@@ -242,10 +244,6 @@ jobs:
         env:
           MCL_EXPECT_ELEVATED: "1"
         run: pwsh -NoProfile -File tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} test --locked --workspace
-
-      - name: Programs, debug
-        shell: pwsh
-        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} build --locked --workspace --bins
 
       # --deep: the tests' programs are in folders below, which change with cargo's version.
       - name: Windows 7 SP1 has every function the debug programs and the tests import

@@ -124,7 +124,7 @@ class WindowsSevenJob(unittest.TestCase):
 
     def test_32_bit_compiles_tests_too(self):
         # A reference into a packed struct (only 32-bit Windows packs some) is an error there.
-        self.assertIn("check --locked --workspace --all-targets", self.job("windows-7"))
+        self.assertIn("build --locked --workspace --all-targets", self.job("windows-7"))
 
     def test_the_import_check_reads_the_whole_output_folder(self):
         self.assertIn("\"$py\" -I tools/ci/win7_imports.py check \"target/$TARGET/release\"",
@@ -132,12 +132,11 @@ class WindowsSevenJob(unittest.TestCase):
 
     def test_the_import_check_reads_the_debug_and_test_programs_too(self):
         # A release build drops what only debug builds call: SetupAPI imports that only the
-        # --dump-icons switch uses went unseen (#107). After the steps that make the programs.
+        # --dump-icons switch uses went unseen (#107). After the step that makes the programs.
         job = self.job("windows-7")
         check = '"$py" -I tools/ci/win7_imports.py check --deep "target/$TARGET/debug"'
         self.assertIn(check, job)
-        for made in ("test --locked --workspace\n", "build --locked --workspace --bins\n"):
-            self.assertIn(made, job[:job.index(check)])
+        self.assertIn("build --locked --workspace --all-targets\n", job[:job.index(check)])
 
     def test_tests_run_from_bash_as_the_rust_jobs(self):
         # Who owns what the tests make follows the shell (#104): the same one as the rust job's.
