@@ -33,6 +33,8 @@ use mcl_sysinfo::Page;
 use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
+use mcl_sysinfo::network::Snapshot;
+use mcl_sysinfo::network_page;
 use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
 use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
@@ -65,7 +67,9 @@ pub struct State {
     os_updates: Once<Result<UpdateTimes, WmiError>>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
-    once_in_pages: [u8; 5],
+    /// The Network page's first read, shown until the live samples bring newer ones.
+    network: Once<Snapshot>,
+    once_in_pages: [u8; 6],
     drawn: Option<Instant>,
     pub view: facts::View,
 }
@@ -90,6 +94,8 @@ struct LiveShared {
     running: AtomicBool,
     /// How many times the reader panicked.
     failures: AtomicU32,
+    /// The Network page is on screen: its facts are sampled too.
+    network: AtomicBool,
 }
 
 impl Default for LiveShared {
@@ -99,6 +105,7 @@ impl Default for LiveShared {
             seen: Mutex::new(Instant::now()),
             running: AtomicBool::new(false),
             failures: AtomicU32::new(0),
+            network: AtomicBool::new(false),
         }
     }
 }
@@ -208,6 +215,7 @@ impl Sampler {
 /// Samples about once a second, until System Info hasn't been drawn for [`STOP_AFTER`].
 fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
     let mut sample = make();
+    let mut network = readers::NetworkReader::default();
     loop {
         let idle = shared
             .seen
@@ -217,7 +225,10 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
         if idle > STOP_AFTER {
             return;
         }
-        let now = sample();
+        let mut now = sample();
+        if shared.network.load(Ordering::Acquire) {
+            now.network = Some(Arc::new(network.sample()));
+        }
         {
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
             l.0 += 1;
@@ -393,6 +404,31 @@ mod readers {
     pub fn board() -> BoardFacts {
         board::read(&crate::win32::BoardWin)
     }
+
+    pub fn network() -> Snapshot {
+        NetworkReader::default().sample()
+    }
+
+    /// The Network page's reader, which keeps what the rates and the last minute need.
+    pub struct NetworkReader {
+        reader: mcl_sysinfo::network::Reader<crate::win32::network::NetWin>,
+        since: Instant,
+    }
+
+    impl Default for NetworkReader {
+        fn default() -> Self {
+            NetworkReader {
+                reader: mcl_sysinfo::network::Reader::new(Default::default()),
+                since: Instant::now(),
+            }
+        }
+    }
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            self.reader.sample(self.since.elapsed())
+        }
+    }
 }
 
 /// Mister Cleaner reads Windows only: elsewhere the pages say the facts couldn't be read.
@@ -418,6 +454,19 @@ mod readers {
 
     pub fn board() -> BoardFacts {
         panic!("System Info reads Windows only")
+    }
+
+    pub fn network() -> Snapshot {
+        panic!("System Info reads Windows only")
+    }
+
+    #[derive(Default)]
+    pub struct NetworkReader;
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            network()
+        }
     }
 }
 
@@ -497,8 +546,11 @@ impl State {
             self.os_updates.forget(UPDATES_LIMIT);
             self.ram.forget(READ_LIMIT);
             self.board.forget(READ_LIMIT);
+            self.network.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
+        let network = id == "network";
+        self.live.shared.network.store(network, Ordering::Release);
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -509,14 +561,16 @@ impl State {
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
+            "network" => self.network.start(ctx, "network", readers::network),
             _ => {}
         }
-        let (os_now, slow_now, updates_now, ram_now, board_now) = (
+        let (os_now, slow_now, updates_now, ram_now, board_now, network_now) = (
             self.os.now(),
             self.os_slow.now(),
             self.os_updates.now(),
             self.ram.now(),
             self.board.now(),
+            self.network.now(),
         );
         let stamps = [
             os_now.stamp(READ_LIMIT),
@@ -524,6 +578,7 @@ impl State {
             updates_now.stamp(UPDATES_LIMIT),
             ram_now.stamp(READ_LIMIT),
             board_now.stamp(READ_LIMIT),
+            network_now.stamp(READ_LIMIT),
         ];
         if stamps != self.once_in_pages {
             self.pages.clear();
@@ -565,6 +620,7 @@ impl State {
                     ),
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
                     "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
+                    "network" => network_page::page(network_now.got(READ_LIMIT), live.as_ref()),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
@@ -572,10 +628,11 @@ impl State {
     }
 }
 
-/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM and
-/// Motherboard facts as their pages do, with two live samples a second apart, and writes each
-/// page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
-/// `motherboard.txt`). For checking the readers on a Windows with no screen to look at.
+/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM,
+/// Motherboard and Network facts as their pages do, with two live samples a second apart, and
+/// writes each page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
+/// `motherboard.txt`, `network.txt`). For checking the readers on a Windows with no screen to
+/// look at.
 #[cfg(windows)]
 pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -584,6 +641,7 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     let _ = reader.sample();
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
+    let network = readers::network();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
     let pages = [
@@ -595,6 +653,7 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
         ),
         ram::page(Got::Read(&mem), Some(&live)),
         board::page(&board),
+        network_page::page(Got::Read(&network), None),
     ];
     for p in pages {
         let text = mcl_sysinfo::copy::page_text(&p, true);
