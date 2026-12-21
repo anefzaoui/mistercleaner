@@ -12,9 +12,9 @@ assistants and your own terminal are not affected. It is the
 | Refused | Can it be allowed? |
 |---|---|
 | Merging a pull request | Only the main session, only in this repository, and only as `gh pr merge <number> --merge --match-head-commit <full SHA>` (add `-R owner/repo` outside a checkout). Never a subagent. |
-| Throwing away uncommitted work (`reset --hard`, `clean -f`, `checkout <file>`, `restore`), force pushes | No setting allows them. Run it yourself, in your own terminal. |
+| Throwing away uncommitted work (`reset --hard`, `clean -f`, `checkout <file>`, `restore`), force pushes, commands too long to judge | No setting allows them. Run it yourself, in your own terminal. `git checkout --ours <file>` and `--theirs <file>` are fine while a merge or rebase is in progress. |
 | Changing the files that decide what passes, or deleting or moving their folders (`protected` in [guard.json](../guard.json): CI, the guard, REVIEW.md, the verify skill). The same names are protected in any other repository edited from the session. | Yes, for one checkout (below) |
-| `git stash`, skipping hooks, `Fixes #N`, printing the environment or process command lines, reading secrets, deleting by wildcard or relative path, or a whole drive or `.git`, stopping programs by name, servers open to the network, commands too long to judge | Yes, for a whole session (below), except what a deny rule in settings.json also names, such as `git stash` |
+| `git stash`, skipping hooks, `Fixes #N`, printing the environment or process command lines, reading secrets, deleting by wildcard or relative path, or a whole drive or `.git`, stopping programs by name, servers open to the network | Yes, for a whole session (below), except what a deny rule in settings.json also names, such as `git stash` |
 
 Each refusal says why and what to do instead.
 
@@ -52,6 +52,8 @@ Both turn off every hook. The deny rules in settings.json stay: no setting of yo
 
 ## What it doesn't do
 
+- The file reading tools are left to the deny rules. Those cover `.env` and nearly every `.env.*` name;
+  names that start with `.env.ex`, `.env.sa` or `.env.tem` can be read, so that the examples can.
 - It catches mistakes, not intent. A script, a request to GitHub's API with `curl`, or an unusual
   command that writes or reads a file gets past it. `git worktree remove --force` is allowed, though
   it can drop uncommitted work. The branch rules, CI and the review are for the rest.
