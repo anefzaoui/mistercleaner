@@ -36,7 +36,7 @@ Read it fresh from its main branch at the start of every task, never from an old
 - **Before you code, say what done is, as checks:** written first and seen to fail, then left alone.
   If one looks wrong, stop and say so. [Checks](https://github.com/anefzaoui/ai-rulebook/blob/main/checks.md)
   says which kinds are hard to fool.
-- **When something blocks you** (a permission rule, a hook, a failing CI job), stop that item and say
+- **When something blocks you** (a permission rule, a hook, a refused command), stop that item and say
   what blocked it; never work around it.
   [Enforcement](https://github.com/anefzaoui/ai-rulebook/blob/main/enforcement.md) says which rules
   need more than a sentence.
