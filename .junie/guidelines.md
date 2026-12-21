@@ -71,11 +71,12 @@ Read it fresh from its main branch at the start of every task, never from an old
 
 ## What Claude Code refuses here
 
-In a Claude Code session, a guard ([.claude/hooks](../.claude/hooks/README.md)) refuses acts that can't
-be taken back: stashes, discarded work, force pushes, wildcard deletes, reading secrets, merges by a
-subagent, edits to the files that decide what passes. A refusal stops that item: say what was refused
-and never do it another way. If your issue is about one of those files, ask for a grant for your
-checkout. Other assistants keep the same rules without the guard.
+In a Claude Code session, a guard ([.claude/hooks](../.claude/hooks/README.md)) refuses the usual
+spellings of acts that can't be taken back: stashes, discarded work, force pushes, wildcard deletes,
+reading secrets, merges by a subagent, edits to the files that decide what passes. A refusal stops
+that item: say what was refused, and never do it another way, also when another way would get past the
+guard. If your issue is about one of those files, ask for a grant for your checkout. Other assistants
+keep the same rules without the guard.
 
 ## Commands
 
