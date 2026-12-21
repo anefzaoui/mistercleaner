@@ -88,16 +88,20 @@ fn the_monitor_has_a_log_of_its_own() {
 /// doesn't answer); `out` gets what it lets through.
 #[derive(Clone)]
 struct Held {
-    open: Arc<(Mutex<bool>, Condvar)>,
+    /// How many more writes it lets through ([`Held::ALL`]: every one).
+    lets: Arc<(Mutex<usize>, Condvar)>,
     out: Arc<Mutex<Vec<u8>>>,
     /// A write is waiting for the disk now (the log's thread holds a line it took).
     waiting: Arc<AtomicBool>,
 }
 
 impl Held {
+    const ALL: usize = usize::MAX;
+
     fn new(open: bool) -> Held {
+        let lets = if open { Held::ALL } else { 0 };
         Held {
-            open: Arc::new((Mutex::new(open), Condvar::new())),
+            lets: Arc::new((Mutex::new(lets), Condvar::new())),
             out: Arc::new(Mutex::new(Vec::new())),
             waiting: Arc::new(AtomicBool::new(false)),
         }
@@ -116,8 +120,13 @@ impl Held {
     }
 
     fn set(&self, open: bool) {
-        *self.open.0.lock().unwrap() = open;
-        self.open.1.notify_all();
+        self.let_through(if open { Held::ALL } else { 0 });
+    }
+
+    /// Let `writes` more writes through, and hold those after them.
+    fn let_through(&self, writes: usize) {
+        *self.lets.0.lock().unwrap() = writes;
+        self.lets.1.notify_all();
     }
 
     fn text(&self) -> String {
@@ -143,11 +152,14 @@ impl Held {
 
 impl Write for Held {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let (open, cv) = &*self.open;
-        let mut open = open.lock().unwrap();
-        while !*open {
+        let (lets, cv) = &*self.lets;
+        let mut lets = lets.lock().unwrap();
+        while *lets == 0 {
             self.waiting.store(true, Ordering::SeqCst);
-            open = cv.wait(open).unwrap();
+            lets = cv.wait(lets).unwrap();
+        }
+        if *lets != Held::ALL {
+            *lets -= 1;
         }
         self.waiting.store(false, Ordering::SeqCst);
         self.out.lock().unwrap().extend_from_slice(buf);
