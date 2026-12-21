@@ -296,6 +296,54 @@ fn a_full_queue_drops_lines_and_says_how_many() {
     );
 }
 
+/// A place that frees up while lines are being dropped: the next line takes it, and the count of
+/// those dropped before it goes with it, in the gap they left. Lines dropped after it are counted
+/// anew, before the line that follows them.
+#[test]
+fn each_gap_has_its_own_count_where_its_lines_were() {
+    let disk = Held::new(false);
+    let log = disk.log(2);
+    let mut w = log.clone();
+    writeln!(w, "first").unwrap();
+    disk.until_held();
+    log_from_another_thread(&log, 10);
+    // "first" is written, and the log's thread takes "line 0" to the disk: one place is free.
+    disk.let_through(1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert!(log.shared.done.wait_for(1, deadline));
+    disk.until_held();
+    writeln!(w, "in the free place").unwrap();
+    writeln!(w, "dropped again").unwrap();
+
+    disk.set(true);
+    let waited = log.hand().queued;
+    assert!(log.shared.done.wait_for(waited, deadline));
+    writeln!(w, "after").unwrap();
+    assert!(log.flush_within(Duration::from_secs(5)));
+    assert_eq!(
+        kept_and_dropped(&disk.text()),
+        [
+            "first",
+            "line 0",
+            "line 1",
+            "(8 dropped)",
+            "in the free place",
+            "(1 dropped)",
+            "after"
+        ]
+    );
+}
+
+/// The lines of a log, each count of dropped lines as "(<n> dropped)".
+fn kept_and_dropped(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| match dropped_in(l) {
+            Some(n) => format!("({n} dropped)"),
+            None => l.to_owned(),
+        })
+        .collect()
+}
+
 /// The count of lines in a "… dropped" line of the log's own.
 fn dropped_in(line: &str) -> Option<usize> {
     let (_, said) = line.split_once("  WARN mcl log mcl_crash::logs: ")?;
