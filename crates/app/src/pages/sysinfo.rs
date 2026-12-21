@@ -14,6 +14,10 @@
 //! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
 //! says so. Leaving System Info and coming back reads them again.
 //!
+//! The Storage page's facts (drives, their health and partitions, volumes) come with the live
+//! values, only while it is the page on screen: its reader asks each drive on a thread of its
+//! own (mcl-sysinfo's storage.rs), so one that hangs holds nothing back.
+//!
 //! Each item's values (a drive's free space, memory in use, the cores' clocks and loads, an
 //! adapter's load and memory, a connection's rates) are read again about once a second by a
 //! thread of their own, only while System Info is on screen, and the pages are built again from
@@ -36,6 +40,7 @@ use mcl_sysinfo::live::Live;
 use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
 use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
+use mcl_sysinfo::storage_page;
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
 use super::PageState;
@@ -90,6 +95,8 @@ struct LiveShared {
     running: AtomicBool,
     /// How many times the reader panicked.
     failures: AtomicU32,
+    /// The Storage page is on screen: its facts are sampled too.
+    storage: AtomicBool,
 }
 
 impl Default for LiveShared {
@@ -99,6 +106,7 @@ impl Default for LiveShared {
             seen: Mutex::new(Instant::now()),
             running: AtomicBool::new(false),
             failures: AtomicU32::new(0),
+            storage: AtomicBool::new(false),
         }
     }
 }
@@ -208,6 +216,8 @@ impl Sampler {
 /// Samples about once a second, until System Info hasn't been drawn for [`STOP_AFTER`].
 fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
     let mut sample = make();
+    // Kept while its page is on screen; a new visit reads everything again.
+    let mut storage: Option<readers::StorageReader> = None;
     loop {
         let idle = shared
             .seen
@@ -217,14 +227,27 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
         if idle > STOP_AFTER {
             return;
         }
-        let now = sample();
+        let mut now = sample();
+        now.storage = if shared.storage.load(Ordering::Acquire) {
+            let s = storage.get_or_insert_default().sample();
+            Some(Arc::new(s))
+        } else {
+            storage = None;
+            None
+        };
         {
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
             l.0 += 1;
             l.1 = Some(now);
         }
         ctx.request_repaint();
-        std::thread::sleep(SAMPLE_EVERY);
+        // Until the next sample, or the Storage page opens (it shouldn't wait a second).
+        let next = Instant::now() + SAMPLE_EVERY;
+        while Instant::now() < next
+            && (storage.is_some() || !shared.storage.load(Ordering::Acquire))
+        {
+            std::thread::sleep(SAMPLE_EVERY / 10);
+        }
     }
 }
 
@@ -393,6 +416,30 @@ mod readers {
     pub fn board() -> BoardFacts {
         board::read(&crate::win32::BoardWin)
     }
+
+    /// The Storage page's reader and the drives' counters, which keep what the rates need.
+    pub struct StorageReader {
+        reader: mcl_sysinfo::storage::Reader<crate::win32::storage::StorageWin>,
+        counters: crate::win32::storage::Counters,
+        since: Instant,
+    }
+
+    impl Default for StorageReader {
+        fn default() -> Self {
+            StorageReader {
+                reader: mcl_sysinfo::storage::Reader::new(crate::win32::storage::StorageWin),
+                counters: Default::default(),
+                since: Instant::now(),
+            }
+        }
+    }
+
+    impl StorageReader {
+        pub fn sample(&mut self) -> mcl_sysinfo::storage::Snapshot {
+            let work = self.counters.sample();
+            self.reader.sample(self.since.elapsed(), work.as_deref())
+        }
+    }
 }
 
 /// Mister Cleaner reads Windows only: elsewhere the pages say the facts couldn't be read.
@@ -418,6 +465,15 @@ mod readers {
 
     pub fn board() -> BoardFacts {
         panic!("System Info reads Windows only")
+    }
+
+    #[derive(Default)]
+    pub struct StorageReader;
+
+    impl StorageReader {
+        pub fn sample(&mut self) -> mcl_sysinfo::storage::Snapshot {
+            panic!("System Info reads Windows only")
+        }
     }
 }
 
@@ -499,6 +555,8 @@ impl State {
             self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
+        let storage = id == "storage";
+        self.live.shared.storage.store(storage, Ordering::Release);
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -565,6 +623,11 @@ impl State {
                     ),
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
                     "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
+                    #[cfg(any(debug_assertions, feature = "dev"))]
+                    "storage" if super::storage_demo::asked_for() => {
+                        storage_page::page(Got::Read(&super::storage_demo::snapshot()))
+                    }
+                    "storage" => storage_page::page(storage_of(live.as_ref())),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
@@ -572,20 +635,32 @@ impl State {
     }
 }
 
-/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM and
-/// Motherboard facts as their pages do, with two live samples a second apart, and writes each
-/// page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
-/// `motherboard.txt`). For checking the readers on a Windows with no screen to look at.
+/// The Storage page's facts in the live sample: the samples before the page opened have none.
+fn storage_of(live: Option<&Live>) -> Got<'_, mcl_sysinfo::storage::Snapshot> {
+    match live {
+        Some(l) if l.failed => Got::Failed,
+        Some(l) => l.storage.as_deref().map_or(Got::Reading, Got::Read),
+        None => Got::Reading,
+    }
+}
+
+/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM,
+/// Motherboard and Storage facts as their pages do, with live samples a second apart, and writes
+/// each page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
+/// `motherboard.txt`, `storage.txt`). For checking the readers on a Windows with no screen to look at.
 #[cfg(windows)]
 pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     crate::win32::quiet_thread_errors();
     let mut reader = crate::win32::LiveReader::new();
     let _ = reader.sample();
+    let mut drives = readers::StorageReader::default();
+    let _ = drives.sample();
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
+    let storage = drives.sample();
     let pages = [
         os::page(
             Got::Read(&quick),
@@ -595,6 +670,7 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
         ),
         ram::page(Got::Read(&mem), Some(&live)),
         board::page(&board),
+        storage_page::page(Got::Read(&storage)),
     ];
     for p in pages {
         let text = mcl_sysinfo::copy::page_text(&p, true);
@@ -826,6 +902,37 @@ mod tests {
         let text = mcl_sysinfo::copy::page_text(&board::page_of(once.now().got(READ_LIMIT)), false);
         let want = format!("Model: {}", summary::NOT_READ);
         assert!(text.contains(&want), "{want:?} not in:\n{text}");
+    }
+
+    /// The Storage page is read while it is drawn, and only then; its first facts don't wait for
+    /// the next second's sample.
+    #[test]
+    fn the_storage_page_is_read_only_while_it_shows() {
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+            },
+            ..State::default()
+        };
+        let ctx = egui::Context::default();
+        let first = mcl_sysinfo::copy::page_text(&st.page(&ctx, "storage"), false);
+        assert!(first.contains("Drives: reading..."), "{first}");
+        wait("the drives", || {
+            st.live.latest().1.is_some_and(|l| l.storage.is_some())
+        });
+        st.page(&ctx, "summary");
+        wait("a sample without them", || {
+            st.live.latest().1.is_some_and(|l| l.storage.is_none())
+        });
+        unseen(&st.live);
+        let failed = Live {
+            failed: true,
+            ..Live::default()
+        };
+        assert!(matches!(storage_of(Some(&failed)), Got::Failed));
     }
 
     /// Facts are read once a visit: asking again doesn't read again; a new visit does; a read
