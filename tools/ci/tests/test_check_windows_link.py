@@ -113,12 +113,22 @@ class Tree(unittest.TestCase):
         self.assertEqual(c.check_tree(tree(patched()), PUBLISHED, NEW["arms"]), [])
 
     def test_0_2s_arm_in_0_101(self):
-        old = c.ARM_02.format(attrs="", abi="$abi")
+        old = c.ARM_02.format(attrs="")
         self.assertTrue(c.check_tree(tree(patched(arm=old)), PUBLISHED, NEW["arms"]))
 
     def test_an_arm_that_links_elsewhere(self):
         arm = ARM.replace('"ole32.dll"', '"evil.dll"')
         self.assertTrue(c.check_tree(tree(patched(arm=arm)), PUBLISHED, NEW["arms"]))
+
+    def test_an_arm_with_a_fixed_abi(self):
+        # "C" would call CoTaskMemFree (stdcall) as cdecl on 32-bit Windows 7.
+        good = {a: c.ARM_02.format(attrs=a) for a in c.X86}
+        lib = patched(good[c.X86[1]], good[c.X86[0]])
+        self.assertEqual(c.check_tree(tree(lib), PUBLISHED, OLD["arms"]), [])
+        for arm in good.values():
+            fixed = arm.replace("extern $abi {", 'extern "C" {')
+            self.assertNotEqual(fixed, arm)
+            self.assertTrue(c.check_tree(tree(lib.replace(arm, fixed)), PUBLISHED, OLD["arms"]))
 
     def test_one_arm_missing(self):
         self.assertTrue(c.check_tree(tree(patched(arm="")), PUBLISHED, NEW["arms"]))

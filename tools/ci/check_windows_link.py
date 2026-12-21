@@ -38,12 +38,14 @@ BESIDE = {"README.md"}
 # What crates.io adds to a published crate, which the fork leaves out.
 PACKAGING = {".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml.orig"}
 
-# 0.2's arm: windows-link 0.2's macro takes the rest of the declaration as tokens.
+# 0.2's arm: windows-link 0.2's macro takes the rest of the declaration as tokens. The ABI is the
+# declaration's own (`$abi`), never a fixed "C": CoTaskMemFree is "system", stdcall on 32-bit
+# Windows, and called as "C" there it corrupts the stack.
 ARM_02 = '''    // Windows 7's build: combase.dll's functions from ole32.dll (see the top of the file).
     ("combase.dll" $abi:literal $($link_name:literal)? fn $($function:tt)*) => (
         #[cfg_attr(target_vendor = "win7", link(name = "ole32.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
         #[cfg_attr(not(target_vendor = "win7"), link(name = "combase.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
-        extern {abi} {{
+        extern $abi {{
             $(#[link_name=$link_name])?
             pub fn $($function)*;
         }}
@@ -66,14 +68,14 @@ X86 = ('', ', import_name_type = "undecorated"')
 
 # Each pinned version: its key in [patch.crates-io], the fork's commit, Cargo.lock's checksum for
 # the published crate (main before the patch), and the arms its `link!` macros may have (x86's
-# import_name_type; for 0.2, the extern ABI the version writes).
+# with import_name_type).
 PINS = [
     {
         "key": "windows-link",
         "version": "0.2.1",
         "rev": "e2d5bea2b4d391d0a430a4fd69c07441c6535126",
         "sha256": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
-        "arms": {ARM_02.format(attrs=a, abi=abi) for a in X86 for abi in ("$abi", '"C"')},
+        "arms": {ARM_02.format(attrs=a) for a in X86},
     },
     {
         "key": "windows-link-0101",
