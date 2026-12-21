@@ -31,9 +31,10 @@ made from it. They follow the [AI Rulebook](https://github.com/anefzaoui/ai-rule
 of its rows the assistant followed in the description (`Rulebook: feature-builder`), or
 `Rulebook: none`.
 
-Claude Code sessions in this repository run a guard that refuses what can't be taken back, such as
-discarding uncommitted work or a force push. It is a script of ours that starts once you trust the
-folder. What it refuses, how to allow an act and how to turn it off:
+Claude Code sessions in this repository run a guard that refuses the usual commands that can't be
+taken back, such as discarding uncommitted work or a force push. It is a script of ours. Claude Code
+asks whether you trust the folder before it runs it; `claude -p` runs it without asking. What it
+refuses, how to allow an act and how to turn it off:
 [.claude/hooks/README.md](.claude/hooks/README.md). It needs Python 3; without it you can work as
 usual, and the session says the guard is off.
 
