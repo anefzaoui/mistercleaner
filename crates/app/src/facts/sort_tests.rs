@@ -435,6 +435,39 @@ fn the_context_menu_copies_the_row_it_was_opened_on() {
     assert!(last.contains("[hidden]"), "{text}");
 }
 
+/// "Copy value" and "Copy row" copy what the menu was opened on in a sorted table, where most rows
+/// are shown away from their own place.
+#[test]
+fn the_context_menu_copies_the_value_and_the_row_of_a_sorted_table() {
+    for (name, serial) in [
+        ("echo", "SER-E"),
+        ("Item 10", "SER-A"),
+        ("Éclair", "[hidden]"),
+        ("zebra", "SER-D"),
+    ] {
+        for (item, whole_row) in [(0.0, false), (1.0, true)] {
+            let mut h = Harness::new(page(vec![table(&LINES)]));
+            h.sort_by("Size");
+            h.sort_by("Size");
+            assert_eq!(h.shown()[..5], BY_SIZE_DOWN);
+            let at = in_row(&h.row(name).1, 20.0);
+            h.right_click(at);
+            h.copied = None;
+            h.click(at + vec2(40.0, 4.0 + 24.0 * item + 12.0));
+            let text = h.copied.take().expect("nothing copied");
+            if whole_row {
+                let last = text.lines().last().unwrap();
+                assert!(
+                    last.starts_with(name) && last.contains(serial),
+                    "{name}: {text}"
+                );
+            } else {
+                assert_eq!(text, name);
+            }
+        }
+    }
+}
+
 /// A masked copy hides the cells that belong to a private row, not whichever row lies there.
 #[test]
 fn a_masked_copy_hides_the_same_cells_when_sorted() {
