@@ -795,6 +795,52 @@ fn vm_restore_points_are_reported_only_when_made() {
 
 #[test]
 #[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_a_restore_point_is_made_from_a_thread_in_multithreaded_com() {
+    use mcl_sysinfo::os::WmiError;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    elevated();
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
+        return;
+    }
+    let _limit = DailyLimit::set(0);
+    // The list read over and over meanwhile, for the log: how long a read takes on this
+    // machine while the snapshot is made, and how many time out.
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let reader = std::thread::spawn({
+        let done = done.clone();
+        move || {
+            let (mut reads, mut timed_out, mut longest) = (0, 0, Duration::ZERO);
+            while !done.load(Ordering::Relaxed) {
+                let started = std::time::Instant::now();
+                let got = super::super::restore_points();
+                longest = longest.max(started.elapsed());
+                reads += 1;
+                match got {
+                    Ok(_) => {}
+                    Err(WmiError::TimedOut) => timed_out += 1,
+                    Err(e) => panic!("the list: {}", e.why()),
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            eprintln!("the list read {reads} times, {timed_out} timed out, longest {longest:?}");
+        }
+    });
+    let started = std::time::Instant::now();
+    let made = super::super::super::tests::on_multithreaded_com(|| {
+        system().create_restore_point("Mister Cleaner test, multi-threaded")
+    });
+    eprintln!("restore point after {:?}: {made:?}", started.elapsed());
+    done.store(true, Ordering::Relaxed);
+    reader.join().expect("the list read meanwhile");
+    assert_eq!(
+        listed_as(made.expect("a restore point").sequence).as_deref(),
+        Some("Mister Cleaner test, multi-threaded")
+    );
+}
+
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
 fn vm_the_daily_limit_is_reported_as_skipped() {
     elevated();
     if !system_restore_is("on") {
