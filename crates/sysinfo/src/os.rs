@@ -794,11 +794,7 @@ pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
                 "SELECT {licence_props} FROM SoftwareLicensingProduct WHERE ApplicationID = '{WINDOWS_APP}' AND PartialProductKey IS NOT NULL"
             ),
         ),
-        (
-            "bitlocker",
-            r"root\CIMV2\Security\MicrosoftVolumeEncryption",
-            "SELECT * FROM Win32_EncryptableVolume".into(),
-        ),
+        ("bitlocker", BITLOCKER.0, BITLOCKER.1.into()),
         (
             "device guard",
             r"root\Microsoft\Windows\DeviceGuard",
@@ -828,6 +824,29 @@ pub fn channel_of(description: &str) -> Option<String> {
     let before = d.strip_suffix("channel")?.trim_end();
     let word = before.rsplit([',', ' ']).next()?.trim();
     (!word.is_empty()).then(|| crate::board::clean(word))
+}
+
+/// Where each volume's BitLocker state is (an administrator's to read), and the query for it.
+pub const BITLOCKER: (&str, &str) = (
+    r"root\CIMV2\Security\MicrosoftVolumeEncryption",
+    "SELECT * FROM Win32_EncryptableVolume",
+);
+
+/// The volumes in [`BITLOCKER`]'s answer, by letter.
+pub fn encryptions(rows: &[WmiRow]) -> Vec<Encryption> {
+    let mut v: Vec<Encryption> = rows
+        .iter()
+        .take(64)
+        .map(|r| Encryption {
+            letter: get(r, "DriveLetter").and_then(Wmi::text),
+            protection: get(r, "ProtectionStatus").and_then(Wmi::int),
+            conversion: get(r, "ConversionStatus").and_then(Wmi::int),
+            method: get(r, "EncryptionMethod").and_then(Wmi::int),
+            kind: get(r, "VolumeType").and_then(Wmi::int),
+        })
+        .collect();
+    v.sort_by(|a, b| a.letter.cmp(&b.letter));
+    v
 }
 
 /// Reads every slow fact. Each query has its own time limit (the trait's); one that fails
@@ -873,21 +892,7 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             })
             .collect()
     });
-    let bitlocker = run(1).map(|rows| {
-        let mut v: Vec<Encryption> = rows
-            .iter()
-            .take(64)
-            .map(|r| Encryption {
-                letter: get(r, "DriveLetter").and_then(Wmi::text),
-                protection: get(r, "ProtectionStatus").and_then(Wmi::int),
-                conversion: get(r, "ConversionStatus").and_then(Wmi::int),
-                method: get(r, "EncryptionMethod").and_then(Wmi::int),
-                kind: get(r, "VolumeType").and_then(Wmi::int),
-            })
-            .collect();
-        v.sort_by(|a, b| a.letter.cmp(&b.letter));
-        v
-    });
+    let bitlocker = run(1).map(|rows| encryptions(&rows));
     let device_guard = run(2).map(|rows| {
         rows.first().map(|r| DeviceGuard {
             vbs: get(r, "VirtualizationBasedSecurityStatus").and_then(Wmi::int),
