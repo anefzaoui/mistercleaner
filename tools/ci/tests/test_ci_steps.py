@@ -170,7 +170,7 @@ class Nasm(unittest.TestCase):
                 env=dict(os.environ, RUNNER_TEMP=tmp, GITHUB_PATH=str(path)),
                 capture_output=True, text=True, timeout=120,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            return done, path.read_text(encoding="utf-8") if path.exists() else ""
+            return done, path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
     def test_a_failed_download_fails_the_step_and_says_so(self):
         done, path = self.step("throw 'nasm.us is down'")
