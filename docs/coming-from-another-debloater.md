@@ -6,7 +6,7 @@ of the tools people use now is planned to be, on the layout agreed on
 [Debloat: where everything goes](debloat.md); what is built is in the [roadmap](../ROADMAP.md).
 
 A page named alone is a page of the Debloat section. The tables hold each project's main menus, as
-its public files or pages showed them on 2026-12-21; they may have changed since. Mister Cleaner
+its public files or pages showed them in December 2026; they may have changed since. Mister Cleaner
 isn't affiliated with any of them.
 
 ## What is different here
@@ -43,7 +43,7 @@ isn't affiliated with any of them.
 
 | Its menu | Planned in Mister Cleaner |
 |---|---|
-| App removal | Apps |
+| App removal | Apps. Removing the Microsoft Store is not offered |
 | Privacy & Ads | Privacy |
 | AI | AI features |
 | Browsers | Edge and other programs. AI in browsers: AI features |
@@ -83,7 +83,7 @@ These are the folders in the Atlas folder it puts on the desktop.
 | General Configuration | Performance, Privacy, AI features, Update settings, Network, Taskbar and Start, Services and tasks. Turning automatic updates or System Restore off is not offered |
 | Interface Tweaks | File Explorer, Desktop and input, Taskbar and Start, Performance. Replacing the Start menu with another program is not offered |
 | Windows Settings | Not offered: they only open Windows' own pages |
-| Advanced Configuration | Services and tasks, Network. Graphics driver: Edge and other programs. Removing the Microsoft Store: Apps. Stopping all updates is not offered, nor are most start-up settings: a mistake there can leave a PC unable to start |
+| Advanced Configuration | Services and tasks, Network. Graphics driver: Edge and other programs. Removing the Microsoft Store or stopping all updates is not offered, nor are most start-up settings: a mistake there can leave a PC unable to start |
 | Security | Security. Turning Defender, core isolation or the processor mitigations off is not offered |
 | Additional Tools | Not offered: links to other programs |
 | Troubleshooting | Windows' files and the network: Tools > Repair. The others are not in the plan |
@@ -92,7 +92,7 @@ These are the folders in the Atlas folder it puts on the desktop.
 
 | Its tab | Planned in Mister Cleaner |
 |---|---|
-| General | Privacy, Performance, Services and tasks, Edge and other programs, Desktop and input. Turning SmartScreen or System Restore off is not offered |
+| General | Privacy, Performance, Services and tasks, Edge and other programs, Desktop and input, Taskbar and Start, Security. Turning SmartScreen or System Restore off is not offered |
 | Windows 10 or Windows 11 | Privacy, AI features, Taskbar and Start, File Explorer, Desktop and input, Performance, Update settings. Games: Apps. Turning automatic updates, virtualization-based security or the TPM check off is not offered |
 | Advanced | Desktop and input. Removing OneDrive: Apps. Registry backup: Tools > System Restore |
 | UWP Apps | Apps |
