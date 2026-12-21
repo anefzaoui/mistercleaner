@@ -3330,9 +3330,10 @@ pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows o
 /// after it (Windows 7 has no daily limit; a slow disk may take minutes).
 pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore point in time";
 
-/// How long a restore point Windows made is waited for in its list, at most: the wait ends as
-/// soon as the point is there. Its snapshot takes seconds on a fast disk; in a Windows 11 test
-/// machine on a slow one, asking for a point and seeing it listed took over three minutes.
+/// How long a restore point Windows made is waited for in its list, at most, once the helper has
+/// answered: the wait ends as soon as the point is there. In test machines on a slow disk it took
+/// up to 24 seconds (Windows 10), after one to two and a half minutes in the helper; the rest is
+/// room for slower ones.
 const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// How long the list from before a point is tried again for while its reads time out.
