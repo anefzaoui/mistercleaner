@@ -842,6 +842,7 @@ fn the_summary_shows_each_items_live_values() {
         }),
         perf: None,
         page_files: Vec::new(),
+        storage: None,
         failed: false,
     };
     f.apply_live(&now);
