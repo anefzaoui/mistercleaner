@@ -608,6 +608,17 @@ fn listed_as(sequence: u64) -> Option<String> {
         .map(|(_, text)| text)
 }
 
+/// This thread's log printed with the test's output while the guard lives: the times of the
+/// restore point's steps, as the app logs them.
+fn printed_log() -> tracing::subscriber::DefaultGuard {
+    tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(std::io::stderr)
+            .finish(),
+    )
+}
+
 /// The app's own program, run as the restore point helper: the test machines' run puts it beside
 /// the test program and names it in `MCL_VM_APP`.
 fn app_exe() -> PathBuf {
@@ -773,6 +784,7 @@ fn vm_restore_points_are_reported_only_when_made() {
         eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
         return;
     }
+    let _log = printed_log();
     // No daily limit: each point asked for is made.
     let _limit = DailyLimit::set(0);
     let made = system()
@@ -828,6 +840,7 @@ fn vm_a_restore_point_is_made_from_a_thread_in_multithreaded_com() {
     });
     let started = std::time::Instant::now();
     let made = super::super::super::tests::on_multithreaded_com(|| {
+        let _log = printed_log();
         system().create_restore_point("Mister Cleaner test, multi-threaded")
     });
     eprintln!("restore point after {:?}: {made:?}", started.elapsed());
@@ -847,6 +860,7 @@ fn vm_the_daily_limit_is_reported_as_skipped() {
         eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
         return;
     }
+    let _log = printed_log();
     let mut limit = DailyLimit::set(0);
     let first = system()
         .create_restore_point("Mister Cleaner test")

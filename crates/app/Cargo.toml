@@ -50,6 +50,8 @@ mcl-version = { workspace = true, features = ["winres"] }
 # The crash tests speak to the real monitor as the app does.
 serde_json.workspace = true
 tempfile.workspace = true
+# The test machines' restore point tests print the engine's own log: how long each step took.
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
