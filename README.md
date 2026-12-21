@@ -33,9 +33,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/strip-dark.svg">
-    <img src="docs/images/strip.svg" alt="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. 8 areas beyond a classic cleaner planned: debloat, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source." width="880">
+    <img src="docs/images/strip.svg" alt="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. Debloat planned: one section for apps, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source." width="880">
   </picture><br>
-  <sub><b>6 sections</b> in place today, Health Check to Options · <b>8 tools</b> planned, Uninstall to Drive Wiper · <b>+8 areas</b> beyond a classic cleaner, planned: debloat, privacy, services, updates and more · <b>0</b> ads, trials or sign-ups</sub>
+  <sub><b>6 sections</b> in place today, Health Check to Options · <b>8 tools</b> planned, Uninstall to Drive Wiper · <b>Debloat</b> planned: one section for apps, privacy, services, updates and more · <b>0</b> ads, trials or sign-ups</sub>
 </p>
 
 <p align="center">
