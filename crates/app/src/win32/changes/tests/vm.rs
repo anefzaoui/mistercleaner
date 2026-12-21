@@ -666,7 +666,7 @@ fn engine_restore_point() -> RestorePointRecord {
     let world = super::engine::World::new();
     world.fill();
     let mut probe = world.system();
-    probe.sys.helper = Some(app_exe());
+    probe.sys.helper = Some(super::super::Program::Other(app_exe()));
     probe.points = true;
     let (mut engine, _) = Engine::open(probe, world.config()).expect("engine opens");
     let preview = engine.preview("Test", world.changes());
