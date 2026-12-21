@@ -294,19 +294,37 @@ def is_git_folder(path_abs, project):
     return any(p == r + "/.git" for p in spellings(path_abs) for r in roots_of(p, project))
 
 
-def github_repos(folder):
-    """The GitHub repositories a checkout's remotes name, in lower case; empty when it isn't known."""
-    root = checkout_above(folder)
+def git_folder(folder):
+    """The folder with a checkout's own git state (a worktree's .git is a file that names it), or None."""
+    root = checkout_above(norm(folder, None)) if folder else None
     if not root or not on_this_disk(root):
-        return set()
+        return None
+    git = root + "/.git"
     try:
-        git = root + "/.git"
-        if os.path.isfile(git):  # a worktree: .git names its folder, whose commondir names the main one
+        if os.path.isfile(git):
             with open(git, encoding="utf-8") as fh:
                 git = norm(fh.read().split(":", 1)[1], root)
-            if os.path.isfile(git + "/commondir"):
-                with open(git + "/commondir", encoding="utf-8") as fh:
-                    git = norm(fh.read(), git)
+    except (OSError, IndexError, UnicodeError):
+        return None
+    return git
+
+
+def merging(folder):
+    """Is a merge, rebase, cherry-pick or revert under way in this checkout?"""
+    git = git_folder(folder)
+    return bool(git) and any(os.path.exists(f"{git}/{state}") for state in (
+        "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"))
+
+
+def github_repos(folder):
+    """The GitHub repositories a checkout's remotes name, in lower case; empty when it isn't known."""
+    git = git_folder(folder)
+    if not git:
+        return set()
+    try:
+        if os.path.isfile(git + "/commondir"):  # a worktree's names the main checkout's
+            with open(git + "/commondir", encoding="utf-8") as fh:
+                git = norm(fh.read(), git)
         with open(git + "/config", encoding="utf-8") as fh:
             urls = re.findall(r"(?m)^\s*url\s*=\s*(\S+)", fh.read())
     except (OSError, IndexError, UnicodeError):
@@ -816,25 +834,62 @@ def refuse_merge(args, cfg, cwd, elsewhere):
     if not (target and re.match(r"^#?\d+$", target) and merge and pinned and FULL_SHA.match(pinned)):
         raise Refusal("merge", "a merge names the pull request's number, --merge, and the full SHA of the "
                       "commit that was reviewed, all written out, so nothing pushed since gets in.", form)
-    here = {repo_name(repo)} if repo is not None else set() if elsewhere else github_repos(norm(cwd, None))
+    here = {repo_name(repo)} if repo is not None else set() if elsewhere else github_repos(cwd)
     if not ours or here != {ours.lower()}:
         raise Refusal("merge", "it isn't clear that this merges in this project's repository.", form)
 
 
+def without_values(args, valued):
+    """The arguments up to "--", without the words that are an option's value: `-t --help` is a
+    title that reads --help, not a call for help."""
+    out, j = [], 0
+    while j < len(args) and args[j] != "--":
+        out.append(args[j])
+        j += 2 if args[j] in valued else 1
+    return out
+
+
+def gh_words(args):
+    """The two words that name a gh command, and the other arguments. gh skips options in front of
+    them, and takes the word after an option without "=" as its value."""
+    words, rest, j = [], [], 0
+    while j < len(args) and len(words) < 2:
+        a = args[j]
+        if not a.startswith("-"):
+            words.append(a.lower())
+        else:
+            rest.append(a)
+            if "=" not in a and (a.startswith("--") or len(a) == 2) and j + 1 < len(args):
+                j += 1
+                rest.append(args[j])
+        j += 1
+    return words, rest + args[j:]
+
+
 def api_writes(args):
-    """Does a gh api call change something? Its method, or POST when it sends fields."""
-    for j, a in enumerate(args):
-        m = re.match(r"^(?:-X=?|--method=)(\w+)$", a)
-        if m or (a in ("-X", "--method") and j + 1 < len(args)):
-            return (m.group(1) if m else args[j + 1]).upper() not in ("GET", "HEAD")
-    return any(re.match(r"^(-[fF].*|--(raw-)?field(=.*)?|--input(=.*)?)$", a) for a in args)
+    """Does a gh api call change something? Its last method, or POST when it sends fields."""
+    method, fields, j = None, False, 0
+    valued = {"-H", "--header", "-q", "--jq", "-t", "--template", "--cache", "-p", "--preview", "--hostname",
+              "-f", "-F", "--field", "--raw-field", "--input"}
+    while j < len(args):
+        m = re.match(r"^(?:-i?X=?|--method=)(\w+)$", args[j])
+        if m:
+            method = m.group(1)
+        elif args[j] in ("-X", "-iX", "--method"):
+            j += 1
+            method = args[j] if j < len(args) else ""
+        else:
+            fields = fields or bool(re.match(r"^(-[fF].*|--(raw-)?field(=.*)?|--input(=.*)?)$", args[j]))
+            j += args[j] in valued
+        j += 1
+    return method.upper() not in ("GET", "HEAD") if method is not None else fields
 
 
 def is_env_listing(name, args):
     if name in ("printenv", "set") and not args:
         return True
     if name == "env":  # unwrap() left it: there is no command after its options
-        return not {"--help", "--version"} & set(args)
+        return args[:1] not in (["--help"], ["--version"])
     if name == "export":
         return not args or args == ["-p"]
     if name in ("declare", "typeset"):
@@ -925,24 +980,17 @@ def judge_commands(text, cfg, cwd, ps, allow):
             check_git(args, bodies, cfg, cwd, allow, refuse)
 
         if name == "gh":
-            words, j = [], 0
-            while j < len(args):  # -R owner/repo can stand anywhere
-                if args[j] in ("-R", "--repo"):
-                    j += 1
-                elif not args[j].startswith("--repo="):
-                    words.append(low[j])
-                j += 1
-            if words[:2] == ["pr", "merge"] and "merge" not in allow and not {"--help", "-h"} & set(args):
-                rest = list(args)
-                rest.pop(low.index("merge"))
-                rest.pop(low.index("pr"))
+            words, rest = gh_words(args)
+            plain = [a for a in rest if not re.match(r"^#?\d+$", a)]  # at most a number, and --help
+            help_only = plain in (["--help"], ["-h"]) and len(rest) < 3
+            if words == ["pr", "merge"] and "merge" not in allow and not help_only:
                 refuse_merge(rest, cfg, cwd, elsewhere or c.computed)
             if words[:1] == ["api"] and (
                     (re.search(r"/merges?(\s|$|\?)", joined) and api_writes(args)) or
                     re.search(r"mergepullrequest|enablepullrequestautomerge", joined + "\n" + bodies.lower())):
                 refuse("merge", "a merge through the API skips the pinned commit.",
                        "report the pull request and its full head SHA to the coordinator.")
-            if words[:2] in (["pr", "create"], ["pr", "edit"]):
+            if words in (["pr", "create"], ["pr", "edit"]):
                 body = [args[j + 1] for j, a in enumerate(low[:-1])
                         if a in ("--body", "-b", "--title", "-t")]
                 body += [a.split("=", 1)[1] for a in args if a.startswith(("--body=", "--title="))]
@@ -964,7 +1012,7 @@ def judge_commands(text, cfg, cwd, ps, allow):
         by_pipe = stop and c.piped is not None and c.piped.argv and \
             base(c.piped.argv[0]) in ("get-process", "gps", "ps") and \
             "-id" not in [a.lower() for a in c.piped.argv]
-        if (name in ("pkill", "killall") and "-p" not in low) or \
+        if (name in ("pkill", "killall") and "-P" not in args) or \
                 (name == "taskkill" and any(a.lstrip("/-") == "im" for a in low)) or \
                 (stop and any(re.match(r"^-(n|na|nam|name|processname)$", a) for a in low)) or by_pipe:
             refuse("kill-by-name", "a name or pattern can match processes you did not start, "
@@ -996,7 +1044,7 @@ def judge_commands(text, cfg, cwd, ps, allow):
                     refuse("secret-read", "that file holds secrets, and its content would land in "
                            "the transcript.", "use the helper or variable your brief names.")
 
-        for d, whole in destinations(c, name, args, low, ps):
+        for d, whole in destinations(c, name, args, low, ps, cwd):
             check_dest(d, cfg, cwd, allow, whole)
 
 
@@ -1022,15 +1070,26 @@ def check_git(args, bodies, cfg, cwd, allow, refuse):
     if sub == "reset" and "--hard" in low:
         refuse("discard-work", "a hard reset throws away uncommitted work for good.",
                "commit or copy the work aside first, or ask the owner.")
+    options_only = without_values(rest, {"-e", "--exclude", "-s", "--source"})
     if sub == "clean" and any(re.match(r"^-[a-z]*f|^--force$", a) for a in low) and \
-            not any(re.match(r"^-[a-z]*n|^--dry-run$", a) for a in low):
+            not any(re.match(r"^-[a-df-z]*n|^--dry-run$", a) for a in options_only):
         refuse("discard-work", "git clean -f deletes untracked files for good.",
                "delete only what you created, by absolute path.")
-    if (sub == "checkout" and checks_out_files(rest, flags, folder)) or \
+    if sub == "checkout" and {"--ours", "--theirs"} & set(flags):
+        files = [a for a in rest if a not in ("--ours", "--theirs", "--", "-q", "--quiet")]
+        if not files or not merging(folder) or any(
+                a.startswith("-") or unknown(a) or re.match(r"^:|.*[*?\[]", a) or
+                os.path.isdir(norm(a, folder)) for a in files):
+            refuse("discard-work", "choosing a side throws away the other changes in those files.",
+                   "do it while a merge is in progress, in a call of its own, with each file named.")
+        for a in files:
+            check_dest(a, cfg, folder, allow)
+    elif (sub == "checkout" and checks_out_files(rest, flags, folder)) or \
             (sub == "switch" and any(a in ("-f", "--force", "--discard-changes") for a in flags)):
         refuse("discard-work", "checking out over files throws away their uncommitted changes.",
                "commit or copy the work aside first.")
-    if sub == "restore" and (not ({"--staged", "-S"} & set(rest)) or {"--worktree", "-W"} & set(rest)):
+    if sub == "restore" and (not ({"--staged", "-S"} & set(options_only)) or
+                             {"--worktree", "-W"} & set(options_only)):
         refuse("discard-work", "git restore throws away uncommitted changes.",
                "commit or copy the work aside first.")
     if sub == "push" and any(re.match(r"^-[a-z]*f[a-z]*$|^--force(-with-lease|-if-includes)?(=|$)|^--mirror$|^\+", a)
@@ -1093,7 +1152,7 @@ def check_delete(c, cfg, cwd, allow, refuse, ps):
             check_protected(path, cfg, allow, whole=True)
 
 
-def destinations(c, name, args, low, ps):
+def destinations(c, name, args, low, ps, cwd):
     """The files a command writes, redirections apart, as (path, does it act on a whole folder)."""
     plain = [a for a in args if not a.startswith("-")]
     if name == "tee":
@@ -1110,7 +1169,7 @@ def destinations(c, name, args, low, ps):
         folders = any(re.match(r"^(-[a-z]*r[a-z]*|-a|--recursive|--archive)$", a) for a in low)
         into = [(d.rstrip("\\/") + "/" + re.split(r"[\\/]", s.rstrip("\\/"))[-1], moves or folders)
                 for d in dest for s in sources if s.rstrip("\\/")]
-        return [(d, folders) for d in dest] + into + ([(s, True) for s in sources] if moves else [])
+        return [(d, (folders or moves) and spills(d, sources, args, cwd)) for d in dest] + into + ([(s, True) for s in sources] if moves else [])
     if name in ("rename-item", "ren", "rni"):
         return [(p, True) for p in named or free[:1]]
     if name in ("set-content", "add-content", "out-file", "new-item", "clear-content", "tee-object",
@@ -1119,6 +1178,17 @@ def destinations(c, name, args, low, ps):
     if name in ("invoke-webrequest", "iwr"):
         return [(p, False) for param, p in files if param == "-outfile"]
     return []
+
+
+def spills(dest, sources, args, cwd):
+    """Does a folder's content land in `dest` itself, not in a folder of its own inside it?"""
+    if any(re.match(r"^(-[a-z]*T[a-z]*|--no-target-directory)$", a) for a in args) or \
+            any(re.match(r"^(.*[\\/])?(\.{1,2}|[^\\/]*[*?\[][^\\/]*)[\\/]?$", s) for s in sources):
+        return True
+    if unknown(dest):
+        return False
+    path = norm(dest, cwd)  # a name that isn't there yet becomes the copy
+    return on_this_disk(path) and not os.path.lexists(path) and os.path.isdir(posixpath.dirname(path))
 
 
 def check_dest(d, cfg, cwd, allow, whole=False):
