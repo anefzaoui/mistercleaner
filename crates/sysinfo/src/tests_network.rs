@@ -995,8 +995,7 @@ fn a_virtual_adapter_with_a_gateway_is_shown_open() {
 fn a_disconnected_adapter_says_so() {
     let mut f = pc();
     f.adapters = Some(vec![unplugged()]);
-    f.devices.truncate(4);
-    f.devices.remove(2);
+    f.devices = vec![device(&unplugged(), r"USB\VID_0000&PID_0004\4")];
     let p = first(f);
     let o = section(&p, "more adapter");
     assert_eq!(o.title, "1 more adapter (1 disconnected)");
@@ -1011,6 +1010,44 @@ fn a_disconnected_adapter_says_so() {
         assert!(rows(o, label)[0].missing, "{label}");
         assert!(!rows(o, label)[0].value.is_empty(), "{label}");
     }
+}
+
+/// A card that serves a virtual switch has no TCP/IP of its own, and Windows' list of
+/// adapters leaves it out: it is on the page all the same. What Windows makes itself isn't.
+#[test]
+fn a_card_without_tcpip_is_never_missing() {
+    let mut f = pc();
+    let card = |n: u8, instance: &str| NetDevice {
+        guid: format!("{{card-{n}}}"),
+        instance: instance.into(),
+        name: format!("Example Card {n}"),
+        connection: Some("marker-card".into()),
+        ..NetDevice::default()
+    };
+    f.devices.push(card(1, r"PCI\VEN_0000&DEV_0009\9"));
+    f.devices.push(card(2, r"SWD\MSRRAS\MS_EXAMPLE"));
+    f.devices.push(card(3, r"root\kdnic\0000"));
+    // One Windows gives no connection for at all.
+    f.devices.push(NetDevice {
+        guid: String::new(),
+        ..card(4, r"USB\VID_0000&PID_0010\1")
+    });
+    let mut unanswered = pc();
+    unanswered.devices = f.devices.clone();
+    unanswered.adapters = None;
+    let p = first(f);
+    let o = section(&p, "more adapters");
+    assert_eq!(
+        o.title,
+        "5 more adapters (1 virtual, 1 disconnected, 1 disabled, 2 not used by TCP/IP)"
+    );
+    let all = text(&p);
+    assert!(all.contains("Example Card 1 (not used by TCP/IP)"), "{all}");
+    assert!(all.contains("Example Card 4 (not used by TCP/IP)"), "{all}");
+    assert!(!all.contains("Example Card 2") && !all.contains("Example Card 3"));
+    assert!(!copy::page_text(&p, true).contains("marker-card"));
+    // Without Windows' list nobody knows which those are.
+    assert!(!text(&first(unanswered)).contains("not used by TCP/IP"));
 }
 
 #[test]

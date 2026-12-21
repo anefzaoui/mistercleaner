@@ -915,13 +915,15 @@ fn driver_rows(d: &NetDevice) -> Vec<Row> {
     v
 }
 
-/// Devices Windows gives no connection for: disabled, or not working.
+/// Devices not among Windows' adapters: disabled, not working, or a card TCP/IP doesn't use (one
+/// that serves a virtual switch). What software makes, such as Windows' own miniports, is only
+/// listed when it doesn't work.
 fn unlisted_devices(s: &Snapshot) -> Vec<&NetDevice> {
     s.slow
         .devices
         .iter()
         .flatten()
-        .filter(|d| d.problem != 0)
+        .filter(|d| d.problem != 0 || (s.adapters.is_some() && !made_by_software(&d.instance)))
         .filter(|d| !s.adapters.iter().flatten().any(|a| same(&a.guid, &d.guid)))
         .collect()
 }
@@ -931,6 +933,7 @@ fn others(cards: &[Card], devices: &[&NetDevice]) -> Section {
     let n = cards.len() + devices.len();
     let count = |f: &dyn Fn(&Card) -> bool| cards.iter().filter(|c| f(c)).count();
     let disabled = devices.iter().filter(|d| d.problem == 22).count();
+    let unused = devices.iter().filter(|d| d.problem == 0).count();
     // Each counted once: by what it is when software makes it, else by its state.
     let parts = [
         (
@@ -941,7 +944,8 @@ fn others(cards: &[Card], devices: &[&NetDevice]) -> Section {
         (count(&|c| c.kind == Kind::Loopback), "loopback"),
         (count(&|c| c.kind.is_real()), "disconnected"),
         (disabled, "disabled"),
-        (devices.len() - disabled, "not working"),
+        (devices.len() - disabled - unused, "not working"),
+        (unused, "not used by TCP/IP"),
     ];
     let parts: Vec<String> = parts
         .iter()
@@ -968,10 +972,10 @@ fn others(cards: &[Card], devices: &[&NetDevice]) -> Section {
         }
     }
     for d in devices {
-        let state = if d.problem == 22 {
-            "disabled"
-        } else {
-            "not working"
+        let state = match d.problem {
+            0 => "not used by TCP/IP",
+            22 => "disabled",
+            _ => "not working",
         };
         sec = sec
             .row(

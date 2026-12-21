@@ -414,25 +414,26 @@ fn devices() -> Option<Vec<NetDevice>> {
         }
         let prop = |key: &DEVPROPKEY| super::device_property(list.0, &d, key);
         let text = |key: &DEVPROPKEY| prop(key).and_then(|(t, b)| super::property_text(t, &b));
-        // Its driver's own key ("{4d36e972-...}\0007") holds the connection's GUID.
-        let Some(guid) = text(&DEVPKEY_Device_Driver).and_then(|k| {
+        // Its driver's own key ("{4d36e972-...}\0007") holds the connection's GUID; a device
+        // without a driver has none.
+        let guid = text(&DEVPKEY_Device_Driver).and_then(|k| {
             super::reg_string(
                 &format!(r"SYSTEM\CurrentControlSet\Control\Class\{k}"),
                 "NetCfgInstanceId",
             )
-        }) else {
-            continue;
-        };
+        });
         let class = guid_text(&class);
         out.push(NetDevice {
             instance: icon::until_nul(&buf),
             name: text(&DEVPKEY_Device_FriendlyName)
                 .or_else(|| text(&DEVPKEY_Device_DeviceDesc))
                 .unwrap_or_default(),
-            connection: super::reg_string(
-                &format!(r"SYSTEM\CurrentControlSet\Control\Network\{class}\{guid}\Connection"),
-                "Name",
-            ),
+            connection: guid.as_ref().and_then(|guid| {
+                super::reg_string(
+                    &format!(r"SYSTEM\CurrentControlSet\Control\Network\{class}\{guid}\Connection"),
+                    "Name",
+                )
+            }),
             service: text(&DEVPKEY_Device_Service),
             version: text(&DEVPKEY_Device_DriverVersion),
             date: prop(&DEVPKEY_Device_DriverDate).and_then(|(t, b)| {
@@ -445,7 +446,7 @@ fn devices() -> Option<Vec<NetDevice>> {
             problem: prop(&DEVPKEY_Device_ProblemCode)
                 .and_then(|(t, b)| super::property_u32(t, &b))
                 .unwrap_or(0),
-            guid,
+            guid: guid.unwrap_or_default(),
         });
     }
     Some(out)

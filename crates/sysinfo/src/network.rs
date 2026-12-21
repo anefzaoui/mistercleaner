@@ -363,6 +363,12 @@ impl Kind {
     }
 }
 
+/// Whether a device's place in the tree says software made it: it is no card.
+pub fn made_by_software(instance: &str) -> bool {
+    let id = instance.to_ascii_uppercase();
+    id.starts_with(r"ROOT\") || id.starts_with(r"SWD\")
+}
+
 /// An adapter's kind, from its type (`IFTYPE`), whether it is hardware, its physical medium and
 /// where its device is attached.
 pub fn kind(a: &Adapter, i: Option<&Interface>, d: Option<&NetDevice>) -> Kind {
@@ -378,11 +384,7 @@ pub fn kind(a: &Adapter, i: Option<&Interface>, d: Option<&NetDevice>) -> Kind {
     .iter()
     .any(|w| described.contains(w));
     // Made by software: by its driver's word, or by its device's place in the tree.
-    let made = i.is_some_and(|i| !i.hardware)
-        || d.is_some_and(|d| {
-            let id = d.instance.to_ascii_uppercase();
-            id.starts_with(r"ROOT\") || id.starts_with(r"SWD\")
-        });
+    let made = i.is_some_and(|i| !i.hardware) || d.is_some_and(|d| made_by_software(&d.instance));
     match a.if_type {
         24 => Kind::Loopback,
         131 => Kind::Tunnel,
