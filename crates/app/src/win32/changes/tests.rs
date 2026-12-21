@@ -1252,6 +1252,45 @@ fn the_restore_point_helper_outlasts_the_wait_for_its_point() {
     );
 }
 
+/// A read that times out as the wait ends says nothing about the point: one more look decides,
+/// and only one. A list read in full as the wait ends needs none.
+#[test]
+fn a_restore_point_gets_one_last_look_after_a_read_that_timed_out() {
+    use super::{RESTORE_POINT_NOT_LISTED, listed_in_time};
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let text = "Mister Cleaner: Test";
+    // The wait is over by the end of the first read.
+    let look = |reads: Vec<Result<Vec<super::Point>, WmiError>>| {
+        let mut looks = 0;
+        let got = listed_in_time(
+            &[],
+            8,
+            text,
+            || {
+                looks += 1;
+                reads[looks - 1].clone()
+            },
+            Duration::ZERO,
+            || {},
+        );
+        (got.map(|p| p.sequence).map_err(|e| e.detail), looks)
+    };
+    let there = || Ok(vec![(8, text.to_owned())]);
+    let slow = || Err(WmiError::TimedOut);
+    assert_eq!(look(vec![slow(), there()]), (Ok(8), 2));
+    for (reads, looks) in [
+        (vec![slow(), slow(), there()], 2),
+        (vec![slow(), Ok(Vec::new()), there()], 2),
+        (vec![Ok(Vec::new()), there()], 1),
+    ] {
+        let (got, looked) = look(reads);
+        let why = got.expect_err("not listed in time");
+        assert!(why.starts_with(RESTORE_POINT_NOT_LISTED), "{why}");
+        assert_eq!(looked, looks);
+    }
+}
+
 #[test]
 fn the_restore_point_helpers_line_is_read_strictly() {
     use super::Helper;

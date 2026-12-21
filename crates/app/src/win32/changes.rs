@@ -3207,7 +3207,8 @@ impl System for Win32System {
 /// listed once its snapshot is done; one still not listed after `wait` is
 /// [`RESTORE_POINT_NOT_LISTED`], never reported as made. A read of the list that times out counts
 /// as not listed yet: the snapshot being made slows a slow disk, and one read has a much shorter
-/// limit than the whole wait. Any other error ends the wait.
+/// limit than the whole wait; one that times out as the wait ends gets one last look. Any other
+/// error ends the wait.
 fn listed_in_time(
     before: &[Point],
     sequence: i64,
@@ -3221,10 +3222,11 @@ fn listed_in_time(
     }
     let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
     let looked = std::time::Instant::now();
+    let mut last = false;
     loop {
-        let list = match listed() {
-            Ok(list) => list,
-            Err(mcl_sysinfo::os::WmiError::TimedOut) => Vec::new(),
+        let (list, timed_out) = match listed() {
+            Ok(list) => (list, false),
+            Err(mcl_sysinfo::os::WmiError::TimedOut) => (Vec::new(), true),
             Err(e) => return Err(list_error(e)),
         };
         if list.iter().any(|(n, t)| new(*n) && t == text) {
@@ -3232,9 +3234,10 @@ fn listed_in_time(
                 sequence: sequence as u64,
             });
         }
-        if looked.elapsed() >= wait {
+        if last || (looked.elapsed() >= wait && !timed_out) {
             return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_NOT_LISTED));
         }
+        last = looked.elapsed() >= wait;
         pause();
     }
 }
