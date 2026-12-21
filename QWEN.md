@@ -28,6 +28,13 @@ Read it fresh from its main branch at the start of every task, never from an old
   [agents/roles](https://github.com/anefzaoui/ai-rulebook/tree/main/agents/roles): `feature-builder`
   for a feature, `bug-fixer` for a bug, `docs-writer`, `code-reviewer` and the others. Follow the
   row's steps, its checks and its report format.
+- **Before you code, say what done is, as checks:** written first and seen to fail, then left alone.
+  If one looks wrong, stop and say so. [Checks](https://github.com/anefzaoui/ai-rulebook/blob/main/checks.md)
+  says which kinds are hard to fool.
+- **When something blocks you** (a permission rule, a hook, a failing CI job), stop that item and say
+  what blocked it; never work around it.
+  [Enforcement](https://github.com/anefzaoui/ai-rulebook/blob/main/enforcement.md) says which rules
+  need more than a sentence.
 - **Say which row you followed** in the pull request's description (`Rulebook: bug-fixer`).
 - **Make it better.** A rule that was wrong, a trap it doesn't cover, a way to save time: open a
   pull request to the AI Rulebook, in general words, with nothing private and nothing only this
