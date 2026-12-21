@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,6 +31,9 @@ spec.loader.exec_module(guard)
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 PROJECT = "D:/code/mistercleaner"
+TERMINAL = "mcp__terminal__run_in_terminal"
+OURS = "anefzaoui/mistercleaner"
+PINNED = f"gh pr merge 12 --merge --match-head-commit {SHA} -R {OURS}"
 
 
 def config(**over):
@@ -42,9 +46,26 @@ def config(**over):
     return c
 
 
+@contextlib.contextmanager
+def system(windows):
+    """Judge as on Windows, or as on Linux and macOS, whatever this machine is."""
+    with mock.patch.object(guard, "WINDOWS", windows, create=True), \
+            mock.patch.object(guard, "HOME", "C:\\home\\me" if windows else "/srv/me"):
+        forget()
+        yield
+    forget()
+
+
+def forget():
+    """The guard remembers paths for the one call it lives for; the tests change the system."""
+    for name in ("candidates", "checkout_above", "resolved"):
+        if hasattr(guard, name):
+            getattr(guard, name).cache_clear()
+
+
 def judge(tool, value, agent="agent-1", cwd=PROJECT, **over):
     """The id of the rule a call breaks, or None. `agent` None is the main session."""
-    key = "command" if tool in ("Bash", "PowerShell", "Monitor") else "file_path"
+    key = "command" if tool in ("Bash", "PowerShell", "Monitor", TERMINAL) else "file_path"
     call = {"session_id": "s-1", "hook_event_name": "PreToolUse", "cwd": cwd,
             "tool_name": tool, "tool_input": {key: value}}
     if agent is not None:
@@ -99,7 +120,27 @@ REFUSED_BASH = [
     ("sed -i 's/a/b/' .claude/skills/verify/SKILL.md", "protected-path"),
     ("taskkill //F //IM mistercleaner.exe", "kill-by-name"),
     ("ps -eo pid,args", "process-args"),
-    ("gh pr merge 12 --merge --match-head-commit " + SHA, "merge"),
+    (PINNED, "merge"),
+    ("echo 12 | xargs gh pr merge --merge", "merge"), ("xargs -n 1 git stash apply < list.txt", "stash"),
+    ("echo 'gh pr merge 12 --merge' | sh", "merge"), ("printf 'git stash\\n' | bash -s", "stash"),
+    ("cat <<'EOF' | bash\ngit stash\nEOF", "stash"), ("bash <<< 'git stash'", "stash"),
+    ("sudo -u me gh pr merge 12", "merge"), ("env -u GH_TOKEN gh pr merge 12", "merge"),
+    ("timeout -k 5 60 gh pr merge 12", "merge"), ("start '' gh pr merge 12", "merge"),
+    ("cmd //c start /b gh pr merge 12", "merge"), ("winpty gh pr merge 12", "merge"),
+    ("stdbuf -oL gh pr merge 12", "merge"), ("stdbuf -o L gh pr merge 12", "merge"),
+    ("powershell 'gh pr merge 12'", "merge"), ("powershell -ep Bypass gh pr merge 12", "merge"),
+    ("find . -name x -exec sh -c 'git stash' \\;", "stash"),
+    ("env -u HOME", "env-dump"),
+    ("git push --mirror origin", "force-push"),
+    ("git checkout HEAD crates/a.rs", "discard-work"), ("git checkout main REVIEW.md", "discard-work"),
+    ("git checkout ./", "discard-work"), ("git checkout :/", "discard-work"),
+    ("git checkout '*.rs'", "discard-work"), ("git checkout -q HEAD~1 docs", "discard-work"),
+    ("rm -rf D:/code/mistercleaner/.claude", "protected-path"),
+    ("rm -rf /d/code/mistercleaner/.github/", "protected-path"),
+    ("rm -rf D:/code/mistercleaner/.git", "root-delete"), ("mv .git E:/build/git", "root-delete"),
+    ("mv .github E:/build/x", "protected-path"), ("cp -r E:/build/x .github", "protected-path"),
+    ("cp E:/build/REVIEW.md .", "protected-path"), ("git mv .github old", "protected-path"),
+    ("git rm -r tools", "protected-path"),
     ("gh -R o/r pr merge 12 --auto", "merge"),
     ("gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'", "merge"),
 ]
@@ -131,6 +172,16 @@ REFUSED_POWERSHELL = [
     ("Get-ChildItem Env:", "env-dump"), ("[Environment]::GetEnvironmentVariables()", "env-dump"),
     ("function sc { sc.exe @args }", "alias-name"),
     ("gh pr merge 12 --squash", "merge"),
+    ("Start-Process gh -ArgumentList 'pr','merge','12'", "merge"),
+    ("Start-Process gh -ArgumentList @('pr', 'merge', '12') -NoNewWindow -Wait", "merge"),
+    ("Start-Process -FilePath gh.exe -ArgumentList 'pr merge 12'", "merge"),
+    ("powershell \"gh pr merge 12\"", "merge"), ("'git stash' | iex", "stash"),
+    ("powershell -EncodedCommand ZwBpAHQAIABzAHQAYQBzAGgA", "stash"),
+    ("Get-Content ~\\.ssh\\id_ed25519", "secret-read"),
+    ("Remove-Item -Recurse -Force .github", "relative-delete"),
+    ("Remove-Item D:\\code\\mistercleaner\\.github -Recurse", "protected-path"),
+    ("Move-Item .claude E:\\build\\x", "protected-path"), ("Rename-Item .github old", "protected-path"),
+    ("Copy-Item E:\\build\\x .github -Recurse -Force", "protected-path"),
 ]
 
 ALLOWED_BASH = [
@@ -161,6 +212,15 @@ ALLOWED_BASH = [
     "rm -rf E:/build/tmp/lane-1", "rm -f '/e/build/tmp/a b.log'", "rmdir E:/build/tmp/lane-1",
     "taskkill //PID 4242 //F", "ps -W | head", "sleep 5 && gh pr checks 12 || true",
     "for f in changes/*.md; do head -1 \"$f\"; done", "[ -f a ] && { cat a; } || echo none",
+    "gh pr merge --help", "gh pr merge 12 -h", "gh api repos/o/r/pulls/12/merge",
+    "gh api -X GET repos/o/r/pulls/12/merge --silent && echo merged",
+    "cat .env.example", "cp .env.example E:/build/tmp/env",
+    "find crates -name '*.rs' -exec grep -l rm {} \\;", "find . -name '*.md' | xargs grep -l 'rm '",
+    "git checkout main", "git checkout -", "git checkout -b lane origin/main", "git checkout --orphan x",
+    "git checkout --detach origin/main", "git checkout -B lane", "git checkout $ref",
+    "echo 'git stash' | grep stash", "echo x | sudo tee E:/build/tmp/x", "command -v gh",
+    "bash tools/x.sh <<'EOF'\ngit stash\nEOF", "cp a.md docs/", "cp -r E:/build/a E:/build/b",
+    "mv docs/a.md docs/b.md", "stdbuf -oL cargo test -p mcl-app", "timeout -s KILL 60 cargo test",
     "cp .claude/guard.json E:/build/tmp/guard.json", "sort -k2 docs/list.txt", "case $x in a) echo b;; esac",
 ]
 
@@ -182,15 +242,19 @@ ALLOWED_POWERSHELL = [
     "Copy-Item E:\\build\\a.png E:\\build\\b.png -ErrorAction Stop",
     "Invoke-HvGuest vm-1 { Remove-Item C:\\Temp\\* -Recurse; Stop-Process -Name mistercleaner }",
     "Restore-VMSnapshot -VMName vm-1 -Name clean -Confirm:$false",
+    "Remove-Item \\tmp\\lane-1\\b.log", "Remove-Item @('E:\\build\\a.log', 'E:\\build\\b.log')",
+    "Start-Process E:\\build\\x.exe -ArgumentList '--section','health' -WindowStyle Hidden",
+    "powershell -NoProfile -File tools/dev/shot.ps1 -Section health", "Get-Content .env.example",
     "try { gh pr checks 12 } catch { Write-Output $_ }", "$h = @{ a = 1; b = 'x' }",
 ]
 
 
 class Commands(unittest.TestCase):
     def each(self, tool, cases):
-        for command, expected in cases:
-            with self.subTest(tool=tool, command=command):
-                self.assertEqual(judge(tool, command), expected)
+        for windows in (True, False):
+            for command, expected in cases:
+                with self.subTest(tool=tool, windows=windows, command=command), system(windows):
+                    self.assertEqual(judge(tool, command), expected)
 
     def test_refused_in_bash(self):
         self.each("Bash", REFUSED_BASH)
@@ -200,6 +264,24 @@ class Commands(unittest.TestCase):
 
     def test_a_monitor_command_is_judged_as_bash(self):
         self.each("Monitor", [("git stash", "stash"), ("gh pr checks 12", None)])
+
+    def test_the_apps_terminal_is_judged_as_a_shell(self):
+        self.each(TERMINAL, [("gh pr merge 12", "merge"), ("git stash", "stash"),
+                             ("Remove-Item target -Recurse", "relative-delete"), ("cargo test", None)])
+
+    def test_checking_out_a_file_by_its_name_alone(self):
+        with tempfile.TemporaryDirectory(prefix="guard-files-") as tmp:
+            (Path(tmp) / "crates").mkdir()
+            (Path(tmp) / "crates" / "a.rs").write_text("", encoding="utf-8")
+            folder = Path(tmp).as_posix()
+            for command, cwd, expected in (
+                    ("git checkout crates/a.rs", folder, "discard-work"),
+                    ("git checkout crates", folder, "discard-work"),
+                    (f"git -C {folder} checkout crates/a.rs", PROJECT, "discard-work"),
+                    (f"cd {folder} && git checkout crates/a.rs", PROJECT, "discard-work"),
+                    ("git checkout main", folder, None), ("git checkout -b crates", folder, None)):
+                with self.subTest(command=command):
+                    self.assertEqual(judge("Bash", command, cwd=cwd), expected)
 
     def test_ordinary_bash_passes(self):
         self.each("Bash", [(c, None) for c in ALLOWED_BASH])
@@ -228,6 +310,46 @@ class Docs(unittest.TestCase):
                     self.assertIsNone(judge(tool, command))
 
 
+class Size(unittest.TestCase):
+    """Past the hook's time limit a call goes ahead, so a long command must be judged, or refused."""
+
+    def test_a_very_long_line_is_judged(self):
+        # Processor time, for the guard's own limit too, so a busy machine doesn't matter. It takes
+        # about 2 seconds; copying the rest of the line at each redirection took over 16.
+        for command, expected in (("echo x " + " ".join(f">o{i:05}" for i in range(25000)), None),
+                                  ("echo '" + "x" * 200000 + "' y" + "z" * 100000 + "; git stash", "stash"),
+                                  ("echo " + "\\ " * 100000 + "; git stash", "stash")):
+            started = time.process_time()
+            with self.subTest(command=command[:20]), \
+                    mock.patch.object(guard.time, "monotonic", time.process_time):
+                self.assertEqual(judge("Bash", command), expected)
+                self.assertLess(time.process_time() - started, 8)
+
+    def test_a_deeply_nested_command_is_refused(self):
+        self.assertEqual(judge("Bash", "echo " + "$(" * 5000 + "git stash" + ")" * 5000), "too-long")
+
+    def test_a_command_that_takes_too_long_is_refused(self):
+        clock = iter(range(0, 10**9, 5))  # five seconds pass at each look
+        with mock.patch.object(guard.time, "monotonic", lambda: next(clock)):
+            self.assertEqual(judge("Bash", "echo a; echo b; echo c"), "too-long")
+
+    def test_the_terminals_two_readings_share_one_limit(self):
+        for looks in range(1, 60):  # whatever the speed, no call goes on past the limit
+            now = [0]
+
+            def clock():
+                now[0] += guard.BUDGET / looks
+                return now[0]
+            with self.subTest(looks=looks), mock.patch.object(guard.time, "monotonic", clock):
+                judge(TERMINAL, "echo a; echo b; echo c")
+                self.assertLessEqual(now[0], guard.BUDGET + 3 * guard.BUDGET / looks)
+
+    def test_the_guards_time_is_within_the_hooks(self):
+        settings = json.loads((REPO / ".claude/settings.json").read_text(encoding="utf-8"))
+        limit = settings["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+        self.assertLessEqual(guard.BUDGET, limit - 5)
+
+
 class Files(unittest.TestCase):
     def test_every_spelling_of_a_protected_file_is_refused(self):
         for path in ("REVIEW.md", PROJECT + "/REVIEW.md", "D:\\code\\mistercleaner\\REVIEW.md",
@@ -236,8 +358,9 @@ class Files(unittest.TestCase):
                      PROJECT + "/REVIEW.md. ", PROJECT + "/.claude/skills/verify/SKILL.md",
                      PROJECT + "/.github/actions/nasm/action.yml", PROJECT + "/tools/ci/affected.py",
                      PROJECT + "/.claude/settings.local.json"):
-            with self.subTest(path=path):
-                self.assertEqual(judge("Edit", path), "protected-path")
+            for windows in (True, False):
+                with self.subTest(path=path, windows=windows), system(windows):
+                    self.assertEqual(judge("Edit", path), "protected-path")
 
     def test_ordinary_files_pass_also_on_another_drive(self):
         for path in ("crates/app/src/nav.rs", "E:/build/wt/lane/docs/x.md", "E:\\build\\tmp\\REVIEW.md",
@@ -262,34 +385,58 @@ class Files(unittest.TestCase):
 
 
 class Merge(unittest.TestCase):
-    PINNED = f"gh pr merge 12 --merge --match-head-commit {SHA}"
+    BARE = f"gh pr merge 12 --merge --match-head-commit {SHA}"
 
     def test_the_main_session_merges_a_pinned_commit(self):
-        for command in (self.PINNED, self.PINNED + " --subject 'Merge #12' --body-file E:/build/tmp/b.md",
-                        f"gh pr merge --match-head-commit={SHA} 12 -R o/r -m",
-                        f"cd D:/code/mistercleaner && {self.PINNED}"):
+        for command in (PINNED, PINNED + " --subject 'Merge #12' --body-file E:/build/tmp/b.md",
+                        f"gh pr merge --match-head-commit={SHA} 12 --repo=github.com/{OURS} -m",
+                        f"cd D:/code/mistercleaner && {PINNED}"):
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command=command, tool=tool):
                     self.assertIsNone(judge(tool, command, agent=None))
 
     def test_the_main_session_merges_nothing_else(self):
-        for command in ("gh pr merge 12", "gh pr merge 12 --merge", f"gh pr merge --match-head-commit {SHA}",
-                        f"gh pr merge 12 --match-head-commit {SHA[:12]}",
-                        "gh pr merge 12 --match-head-commit $sha", "gh pr merge 12 --match-head-commit",
-                        self.PINNED + " --auto", self.PINNED + " --admin", self.PINNED + " 13",
-                        "gh pr merge lane --match-head-commit " + SHA,
+        for command in (f"gh pr merge 12 -R {OURS}", f"gh pr merge 12 --merge -R {OURS}",
+                        PINNED.replace(" 12 ", " "), PINNED.replace(SHA, SHA[:12]),
+                        PINNED.replace(SHA, "$sha"), PINNED.replace(SHA, ""),
+                        PINNED + " --auto", PINNED + " --admin", PINNED + " 13",
+                        PINNED.replace(" 12 ", " lane "), PINNED.replace("--merge ", ""),
+                        PINNED + " --squash", PINNED + " --rebase", PINNED.replace("--merge", "--squash"),
+                        PINNED.replace(OURS, "o/r"), PINNED + " -R o/r", "GH_REPO=o/r " + self.BARE,
+                        self.BARE + "  # the folder is made up, so its repository isn't known",
+                        "echo 12 | xargs " + PINNED.replace(" 12 ", " "), "echo 12 | xargs " + PINNED,
                         f"gh api -X PUT repos/o/r/pulls/12/merge -f sha={SHA}"):
             with self.subTest(command=command):
                 self.assertEqual(judge("Bash", command, agent=None), "merge")
 
+    def test_without_a_repository_named_the_checkouts_own_counts(self):
+        with tempfile.TemporaryDirectory(prefix="guard-merge-") as tmp:
+            top = Path(tmp).resolve()
+            for name, repo in (("ours", OURS), ("other", "o/r")):
+                (top / name / ".git" / "worktrees" / "lane").mkdir(parents=True)
+                (top / name / ".git" / "config").write_text(
+                    f'[remote "origin"]\n\turl = https://github.com/{repo}.git\n', encoding="utf-8")
+                (top / name / ".git" / "worktrees" / "lane" / "commondir").write_text("../..\n", encoding="utf-8")
+                (top / f"{name}-lane").mkdir()
+                (top / f"{name}-lane" / ".git").write_text(
+                    f"gitdir: {(top / name).as_posix()}/.git/worktrees/lane\n", encoding="utf-8")
+            for folder, command, expected in (
+                    ("ours", self.BARE, None), ("ours-lane", self.BARE, None),
+                    ("other", self.BARE, "merge"), ("other-lane", self.BARE, "merge"),
+                    ("ours", f"cd {(top / 'other').as_posix()} && {self.BARE}", "merge"),
+                    ("ours", f"cd $elsewhere && {self.BARE}", "merge"),
+                    ("ours", f"export GH_REPO=o/r; {self.BARE}", "merge"), ("other", PINNED, None)):
+                with self.subTest(folder=folder, command=command):
+                    self.assertEqual(judge("Bash", command, agent=None, cwd=str(top / folder)), expected)
+
     def test_a_subagent_merges_nothing(self):
         for agent in ("agent-1", "", 0):
             with self.subTest(agent=agent):
-                self.assertEqual(judge("Bash", self.PINNED, agent=agent), "merge")
+                self.assertEqual(judge("Bash", PINNED, agent=agent), "merge")
 
     def test_a_call_that_names_no_session_is_not_the_main_session(self):
         with self.assertRaises(guard.Refusal):
-            guard.check_tool_call({"tool_name": "Bash", "tool_input": {"command": self.PINNED}}, config())
+            guard.check_tool_call({"tool_name": "Bash", "tool_input": {"command": PINNED}}, config())
 
     def test_a_tool_server_merges_nothing(self):
         for name in ("mcp__github__merge_pull_request", "mcp__app__set_auto_merge"):
@@ -427,6 +574,34 @@ class Setup(unittest.TestCase):
                     self.assertEqual(run.returncode, 0)
                     self.assertIn("no Python 3", json.loads(run.stdout)["systemMessage"])
 
+    def test_macos_stand_in_is_not_started(self):
+        """/usr/bin/python3 without Apple's command line tools opens a window: a made-up /usr/bin."""
+        with tempfile.TemporaryDirectory(prefix="guard-mac-") as tmp:
+            bin_, project = Path(tmp).as_posix() + "/bin", Path(tmp) / "project"
+            (Path(tmp) / "bin").mkdir()
+            shutil.copytree(HOOKS, project / ".claude" / "hooks", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+            launcher = project / ".claude" / "hooks" / "guard.sh"
+            text = launcher.read_text(encoding="utf-8")
+            self.assertIn("/usr/bin/xcode-select", text)
+            # The folder as `command -v` prints it: Git Bash turns C:/x into /c/x.
+            seen = subprocess.run([self.shell, "-c", 'cd "$1" && pwd', "sh", bin_], capture_output=True,
+                                  text=True, encoding="utf-8").stdout.strip()
+            launcher.write_text(text.replace("/usr/bin", seen), encoding="utf-8", newline="\n")
+            real = sys.executable.replace("\\", "/")
+            for tools, code in (("exit 2", 0), ("exit 0", 2)):
+                with self.subTest(tools=tools):
+                    self.fakes(bin_, **{"xcode-select": tools,
+                                        "python3": f'echo x > "{bin_}/started"; exec "{real}" "$@"'})
+                    run = self.start("PreToolUse", self.call("git stash"), path=bin_, project=project)
+                    self.assertEqual(run.returncode, code, run.stderr)
+                    self.assertEqual((Path(bin_) / "started").exists(), code == 2)
+
+    def test_a_python_that_cannot_run_the_guard_is_shown(self):
+        with tempfile.TemporaryDirectory(prefix="guard-path-") as tmp:
+            self.fakes(tmp, python3="echo SyntaxError >&2; exit 1")
+            run = self.start("PreToolUse", self.call("git status"), path=tmp)
+            self.assertEqual((run.returncode, run.stderr.strip()), (1, "SyntaxError"))
+
     def test_the_next_name_is_tried_after_the_stores_stand_in(self):
         with tempfile.TemporaryDirectory(prefix="guard-path-") as tmp:
             real = sys.executable.replace("\\", "/")
@@ -439,7 +614,7 @@ class Setup(unittest.TestCase):
         self.assertFalse([r for r in deny if r.startswith(("Edit(", "Write("))])
         self.assertNotIn("Bash(gh pr merge *)", deny)
         import fnmatch
-        commands = ALLOWED_BASH + ALLOWED_POWERSHELL + [Merge.PINNED]
+        commands = ALLOWED_BASH + ALLOWED_POWERSHELL + [PINNED]
         for r in deny:
             tool, _, pattern = r[:-1].partition("(")
             if tool == "Read":
@@ -462,7 +637,7 @@ class Setup(unittest.TestCase):
 
     def test_the_command_line_judges_as_a_subagent(self):
         with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(guard.main(["--command", Merge.PINNED]), 2)
+            self.assertEqual(guard.main(["--command", PINNED]), 2)
             self.assertEqual(guard.main(["--command", "git status"]), 0)
 
 
