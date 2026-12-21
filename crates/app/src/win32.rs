@@ -7909,7 +7909,10 @@ mod tests {
             unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
             assert!(multithreaded());
             let got = f();
-            assert!(multithreaded(), "COM was ended on a thread that still uses it");
+            assert!(
+                multithreaded(),
+                "COM was ended on a thread that still uses it"
+            );
             // SAFETY: balances the start above; everything `f` made of COM's is gone.
             unsafe { CoUninitialize() };
             got
