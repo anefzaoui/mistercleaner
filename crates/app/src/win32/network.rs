@@ -333,6 +333,22 @@ fn params() -> Option<Params> {
     })
 }
 
+/// Reads each connection `next` gives. One that can't be read, such as one that has just gone,
+/// is left out: the others stay.
+fn each<T, E: std::fmt::Display>(
+    next: impl FnMut() -> Option<T>,
+    read: impl Fn(T) -> Result<Profile, E>,
+) -> Vec<Profile> {
+    std::iter::from_fn(next)
+        .take(256)
+        .filter_map(|c| {
+            read(c)
+                .inspect_err(|e| tracing::warn!("System Info: a network couldn't be read: {e}"))
+                .ok()
+        })
+        .collect()
+}
+
 /// The networks Windows is connected to (its Network List Manager, over COM).
 fn profiles() -> Option<Vec<Profile>> {
     use windows::Win32::Networking::NetworkListManager::{
@@ -348,15 +364,15 @@ fn profiles() -> Option<Vec<Profile>> {
             let manager: INetworkListManager =
                 CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)?;
             let all = manager.GetNetworkConnections()?;
-            for _ in 0..256 {
+            let next = || {
                 let mut next: [Option<INetworkConnection>; 1] = [None];
-                if all.Next(&mut next, None).is_err() {
-                    break;
-                }
-                let Some(c) = next[0].take() else { break };
+                all.Next(&mut next, None).ok()?;
+                next[0].take()
+            };
+            let read = |c: INetworkConnection| -> windows::core::Result<Profile> {
                 let network = c.GetNetwork()?;
                 let g = c.GetAdapterId()?;
-                list.push(Profile {
+                Ok(Profile {
                     guid: guid_text(&GUID {
                         data1: g.data1,
                         data2: g.data2,
@@ -366,8 +382,9 @@ fn profiles() -> Option<Vec<Profile>> {
                     name: network.GetName()?.to_string(),
                     category: network.GetCategory()?.0,
                     connectivity: c.GetConnectivity()?.0,
-                });
-            }
+                })
+            };
+            *list = each(next, read);
         }
         Ok(())
     })
@@ -842,6 +859,26 @@ mod tests {
     fn a_guid_reads_as_the_registry_writes_it() {
         let g = GUID::from_u128(0x4d36e972_e325_11ce_bfc1_08002be10318);
         assert_eq!(guid_text(&g), "{4D36E972-E325-11CE-BFC1-08002BE10318}");
+    }
+
+    /// A connection that goes away while the list is read loses its own entry, not the rest.
+    #[test]
+    fn a_vanished_connection_leaves_the_other_networks() {
+        let mut names = ["one", "gone", "two"].into_iter();
+        let got = each(
+            || names.next(),
+            |n| {
+                if n == "gone" {
+                    return Err("element not found");
+                }
+                Ok(Profile {
+                    name: n.into(),
+                    ..Profile::default()
+                })
+            },
+        );
+        let got: Vec<&str> = got.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(got, ["one", "two"]);
     }
 
     /// Every source answers on whatever Windows runs this, and the page builds from it.
