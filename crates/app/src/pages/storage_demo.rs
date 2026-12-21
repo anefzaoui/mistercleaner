@@ -36,22 +36,21 @@ fn device(n: u32, controller: &str) -> DiskDevice {
     }
 }
 
-/// A drive nothing was read from yet.
-fn blank(number: u32, d: Descriptor) -> DriveFacts {
-    const NONE: Why = Why::NotGiven;
+/// A drive that gives only its number and names, and for the rest says `why` it has none.
+fn blank(number: u32, d: Descriptor, why: Why) -> DriveFacts {
     DriveFacts {
         number: Ok(number),
         descriptor: Ok(d),
-        size: Err(NONE),
-        sectors: Err(NONE),
-        seek_penalty: Err(NONE),
-        trim: Err(NONE),
-        layout: Err(NONE),
-        ata: Err(NONE),
-        nvme: Err(NONE),
-        health: Err(NONE),
-        smart: Err(NONE),
-        temperature: Err(NONE),
+        size: Err(why),
+        sectors: Err(why),
+        seek_penalty: Err(why),
+        trim: Err(why),
+        layout: Err(why),
+        ata: Err(why),
+        nvme: Err(why),
+        health: Err(why),
+        smart: Err(why),
+        temperature: Err(why),
         quiet: None,
     }
 }
@@ -158,7 +157,11 @@ pub fn snapshot() -> Snapshot {
             unsafe_shutdowns: 21,
             media_errors: 0,
         }),
-        ..blank(0, descriptor(bus::NVME, "Sample NVMe SSD 1TB", false))
+        ..blank(
+            0,
+            descriptor(bus::NVME, "Sample NVMe SSD 1TB", false),
+            Why::NotGiven,
+        )
     };
 
     let hdd = 4000 * GB;
@@ -201,13 +204,20 @@ pub fn snapshot() -> Snapshot {
                 smart(199, 200, 200, 0),
             ],
         }),
-        ..blank(1, descriptor(bus::SATA, "Sample Hard Disk 4TB", false))
+        ..blank(
+            1,
+            descriptor(bus::SATA, "Sample Hard Disk 4TB", false),
+            Why::NotGiven,
+        )
     };
 
     let reader = DriveFacts {
         quiet: Some(Why::NoMedia),
-        size: Err(Why::NoMedia),
-        ..blank(2, descriptor(bus::USB, "Sample Card Reader", true))
+        ..blank(
+            2,
+            descriptor(bus::USB, "Sample Card Reader", true),
+            Why::NoMedia,
+        )
     };
     let idle = |disk| work(disk, 0.0, 0.0, 0.0);
     let drive = |device, facts: DriveFacts, temperature, activity| Drive {
