@@ -130,6 +130,16 @@ class WindowsSevenJob(unittest.TestCase):
         self.assertIn("\"$py\" -I tools/ci/win7_imports.py check \"target/$TARGET/release\"",
                       self.job("windows-7"))
 
+    def test_the_import_check_reads_the_debug_and_test_programs_too(self):
+        # A release build drops what only debug builds call: SetupAPI imports that only the
+        # --dump-icons switch uses went unseen (#107). After the steps that make the programs.
+        job = self.job("windows-7")
+        check = ('"$py" -I tools/ci/win7_imports.py check "target/$TARGET/debug" '
+                 '"target/$TARGET/debug/deps" "target/$TARGET/debug/examples"')
+        self.assertIn(check, job)
+        for made in ("test --locked --workspace\n", "build --locked --workspace --bins\n"):
+            self.assertIn(made, job[:job.index(check)])
+
     def test_tests_run_from_bash_as_the_rust_jobs(self):
         # Who owns what the tests make follows the shell (#104): the same one as the rust job's.
         job = self.job("windows-7")
