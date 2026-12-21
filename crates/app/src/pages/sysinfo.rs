@@ -202,6 +202,14 @@ impl Sampler {
         }
     }
 
+    /// Drops the network's facts from the latest sample, as a new sample without them.
+    fn forget_network(&self) {
+        let mut l = self.shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if l.1.as_mut().is_some_and(|l| l.network.take().is_some()) {
+            l.0 += 1;
+        }
+    }
+
     /// The latest sample and its number.
     fn latest(&self) -> (u64, Option<Live>) {
         self.shared
@@ -540,17 +548,22 @@ impl State {
         self.start(ctx);
         self.live.seen(ctx);
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
-        if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
+        let new_visit = self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER);
+        if new_visit {
             self.os.forget(READ_LIMIT);
             self.os_slow.forget(WMI_LIMIT);
             self.os_updates.forget(UPDATES_LIMIT);
             self.ram.forget(READ_LIMIT);
             self.board.forget(READ_LIMIT);
-            self.network.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
         let network = id == "network";
-        self.live.shared.network.store(network, Ordering::Release);
+        let was = self.live.shared.network.swap(network, Ordering::AcqRel);
+        // Coming to the Network page: what an earlier look at it left isn't true any more.
+        if network && (new_visit || !was) {
+            self.network.forget(READ_LIMIT);
+            self.live.forget_network();
+        }
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -829,6 +842,53 @@ mod tests {
         draw_until_sampled(&mut st, &ctx, "network", true);
         draw_until_sampled(&mut st, &ctx, "ram", false);
         unseen(&st.live);
+    }
+
+    /// Coming back to the Network page, from another page or another section, never shows what
+    /// was read before as if it were now.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_never_shows_an_earlier_visit() {
+        let old = || {
+            let mut s = readers::network();
+            Arc::make_mut(&mut s.slow).host_name = Some("an-earlier-visit".into());
+            Arc::new(s)
+        };
+        let ctx = egui::Context::default();
+        let shows_old = |st: &mut State| {
+            let p = st.page(&ctx, "network");
+            mcl_sysinfo::copy::page_text(&p, false).contains("an-earlier-visit")
+        };
+        // As they were left: the first read and the last sample.
+        let leave = |st: &mut State| {
+            *st.network.slot.lock().unwrap() = Slot::Read(old());
+            let live = Live {
+                network: Some(old()),
+                ..Live::default()
+            };
+            let mut l = st.live.shared.latest.lock().unwrap();
+            *l = (l.0 + 1, Some(live));
+        };
+        let mut st = quiet_state();
+        // No live thread: only what `leave` put there is.
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+
+        st.page(&ctx, "network");
+        st.page(&ctx, "summary");
+        leave(&mut st);
+        assert!(!shows_old(&mut st), "from another page");
+        assert!(!shows_old(&mut st), "from another page, the next frame");
+
+        leave(&mut st);
+        st.drawn = Instant::now().checked_sub(STOP_AFTER * 2);
+        assert!(!shows_old(&mut st), "from another section");
+
+        // Staying on the page, the newest sample is what shows.
+        leave(&mut st);
+        assert!(shows_old(&mut st), "a new sample while the page shows");
     }
 
     /// After [`MAX_FAILURES`] panics the reader isn't started again.
