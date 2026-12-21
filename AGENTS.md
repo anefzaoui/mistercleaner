@@ -19,9 +19,10 @@ Read it fresh from its main branch at the start of every task, never from an old
   (restate the task, inspect the code, ask, plan, get approval, then build in small steps) and its
   [Principles](https://github.com/anefzaoui/ai-rulebook/blob/main/principles.md) (done means
   evidence, fix the root cause, every miss becomes a rule).
-- **In every brief you give another agent:** the row's prompt, then the block in the
-  [Common rules](https://github.com/anefzaoui/ai-rulebook/blob/main/agents/common.md), because an
-  agent sees nothing of your conversation.
+- **In every brief you give another agent:** the row's prompt, the
+  [Common rules](https://github.com/anefzaoui/ai-rulebook/blob/main/agents/common.md) block, the
+  [voice](https://github.com/anefzaoui/ai-rulebook/blob/main/agents/voice.md) block, then this project's
+  rules, because an agent sees nothing of your conversation and may not load this file.
 - **For the job at hand, its row** in
   [agents/roles](https://github.com/anefzaoui/ai-rulebook/tree/main/agents/roles): `feature-builder`
   for a feature, `bug-fixer` for a bug, `docs-writer`, `code-reviewer` and the others. Follow the
