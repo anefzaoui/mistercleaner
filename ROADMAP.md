@@ -62,6 +62,7 @@ changelog says.
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
   - ✅ The Windows side: registry, files, the engine's folder and restore points done for real, proved in the Windows 10 and Windows 7 (64- and 32-bit) test machines; services, scheduled tasks and app removal say “not supported yet” until their own steps
+  - ✅ Ready for Run Cleaner to call: a slow read of the restore point list no longer fails the point while Windows still makes it, and the list is read on any thread, whatever COM it uses ([#127](https://github.com/anefzaoui/mistercleaner/issues/127))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
