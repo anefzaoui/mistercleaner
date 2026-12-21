@@ -19,7 +19,7 @@ Debloat is one new section in the sidebar, with 13 pages:
 | Privacy | Diagnostic data, ads and tips, activity history, search and Bing, location, speech and typing, what apps may use, account and sync | [#31](https://github.com/anefzaoui/mistercleaner/issues/31) |
 | AI features | Copilot, Recall and Click to Do, the AI parts of Windows, AI inside apps | [#31](https://github.com/anefzaoui/mistercleaner/issues/31) |
 | Edge and other programs | Microsoft Edge, other browsers, Office, developer tools, graphics drivers | [#143](https://github.com/anefzaoui/mistercleaner/issues/143) |
-| Update settings | Pause, restarts and notices, which updates and when, drivers, sharing downloads, Windows Insider, Store app updates | [#34](https://github.com/anefzaoui/mistercleaner/issues/34) |
+| Update settings | Pause (at most 35 days), restarts and notices, which updates and when, drivers, sharing downloads, Windows Insider; nothing here stops security updates | [#34](https://github.com/anefzaoui/mistercleaner/issues/34) |
 | Performance | Power and start-up, visual effects, games and graphics, background work, storage | [#33](https://github.com/anefzaoui/mistercleaner/issues/33) |
 | Services and tasks | Windows' services and scheduled tasks that belong to no other feature | [#32](https://github.com/anefzaoui/mistercleaner/issues/32) |
 | Network | DNS, block lists (the hosts file), sharing and discovery, IP settings | [#35](https://github.com/anefzaoui/mistercleaner/issues/35) |
@@ -37,6 +37,7 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
 | Custom Clean | All cleaning, telemetry logs and Windows Update's download cache included | |
 | Tools > Uninstall | Programs with an uninstaller of their own, the PC maker's included | Store apps: Debloat > Apps. Windows features: Debloat > Windows components |
 | Tools > Startup | Programs that start with Windows; other makers' services, tasks and right-click entries | Windows' own: Debloat > Services and tasks, and File Explorer |
+| Tools > Software Updater | Updating installed programs; it installs no new ones | |
 | Tools > Repair (a new page) | Repairing Windows' files, resetting Windows Update, resetting the network | |
 | Tools > Windows Update (proposed in [#80](https://github.com/anefzaoui/mistercleaner/issues/80)) | Listing, installing and hiding updates | Pause, restarts and the driver policy: Debloat > Update settings |
 | Options > Privacy | Mister Cleaner's own privacy | Windows' privacy: Debloat > Privacy |
