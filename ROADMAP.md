@@ -39,6 +39,7 @@ changelog says.
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+    - ✅ Its settling test waits for the writer thread instead of the file, which shows a change before the write is counted; a second test pins that order ([#123](https://github.com/anefzaoui/mistercleaner/issues/123))
   - 📋 Never clean Mister Cleaner's own files; sweep the staging files a killed write leaves, at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
   - 📋 Settings: a newer version's file, or one a migration damaged, never falls back to the defaults ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
   - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden (crate; app side next) ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
@@ -92,6 +93,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
+    - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
