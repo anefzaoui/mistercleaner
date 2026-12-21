@@ -1,0 +1,329 @@
+//! A stand-in for the app (this test program, copied to a folder of the test's own) starts a
+//! helper from there while the test changes what is around it. Every file put there is Windows' own.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, Stdio};
+
+use super::super::tests::{Scratch, scratch};
+use super::*;
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// What the stand-in app says once it runs and has settled.
+const READY: &str = "app: settled";
+/// What the helper's one line begins with.
+const HELPER: &str = "helper: ";
+/// A DLL's name Windows' folder doesn't have.
+const NOT_WINDOWS: &str = "mcl-not-windows-own.dll";
+
+/// One of Windows' DLLs the programs import that isn't always loaded from Windows' folder.
+const IMPORTED: &str = "version.dll";
+
+fn system_dll() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+        .join("System32")
+        .join(IMPORTED)
+}
+
+fn one_test(exe: &Path, name: &str) -> Command {
+    let mut cmd = Command::new(exe);
+    cmd.args([
+        "--exact",
+        name,
+        "--ignored",
+        "--nocapture",
+        "--test-threads=1",
+    ])
+    .stderr(Stdio::null())
+    .creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+/// The stand-in app, running from a copy of this test program.
+struct App {
+    child: Child,
+    out: BufReader<ChildStdout>,
+    exe: PathBuf,
+    /// Last: emptied once the app has ended.
+    dir: Scratch,
+}
+
+impl App {
+    /// Started from `<scratch>\app\app.exe`, and settled.
+    fn start() -> App {
+        let dir = scratch();
+        let folder = dir.path().join("app");
+        std::fs::create_dir(&folder).unwrap();
+        let exe = folder.join("app.exe");
+        std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+        App::start_in(dir, &exe, &exe)
+    }
+
+    /// `exe`, started by the path `by`.
+    fn start_in(dir: Scratch, exe: &Path, by: &Path) -> App {
+        let mut child = one_test(by, "win32::own::tests::stand_in_app")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        let mut app = App {
+            child,
+            out,
+            exe: exe.to_owned(),
+            dir,
+        };
+        app.line(READY);
+        app
+    }
+
+    fn folder(&self) -> &Path {
+        self.exe.parent().unwrap()
+    }
+
+    /// What follows `begins` on the first line that has it.
+    fn line(&mut self, begins: &str) -> String {
+        let mut said = String::new();
+        loop {
+            let from = said.len();
+            assert_ne!(self.out.read_line(&mut said).unwrap(), 0, "ended: {said}");
+            if let Some((_, rest)) = said[from..].split_once(begins) {
+                return rest.trim_end().to_owned();
+            }
+        }
+    }
+
+    /// Has the app start its helper; the helper's line.
+    fn helper(&mut self) -> String {
+        self.child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        self.line(HELPER)
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let mut rest = Vec::new();
+        let _ = self.out.read_to_end(&mut rest);
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+#[ignore = "the tests here start it as a process of their own"]
+fn stand_in_app() {
+    super::super::quiet_errors();
+    settle();
+    println!("{READY}");
+    let mut go = String::new();
+    std::io::stdin().read_line(&mut go).unwrap();
+    if go.is_empty() {
+        return;
+    }
+    let said = match to_start() {
+        Ok(exe) => one_test(&exe, "win32::own::tests::stand_in_helper")
+            .stdin(Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_else(|e| format!("not run: {e}")),
+        Err(why) => format!("refused: {why}"),
+    };
+    match said.split_once(HELPER) {
+        Some((_, line)) => println!("{HELPER}{}", line.lines().next().unwrap_or_default()),
+        None => println!("{HELPER}none, but: {:?}", said.lines().next()),
+    }
+}
+
+/// Says where the DLL it imports and one it loads by name came from.
+#[test]
+#[ignore = "the stand-in app starts it"]
+fn stand_in_helper() {
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, GetModuleHandleW, LoadLibraryW,
+    };
+    system_dlls_only();
+    let own = std::env::current_exe().unwrap();
+    let own = own.parent().unwrap().to_owned();
+    let place = |name: &str, load: bool| {
+        let name = super::super::wide(name);
+        let mut path = vec![0u16; 1024];
+        // SAFETY: NUL-terminated names; `path` holds its length.
+        let n = unsafe {
+            let module = if load {
+                LoadLibraryW(name.as_ptr())
+            } else {
+                GetModuleHandleW(name.as_ptr())
+            };
+            if module.is_null() {
+                return "nowhere";
+            }
+            GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32)
+        };
+        if Path::new(&String::from_utf16_lossy(&path[..n as usize])).starts_with(&own) {
+            "the program's folder"
+        } else {
+            "Windows"
+        }
+    };
+    println!(
+        "{HELPER}{IMPORTED} from {}, {NOT_WINDOWS} from {}",
+        place(IMPORTED, false),
+        place(NOT_WINDOWS, true)
+    );
+}
+
+/// The helper's line when all is as it should be.
+fn good() -> String {
+    format!("{IMPORTED} from Windows, {NOT_WINDOWS} from nowhere")
+}
+
+#[test]
+fn a_helper_starts() {
+    assert_eq!(App::start().helper(), good());
+}
+
+#[test]
+fn the_running_program_and_its_folders_stay_in_place() {
+    let mut app = App::start();
+    let moved = app.folder().join("moved.exe");
+    let swapped = std::fs::rename(&app.exe, &moved);
+    if swapped.is_ok() {
+        // A harmless program in its place.
+        std::fs::copy(system_dll().with_file_name("where.exe"), &app.exe).unwrap();
+    }
+    let folder = std::fs::rename(app.folder(), app.dir.path().join("elsewhere"));
+    assert_eq!(app.helper(), good());
+    assert!(swapped.is_err(), "the program was renamed");
+    assert!(folder.is_err(), "its folder was renamed");
+    // Nor deleted, nor replaced by a rename over it.
+    let other = app.dir.path().join("other.exe");
+    std::fs::write(&other, b"x").unwrap();
+    assert!(std::fs::rename(&other, &app.exe).is_err());
+    assert!(std::fs::remove_file(&app.exe).is_err());
+}
+
+#[test]
+fn dlls_put_in_the_programs_folder_are_not_loaded() {
+    let mut app = App::start();
+    std::fs::copy(system_dll(), app.folder().join(IMPORTED)).unwrap();
+    std::fs::copy(system_dll(), app.folder().join(NOT_WINDOWS)).unwrap();
+    assert_eq!(app.helper(), good());
+}
+
+#[test]
+fn a_redirection_folder_beside_the_program_is_not_used() {
+    let mut app = App::start();
+    let folder = app.folder().join("app.exe.local");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::copy(system_dll(), folder.join(IMPORTED)).unwrap();
+    assert_eq!(app.helper(), good());
+}
+
+#[test]
+fn a_manifest_beside_the_program_is_not_used() {
+    let mut app = App::start();
+    let sub = app.folder().join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    std::fs::copy(system_dll(), sub.join(IMPORTED)).unwrap();
+    let manifest = format!(
+        r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><file name="{IMPORTED}" loadFrom="sub\{IMPORTED}"/></assembly>"#
+    );
+    std::fs::write(app.folder().join("app.exe.manifest"), manifest).unwrap();
+    // Windows remembers by the program's time that it had none: a new time makes it look again.
+    std::fs::OpenOptions::new()
+        .access_mode(windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES)
+        .open(&app.exe)
+        .and_then(|f| f.set_modified(std::time::SystemTime::now()))
+        .unwrap();
+    assert_eq!(app.helper(), good());
+}
+
+/// Started through a junction that then leads elsewhere: the helper is started by the program's
+/// real path.
+#[test]
+fn a_junction_on_the_way_changes_nothing() {
+    let dir = scratch();
+    let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+    std::fs::create_dir(&real).unwrap();
+    let exe = real.join("app.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    super::super::tests::junction(&link, &real);
+    let mut app = App::start_in(dir, &exe, &link.join("app.exe"));
+    std::fs::remove_dir(&link).unwrap();
+    std::fs::create_dir(&link).unwrap();
+    std::fs::copy(
+        system_dll().with_file_name("where.exe"),
+        link.join("app.exe"),
+    )
+    .unwrap();
+    assert_eq!(app.helper(), good());
+}
+
+#[test]
+fn the_file_that_runs_is_told_from_a_copy_of_it() {
+    let dir = scratch();
+    let exe = std::env::current_exe().unwrap();
+    let copy = dir.path().join("copy.exe");
+    std::fs::copy(&exe, &copy).unwrap();
+    assert!(runs_from(&hold(&exe).unwrap().file));
+    assert!(!runs_from(&hold(&copy).unwrap().file));
+}
+
+/// Held by its real path, whatever way led to it.
+#[test]
+fn every_spelling_of_the_path_holds_the_same_file() {
+    let dir = scratch();
+    let folder = dir.path().join("A long folder name");
+    std::fs::create_dir(&folder).unwrap();
+    let exe = folder.join("A long program name.exe");
+    std::fs::write(&exe, b"x").unwrap();
+    let real = hold(&exe).unwrap().path;
+    let text = real.to_str().unwrap().to_owned();
+    for spelling in [
+        text.to_uppercase(),
+        text.replace('\\', "/"),
+        format!(r"\\?\{text}"),
+        format!("{text}. "),
+    ] {
+        assert_eq!(hold(Path::new(&spelling)).unwrap().path, real, "{spelling}");
+    }
+    assert!(hold(&folder).is_err(), "a folder is no program");
+}
+
+#[test]
+fn an_elevated_copy_starts_a_helper_only_when_it_is_safe() {
+    let path = Path::new(r"C:\x\app.exe");
+    let why = "why".to_owned();
+    let ask = |elevated, held: bool, system_first, admins| {
+        State {
+            elevated,
+            held: if held { Ok(path) } else { Err(&why) },
+            system_first,
+        }
+        .decide(|| admins)
+    };
+    for elevated in [false, true] {
+        assert_eq!(ask(elevated, true, true, false), Some(Ok(path)));
+        assert_eq!(ask(elevated, true, false, true), Some(Ok(path)));
+    }
+    assert_eq!(ask(false, true, false, false), Some(Ok(path)));
+    assert_eq!(
+        ask(true, true, false, false),
+        Some(Err(CHANGEABLE_FOLDER.to_owned()))
+    );
+    // Not held: only a copy that isn't elevated goes on.
+    assert_eq!(ask(true, false, true, true), Some(Err(why.clone())));
+    assert_eq!(ask(false, false, true, true), None);
+}
+
+#[test]
+fn a_folder_only_administrators_change_is_told_from_the_accounts_own() {
+    let dir = scratch();
+    let system = system_dll();
+    let of = |p: &Path| only_admins_change(&open_dir(p, false).unwrap());
+    assert!(of(system.parent().unwrap()));
+    assert!(!of(dir.path()));
+}
