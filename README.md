@@ -173,9 +173,10 @@ features aren't built yet.
 
 ## Windows versions
 
-Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. One build runs on all of them, 64-bit
-and 32-bit: it is made with Rust's Windows 7 targets, and CI checks that Windows 7 SP1 has every
-function it uses ([Windows 7](docs/windows-7.md), [#91](https://github.com/anefzaoui/mistercleaner/issues/91)).
+Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. There are no releases
+yet: today you build it from source, and the build made with Rust's Windows 7 targets, 64-bit or
+32-bit, is the one for all of them. CI checks that Windows 7 SP1 has every function it imports
+([Windows 7](docs/windows-7.md), [#91](https://github.com/anefzaoui/mistercleaner/issues/91)).
 It has been tried on Windows 11, and in virtual machines on Windows 7 SP1 (64-bit and 32-bit) and
 Windows 10. It draws with OpenGL 2.0 or later, which a PC gets with its graphics driver. Installers
 and zips come with the first releases ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
