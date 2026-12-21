@@ -569,6 +569,77 @@ fn the_sign_in_of_a_proxy_is_left_out() {
     }
 }
 
+/// WinHTTP's list is "separated by semicolons or whitespace": each server loses its own
+/// sign-in, and none is lost.
+#[test]
+fn every_server_of_a_proxy_list_loses_its_sign_in() {
+    for sep in [";", " ", "\t", "\r\n", "; ", ",", " ; "] {
+        for (raw, want) in [
+            (
+                ["http://<a>@one.example:1", "https://<b>@two.example:2"],
+                ["http://one.example:1", "https://two.example:2"],
+            ),
+            (
+                ["http=<a>@one.example:1", "https=<b>@two.example:2"],
+                ["http=one.example:1", "https=two.example:2"],
+            ),
+            (
+                ["http=http://<a>@one.example", "socks=<b>@two.example"],
+                ["http=http://one.example", "socks=two.example"],
+            ),
+            (
+                ["one.example:1", "http://<b>@two.example:2"],
+                ["one.example:1", "http://two.example:2"],
+            ),
+            (
+                ["one.example:1", "two.example:2"],
+                ["one.example:1", "two.example:2"],
+            ),
+        ] {
+            let raw = signed_in(&raw.join(sep));
+            assert_eq!(without_sign_in(&raw), want.join(sep), "{raw:?}");
+        }
+    }
+}
+
+/// A password can hold a separator. What stands before an '@' with no scheme of its own may
+/// be the start of one, so it is hidden: too much rather than a password. (A '+' here is a ':',
+/// so that no address in this file reads as one with a password.)
+#[test]
+fn a_password_with_a_separator_in_it_stays_hidden() {
+    for sep in [";", " ", "\t", ","] {
+        for (raw, want) in [
+            ("http://<a>~part@one.example:1", "[hidden]~one.example:1"),
+            ("<a>~part@one.example", "[hidden]~one.example"),
+            (
+                "http://<a>~more~part@one.example",
+                "[hidden]~[hidden]~one.example",
+            ),
+            ("http://a+12~part@one.example", "[hidden]~one.example"),
+            ("http://a+12~x=part@one.example", "[hidden]~one.example"),
+            (
+                "https=two.example:2~http://<a>~part@one.example",
+                "https=two.example:2~[hidden]~one.example",
+            ),
+            // Cut short, with no server left to show.
+            ("http://<a>", "[hidden]"),
+        ] {
+            let raw = signed_in(raw).replace('+', ":").replace('~', sep);
+            let got = without_sign_in(&raw);
+            assert_eq!(got, want.replace('~', sep), "{raw:?}");
+            assert!(!got.contains("secret") && !got.contains("part"), "{got:?}");
+        }
+    }
+    // An IPv6 server is one, with or without a port.
+    for v in [
+        "[2001:db8::1]:8080",
+        "http://[2001:db8::1]",
+        "[2001:db8::1]",
+    ] {
+        assert_eq!(without_sign_in(v), v);
+    }
+}
+
 #[test]
 fn wifi_numbers_read_as_people_know_them() {
     assert_eq!(band(2_412_000), Some("2.4 GHz"));

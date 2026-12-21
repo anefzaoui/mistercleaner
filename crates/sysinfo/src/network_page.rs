@@ -166,12 +166,7 @@ fn this_pc(s: &Snapshot, open: &[Card]) -> Section {
 // ---- Proxies ----
 
 fn proxies(s: &Snapshot) -> Section {
-    let hosts = |v: &str| {
-        v.split([';', ' ', ','])
-            .filter(|x| !x.trim().is_empty())
-            .count()
-            .max(1)
-    };
+    let hosts = |v: &str| v.split(separates).filter(|x| !x.is_empty()).count().max(1);
     let server = |label: &str, p: &Option<Proxy>| match p {
         None => Row::missing(label, NOT_TOLD),
         Some(p) => match &p.server {

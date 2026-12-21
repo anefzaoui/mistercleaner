@@ -473,38 +473,81 @@ pub fn duid_kind(d: &[u8]) -> Option<&'static str> {
     })
 }
 
+/// What stands between the servers of a proxy list: WinHTTP documents semicolons and whitespace,
+/// and commas are seen in lists written by hand.
+pub fn separates(c: char) -> bool {
+    c.is_whitespace() || c == ';' || c == ','
+}
+
 /// Proxy servers or a script's address without a name and password: `me:pw@host` reads `host`,
-/// in each of the servers a setting lists (`http=...;https=...`).
+/// in each of the servers a setting lists (`http=... https=...`). A password can hold a
+/// separator too, so what may be a piece of one reads `[hidden]`: too much is hidden rather
+/// than a password shown.
 pub fn without_sign_in(s: &str) -> String {
+    const HIDDEN: &str = "[hidden]";
+    // Where the server starts: past "http=" (the scheme it serves) and "http://". None: it has
+    // no scheme.
+    let start = |part: &str| match part.find("://") {
+        Some(i) => Some(i + 3),
+        None => part
+            .split_once('=')
+            .map(|(scheme, _)| scheme)
+            .filter(|scheme| {
+                ["http", "https", "ftp", "socks"]
+                    .iter()
+                    .any(|known| scheme.eq_ignore_ascii_case(known))
+            })
+            .map(|scheme| scheme.len() + 1),
+    };
+    let port = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
     let one = |part: &str| {
-        let start = match part.find("://") {
-            Some(i) => i + 3,
-            // "http=host:80": the scheme it serves, then the server. (A '=' further on is in a
-            // name or a password.)
-            None => part
-                .find('=')
-                .filter(|&i| part[..i].bytes().all(|b| b.is_ascii_alphabetic()))
-                .map_or(0, |i| i + 1),
-        };
-        let (head, rest) = part.split_at(start);
+        let (head, rest) = part.split_at(start(part).unwrap_or(0));
         // The sign-in ends at the last '@' before the path. One in the path itself is not a
         // sign-in, unless what stands before the '/' can't be a server and its port: then a
         // password holds the '/'.
-        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let end = |t: &str| t.find(['/', '?', '#']).unwrap_or(t.len());
         let server = |t: &str| match t.rsplit_once(':') {
-            Some((h, port)) => {
-                !h.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
-            }
+            Some((h, p)) => t.ends_with(']') || (!h.is_empty() && !p.is_empty() && port(p)),
             None => true,
         };
-        let at = match rest[..end].rfind('@') {
+        let cut = end(rest);
+        let at = match rest[..cut].rfind('@') {
             Some(at) => Some(at),
-            None if end < rest.len() && !server(&rest[..end]) => rest.rfind('@'),
+            None if cut < rest.len() && !server(&rest[..cut]) => rest.rfind('@'),
             None => None,
         };
-        format!("{head}{}", at.map_or(rest, |at| &rest[at + 1..]))
+        let shown = at.map_or(rest, |at| &rest[at + 1..]);
+        // "me:pw" with no server after it: a sign-in cut short by a separator in it.
+        let host = &shown[..end(shown)];
+        match host.rsplit_once(':') {
+            Some((_, p)) if !host.ends_with(']') && !port(p) => HIDDEN.to_string(),
+            _ => format!("{head}{shown}"),
+        }
     };
-    s.split(';').map(one).collect::<Vec<_>>().join(";")
+    let parts: Vec<&str> = s.split(separates).collect();
+    let mut shown: Vec<String> = parts.iter().map(|p| one(p)).collect();
+    for (k, part) in parts.iter().enumerate() {
+        // An '@' with no scheme before it: the sign-in may have begun in the parts before, back
+        // to the last one with a scheme.
+        if !part.contains('@') || start(part).is_some() {
+            continue;
+        }
+        for j in (0..k).rev() {
+            if !parts[j].is_empty() {
+                shown[j] = HIDDEN.to_string();
+            }
+            if start(parts[j]).is_some() {
+                break;
+            }
+        }
+    }
+    let mut out = String::new();
+    let mut between = s.chars().filter(|&c| separates(c));
+    for part in shown {
+        out.push_str(&part);
+        out.extend(between.next());
+    }
+    out
 }
 
 /// A Wi-Fi band, from a channel's centre frequency in kHz.
