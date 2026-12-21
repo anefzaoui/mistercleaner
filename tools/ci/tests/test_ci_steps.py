@@ -134,8 +134,7 @@ class WindowsSevenJob(unittest.TestCase):
         # A release build drops what only debug builds call: SetupAPI imports that only the
         # --dump-icons switch uses went unseen (#107). After the steps that make the programs.
         job = self.job("windows-7")
-        check = ('"$py" -I tools/ci/win7_imports.py check "target/$TARGET/debug" '
-                 '"target/$TARGET/debug/deps" "target/$TARGET/debug/examples"')
+        check = '"$py" -I tools/ci/win7_imports.py check --deep "target/$TARGET/debug"'
         self.assertIn(check, job)
         for made in ("test --locked --workspace\n", "build --locked --workspace --bins\n"):
             self.assertIn(made, job[:job.index(check)])

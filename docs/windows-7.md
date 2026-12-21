@@ -56,8 +56,8 @@ faster. Less unused code is dropped then, so they import more than a full releas
 holds those imports too. To see what CI sees, build with `CARGO_PROFILE_RELEASE_LTO=off` and
 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`.
 
-CI checks the debug programs and the tests' programs too (`debug`, `debug/deps` and
-`debug/examples` in the target folder). They import more than the release programs: developer
+CI checks the debug programs and the tests' programs too (`check --deep` on the target's `debug`
+folder: every program below it). They import more than the release programs: developer
 switches such as `--dump-icons` are only in debug builds, and a release build drops their code with
 its imports. They run in the Windows 7 test machines, so Windows 7 must have those functions as
 well.
