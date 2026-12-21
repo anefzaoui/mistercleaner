@@ -1444,8 +1444,8 @@ fn piece_at(l: &Layout, p: Pos2) -> Option<usize> {
 /// What a menu item copied: the text, and what it was ("the row").
 type Copied = Option<(String, &'static str)>;
 
-/// The context menu at `menu.pos`, on `page` as shown in `orders`: returns it again while it stays open, and what an item
-/// copied.
+/// The context menu at `menu.pos`, on `page` as shown in `orders`: returns it again while it stays
+/// open, and what an item copied.
 fn context_menu(
     ui: &Ui,
     page: &Page,
