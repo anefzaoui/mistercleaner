@@ -2169,6 +2169,28 @@ fn restore_points() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
         .collect())
 }
 
+/// A Windows without System Restore (Server editions).
+fn no_system_restore() -> SysError {
+    SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore")
+}
+
+/// Why System Restore's list couldn't be read, as the engine reports it.
+fn list_error(e: mcl_sysinfo::os::WmiError) -> SysError {
+    use mcl_sysinfo::os::WmiError;
+    match e {
+        WmiError::Missing => no_system_restore(),
+        WmiError::Failed(code) => SysError::new(
+            ErrorKind::Other,
+            format!("System Restore's list {}", e.why()),
+        )
+        .with_code(i64::from(code)),
+        _ => SysError::new(
+            ErrorKind::Other,
+            format!("System Restore's list: {}", e.why()),
+        ),
+    }
+}
+
 // ---- Restore points: the helper ----
 //
 // `SRSetRestorePointW` needs its caller's COM security opened to the services System Restore
@@ -3134,24 +3156,7 @@ impl System for Win32System {
     // ---- Restore points ----
 
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
-        use mcl_sysinfo::os::WmiError;
         use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
-        let unsupported =
-            || SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore");
-        let listed = || {
-            restore_points().map_err(|e| match e {
-                WmiError::Missing => unsupported(),
-                WmiError::Failed(code) => SysError::new(
-                    ErrorKind::Other,
-                    format!("System Restore's list {}", e.why()),
-                )
-                .with_code(i64::from(code)),
-                _ => SysError::new(
-                    ErrorKind::Other,
-                    format!("System Restore's list: {}", e.why()),
-                ),
-            })
-        };
         let exe = self.helper.clone().ok_or_else(|| {
             SysError::new(ErrorKind::Other, "the restore point helper isn't known")
         })?;
@@ -3164,12 +3169,12 @@ impl System for Win32System {
                 text.pop();
             }
         }
-        let before = listed()?;
+        let before = restore_points().map_err(list_error)?;
         // The helper stays while its point is looked for (see `restore_point_main`): `_run` is
         // let go when this returns.
         let (answer, _run) = ask_helper(&exe, &text)?;
         let sequence = match answer {
-            Helper::Missing => return Err(unsupported()),
+            Helper::Missing => return Err(no_system_restore()),
             Helper::Refused(ERROR_SERVICE_DISABLED) => {
                 return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
                     .with_code(i64::from(ERROR_SERVICE_DISABLED)));
@@ -3187,7 +3192,7 @@ impl System for Win32System {
             &before,
             sequence,
             &text,
-            listed,
+            restore_points,
             RESTORE_POINT_LISTED,
             || std::thread::sleep(std::time::Duration::from_secs(2)),
         )
@@ -3204,7 +3209,7 @@ fn listed_in_time(
     before: &[Point],
     sequence: i64,
     text: &str,
-    mut listed: impl FnMut() -> SysResult<Vec<Point>>,
+    mut listed: impl FnMut() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError>,
     wait: std::time::Duration,
     mut pause: impl FnMut(),
 ) -> SysResult<RestorePoint> {
@@ -3214,7 +3219,8 @@ fn listed_in_time(
     let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
     let looked = std::time::Instant::now();
     loop {
-        if listed()?.iter().any(|(n, t)| new(*n) && t == text) {
+        let list = listed().map_err(list_error)?;
+        if list.iter().any(|(n, t)| new(*n) && t == text) {
             return Ok(RestorePoint {
                 sequence: sequence as u64,
             });

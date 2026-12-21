@@ -1113,17 +1113,48 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
             (ErrorKind::Other, RESTORE_POINT_NOT_LISTED)
         );
     }
-    // The list unreadable: that error, as it is.
-    let e = listed_in_time(
-        &before,
-        8,
-        text,
-        || Err(SysError::new(ErrorKind::AccessDenied, "denied")),
-        wait,
-        pause,
-    )
-    .unwrap_err();
-    assert_eq!(e.kind, ErrorKind::AccessDenied);
+}
+
+/// A list that can't be read fails the point at the first look, saying why: waiting wouldn't
+/// help.
+#[test]
+fn a_restore_point_list_that_cannot_be_read_fails_at_once() {
+    use super::listed_in_time;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let failed = 0x8004_1006_u32 as i32;
+    for (error, kind, code, detail) in [
+        (
+            WmiError::Missing,
+            ErrorKind::Unsupported,
+            None,
+            "no System Restore",
+        ),
+        (WmiError::Denied, ErrorKind::Other, None, "access denied"),
+        (
+            WmiError::Failed(failed),
+            ErrorKind::Other,
+            Some(i64::from(failed)),
+            "0x80041006",
+        ),
+    ] {
+        let mut looks = 0;
+        let e = listed_in_time(
+            &[],
+            8,
+            "Mister Cleaner: Test",
+            || {
+                looks += 1;
+                Err(error)
+            },
+            Duration::from_secs(60),
+            || panic!("waited after {error:?}"),
+        )
+        .unwrap_err();
+        assert_eq!((e.kind, e.code), (kind, code), "{e}");
+        assert!(e.detail.contains(detail), "{e}");
+        assert_eq!(looks, 1);
+    }
 }
 
 #[test]
