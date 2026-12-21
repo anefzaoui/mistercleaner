@@ -3170,7 +3170,8 @@ impl System for Win32System {
                 text.pop();
             }
         }
-        let before = restore_points().map_err(list_error)?;
+        let pause = || std::thread::sleep(std::time::Duration::from_secs(2));
+        let before = listed_before(restore_points, LISTED_BEFORE, pause)?;
         // The helper stays while its point is looked for (see `restore_point_main`): `_run` is
         // let go when this returns.
         let (answer, _run) = ask_helper(&exe, &text)?;
@@ -3195,8 +3196,25 @@ impl System for Win32System {
             &text,
             restore_points,
             RESTORE_POINT_LISTED,
-            || std::thread::sleep(std::time::Duration::from_secs(2)),
+            pause,
         )
+    }
+}
+
+/// System Restore's list from before a point is asked for, which the new one is told from: a read
+/// that times out (a disk busy with something else) is tried again for up to `wait`, `pause`
+/// between two; then, or for any other error, there is no list and no point is asked for.
+fn listed_before(
+    mut listed: impl FnMut() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError>,
+    wait: std::time::Duration,
+    mut pause: impl FnMut(),
+) -> SysResult<Vec<Point>> {
+    let looked = std::time::Instant::now();
+    loop {
+        match listed() {
+            Err(mcl_sysinfo::os::WmiError::TimedOut) if looked.elapsed() < wait => pause(),
+            got => return got.map_err(list_error),
+        }
     }
 }
 
@@ -3254,6 +3272,9 @@ pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore poin
 /// soon as the point is there. Its snapshot takes seconds on a fast disk; in a Windows 11 test
 /// machine on a slow one, asking for a point and seeing it listed took over three minutes.
 const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// How long the list from before a point is tried again for while its reads time out.
+const LISTED_BEFORE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The longest a read of the list is reckoned to take: connecting to WMI (two minutes at most,
 /// `WBEM_FLAG_CONNECT_USE_MAX_WAIT`), then its rows ([`super::wmi::WAIT`]). Starting the query

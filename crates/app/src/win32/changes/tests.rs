@@ -1291,6 +1291,53 @@ fn a_restore_point_gets_one_last_look_after_a_read_that_timed_out() {
     }
 }
 
+/// The list from before the point is asked for, which a new point is told from: a read that times
+/// out is tried again for a while, anything else fails at once, and there is no going on without
+/// the list.
+#[test]
+fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
+    use super::listed_before;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let minute = Duration::from_secs(60);
+    let there = vec![(7, "Windows Update".to_owned())];
+    let mut looks = 0;
+    let got = listed_before(
+        || {
+            looks += 1;
+            if looks < 3 {
+                Err(WmiError::TimedOut)
+            } else {
+                Ok(there.clone())
+            }
+        },
+        minute,
+        || {},
+    );
+    assert_eq!(got, Ok(there.clone()));
+    assert_eq!(looks, 3);
+    // Timed out until its time is over: that error, never an empty list.
+    let mut looks = 0;
+    let e = listed_before(
+        || {
+            looks += 1;
+            assert!(looks <= 100, "still looking after its time");
+            std::thread::sleep(Duration::from_millis(10));
+            Err(WmiError::TimedOut)
+        },
+        Duration::from_millis(60),
+        || {},
+    )
+    .unwrap_err();
+    assert_eq!(e, super::list_error(WmiError::TimedOut));
+    assert!(looks > 1, "not tried again");
+    // Anything else: at once.
+    for error in [WmiError::Missing, WmiError::Denied, WmiError::Failed(5)] {
+        let e = listed_before(|| Err(error), minute, || panic!("waited after {error:?}"));
+        assert_eq!(e, Err(super::list_error(error)));
+    }
+}
+
 #[test]
 fn the_restore_point_helpers_line_is_read_strictly() {
     use super::Helper;
