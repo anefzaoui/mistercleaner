@@ -251,6 +251,12 @@ fn a_slow_disk_slows_only_the_logs_thread() {
 fn a_full_queue_drops_lines_and_says_how_many() {
     let disk = Held::new(false);
     let log = disk.log(8);
+    // The log's thread holds a line of its own at the disk before the others are logged, so no
+    // place in the queue frees up meanwhile. (It could take "line 0" as late as just before
+    // "line 99": that line then found a place and took the count with it, rightly, and none was
+    // left for "after", #105. The next test has that case.)
+    log.clone().write_all(b"first\n").unwrap();
+    disk.until_held();
     let took = log_from_another_thread(&log, 100);
     assert!(took < Duration::from_secs(1), "{took:?}");
     assert!(!log.flush_within(Duration::from_millis(50)), "still held");
@@ -263,36 +269,17 @@ fn a_full_queue_drops_lines_and_says_how_many() {
     assert!(log.shared.done.wait_for(waited, deadline));
     writeln!(log.clone(), "after").unwrap();
     assert!(log.flush_within(Duration::from_secs(5)));
-    let text = disk.text();
-    let lines: Vec<&str> = text.lines().collect();
-    // The lines that fit, in order, each count before the line that came after its gap, and the
-    // line logged after: every line logged is either written or counted.
-    assert_eq!(lines.last(), Some(&"after"), "{lines:?}");
-    let (mut kept, mut dropped, mut next) = (0, 0, 0);
-    for l in &lines[..lines.len() - 1] {
-        if let Some(k) = l.strip_prefix("line ") {
-            let k: usize = k.parse().unwrap();
-            assert!(k >= next, "out of order: {lines:?}");
-            (kept, next) = (kept + 1, k + 1);
-        } else {
-            dropped += dropped_in(l).unwrap_or_else(|| panic!("{l}"));
-        }
-    }
-    assert!(
-        kept <= 9,
-        "the queue's 8 and the one being written: {lines:?}"
-    );
-    assert_eq!(kept + dropped, 100, "{lines:?}");
-    assert!(
-        dropped_in(lines[lines.len() - 2]).is_some(),
-        "the count comes before the next line: {lines:?}"
-    );
+    // The line being written and the queue's 8, in order, the count, and the line logged after.
+    let mut want = vec!["first".to_owned()];
+    want.extend((0..8).map(|k| format!("line {k}")));
+    want.extend(["(92 dropped)".to_owned(), "after".to_owned()]);
+    assert_eq!(kept_and_dropped(&disk.text()), want);
     // Memory kept them all.
     let recent = log.recent();
-    assert_eq!(recent.len(), 101);
+    assert_eq!(recent.len(), 102);
     assert_eq!(
-        (recent[0].as_str(), recent[100].as_str()),
-        ("line 0", "after")
+        (recent[0].as_str(), recent[101].as_str()),
+        ("first", "after")
     );
 }
 
