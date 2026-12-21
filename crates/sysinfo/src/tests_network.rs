@@ -546,7 +546,7 @@ fn signed_in(address: &str) -> String {
 
 /// A proxy setting can hold a name and a password: they are never shown, even unmasked.
 #[test]
-fn a_proxys_sign_in_is_left_out() {
+fn the_sign_in_of_a_proxy_is_left_out() {
     for (raw, want) in [
         ("proxy.example:8080", "proxy.example:8080"),
         ("<me>@proxy.example:8080", "proxy.example:8080"),
@@ -608,7 +608,7 @@ fn wifi_numbers_read_as_people_know_them() {
     assert_eq!(sec(true, 77), "unknown (77)");
     assert_eq!(cipher(4), Some("AES (CCMP)"));
     assert_eq!(cipher(9), Some("AES-256 (GCMP)"));
-    assert_eq!(ssid("Caf\u{e9}".as_bytes()).as_deref(), Some("Caf\u{e9}"));
+    assert_eq!(ssid("Café".as_bytes()).as_deref(), Some("Café"));
     assert_eq!(ssid(&[]), None);
 }
 
