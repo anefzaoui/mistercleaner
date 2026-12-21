@@ -785,6 +785,52 @@ mod tests {
         unseen(&s);
     }
 
+    /// System Info with nothing of its own read yet and quiet live values.
+    #[cfg(windows)]
+    fn quiet_state() -> State {
+        State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+            },
+            ..State::default()
+        }
+    }
+
+    /// Draws page `id` until a new live sample does or doesn't carry the network's facts.
+    #[cfg(windows)]
+    fn draw_until_sampled(st: &mut State, ctx: &egui::Context, id: &str, network: bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        let from = st.live.latest().0;
+        loop {
+            st.page(ctx, id);
+            let (n, l) = st.live.latest();
+            // The one under way when the page changed may still be the last page's.
+            if n > from + 1 && l.is_some_and(|l| l.network.is_some() == network) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "{id}: no sample with network = {network}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The network's facts are sampled while its page is drawn, and only then.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_is_sampled_only_while_its_page_shows() {
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        draw_until_sampled(&mut st, &ctx, "ram", false);
+        unseen(&st.live);
+    }
+
     /// After [`MAX_FAILURES`] panics the reader isn't started again.
     #[test]
     fn a_live_reader_that_always_panics_is_given_up() {
