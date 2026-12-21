@@ -926,6 +926,30 @@ fn wifi_says_why_it_has_no_details() {
     }
 }
 
+/// With no server set, a script or automatic detection can still choose a proxy: the row
+/// doesn't say it connects directly then.
+#[test]
+fn your_proxy_says_what_is_set() {
+    let row = |detect: bool, script: Option<&str>| {
+        let mut s = Reader::new(pc()).sample(Duration::ZERO);
+        Arc::get_mut(&mut s.slow).unwrap().user_proxy = Some(Proxy {
+            detect,
+            script: script.map(str::to_string),
+            ..Proxy::default()
+        });
+        let p = page(Got::Read(&s), None);
+        value(section(&p, "Proxy"), "Your proxy").to_string()
+    };
+    let script = Some("http://one.example/p.pac");
+    assert_eq!(row(false, None), "none: connects directly");
+    assert_eq!(row(true, None), "none fixed: automatic detection decides");
+    assert_eq!(row(false, script), "none fixed: the proxy script decides");
+    assert_eq!(
+        row(true, script),
+        "none fixed: automatic detection, then the proxy script decide"
+    );
+}
+
 /// Connected adapters come first and open, the one Windows prefers on top; the rest wait folded
 /// under a count, a disabled one with them.
 #[test]

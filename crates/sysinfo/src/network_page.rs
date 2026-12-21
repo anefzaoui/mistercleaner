@@ -171,7 +171,15 @@ fn proxies(s: &Snapshot) -> Section {
         None => Row::missing(label, NOT_TOLD),
         Some(p) => match &p.server {
             Some(v) => Row::new(label, without_sign_in(v)).private_as(hidden(hosts(v))),
-            None => Row::new(label, "none: connects directly"),
+            None => Row::new(
+                label,
+                match (p.detect, p.script.is_some()) {
+                    (false, false) => "none: connects directly",
+                    (true, false) => "none fixed: automatic detection decides",
+                    (false, true) => "none fixed: the proxy script decides",
+                    (true, true) => "none fixed: automatic detection, then the proxy script decide",
+                },
+            ),
         },
     };
     let bypass = |label: &str, p: &Option<Proxy>| {
