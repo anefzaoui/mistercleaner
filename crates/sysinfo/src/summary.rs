@@ -387,6 +387,7 @@ pub fn page(b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Page {
                 .into_iter()
                 .map(|r| Item::Row(r.link(*id)))
                 .collect(),
+            ..Section::default()
         })
         .collect();
     // A laptop's battery: no category of its own yet.
