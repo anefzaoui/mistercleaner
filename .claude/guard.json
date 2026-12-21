@@ -1,0 +1,30 @@
+{
+  "workspace": null,
+  "protected": [
+    ".claude/hooks/**",
+    ".claude/settings*.json",
+    ".claude/guard*.json",
+    ".claude/skills/verify/**",
+    ".github/workflows/**",
+    ".github/actions/**",
+    ".github/codeql/**",
+    ".github/rulebook/**",
+    ".github/pr-description.json",
+    ".github/CODEOWNERS",
+    "REVIEW.md",
+    "tools/ci/**"
+  ],
+  "secrets": [
+    ".env",
+    ".env.*",
+    "**/.env",
+    "**/.env.*",
+    "k/**",
+    "~/.ssh/**",
+    "~/.aws/**",
+    "~/.config/gh/hosts.yml",
+    "~/.netrc",
+    "~/.git-credentials"
+  ],
+  "allow": []
+}

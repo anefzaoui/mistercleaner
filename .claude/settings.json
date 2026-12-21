@@ -1,0 +1,88 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(//**/.env)",
+      "Read(//**/.env.*)",
+      "Read(/k/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(~/.netrc)",
+      "Read(~/.git-credentials)",
+      "Bash(git stash)",
+      "Bash(git stash pop*)",
+      "Bash(git stash push*)",
+      "Bash(git stash apply*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash clear*)",
+      "Bash(git stash save*)",
+      "Bash(git stash -*)",
+      "Bash(git reset --hard*)",
+      "Bash(git clean -f*)",
+      "Bash(git clean -df*)",
+      "Bash(git clean -xf*)",
+      "Bash(git clean -xdf*)",
+      "Bash(git clean -dxf*)",
+      "Bash(git checkout .)",
+      "Bash(git checkout -- *)",
+      "Bash(git restore .)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(gh pr merge * --admin*)",
+      "Bash(gh pr merge * --auto*)",
+      "Bash(gh api */merge)",
+      "Bash(gh api */merge *)",
+      "PowerShell(git stash)",
+      "PowerShell(git stash pop*)",
+      "PowerShell(git stash push*)",
+      "PowerShell(git stash apply*)",
+      "PowerShell(git stash drop*)",
+      "PowerShell(git stash clear*)",
+      "PowerShell(git stash save*)",
+      "PowerShell(git stash -*)",
+      "PowerShell(git reset --hard*)",
+      "PowerShell(git clean -f*)",
+      "PowerShell(git clean -df*)",
+      "PowerShell(git clean -xf*)",
+      "PowerShell(git clean -xdf*)",
+      "PowerShell(git clean -dxf*)",
+      "PowerShell(git checkout .)",
+      "PowerShell(git checkout -- *)",
+      "PowerShell(git restore .)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
+      "PowerShell(gh pr merge * --admin*)",
+      "PowerShell(gh pr merge * --auto*)",
+      "PowerShell(gh api */merge)",
+      "PowerShell(gh api */merge *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.sh\" ]; then set -- --session; . \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.sh\"; else echo \"guard: .claude/hooks/guard.sh is missing\" >&2; exit 1; fi",
+            "timeout": 15,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|mcp__.*(merge_pull_request|auto_?merge).*)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -f \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.sh\" ]; then set -- --hook; . \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.sh\"; else echo \"guard: .claude/hooks/guard.sh is missing\" >&2; exit 1; fi",
+            "timeout": 15,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ]
+  }
+}
