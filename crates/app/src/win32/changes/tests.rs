@@ -1108,10 +1108,8 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
         vec![(7, "Windows Update".to_owned()), (8, "other".to_owned())],
     ] {
         let e = listed_in_time(&before, 8, text, || Ok(list.clone()), wait, pause).unwrap_err();
-        assert_eq!(
-            (e.kind, e.detail.as_str()),
-            (ErrorKind::Other, RESTORE_POINT_NOT_LISTED)
-        );
+        assert_eq!(e.kind, ErrorKind::Other);
+        assert!(e.detail.starts_with(RESTORE_POINT_NOT_LISTED), "{e}");
     }
 }
 
@@ -1168,10 +1166,8 @@ fn restore_point_list_reads_that_time_out_never_outlast_the_wait() {
         || {},
     )
     .unwrap_err();
-    assert_eq!(
-        (e.kind, e.detail.as_str()),
-        (ErrorKind::Other, RESTORE_POINT_NOT_LISTED)
-    );
+    assert_eq!(e.kind, ErrorKind::Other);
+    assert!(e.detail.starts_with(RESTORE_POINT_NOT_LISTED), "{e}");
     assert!(started.elapsed() >= wait, "gave up early");
     // Timed out once, then refused: refused.
     let mut looks = 0;
@@ -1336,6 +1332,42 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
         let e = listed_before(|| Err(error), minute, || panic!("waited after {error:?}"));
         assert_eq!(e, Err(super::list_error(error)));
     }
+}
+
+/// A new number not listed in time is named, so the journal says which point to look for.
+#[test]
+fn a_restore_point_not_listed_in_time_is_named() {
+    let e = super::listed_in_time(
+        &[],
+        8,
+        "Mister Cleaner: Test",
+        || Ok(Vec::new()),
+        std::time::Duration::ZERO,
+        || {},
+    )
+    .unwrap_err();
+    assert_eq!(
+        e.detail,
+        "Windows didn't list the restore point in time (its number: 8)"
+    );
+}
+
+/// What the log says of a wait's reads: how many, how many timed out, the longest.
+#[test]
+fn the_reads_of_the_restore_point_list_are_counted() {
+    use super::Reads;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let mut reads = Reads::default();
+    assert_eq!(reads.read(|| Ok(Vec::new())), Ok(Vec::new()));
+    let slow = || {
+        std::thread::sleep(Duration::from_millis(20));
+        Err(WmiError::TimedOut)
+    };
+    assert_eq!(reads.read(slow), Err(WmiError::TimedOut));
+    assert_eq!(reads.read(|| Err(WmiError::Denied)), Err(WmiError::Denied));
+    assert_eq!((reads.count, reads.timed_out), (3, 1));
+    assert!(reads.longest >= Duration::from_millis(20), "{reads:?}");
 }
 
 #[test]

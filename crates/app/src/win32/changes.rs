@@ -3171,10 +3171,31 @@ impl System for Win32System {
             }
         }
         let pause = || std::thread::sleep(std::time::Duration::from_secs(2));
-        let before = listed_before(restore_points, LISTED_BEFORE, pause)?;
+        let mut reads = Reads::default();
+        let started = std::time::Instant::now();
+        let before = listed_before(|| reads.read(restore_points), LISTED_BEFORE, pause);
+        tracing::info!(
+            "restore point: the list from before {} in {:.1?} ({} reads, {} timed out, longest {:.1?})",
+            if before.is_ok() { "read" } else { "not read" },
+            started.elapsed(),
+            reads.count,
+            reads.timed_out,
+            reads.longest
+        );
+        let before = before?;
         // The helper stays while its point is looked for (see `restore_point_main`): `_run` is
         // let go when this returns.
-        let (answer, _run) = ask_helper(&exe, &text)?;
+        let started = std::time::Instant::now();
+        let asked = ask_helper(&exe, &text);
+        tracing::info!(
+            "restore point: the helper {} after {:.1?}",
+            match &asked {
+                Ok((answer, _)) => format!("answered \"{}\"", answer.line()),
+                Err(e) => format!("failed ({})", e.log_form()),
+            },
+            started.elapsed()
+        );
+        let (answer, _run) = asked?;
         let sequence = match answer {
             Helper::Missing => return Err(no_system_restore()),
             Helper::Refused(ERROR_SERVICE_DISABLED) => {
@@ -3190,14 +3211,29 @@ impl System for Win32System {
             Helper::Begun { sequence, .. } => sequence,
         };
         // Made: listed now, not before, with this description.
-        listed_in_time(
+        let mut reads = Reads::default();
+        let started = std::time::Instant::now();
+        let made = listed_in_time(
             &before,
             sequence,
             &text,
-            restore_points,
+            || reads.read(restore_points),
             RESTORE_POINT_LISTED,
             pause,
-        )
+        );
+        tracing::info!(
+            "restore point {sequence}: {} after a wait of {:.1?} ({} reads, {} timed out, longest {:.1?})",
+            if made.is_ok() {
+                "listed"
+            } else {
+                "not reported as made"
+            },
+            started.elapsed(),
+            reads.count,
+            reads.timed_out,
+            reads.longest
+        );
+        made
     }
 }
 
@@ -3215,6 +3251,29 @@ fn listed_before(
             Err(mcl_sysinfo::os::WmiError::TimedOut) if looked.elapsed() < wait => pause(),
             got => return got.map_err(list_error),
         }
+    }
+}
+
+/// The reads of System Restore's list in one wait, for the log.
+#[derive(Debug, Default)]
+struct Reads {
+    count: u32,
+    timed_out: u32,
+    longest: std::time::Duration,
+}
+
+impl Reads {
+    /// One read by `list`, counted.
+    fn read(
+        &mut self,
+        list: impl FnOnce() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError>,
+    ) -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
+        let started = std::time::Instant::now();
+        let got = list();
+        self.count += 1;
+        self.timed_out += u32::from(got == Err(mcl_sysinfo::os::WmiError::TimedOut));
+        self.longest = self.longest.max(started.elapsed());
+        got
     }
 }
 
@@ -3253,7 +3312,10 @@ fn listed_in_time(
             });
         }
         if last || (looked.elapsed() >= wait && !timed_out) {
-            return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_NOT_LISTED));
+            return Err(SysError::new(
+                ErrorKind::Other,
+                format!("{RESTORE_POINT_NOT_LISTED} (its number: {sequence})"),
+            ));
         }
         last = looked.elapsed() >= wait;
         pause();
@@ -3264,8 +3326,8 @@ fn listed_in_time(
 /// point already listed) is reported with.
 pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows one a day";
 
-/// What a restore point Windows numbered but didn't list in time is reported with (Windows 7
-/// has no daily limit; a slow disk may take minutes).
+/// What a restore point Windows numbered but didn't list in time is reported with, its number
+/// after it (Windows 7 has no daily limit; a slow disk may take minutes).
 pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore point in time";
 
 /// How long a restore point Windows made is waited for in its list, at most: the wait ends as
