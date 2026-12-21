@@ -702,10 +702,9 @@ fn changes_settle_before_they_are_written() {
     }
     // Written by itself once quiet, without a flush: the last change, in far fewer writes than
     // changes (one, unless a busy computer held this thread for a whole second between two).
+    // The saver says when it is done: the file shows the change before the write is counted.
     let deadline = Instant::now() + Duration::from_secs(60);
-    while section_in(&p) != n(19) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(s.saver.wait_until_idle(deadline), "never written");
     assert_eq!(section_in(&p), n(19));
     assert!((1..20).contains(&s.writes()), "{}", s.writes());
 }

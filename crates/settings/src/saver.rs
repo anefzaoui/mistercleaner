@@ -131,6 +131,21 @@ impl Saver {
         true
     }
 
+    /// Wait until `deadline` for everything handed over to be written and counted. Unlike
+    /// [`Saver::flush`], it doesn't ask for the write: the thread writes when it is due.
+    #[cfg(test)]
+    pub(crate) fn wait_until_idle(&self, deadline: Instant) -> bool {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let busy = |s: &mut State| s.waiting.is_some() || s.writing;
+        let (state, waited) = self
+            .shared
+            .cv
+            .wait_timeout_while(lock(&self.shared.state), left, busy)
+            .unwrap_or_else(|e| e.into_inner());
+        drop(state);
+        !waited.timed_out()
+    }
+
     /// Write what is waiting (until `deadline`), then end the thread once it has nothing left.
     pub(crate) fn stop(&self, deadline: Instant) {
         self.flush(Some(deadline));
