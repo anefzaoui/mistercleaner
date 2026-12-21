@@ -2,10 +2,15 @@
   "permissions": {
     "deny": [
       "Read(//**/.env)",
-      "Read(//**/.env.local)",
+      "Read(//**/.env.[!est]*)",
+      "Read(//**/.env.e[!x]*)",
+      "Read(//**/.env.s[!a]*)",
+      "Read(//**/.env.t[!e]*)",
+      "Read(//**/.env.te[!m]*)",
       "Read(//**/.env.*.local)",
+      "Read(//**/.env.local)",
       "Read(//**/.env.development)",
-      "Read(//**/.env.production)",
+      "Read(//**/.env.prod*)",
       "Read(//**/.env.staging)",
       "Read(//**/.env.test)",
       "Read(/k/**)",
