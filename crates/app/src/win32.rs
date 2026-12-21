@@ -12,6 +12,9 @@ use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORY
 /// (`win32/changes.rs`), part of this module.
 pub mod changes;
 
+/// What System Info's Network page asks Windows (#77), in a file of its own too.
+pub mod network;
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
