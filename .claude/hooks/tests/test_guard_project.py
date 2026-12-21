@@ -138,7 +138,23 @@ REFUSED_BASH = [
     ("rm -rf D:/code/mistercleaner/.claude", "protected-path"),
     ("rm -rf /d/code/mistercleaner/.github/", "protected-path"),
     ("rm -rf D:/code/mistercleaner/.git", "root-delete"), ("mv .git E:/build/git", "root-delete"),
-    ("mv .github E:/build/x", "protected-path"), ("cp -r E:/build/x .github", "protected-path"),
+    ("mv .github E:/build/x", "protected-path"), ("cp -r E:/build/x/. .github", "protected-path"),
+    ("cp -r E:/build/x/* .github/", "protected-path"), ("cp -rT E:/build/x .github", "protected-path"),
+    ("cp -r E:/build/ci tools/", "protected-path"), ("cp -r E:/build/.github .", "protected-path"),
+    ("mv E:/build/ci tools/", "protected-path"), ("mv tools E:/build/x", "protected-path"),
+    ("rm -rf D:/code/mistercleaner/tools", "protected-path"),
+    # A word that is another option's value lifts nothing.
+    ("gh pr merge 12 --merge --subject -h", "merge"), ("gh pr merge 12 --merge -t --help", "merge"),
+    ("gh pr merge 12 --merge --help", "merge"), ("gh pr merge -b -h 12", "merge"),
+    ("gh pr --merge=true merge 12", "merge"), ("gh pr -t x merge 12", "merge"),
+    ("gh api -X GET -X PUT repos/o/r/pulls/12/merge", "merge"),
+    ("gh api -H -X=GET -X PUT repos/o/r/pulls/12/merge", "merge"),
+    ("gh api repos/o/r/merges -f base=main -q --method=GET", "merge"),
+    ("env -u --help", "env-dump"), ("env -u --version", "env-dump"),
+    ("git clean -f -e -n", "discard-work"), ("git clean -fd --exclude -n", "discard-work"),
+    ("git clean -f -- -n", "discard-work"), ("git restore -- --staged", "discard-work"),
+    ("git restore -s --staged a.rs", "discard-work"), ("pkill node -p", "kill-by-name"),
+    ("git checkout --ours crates/a.rs", "discard-work"),
     ("cp E:/build/REVIEW.md .", "protected-path"), ("git mv .github old", "protected-path"),
     ("git rm -r tools", "protected-path"),
     ("gh -R o/r pr merge 12 --auto", "merge"),
@@ -181,7 +197,8 @@ REFUSED_POWERSHELL = [
     ("Remove-Item -Recurse -Force .github", "relative-delete"),
     ("Remove-Item D:\\code\\mistercleaner\\.github -Recurse", "protected-path"),
     ("Move-Item .claude E:\\build\\x", "protected-path"), ("Rename-Item .github old", "protected-path"),
-    ("Copy-Item E:\\build\\x .github -Recurse -Force", "protected-path"),
+    ("Copy-Item E:\\build\\x\\* .github -Recurse -Force", "protected-path"),
+    ("Copy-Item E:\\build\\ci tools -Recurse", "protected-path"),
 ]
 
 ALLOWED_BASH = [
@@ -212,7 +229,10 @@ ALLOWED_BASH = [
     "rm -rf E:/build/tmp/lane-1", "rm -f '/e/build/tmp/a b.log'", "rmdir E:/build/tmp/lane-1",
     "taskkill //PID 4242 //F", "ps -W | head", "sleep 5 && gh pr checks 12 || true",
     "for f in changes/*.md; do head -1 \"$f\"; done", "[ -f a ] && { cat a; } || echo none",
-    "gh pr merge --help", "gh pr merge 12 -h", "gh api repos/o/r/pulls/12/merge",
+    "gh pr merge --help", "gh pr merge 12 -h", "gh pr merge -h 12", "gh help pr merge",
+    "env --help", "git clean -n", "git clean -nfd", "git restore --staged a.rs", "pkill -P 4242",
+    "cp -r E:/build/win8 tools/", "cp -r E:/build/x .github", "cp -a E:/build/win8 E:/build/b tools",
+    "mv E:/build/win8 tools/", "gh api repos/o/r/pulls/12/merge",
     "gh api -X GET repos/o/r/pulls/12/merge --silent && echo merged",
     "cat .env.example", "cp .env.example E:/build/tmp/env",
     "find crates -name '*.rs' -exec grep -l rm {} \\;", "find . -name '*.md' | xargs grep -l 'rm '",
@@ -245,6 +265,7 @@ ALLOWED_POWERSHELL = [
     "Remove-Item \\tmp\\lane-1\\b.log", "Remove-Item @('E:\\build\\a.log', 'E:\\build\\b.log')",
     "Start-Process E:\\build\\x.exe -ArgumentList '--section','health' -WindowStyle Hidden",
     "powershell -NoProfile -File tools/dev/shot.ps1 -Section health", "Get-Content .env.example",
+    "Copy-Item E:\\build\\win8 tools -Recurse -Force", "Move-Item E:\\build\\win8 tools",
     "try { gh pr checks 12 } catch { Write-Output $_ }", "$h = @{ a = 1; b = 'x' }",
 ]
 
@@ -282,6 +303,51 @@ class Commands(unittest.TestCase):
                     ("git checkout main", folder, None), ("git checkout -b crates", folder, None)):
                 with self.subTest(command=command):
                     self.assertEqual(judge("Bash", command, cwd=cwd), expected)
+
+    def test_a_folder_copied_to_a_name_that_is_not_there_brings_its_content(self):
+        with tempfile.TemporaryDirectory(prefix="guard-copy-") as tmp:
+            top = Path(tmp).resolve()
+            (top / ".git").mkdir()
+            for command in ("cp -r E:/build/x tools", "mv E:/build/x tools"):
+                with self.subTest(command=command):
+                    self.assertEqual(judge("Bash", command, cwd=str(top)), "protected-path")
+            (top / "tools").mkdir()
+            self.assertIsNone(judge("Bash", "cp -r E:/build/x tools", cwd=str(top)))
+
+    def test_choosing_a_side_of_a_conflict(self):
+        """git checkout --ours/--theirs <file>, in a checkout and in a worktree of it."""
+        with tempfile.TemporaryDirectory(prefix="guard-merge-") as tmp:
+            top = Path(tmp).resolve()
+            lane = top / "main" / ".git" / "worktrees" / "lane"
+            lane.mkdir(parents=True)
+            for folder in ("main", "lane"):
+                (top / folder / "docs").mkdir(parents=True)
+                (top / folder / "docs" / "a.md").write_text("", encoding="utf-8")
+            (top / "lane" / ".git").write_text(f"gitdir: {lane.as_posix()}\n", encoding="utf-8")
+            pick = "git checkout --ours docs/a.md"
+            for folder, git in (("main", top / "main" / ".git"), ("lane", lane)):
+                cwd = str(top / folder)
+                with self.subTest(folder=folder):
+                    self.assertEqual(judge("Bash", pick, cwd=cwd), "discard-work")
+                    for state in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge"):
+                        (git / state).write_text("", encoding="utf-8")
+                        self.assertIsNone(judge("Bash", pick, cwd=cwd), state)
+                        (git / state).unlink()
+                    (git / "MERGE_HEAD").write_text("", encoding="utf-8")
+                    for command, expected in (
+                            ("git checkout --theirs -- docs/a.md b.md", None),
+                            (f"git -C {(top / folder).as_posix()} checkout --theirs docs/a.md", None),
+                            ("git checkout --ours REVIEW.md", "protected-path"),
+                            ("git checkout --theirs -- docs/a.md .github/workflows/ci.yml", "protected-path"),
+                            ("git checkout --ours .", "discard-work"), ("git checkout --ours docs", "discard-work"),
+                            ("git checkout --ours -- 'docs/*'", "discard-work"),
+                            ("git checkout --ours :/", "discard-work"), ("git checkout --ours", "discard-work"),
+                            ("git checkout --ours $file", "discard-work"),
+                            ("git checkout -f --ours docs/a.md", "discard-work"),
+                            ("git checkout docs/a.md", "discard-work"),
+                            ("git checkout -- docs/a.md --ours", "discard-work")):
+                        self.assertEqual(judge("Bash", command, cwd=cwd), expected, command)
+                    (git / "MERGE_HEAD").unlink()
 
     def test_ordinary_bash_passes(self):
         self.each("Bash", [(c, None) for c in ALLOWED_BASH])
@@ -621,6 +687,30 @@ class Setup(unittest.TestCase):
                 continue
             for c in commands:
                 self.assertFalse(fnmatch.fnmatchcase(c, pattern), f"{r} stops: {c}")
+
+    def test_the_read_rules_cover_env_files_and_spare_the_examples(self):
+        """Judged by git, since Claude Code reads these patterns with gitignore's syntax."""
+        rules = [r[len("Read(/"):-1] for r in self.settings["permissions"]["deny"] if r.startswith("Read(//")]
+        with tempfile.TemporaryDirectory(prefix="guard-ignore-") as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True, capture_output=True)
+            (Path(tmp) / ".git" / "info" / "exclude").write_text("\n".join(rules) + "\n", encoding="utf-8")
+            for name, denied in [(n, True) for n in (
+                    ".env", ".env.local", ".env.prod", ".env.production", ".env.backup", ".env.bak",
+                    ".env.old", ".env.1", ".env.development", ".env.staging", ".env.test", ".env.stg",
+                    ".env.enc", ".env.example.local", ".env.secrets")] + [(n, False) for n in (
+                    ".env.example", ".env.sample", ".env.template", ".envrc", "env.rs")]:
+                for path in (name, "a/b/" + name):
+                    run = subprocess.run(["git", "-C", tmp, "check-ignore", "-q", path], capture_output=True)
+                    with self.subTest(path=path):
+                        self.assertEqual(run.returncode, 0 if denied else 1)
+
+    def test_what_no_setting_lifts_is_not_listed_as_liftable(self):
+        page = (HOOKS / "README.md").read_text(encoding="utf-8")
+        rows = [r for r in page.splitlines() if "too long to judge" in r]
+        self.assertEqual(len(rows), 1)
+        self.assertIn("No setting allows them", rows[0])
+        with mock.patch.object(guard, "BUDGET", -1):
+            self.assertEqual(judge("Bash", "echo a", allow=["too-long"]), "too-long")
 
     def test_no_hook_runs_when_an_agent_stops(self):
         self.assertEqual(sorted(self.settings["hooks"]), ["PreToolUse", "SessionStart"])
