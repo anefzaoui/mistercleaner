@@ -374,6 +374,36 @@ fn route(d: &str, prefix: u8, gateway: &str, metric: u32, origin: i32) -> Route 
     }
 }
 
+/// The tables sort by number: every cell of a column of numbers, and every address and
+/// interface, has the number it sorts by.
+#[test]
+fn every_number_in_a_table_has_its_sort_key() {
+    let p = first(pc());
+    let mut seen = 0;
+    for sec in &p.sections {
+        for item in &sec.items {
+            let Item::Table(t) = item else { continue };
+            for (c, col) in t.columns.iter().enumerate() {
+                if col.right
+                    || ["Destination", "Gateway", "Address", "Interface"]
+                        .contains(&col.title.as_str())
+                {
+                    for r in 0..t.rows.len() {
+                        assert!(
+                            t.sort_key(r, c).is_some(),
+                            "{}: {} {r}",
+                            sec.title,
+                            col.title
+                        );
+                        seen += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(seen > 0);
+}
+
 /// Windows says "manual" (0) of its own routes too: they aren't shown as set by hand.
 #[test]
 fn a_route_says_who_made_it() {
