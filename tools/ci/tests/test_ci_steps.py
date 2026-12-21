@@ -141,6 +141,50 @@ class WindowsSevenJob(unittest.TestCase):
         self.assertRegex(self.job("ci-ok"), r"needs: \[[^\]]*\bwindows-7\b[^\]]*\bwindows-link\b")
 
 
+POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
+
+
+@unittest.skipIf(POWERSHELL is None, "no PowerShell here (GitHub's runners have it)")
+class Nasm(unittest.TestCase):
+    """The NASM action's step, run with a stand-in for the download (and for Chocolatey, which it
+    must not ask): only the pinned file is ever used."""
+
+    def step(self, download: str) -> tuple[subprocess.CompletedProcess, str]:
+        """The step's result, and what it put on the later steps' PATH."""
+        action = (REPO / ".github/actions/nasm/action.yml").read_text(encoding="utf-8")
+        block, = run_blocks(action)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "path.txt")
+            Path(tmp, "step.ps1").write_text(block, encoding="utf-8")
+            script = Path(tmp, "run.ps1")
+            # The error's own text on the output: PowerShell wraps the one it prints itself.
+            script.write_text("function Invoke-WebRequest { param($Uri, $OutFile, $MaximumRetryCount, "
+                              "$RetryIntervalSec, $TimeoutSec) " + download + " }\n"
+                              "function choco { $global:LASTEXITCODE = 0 }\n"
+                              "try { . (Join-Path $PSScriptRoot 'step.ps1') }\n"
+                              "catch { [Console]::Out.WriteLine($_.Exception.Message); exit 1 }\n",
+                              encoding="utf-8")
+            done = subprocess.run(
+                [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(script)],
+                env=dict(os.environ, RUNNER_TEMP=tmp, GITHUB_PATH=str(path)),
+                capture_output=True, text=True, timeout=120,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return done, path.read_text(encoding="utf-8") if path.exists() else ""
+
+    def test_a_failed_download_fails_the_step_and_says_so(self):
+        done, path = self.step("throw 'nasm.us is down'")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("couldn't be downloaded", done.stdout)
+        self.assertEqual(path, "")
+
+    def test_another_file_fails_the_step(self):
+        done, path = self.step("Set-Content -Path $OutFile -Value 'not NASM'")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("expected 3ee4782247bcb874", done.stdout)
+        self.assertEqual(path, "")
+
+
 def git_bash() -> str | None:
     """bash as `shell: bash` runs it: on Windows Git for Windows' own, never the launcher of the
     Windows Subsystem for Linux in the Windows folder."""
