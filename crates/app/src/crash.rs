@@ -75,10 +75,10 @@ pub fn start(data: &Path, dark: bool) -> bool {
         tracing::warn!("crash reports are off: their folder can't be made ({e})");
         return false;
     }
-    let exe = match std::env::current_exe() {
+    let exe = match crate::win32::own::to_start() {
         Ok(exe) => exe,
-        Err(e) => {
-            tracing::warn!("crash reports are off: the program's path isn't known ({e})");
+        Err(why) => {
+            tracing::warn!("crash reports are off for this run: {why}");
             return false;
         }
     };
