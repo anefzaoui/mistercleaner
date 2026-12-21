@@ -1237,6 +1237,21 @@ fn a_restore_point_list_that_cannot_be_read_fails_at_once() {
     }
 }
 
+/// Windows drops a point whose helper has ended before its snapshot is done, so the helper stays
+/// longer than its point can be waited for: the whole wait, then two slow reads of the list (the
+/// one running as the wait ends and the last look after it).
+#[test]
+fn the_restore_point_helper_outlasts_the_wait_for_its_point() {
+    use super::{HELPER_LINGER, RESTORE_POINT_LISTED, SLOW_READ};
+    use std::time::Duration;
+    assert!(RESTORE_POINT_LISTED >= Duration::from_secs(10 * 60));
+    let longest = RESTORE_POINT_LISTED + 2 * SLOW_READ;
+    assert!(
+        HELPER_LINGER > longest,
+        "the helper stays {HELPER_LINGER:?}, its point is waited for up to {longest:?}"
+    );
+}
+
 #[test]
 fn the_restore_point_helpers_line_is_read_strictly() {
     use super::Helper;

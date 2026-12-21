@@ -2405,8 +2405,9 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
     }
 }
 
-/// How long the helper stays at most after its point is ended, waiting to be let go.
-const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How long the helper stays at most after its point is ended, waiting to be let go: longer than
+/// the app looks for the point ([`RESTORE_POINT_LISTED`]), or Windows would drop it meanwhile.
+const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// Waits until standard input ends (closed by the app, or none at all), or [`HELPER_LINGER`].
 fn linger() {
@@ -3246,9 +3247,21 @@ pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows o
 /// has no daily limit; a slow disk may take minutes).
 pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore point in time";
 
-/// How long a restore point Windows made is waited for in its list (its snapshot took about
-/// two minutes in a Windows 10 test machine on a slow disk).
-const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+/// How long a restore point Windows made is waited for in its list, at most: the wait ends as
+/// soon as the point is there. Its snapshot takes seconds on a fast disk; in a Windows 11 test
+/// machine on a slow one, asking for a point and seeing it listed took over three minutes.
+const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The longest a read of the list is reckoned to take: connecting to WMI (two minutes at most,
+/// `WBEM_FLAG_CONNECT_USE_MAX_WAIT`), then its rows ([`super::wmi::WAIT`]). Starting the query
+/// between the two has no limit of its own.
+const SLOW_READ: std::time::Duration =
+    std::time::Duration::from_secs(2 * 60 + super::wmi::WAIT.as_secs());
+
+// The helper outlasts the wait for its point: the wait, the read running as it ends and one last
+// look (see `listed_in_time`).
+const _: () =
+    assert!(HELPER_LINGER.as_secs() > RESTORE_POINT_LISTED.as_secs() + 2 * SLOW_READ.as_secs());
 
 #[cfg(test)]
 mod tests;
