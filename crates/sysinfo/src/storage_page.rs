@@ -772,7 +772,7 @@ fn drive_section(d: &Drive, volumes: &[Volume]) -> Section {
                 Some(m) => Row::new("Model", m),
                 None => Row::missing("Model", Why::NotGiven.text()),
             }
-            .icon(icon::device(&d.device.instance)),
+            .icon(drive_icon(d)),
         )
         .row(fact("Kind", &kind(f), String::clone))
         .row(fact("Capacity", &f.size, |&n| {
@@ -914,32 +914,33 @@ fn volume_name(v: &Volume, drives: &[Drive]) -> String {
 /// The volume's space in one line with its bar, for the overview.
 fn volume_row(v: &Volume, drives: &[Drive]) -> Row {
     let name = volume_name(v, drives);
+    // "C: (NTFS)", as the Summary names it; its label is on its own card, where it can hide.
+    let label = match v.info.as_ref().map(|i| i.file_system.as_str()) {
+        Ok(fs) if !fs.is_empty() => format!("{name} ({fs})"),
+        _ => name,
+    };
     match v.space {
         Ok(s) => {
-            let fs = v.info.as_ref().map_or("", |i| i.file_system.as_str());
             let (text, share) = live::volume(&live::Volume {
                 total: s.total,
                 free: s.free,
                 ..live::Volume::default()
             });
-            let text = if fs.is_empty() {
-                text
-            } else {
-                format!("{fs}, {text}")
-            };
-            Row::new(
-                name,
-                if v.asleep {
-                    format!("{text} (asleep)")
-                } else {
-                    text
-                },
-            )
-            .bar(share)
+            let asleep = if v.asleep { " (asleep)" } else { "" };
+            Row::new(label, format!("{text}{asleep}")).bar(share)
         }
-        Err(why) => Row::missing(name, why.text()),
+        Err(why) => Row::missing(label, why.text()),
     }
     .icon(volume_icon(v))
+}
+
+/// The drive's own icon, as Windows has it.
+fn drive_icon(d: &Drive) -> String {
+    if d.device.instance.is_empty() {
+        icon::DISK.to_string()
+    } else {
+        icon::device(&d.device.instance)
+    }
 }
 
 /// The drive in one line, for the overview.
@@ -960,7 +961,7 @@ fn drive_row(d: &Drive) -> Row {
             parts.join(", ")
         }
     };
-    Row::new(label, text).icon(icon::device(&d.device.instance))
+    Row::new(label, text).icon(drive_icon(d))
 }
 
 fn volume_section(v: &Volume, s: &Snapshot, drives: &[Drive]) -> Section {

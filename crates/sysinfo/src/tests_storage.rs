@@ -337,7 +337,7 @@ fn an_nvme_drive_and_its_volume_show_everything() {
         &top,
         "Drive 0: ACME NV1 1TB, NVMe solid-state drive, 500 GB, 41 °C, health: good",
     );
-    has(&top, "C:: NTFS, 499.9 GB, 250 GB used (50 %), 250 GB free");
+    has(&top, "C: (NTFS): 499.9 GB, 250 GB used (50 %), 250 GB free");
     let d = section(&p, "Drive 0: ACME NV1 1TB");
     for want in [
         "Capacity: 500 GB (536,870,912,000 bytes)",
@@ -543,7 +543,7 @@ fn an_empty_reader_is_left_alone_until_a_card_comes() {
     };
     let t = text(&storage_page::page(Got::Read(&s)));
     has(&t, "Capacity: 1 GB");
-    has(&t, "E:: NTFS, 1 GB");
+    has(&t, "E: (NTFS): 1 GB");
 }
 
 /// Unplugged in the middle of its read: each fact it no longer gave says why, it isn't asked
