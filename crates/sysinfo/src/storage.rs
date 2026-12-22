@@ -1469,6 +1469,7 @@ impl<P: StorageProbe> Reader<P> {
             self.listed = listed;
         }
         if let Some(disks) = disks {
+            self.distrust.listed(&self.listed.0);
             let new = disks.iter().any(|d| !self.drives.contains_key(&d.path));
             // A drive that came may be one that went, under another path. When none came, the
             // volumes of one that went are left alone: asking them would only find it gone.
