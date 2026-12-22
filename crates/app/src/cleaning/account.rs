@@ -860,7 +860,12 @@ mod tests {
             ("CommonProgramW6432", &m.common_files),
             ("CommonProgramFiles(x86)", &m.common_files_x86),
         ] {
-            let usual = std::env::var(name).ok();
+            // 32-bit Windows has one Program Files, and no name for the 64-bit one.
+            let usual = std::env::var(name).ok().or_else(|| match name {
+                "ProgramW6432" => std::env::var("ProgramFiles").ok(),
+                "CommonProgramW6432" => std::env::var("CommonProgramFiles").ok(),
+                _ => None,
+            });
             let got = got.as_ref().map(|p| p.display().to_string());
             assert_eq!(
                 got.map(|p| p.to_lowercase()),
