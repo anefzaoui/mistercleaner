@@ -200,6 +200,7 @@ kernel32.dll	GetPhysicallyInstalledSystemMemory	6.0	docs: sdk-api-src/content/sy
 kernel32.dll	GetProcAddress	5.1	docs: sdk-api-src/content/libloaderapi/nf-libloaderapi-getprocaddress.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	GetProcessHeap	5.1	docs: sdk-api-src/content/heapapi/nf-heapapi-getprocessheap.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	GetProcessId	5.1	docs: sdk-api-src/content/processthreadsapi/nf-processthreadsapi-getprocessid.md (Windows Vista, Windows XP with SP1 [desktop apps | UWP apps])
+kernel32.dll	GetProcessTimes	5.1	docs: sdk-api-src/content/processthreadsapi/nf-processthreadsapi-getprocesstimes.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	GetProductInfo	6.0	docs: sdk-api-src/content/sysinfoapi/nf-sysinfoapi-getproductinfo.md (Windows Vista [desktop apps only])
 kernel32.dll	GetQueuedCompletionStatusEx	6.0	docs: sdk-api-src/content/ioapiset/nf-ioapiset-getqueuedcompletionstatusex.md (Windows Vista [desktop apps | UWP apps])
 kernel32.dll	GetShortPathNameW	5.1	docs: sdk-api-src/content/fileapi/nf-fileapi-getshortpathnamew.md (Windows XP [desktop apps only])
@@ -271,6 +272,7 @@ kernel32.dll	RaiseException	5.1	docs: sdk-api-src/content/errhandlingapi/nf-errh
 kernel32.dll	ReadConsoleW	5.0	the Console docs (learn.microsoft.com/windows/console/readconsolew): Windows 2000 Professional
 kernel32.dll	ReadFile	5.1	docs: sdk-api-src/content/fileapi/nf-fileapi-readfile.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	ReadFileEx	5.1	docs: sdk-api-src/content/fileapi/nf-fileapi-readfileex.md (Windows XP [desktop apps | UWP apps])
+kernel32.dll	ReadProcessMemory	5.1	docs: sdk-api-src/content/memoryapi/nf-memoryapi-readprocessmemory.md (Windows XP [desktop apps only])
 kernel32.dll	ReleaseMutex	5.1	docs: sdk-api-src/content/synchapi/nf-synchapi-releasemutex.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	ReleaseSRWLockExclusive	6.0	docs: sdk-api-src/content/synchapi/nf-synchapi-releasesrwlockexclusive.md (Windows Vista [desktop apps | UWP apps])
 kernel32.dll	ReleaseSRWLockShared	6.0	docs: sdk-api-src/content/synchapi/nf-synchapi-releasesrwlockshared.md (Windows Vista [desktop apps | UWP apps])

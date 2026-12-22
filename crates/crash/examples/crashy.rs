@@ -11,7 +11,8 @@
 //! both run in the console of whoever started them (never a console of their own).
 //!
 //! Test code, and the only `unsafe` in this crate, allowed function by function where nothing
-//! else can do it: attaching the crash handler (crash-handler's `make_crash_event` is an unsafe
+//! else can do it: opening the app's process for the monitor (`OpenProcess`), attaching the crash
+//! handler (crash-handler's `make_crash_event` is an unsafe
 //! fn: its closure runs inside a crash), crashing for real (a write through a null pointer: the
 //! crash the reports are about), and keeping Windows' error boxes off (`SetErrorMode`: no window
 //! on anyone's screen). Mister Cleaner's own code keeps those calls in the app's win32.rs.
@@ -192,6 +193,24 @@ mod windows {
         .unwrap()
     }
 
+    /// The app's process held open for its monitor, as the app's win32.rs does (which also checks
+    /// that it is older than the monitor). No safe call opens a process.
+    #[allow(unsafe_code)]
+    fn hold(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+        use std::os::windows::io::{FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+        };
+        // SAFETY: opens a process by its id; the handle is owned right after.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid);
+            if h.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(OwnedHandle::from_raw_handle(h))
+        }
+    }
+
     /// What crashy logs as: the app's own target, which the log keeps at its default filter.
     const APP: &str = "mistercleaner";
 
@@ -208,8 +227,8 @@ mod windows {
         {
             std::thread::sleep(Duration::from_millis(ms));
         }
-        logs::init(&m.data, logs::MONITOR);
-        match monitor::watch(&m) {
+        logs::init_monitor(&m.data);
+        match monitor::watch(&m, hold) {
             Outcome::Dump {
                 dump, kind, notes, ..
             } => {

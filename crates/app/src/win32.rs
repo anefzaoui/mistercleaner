@@ -5187,6 +5187,68 @@ pub fn windows_version() -> String {
 
 // ---- Crash reports (crash.rs, mcl-crash) -------------------------------------------------------
 
+/// The app's process `pid`, held open for the crash monitor (mcl-crash's `monitor::watch`): while
+/// the handle lives, Windows gives that id to no other process, so a dump asked for by it is never
+/// of another program. Refused when the process of that id is younger than the monitor: the app
+/// started the monitor, so the app has ended and its id was given again.
+pub fn hold_app(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::AsHandle;
+    // SAFETY: this process's pseudo-handle, always open.
+    let this = unsafe {
+        std::os::windows::io::BorrowedHandle::borrow_raw(
+            windows_sys::Win32::System::Threading::GetCurrentProcess(),
+        )
+    };
+    let app = open_process(pid)?;
+    if started(app.as_handle())? > started(this)? {
+        return Err(std::io::Error::other(
+            "the process of that id is younger than the monitor",
+        ));
+    }
+    Ok(app)
+}
+
+/// The process `pid`, opened to ask when it started and to read its memory.
+fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    };
+    // SAFETY: opens a process by its id, nothing else.
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
+    if h.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a handle just opened, owned once.
+    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// When the process open as `h` started, in Windows' file time (100 ns units).
+fn started(h: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    const NONE: FILETIME = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut made, mut ended, mut kernel, mut user) = (NONE, NONE, NONE, NONE);
+    // SAFETY: an open handle with the right to ask; the four times outlive the call.
+    let ok = unsafe {
+        GetProcessTimes(
+            h.as_raw_handle(),
+            &mut made,
+            &mut ended,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime))
+}
+
 static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
     std::sync::OnceLock::new();
 
@@ -5505,7 +5567,8 @@ pub mod icon {
     use windows_sys::Win32::UI::Shell::{
         SHCreateItemFromParsingName, SHDefExtractIconW, SHFILEINFOW, SHGFI_ICON,
         SHGFI_ICONLOCATION, SHGFI_LARGEICON, SHGSI_ICON, SHGSI_ICONLOCATION, SHGSI_LARGEICON,
-        SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIIGBF_ICONONLY,
+        SHGSI_SYSICONINDEX, SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIID_FOLDER,
+        SIIGBF_ICONONLY,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW,
@@ -5935,6 +5998,20 @@ pub mod icon {
         hicon_pixels(icon.0)
     }
 
+    /// The process's first icon request to the shell, made once, by one thread, while the others
+    /// wait. That request makes the shell's lists of icons, and an icon another thread asks for
+    /// meanwhile isn't given: SHGetStockIconInfo answers E_OUTOFMEMORY and SHGetFileInfoW gives no
+    /// icon, though the same request passes once the lists are there (#154). Called before every
+    /// request that uses the lists.
+    fn shell_lists() {
+        static MADE: std::sync::Once = std::sync::Once::new();
+        MADE.call_once(|| {
+            // Any stock icon's place in the lists: it makes them, and no icon to destroy. Should it
+            // fail, the requests after it go as they would have without it.
+            stock_call(SIID_FOLDER, SHGSI_SYSICONINDEX);
+        });
+    }
+
     /// IShellItemImageFactory (Vista and later): an item's image at the size asked.
     const IID_IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
 
@@ -5951,6 +6028,7 @@ pub mod icon {
     pub fn shell_image(path: &Path, px: u32) -> Option<Pixels> {
         let px = px.clamp(1, MAX) as i32;
         let _com = Com::init();
+        shell_lists();
         let p = wide(path.as_os_str());
         let mut obj: *mut c_void = null_mut();
         // SAFETY: p is NUL-terminated; on success obj is an IShellItemImageFactory we release.
@@ -5981,6 +6059,9 @@ pub mod icon {
 
     fn file_info(path: &Path, flags: u32) -> Option<SHFILEINFOW> {
         let _com = Com::init();
+        if flags & SHGFI_ICON != 0 {
+            shell_lists();
+        }
         let p = wide(path.as_os_str());
         // SAFETY: SHFILEINFOW is plain data, passed with its size.
         let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
@@ -6014,6 +6095,17 @@ pub mod icon {
     }
 
     fn stock_info(siid: i32, flags: u32) -> Option<SHSTOCKICONINFO> {
+        // Without COM of its own a thread borrows another's multi-threaded COM, and the call
+        // crashes when that one ends meanwhile.
+        let _com = Com::init();
+        if flags & SHGSI_ICON != 0 {
+            shell_lists();
+        }
+        stock_call(siid, flags)
+    }
+
+    /// [`stock_info`]'s call alone.
+    fn stock_call(siid: i32, flags: u32) -> Option<SHSTOCKICONINFO> {
         // SAFETY: SHSTOCKICONINFO is plain data, its size set as the call asks.
         let mut s: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
         s.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
@@ -6377,9 +6469,9 @@ pub mod icon {
         use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection};
         use windows_sys::Win32::UI::Shell::{
             SIID_APPLICATION, SIID_DOCNOASSOC, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET,
-            SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_IMAGEFILES, SIID_KEY,
-            SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS,
-            SIID_SHIELD, SIID_USERS, SIID_WARNING, SIID_WORLD,
+            SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_IMAGEFILES, SIID_KEY, SIID_MYNETWORK,
+            SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS, SIID_SHIELD, SIID_USERS,
+            SIID_WARNING, SIID_WORLD,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
@@ -6619,6 +6711,107 @@ pub mod icon {
                 looks_like_an_icon(&p, px);
             }
             looks_like_an_icon(&stock_large_icon(SIID_RECYCLER).unwrap(), 32);
+        }
+
+        /// The shell's first icons in a process, asked for on eight threads at once: each thread
+        /// gets its icon (#154). In a process of its own (this test started again), since only
+        /// the first request of a process makes the shell's lists.
+        #[test]
+        fn the_first_icons_asked_for_at_once_all_come() {
+            use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+            const CHILD: &str = "MCL_TEST_FIRST_ICONS";
+            const ME: &str = "win32::icon::tests::the_first_icons_asked_for_at_once_all_come";
+            if std::env::var_os(CHILD).is_none() {
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([ME, "--exact", "--nocapture"])
+                    .env(CHILD, "1")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    out.status.success() && said.contains("8 of 8 icons"),
+                    "{said}{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                return;
+            }
+            let together = std::sync::Barrier::new(8);
+            let got: Vec<(usize, bool)> = std::thread::scope(|s| {
+                let asked: Vec<_> = (0..8)
+                    .map(|i| {
+                        let together = &together;
+                        s.spawn(move || {
+                            together.wait();
+                            let icon = match i % 2 {
+                                0 => stock_large_icon(SIID_RECYCLER),
+                                _ => shell_large_icon(&notepad()),
+                            };
+                            (i, icon.is_some())
+                        })
+                    })
+                    .collect();
+                asked.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let came = got.iter().filter(|(_, ok)| *ok).count();
+            println!("{came} of 8 icons: {got:?} (even: the Recycle Bin's, odd: notepad's)");
+            assert_eq!(came, 8);
+        }
+
+        /// A stock icon asked for on a thread that never started COM, while other threads start and
+        /// end multi-threaded COM: such a thread borrows theirs, and without COM of its own
+        /// (`stock_info`) the call crashes when it ends. In a process of its own, for the crash.
+        #[test]
+        fn a_stock_icon_holds_com_of_its_own() {
+            use std::os::windows::process::CommandExt;
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use windows_sys::Win32::System::Com::COINIT_MULTITHREADED;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+            const CHILD: &str = "MCL_TEST_STOCK_COM";
+            const ME: &str = "win32::icon::tests::a_stock_icon_holds_com_of_its_own";
+            if std::env::var_os(CHILD).is_none() {
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([ME, "--exact", "--nocapture"])
+                    .env(CHILD, "1")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    out.status.success() && said.contains("every icon came"),
+                    "{}: {said}{}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                return;
+            }
+            let done = AtomicBool::new(false);
+            std::thread::scope(|s| {
+                for _ in 0..2 {
+                    s.spawn(|| {
+                        while !done.load(Ordering::Relaxed) {
+                            // SAFETY: no reserved pointer; ended on the same thread when counted.
+                            unsafe {
+                                if CoInitializeEx(null(), COINIT_MULTITHREADED as u32) >= 0 {
+                                    std::thread::yield_now();
+                                    CoUninitialize();
+                                }
+                            }
+                        }
+                    });
+                }
+                let missing = s
+                    .spawn(|| {
+                        (0..500)
+                            .filter(|_| stock_large_icon(SIID_RECYCLER).is_none())
+                            .count()
+                    })
+                    .join();
+                done.store(true, Ordering::Relaxed);
+                assert_eq!(missing.unwrap(), 0, "icons missing");
+            });
+            println!("every icon came");
         }
 
         #[test]
@@ -8518,5 +8711,50 @@ mod tests {
     fn hibernation_is_read_from_the_power_manager() {
         use mcl_sysinfo::os::OsSystem;
         assert!(OsWin.hibernation().is_some());
+    }
+
+    /// A program that waits for its input and shows nothing.
+    fn waiting_program() -> std::process::Child {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "pause"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap()
+    }
+
+    /// The monitor holds only a process that was there before it, as the app that started it was:
+    /// one that started since only has the app's id.
+    #[test]
+    fn the_monitor_holds_no_process_younger_than_itself() {
+        assert!(hold_app(std::process::id()).is_ok());
+        let mut younger = waiting_program();
+        let held = hold_app(younger.id());
+        younger.kill().unwrap();
+        younger.wait().unwrap();
+        let why = held.unwrap_err().to_string();
+        assert!(why.contains("younger"), "{why}");
+    }
+
+    /// An ended process held open keeps its id: opened by it again, it is still that process, and
+    /// so is what each further try of a dump opens.
+    #[test]
+    fn a_held_process_keeps_its_id_after_its_end() {
+        use std::os::windows::io::AsHandle;
+        let mut app = waiting_program();
+        let pid = app.id();
+        let held = open_process(pid).unwrap();
+        app.kill().unwrap();
+        app.wait().unwrap();
+        // The test's own handle too: only `held` keeps it now.
+        drop(app);
+        let again = open_process(pid).expect("the id was let go of");
+        assert_eq!(
+            started(again.as_handle()).unwrap(),
+            started(held.as_handle()).unwrap()
+        );
     }
 }

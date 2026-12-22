@@ -458,6 +458,31 @@ mod tests {
         assert_eq!(tries.get(), 5);
     }
 
+    /// `/exit` to a copy that quits before its answer is out (#98): no answer while it still
+    /// holds the lock, then nothing at its port. The launch ends once the lock is free, and
+    /// doesn't report the command as not taken.
+    #[test]
+    fn an_exit_whose_answer_is_lost_ends_once_the_copy_has() {
+        let tries = Cell::new(0);
+        let send = || {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 {
+                Err(SendError::Refused("no answer".into()))
+            } else {
+                not_running()
+            }
+        };
+        let lock = || {
+            if tries.get() < 3 {
+                Err(LockError::Held)
+            } else {
+                Ok("lock")
+            }
+        };
+        assert!(matches!(settle(true, send, lock, WAIT), Settled::Ends));
+        assert_eq!(tries.get(), 3);
+    }
+
     /// A copy that holds the lock and never answers: this launch gives up after the wait, and
     /// says why (for the launch's own log).
     #[test]
