@@ -502,3 +502,29 @@ fn a_live_value_doesnt_talk_by_itself() {
     h.frame(vec![]);
     assert_eq!(h.said(), "Load: 30 %");
 }
+
+#[test]
+fn the_switch_and_the_button_have_names_and_states() {
+    let mut h = Harness::new(mixed());
+    let (id, n) = h.named(Role::CheckBox, "Hide identifying details in copies");
+    assert_eq!(n.toggled(), Some(Toggled::True));
+    assert!(
+        n.description()
+            .is_some_and(|d| d.contains("still shows them"))
+    );
+    h.ask(Action::Click, id);
+    let (_, n) = h.named(Role::CheckBox, "Hide identifying details in copies");
+    assert_eq!(n.toggled(), Some(Toggled::False));
+    let (id, _) = h.named(Role::Button, "Copy page");
+    h.copied = None;
+    h.ask(Action::Click, id);
+    assert!(h.copied.take().is_some_and(|c| c.contains("ID-1234")));
+    // Nothing is left without a name but the window itself.
+    for (_, n) in &h.nodes {
+        assert!(
+            n.label().or(n.value()).is_some()
+                || matches!(n.role(), Role::Window | Role::GenericContainer),
+            "{n:?}"
+        );
+    }
+}
