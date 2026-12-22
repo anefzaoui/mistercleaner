@@ -29,6 +29,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Change, Exclusions, RegKey, State};
+use crate::progress::CancelledPoint;
 use crate::system::RestorePoint;
 
 /// The journal's format; a journal of a newer format is opened by nothing older.
@@ -75,6 +76,11 @@ pub enum RestorePointRecord {
     Made {
         point: RestorePoint,
     },
+    /// The batch was cancelled while it was being made: what became of it.
+    Cancelled {
+        #[serde(flatten)]
+        point: CancelledPoint,
+    },
     /// None was made; `continued` is the caller's answer to going on without one.
     Failed {
         error: String,
@@ -90,7 +96,8 @@ pub enum End {
     Complete,
     /// Stopped at change `at`; the ones before it stay made, and undoing the batch is offered.
     Halted { at: u32, error: String },
-    /// Stopped before any change: the caller said no to going on without a restore point.
+    /// Stopped before any change: cancelled, or the caller said no to going on without a restore
+    /// point.
     Cancelled,
     /// Cut by a crash; found so when the engine opened next.
     Interrupted,

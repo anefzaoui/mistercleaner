@@ -244,6 +244,16 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 false,
             );
         }
+        Run::Refused(refused) => {
+            panel_line(ui, o, 0, REFUSED, true);
+            // The reason names a folder, so it can be longer than the panel is wide.
+            let width = panel.right() - 12.0 - (o.x + PANEL_TEXT_X);
+            let reason = lines(&refused.0, |s| text::width(ui, s, UI) <= width);
+            for (n, line) in reason.iter().enumerate() {
+                panel_line(ui, o, 1 + n, line, false);
+            }
+            panel_line(ui, o, 1 + reason.len(), REFUSED_THEN, false);
+        }
         Run::Done(report) => {
             progress_bar(ui, p, 1.0);
             results(ui, p, report, &mut st.custom_results);
@@ -647,6 +657,40 @@ fn progress_bar(ui: &Ui, p: Place, fraction: f32) {
 }
 
 /// The panel's text lines: 18 px apart from (345, 116).
+/// What the page says when Analyze didn't run; between the two, the reason.
+const REFUSED: &str =
+    "Analyze didn't run: Mister Cleaner can't make sure that it leaves its own files alone.";
+const REFUSED_THEN: &str =
+    "Nothing was changed. Once this is put right, close Mister Cleaner and start it again.";
+
+/// `s` in lines that each `fit`, broken after a space or a `\`, else anywhere.
+fn lines(s: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = s.trim();
+    while !rest.is_empty() {
+        let ends = rest.char_indices().map(|(at, c)| at + c.len_utf8());
+        let fitting: Vec<usize> = ends
+            .take_while(|end| fits(rest[..*end].trim_end()))
+            .collect();
+        // One character at least, however narrow the panel.
+        let most = fitting.last().copied();
+        let most = most.unwrap_or_else(|| rest.chars().next().map_or(1, char::len_utf8));
+        let end = if most == rest.len() {
+            most
+        } else {
+            let broken = fitting.iter().rev().copied();
+            let mut broken = broken.filter(|end| rest[..*end].ends_with([' ', '\\']));
+            broken.next().unwrap_or(most)
+        };
+        lines.push(rest[..end].trim_end().to_string());
+        rest = rest[end..].trim_start();
+    }
+    lines
+}
+
+/// The left edge of the panel's lines of text.
+const PANEL_TEXT_X: f32 = 345.0;
+
 fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
     let t = theme::get();
     let (style, color) = if bold {
@@ -656,7 +700,7 @@ fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
     };
     text::draw(
         ui,
-        o + vec2(345.0, 116.0 + 18.0 * n as f32),
+        o + vec2(PANEL_TEXT_X, 116.0 + 18.0 * n as f32),
         s,
         style,
         color,
@@ -733,8 +777,31 @@ fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
     }
 }
 
+/// The results' second line.
+const NOTHING_DELETED: &str =
+    "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.";
+
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
+
+/// What the page says of the account's folders that weren't looked at.
+fn left_out_text(folders: &[&str]) -> String {
+    if folders.contains(&crate::cleaning::account::PROFILE) {
+        return "Not looked at: your profile folder, as Windows didn't say where it is.".into();
+    }
+    match folders {
+        [] => String::new(),
+        [one] => format!(
+            "Not looked at: your {one} folder. It isn't in a place of its own inside your \
+             profile folder, so it may hold more than your own files."
+        ),
+        [first @ .., last] => format!(
+            "Not looked at: your {} and {last} folders. They aren't in places of their own \
+             inside your profile folder, so they may hold more than your own files.",
+            first.join(", ")
+        ),
+    }
+}
 
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
@@ -760,13 +827,16 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         Some(_) => "Analysis stopped at one of its limits: the list below is partial.".to_string(),
     };
     panel_line(ui, o, 0, &summary, true);
-    panel_line(
-        ui,
-        o,
-        1,
-        "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.",
-        false,
-    );
+    panel_line(ui, o, 1, NOTHING_DELETED, false);
+    // The folders left out, when there are any; the table starts below them.
+    let width = right - 12.0 - (o.x + PANEL_TEXT_X);
+    let note = lines(&left_out_text(&report.left_out), |s| {
+        text::width(ui, s, UI) <= width
+    });
+    for (n, line) in note.iter().enumerate() {
+        panel_line(ui, o, 2 + n, line, false);
+    }
+    let o = o + vec2(0.0, 18.0 * note.len() as f32);
 
     let all: Vec<usize> = (0..report.findings.len()).collect();
     // Shown in the headers' sort, each key worked out once per sort.
@@ -1030,6 +1100,115 @@ mod tests {
         assert!(size_text(u64::MAX).ends_with(" TB"));
     }
 
+    /// A refused Analyze says why, in full, inside the panel: only the person can put it right.
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_analyze_shows_its_reason() {
+        let ctx = egui::Context::default();
+        let folder = r"C:\Users\someone\AppData\Local\A folder with a rather long name\".repeat(3);
+        for reason in [
+            "Windows doesn't say where %ProgramData% is".to_string(),
+            format!("{folder}Temp passes through a link that leads nowhere"),
+        ] {
+            let mut st = PageState::default();
+            st.custom.run = Run::Refused(mcl_cleaners::NotProtected(reason.clone()));
+            frame(&ctx, &mut st, Vec::new());
+            let drawn = text::take_drawn();
+            let at = |s: &str| drawn.iter().position(|d| d.text == s).expect("drawn");
+            let said = &drawn[at(REFUSED) + 1..at(REFUSED_THEN)];
+            assert!(said.len() < 6, "{said:?}");
+            let bare = |s: &str| s.replace(' ', "");
+            let all: String = said.iter().map(|d| bare(&d.text)).collect();
+            assert_eq!(all, bare(&reason));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for d in &drawn[at(REFUSED)..=at(REFUSED_THEN)] {
+                    let right = d.pos.x + text::width(ui, &d.text, d.style);
+                    assert!(right < 998.0, "{d:?} ends at {right}");
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn folders_left_out_are_named() {
+        assert_eq!(
+            left_out_text(&["Temp"]),
+            "Not looked at: your Temp folder. It isn't in a place of its own inside your profile \
+             folder, so it may hold more than your own files."
+        );
+        assert!(
+            left_out_text(&["Documents", "Music", "Videos"]).starts_with(
+                "Not looked at: your Documents, Music and Videos folders. They aren't in places"
+            )
+        );
+        assert_eq!(
+            left_out_text(&[crate::cleaning::account::PROFILE]),
+            "Not looked at: your profile folder, as Windows didn't say where it is."
+        );
+    }
+
+    /// The results say which folders of the account weren't looked at, inside the panel, and the
+    /// table starts below that; without any, nothing moves.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_say_which_folders_were_left_out() {
+        let ctx = egui::Context::default();
+        let mut tops = Vec::new();
+        for folders in [
+            vec![],
+            vec!["Temp"],
+            vec![
+                r"AppData\Roaming",
+                r"AppData\Local",
+                "Temp",
+                "Documents",
+                "Pictures",
+            ],
+        ] {
+            let mut st = analyzed();
+            let text = left_out_text(&folders);
+            if let Run::Done(report) = &mut st.custom.run {
+                report.left_out = folders.clone();
+            }
+            frame(&ctx, &mut st, Vec::new());
+            let drawn = text::take_drawn();
+            let at = |s: &str| drawn.iter().find(|d| d.text == s).expect("drawn").pos.y;
+            let (note, table) = (at(NOTHING_DELETED), at("Item"));
+            tops.push(table);
+            if folders.is_empty() {
+                continue;
+            }
+            let said: Vec<_> = drawn
+                .iter()
+                .filter(|d| d.pos.y > note && d.pos.y < table && d.pos.x >= PANEL_TEXT_X)
+                .collect();
+            let all: Vec<&str> = said.iter().map(|d| d.text.as_str()).collect();
+            // A line can end after a `\` as well as after a space.
+            assert_eq!(all.concat().replace(' ', ""), text.replace(' ', ""));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for d in &said {
+                    let right = d.pos.x + text::width(ui, &d.text, d.style);
+                    assert!(right < 998.0, "{d:?} ends at {right}");
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(tops[0], RES_HEAD_Y);
+        assert!(tops[0] < tops[1] && tops[1] <= tops[2], "{tops:?}");
+    }
+
+    #[test]
+    fn a_long_text_breaks_after_a_space_or_a_backslash() {
+        let ten = |s: &str| s.chars().count() <= 10;
+        assert_eq!(lines("short", ten), ["short"]);
+        assert_eq!(lines("one two three", ten), ["one two", "three"]);
+        assert_eq!(lines(r"C:\ab\cdefgh i", ten), [r"C:\ab\", "cdefgh i"]);
+        assert_eq!(lines("éééééééééééé", ten), ["éééééééééé", "éé"]);
+        assert_eq!(lines("ab", |_| false), ["a", "b"]);
+        assert_eq!(lines("", ten), [] as [&str; 0]);
+    }
+
     /// #112: a tree row keeps its id when rows come or go around it, so the selection stays on
     /// it; a name met twice still gets two ids.
     #[test]
@@ -1208,8 +1387,11 @@ mod tests {
             env: mcl_cleaners::Env::new(),
             registry: Arc::new(mcl_cleaners::NoRegistry),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: true,
+            left_out: Vec::new(),
         };
         let installed = icons::installed(&account);
         let defs = &mcl_cleaners::definitions().items;
@@ -1608,6 +1790,7 @@ mod tests {
             ],
             stopped: None,
             elapsed: std::time::Duration::from_millis(100),
+            left_out: Vec::new(),
         });
         st
     }
@@ -1697,8 +1880,11 @@ mod tests {
             env: test_env(&root),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: false,
+            left_out: Vec::new(),
         };
         let ctx = egui::Context::default();
         let mut st = analyzed();
@@ -1784,6 +1970,7 @@ mod tests {
             findings: vec![finding("Long ".repeat(40)), finding("Short".into())],
             stopped: None,
             elapsed: std::time::Duration::from_millis(100),
+            left_out: Vec::new(),
         });
         let tip_shown = |ctx: &egui::Context| {
             ctx.memory(|m| {

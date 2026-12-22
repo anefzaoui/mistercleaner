@@ -131,6 +131,7 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
             windows: WindowsRange::default(),
             detect: Vec::new(),
             rules,
+            lines: Vec::new(),
             excludes: Vec::new(),
         });
     }

@@ -131,6 +131,21 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         selection by a row id that stays with the row when the rows change (not by place), and a
         page with cut names marks them (`RowView::ends_at`, `list::tip`).
 
+### Tests on a busy machine, and with other rights
+
+- **Triggered by:** a new or changed test.
+  - [ ] Would it still pass on a machine that is ten times slower, or stops for a few seconds? It
+        checks what the code did (what was asked, how often, in which order), not the clock: no
+        upper limit in seconds except one that only a hang reaches; nothing another thread does is
+        read before the test has seen it happen; no slow read of the PC between two steps that have
+        to be close together. (A lower limit, "it waited at least that long", is fine.)
+  - [ ] Does it pass elevated and not? CI runs elevated, a developer's PC doesn't. What it can't
+        check there it says, and CI fails if it couldn't check it either; it never passes in
+        silence. (Missed in several pull requests, #181.)
+  - [ ] Does it clean up only what is its own? Tests run at the same time: what another test uses
+        too (a folder, a registry key, also a shared parent "once it is empty") may be in use just
+        then. (#181.)
+
 ### Paths compared as text
 
 - **Triggered by:** code that decides whether a Windows path is inside, outside, equal to or under
@@ -147,10 +162,22 @@ Added as misses show up, each under the paths or kinds of change that trigger it
   startup items, apps or settings.
   - [ ] It previews before acting, can be undone (backup or restore point), touches only what the
         preview listed, and was run in a VM only, never on the maintainer's PC.
-- **Triggered by:** an entry of Custom Clean sorted as safe (`crates/cleaners/kinds/`).
-  - [ ] For each one, asked from its paths: does the program throw something else away when this is
-        gone, and can a recursive rule reach files, or old versions of files, that the person made?
-        If either may be so, it isn't safe. (Missed twice: an editor's local history that goes with
-        its caches in #168, the old versions a sync program keeps in #175.)
+- **Triggered by:** an entry of Custom Clean sorted as safe or as losing something
+  (`crates/cleaners/kinds/`; what each entry deletes is in the vendored files in
+  `crates/cleaners/data/`, how entries are sorted in `crates/cleaners/src/kinds.rs`).
+  - [ ] For each safe one, asked from its paths: does the program throw something else away when
+        this is gone, and can a recursive rule reach files, or old versions of files, that the
+        person made? If either may be so, it isn't safe. (Missed twice: an editor's local history
+        that goes with its caches in #168, the old versions a sync program keeps in #175.)
+  - [ ] For each one that loses something, asked from its paths: could this be a person's own file
+        (a saved game, recording, replay, export, project, note, playlist, bookmark), and can a
+        wildcard match a folder of theirs? What a person made is not offered, whatever its sentence
+        says. (Missed: a meeting program's recordings, two games' saves and replays.)
+  - [ ] Measurement logs and chat logs count as something lost, never as safe: nothing writes them
+        again.
+  - [ ] For each rule left out (`without ...` below its line): does it cover all the person's files
+        the entry reaches, does the sentence name what stays, and does no other entry reach the
+        same files? (Missed: another definition's option deleted the whole folder an entry said it
+        keeps.)
 - **Triggered by:** code adapted from a debloater script or other project.
   - [ ] Its licence is GPL-3.0-compatible and ATTRIBUTION.md names its source.

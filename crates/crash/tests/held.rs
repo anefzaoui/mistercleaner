@@ -154,7 +154,11 @@ fn a_link_an_administrator_keeps_is_passed() {
     };
     assert!(out.status.success(), "mklink: {out:?}");
     // A dump's file first: it says why when it can't be made.
-    report::new_file(&report::crashes_dir(&link), "x-crash", "dmp").unwrap();
+    let by = mcl_crash::dumpfile::ByHandle {
+        going: |_, _| Err(std::io::Error::other("not marked, by the test")),
+        rename: |_, _| Err(std::io::Error::other("not renamed, by the test")),
+    };
+    mcl_crash::dumpfile::stage(&report::crashes_dir(&link), "x-crash", by).unwrap();
     let made = exit_report(&link);
     assert!(
         made.path.is_file(),

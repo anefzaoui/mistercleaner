@@ -1,6 +1,6 @@
 //! [`Win32System`] on this computer, without administrator rights: everything here happens in a
-//! test's own folder in the temporary folder and in a test's own key under
-//! `HKCU\Software\MisterCleanerTest`, both removed when the test ends. What needs an
+//! test's own folder in the temporary folder and in a test's own key,
+//! `HKCU\Software\MisterCleanerTest-<unique>`, both removed when the test ends. What needs an
 //! administrator (HKLM, owners given back, System32, restore points) runs in the test machines
 //! only: [`vm`].
 
@@ -14,6 +14,7 @@ use mcl_changes::{
 use super::super::tests::{junction, scratch};
 use super::{Parts, Rules, Win32System};
 
+mod cancel;
 mod engine;
 mod vm;
 
@@ -34,16 +35,16 @@ fn unique() -> String {
     )
 }
 
-/// A test's own registry key, `HKCU\Software\MisterCleanerTest\<unique>` (not made yet), removed
+/// A test's own registry key, `HKCU\Software\MisterCleanerTest-<unique>` (not made yet), removed
 /// with all it holds when the test ends (link keys as links, by the system under test's own
-/// walk: `RegDeleteTreeW` would follow them).
+/// walk: `RegDeleteTreeW` would follow them). It has no parent that a test removes.
 struct TestKey(RegKey);
 
 impl TestKey {
     fn new() -> TestKey {
         TestKey(RegKey::new(
             RegRoot::CurrentUser,
-            &format!(r"Software\MisterCleanerTest\{}", unique()),
+            &format!(r"Software\MisterCleanerTest-{}", unique()),
         ))
     }
 }
@@ -63,12 +64,26 @@ impl Drop for TestKey {
                 }
             }
         }
-        // The shared parent, once no test uses it (another test's key keeps it).
-        let _ = sys.reg_delete_empty_key(&RegKey::new(
-            RegRoot::CurrentUser,
-            r"Software\MisterCleanerTest",
-        ));
     }
+}
+
+/// One test's cleaning up never takes away what another one is using: keys made and removed by
+/// several tests at once (a shared parent that the last one removes fails here with 1018, "marked
+/// for deletion", when another test is just making its key in it).
+#[test]
+fn test_keys_made_and_removed_at_once_dont_disturb_each_other() {
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..200 {
+                    let key = TestKey::new();
+                    Win32System::new()
+                        .reg_set_value(&key.0, "v", &value(4, &[1, 0, 0, 0]))
+                        .unwrap();
+                }
+            });
+        }
+    });
 }
 
 /// A value of `kind` holding `data`.
@@ -1080,6 +1095,7 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
     // Listed on the third look: made.
     let mut looks = 0;
     let made = listed_in_time(
+        &|| false,
         &before,
         8,
         text,
@@ -1097,7 +1113,16 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
     assert_eq!(made.unwrap().sequence, 8);
     assert_eq!(looks, 3);
     // Windows answered with a point already listed: its daily limit, without waiting.
-    let e = listed_in_time(&before, 7, text, || panic!("not looked for"), wait, pause).unwrap_err();
+    let e = listed_in_time(
+        &|| false,
+        &before,
+        7,
+        text,
+        || panic!("not looked for"),
+        wait,
+        pause,
+    )
+    .unwrap_err();
     assert_eq!(
         (e.kind, e.detail.as_str()),
         (ErrorKind::Other, RESTORE_POINT_SKIPPED)
@@ -1107,7 +1132,16 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
         before.clone(),
         vec![(7, "Windows Update".to_owned()), (8, "other".to_owned())],
     ] {
-        let e = listed_in_time(&before, 8, text, || Ok(list.clone()), wait, pause).unwrap_err();
+        let e = listed_in_time(
+            &|| false,
+            &before,
+            8,
+            text,
+            || Ok(list.clone()),
+            wait,
+            pause,
+        )
+        .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Other);
         assert!(e.detail.starts_with(RESTORE_POINT_NOT_LISTED), "{e}");
     }
@@ -1124,6 +1158,7 @@ fn a_restore_point_list_read_that_times_out_is_not_listed_yet() {
     let mut looks = 0;
     let mut pauses = 0;
     let made = listed_in_time(
+        &|| false,
         &[],
         8,
         text,
@@ -1153,6 +1188,7 @@ fn restore_point_list_reads_that_time_out_never_outlast_the_wait() {
     let mut looks = 0;
     let started = Instant::now();
     let e = listed_in_time(
+        &|| false,
         &[],
         8,
         "Mister Cleaner: Test",
@@ -1172,6 +1208,7 @@ fn restore_point_list_reads_that_time_out_never_outlast_the_wait() {
     // Timed out once, then refused: refused.
     let mut looks = 0;
     let e = listed_in_time(
+        &|| false,
         &[],
         8,
         "Mister Cleaner: Test",
@@ -1202,20 +1239,21 @@ fn a_restore_point_list_that_cannot_be_read_fails_at_once() {
     for (error, kind, code, detail) in [
         (
             WmiError::Missing,
-            ErrorKind::Unsupported,
+            ErrorKind::Other,
             None,
-            "no System Restore",
+            "it isn't there any more",
         ),
         (WmiError::Denied, ErrorKind::Other, None, "access denied"),
         (
             WmiError::Failed(failed),
             ErrorKind::Other,
             Some(i64::from(failed)),
-            "0x80041006",
+            "couldn't be read",
         ),
     ] {
         let mut looks = 0;
         let e = listed_in_time(
+            &|| false,
             &[],
             8,
             "Mister Cleaner: Test",
@@ -1229,6 +1267,9 @@ fn a_restore_point_list_that_cannot_be_read_fails_at_once() {
         .unwrap_err();
         assert_eq!((e.kind, e.code), (kind, code), "{e}");
         assert!(e.detail.contains(detail), "{e}");
+        // The point has a number by then: it is said, and never that this Windows can't make one.
+        assert!(e.detail.contains("numbered the restore point 8"), "{e}");
+        assert!(!e.detail.contains("no System Restore"), "{e}");
         assert_eq!(looks, 1);
     }
 }
@@ -1260,6 +1301,7 @@ fn a_restore_point_gets_one_last_look_after_a_read_that_timed_out() {
     let look = |reads: Vec<Result<Vec<super::Point>, WmiError>>| {
         let mut looks = 0;
         let got = listed_in_time(
+            &|| false,
             &[],
             8,
             text,
@@ -1299,6 +1341,7 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     let there = vec![(7, "Windows Update".to_owned())];
     let mut looks = 0;
     let got = listed_before(
+        &|| false,
         || {
             looks += 1;
             if looks < 3 {
@@ -1313,8 +1356,10 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     assert_eq!(got, Ok(there.clone()));
     assert_eq!(looks, 3);
     // Timed out until its time is over: that error, never an empty list.
+    // (How often it is tried in so short a time is the machine's; that it is, is shown above.)
     let mut looks = 0;
     let e = listed_before(
+        &|| false,
         || {
             looks += 1;
             assert!(looks <= 100, "still looking after its time");
@@ -1326,10 +1371,14 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     )
     .unwrap_err();
     assert_eq!(e, super::list_error(WmiError::TimedOut));
-    assert!(looks > 1, "not tried again");
     // Anything else: at once.
     for error in [WmiError::Missing, WmiError::Denied, WmiError::Failed(5)] {
-        let e = listed_before(|| Err(error), minute, || panic!("waited after {error:?}"));
+        let e = listed_before(
+            &|| false,
+            || Err(error),
+            minute,
+            || panic!("waited after {error:?}"),
+        );
         assert_eq!(e, Err(super::list_error(error)));
     }
 }
@@ -1338,6 +1387,7 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
 #[test]
 fn a_restore_point_not_listed_in_time_is_named() {
     let e = super::listed_in_time(
+        &|| false,
         &[],
         8,
         "Mister Cleaner: Test",
@@ -1383,6 +1433,13 @@ fn the_restore_point_helpers_line_is_read_strictly() {
         Helper::Begun {
             sequence: 3,
             ended: 5,
+        },
+        Helper::Asking,
+        Helper::NotAsked,
+        Helper::Removed(17),
+        Helper::Left {
+            sequence: 17,
+            status: 13,
         },
     ] {
         assert_eq!(Helper::parse(&h.line()), Some(h));
@@ -1629,14 +1686,19 @@ impl System for Probe {
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         self.sys.remove_package(package)
     }
-    fn create_restore_point(&mut self, description: &str) -> SysResult<mcl_changes::RestorePoint> {
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &mcl_changes::RunProgress,
+    ) -> mcl_changes::RestorePointResult {
         if self.points {
-            self.sys.create_restore_point(description)
+            self.sys.create_restore_point(description, progress)
         } else {
             Err(SysError::new(
                 ErrorKind::Disabled,
                 "no restore point on the computer the tests run on",
-            ))
+            )
+            .into())
         }
     }
 }
