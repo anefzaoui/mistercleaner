@@ -1,0 +1,74 @@
+# What each option of Winapp2's entries is, sorted by reading what it deletes.
+# How to read and change this file: src/kinds.rs.
+# Only the entries a person has read are here. The others lose something, as far as anyone knows
+# (never ticked by default, with a sentence saying so), and are not offered at all when their name
+# or a path in them has a word for a way back, such as "backup" or "quarantine".
+
+# Read one by one: what Custom Clean's own items use, and entries that warn.
+[winapp2]
+Windows Temporary Files = safe
+Windows Font Cache = safe
+Windows Logs = loses: Besides logs, downloads Windows and programs are making in the background are lost.
+Windows Error Reporting = loses: Reports of past crashes go, and so do settings made for keeping crash dumps.
+Windows Event Logs = loses: Windows' record of past events goes: it can no longer show why something went wrong.
+Windows Recent Documents = loses: The list of recent files goes, and so does what you pinned to Quick Access and jump lists.
+Windows Taskbar = loses: The recent files in jump lists go, and so do those you pinned there.
+Windows Recycle Bin = loses: The files in the Recycle Bin can no longer be restored.
+Windows Activity History = loses: Windows' timeline of what you did on this PC goes.
+Microsoft Mouse and Keyboard Center = loses: The buttons and keys you set for each program go.
+Paramount Dynamic = loses: The theme's picture feed goes until you download it again.
+Steam Installers = loses: A game not started since its installation may have to be installed again.
+Ubisoft Connect Installers = loses: A game not started since its installation may have to be installed again.
+
+# Read one by one: a way-back word stands in a path, but no way back goes.
+[winapp2]
+Adobe Acrobat Reader = loses: Recent files, open windows and toolbar choices go, and shared reviews not synced yet.
+ConTEXT = loses: ConTEXT forgets the files you opened last and what you searched for.
+HexChat = loses: Your saved conversations go.
+Inno Setup = loses: Inno Setup forgets the scripts you opened last.
+Media Player Classic = loses: Recent files, your place in DVDs and the folders you chose go.
+Microsoft Visual Studio = safe
+Spotify = loses: Songs you downloaded for listening offline go.
+Universal Windows Platform = loses: Cookies, site data and tabs of Internet Explorer and store apps go, and winget's settings.
+Venis IX = loses: Venis IX forgets the files you opened last.
+Windows Shell = loses: The programs you chose to open each kind of file with go, and so do cached icons.
+Windows Subsystems = loses: Windows' record of how much each program used the network and the processor goes.
+
+# Programs that show web pages: the only backup in them is the embedded browser's empty one.
+[winapp2]
+Adobe Fresco = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Adobe Photoshop = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Amazon Prime Video = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Apowersoft GitMind = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Ashampoo Action Click = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Ashampoo App = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Ashampoo Money = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Be My Eyes = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Flexibits Fantastical = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+GoldKey Acellus = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Grammarly = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+HP OMEN Gaming Hub = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Lenovo Vantage = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Bing Wallpapers = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Outlook For Windows = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft PC Manager = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Account = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung SmartThings = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+
+# Firefox and its relatives: crash reports, telemetry and logs.
+[winapp2]
+ArtisBrowser Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Basilisk Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Floorp Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+IceCat Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+LibreWolf Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mercury Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Midori Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mozilla Firefox Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mullvad Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mypal Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Pale Moon Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+SeaMonkey Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Thunderbird Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Waterfox Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Zen Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
