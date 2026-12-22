@@ -220,3 +220,18 @@ fn the_command_line_changes_no_setting() {
     assert_eq!(saved(dir.path())["last_section"], "registry");
     assert_eq!(saved(dir.path())["theme"], serde_json::Value::Null);
 }
+
+/// A theme or a section only a newer version has: the defaults, and the file keeps them.
+#[test]
+fn an_unknown_theme_or_section_is_left_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let json = r#"{ "version": 1, "theme": "contrast", "last_section": "defrag" }"#;
+    std::fs::write(file(dir.path()), json).unwrap();
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.state.theme, Choice::System);
+    assert_eq!(w.app.section_id(), "health");
+    w.app.select(Section::Registry, None);
+    w.frame(vec![]);
+    w.close();
+    assert_eq!(saved(dir.path())["theme"], "contrast");
+}
