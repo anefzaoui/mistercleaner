@@ -288,3 +288,23 @@ fn an_undo_by_another_account_leaves_both_registries_alone() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.value(&key, "v"), Some(RegValue::sz("mine")));
 }
+
+/// A crash cut a change of one account's entry, and another account starts next: looking there
+/// would say what became of the wrong one. It is settled when its own account starts.
+#[test]
+fn a_cut_change_waits_for_its_own_account() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Recent");
+    env.fake.put_value(&key, "v", RegValue::sz("mine"));
+    let engine = env.open();
+    let preview = engine.preview("Test", vec![delete_v(&key)]);
+    env.fake.crash_before(Op::DeleteValue);
+    run_crashing(engine, &preview);
+    env.fake.run_as(OTHER);
+    let (engine, recovery) = env.reopen();
+    assert!(recovery.found.is_empty(), "{recovery:?}");
+    drop(engine);
+    env.fake.run_as(SID);
+    let (_engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::NotApplied)]);
+}
