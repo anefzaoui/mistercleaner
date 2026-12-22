@@ -231,6 +231,11 @@ fn ways_back_are_not_offered() {
         // Old versions of synced files are kept below the folder its logs are deleted from.
         "winapp2/GoodSync",
         "winapp2/Vortex",
+        "winapp2/Terraria",
+        "winapp2/TEdit",
+        "winapp2/Clover",
+        "winapp2/XWidget",
+        "winapp2/Dell SupportAssist",
         // Its own backups of playlists and settings.
         "winapp2/Foobar2000",
     ] {
@@ -369,6 +374,11 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Adobe Acrobat",
         "winapp2/Adobe Acrobat Reader",
         "winapp2/Google Earth",
+        "winapp2/iSpy",
+        "winapp2/nLite",
+        "winapp2/Hedgewars",
+        "winapp2/System Explorer",
+        "winapp2/JRiver Media Center 18",
         // Folders of a whole drive, found by a name a person may have given their own.
         "winapp2/Python",
         "winapp2/System Driver Installation Files",
@@ -485,6 +495,12 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Macrium Reflect", "reports"),
         ("winapp2/MetaTrader", "orders"),
         ("winapp2/The Elder Scrolls Online", "chat"),
+        ("winapp2/NetSurf Browser", "signed out"),
+        ("winapp2/Fre:ac", "corrected"),
+        ("winapp2/ClipX", "copied"),
+        ("winapp2/FAR Manager", "commands"),
+        ("winapp2/CloneSpy", "deleted"),
+        ("winapp2/Rayman Legends", "repairing"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");
