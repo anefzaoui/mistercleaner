@@ -775,7 +775,7 @@ fn a_folder_around_something_excluded_is_not_listed() {
     f.file(r"Local\A\Saved\Shots\Day\mine.png", 4);
     f.file(r"Local\A\Saved\Shots\More\mine.sav", 5);
     let a = analyze(&[&item], &f.env, &NoRegistry, &Options::default());
-    let plan = a.plan();
+    let plan = a.plan(&NoRegistry).unwrap().targets;
     let mut expected = vec![(log, 1), (deep, 2), (other, 3)];
     expected.sort();
     assert_eq!(files(&plan), expected);
