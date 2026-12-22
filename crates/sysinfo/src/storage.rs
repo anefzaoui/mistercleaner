@@ -989,6 +989,7 @@ pub struct Reader<P> {
     me: u64,
     windows: Option<String>,
     list: Slot<Listed>,
+    /// When it was asked for, or came.
     list_asked: Option<Duration>,
     /// The drives' paths and the volumes' names as last listed.
     listed: (BTreeSet<String>, BTreeSet<String>),
@@ -1052,7 +1053,13 @@ impl<P: StorageProbe> Reader<P> {
                 })
             });
         }
-        if self.list.take(deadline) {
+        let waited = self.list.waiting.is_some();
+        let listed = self.list.take(deadline);
+        if waited && self.list.waiting.is_none() {
+            // Counted from the answer, so that a slow list isn't asked for again at once.
+            self.list_asked = Some(now);
+        }
+        if listed {
             self.keep_listed();
         }
         // The drives first, then which volumes are on them, then the volumes: each as soon as

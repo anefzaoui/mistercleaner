@@ -1925,6 +1925,27 @@ fn a_late_list_stops_no_drive() {
     assert!(distrust.take(vec!["lists".into()], 0).is_some());
 }
 
+/// The five seconds between two lists count from the answer: a list that is always late isn't
+/// asked for again at once.
+#[test]
+fn a_late_list_is_followed_by_a_pause() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    let listed = || f.0.lock().unwrap().listed;
+    f.with(|w| w.list_hangs = true);
+    r.sample(Duration::from_secs(5), Depth::Page);
+    assert_eq!(listed(), 2);
+    f.with(|w| w.list_hangs = false);
+    for t in 17..22 {
+        settle(&mut r, Duration::from_secs(t), None);
+        assert_eq!(listed(), 2, "at {t} s");
+    }
+    settle(&mut r, Duration::from_secs(22), None);
+    assert_eq!(listed(), 3);
+}
+
 /// N4. A letter whose drive doesn't answer, or sleeps, stays on the Summary page and says why.
 #[test]
 fn a_letter_without_an_answer_stays_and_says_why() {
