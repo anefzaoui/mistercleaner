@@ -9,16 +9,18 @@ use mcl_changes::{CancelledPoint, NoRestorePoint, RunStage};
 use mcl_sysinfo::os::WmiError;
 
 use super::super::super::cancel::{TURN_NAME, cancel_line, turn};
-use super::super::super::{Helper, Point};
+use super::super::super::{GIVEN_UP, Helper, Point};
 use super::*;
 
 /// The longest a cancelled call may take to return: the helper's last word, and a look.
 const PROMPT: Duration = Duration::from_millis(1500);
 
-/// Waits until no helper is at work (each holds the turn until it ends).
+/// Waits until no helper is at work (each holds the turn until it ends): longer than one that was
+/// told to give its point up can take.
 fn helpers_done() {
     let started = Instant::now();
-    let free = std::thread::spawn(|| turn(TURN_NAME, Duration::from_secs(600), || false))
+    let longest = GIVEN_UP + Duration::from_secs(120);
+    let free = std::thread::spawn(move || turn(TURN_NAME, longest, || false))
         .join()
         .unwrap();
     assert!(free, "a helper is still at work");
