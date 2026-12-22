@@ -75,13 +75,30 @@ A profile's folder refused that way (a profile copied back from a backup, a deve
 leftovers, a program that made it first) would otherwise be lost for good: every elevated run
 would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
 `MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
-rule, takes nothing from the old folder, says so in the log, and leaves a note in the new folder
-for the window to show (in its notice bar at each start, until the person closes it). Only a folder judged for sure is set
+rule, says so in the log, and leaves a note in the new folder for the window to show (in its notice
+bar at each start, until the person closes it). Only a folder judged for sure is set
 aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
 whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
 through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
 another program holds open stays as it is, and the next place is used. It is set aside once per
 run: a folder made there again meanwhile is passed over.
+
+Of the old folder it takes three settings and nothing else (#177): the theme, the language and the
+last section, so that one start as administrator doesn't cost a person their choices. Any program
+could have written that file, so `settings.json` is read through the handle the folder was renamed
+by, by its name alone, only when it is a plain file with no other name, at most 64 KiB
+(`win32.rs`), and only values this version knows are used (`mcl-settings`' `carry.rs`, `prefs.rs`);
+into new settings only, never over some that are there. **A new setting is carried over only when
+its worst value does no harm**: never one that decides what is cleaned, kept, scheduled,
+downloaded or sent. The note says what was carried over and that the rest is back to its defaults,
+and names the check for updates when it had been turned off. The old file isn't changed; logs,
+crash reports and downloads stay behind.
+
+The other way round, a copy that isn't elevated finds a folder an elevated one made, which it can
+only read: `instance_lock` says so (`LockError::Denied`). It uses the settings saved there and
+changes nothing: no save, no lock, its log in the temporary folder, crash reports left for a copy
+that can mark them as shown. The bar says that changes aren't kept and what to do; the set-aside
+note isn't shown, as it couldn't be closed for good.
 
 The elevated copy renames only what the account's own unelevated programs could already rename,
 so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
