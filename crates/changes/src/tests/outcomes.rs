@@ -750,3 +750,33 @@ fn an_undo_cut_by_a_crash_leaves_the_held_file_locked_down() {
         Some(HELD_SECURITY)
     );
 }
+
+/// Two names of one file share its rights: locking the held name would keep the owner from the
+/// other one, in a folder nobody asked to clean.
+#[test]
+fn a_file_with_another_name_keeps_its_rights() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let other = p(r"D:\Mine\same.txt");
+    env.fake.put_dir(&p(r"D:\Mine"));
+    env.fake.hard_link(&p(r"D:\Junk\1.tmp"), &other);
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    let report = run(&mut engine, files);
+    assert_eq!(report.done, vec![1]);
+    let rights = || env.fake.security(&other);
+    assert_eq!(rights().as_deref(), Some(PLAIN_SDDL));
+    drop(engine);
+    // Nor at the next start, nor by the undo: they may have been changed since.
+    let mut engine = env.open();
+    assert_eq!(rights().as_deref(), Some(PLAIN_SDDL));
+    let calls = |env: &Env| {
+        let ops = env.fake.ops();
+        ops.iter().filter(|o| **o == Op::SetSecurity).count()
+    };
+    assert_eq!(calls(&env), 0);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(calls(&env), 0);
+    assert_eq!(env.fake.snapshot(), before);
+}
