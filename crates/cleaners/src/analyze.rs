@@ -561,7 +561,20 @@ impl Disk {
 /// When a file or folder was made or last changed, whichever is later: a file copied or unpacked
 /// today can carry an old change date. `None` when either can't be read.
 fn touched(meta: &fs::Metadata) -> Option<SystemTime> {
-    Some(meta.created().ok()?.max(meta.modified().ok()?))
+    later(meta.created().ok()?, meta.modified().ok()?)
+}
+
+/// From Windows' first date, 1601-01-01, to Unix's.
+const BEFORE_UNIX: Duration = Duration::from_secs(11_644_473_600);
+
+/// The later of two dates of a file; `None` when one is Windows' zero, which a drive that stores
+/// no such date gives.
+fn later(created: SystemTime, changed: SystemTime) -> Option<SystemTime> {
+    let stored = |at: SystemTime| {
+        at.duration_since(SystemTime::UNIX_EPOCH - BEFORE_UNIX)
+            .is_ok_and(|since| !since.is_zero())
+    };
+    (stored(created) && stored(changed)).then(|| created.max(changed))
 }
 
 struct Compiled {
@@ -1085,6 +1098,24 @@ fn first_match(walk: &mut Walk, path: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drive that stores no dates gives Windows' zero, 1601: unknown, never old.
+    #[test]
+    fn a_date_at_windows_zero_is_unknown() {
+        let zero = SystemTime::UNIX_EPOCH - BEFORE_UNIX;
+        let day = |n: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(n * 86_400);
+        assert_eq!(later(day(3), day(5)), Some(day(5)));
+        assert_eq!(later(day(5), day(3)), Some(day(5)));
+        assert_eq!(later(zero, day(3)), None);
+        assert_eq!(later(day(3), zero), None);
+        assert_eq!(later(zero, zero), None);
+        // And what is unknown stays.
+        let env = Env::new();
+        let mut walk = Walk::new(&env, Limits::default());
+        walk.settled = Some(day(10));
+        assert!(walk.is_recent(later(zero, day(3))));
+        assert!(!walk.is_recent(later(day(3), day(3))));
+    }
 
     #[test]
     fn a_real_path_must_stay_in_its_folder() {
