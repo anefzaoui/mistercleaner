@@ -131,6 +131,18 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         selection by a row id that stays with the row when the rows change (not by place), and a
         page with cut names marks them (`RowView::ends_at`, `list::tip`).
 
+### Tests on a busy machine, and with other rights
+
+- **Triggered by:** a new or changed test.
+  - [ ] Would it still pass on a machine that is ten times slower, or stops for a few seconds? It
+        checks what the code did (what was asked, how often, in which order), not the clock: no
+        upper limit in seconds except one that only a hang reaches; nothing another thread does is
+        read before the test has seen it happen; no slow read of the PC between two steps that have
+        to be close together. (A lower limit, "it waited at least that long", is fine.)
+  - [ ] Does it pass elevated and not? CI runs elevated, a developer's PC doesn't. What it can't
+        check there it says, and CI fails if it couldn't check it either; it never passes in
+        silence. (Missed in several pull requests, #181.)
+
 ### Paths compared as text
 
 - **Triggered by:** code that decides whether a Windows path is inside, outside, equal to or under
