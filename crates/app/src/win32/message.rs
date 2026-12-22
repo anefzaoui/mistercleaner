@@ -96,23 +96,27 @@ fn windows_of(id: u32) -> Vec<HWND> {
     found
 }
 
+/// The top-level windows of thread `id` that this program made, not Windows or a library.
+fn own_windows_of(id: u32) -> Vec<HWND> {
+    // SAFETY: the program's own module, which stays loaded.
+    let own = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
+    let mut windows = windows_of(id);
+    // SAFETY: a plain call; a window that went meanwhile makes it fail harmlessly.
+    // GetWindowLongPtrW is GetWindowLongW on 32-bit Windows, as wide as a handle there: hence the
+    // cast.
+    windows.retain(|hwnd| unsafe { GetWindowLongPtrW(*hwnd, GWLP_HINSTANCE) as usize == own });
+    windows
+}
+
 /// Destroy the windows this program made on this thread: a start that failed leaves winit's own
 /// window, which lives as long as its event loop, and the main window, whose end winit only
 /// posts. Nothing serves them once the event loop has returned. They end through their own
 /// procedures, which then only note it. Windows' own on the thread (input methods, COM) stay.
 pub fn destroy_left_windows() {
-    // SAFETY: the program's own module, which stays loaded.
-    let own = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
-    for hwnd in windows_of(super::thread_id()) {
-        // SAFETY: this thread's own windows; one that went with another makes both calls fail
+    for hwnd in own_windows_of(super::thread_id()) {
+        // SAFETY: this thread's own window; one that went with another makes the call fail
         // harmlessly.
-        // GetWindowLongPtrW is GetWindowLongW on 32-bit Windows, as wide as a handle there: hence
-        // the cast.
-        unsafe {
-            if GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as usize == own {
-                DestroyWindow(hwnd);
-            }
-        }
+        unsafe { DestroyWindow(hwnd) };
     }
 }
 
@@ -179,7 +183,7 @@ mod tests {
         CreateDesktopW, CreateWindowStationW, HDESK, SetProcessWindowStation, SetThreadDesktop,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SMTO_NORMAL, SendMessageTimeoutW, WM_NULL, WM_QUERYENDSESSION,
+        CreateWindowExW, SMTO_NORMAL, SendMessageTimeoutW, WM_NULL, WM_QUERYENDSESSION,
     };
 
     const GENERIC_ALL: u32 = 0x1000_0000;
@@ -214,8 +218,37 @@ mod tests {
         fn close(&self) {}
     }
 
-    /// While the message is open, no window of the failed start keeps Windows waiting: signing
-    /// out asks each one, and one that doesn't answer holds it up.
+    /// A hidden window of Windows' own on this thread, as the input methods and COM make them:
+    /// not this program's, so it stays, and only answers while its messages are taken.
+    fn windows_own_window() -> HWND {
+        let (class, user32) = (
+            super::super::wide("STATIC"),
+            super::super::wide("user32.dll"),
+        );
+        // SAFETY: NUL-terminated names that outlive the calls; the window ends with its thread.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                GetModuleHandleW(user32.as_ptr()),
+                std::ptr::null(),
+            )
+        };
+        assert!(!hwnd.is_null(), "{}", io::Error::last_os_error());
+        hwnd
+    }
+
+    /// While the message is open, no window of the failed start is left, and one of Windows' own
+    /// on its thread doesn't keep Windows waiting: signing out asks each one, and one that
+    /// doesn't answer holds it up.
     #[test]
     fn a_failed_start_answers_windows_while_the_message_is_open() {
         run_child("a_failed_start");
@@ -265,15 +298,21 @@ mod tests {
                 eframe::run_native("test", options, Box::new(|_| Err("on purpose".into())))
             })
             .expect_err("the start didn't fail");
-            let left = windows_of(crate::win32::thread_id()).len();
-            told.send((crate::win32::thread_id(), left, no.why.clone()))
-                .unwrap();
+            let id = crate::win32::thread_id();
+            let left = own_windows_of(id).len();
+            let windows_own = windows_own_window() as usize;
             let (_tx, inbox) = crate::instance::Inbox::fake();
-            nowindow::tell(&no, None, &inbox, |_, _| Some(Unseen(message.clone())));
+            nowindow::tell(&no, None, &inbox, |_, _| {
+                told.send((id, left, windows_own, no.why.clone())).unwrap();
+                Some(Unseen(message.clone()))
+            });
         });
-        let (id, left, why) = failed.recv().expect("the start ended");
+        // Told as the message opens.
+        let (id, left, windows_own, why) = failed.recv().expect("the message opened");
         assert!(left > 0, "the failed start left no window ({why})");
         enter();
+        let still = own_windows_of(id).len();
+        let windows_own_stays = windows_of(id).contains(&(windows_own as HWND));
         let asked = std::time::Instant::now();
         let mut silent = Vec::new();
         for hwnd in windows_of(id) {
@@ -292,6 +331,8 @@ mod tests {
         }
         close.store(true, Ordering::SeqCst);
         app.join().unwrap();
+        assert_eq!(still, 0, "of {left} windows of the failed start ({why})");
+        assert!(windows_own_stays, "a window of Windows' own was destroyed");
         assert!(silent.is_empty(), "no answer to {silent:?} ({why})");
         assert!(asked.elapsed() < std::time::Duration::from_secs(3));
     }
