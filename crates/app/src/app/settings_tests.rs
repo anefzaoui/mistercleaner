@@ -399,18 +399,30 @@ const NEVER: Timing = Timing {
 };
 
 /// No start asks a device by itself: every section and page saved in the settings, by the app or
-/// by hand, with what System Info reads counted; then one the person goes to, for contrast.
+/// by hand, with System Info's live reader and its drives' reader counted, both made up; then the
+/// Storage page, which the person goes to, for contrast.
 #[cfg(windows)]
 #[test]
 fn a_start_on_the_saved_section_asks_no_drive() {
+    use mcl_sysinfo::{live::Live, storage};
     use std::sync::atomic::{AtomicU32, Ordering};
     static AT_START: AtomicU32 = AtomicU32::new(0);
+    static DRIVES_AT_START: AtomicU32 = AtomicU32::new(0);
     static BY_HAND: AtomicU32 = AtomicU32::new(0);
-    type Reader = Box<dyn FnMut(bool) -> mcl_sysinfo::live::Live>;
-    fn counts(on: &'static AtomicU32) -> Reader {
+    static DRIVES_BY_HAND: AtomicU32 = AtomicU32::new(0);
+    fn counts(on: &'static AtomicU32) -> Box<dyn FnMut() -> Live> {
+        Box::new(move || {
+            on.fetch_add(1, Ordering::SeqCst);
+            Live::default()
+        })
+    }
+    fn drives(on: &'static AtomicU32) -> Box<dyn FnMut(storage::Depth) -> storage::Snapshot> {
         Box::new(move |_| {
             on.fetch_add(1, Ordering::SeqCst);
-            mcl_sysinfo::live::Live::default()
+            storage::Snapshot {
+                drives: Ok(Vec::new()),
+                volumes: Ok(Vec::new()),
+            }
         })
     }
     let dir = tempfile::tempdir().unwrap();
@@ -423,7 +435,8 @@ fn a_start_on_the_saved_section_asks_no_drive() {
     for id in &saved {
         let json = format!(r#"{{ "version": 1, "last_section": "{id}" }}"#);
         std::fs::write(file(dir.path()), json).unwrap();
-        let reader = crate::pages::sysinfo::read_by(|| counts(&AT_START));
+        let reader =
+            crate::pages::sysinfo::read_by(|| counts(&AT_START), || drives(&DRIVES_AT_START));
         let store = Store::open_timed(dir.path(), NEVER);
         let mut w = Window::with(store, NOTHING, false, Some(reader));
         w.frame(vec![]);
@@ -433,11 +446,13 @@ fn a_start_on_the_saved_section_asks_no_drive() {
             assert!(w.app.section_id().starts_with(id.as_str()), "{id}");
         }
     }
-    let reader = crate::pages::sysinfo::read_by(|| counts(&BY_HAND));
+    let reader = crate::pages::sysinfo::read_by(|| counts(&BY_HAND), || drives(&DRIVES_BY_HAND));
     let store = Store::open_timed(dir.path(), NEVER);
     let mut w = Window::with(store, NOTHING, false, Some(reader));
-    w.app.select(Section::SysInfo, Some("summary"));
-    w.until("asked", |_| BY_HAND.load(Ordering::SeqCst) > 0);
+    w.app.select(Section::SysInfo, Some("storage"));
+    w.until("asked", |_| DRIVES_BY_HAND.load(Ordering::SeqCst) > 0);
+    assert!(BY_HAND.load(Ordering::SeqCst) > 0);
+    assert_eq!(DRIVES_AT_START.load(Ordering::SeqCst), 0);
     assert_eq!(AT_START.load(Ordering::SeqCst), 0);
 }
 
