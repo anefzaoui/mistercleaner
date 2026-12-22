@@ -139,12 +139,12 @@ class BranchScan(unittest.TestCase):
 
     # Which commits are the branch's own.
 
-    def test_what_main_added_since_is_not_the_branchs(self):
+    def test_what_main_added_since_does_not_count(self):
         self.commit({"b.rs": "mine\n"})
         self.on_main({"c.rs": f"{PATH}\n"})
         self.passes("1 commit(s), 0 merge(s)")
 
-    def test_main_merged_into_the_branch_is_not_the_branchs(self):
+    def test_main_merged_into_the_branch_does_not_count(self):
         self.commit({"b.rs": "mine\n"})
         self.on_main({"c.rs": f"{PATH}\n"})
         self.git("merge", "-q", "--no-edit", "main")
