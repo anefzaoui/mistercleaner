@@ -6473,6 +6473,61 @@ pub mod icon {
             assert_eq!(came, 8);
         }
 
+        /// A stock icon asked for on a thread that never started COM, while other threads start and
+        /// end multi-threaded COM: such a thread borrows theirs, and without COM of its own
+        /// (`stock_info`) the call crashes when it ends. In a process of its own, for the crash.
+        #[test]
+        fn a_stock_icon_holds_com_of_its_own() {
+            use std::os::windows::process::CommandExt;
+            use std::sync::atomic::{AtomicBool, Ordering};
+            use windows_sys::Win32::System::Com::COINIT_MULTITHREADED;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+            const CHILD: &str = "MCL_TEST_STOCK_COM";
+            const ME: &str = "win32::icon::tests::a_stock_icon_holds_com_of_its_own";
+            if std::env::var_os(CHILD).is_none() {
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([ME, "--exact", "--nocapture"])
+                    .env(CHILD, "1")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    out.status.success() && said.contains("every icon came"),
+                    "{}: {said}{}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                return;
+            }
+            let done = AtomicBool::new(false);
+            std::thread::scope(|s| {
+                for _ in 0..2 {
+                    s.spawn(|| {
+                        while !done.load(Ordering::Relaxed) {
+                            // SAFETY: no reserved pointer; ended on the same thread when counted.
+                            unsafe {
+                                if CoInitializeEx(null(), COINIT_MULTITHREADED as u32) >= 0 {
+                                    std::thread::yield_now();
+                                    CoUninitialize();
+                                }
+                            }
+                        }
+                    });
+                }
+                let missing = s
+                    .spawn(|| {
+                        (0..500)
+                            .filter(|_| stock_large_icon(SIID_RECYCLER).is_none())
+                            .count()
+                    })
+                    .join();
+                done.store(true, Ordering::Relaxed);
+                assert_eq!(missing.unwrap(), 0, "icons missing");
+            });
+            println!("every icon came");
+        }
+
         #[test]
         fn the_stock_numbers_appicons_uses_are_windows_own() {
             use crate::appicons::Stock;
