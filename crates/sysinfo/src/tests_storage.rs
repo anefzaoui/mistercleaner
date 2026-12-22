@@ -2183,7 +2183,15 @@ fn windows_7_asks_no_drive_for_its_records() {
     });
     let d = section(&page(&f), "Drive 0");
     has(&d, "Capacity: 1000 GB");
-    has(&d, "Health: not asked");
-    has(&d, "Temperature: not asked");
+    for what in ["Health", "Temperature", "TRIM"] {
+        has(&d, &format!("{what}: needs Windows 8 or later"));
+    }
+    assert_eq!(f.count("Forecast"), 0);
+    // Windows 8 can say it, so there it is the drive's own doing.
+    f.with(|w| w.build = 9200);
+    let d = section(&page(&f), "Drive 0");
+    for what in ["Health", "Temperature", "TRIM"] {
+        has(&d, &format!("{what}: not asked: only internal"));
+    }
     assert_eq!(f.count("Forecast"), 0);
 }

@@ -34,7 +34,7 @@
 //! | Needs a check (dirty) | `FSCTL_IS_VOLUME_DIRTY`, administrator only | 7 |
 //!
 //! Windows 7 knows the questions for SMART, sectors, solid state and TRIM as well. But it doesn't
-//! say which drives are inside the PC ("Internal"), and only those are asked, so there none is.
+//! say which drives are inside the PC ("Internal"), and only those are asked, so there none is, and the page says "needs Windows 8 or later".
 //!
 //! BitLocker isn't here: Windows' own query for it (`Win32_EncryptableVolume`) asks every volume
 //! there is, sleeping, failed and USB ones too.
@@ -621,7 +621,7 @@ fn read_drive<P: StorageProbe>(q: &mut Asker<P>, device: &DiskDevice, depth: Dep
     // What a kind of drive can't have, or this Windows can't tell, isn't asked for.
     let (is_ata, is_nvme) = (kind == bus::SATA, kind == bus::NVME);
     let none = |applies: bool| match (q.trusted, applies) {
-        (false, _) => Why::NotAsked,
+        (false, _) => q.untrusted(),
         (true, true) if !ten => Why::Older("Windows 10"),
         _ => Why::NotGiven,
     };

@@ -14,6 +14,9 @@ use crate::storage_decode::{self as decode, Descriptor};
 pub(crate) const LISTS: &str = "lists";
 pub(crate) const COUNTERS: &str = "counters";
 
+/// Its first build.
+const WINDOWS_8: u32 = 9200;
+
 /// By key: a drive's path, a volume's name, [`LISTS`] or [`COUNTERS`].
 #[derive(Debug, Default)]
 struct Record {
@@ -372,7 +375,7 @@ impl<P: StorageProbe> Asker<'_, P> {
             return Err(self.why());
         }
         if !self.trusted && !ask.basic() {
-            return Err(Why::NotAsked);
+            return Err(self.untrusted());
         }
         let answer = self.distrust.question(
             self.probe,
@@ -428,6 +431,16 @@ impl<P: StorageProbe> Asker<'_, P> {
                 .distrust
                 .question(self.probe, Whom::Drive(path), "awake", ask, said)
                 == Some(false)
+    }
+
+    /// Why a drive that isn't trusted gives no more than the basics: before Windows 8, which
+    /// first says what is inside the PC, none can be.
+    pub fn untrusted(&self) -> Why {
+        if self.probe.build() < WINDOWS_8 {
+            Why::Older("Windows 8")
+        } else {
+            Why::NotAsked
+        }
     }
 
     fn stopped(&self) -> bool {
