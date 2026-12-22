@@ -668,3 +668,32 @@ Riot Client = loses: You are signed out of Riot's launcher.
 Steam = loses: You may have to sign in to Steam's web pages again, and its list of your music goes.
 Technic Launcher = loses: The games' logs go, and with them what was said in the chat.
 Twitch = loses: You are signed out of the Twitch app.
+
+# Developer tools.
+[winapp2]
+Android SDK Tools = safe
+Android Studio = safe
+GitHub Desktop = safe
+Jetbrains Pycharm = safe
+Microsoft NuGet Package Cache = safe
+NetBeans IDE = safe
+Notepad++ = safe
+Oracle VirtualBox = safe
+pgAdmin = safe
+Postman = safe
+Process Hacker = safe
+Telerik Fiddler Everywhere = safe
+DB Browser for SQLite = loses: The databases you opened last go, and how you arranged the window.
+EmEditor = loses: EmEditor forgets the files, folders and fonts you used last.
+Microsoft Visual Studio Installation Packages = loses: Changing or repairing Visual Studio has to download its packages again.
+Microsoft VS Code = loses: You may be signed out in VS Code's own pages, and its views forget what they remembered.
+MySQL Workbench = loses: The history of the queries you ran goes.
+PSPad = loses: PSPad forgets the files you opened last.
+PuTTY = loses: The logs of your PuTTY sessions go.
+Python = loses: Besides pip's cache, icons meant for Macs go from Python's own folders and from its packages.
+Sysinternals DebugView = loses: DebugView forgets what you opened last.
+Sysinternals Process Explorer = loses: The folder you set for debug symbols goes.
+Sysinternals Process Monitor = loses: Process Monitor forgets the last log and source folder you used.
+Sysinternals VMMap = loses: VMMap forgets the source folder you used last.
+Vim = loses: Vim forgets commands, searches, marks and copied text.
+WinMerge = loses: WinMerge forgets the files and folders you compared last.

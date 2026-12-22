@@ -324,8 +324,6 @@ AmoyShare Pixeraser
 AmoyShare TuneBer
 AnalogX PortMapper
 And Yet It Moves
-Android SDK Tools
-Android Studio
 Anfibia Deskman
 Anim8or
 Ankama Dofus
@@ -970,7 +968,6 @@ DAMN NFO Viewer
 DARK
 DATEV
 DAZ 3D Studio
-DB Browser for SQLite
 DBFView
 DC Universe Online
 DC++
@@ -1195,7 +1192,6 @@ ElsterFormular
 Eltima SWF Player
 Eluktronics Bluetooth Device Firmware Update Tool
 Eluktronics Control Center
-EmEditor
 Email Address Collector
 EmailTray
 Empire Earth
@@ -1450,7 +1446,6 @@ Ghostbuster
 GigaTribe
 Gigantic
 Ginger
-GitHub Desktop
 Gizmo
 Glary Utilities
 Global Delight Technologies Boom 3D
@@ -1693,7 +1688,6 @@ Jellyfin Media Player
 Jet Downloader
 JetBrains dotPeek v1.1
 Jetbrains IntelliJ IDEA
-Jetbrains Pycharm
 Jetico Personal Firewall
 Jitsi
 Jitsi Chat/File History
@@ -1954,7 +1948,6 @@ Microsoft Mixed Reality Link
 Microsoft Mixed Reality Portal
 Microsoft Mobile Plans
 Microsoft Movies & TV
-Microsoft NuGet Package Cache
 Microsoft Office Unsaved Files
 Microsoft OneDrive
 Microsoft Orca
@@ -1975,8 +1968,6 @@ Microsoft Teams
 Microsoft Tips
 Microsoft To Do
 Microsoft Ultimate Word Games
-Microsoft VS Code
-Microsoft Visual Studio Installation Packages
 Microsoft Whiteboard
 Microsoft Works Suite 2006
 Microsoft XML Notepad
@@ -2066,7 +2057,6 @@ MyNextbase Player
 MyPC Backup
 MyPhoneExplorer
 MySMS
-MySQL Workbench
 MyToolkit
 MyWinLocker
 Mypal Autocomplete History
@@ -2140,7 +2130,6 @@ Nero TuneItUp
 NesterJ
 Net-Peeker
 Net2Printer RDP
-NetBeans IDE
 NetLimiter
 NetSurf Browser
 NetUtils WNetStat
@@ -2213,7 +2202,6 @@ Norton Secure Browser Telemetry
 Norton Secure Browser Web Browsing History
 Norton Secure VPN
 Norton Utilities
-Notepad++
 Notepad++ - Backups & Unsaved Files
 Notepad++ - Session
 NowSmart Cut
@@ -2257,7 +2245,6 @@ Opera GX Storage Quota Manager
 Opera Storage Quota Manager
 OptimumLink
 Oracle Java
-Oracle VirtualBox
 Osmos
 Outer Wilds
 Outer Wilds Mod Manager
@@ -2283,7 +2270,6 @@ PE Module Explorer
 PKZip
 PPTX Repair Kit
 PS3 Media Server
-PSPad
 PSoC Designer 5.4
 PUBG Lite
 Pacific Storm
@@ -2375,7 +2361,6 @@ Porcunipine
 PortForward.com PortChecker
 PortScan & Stuff
 Portfolio Performance
-Postman
 PowerENGAGE
 PowerPoint Repair Toolbox
 PowerTerm WebConnect DeskView
@@ -2393,7 +2378,6 @@ Pro PC Cleaner
 ProDiscover
 ProFantasy Software CC3 View
 Procaster
-Process Hacker
 ProcessLasso
 Processing
 ProgDVB
@@ -2406,7 +2390,6 @@ Proton Mail-bridge
 Proton VPN
 Psi
 Psi Chat Logs
-PuTTY
 PunkBuster
 Puran Defrag
 Puran Delete Empty Folders
@@ -2416,7 +2399,6 @@ PureRa
 Puritan File Destroyer Elite
 Pushbullet
 PySol Fan Club edition
-Python
 QQBrowser Autofill Data & Search Engine Preferences
 QQBrowser Autoplay Preferences
 QQBrowser Bookmark Backups
@@ -2916,10 +2898,6 @@ Synthesia
 SysTools AD Browser
 SysTools PDF Unlocker
 SysTracer
-Sysinternals DebugView
-Sysinternals Process Explorer
-Sysinternals Process Monitor
-Sysinternals VMMap
 Sysinternals ZoomIt
 System Explorer
 System Mechanic
@@ -2954,7 +2932,6 @@ Technic Launcher Backups
 Teeworlds
 Teeworlds Downloads/Maps
 Telegram Desktop
-Telerik Fiddler Everywhere
 Tencent AndroidServer
 Tencent QQ
 Tencent WeChat
@@ -3176,7 +3153,6 @@ VideoGet
 VideoMach
 Videoder
 Vidmore Screen Recorder
-Vim
 Vindictus
 Violett
 VirtuaWin
@@ -3265,7 +3241,6 @@ WinGate Proxy Server
 WinHTTrack
 WinHasher
 WinImage
-WinMerge
 WinMount
 WinPcap
 WinRemote
@@ -3459,7 +3434,6 @@ mIRC Chat Logs
 nLite
 nProtect Online Security
 osu!
-pgAdmin
 phase-6
 priPrinter
 privacy.sexy
