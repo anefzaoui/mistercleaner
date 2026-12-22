@@ -285,7 +285,7 @@ mod tests {
         let labels: Vec<&str> = report.findings.iter().map(|f| f.label.as_str()).collect();
         assert_eq!(labels[0], "Microsoft Edge - Internet Cache");
         assert_eq!(*labels.last().unwrap(), "Utilities - Delta Logs");
-        assert_eq!(labels.len(), 21 + 1);
+        assert_eq!(labels.len(), 5 + 1);
         let delta = report.findings.last().unwrap();
         assert_eq!((delta.files, delta.bytes), (1, 10));
         // Epsilon isn't installed: not listed.
@@ -307,7 +307,7 @@ mod tests {
         // Past the end, or on a tab with no rows yet: nothing.
         c.set(Tab::Windows, &[10_000], true);
         c.set(Tab::Applications, &[0], true);
-        assert_eq!(c.selected().len(), 20);
+        assert_eq!(c.selected().len(), 4);
         // Several at once, on or off.
         c.set(Tab::Windows, &[1, 2], true);
         assert!(c.rows(Tab::Windows).1[1] && c.rows(Tab::Windows).1[2]);

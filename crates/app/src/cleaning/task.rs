@@ -508,6 +508,35 @@ mod tests {
         assert!(root.join(roaming).join(r"Beta\sub\y.tmp").exists());
     }
 
+    /// Asked for by its id (a saved setting's, an older version's), an item that isn't offered
+    /// isn't analyzed (#149); the same browser's Session, beside it, is.
+    #[test]
+    fn an_item_not_offered_cannot_be_asked_for_by_its_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = r"Users\tester\AppData\Roaming\Mozilla\Firefox\Profiles\p";
+        file(
+            tmp.path(),
+            &format!(r"{profile}\bookmarkbackups\a.jsonlz4"),
+            9,
+        );
+        file(tmp.path(), &format!(r"{profile}\sessionstore.jsonlz4"), 4);
+        let selected = ["backup", "session"]
+            .map(|option| Selected {
+                label: format!("Firefox - {option}"),
+                defs: vec![format!("bleachbit/firefox/{option}")],
+            })
+            .to_vec();
+        let a = Analyzing::start(
+            selected,
+            Box::new(|| &mcl_cleaners::definitions().items[..]),
+            account(tmp.path(), ""),
+            || {},
+        );
+        let f = wait(|| ready(a.poll())).findings;
+        assert_eq!((f[0].files, f[0].bytes), (0, 0));
+        assert_eq!((f[1].files, f[1].bytes), (1, 4));
+    }
+
     #[test]
     fn analyze_shows_its_progress_and_stops_when_cancelled() {
         let tmp = tempfile::tempdir().unwrap();
