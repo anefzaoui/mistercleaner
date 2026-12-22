@@ -18,7 +18,7 @@ use aws_lc_rs::digest;
 use tokio::io::AsyncWriteExt;
 
 use crate::release::{SUMS, SUMS_SIG};
-use crate::{Error, Net, PART_SUFFIX};
+use crate::{Error, Net, PART_SUFFIX, Route};
 
 /// The most an API answer, a checksum list, its signature or a changelog may be (4 MiB).
 pub(crate) const MAX_TEXT: usize = 4 << 20;
@@ -59,21 +59,21 @@ pub(crate) async fn body(mut resp: reqwest::Response, max: usize) -> Result<Vec<
 }
 
 /// `url`'s body, at most [`MAX_TEXT`].
-pub(crate) async fn get_text(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Error> {
-    let resp = client.get(url).send().await?.error_for_status()?;
+pub(crate) async fn get_text(route: &Route, url: &str) -> Result<Vec<u8>, Error> {
+    let resp = route.to(url).get(url).send().await?.error_for_status()?;
     body(resp, MAX_TEXT).await
 }
 
 /// A release's checksum list (`hash  name` lines), fetched with its detached signature and
 /// accepted only when `signed` (the publisher's key) says so.
 pub(crate) async fn signed_list(
-    client: &reqwest::Client,
+    route: &Route,
     sums_url: &str,
     sig_url: &str,
     signed: &(dyn Fn(&[u8], &[u8]) -> bool + Sync),
 ) -> Result<String, Error> {
-    let sums = get_text(client, sums_url).await?;
-    let sig = get_text(client, sig_url).await?;
+    let sums = get_text(route, sums_url).await?;
+    let sig = get_text(route, sig_url).await?;
     if !signed(&sums, &sig) {
         return Err(Error::BadSignature);
     }
@@ -182,7 +182,7 @@ impl Drop for Part<'_> {
 /// Download `url` into `part`, counting into `progress`, and keep it only when its SHA-256,
 /// computed as it arrives, is `expected`; otherwise it is deleted ([`Error::BadChecksum`]).
 async fn download_checked(
-    client: &reqwest::Client,
+    route: &Route,
     url: &str,
     part: &Path,
     expected: [u8; 32],
@@ -192,7 +192,7 @@ async fn download_checked(
         path: part,
         keep: false,
     };
-    let mut resp = client.get(url).send().await?.error_for_status()?;
+    let mut resp = route.to(url).get(url).send().await?.error_for_status()?;
     let total = resp.content_length();
     if total.is_some_and(|t| t > MAX_FILE) {
         return Err(Error::TooLarge(url.to_owned()));

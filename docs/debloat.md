@@ -19,7 +19,7 @@ Debloat is one new section in the sidebar, with 13 pages:
 | Privacy | Diagnostic data, ads and tips, activity history, search and Bing, location, speech and typing, what apps may use, account and sync | [#31](https://github.com/anefzaoui/mistercleaner/issues/31) |
 | AI features | Copilot, Recall and Click to Do, the AI parts of Windows, AI inside apps | [#31](https://github.com/anefzaoui/mistercleaner/issues/31) |
 | Edge and other programs | Microsoft Edge, other browsers, Office, developer tools, graphics drivers | [#143](https://github.com/anefzaoui/mistercleaner/issues/143) |
-| Update settings | Windows' own pause (at most 35 days, it ends by itself), restarts and notices, which updates and when, drivers, sharing downloads, Windows Insider; no other setting here stops or delays security updates | [#34](https://github.com/anefzaoui/mistercleaner/issues/34) |
+| Update settings | Windows' own pause (at most 35 days, it ends by itself), restarts and notices, which updates and when, drivers, sharing downloads, Windows Insider; turning off the daily automatic installation of updates, the one other setting here that can delay security updates: off by default, with a clear warning before it is turned on, a reminder while it is active, and one click back | [#34](https://github.com/anefzaoui/mistercleaner/issues/34) |
 | Performance | Power and start-up, visual effects, games and graphics, background work, storage | [#33](https://github.com/anefzaoui/mistercleaner/issues/33) |
 | Services and tasks | Windows' services and scheduled tasks that belong to no other feature | [#32](https://github.com/anefzaoui/mistercleaner/issues/32) |
 | Network | DNS, block lists (the hosts file), sharing and discovery, IP settings | [#35](https://github.com/anefzaoui/mistercleaner/issues/35) |
@@ -39,7 +39,7 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
 | Tools > Startup | Programs that start with Windows; other makers' services, tasks and right-click entries | Windows' own: Debloat > Services and tasks, and File Explorer |
 | Tools > Software Updater | Updating installed programs; it installs no new ones | |
 | Tools > Repair (a new page) | Repairing Windows' files, resetting Windows Update, resetting the network | |
-| Tools > Windows Update (proposed in [#80](https://github.com/anefzaoui/mistercleaner/issues/80)) | Listing, installing and hiding updates | Pause, restarts and the driver policy: Debloat > Update settings |
+| Tools > Windows Update (proposed in [#80](https://github.com/anefzaoui/mistercleaner/issues/80)) | Listing and installing updates, and hiding driver and optional ones | Pause, restarts and the driver policy: Debloat > Update settings |
 | Options > Privacy | Mister Cleaner's own privacy | Windows' privacy: Debloat > Privacy |
 | Options > Settings | Presets, profile files, the command line | |
 | Health Check | Finding harmful tweaks and protections that are off, and offering to repair them | Privacy settings: Debloat > Privacy |
@@ -74,7 +74,10 @@ mark on the item; it doesn't decide the page.
 
 Mister Cleaner shows protections that are off and turns them back on. It never turns one off, not
 even behind a question. For someone who wants to, the item opens Windows' own page. Also not
-offered: what stops security updates and what breaks Windows.
+offered: what breaks Windows and what stops security updates (turning the update service off,
+blocking its servers and the like; security updates can't be hidden or uninstalled either). The one
+exception is the daily automatic installation of updates, which Update settings can turn off with
+the safeguards above.
 
 ## Which Windows an item works on
 

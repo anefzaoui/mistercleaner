@@ -30,7 +30,7 @@ screen.
 ## Checking it
 
 `tools/dev/shot.ps1 -Size WxH` shoots a page at a given client size (it refuses one that wouldn't
-fit the test monitor). At `-Size 1008x669` a page matches its shot from before this rule, pixel
-for pixel. At the default size and a larger one (`-Size 1400x900`), every list, tree, panel and
-scroll bar ends as far above the bottom bar as at the reference size, and nothing is left empty
-below a list.
+fit the test monitor, and one smaller than the reference screen, where content is cut off). At
+`-Size 1008x669` a page matches its shot from before this rule, pixel for pixel. At the default
+size and a larger one (`-Size 1400x900`), every list, tree, panel and scroll bar ends as far above
+the bottom bar as at the reference size, and nothing is left empty below a list.

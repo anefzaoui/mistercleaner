@@ -31,6 +31,7 @@ use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::SystemTime;
 
+use super::own::Program;
 use mcl_changes::{
     ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot,
     RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
@@ -2449,15 +2450,22 @@ impl Drop for HelperRun {
     }
 }
 
-/// The helper run: `exe` started with `--restore-point <description>` as two arguments of its
-/// own (no shell), no window, no console; its one line read as soon as it is written and parsed
-/// strictly. Killed if it doesn't answer within [`HELPER_TIME`]. The run is returned with the
-/// answer: the helper stays until it is dropped.
-fn ask_helper(exe: &Path, description: &str) -> SysResult<(Helper, HelperRun)> {
+/// The helper run: `program` (this one, as [`super::own`] starts it) started with
+/// `--restore-point <description>` as two arguments of its own (no shell), no window, no
+/// console; its one line read as soon as it is written and parsed strictly. Killed if it doesn't
+/// answer within [`HELPER_TIME`]. The run is returned with the answer: the helper stays until it
+/// is dropped.
+fn ask_helper(program: &Program, description: &str) -> SysResult<(Helper, HelperRun)> {
     use std::io::{BufRead, Read};
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
     let failed = |e: std::io::Error| io_error(&e, "the restore point helper couldn't be run");
+    let exe = program.to_start().map_err(|why| {
+        SysError::new(
+            ErrorKind::Other,
+            format!("the restore point helper can't be started: {why}"),
+        )
+    })?;
     let mut child = std::process::Command::new(exe)
         .arg(RESTORE_POINT_ARG)
         .arg(description)
@@ -2510,7 +2518,7 @@ pub struct Win32System {
     held: Vec<OwnedHandle>,
     rules: Rules,
     /// The program run as the restore point helper: this one.
-    helper: Option<PathBuf>,
+    helper: Option<Program>,
 }
 
 impl Default for Win32System {
@@ -2524,7 +2532,7 @@ impl Win32System {
         Win32System {
             held: Vec::new(),
             rules: Rules::default(),
-            helper: std::env::current_exe().ok(),
+            helper: Some(Program::Own),
         }
     }
 
@@ -2535,7 +2543,7 @@ impl Win32System {
         Win32System {
             held: Vec::new(),
             rules,
-            helper: std::env::current_exe().ok(),
+            helper: Some(Program::Own),
         }
     }
 
@@ -2543,7 +2551,7 @@ impl Win32System {
     /// test program).
     #[cfg(test)]
     fn with_helper(mut self, exe: PathBuf) -> Win32System {
-        self.helper = Some(exe);
+        self.helper = Some(Program::Other(exe));
         self
     }
 }
