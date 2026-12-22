@@ -49,7 +49,6 @@
 360 Secure Browser Telemetry
 360 Secure Browser Web Browsing History
 360 Secure Browser Web Browsing History Backups
-3DMark
 3SwitcheD
 3delite Filesystem Dialogs Library
 4Sync
@@ -107,7 +106,6 @@ AOL Shield Web Browsing History
 AOMEI Backupper
 AOMEI Cloner
 AOMEI FastRecovery
-AOMEI Partition Assistant
 APC PowerChute Personal Edition
 ASAP Utilities
 ASCOMP Cleaning Suite
@@ -116,7 +114,6 @@ ASUS GlideX
 ASUS Windows Mixed Reality Headset
 ASUS eSupport
 AV Stumpfl Wings Platinum
-AVG
 AVG AntiVirus
 AVG PC TuneUp
 AVG Secure Browser Storage Quota Manager
@@ -182,7 +179,6 @@ AccessData Registry Viewer
 AccurateRip
 Ace Stream
 Ace Utilities
-Acer Care Center
 Acer Clear.fi
 Acesoft Tracks Eraser Pro
 Acon Digital Acoustica
@@ -402,7 +398,6 @@ Avi-Mux GUI
 Avid
 Avira AntiVir Desktop
 Avira Launcher
-Avira Phantom VPN
 Avira Secure Browser Autofill Data & Search Engine Preferences
 Avira Secure Browser Autoplay Preferences
 Avira Secure Browser Bookmark Backups
@@ -422,7 +417,6 @@ Avira Secure Browser Storage Quota Manager
 Avira Secure Browser Sync Data
 Avira Secure Browser Telemetry
 Avira Secure Browser Web Browsing History
-Avira System Speedup
 AxCrypt
 Axialis CursorWorkshop
 Axialis IconVectors
@@ -433,7 +427,6 @@ Azahar
 AzureWave
 BDtoAVCHD
 BIT.TRIP
-BOINC Manager
 BSPlayer
 Babylon
 Backyard Basketball 2004
@@ -470,7 +463,6 @@ BlackBeltPrivacy DarkNet
 BlackBerry Desktop
 Blade Symphony
 Blades of Time
-BleachBit
 Blood Bowl: Legendary Edition
 Bloodstained: Ritual of the Night
 Blue Prince
@@ -599,7 +591,6 @@ Christmas Adventure: Candy Storm
 Christmas Griddlers 2014
 Christmas Wonderland
 Chroma Squad
-Chromium Embedded Framework
 Chromium Storage Quota Manager
 Chronos Atomic Clock Synchronizer
 Chuzzle Deluxe
@@ -731,7 +722,6 @@ CyberLink PowerDVD
 CyberLink PowerProducer
 CyberLink YouCam
 CyberScrub Privacy Suite
-Cyberduck
 Cyberlab
 Cyberlink PowerCinema
 Cybertron Privacy Eraser
@@ -750,7 +740,6 @@ DFX
 DJUCED
 DLExpert
 DNIe
-DS4Windows
 DSDCS InputMapper
 DU Meter
 DUSK
@@ -833,7 +822,6 @@ Donkey Kong Country
 Donut County
 Dooble
 DownTango
-Download Accelerator Plus
 Download Manager
 Doxygen
 Dr. Despicable's Dastardly Deeds
@@ -892,7 +880,6 @@ EZ Backup Ultimate
 Eagle Animation
 Earth 2160
 Earth Alerts
-EaseUS Data Recovery Wizard
 EaseUS KeyFinder
 EaseUS MobiSaver
 EaseUS Partition Master
@@ -946,7 +933,6 @@ Endless Legend
 Endless Space
 EnhanceMy XP/Vista/Se7en/8
 Enhanso
-Enpass
 Epic Privacy Browser Autofill Data & Search Engine Preferences
 Epic Privacy Browser Autoplay Preferences
 Epic Privacy Browser Bookmark Backups
@@ -966,7 +952,6 @@ Epic Privacy Browser Storage Quota Manager
 Epic Privacy Browser Sync Data
 Epic Privacy Browser Telemetry
 Epic Privacy Browser Web Browsing History
-Eraser
 Erosion
 EssentialPIM
 Esumsoft POP Peeper
@@ -1009,7 +994,6 @@ Famatech Advanced IP Scanner
 Famatech Advanced Port Scanner
 Fantasy Wars
 Fast Clean Pro
-FastCopy
 FastStone Capture
 FastStone Image Viewer
 FatBatt
@@ -1076,9 +1060,7 @@ Free PDF XP
 Free Snipping Tool
 Free Viewer
 FreeCommander XE
-FreeFileSync
 FreeFixer
-Freemake Video Converter
 Freemake Video Downloader
 Freenet
 Frigate3
@@ -1089,7 +1071,6 @@ G-Data
 GEAR DIFx
 GFI LanGuard
 GG
-GIGABYTE
 GIGABYTE ControlCenter
 GIGABYTE EasyTune6
 GMote
@@ -1111,7 +1092,6 @@ Gardenscapes
 Garmin Express
 Garmin MapSource
 Gatewatch
-Geek Uninstaller
 GeekSquad
 Genie-Soft
 Genspark Browser Autofill Data & Search Engine Preferences
@@ -1171,7 +1151,6 @@ GoPlayer
 Goalscape
 Going Under
 GoldenCheetah
-GoodSync
 Goodix Fingerprint Driver
 Google Apps Sync
 Google Chrome Storage Quota Manager
@@ -1240,7 +1219,6 @@ Hex Editor Neo
 Hex Workshop Hex Editor
 Hi-Rez Studios
 HiBit Uninstaller
-Hide.me VPN
 HistoryKill
 HitmanPro
 Hob
@@ -1267,12 +1245,7 @@ IDrive
 IISExpress
 IMVU
 IObit Advanced SystemCare
-IObit Driver Booster
 IObit KB Downloader
-IObit LiveUpdate
-IObit Malware Fighter
-IObit Smart Defrag
-IObit Software Updater
 IObit StartMenu8
 IObit Uninstaller
 IP Hider Pro
@@ -1379,7 +1352,6 @@ Javelin PDF Reader
 Jet Downloader
 JetBrains dotPeek v1.1
 Jetico Personal Firewall
-Jitsi
 Jitsi Chat/File History
 Joboshare DVD Toolkit
 Join.Me
@@ -1525,7 +1497,6 @@ Maxthon Telemetry
 Maxthon Web Browsing History
 McAfee
 McAfee Real Protect
-McAfee Safe Connect
 McPixel
 Meausoft Mo-Search
 Media Jukebox
@@ -1563,7 +1534,6 @@ MiTeC Windows Registry File Viewer
 MiTeC Windows Registry Recovery
 MiTeC XMLViewer
 Microangelo
-Micron Storage Executive
 Microsoft 3D Viewer
 Microsoft App-V
 Microsoft Azure VPN Client
@@ -1579,7 +1549,6 @@ Microsoft Edge Storage Quota Manager
 Microsoft Expression Encoder
 Microsoft Expression Web
 Microsoft Flight Simulator X
-Microsoft Garage Mouse Without Borders
 Microsoft Journal
 Microsoft Message Analyzer
 Microsoft Messaging
@@ -1598,7 +1567,6 @@ Microsoft Small Basic
 Microsoft Solitaire Collection
 Microsoft Sticky Notes
 Microsoft Store
-Microsoft Support and Recovery Assistant
 Microsoft Surface
 Microsoft Sway
 Microsoft Tips
@@ -1627,8 +1595,6 @@ MindGems Fast Duplicate File Finder
 MindGems Folder Size
 MindGems Visual Similarity Duplicate Image Finder
 MindManager
-MiniTool Partition Wizard
-MiniTool ShadowMaker
 Miranda IM Chat Logs
 Mirkes.De Tiny Hexer
 MirrorFolder
@@ -1666,7 +1632,6 @@ Mullvad Saved Usernames & Passwords
 Mullvad Synced Tabs
 Mullvad Web Browsing Session Backups
 Mullvad Website Permissions
-Multi Commander
 Multi Password Recovery
 Multi-Edit 2008
 MultiHasher
@@ -1684,7 +1649,6 @@ MyDefrag
 MyLanViewer
 MyNextbase Player
 MyPC Backup
-MyPhoneExplorer
 MySMS
 MyToolkit
 MyWinLocker
@@ -1760,7 +1724,6 @@ Noise Blocker
 Noise Engineering
 Norman Malware Cleaner
 Norman Security Suite
-Norton
 Norton Neo Autofill Data & Search Engine Preferences
 Norton Neo Autoplay Preferences
 Norton Neo Bookmark Backups
@@ -1801,7 +1764,6 @@ Norton Secure Browser Storage Quota Manager
 Norton Secure Browser Sync Data
 Norton Secure Browser Telemetry
 Norton Secure Browser Web Browsing History
-Norton Secure VPN
 Norton Utilities
 NowSmart Cut
 Npcap Loopback Adapter
@@ -1819,7 +1781,6 @@ OEM Logs
 OSO Update
 Observer
 OcenAudio
-Oculus
 Off-Road Drive
 Office Password Recovery
 OmniTracker
@@ -1836,7 +1797,6 @@ Open-Shell
 OpenCloner Blue-Cloner
 OpenDNS Updater
 OpenFire
-OpenRGB
 Opera GX Storage Quota Manager
 Opera Storage Quota Manager
 OptimumLink
@@ -1871,7 +1831,6 @@ Paradox Interactive Launcher
 Paragon Software
 Parallel Password Recovery
 Paranormal Agency
-Parsec
 Partner Application
 Passware Encryption Analyzer
 Passware Search Index Examiner
@@ -1882,7 +1841,6 @@ Peerblock
 Pegasus Mail
 Pelles C
 Penumbra Black Plague
-PerfectDisk
 PerfectKeyboard
 PerfectRegistry
 PerfectUpdater
@@ -1941,7 +1899,6 @@ Pro PC Cleaner
 ProDiscover
 ProFantasy Software CC3 View
 Procaster
-ProcessLasso
 ProgDVB
 Programmer's Notepad
 PropertyList Editor
@@ -1955,7 +1912,6 @@ Puran Fix Shortcuts
 Pure Networks
 PureRa
 Puritan File Destroyer Elite
-Pushbullet
 PySol Fan Club edition
 QQBrowser Autofill Data & Search Engine Preferences
 QQBrowser Autoplay Preferences
@@ -1980,7 +1936,6 @@ QTTabBar
 Qiqqa
 Qmmp
 Qt Framework
-Qualcomm Atheros Driver
 Quest3D
 QuickDic
 QuickFind Autoplay Repair
@@ -1999,7 +1954,6 @@ Radialix 2
 RadioBOSS
 Rage
 Ranch Rush
-Raspberry Pi Imager
 Rayman Legends
 Razer
 Real Network Monitor
@@ -2135,7 +2089,6 @@ SeaMonkey Saved Usernames & Passwords
 SeaMonkey Synced Tabs
 SeaMonkey Web Browsing Session Backups
 SeaMonkey Website Permissions
-Seagate Dashboard
 Seagate Premium Recovery Suite
 Seagate SeaTools for Windows
 Second Copy
@@ -2279,7 +2232,6 @@ Sony Media Manager
 Sony Mobile Emma
 Sony Sound Organizer
 Sony VAIO
-Sony Xperia Companion
 Sony Xperia Flashtool
 Sorcery! Parts 1 and 2
 Soulseek
@@ -2289,7 +2241,6 @@ SpeedFan
 SpeedRunners
 SpeedyComputer
 Spider Player
-SpiderOak
 Spiral Knights
 Spitfire Audio
 Spitkiss
@@ -2306,7 +2257,6 @@ Spybot AntiBeacon
 Spybot Search and Destroy
 Spybot Search and Destroy Backups
 SpywareBlaster Update File
-Squirrel.Windows
 Star Downloader
 Star Swarm Stress Test
 Star Wars: The Force Unleashed
@@ -2315,14 +2265,12 @@ StarOffice
 StarVaders
 Stardock Fences
 Stardock ObjectDock Plus
-Stardock Start11
 Start Menu Reviver
 Startup Panic
 Staxel
 SteamWorld Dig
 SteamWorld Dig 2
 Steed
-SteelSeries
 Stellar Phoenix Registry Manager
 SterJo NetStalker
 Stranglehold
@@ -2357,7 +2305,6 @@ Supermium Sync Data
 Supermium Telemetry
 Supermium Web Browsing History
 Superstar Racing
-Surfshark VPN
 SuuntoLink
 Swiff Player
 Swift
@@ -2365,10 +2312,8 @@ Syberfix Helpdesk
 Sylpheed
 Symantec Ghost
 Symantec SymSilent
-SyncBackFree
 SyncTrayzor
 Synchronize It!
-Syncovery
 Synergy
 SysTools AD Browser
 SysTools PDF Unlocker
@@ -2446,7 +2391,6 @@ Thorium Sync Data
 Thorium Telemetry
 Thorium Web Browsing History
 ThumbsPlus
-TightVNC
 TikiOne Steam Cleaner
 Time Adjuster
 TimeRabbit
@@ -2461,7 +2405,6 @@ Tobit David
 Tom Clancy's Ghost Recon
 Tom Clancy's Rainbow Six 3: Raven Shield
 Tom Clancy's Rainbow Six: Vegas 2
-TomTom
 Tomahawk
 Tomahawk PDF+
 Tomboy
@@ -2497,7 +2440,6 @@ Triolan DDD++
 TrojanHunter
 Tropico
 TuneIn Radio
-TunnelBear VPN
 Turbo VPN
 Turnip Boy Commits Tax Evasion
 TweakNow PowerPack Backups
@@ -2557,9 +2499,7 @@ UltraISO
 Ultratron
 UnHackMe
 Unchecky
-UniGetUI
 Unicenta Open POS
-Unified Remote
 Unigine Heaven DX11 Benchmark
 Uninstall Tool
 Universal Viewer
@@ -2644,7 +2584,6 @@ Weather Watcher Live
 WebP Codec
 Webroot SecureAnywhere
 West of Loathing
-Western Digital Dashboard
 Western Digital SmartWare
 WhatPulse
 Who Pressed Mute On Uncle Marcus
@@ -2659,12 +2598,10 @@ WinCHM
 WinGate Proxy Server
 WinHasher
 WinMount
-WinPcap
 WinRemote
 WinSetupFromUSB
 WinSysClean
 WinTK
-WinToUSB
 WinTools.net
 WinX DVD Author
 WinX YouTube Downloader
@@ -2768,7 +2705,6 @@ abgx360
 bkspot BatteryCare
 cFosSpeed
 dBpoweramp
-dupeGuru
 dvdcss
 eMule
 eSignaDesktop
@@ -2800,7 +2736,6 @@ inFlow Inventory
 inSSIDer Home
 inZOI
 jAnrufmonitor
-jEdit
 jv16 PowerTools
 jv16 PowerTools Backups
 jv16 RegCleaner
@@ -2809,7 +2744,6 @@ nLite
 nProtect Online Security
 phase-6
 priPrinter
-privacy.sexy
 qutIM
 qutIM Chat History
 rocksdanister Lively Wallpaper
