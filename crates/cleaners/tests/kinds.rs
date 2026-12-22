@@ -244,15 +244,29 @@ fn ways_back_are_not_offered() {
     }
 }
 
-/// The folder of a rule when its first name below the drive's root has a wildcard, or when it is
-/// the root itself and every folder in it is searched.
+/// Whether a rule searches the drive itself: with every variable given its usual value, the first
+/// name below the drive has a wildcard, or there is none and every folder is searched.
 fn anywhere_on_the_drive(folder: &str, recurse: bool) -> bool {
-    let folder = folder.replace('/', "\\").to_lowercase();
-    let below = ["%systemdrive%", "$systemdrive", "%homedrive%"]
+    let mut path = folder.replace('/', "\\").to_lowercase();
+    // The longest names first: `$ProgramFiles` is also the start of `$ProgramFilesX86`.
+    let mut names: Vec<&str> = mcl_cleaners::env::VARIABLES
         .iter()
-        .find_map(|v| folder.strip_prefix(v))
-        .or_else(|| folder.get(1..).and_then(|f| f.strip_prefix(':')));
-    let Some(below) = below else { return false };
+        .map(|(n, _)| *n)
+        .chain(["HomeDrive"])
+        .collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    for n in names {
+        let at = match n.to_lowercase().as_str() {
+            "systemdrive" | "homedrive" => "c:".to_string(),
+            other => format!("c:\\usual\\{other}"),
+        };
+        for form in [format!("%{n}%"), format!("${{{n}}}"), format!("${n}")] {
+            path = path.replace(&form.to_lowercase(), &at);
+        }
+    }
+    let Some(below) = path.get(1..).and_then(|f| f.strip_prefix(':')) else {
+        return false;
+    };
     let first = below.trim_start_matches('\\').split('\\').next().unwrap();
     first.contains(['*', '?', '[']) || (first.is_empty() && recurse)
 }
@@ -265,6 +279,9 @@ fn nothing_offered_searches_the_drive_for_a_folder_by_part_of_its_name() {
     assert!(anywhere_on_the_drive(r"%SystemDrive%\Python*", true));
     assert!(anywhere_on_the_drive(r"C:\Python?\Lib", false));
     assert!(anywhere_on_the_drive("%SystemDrive%", true));
+    assert!(anywhere_on_the_drive(r"${SystemDrive}\Python*", true));
+    assert!(anywhere_on_the_drive("$SystemDrive/Python*", true));
+    assert!(anywhere_on_the_drive(r"%HomeDrive%\Python*", false));
     assert!(!anywhere_on_the_drive("%SystemDrive%", false));
     assert!(!anywhere_on_the_drive(r"%SystemDrive%\Temp\PDFT*", true));
     assert!(!anywhere_on_the_drive(r"%ProgramFiles%\Python*", true));
