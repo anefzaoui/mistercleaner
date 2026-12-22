@@ -339,6 +339,7 @@ fn nothing_offered_searches_the_drive_for_a_folder_by_part_of_its_name() {
 #[test]
 fn a_persons_own_files_are_not_offered() {
     let defs = definitions();
+    let mut bad = Vec::new();
     for id in [
         "winapp2/Microsoft OneNote",
         "winapp2/Notepad++ - Session",
@@ -410,6 +411,19 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Microsoft SQL Server",
         // Its backups, and the registry from before it was made smaller (`*_tureg_old`).
         "winapp2/AVG PC TuneUp",
+        "winapp2/Baldur's Gate II: Enhanced Edition",
+        "winapp2/CamStudio",
+        "winapp2/CyberLink PhotoDirector",
+        "winapp2/FBReader",
+        "winapp2/FrostWire",
+        "winapp2/Soulseek Chat History",
+        "winapp2/TeamSpeak 3 Chats",
+        "winapp2/Ventrilo Chat Logs",
+        "winapp2/Windows Mail",
+        "winapp2/Microsoft Clipchamp",
+        "winapp2/Microsoft Whiteboard",
+        "winapp2/Maxthon Autofill Backups",
+        "winapp2/Maxthon Bookmark Backups",
         // Its passwords, and the keys of its mail program.
         "winapp2/SeaMonkey Saved Usernames & Passwords",
         "winapp2/SeaMonkey Caches",
@@ -425,9 +439,11 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/PCMark 10",
         "winapp2/Tencent WeChat Work",
     ] {
-        assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
-        assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
+        if defs.get(id).is_some() || !defs.not_offered.iter().any(|i| i.id == id) {
+            bad.push(id);
+        }
     }
+    assert!(bad.is_empty(), "offered, or not there: {bad:#?}");
 }
 
 /// Sorted wrongly once, or worth a sentence: each with a word its sentence has to say.
@@ -437,6 +453,7 @@ fn what_each_of_these_loses_is_said() {
         let s = kinds::lookup(id).unwrap_or_else(|| panic!("{id}"));
         (s.kind, s.why)
     };
+    let mut bad = Vec::new();
     for (id, word) in [
         ("bleachbit/java/cache", "Web Start"),
         ("bleachbit/smartftp/log", "record"),
@@ -524,11 +541,67 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/World of Warcraft", "fights"),
         ("winapp2/Honeyview", "external program"),
         ("winapp2/Adobe Acrobat", "conversion settings"),
+        ("winapp2/DVDFab", "working folders stay"),
+        ("winapp2/UserBenchmark", "benchmarks"),
+        ("winapp2/Microsoft Xbox", "signed out"),
+        ("winapp2/Microsoft Xbox", "searches"),
+        ("winapp2/Microsoft OneDrive", "searches"),
+        ("winapp2/Microsoft 3D Viewer", "recent files"),
+        ("winapp2/Netflix", "searches"),
+        ("winapp2/Windows Camera", "searches"),
+        ("winapp2/Windows Scan", "folder for scans"),
+        ("winapp2/Windows Clock", "alarms"),
+        ("winapp2/Microsoft Store", "signed out"),
+        ("winapp2/Samsung Notes", "signed out"),
+        ("winapp2/Dell Update", "updates"),
+        ("winapp2/Avast", "settings"),
+        ("winapp2/Avast", "scans"),
+        ("winapp2/AVG AntiVirus", "unwanted programs"),
+        ("winapp2/Avira AntiVir Desktop", "scans"),
+        ("winapp2/ClamWin", "scans"),
+        ("winapp2/Kaspersky", "scans"),
+        ("winapp2/McAfee", "scans"),
+        ("winapp2/Spybot Search and Destroy", "scans"),
+        ("winapp2/SUPERAntiSpyware", "scans"),
+        ("winapp2/Trend Micro", "blocked pages"),
+        ("winapp2/Webroot SecureAnywhere", "found"),
+        ("winapp2/System Mechanic", "repairs"),
+        ("winapp2/IObit Advanced SystemCare", "cleanings"),
+        ("winapp2/IObit Uninstaller", "uninstalled"),
+        ("winapp2/Auslogics BoostSpeed", "cleanings"),
+        ("winapp2/Auslogics Disk Defrag", "defragmentations"),
+        ("winapp2/Defraggler", "defragmentations"),
+        ("winapp2/AOMEI Backupper", "backups"),
+        ("winapp2/Cobian Backup", "backups"),
+        ("winapp2/EaseUS ToDo Backup", "backups"),
+        ("winapp2/Nero", "signed out"),
+        ("winapp2/Apple iTunes", "Cookies"),
+        ("winapp2/RealPlayer", "Cookies"),
+        ("winapp2/Samsung Magician", "signed out"),
+        ("winapp2/Winamp", "portable players"),
+        ("winapp2/BSPlayer", "stopped"),
+        ("winapp2/DVDVideoSoft", "history"),
+        ("winapp2/DriverMax", "last scan"),
+        ("winapp2/Jagex Launcher", "settings"),
+        ("winapp2/Resource Hacker", "settings"),
+        ("winapp2/TortoiseSVN", "messages"),
+        ("winapp2/ABBYY FineReader", "options"),
+        ("winapp2/CorelDRAW Graphics Suite X7", "export settings"),
+        ("winapp2/Corel VideoStudio Pro", "working folder"),
+        ("winapp2/Nahimic Companion", "notifications"),
+        ("winapp2/Nexus Mod Manager", "mods"),
+        ("winapp2/Windows Photo Gallery", "importing"),
+        ("winapp2/Windows System Assessment Tool", "measurements"),
+        ("winapp2/Maxthon Saved Usernames & Passwords", "password"),
+        ("winapp2/Maxthon Web Browsing History", "history"),
+        ("winapp2/Maxthon Caches", "web apps"),
     ] {
         let (kind, why) = said(id);
-        assert_eq!(kind, ItemKind::Loses, "{id}");
-        assert!(why.contains(word), "{id}: {why}");
+        if kind != ItemKind::Loses || !why.contains(word) {
+            bad.push(format!("{id}: {kind:?}, {why}"));
+        }
     }
+    assert!(bad.is_empty(), "{bad:#?}");
     for (id, word) in [
         ("bleachbit/android_studio/gradle_cache", "downloads"),
         ("winapp2/Windows Temporary Files", "mail"),
