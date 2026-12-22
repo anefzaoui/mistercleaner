@@ -1537,25 +1537,7 @@ GoodSync
 Goodix Fingerprint Driver
 Google App
 Google Apps Sync
-Google Chrome Autofill Data & Search Engine Preferences
-Google Chrome Autoplay Preferences
-Google Chrome Bookmark Backups
-Google Chrome Bookmark Favicons
-Google Chrome Caches
-Google Chrome DRM Data
-Google Chrome Default App Handlers
-Google Chrome Download History
-Google Chrome Extension Cookies
-Google Chrome Pinned Tabs
-Google Chrome Privacy Sandbox
-Google Chrome Progressive Web Apps
-Google Chrome Saved Usernames & Passwords
-Google Chrome Security & Threat Detection
-Google Chrome Shopping Insights
 Google Chrome Storage Quota Manager
-Google Chrome Sync Data
-Google Chrome Telemetry
-Google Chrome Web Browsing History
 Google Drive
 Google Earth
 Google Quick Share
