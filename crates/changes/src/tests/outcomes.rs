@@ -236,3 +236,28 @@ fn a_batch_says_what_made_it_and_for_whom() {
     assert_eq!(batch.kind, BatchKind::Clean);
     assert_eq!(batch.account.as_deref(), Some(SID));
 }
+
+/// Freeing the space of a clean never ends the undo of a tweak, however old.
+#[test]
+fn a_purge_takes_only_the_batches_of_its_kind() {
+    let env = Env::new();
+    let key = hklm(r"SOFTWARE\Tweaked");
+    env.fake.put_value(&key, "v", RegValue::dword(1));
+    let before = env.fake.export(&key);
+    let mut engine = env.open();
+    let tweak = engine
+        .preview("Tweak", vec![Change::DeleteKey { key: key.clone() }])
+        .made_by(BatchKind::Tweak);
+    engine.run(&tweak, &mut yes).expect("batch runs");
+    let files = junk(&env, 1);
+    let cleaned = engine.preview("Clean", files).made_by(BatchKind::Clean);
+    engine.run(&cleaned, &mut yes).expect("batch runs");
+    env.fake.advance(30 * DAY);
+    let purge = engine
+        .purge(BatchKind::Clean, env.fake.now())
+        .expect("purge");
+    assert_eq!(purge.purged, vec![(2, 1)]);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.export(&key), before);
+}
