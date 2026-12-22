@@ -77,10 +77,8 @@ A-PDF PDF Content Splitter
 A-PDF Watermark
 ABBYY FineReader
 ABBYY Lingvo
-ABBYY PDFTransformer
 ABBYY ScreenshotReader
 AC74
-ACDSee Photo Studio
 AHA Dialer
 AI Roboform
 AIDA64
@@ -235,7 +233,6 @@ Adware-Removal-Tool
 Aegisub
 Aegisub Backups
 Aero Glass
-Affinity Designer
 Age of Conan
 Age of Empires
 Age of Oracles: Tara's Journey
@@ -427,11 +424,6 @@ Auslogics SSD Optimizer
 Auslogics Video Grabber
 Auslogics Windows Slimmer
 AutoIt3
-Autodesk AutoCAD
-Autodesk Design Review
-Autodesk Installer
-Autodesk Inventor
-Autodesk Revit
 Avast
 Avast Cleanup
 Avast Secure Browser Storage Quota Manager
@@ -617,7 +609,6 @@ CFE Exam Prep Course
 CLZ Movie Collector
 Caesium Image Compressor
 Calendar Magic
-Calibre
 Calico
 Call of Atlantis
 Call of Juarez
@@ -625,8 +616,6 @@ CamStudio
 Cameyo
 Camtasia
 Canon
-Canon Digital Photo Professional 4
-Canon Zoom Browser
 Caphyon
 Caprine
 Captcha Brotherhood
@@ -779,13 +768,9 @@ CopyQ
 CopyTo Synchronizer
 CopyTrans
 Core Temp
-Corel AfterShot Pro
 Corel Downloads
 Corel PaintShop Pro
-Corel PaintShop Pro AutoPreserve
-Corel PhotoImpact X3
 Corel VideoStudio Pro
-Corel Wordperfect
 CorelDRAW Graphics Suite X7
 Cortana
 Counter-Strike
@@ -1318,7 +1303,6 @@ GoodSync
 Goodix Fingerprint Driver
 Google Apps Sync
 Google Chrome Storage Quota Manager
-Google Earth
 Gothic 3
 GradeKeeper
 Grand Theft Auto
@@ -1343,7 +1327,6 @@ HP Drive Key Boot Utility
 HP Guide
 HP Installation Files
 HP Jumpstart
-HP MediaSmart Photo
 HP Smart
 HP Support Assistant
 HP Update
@@ -1661,7 +1644,6 @@ MAGIX Vegas Pro
 MAGIX Video Easy TERRATEC Edition
 MAGIX Video Pro
 MAL Updater
-MATLAB
 MAXQDA Reader
 MBBSoftware Audio Control
 MEmu Android Emulator
@@ -2381,7 +2363,6 @@ ScanSnap
 Scooter Software Beyond Compare
 Screenpresso
 Scribus
-Scrivener
 ScummVM
 SdfBrowser
 SeaMonkey Autocomplete History
@@ -2481,7 +2462,6 @@ SimCity 4
 SimCity Societies
 Similarity
 Sins of a Solar Empire Rebellion
-SketchUp Make
 Sky Go
 Skyrim Script Extender
 Slack
@@ -2773,7 +2753,6 @@ Toolbar Cleaner
 Toolwiz Care
 Toontown Rewritten
 TopStyle 5
-Topaz Photo AI
 Topaz Video AI
 Torchlight
 Torrent Search
@@ -3048,7 +3027,6 @@ Wondershare Dr.Fone
 Wondershare Filmora
 Wondershare Helper Compact
 Wondershare MobileGo
-Wondershare PDF Editor
 Wondershare Recoverit
 Wondershare Repairit
 Wondershare SafeEraser
@@ -3077,7 +3055,6 @@ Xerox Printer Driver
 Xiaomi
 Xilisoft AVI to DVD Converter
 Xilisoft Video Converter
-XnView
 Xplorer2
 Xsplit
 XviD

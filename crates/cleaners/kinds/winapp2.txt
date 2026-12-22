@@ -1037,3 +1037,29 @@ Samsung Quick Share = loses: You may be signed out of the web pages inside this 
 Samsung Recovery = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Samsung Second Screen = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Samsung Settings = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+
+# Office, drawing and picture programs.
+[winapp2]
+Affinity Designer = safe
+Autodesk Installer = safe
+Calibre = safe
+Canon Digital Photo Professional 4 = safe
+Canon Zoom Browser = safe
+Corel AfterShot Pro = safe
+HP MediaSmart Photo = safe
+Scrivener = safe
+Topaz Photo AI = safe
+ABBYY PDFTransformer = loses: ABBYY PDF Transformer forgets the languages and folders you used last.
+ACDSee Photo Studio = loses: The searches you saved go, and ACDSee forgets the folders you used last.
+Autodesk AutoCAD = loses: AutoCAD forgets the drawings you opened last, and the log of what you plotted goes.
+Autodesk Design Review = loses: Design Review forgets the files you opened last.
+Autodesk Inventor = loses: Inventor forgets the files you opened last.
+Corel PhotoImpact X3 = loses: PhotoImpact forgets the pictures you opened last.
+Corel Wordperfect = loses: WordPerfect's assistant forgets the work you did last.
+Google Earth = loses: If Google Earth crashed, the places you added last may be lost; otherwise only caches go.
+MATLAB = loses: The commands you typed go, and so do MATLAB's settings and window layout.
+SketchUp Make = loses: SketchUp forgets the models you opened last.
+Wondershare PDF Editor = loses: The editor forgets the files you opened last.
+Autodesk Revit = not offered: the log files of a database, which may not open without them.
+Corel PaintShop Pro AutoPreserve = not offered: the untouched originals of photos that were edited.
+XnView = not offered: the categories and ratings given to pictures, and their backup.

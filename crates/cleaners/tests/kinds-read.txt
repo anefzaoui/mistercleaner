@@ -312,6 +312,8 @@ cb579cdb288b62c5 winapp2/360 Secure Browser Web Browsing Session
 65fdf1591a306ca6 winapp2/360 Secure Browser Web Storage
 043f99d2d7763321 winapp2/7-Zip
 a0efe91fb2ac403d winapp2/7-Zip ZS
+438bba29467c62fa winapp2/ABBYY PDFTransformer
+fd36206ed603f149 winapp2/ACDSee Photo Studio
 d21573abb65ea557 winapp2/ALZip
 74f58fc48c6c190a winapp2/AOL Shield Web Browsing Cookies
 8d49285fd55928f8 winapp2/AOL Shield Web Browsing Session
@@ -364,6 +366,7 @@ a367c1d572d90cec winapp2/Adobe InDesign
 32c22507e0241f8e winapp2/Adobe Lightroom
 0915cbe53e74912d winapp2/Adobe Photoshop
 7449451bb6bd7faf winapp2/Adobe XD
+e9c24e9d45db74b4 winapp2/Affinity Designer
 9ce4105715dce315 winapp2/AirDC++
 a451636294fe26c9 winapp2/Amazon Kindle for PC
 e0ccd5eac108a99f winapp2/Amazon Prime Video
@@ -403,6 +406,11 @@ bbb7c99eeb9eeebc winapp2/ArtisBrowser Web Browsing Session
 4ee21f7da1e145da winapp2/Ashampoo App
 d7c8bf24034f2e3b winapp2/Ashampoo Money
 aa1915ec4bd3f6ea winapp2/Audacity
+cea52e319175ece9 winapp2/Autodesk AutoCAD
+9eabb5d5e4f10d47 winapp2/Autodesk Design Review
+a8905eac7a3ec5f1 winapp2/Autodesk Installer
+24b46baa6779641e winapp2/Autodesk Inventor
+cd7dcd1f82507212 winapp2/Autodesk Revit
 335c9b63349bd72a winapp2/Avast Secure Browser Autofill Data & Search Engine Preferences
 3333a62812ecd6ec winapp2/Avast Secure Browser Autoplay Preferences
 8f283a909a1cf89c winapp2/Avast Secure Browser Bookmark Backups
@@ -488,8 +496,11 @@ bffd9c296515980e winapp2/CCleaner Browser Saved Usernames & Passwords
 d4948e70b73cd035 winapp2/CCleaner Browser Web Browsing History
 33d285fe0184c799 winapp2/CCleaner Browser Web Browsing Session
 d2304a36a61df430 winapp2/CCleaner Browser Web Storage
+94d2cd83091e62a0 winapp2/Calibre
+f3514c25cb8c66e9 winapp2/Canon Digital Photo Professional 4
 63462956af0d1231 winapp2/Canon PRINT
 76a6f9d63ef12b1c winapp2/Canon Print Assistant
+d6a66631f7f5c21b winapp2/Canon Zoom Browser
 2c5ebe4c53119081 winapp2/Cent Browser Web Browsing Cookies
 fef28854558abb35 winapp2/Cent Browser Web Browsing Session
 9261ffd36f9d2c94 winapp2/Cent Browser Web Storage
@@ -543,6 +554,10 @@ a00f4ec558dba7b7 winapp2/Comet Web Browsing Session
 c2aff193aaad1a6e winapp2/Comodo Dragon Web Browsing Session
 313caca761dceee7 winapp2/Comodo Dragon Web Storage
 223e5e343387ede5 winapp2/ConTEXT
+6e7a4e5a99de0fd6 winapp2/Corel AfterShot Pro
+e7ee3d37d53eec37 winapp2/Corel PaintShop Pro AutoPreserve
+72e312c898a881e7 winapp2/Corel PhotoImpact X3
+8c8c7339a8de2e49 winapp2/Corel Wordperfect
 afefb602c7c64b17 winapp2/Corsair iCue
 29241361e2dc7075 winapp2/Cromite Web Browsing Cookies
 b25a3de63bb3150f winapp2/Cromite Web Browsing Session
@@ -645,11 +660,13 @@ cd7b912b8f9e618b winapp2/Google Chrome Web Browsing History
 c95c8a490865567e winapp2/Google Chrome Web Browsing Session
 3a57c59b2c9722ab winapp2/Google Chrome Web Storage
 8a74a9a2736fc955 winapp2/Google Drive
+56491e22362c1812 winapp2/Google Earth
 6d48a7e180a2202a winapp2/Google Quick Share
 210ee83cabf12a75 winapp2/Google Updater
 4e67198bba468bb5 winapp2/Grammarly
 d8d473bfe70c0355 winapp2/Greenshot
 4cba49247cd1a0ca winapp2/HP HyperX NGENUITY
+06f9ebed82f2929b winapp2/HP MediaSmart Photo
 305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
 cfb65fc7a012c14e winapp2/HandBrake
 a51d66bb49c9ebaa winapp2/Helium Web Browsing Cookies
@@ -712,6 +729,7 @@ cf345a3877e9c3a9 winapp2/LibreWolf Website Permissions
 6386b89da927f330 winapp2/LightShot
 6e7338e72c640ba7 winapp2/Logitech Astro Command Center
 7c82adc61608a340 winapp2/Lunascape Phoebe Web Storage
+e3c5b6f1c714e74e winapp2/MATLAB
 ae3c6dee3cff12c6 winapp2/MEGAsync
 f38ffb326f8761e6 winapp2/MKVToolNix GUI
 e71f6272aeabc4d1 winapp2/MSI Afterburner
@@ -1010,6 +1028,7 @@ bb149c3d4fc563e9 winapp2/Samsung Recovery
 080d8348da143d98 winapp2/Samsung Second Screen
 f63656d188ebeb01 winapp2/Samsung Settings
 1b400b229039389d winapp2/Samsung SmartThings
+aa9e700d807613e5 winapp2/Scrivener
 71f5df8ddc79ad7c winapp2/SeaMonkey Telemetry
 a1b50ca219a0e97e winapp2/SeaMonkey Web Browsing Cookies
 3dfe2cfd1a146bae winapp2/SeaMonkey Web Browsing Session
@@ -1023,6 +1042,7 @@ ada866f1b34dae3d winapp2/Sigma Web Browsing Cookies
 7f3773a1f1fd741f winapp2/Sigma Web Browsing Session
 3e293a0d9be4207e winapp2/Sigma Web Storage
 2610049700ba001d winapp2/Signal Messenger
+7e364f60ca980ffe winapp2/SketchUp Make
 f24b76348b3b349b winapp2/Sleipnir Web Browsing Cookies
 c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
 6c8b04377b7c5426 winapp2/Sleipnir Web Storage
@@ -1067,6 +1087,7 @@ b32bc7696f40eebe winapp2/Thunderbird Web Browsing Cookies
 71994dca3b548f5a winapp2/Thunderbird Web Browsing Session Backups
 3afefe790b4d075f winapp2/Thunderbird Web Storage
 86c4f7fd1a4b51b2 winapp2/Thunderbird Website Permissions
+8d8535b7b844773b winapp2/Topaz Photo AI
 baef5fdae4644e91 winapp2/Trillian
 52c7f0b9a68a7b0b winapp2/Twitch
 7f259dc0f75fbe49 winapp2/UC Web Browsing Cookies
@@ -1171,6 +1192,8 @@ dab1a58b1c37d877 winapp2/Windows Subsystems
 a401a1d016ab6f2a winapp2/Windows Volume Mixer
 34be495d7ac99a60 winapp2/Windscribe VPN
 b8f792ef4415afaf winapp2/Wire
+86f43e8940e77f84 winapp2/Wondershare PDF Editor
+289ebae9aaa09dfa winapp2/XnView
 6ae3986db7421b7f winapp2/Yandex Autofill Data & Search Engine Preferences
 0a6b5b344f61dd3b winapp2/Yandex Autoplay Preferences
 c15a3ffad96fa8fe winapp2/Yandex Bookmark Backups
