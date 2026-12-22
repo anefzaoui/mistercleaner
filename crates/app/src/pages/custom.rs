@@ -1094,12 +1094,13 @@ mod tests {
             let bare = |s: &str| s.replace(' ', "");
             let all: String = said.iter().map(|d| bare(&d.text)).collect();
             assert_eq!(all, bare(&reason));
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 for d in &drawn[at(REFUSED)..=at(REFUSED_THEN)] {
                     let right = d.pos.x + text::width(ui, &d.text, d.style);
                     assert!(right < 998.0, "{d:?} ends at {right}");
                 }
             });
+            out.textures_delta.clear();
         }
     }
 
