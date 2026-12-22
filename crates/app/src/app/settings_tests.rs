@@ -159,3 +159,19 @@ fn a_clicked_theme_is_used_at_once_and_at_the_next_start() {
         );
     }
 }
+
+#[test]
+fn a_theme_is_picked_with_the_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    for (c, key) in [
+        (Choice::Dark, Key::Space),
+        (Choice::Light, Key::Enter),
+        (Choice::System, Key::Space),
+    ] {
+        let mut w = Window::open(dir.path(), OPTIONS);
+        w.tab_to_and_press(theme_id(c), key);
+        assert_eq!(w.app.state.theme, c);
+        w.close();
+        assert_eq!(saved(dir.path())["theme"], c.id());
+    }
+}
