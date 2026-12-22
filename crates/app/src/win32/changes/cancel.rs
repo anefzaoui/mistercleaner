@@ -299,6 +299,10 @@ pub(super) fn remove_when_made(
     let started = Instant::now();
     let mut shows: Option<Instant> = None;
     loop {
+        // What the list shows may be as old as the moment it was asked for: a slow read isn't time
+        // the older points have lasted. So the settling time runs from the end of the first look
+        // that shows the point to the start of the one that decides.
+        let asked = Instant::now();
         match list() {
             Ok(points) => {
                 let own = points.iter().find(|(n, _)| i64::from(*n) == sequence);
@@ -306,7 +310,8 @@ pub(super) fn remove_when_made(
                     if listed != text || !older.all_in(&points) {
                         return left(0);
                     }
-                    if shows.get_or_insert_with(Instant::now).elapsed() >= looks.settle {
+                    let since = *shows.get_or_insert_with(Instant::now);
+                    if asked.saturating_duration_since(since) >= looks.settle {
                         return match remove(*number) {
                             0 => Helper::Removed(sequence),
                             status => left(status),
