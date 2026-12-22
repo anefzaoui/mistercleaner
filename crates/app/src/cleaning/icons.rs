@@ -597,7 +597,9 @@ mod tests {
             env: test_env(Path::new(r"C:\profile")),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: false,
         };
         let group = |name: &str, kind| Row::Group {
@@ -882,7 +884,9 @@ mod tests {
             env: test_env(&root),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: false,
         };
         let seven = root.join(r"Program Files\7-Zip");

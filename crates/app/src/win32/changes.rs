@@ -282,6 +282,27 @@ fn reach(parts: &Parts, last: &Relative<'_>) -> SysResult<OwnedHandle> {
 
 // ---- Identity: what the engine compares a handle with ----
 
+/// How many names the file at `path` has, for Analyze ([`mcl_cleaners::HardLinks`]): opened as it
+/// is, a link not followed, for its attributes only.
+pub(super) fn names_of(path: &Path) -> mcl_cleaners::Links {
+    use mcl_cleaners::Links;
+    use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
+    let Ok(h) = super::open_path(path, FILE_READ_ATTRIBUTES, super::SHARE_ALL, false) else {
+        return Links::Unknown;
+    };
+    match by_handle(&h) {
+        Ok(info) if info.nNumberOfLinks == 1 => Links::One,
+        Ok(_) => match identity(&h) {
+            Ok(Some(id)) => Links::Several {
+                volume: id.volume,
+                id: id.id,
+            },
+            _ => Links::Unknown,
+        },
+        Err(_) => Links::Unknown,
+    }
+}
+
 /// What `GetFileInformationByHandle` says of the entry open as `h`.
 fn by_handle(
     h: &OwnedHandle,
@@ -1885,6 +1906,17 @@ impl Default for Rules {
 /// inherited) granting full control to them and the system only. (SIDs written out:
 /// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
 const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
+
+/// Where Mister Cleaner keeps what is the machine's, not an account's: `%ProgramData%\Mister Cleaner`,
+/// the engine's folder in it. No item may clean there (#48). `None` when Windows doesn't say.
+pub fn home() -> Option<PathBuf> {
+    Some(program_data().ok()?.join("Mister Cleaner"))
+}
+
+/// The engine's holding area in [`home`]: what cleaning moved away, kept for an undo.
+pub fn holding(home: &Path) -> PathBuf {
+    home.join("changes").join(mcl_changes::HOLDING)
+}
 
 /// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
 /// machine's settings, never from the environment, which the account's programs can set).

@@ -467,8 +467,8 @@ Each item has a kind (`kinds.rs`, #149), sorted by reading what it deletes, in
 | Kind | What it is | What Custom Clean does |
 |---|---|---|
 | safe | a cache, a log or a temporary file: it comes back by itself | offers it; the page may tick it by default. A line can add what is good to know (`Item::note`), and keep Analyze to files left alone for a day (`Item::min_age`, Windows' temporary files: one opened from a mail can be the only copy of what was typed in it) |
-| loses something | history, sign-ins, sessions, settings, recordings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
-| not offered | a way back to what the person made (bookmark backups, file history, unsaved documents), a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
+| loses something | history, sign-ins, sessions, settings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
+| not offered | what the person made (saved games, recordings, replays, exports, projects, notes, playlists, bookmarks), whatever a sentence could say about losing it; a way back to it (bookmark backups, file history, unsaved documents); a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
 
 What nobody has sorted is never taken for safe. A CleanerML option isn't offered until it is
 sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
@@ -715,14 +715,49 @@ Values from the map are always literal; only the definition's own text has wildc
 Analyze lists what the selected items would clean (files and sizes, folders, registry values)
 and changes nothing. It never follows a reparse point (junction, symbolic link, mount point),
 never leaves the folders an item declares (it only goes down from them and refuses `.` and `..`,
-and names ending in a dot or a space), never lists anything in or above a protected folder
-(Mister Cleaner's own), and stops at its limits (entries looked at, targets, depth, time), saying
+and names ending in a dot or a space), never lists anything in or above Mister Cleaner's own folders
+(below), and stops at its limits (entries looked at, targets, depth, time), saying
 which. Every path it builds is the folder's real one (long names, never a short 8.3 name or a
-`\\?\` form), and protected folders and exclusions are made real the same way, so another spelling
+`\\?\` form), and exclusions are made real the same way, so another spelling
 can't slip past them. The registry is asked through a `RegistryView` the caller passes. A whole
 key is never a target when one of the item's exclusions lies inside it, nor when it is too broad
 (fewer than two names under its root, or a root Windows and other programs share); Analyze says
 so instead.
+
+**Mister Cleaner's own folders** (`mcl-cleaners`' `own.rs`, #48) are left out by the engine, not
+by the definitions. `analyze` takes them as an argument of their own, `OwnFolders`, which can't be
+made without the program's folder and has no default; a folder that isn't a full path, or that
+passes through a link that can't be followed, refuses the whole analysis (`NotProtected`) rather than
+leaving it unprotected, and the page shows which folder and why. The app hands over (`account.rs` `own_folders`) its program's folder, the
+data folder, `%ProgramData%\Mister Cleaner` (the change engine's), the places used when the data
+folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
+hold:
+
+- each own folder counts as it was given and by its real path. One that can't say its real path
+  keeps its name under the real path of the nearest folder above it that can: it isn't there yet,
+  this account may not open it (`%ProgramData%\Mister Cleaner` is the administrators' only), or its
+  drive has no real paths to give (some RAM disks);
+- a drive letter that stands for a folder of another drive (`subst`) is treated as a link;
+- a folder or file whose name ends in a dot or a space (made through `\\?\`) is left out: Windows
+  would open another one in its place;
+- a hard link has nothing in its path to show it. Before the first file is listed, Analyze looks at
+  the own folders' files for ones with more than one name. Normally there are none, and nothing more
+  is asked; else each file about to be listed is compared by its identity (volume and file id),
+  read by the app (`HardLinks`). When the own files can't all be read, or are more than 5,000
+  entries, every file with several names is left out. The change engine's holding area isn't looked
+  through and doesn't count: what is in it was the person's, and cleaning another name of a held
+  file only moves that name;
+- a registry value whose name or text names a place in an own folder is left out, and so is a whole
+  key whose default value does. A key that only lists such a value among others (Explorer's list of
+  the programs that ran) is still cleaned. A text is free-form, so this covers the usual ways to
+  write a path (any case, `/`, a variable's first value, short names, links on the same drive), not
+  all: a space written as `%20` in a `file:///` address, a bracket right after the folder's name or
+  a variable's second value (`%ProgramFiles%` as the 32-bit folder) goes unseen, and the value is
+  cleaned. Only the registry value is then lost, never a file of ours.
+
+The edits an item makes inside a file (`in_file`: a browser's database, for one) aren't checked
+against the own folders: Analyze only names them and nothing applies them yet. What applies them
+has to check first.
 
 The definitions' thousands of file rules start from the same few folders and mostly name programs
 that aren't there. So within one analysis (or one search for the installed applications), Analyze
@@ -739,8 +774,10 @@ each rule. The folders can change meanwhile:
 
 The list is no staler than before for the change engine, which checks every target again (below).
 
-The hand-over to the change engine is `Analysis::plan()`: a list of `Target`s, each once, in
-the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
+The hand-over to the change engine is `Analysis::plan()`, asked for when cleaning starts: it checks
+every target against Mister Cleaner's own folders again, as they are then, and gives the ones still
+sure (`targets`), the ones that no longer are (`left_out`), and the own folders for the change
+engine to protect too (`own`). The targets come each once, in the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
 (each removed only if empty by then), then registry values, then keys (with everything under
 them). The change engine backs each one up before it applies it.
 
@@ -753,6 +790,7 @@ apply time, without trusting the list:
 - it re-checks that the target is still inside a folder its item declares and not in or above a
   protected folder, by the opened handle's real path (and its file identity, where it has one);
 - it refuses to empty (`truncate`) a file with more than one hard link, which would empty the
-  other names too (Analyze can't see link counts: this crate is safe stable Rust);
+  other names too (Analyze asks for a file's link count only when one of Mister Cleaner's own files
+  has several names);
 - for a registry key, it re-checks that no exclusion lies inside it and that it isn't one of the
   shared roots, and it opens keys without following registry links.
