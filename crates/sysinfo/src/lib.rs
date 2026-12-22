@@ -11,6 +11,8 @@ pub mod fmt;
 pub mod jedec;
 pub mod live;
 pub mod model;
+pub mod network;
+pub mod network_page;
 pub mod order;
 pub mod os;
 pub mod os_more;
@@ -41,6 +43,9 @@ mod tests_board;
 
 #[cfg(test)]
 mod tests_fuzz;
+
+#[cfg(test)]
+mod tests_network;
 
 #[cfg(test)]
 mod tests_os;

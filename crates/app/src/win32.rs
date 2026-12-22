@@ -12,6 +12,8 @@ use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORY
 /// (`win32/changes.rs`), part of this module.
 pub mod changes;
 
+/// What System Info's Network page asks Windows (#77), in a file of its own too.
+pub mod network;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
 pub mod storage;
 

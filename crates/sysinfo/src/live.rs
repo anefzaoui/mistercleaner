@@ -31,6 +31,8 @@ pub struct Live {
     pub page_files: Vec<PageFile>,
     /// The Storage page's facts, only while it is on screen.
     pub storage: Option<Arc<crate::storage::Snapshot>>,
+    /// The Network page's facts, only while it is on screen.
+    pub network: Option<Arc<crate::network::Snapshot>>,
     /// The live values couldn't be read and won't be (their reader failed and was given up):
     /// the rows waiting for them say so instead of "reading...". The other fields are empty.
     pub failed: bool,

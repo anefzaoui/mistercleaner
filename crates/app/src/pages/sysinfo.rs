@@ -39,10 +39,12 @@ use mcl_sysinfo::Page;
 use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
+use mcl_sysinfo::network::Snapshot;
+use mcl_sysinfo::network_page;
 use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
 use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
-use mcl_sysinfo::storage::{Depth, Snapshot};
+use mcl_sysinfo::storage::{self, Depth};
 use mcl_sysinfo::storage_page;
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
@@ -73,7 +75,9 @@ pub struct State {
     os_updates: Once<Result<UpdateTimes, WmiError>>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
-    once_in_pages: [u8; 5],
+    /// The Network page's first read, shown until the live samples bring newer ones.
+    network: Once<Snapshot>,
+    once_in_pages: [u8; 6],
     drawn: Option<Instant>,
     pub view: facts::View,
 }
@@ -112,6 +116,8 @@ enum Showing {
     Letters,
     /// The Storage page: its facts.
     Storage,
+    /// The Network page: its facts, and no drive.
+    Network,
 }
 
 impl Showing {
@@ -119,6 +125,7 @@ impl Showing {
         match id {
             "summary" => Showing::Letters,
             "storage" => Showing::Storage,
+            "network" => Showing::Network,
             _ => Showing::Other,
         }
     }
@@ -126,7 +133,7 @@ impl Showing {
     /// How deep the drives are read for it.
     fn drives(self) -> Option<Depth> {
         match self {
-            Showing::Other => None,
+            Showing::Other | Showing::Network => None,
             Showing::Letters => Some(Depth::Letters),
             Showing::Storage => Some(Depth::Page),
         }
@@ -164,11 +171,11 @@ impl Drop for Running {
 type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
 
 /// Makes the drives' reader, when a page that shows them opens.
-type MakeStorage = fn() -> Box<dyn FnMut(Depth) -> Snapshot>;
+type MakeStorage = fn() -> Box<dyn FnMut(Depth) -> storage::Snapshot>;
 
 /// This PC's drives; or, in every test and for a screenshot, a made-up PC's, and then no real
 /// drive is asked anything.
-fn storage_reader() -> Box<dyn FnMut(Depth) -> Snapshot> {
+fn storage_reader() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
     #[cfg(any(test, debug_assertions, feature = "dev"))]
     if cfg!(test) || super::storage_demo::asked_for() {
         return Box::new(|_| super::storage_demo::snapshot());
@@ -260,6 +267,14 @@ impl Sampler {
         }
     }
 
+    /// Drops the network's facts from the latest sample, as a new sample without them.
+    fn forget_network(&self) {
+        let mut l = self.shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if l.1.as_mut().is_some_and(|l| l.network.take().is_some()) {
+            l.0 += 1;
+        }
+    }
+
     /// The latest sample and its number.
     fn latest(&self) -> (u64, Option<Live>) {
         self.shared
@@ -282,6 +297,7 @@ fn sample_while_seen(
     let mut drives = None;
     // The letters as last read, for the samples that ask no drive.
     let mut letters = Vec::new();
+    let mut network = readers::NetworkReader::default();
     loop {
         let idle = shared
             .seen
@@ -299,6 +315,9 @@ fn sample_while_seen(
             now.storage = (showing == Showing::Storage).then(|| Arc::new(read));
         }
         now.volumes.clone_from(&letters);
+        if showing == Showing::Network {
+            now.network = Some(Arc::new(network.sample()));
+        }
         {
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
             l.0 += 1;
@@ -505,8 +524,33 @@ mod readers {
     }
 
     impl StorageReader {
-        pub fn sample(&mut self, depth: Depth) -> Snapshot {
+        pub fn sample(&mut self, depth: Depth) -> storage::Snapshot {
             self.reader.sample(self.since.elapsed(), depth)
+        }
+    }
+
+    pub fn network() -> Snapshot {
+        NetworkReader::default().sample()
+    }
+
+    /// The Network page's reader, which keeps what the rates and the last minute need.
+    pub struct NetworkReader {
+        reader: mcl_sysinfo::network::Reader<crate::win32::network::NetWin>,
+        since: Instant,
+    }
+
+    impl Default for NetworkReader {
+        fn default() -> Self {
+            NetworkReader {
+                reader: mcl_sysinfo::network::Reader::new(Default::default()),
+                since: Instant::now(),
+            }
+        }
+    }
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            self.reader.sample(self.since.elapsed())
         }
     }
 }
@@ -540,8 +584,21 @@ mod readers {
     pub struct StorageReader;
 
     impl StorageReader {
-        pub fn sample(&mut self, _: Depth) -> Snapshot {
+        pub fn sample(&mut self, _: Depth) -> storage::Snapshot {
             panic!("System Info reads Windows only")
+        }
+    }
+
+    pub fn network() -> Snapshot {
+        panic!("System Info reads Windows only")
+    }
+
+    #[derive(Default)]
+    pub struct NetworkReader;
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            network()
         }
     }
 }
@@ -613,10 +670,14 @@ impl State {
 
     /// Category `id`'s page, from what has been read so far.
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
-        self.start(ctx);
-        self.live.seen(ctx);
+        let network = id == "network";
+        // What the other pages show, which the Network page doesn't.
+        if !network {
+            self.start(ctx);
+        }
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
-        if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
+        let new_visit = self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER);
+        if new_visit {
             self.os.forget(READ_LIMIT);
             self.os_slow.forget(WMI_LIMIT);
             self.os_updates.forget(UPDATES_LIMIT);
@@ -624,12 +685,22 @@ impl State {
             self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
-        *self
-            .live
-            .shared
-            .showing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Showing::page(id);
+        let was = std::mem::replace(
+            &mut *self
+                .live
+                .shared
+                .showing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+            Showing::page(id),
+        );
+        // Coming to the Network page: what an earlier look at it left isn't true any more.
+        if network && (new_visit || was != Showing::Network) {
+            self.network.forget(READ_LIMIT);
+            self.live.forget_network();
+        }
+        // After the page is known, so a thread started now already reads for it.
+        self.live.seen(ctx);
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -640,14 +711,16 @@ impl State {
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
+            "network" => self.network.start(ctx, "network", readers::network),
             _ => {}
         }
-        let (os_now, slow_now, updates_now, ram_now, board_now) = (
+        let (os_now, slow_now, updates_now, ram_now, board_now, network_now) = (
             self.os.now(),
             self.os_slow.now(),
             self.os_updates.now(),
             self.ram.now(),
             self.board.now(),
+            self.network.now(),
         );
         let stamps = [
             os_now.stamp(READ_LIMIT),
@@ -655,6 +728,7 @@ impl State {
             updates_now.stamp(UPDATES_LIMIT),
             ram_now.stamp(READ_LIMIT),
             board_now.stamp(READ_LIMIT),
+            network_now.stamp(READ_LIMIT),
         ];
         if stamps != self.once_in_pages {
             self.pages.clear();
@@ -697,6 +771,7 @@ impl State {
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
                     "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
                     "storage" => storage_page::page(storage_of(live.as_ref())),
+                    "network" => network_page::page(network_now.got(READ_LIMIT), live.as_ref()),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
@@ -705,7 +780,7 @@ impl State {
 }
 
 /// The Storage page's facts in the live sample: the samples before the page opened have none.
-fn storage_of(live: Option<&Live>) -> Got<'_, Snapshot> {
+fn storage_of(live: Option<&Live>) -> Got<'_, storage::Snapshot> {
     match live {
         Some(l) if l.failed => Got::Failed,
         Some(l) => l.storage.as_deref().map_or(Got::Reading, Got::Read),
@@ -714,9 +789,10 @@ fn storage_of(live: Option<&Live>) -> Got<'_, Snapshot> {
 }
 
 /// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM,
-/// Motherboard and Storage facts as their pages do, with live samples a second apart, and writes
-/// each page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
-/// `motherboard.txt`, `storage.txt`). For checking the readers on a Windows with no screen to look at.
+/// Motherboard, Storage and Network facts as their pages do, with two live samples a second
+/// apart, and writes each page as "Copy page" gives it, identifying details hidden (`os.txt`,
+/// `ram.txt`, `motherboard.txt`, `storage.txt`, `network.txt`). For checking the readers on a
+/// Windows with no screen to look at.
 #[cfg(windows)]
 pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -727,6 +803,7 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     let _ = drives.sample(Depth::Page);
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
+    let network = readers::network();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
     let storage = drives.sample(Depth::Page);
@@ -740,6 +817,7 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
         ram::page(Got::Read(&mem), Some(&live)),
         board::page(&board),
         storage_page::page(Got::Read(&storage)),
+        network_page::page(Got::Read(&network), None),
     ];
     for p in pages {
         let text = mcl_sysinfo::copy::page_text(&p, true);
@@ -843,7 +921,7 @@ mod tests {
     }
 
     /// No test here asks this PC's drives anything.
-    fn made_up_drives() -> Box<dyn FnMut(Depth) -> Snapshot> {
+    fn made_up_drives() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
         Box::new(|_| crate::pages::storage_demo::snapshot())
     }
 
@@ -875,6 +953,139 @@ mod tests {
         wait("a sample from the new thread", || s.latest().0 >= 1);
         assert_eq!(s.latest().1.and_then(|l| l.uptime_s), Some(7));
         unseen(&s);
+    }
+
+    /// System Info with nothing of its own read yet and quiet live values.
+    #[cfg(windows)]
+    fn quiet_state() -> State {
+        State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: made_up_drives,
+            },
+            ..State::default()
+        }
+    }
+
+    /// Draws page `id` until a new live sample does or doesn't carry the network's facts.
+    #[cfg(windows)]
+    fn draw_until_sampled(st: &mut State, ctx: &egui::Context, id: &str, network: bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        let from = st.live.latest().0;
+        loop {
+            st.page(ctx, id);
+            let (n, l) = st.live.latest();
+            // The one under way when the page changed may still be the last page's.
+            if n > from + 1 && l.is_some_and(|l| l.network.is_some() == network) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "{id}: no sample with network = {network}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The network's facts are sampled while its page is drawn, and only then.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_is_sampled_only_while_its_page_shows() {
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        draw_until_sampled(&mut st, &ctx, "ram", false);
+        unseen(&st.live);
+    }
+
+    /// The Network page opens no drive, not even as the first page seen: one that is failing or
+    /// asleep is left alone. Nor does it start what only the other pages show. The Summary's
+    /// drives are read as before, and stay in the samples made meanwhile.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_asks_no_drive() {
+        static DRIVES: AtomicU32 = AtomicU32::new(0);
+        fn counts() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+            Box::new(|_| {
+                DRIVES.fetch_add(1, Ordering::SeqCst);
+                crate::pages::storage_demo::snapshot()
+            })
+        }
+        let ctx = egui::Context::default();
+        let mut st = State {
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: counts,
+            },
+            ..State::default()
+        };
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), 0, "drives asked");
+        assert!(st.basics.is_none() && !st.cpu_started);
+
+        st.basics = Some(Basics::default());
+        st.cpu_started = true;
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        assert!(DRIVES.load(Ordering::SeqCst) > 0);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        let asked = DRIVES.load(Ordering::SeqCst);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), asked, "drives asked again");
+        let kept = st.live.latest().1.expect("a sample").volumes;
+        assert!(!kept.is_empty(), "the Summary's drives are gone");
+        unseen(&st.live);
+    }
+
+    /// Coming back to the Network page, from another page or another section, never shows what
+    /// was read before as if it were now.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_never_shows_an_earlier_visit() {
+        let old = || {
+            let mut s = readers::network();
+            Arc::make_mut(&mut s.slow).host_name = Some("an-earlier-visit".into());
+            Arc::new(s)
+        };
+        let ctx = egui::Context::default();
+        let shows_old = |st: &mut State| {
+            let p = st.page(&ctx, "network");
+            mcl_sysinfo::copy::page_text(&p, false).contains("an-earlier-visit")
+        };
+        // As they were left: the first read and the last sample.
+        let leave = |st: &mut State| {
+            *st.network.slot.lock().unwrap() = Slot::Read(old());
+            let live = Live {
+                network: Some(old()),
+                ..Live::default()
+            };
+            let mut l = st.live.shared.latest.lock().unwrap();
+            *l = (l.0 + 1, Some(live));
+        };
+        let mut st = quiet_state();
+        // No live thread: only what `leave` put there is.
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+
+        st.page(&ctx, "network");
+        st.page(&ctx, "summary");
+        leave(&mut st);
+        assert!(!shows_old(&mut st), "from another page");
+        assert!(!shows_old(&mut st), "from another page, the next frame");
+
+        leave(&mut st);
+        st.drawn = Instant::now().checked_sub(STOP_AFTER * 2);
+        assert!(!shows_old(&mut st), "from another section");
+
+        // Staying on the page, the newest sample is what shows.
+        leave(&mut st);
+        assert!(shows_old(&mut st), "a new sample while the page shows");
     }
 
     /// After [`MAX_FAILURES`] panics the reader isn't started again.
@@ -1025,7 +1236,7 @@ mod tests {
     #[test]
     fn only_the_pages_with_drives_ask_them() {
         static ASKED: Mutex<Vec<Depth>> = Mutex::new(Vec::new());
-        fn counted() -> Box<dyn FnMut(Depth) -> Snapshot> {
+        fn counted() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
             Box::new(|depth| {
                 ASKED.lock().unwrap().push(depth);
                 crate::pages::storage_demo::snapshot()
@@ -1042,29 +1253,33 @@ mod tests {
             ..State::default()
         };
         let ctx = egui::Context::default();
-        st.page(&ctx, "cpu");
-        wait("a sample", || st.live.latest().0 >= 1);
-        assert!(ASKED.lock().unwrap().is_empty(), "asked for the CPU page");
-        assert!(st.live.latest().1.unwrap().volumes.is_empty());
-        st.page(&ctx, "summary");
-        wait("the letters", || {
-            st.live.latest().1.is_some_and(|l| !l.volumes.is_empty())
-        });
-        assert_eq!(ASKED.lock().unwrap().first(), Some(&Depth::Letters));
-        st.page(&ctx, "storage");
-        wait("the facts", || {
-            st.live.latest().1.is_some_and(|l| l.storage.is_some())
-        });
-        assert_eq!(ASKED.lock().unwrap().last(), Some(&Depth::Page));
-        st.page(&ctx, "network");
-        wait("a sample without them", || {
-            st.live.latest().1.is_some_and(|l| l.storage.is_none())
-        });
-        let (n, live) = st.live.latest();
-        assert!(!live.unwrap().volumes.is_empty(), "the letters stay");
-        let asked = ASKED.lock().unwrap().len();
-        wait("another sample", || st.live.latest().0 > n);
-        assert_eq!(ASKED.lock().unwrap().len(), asked, "asked for another page");
+        // Draws page `id` again and again, as a window does (the live thread ends once System
+        // Info isn't drawn), until a sample after number `from` is as wanted.
+        let mut draw = |id: &str, from: u64, ok: fn(&Live) -> bool| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                st.page(&ctx, id);
+                let (n, l) = st.live.latest();
+                if let Some(l) = l.filter(|l| n > from && ok(l)) {
+                    return (n, l);
+                }
+                assert!(Instant::now() < end, "no such sample for {id}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let asked = || ASKED.lock().unwrap().clone();
+        let (n, live) = draw("cpu", 1, |_| true);
+        assert!(asked().is_empty(), "asked for the CPU page");
+        assert!(live.volumes.is_empty());
+        let (n, _) = draw("summary", n, |l| !l.volumes.is_empty());
+        assert_eq!(asked().first(), Some(&Depth::Letters));
+        let (n, _) = draw("storage", n, |l| l.storage.is_some());
+        assert_eq!(asked().last(), Some(&Depth::Page));
+        let (n, live) = draw("cpu", n, |l| l.storage.is_none());
+        assert!(!live.volumes.is_empty(), "the letters stay");
+        let before = asked().len();
+        draw("cpu", n + 1, |_| true);
+        assert_eq!(asked().len(), before, "asked for another page");
         unseen(&st.live);
     }
 
