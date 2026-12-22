@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use crate::kinds::ItemKind;
 use crate::model::{EntryKind, FileRule, FolderPolicy, Item, RegexFilter, Rule, WindowsRange};
 use crate::pattern::Dialect;
 use crate::registry::RegKey;
@@ -100,6 +101,7 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
         if rules.is_empty() {
             continue;
         }
+        let warning = child_text(option, "warning");
         out.items.push(Item {
             id: format!("{}/{cleaner_id}/{option_id}", source.id()),
             source,
@@ -107,7 +109,8 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
             application: application.clone(),
             name: child_text(option, "label").unwrap_or_else(|| option_id.to_string()),
             description: child_text(option, "description"),
-            warning: child_text(option, "warning"),
+            kind: ItemKind::from_warning(&warning),
+            warning,
             default_on: false,
             windows: WindowsRange::default(),
             detect: Vec::new(),
