@@ -13,7 +13,7 @@ backup = loses: aMule's spare copy of its list of users goes: it can't repair a 
 
 [bleachbit/android_studio]
 gradle_cache = safe: The next build downloads the libraries it needs again.
-ide_cache = safe
+ide_cache = not offered: without these the editor drops its local history, the way back to earlier versions of a file.
 logs = safe
 
 [bleachbit/brave]
@@ -344,7 +344,7 @@ thumbnails = safe
 
 [bleachbit/windows_media_player]
 mru = loses: Windows Media Player forgets the files, addresses and folders you opened last.
-cache = safe
+cache = loses: Music and videos converted for your devices have to be converted again.
 
 [bleachbit/winrar]
 history = loses: WinRAR forgets the archives, folders and searches you used last.

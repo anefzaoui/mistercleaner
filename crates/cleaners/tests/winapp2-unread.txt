@@ -242,6 +242,7 @@ Adaware Privacy
 Adaware Web Companion
 Add-in Express
 Adobe After Effects
+Adobe Audition
 Adobe Character Animator
 Adobe Elements Organizer
 Adobe Experience Platform SDK
@@ -1678,7 +1679,6 @@ Javelin PDF Reader
 Jellyfin Media Player
 Jet Downloader
 JetBrains dotPeek v1.1
-Jetbrains IntelliJ IDEA
 Jetico Personal Firewall
 Jitsi
 Jitsi Chat/File History

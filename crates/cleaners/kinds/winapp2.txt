@@ -237,8 +237,8 @@ Mypal Web Browsing Session = loses: The tabs and windows open when the browser c
 NAVER Whale Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Norton Neo Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Norton Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Opera GX Web Browsing Session = loses: The tabs and workspaces of the last time can't come back, and extensions lose some settings.
-Opera Web Browsing Session = loses: The tabs and workspaces of the last time can't come back, and extensions lose some settings.
+Opera GX Web Browsing Session = loses: The tabs of the last time, in every workspace, can't come back, and extensions lose some settings.
+Opera Web Browsing Session = loses: The tabs of the last time, in every workspace, can't come back, and extensions lose some settings.
 Pale Moon Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
 QQBrowser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Samsung Internet Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
@@ -255,7 +255,7 @@ Vivaldi Web Browsing Session = loses: Sessions you saved go, tabs open at the la
 Waterfox Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 Wavebox Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Yandex Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Zen Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
+Zen Web Browsing Session = loses: Open tabs, windows, saved tab groups and Zen's workspaces can no longer be brought back.
 
 # Programs that show web pages: the only backup in them is the embedded browser's empty one.
 [winapp2]
@@ -397,7 +397,7 @@ Opera Saved Usernames & Passwords = loses: Every password saved in the browser g
 Opera Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
 Opera Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
 Opera Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
-Opera Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Opera Telemetry = loses: Besides logs, the newest settings of extensions and tab groups shared with others may go.
 Opera Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Opera Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
 
@@ -441,6 +441,7 @@ Ableton Live = not offered: what Live brings back an unsaved song from after a c
 Dropbox = not offered: copies of files deleted lately, and files on their way to Dropbox.
 Google Drive = not offered: files that aren't uploaded yet, which are only in this cache.
 JDownloader = not offered: finished downloads, in the program's own folder.
+Jetbrains IntelliJ IDEA = not offered: the editor's local history, the way back to earlier versions of a file.
 Jetbrains WebStorm = not offered: the editor's local history, the way back to earlier versions of a file.
 LibreOffice = not offered: the backup copies LibreOffice makes of documents.
 Microsoft Office = not offered: templates, building blocks and dictionaries the person made, and notes not synced yet.
@@ -555,7 +556,6 @@ PDFsam = loses: Installers PDFsam keeps go; repairing it may need them again.
 # Adobe's programs.
 [winapp2]
 Adobe Air = safe
-Adobe Audition = safe
 Adobe Bridge = safe
 Adobe Camera Raw = safe
 Adobe Crash Reporter = safe
@@ -621,7 +621,7 @@ MKVToolNix GUI = safe
 Mp3tag = safe
 mpv = safe
 OpenShot = safe
-Plex = safe
+Plex = loses: Videos converted for phones and not fetched yet have to be converted again.
 TIDAL = safe
 Amazon Kindle for PC = loses: Kindle forgets the book you had open and when it last synced.
 Apple Devices = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
@@ -649,7 +649,7 @@ Winamp Current Playlist = loses: The playlist that was playing goes.
 [winapp2]
 FACEIT Client = safe
 Garena = safe
-GOG Galaxy = safe
+GOG Galaxy = loses: Covers and backgrounds you chose yourself for games may go.
 Larian Launcher = safe
 Plarium Play = safe
 Riot Vanguard = safe
@@ -674,7 +674,7 @@ Twitch = loses: You are signed out of the Twitch app.
 Android SDK Tools = safe
 Android Studio = safe
 GitHub Desktop = safe
-Jetbrains Pycharm = safe
+Jetbrains Pycharm = not offered: without these the editor drops its local history, the way back to earlier versions of a file.
 Microsoft NuGet Package Cache = safe
 NetBeans IDE = safe
 Notepad++ = safe

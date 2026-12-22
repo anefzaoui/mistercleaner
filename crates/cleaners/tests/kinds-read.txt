@@ -325,7 +325,6 @@ a3f239c59c8d6979 winapp2/Adobe Acrobat
 99a8af5ed9efd49e winapp2/Adobe Acrobat Distiller
 fcd127dedb78ac9c winapp2/Adobe Acrobat Reader
 ba0097beaace0b99 winapp2/Adobe Air
-4180edeee8c473da winapp2/Adobe Audition
 616bb1f783e1b306 winapp2/Adobe Bridge
 41b30f88b8aba46d winapp2/Adobe Camera Raw
 e5baf2caa0c7215c winapp2/Adobe Crash Reporter
@@ -545,6 +544,7 @@ a345a6e7471e1618 winapp2/JAJC
 1acd84089953a5f3 winapp2/Jatter Web Browsing Cookies
 a1386ddf28c49a68 winapp2/Jatter Web Browsing Session
 085d71165b8b3e02 winapp2/Jatter Web Storage
+e36caf99770d210c winapp2/Jetbrains IntelliJ IDEA
 5fa2de1067c5d3ef winapp2/Jetbrains Pycharm
 01946c9baec455b5 winapp2/Jetbrains WebStorm
 d892fdc0c0130b02 winapp2/Kakao Talk
