@@ -1583,3 +1583,24 @@ DuckDuckGo Sync Data = loses: Saved tab groups and the reading list go if your a
 DuckDuckGo Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 DuckDuckGo Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 DuckDuckGo Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Comodo Dragon: the same files as Chrome, in its own profile.
+[winapp2]
+Comodo Dragon Autoplay Preferences = safe
+Comodo Dragon Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Comodo Dragon Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Comodo Dragon Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Comodo Dragon Default App Handlers = loses: The apps you chose for opening links go.
+Comodo Dragon Download History = loses: Downloads that aren't finished may have to start again.
+Comodo Dragon DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Comodo Dragon Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Comodo Dragon Pinned Tabs = loses: Your pinned tabs may go.
+Comodo Dragon Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Comodo Dragon Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Comodo Dragon Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Comodo Dragon Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Comodo Dragon Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Comodo Dragon Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Comodo Dragon Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Comodo Dragon Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Comodo Dragon Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

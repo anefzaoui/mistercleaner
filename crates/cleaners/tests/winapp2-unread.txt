@@ -625,25 +625,7 @@ Command Line Shell
 Comodo
 Comodo AV Sandbox
 Comodo CertSentry
-Comodo Dragon Autofill Data & Search Engine Preferences
-Comodo Dragon Autoplay Preferences
-Comodo Dragon Bookmark Backups
-Comodo Dragon Bookmark Favicons
-Comodo Dragon Caches
-Comodo Dragon DRM Data
-Comodo Dragon Default App Handlers
-Comodo Dragon Download History
-Comodo Dragon Extension Cookies
-Comodo Dragon Pinned Tabs
-Comodo Dragon Privacy Sandbox
-Comodo Dragon Progressive Web Apps
-Comodo Dragon Saved Usernames & Passwords
-Comodo Dragon Security & Threat Detection
-Comodo Dragon Shopping Insights
 Comodo Dragon Storage Quota Manager
-Comodo Dragon Sync Data
-Comodo Dragon Telemetry
-Comodo Dragon Web Browsing History
 Comodo GeekBuddy
 Comodo System Utilities
 Complete Internet Repair

@@ -656,7 +656,25 @@ bb4d5acebe129508 winapp2/Comet Telemetry
 2648350a96e8b27f winapp2/Comet Web Browsing History
 a00f4ec558dba7b7 winapp2/Comet Web Browsing Session
 1a9a78d00fab8f41 winapp2/Comet Web Storage
+5c4db8fcbd82c80a winapp2/Comodo Dragon Autofill Data & Search Engine Preferences
+64e8028336d389e8 winapp2/Comodo Dragon Autoplay Preferences
+7cc6959c05360676 winapp2/Comodo Dragon Bookmark Backups
+fcf517d1013424b5 winapp2/Comodo Dragon Bookmark Favicons
+0687218755b9ce87 winapp2/Comodo Dragon Caches
+0414e14668b350e2 winapp2/Comodo Dragon DRM Data
+08a498d36c205054 winapp2/Comodo Dragon Default App Handlers
+03a396f80b530e54 winapp2/Comodo Dragon Download History
+e7d79511d5539e31 winapp2/Comodo Dragon Extension Cookies
+fa72332005b5f1b7 winapp2/Comodo Dragon Pinned Tabs
+c9b32ef4c61d75fe winapp2/Comodo Dragon Privacy Sandbox
+34d5c38e908e6254 winapp2/Comodo Dragon Progressive Web Apps
+4973e8a627935b07 winapp2/Comodo Dragon Saved Usernames & Passwords
+da4c0ceeb4c61de3 winapp2/Comodo Dragon Security & Threat Detection
+edf3811cfac9b2c1 winapp2/Comodo Dragon Shopping Insights
+34b2aedf52e64d4d winapp2/Comodo Dragon Sync Data
+ad859b5f00dbbb59 winapp2/Comodo Dragon Telemetry
 4409b70f5007b2b1 winapp2/Comodo Dragon Web Browsing Cookies
+ede91d3b768979bf winapp2/Comodo Dragon Web Browsing History
 c2aff193aaad1a6e winapp2/Comodo Dragon Web Browsing Session
 313caca761dceee7 winapp2/Comodo Dragon Web Storage
 0f3b9b39df5699a9 winapp2/Company of Heroes
