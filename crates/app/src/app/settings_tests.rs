@@ -202,3 +202,21 @@ fn the_next_start_opens_where_the_person_last_went() {
     let w = Window::open(dir.path(), NOTHING);
     assert_eq!(w.app.section_id(), "registry");
 }
+
+/// What the command line asks for is this run's: nothing is written until the person picks
+/// something, and then only that.
+#[test]
+fn the_command_line_changes_no_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), (Some("options/settings"), Some(Choice::Dark)));
+    w.frame(vec![]);
+    w.close();
+    assert!(!file(dir.path()).exists(), "written without a change");
+
+    let mut w = Window::open(dir.path(), (Some("options/settings"), Some(Choice::Dark)));
+    w.app.select(Section::Registry, None);
+    w.frame(vec![]);
+    w.close();
+    assert_eq!(saved(dir.path())["last_section"], "registry");
+    assert_eq!(saved(dir.path())["theme"], serde_json::Value::Null);
+}
