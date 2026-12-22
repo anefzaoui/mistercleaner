@@ -69,6 +69,7 @@ impl MonitorArgs {
 /// lock then deadlocks the whole run.
 #[cfg(all(test, windows))]
 pub(crate) mod test_child {
+    use std::os::windows::io::{AsHandle, OwnedHandle};
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command, Stdio};
     use std::time::Duration;
@@ -92,6 +93,11 @@ pub(crate) mod test_child {
 
         pub(crate) fn id(&self) -> u32 {
             self.0.id()
+        }
+
+        /// Its process, held as the monitor holds the app's.
+        pub(crate) fn held(&self) -> Option<OwnedHandle> {
+            self.0.as_handle().try_clone_to_owned().ok()
         }
     }
 

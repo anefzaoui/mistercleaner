@@ -58,7 +58,7 @@ fn serve_for(reporter: &Reporter) -> Received {
         Box::new(Record(Arc::clone(&seen))),
     );
     std::thread::spawn(move || {
-        let _ = loopback::serve(key, std::process::id(), handler, move |p| {
+        let _ = loopback::serve(key, std::process::id(), None, handler, move |p| {
             let _ = port.set(p);
             Ok(())
         });
