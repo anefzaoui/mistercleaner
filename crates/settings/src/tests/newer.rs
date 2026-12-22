@@ -475,3 +475,47 @@ fn a_backup_that_can_not_be_read_is_never_saved_over() {
         assert!(!s.report().read_only);
     }
 }
+
+// ---- Starting anew ----
+
+/// The way out of a file that is never saved over: every old file is kept under another name, the
+/// choices in use go on, and saves work, at the next start too.
+#[test]
+fn starting_anew_keeps_every_old_file_and_saves_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(&p, &newer_unfit("registry"));
+    write_json(&backup_path(&p), &newer_unfit("tools"));
+    write_json(&generation_path(&p, 1), &json!({ "version": 1 }));
+    let bytes = |files: Vec<(String, Vec<u8>)>| {
+        let mut all: Vec<Vec<u8>> = files.into_iter().map(|f| f.1).collect();
+        all.sort();
+        all
+    };
+    let before = bytes(all_files(dir.path()));
+    let mut s = settings_at(dir.path());
+    assert!(s.edit(|s| s.theme = Some("dark".into())).is_err());
+    s.start_fresh().unwrap();
+    assert!(s.flush(None));
+    let kept = s.fresh_outcome().unwrap().unwrap();
+    assert_eq!(kept.len(), 3);
+    assert!(!s.report().read_only);
+    let mut old = all_files(dir.path());
+    old.retain(|(name, _)| name.contains(".old-"));
+    assert_eq!(bytes(old), before, "kept byte for byte");
+    // The file named first is the settings' own.
+    assert_eq!(read_json(&kept[0])["last_section"], "registry");
+    s.edit(|s| s.last_section = n(1)).unwrap();
+    drop(s);
+    let s = settings_at(dir.path());
+    assert_eq!(s.report().source, Source::File);
+    assert_eq!(s.report().notice(&p), None);
+    assert_eq!(s.get().version, Settings::VERSION);
+    assert_eq!(s.get().language.as_deref(), Some("de"));
+    assert_eq!(s.get().theme.as_deref(), Some("dark"));
+    assert_eq!(s.get().last_section, n(1));
+    assert!(
+        s.get().extra.is_empty(),
+        "the newer version's keys stay in its file"
+    );
+}
