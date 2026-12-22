@@ -10,6 +10,7 @@
 //! - `loopback`: the two over 127.0.0.1, each proving itself with a key only they hold.
 //! - `protocol`: what the app tells its monitor.
 //! - `analyze`: a dump made readable (stacks with function, file and line).
+//! - `dumpfile`: a dump's file, never under its `.dmp` name before it is whole.
 //! - `report`: the report's text, the problem's signature and a freeze's verdict.
 //! - `symbols`: where a release's symbols are kept, and its symbols zip unpacked there.
 //! - `logs`: the log Mister Cleaner keeps in release builds too, and its last lines.
@@ -23,6 +24,7 @@ pub mod analyze;
 // and reports (mcl-symbolicate) works anywhere.
 #[cfg(windows)]
 pub mod client;
+pub mod dumpfile;
 pub mod logs;
 #[cfg(windows)]
 pub mod loopback;

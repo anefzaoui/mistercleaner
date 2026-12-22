@@ -125,3 +125,5 @@ fn is_staged(name: &str) -> bool {
 /// Every kind of report.
 const KINDS: [Kind; 4] = [Kind::Crash, Kind::Panic, Kind::Freeze, Kind::Exit];
 
+#[cfg(test)]
+mod tests;
