@@ -1,0 +1,20 @@
+//! A System Info page for screen readers (#130). The page is a group with its title; in it, from
+//! top to bottom, each section's heading is a button that folds it, its facts are the items of a
+//! list with the section's name, and a table has its column headers (the shared list's, with
+//! their sort) and its rows, each with its cells. What each says is mcl-sysinfo's speak.rs. Facts
+//! out of view are told too; of a long table, the rows around the view.
+//!
+//! Nothing is announced by itself but what the user did (a copy). The values change every
+//! second, and some readers speak each change of the thing that has the focus, so that one keeps
+//! the words it had when the user came to it ([`Held`]).
+//!
+//! All of it is made only while a reader listens ([`on`]).
+
+use egui::accesskit::{Action, Node, NodeId, Role};
+use egui::{Event, Id, Rect, Ui};
+use mcl_sysinfo::speak::{self, Spoken};
+use mcl_sysinfo::{Item, Page, Table};
+
+use super::keys::{Do, Place, enter};
+use super::stops::{At, Stop};
+use crate::list;
