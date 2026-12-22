@@ -13,3 +13,7 @@ use mcl_sysinfo::ram::{self, RamFacts};
 use mcl_sysinfo::smbios::{Module, Socket};
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 use mcl_sysinfo::{Page, network_page, storage_page};
+
+fn id(what: &str) -> Option<String> {
+    Some(format!("ID-{what}"))
+}
