@@ -61,6 +61,8 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
+    # Whether the app still has its end of the crash monitor's pipe open (win32.rs `hold_app`, #106).
+    "Win32_System_Pipes",
     # Programs', Windows items' and devices' own icons (win32.rs `icon`, #87): the shell's icons
     # and images, COM for the shell's image factory, SetupAPI's class and device icons, and
     # GetProcAddress for what Windows 7 lacks (packaged apps).

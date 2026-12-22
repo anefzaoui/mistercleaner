@@ -35,13 +35,11 @@ Universal Windows Platform = loses: Cookies, site data and tabs of Internet Expl
 Venis IX = loses: Venis IX forgets the files you opened last.
 Windows Shell = loses: The programs you chose to open each kind of file with go, and so do cached icons.
 Windows Subsystems = loses: Windows' record of how much each program used the network and the processor goes.
-Adobe Acrobat Reader = not offered: comments in shared reviews that were not sent yet.
 
 # Read one by one: not to be offered, and no word or folder in them says so.
 [winapp2]
 WinExt Registry Fixer = not offered: the registry as it was before each repair, the way back from it.
 RegScrubVistaXP = not offered: the registry entries it removed, the way back from it.
-Windows Notepad = not offered: the text of tabs that were never saved.
 Microsoft OneNote = not offered: notes the Store app hasn't synced yet.
 IceChat = not offered: saved conversations.
 JAJC = not offered: saved conversations.
@@ -63,9 +61,7 @@ Essential NetTools 3 = not offered: reports the person saved, in their Documents
 [winapp2]
 Trillian = loses: Your saved conversations go, and the copy of your contact list.
 SecondLife = loses: Your saved conversations go, and the list of pages you opened.
-Crypt of the NecroDancer = not offered: replays of the person's games.
 MonoSnap = not offered: the last screenshots the person took, which may be saved nowhere else.
-Paint.NET = loses: Everything Paint.NET keeps in its local folder goes, not only its cache.
 1Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 Brave Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 Brave Origin Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
@@ -437,13 +433,10 @@ Mozilla Firefox Web Browsing Session Backups = not offered: the copies the brows
 
 # Not to be offered: the only copy of something a person made, or the way back to it.
 [winapp2]
-Ableton Live = not offered: what Live brings back an unsaved song from after a crash.
 Dropbox = not offered: copies of files deleted lately, and files on their way to Dropbox.
-Google Drive = not offered: files that aren't uploaded yet, which are only in this cache.
 JDownloader = not offered: finished downloads, in the program's own folder.
 Jetbrains IntelliJ IDEA = not offered: the editor's local history, the way back to earlier versions of a file.
 Jetbrains WebStorm = not offered: the editor's local history, the way back to earlier versions of a file.
-LibreOffice = not offered: the backup copies LibreOffice makes of documents.
 Microsoft Office = not offered: templates, building blocks and dictionaries the person made, and notes not synced yet.
 Microsoft Visual Studio Backups = not offered: the copies Visual Studio makes of files being edited.
 mRemoteNG = not offered: the copies of the list of connections the person made.
@@ -454,7 +447,6 @@ Sublime Text Backups = not offered: the copies of files from before they were sa
 UltraEdit = not offered: the copies UltraEdit brings back unsaved files from.
 Windows Installer = not offered: what Windows Installer needs to undo an installation that stopped halfway.
 Windows Photos = not offered: the app's database, with the albums the person made.
-Windows PowerShell = not offered: scripts that were never saved, which the script editor keeps for after a crash.
 Windows Snipping Tool = not offered: snips that were never saved.
 Zoom = not offered: the newest changes of Zoom's databases, which hold conversations.
 
@@ -476,7 +468,6 @@ Microsoft Robocopy GUI = loses: The logs of your copies go.
 Windows AutoPlay Devices = loses: AutoPlay forgets the devices you connected.
 Windows Event Viewer = loses: Event Viewer forgets the views and saved logs you opened.
 Windows Game Statistics = loses: The scores and settings of the games that came with Windows 7 go.
-Windows Image Acquisition = loses: The scan profiles you made go.
 Windows Notifications = loses: Notifications you haven't read go, and programs may ask again to show them.
 Windows Package Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Windows Photo Viewer = loses: A picture you set as wallpaper from Windows Photo Viewer may go.
@@ -493,8 +484,8 @@ Windows Volume Mixer = loses: The volume you set for each program goes.
 Microsoft HTML Help = not offered: the favourites the person set in help files.
 System Driver Installation Files = not offered: everything in C:\Drivers, which may hold files the person put there.
 Windows CD Burning Queue = not offered: the files the person put aside for burning to a disc.
+Windows Image Acquisition = not offered: scan profiles the person made.
 Windows Power Efficiency Diagnostics = not offered: reports the person had made.
-Windows Search = not offered: the searches the person saved.
 
 # PowerToys: logs, but for what two of its tools remember.
 [winapp2]
@@ -567,8 +558,6 @@ Adobe Creative Cloud = loses: Adobe's programs forget folders and files you used
 Adobe Dreamweaver = loses: Dreamweaver forgets the files you opened last.
 Adobe Lightroom = loses: Lightroom forgets the catalogs you opened last.
 Adobe XD = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
-Adobe Acrobat = not offered: comments in shared reviews that were not sent yet.
-Adobe Flash Player = not offered: the person's saved games on Flash websites.
 
 # Archivers and disc images.
 [winapp2]
@@ -602,7 +591,6 @@ Rainmeter = safe
 CrystalDiskInfo = loses: The history of your drives' health goes.
 MSI Afterburner = loses: The log of temperatures and speeds you recorded goes.
 NVIDIA Graphics Drivers = loses: Reports of past graphics driver crashes go: they can show why the screen failed.
-Everything = not offered: the person's bookmarks, and lists of files exported beside them.
 
 # Media players, editors and screenshot tools.
 [winapp2]
@@ -639,10 +627,6 @@ ShareX = loses: The list of your captures goes, and so do ShareX's backups of it
 SMPlayer = loses: SMPlayer forgets where you were in each video and what you chose for it.
 Spotify - Downloaded Songs = loses: Songs you downloaded for listening offline go.
 VLC Media Player = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
-Foobar2000 = not offered: the backups of the person's playlists, and the ratings they gave.
-Gom Player = not offered: the bookmarks the person set in videos.
-Kodi = not offered: text files in Kodi's folder, which may be the person's own.
-QuickTime Player = not offered: the person's favourite movies.
 Winamp Current Playlist = not offered: the playlist the person put together, which may be saved nowhere else.
 
 # Game launchers.
@@ -696,7 +680,6 @@ Sysinternals Process Monitor = loses: Process Monitor forgets the last log and s
 Sysinternals VMMap = loses: VMMap forgets the source folder you used last.
 Vim = loses: Vim forgets commands, searches, marks and copied text.
 WinMerge = loses: WinMerge forgets the files and folders you compared last.
-Python = not offered: it reaches icons (.icns) in any folder of the drive whose name starts with Python.
 
 # Chat, mail, downloads, file sync, remote control, VPNs and password managers.
 [winapp2]
@@ -1058,10 +1041,8 @@ Corel Wordperfect = loses: WordPerfect's assistant forgets the work you did last
 MATLAB = loses: The commands you typed go, and so do MATLAB's settings and window layout.
 SketchUp Make = loses: SketchUp forgets the models you opened last.
 Wondershare PDF Editor = loses: The editor forgets the files you opened last.
-ACDSee Photo Studio = not offered: the searches the person saved.
 Autodesk Revit = not offered: the log files of a database, which may not open without them.
 Corel PaintShop Pro AutoPreserve = not offered: the untouched originals of photos that were edited.
-Google Earth = not offered: the places added last, when Google Earth crashed before saving them.
 XnView = not offered: the categories and ratings given to pictures, and their backup.
 
 # Media players, editors and recorders.
@@ -1084,7 +1065,6 @@ VirtualDJ = loses: The history of the sets you played goes.
 VirtualDJ Tracklist = loses: The track lists of the sets you played go.
 CyberLink PowerDirector = not offered: projects saved by themselves, and titles the person made.
 Winamp Playlist Undo Plug-in = not offered: playlists that undo can still bring back.
-Windows Media Player = not offered: the person's playlists.
 
 # Games, launchers and emulators.
 [winapp2]
@@ -1098,11 +1078,8 @@ Roblox = safe: Roblox downloads what it needs again.
 Rocket League = safe
 Rust = safe
 Amazon Games = loses: You may have to sign in to Amazon Games again.
-BlueStacks = not offered: screenshots the person took.
 EA App = loses: Besides caches and logs, settings of the service that installs the EA app's games may go.
 Path of Exile = loses: What was said in the game's chat goes, and so does what you explored of the open maps.
-Fortnite = not offered: replays of the person's matches, not saved yet.
-PCSX2 = not offered: screenshots the person took.
 Steam Games = loses: Downloads not finished start again, and a game missing a file may have to be repaired.
 
 # Programs for mice, keyboards, printers, processors and graphics cards.
@@ -1151,7 +1128,6 @@ Listary = loses: Listary forgets what you searched for and opened.
 Mailbird = loses: The history of the web pages inside Mailbird goes, and what was typed in their forms.
 Microsoft SQL Server = not offered: every file in the log folder, a database's own log too if it was put there.
 Microsoft Teams = loses: You may be signed out of Teams, what its pages saved goes, and backgrounds you added may go.
-Mullvad VPN = not offered: the account numbers used on this PC; the number is the whole sign-in.
 Oracle Java = loses: Web Start programs go, and so do Java's installers and spare copies of its settings.
 uTorrent Web = loses: Spare copies uTorrent Web keeps of its own files go, and so do its logs.
 Wireshark = loses: The installer of Npcap that came with Wireshark goes.
@@ -1301,16 +1277,10 @@ StarCraft I/II = loses: The map editor forgets the maps you opened last.
 Team Fortress 2 = loses: Cookies of the web pages inside the game go, and other players' sprays and sounds.
 The Elder Scrolls Online = loses: The chat and fight logs you had the game write go.
 The Witcher 3 Backups = loses: The game's spare copies of its settings go.
-Dying Light = not offered: screenshots the person took.
 EA Games Battlefield 2042 Screenshots = not offered: screenshots the person took.
 Euro Truck Simulator Profile Backups = not offered: the backups of the person's game profiles.
 Fallout Shelter = not offered: the spare copies of the person's vaults.
-Farming Simulator = not offered: extra content (DLC) the person bought, besides logs and shaders.
 Farming Simulator Old AutoSaves = not offered: every saved game but the first, not only old ones.
-Nexus Mods App = not offered: the newest changes of its database, which its numbered log files hold.
-Stellaris = not offered: screenshots the person took.
-Vortex = not offered: the copies Vortex can bring a mod setup back from.
-World of Warcraft = not offered: it reaches every .bak and .old file in the game folder, also those the person made.
 
 # Media, drawing and office programs that leave only logs, caches and temporary files.
 [winapp2]
@@ -1399,16 +1369,10 @@ Aegisub = not offered: subtitles brought back after a crash, which may be saved 
 Aegisub Backups = not offered: the copies Aegisub makes of the person's subtitles by itself.
 Anki Backups = not offered: the backups of the person's flash cards.
 Ashampoo Snap AutoSaves = not offered: screenshots the person took, saved so that they can still be changed.
-DivX = not offered: films in the person's own Videos folder.
 GnuCash = not offered: the backup copies and logs GnuCash makes of the person's accounts.
-Kingsoft Office = not offered: the copies WPS Office keeps of documents, to bring them back.
-MAGIX ACID Pro = not offered: the backup copies of the person's music projects.
 Notepad++ - Backups & Unsaved Files = not offered: texts not saved yet, and backup copies of files.
 Notepad++ - Session = not offered: the list by which Notepad++ finds texts not saved yet.
 PhraseExpress = not offered: the backup copies of the person's phrases.
-Plex Media Server = not offered: the newest changes of the library, which its .db-wal files hold.
-Rainlendar 2 = not offered: the backups of the person's calendars and tasks.
-Snagit = not offered: captures the person made.
 Zoner Photo Studio = not offered: the untouched originals of photos that were edited.
 
 # System tools, drivers, VPNs and file sync that leave only logs, caches and temporary files.
@@ -1523,9 +1487,7 @@ WS FTP Pro = loses: The logs of your transfers go.
 AIDA64 = not offered: reports the person had made.
 Ashampoo WinOptimizer = not offered: the backups that undo what WinOptimizer changed.
 ESET = not offered: the quarantine, which brings back files removed by mistake.
-Garmin Express = not offered: the backups of the person's Garmin devices.
 GoodSync = not offered: it reaches the old versions of the files the person synced.
-Honeyview = not offered: the bookmarks the person set.
 HostsMan Backups = not offered: the backups of the hosts file.
 jv16 PowerTools Backups = not offered: the backups that undo what jv16 PowerTools changed.
 Microsoft Office Unsaved Files = not offered: documents not saved yet.
@@ -1682,9 +1644,7 @@ Trine = safe
 XCOM = safe
 Rayman Legends = loses: Setup files for DirectX and the like go: repairing the game may need them.
 Rock of Ages = loses: Setup files for DirectX and the like go: repairing the game may need them.
-Hedgewars = not offered: videos the person recorded in the game that aren't made into a file yet.
 TEdit = not offered: the way back from changes to a world made in the editor.
-Terraria = not offered: the copies of worlds and characters from before their last change.
 
 # Programs with only caches, logs and crash reports to delete.
 [winapp2]
@@ -1722,7 +1682,7 @@ XYplorer = safe
 # Programs that forget what you opened, searched for or did last.
 [winapp2]
 7z SFX Builder = loses: 7z SFX Builder forgets the files you opened last.
-AstroGrep = loses: AstroGrep forgets what you searched for and where.
+AstroGrep = loses: AstroGrep forgets what you searched for and where, and your settings in it.
 AVIcodec = loses: AVIcodec forgets the folder it opened last.
 ClassicShell = loses: The start menu forgets the programs you used last.
 ClipX = loses: The history of what you copied goes.
@@ -1779,14 +1739,173 @@ Zemana AntiMalware = loses: The reports of past scans go.
 
 # Not to be offered: what a person made, and ways back.
 [winapp2]
-Auslogics Registry Cleaner = not offered: the way back from what it removed from the registry.
-Clover = not offered: the copy of the bookmarks from before their last change.
-Dell SupportAssist = not offered: copies of the registry from before a repair.
-Driver Fusion = not offered: backups of drivers it removed.
-Glary Utilities = not offered: backups of what it repaired or removed.
 iSpy = not offered: the recordings of the person's cameras, in the folder where iSpy keeps them.
 JRiver Media Center 18 = not offered: the library of the person's media, with playlists and ratings.
 jv16 RegCleaner = not offered: backups of what it removed from the registry.
 nLite = not offered: presets the person saved.
 System Explorer = not offered: snapshots of the PC the person made to compare later.
 XWidget = not offered: backups of the person's widgets.
+
+# One rule or a few left out: what only they reach is the person's, or nobody has said what it is.
+[winapp2]
+Google Earth = safe: The places you added last stay.
+  without FileKey3=%UserProfile%\AppData\LocalLow\Google\GoogleEarth|*.log;*.tmp|RECURSE
+Adobe Acrobat = loses: Recent files, toolbars, saved views and sign-ins go. Files being combined and shared reviews stay.
+  without FileKey17=%UserProfile%\AppData\LocalLow\Adobe\Acrobat\DC|*-journal;Exchange-ProMessages
+  without FileKey21=%UserProfile%\AppData\LocalLow\Adobe\Acrobat\DC\Acrobat\Eureka\AcroCoreSync\Adobe\CoreSync\EntitySync|*.db-shm;*.db-wal
+  without RegKey20=HKCU\Software\Adobe\Adobe Acrobat\DC\CompoundDocs\cStoredBinder
+  without RegKey29=HKCU\Software\Adobe\Adobe Synchronizer\DC
+Adobe Acrobat Reader = loses: Recent files, open windows, toolbars and sign-ins go. Comments in shared reviews stay.
+  without FileKey3=%AppData%\Adobe\Acrobat\6.0\Collab|OfflineDocs;Reviews
+  without FileKey10=%LocalAppData%\Adobe\Acrobat\DC\eurekareviewdocumentsrdr|*|RECURSE
+  without FileKey31=%UserProfile%\AppData\LocalLow\Adobe\Acrobat\DC\Reader\Eureka\AcroCoreSync\Adobe\CoreSync\EntitySync|*.db-shm;*.db-wal
+  without FileKey34=%UserProfile%\AppData\LocalLow\Adobe\Acrobat\DC\Reader\Synchronizer\syncuploaddir|*.pdf
+  without RegKey1=HKCU\Software\Adobe\Acrobat Reader\7.0\Collab\cWorkflowFolders
+  without RegKey27=HKCU\Software\Adobe\Adobe Synchronizer\11.0
+  without RegKey28=HKCU\Software\Adobe\Adobe Synchronizer\DC
+Everything = loses: The toolbar of Everything forgets what you searched for. Everything's bookmarks and your lists stay.
+  without FileKey1=%AppData%\Everything|*.csv;*.tmp;*.txt
+  without FileKey3=%ProgramFiles%\Everything|*.csv;*.tmp;*.txt
+Fortnite = loses: You may be signed out of the web pages inside the game. Replays you haven't saved stay.
+  without FileKey2=%LocalAppData%\FortniteGame*\Saved\Demos|UnsavedReplay*.replay|REMOVESELF
+Kodi = loses: Pictures and add-on packages go until Kodi downloads them again. Text files in its folder stay.
+  without FileKey1=%AppData%\kodi*|*.dmp;*.log;*.txt
+Paint.NET = loses: Paint.NET forgets the folder you used last. What it keeps in its own folder stays.
+  without FileKey2=%LocalAppData%\Paint.NET|*|RECURSE
+World of Warcraft = loses: What was said in the game's chat goes with its logs. Copies you made of game files stay.
+  without FileKey1=%ProgramFiles%\World of Warcraft|*.bak;*.old|RECURSE
+  without FileKey6=%Public%\games\World of Warcraft|*.bak;*.old|RECURSE
+  without FileKey10=%SystemDrive%\World of Warcraft|*.bak;*.old|RECURSE
+
+# Rules left out: games and mods.
+[winapp2]
+Crypt of the NecroDancer = safe: Your replays stay.
+  without FileKey1=%LocalAppData%\NecroDancer\replays|*|REMOVESELF
+  without FileKey4=%ProgramFiles%\Steam\steamapps\common\Crypt of the NecroDancer\replays|*
+Dying Light = safe: Your screenshots stay.
+  without FileKey2=%UserProfile%\Documents\DyingLight\Out\Screenshots|screen_*.tga
+Farming Simulator = safe: Extra content you bought stays.
+  without FileKey1=%UserProfile%\Documents\My Games\FarmingSimulator*|*.txt
+  without FileKey2=%UserProfile%\Documents\My Games\FarmingSimulator*\pdlc*|*.dlc|REMOVESELF
+Hedgewars = safe: The videos you recorded stay.
+  without FileKey2=%UserProfile%\Documents\Hedgewars\VideoTemp|*
+Nexus Mods App = safe: Your mod setup stays.
+  without FileKey2=%LocalAppData%\NexusMods.App\DataModel\MnemonicDB.rocksdb|*.log;log.*
+PCSX2 = safe: Your screenshots stay.
+  without FileKey2=%UserProfile%\Documents\PCSX2\snaps|*|RECURSE
+Stellaris = safe: Your screenshots stay.
+  without FileKey4=%UserProfile%\Documents\Paradox Interactive\Stellaris\Crashes|*|REMOVESELF
+  without FileKey5=%UserProfile%\Documents\Paradox Interactive\Stellaris\Dumps|*
+  without FileKey7=%UserProfile%\Documents\Paradox Interactive\Stellaris\Screenshots|*.png
+Terraria = safe: The copies of your worlds and characters stay.
+  without FileKey2=%UserProfile%\Documents\My Games\Terraria|*.bak|RECURSE
+Vortex = safe: Vortex's copies of your mod setup stay.
+  without FileKey7=%AppData%\Vortex\temp|*|REMOVESELF
+  without FileKey10=%UserProfile%\AppData\LocalLow\MCC\Config|ModManifest.txt|REMOVESELF
+BlueStacks = loses: The app packages BlueStacks downloaded go. Your screenshots stay.
+  without FileKey11=%UserProfile%\Pictures\BlueStacks|*_Screenshot_*.jpg
+
+# Rules left out: music, films and pictures.
+[winapp2]
+Foobar2000 = safe: Backups of your playlists, ratings and play counts stay.
+  without FileKey1=%AppData%\foobar2000|*.log;failure.txt;history.flg;library-error-log.txt;PlayCount.sdf;wavecache.db
+  without FileKey2=%AppData%\foobar2000\autobackup|autobackup*.zip
+  without FileKey6=%AppData%\foobar2000\index-data|*|RECURSE
+  without FileKey7=%ProgramFiles%\foobar2000|*.log;failure.txt;history.flg;library-error-log.txt;PlayCount.sdf;wavecache.db
+  without FileKey9=%ProgramFiles%\foobar2000\index-data|*|RECURSE
+MAGIX ACID Pro = safe: The backup copies of your projects stay.
+  without FileKey2=%UserProfile%\Documents\ACID Pro 5.0 projects|*.bak
+Plex Media Server = safe: The library's newest changes stay.
+  without FileKey5=%LocalAppData%\Plex Media Server\Plug-in Support\Databases|*.db-shm;*.db-wal
+  without FileKey10=%ProgramFiles%\Plex\Plex Media Server|*.log;*.txt|RECURSE
+Ableton Live = loses: Reports, and setup files Live came with, go. Songs Live can bring back after a crash stay.
+  without FileKey3=%AppData%\Ableton\Live Reports|Ableton Crash Report*.zip
+  without FileKey4=%AppData%\Ableton\Live Reports\Ableton Crash Report*|*|REMOVESELF
+  without FileKey7=%AppData%\Ableton\Live*\Preferences\Crash|*|RECURSE
+ACDSee Photo Studio = loses: ACDSee forgets the folders you used last. The searches you saved stay.
+  without FileKey4=%LocalAppData%\ACD Systems\SavedSearches|*|RECURSE
+Adobe Flash Player = loses: Flash Player forgets the films you opened last. Saved games stay.
+  without FileKey2=%AppData%\Macromedia\Flash Player|*|REMOVESELF
+DivX = loses: DivX forgets the films and folders you opened last. Films in your Videos folder stay.
+  without FileKey5=%UserProfile%\Videos\DivX Movies|*|RECURSE
+Gom Player = loses: GOM Player forgets the playlist folder you used last. Bookmarks stay.
+  without FileKey1=%AppData%\GRETECH\GomPlayer|*.bmk
+Honeyview = loses: Honeyview forgets the folders you used last. Bookmarks stay.
+  without RegKey4=HKCU\Software\Honeyview\BMPath0
+  without RegKey5=HKCU\Software\Honeyview\BMPath1
+  without RegKey6=HKCU\Software\Honeyview\BMPath2
+  without RegKey7=HKCU\Software\Honeyview\BMPath3
+  without RegKey8=HKCU\Software\Honeyview\BMPath4
+  without RegKey9=HKCU\Software\Honeyview\BMPath5
+  without RegKey10=HKCU\Software\Honeyview\BMPath6
+  without RegKey11=HKCU\Software\Honeyview\BMPath7
+  without RegKey12=HKCU\Software\Honeyview\BMPath8
+  without RegKey13=HKCU\Software\Honeyview\BMPath9
+  without RegKey14=HKCU\Software\Honeyview\BMPath10
+  without RegKey15=HKCU\Software\Honeyview\BMPath11
+  without RegKey16=HKCU\Software\Honeyview\BMPath12
+  without RegKey17=HKCU\Software\Honeyview\BMPath13
+  without RegKey18=HKCU\Software\Honeyview\BMPath14
+  without RegKey19=HKCU\Software\Honeyview\BMPath15
+  without RegKey20=HKCU\Software\Honeyview\BMPath16
+  without RegKey21=HKCU\Software\Honeyview\BMPath17
+  without RegKey22=HKCU\Software\Honeyview\BMPath18
+  without RegKey23=HKCU\Software\Honeyview\BMPath19
+  without RegKey24=HKCU\Software\Honeyview\BMPath20
+  without RegKey25=HKCU\Software\Honeyview\BMPath21
+  without RegKey26=HKCU\Software\Honeyview\BMPath22
+  without RegKey27=HKCU\Software\Honeyview\BMPath23
+  without RegKey28=HKCU\Software\Honeyview\BMPath24
+  without RegKey29=HKCU\Software\Honeyview\BMPath25
+  without RegKey30=HKCU\Software\Honeyview\BMPath26
+  without RegKey31=HKCU\Software\Honeyview\BMPath27
+  without RegKey32=HKCU\Software\Honeyview\BMPath28
+  without RegKey33=HKCU\Software\Honeyview\BMPath29
+QuickTime Player = loses: QuickTime forgets the movies you opened last. Favourite movies stay.
+  without RegKey1=HKLM\Software\Apple Computer, Inc.\QuickTime\Favorite Movies
+  without RegKey3=HKLM\Software\Wow6432Node\Apple Computer, Inc.\QuickTime\Favorite Movies
+Snagit = loses: Snagit forgets your recent captures and the folders you used. The captures themselves stay.
+  without FileKey14=%UserProfile%\Documents\Snagit|*.snagx
+  without FileKey15=%UserProfile%\Documents\Snagit\.metadata|*|RECURSE
+Windows Media Player = loses: Recent folders and history go, and protected media may need a new permit. Playlists stay.
+  without FileKey6=%LocalAppData%\Packages\Microsoft.ZuneMusic_8wekyb3d8bbwe\LocalState|*.db*;*.tmp;AppState.json*
+  without FileKey7=%LocalAppData%\Packages\Microsoft.ZuneMusic_8wekyb3d8bbwe\LocalState\Database\*|*.log
+
+# Rules left out: documents, backups and unsaved text.
+[winapp2]
+Clover = safe: The copy of your bookmarks and the open tabs stay.
+  without FileKey1=%LocalAppData%\Clover\User Data\Default|Bookmarks.bak;Current *;Last *
+LibreOffice = safe: The backup copies of your documents stay.
+  without FileKey3=%AppData%\LibreOffice\*\User\backup|*
+  without FileKey5=%AppData%\LibreOffice\*\User\temp|*
+Python = safe: Packages may have to be downloaded again. Icons in folders named Python stay.
+  without FileKey2=%ProgramFiles%\Python*|*.icns|RECURSE
+  without FileKey3=%SystemDrive%\Python*|*.icns|RECURSE
+Rainlendar 2 = safe: The backups of your calendars and tasks stay.
+  without FileKey2=%UserProfile%\.rainlendar2\backups|*|RECURSE
+Auslogics Registry Cleaner = loses: The logs and reports of past scans go. The way back from its repairs stays.
+  without FileKey5=%ProgramData%\Auslogics\Registry Cleaner\*\Rescue\Auslogics Registry Cleaner|*.rsc
+Dell SupportAssist = loses: Downloads and the logs of its checks go. The copies of the registry stay.
+  without FileKey12=%ProgramData%\SupportAssist\Client\TechnicianToolkit\Library\RegBackup|*
+Driver Fusion = loses: The logs of what it removed go. The backups of drivers stay.
+  without FileKey1=%ProgramFiles%\Driver Fusion\Backup|*|RECURSE
+Garmin Express = loses: The logs of past syncs go. The backups of your devices stay.
+  without FileKey2=%UserProfile%\Documents\Garmin\Backups\*|*|RECURSE
+Glary Utilities = loses: The record of past repairs goes. The backups stay.
+  without FileKey1=%AppData%\GlarySoft\Glary Utilities\Backups|*
+Google Drive = loses: The logs of past syncs go. Files that aren't uploaded yet stay.
+  without FileKey6=%LocalAppData%\Google\Drive\User_Default\TempData|*|RECURSE
+  without FileKey8=%LocalAppData%\Google\drivefs\*\Content_Cache|*|RECURSE
+Kingsoft Office = loses: You may be signed out of the web pages inside WPS Office. The copies it keeps of your documents stay.
+  without FileKey1=%AppData%\Kingsoft\*|*.bak
+  without FileKey2=%AppData%\Kingsoft\*\backup|*
+Mullvad VPN = loses: Mullvad forgets whether it was connected. The account numbers used on this PC stay.
+  without FileKey3=%LocalAppData%\Mullvad VPN\Local Storage|*|RECURSE
+  without FileKey8=%WinDir%\System32\config\systemprofile\AppData\Local\Mullvad VPN|account-history.json
+Windows Notepad = loses: Notepad forgets what you searched for. Texts that were never saved stay.
+  without FileKey2=%LocalAppData%\Packages\Microsoft.WindowsNotepad_8wekyb3d8bbwe\LocalState\*State|*.bin
+Windows PowerShell = loses: The commands you typed and the script editor's settings go. Unsaved scripts stay.
+  without FileKey5=%LocalAppData%\Microsoft_Corporation\PowerShell_ISE.exe_*\*\AutoSaveFiles|*|RECURSE
+  without FileKey6=%LocalAppData%\Microsoft_Corporation\PowerShell_ISE.exe_*\*\AutoSaveInformation|*|RECURSE
+Windows Search = loses: Windows forgets what you searched for. The searches you saved stay.
+  without FileKey9=%UserProfile%\Searches|*.search-ms;*.searchconnector-ms

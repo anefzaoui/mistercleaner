@@ -10,13 +10,26 @@
 //!
 //! first with System Restore off (`MCL_VM_SR=off`), then on (`MCL_VM_SR=on`); then the machine
 //! is reverted to its clean checkpoint.
+//!
+//! Windows itself may drop older restore points while it makes another, and then the tests that
+//! need them to stay rightly fail. Its System log (Volsnap) says why:
+//!
+//! - event 33, the oldest: the storage's limit is reached. Raise it for those tests (`vssadmin
+//!   resize shadowstorage`). `vm_a_cancel_never_costs_the_way_back` is for a machine at its limit;
+//! - event 25, all of them, on a slow disk: the storage "could not grow in time"
+//!   (`Checkpoint-Computer` in a row shows it too). Set its least size
+//!   (`HKLM\SYSTEM\CurrentControlSet\Services\VolSnap`, `MinDiffAreaFileSize`, in MB), then delete
+//!   the shadow copies there are. One point may take that much, so the limit has to be well above
+//!   it; the points together took less than that each (ten stayed within 9 GB with 1000 set).
+
+mod cancel;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use mcl_changes::{
     Action, Change, Config, Engine, ErrorKind, HELD_SECURITY, NamedValue, Outcome, RegKey, RegRoot,
-    RegTree, RegView, RestorePointRecord, System, UndoOptions,
+    RegTree, RegView, RestorePointRecord, RestorePointResult, RunProgress, System, UndoOptions,
 };
 
 use super::super::Win32System;
@@ -600,7 +613,7 @@ fn build() -> u32 {
 
 /// The description of the restore point System Restore lists as `sequence`, if it lists it.
 fn listed_as(sequence: u64) -> Option<String> {
-    let listed = super::super::restore_points().unwrap();
+    let listed = restore_points();
     eprintln!("restore points: {listed:?}");
     listed
         .into_iter()
@@ -628,6 +641,24 @@ fn app_exe() -> PathBuf {
 /// A system whose restore points are asked of the app's program.
 fn system() -> Win32System {
     Win32System::new().with_helper(app_exe())
+}
+
+/// A restore point nobody cancels.
+fn point(description: &str) -> RestorePointResult {
+    system().create_restore_point(description, &RunProgress::default())
+}
+
+/// Why it couldn't be made.
+fn failed(got: RestorePointResult) -> mcl_changes::SysError {
+    match got {
+        Err(mcl_changes::NoRestorePoint::Failed(e)) => e,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The restore points System Restore lists.
+fn restore_points() -> Vec<super::super::Point> {
+    super::super::restore_points(&|| false).unwrap()
 }
 
 /// System Restore's daily limit (`SystemRestorePointCreationFrequency`, minutes; Windows 8 and
@@ -769,9 +800,7 @@ fn vm_restore_point_with_system_restore_off_is_disabled() {
         eprintln!("MCL_VM_SR isn't off: skipped (this test runs in the other phase)");
         return;
     }
-    let e = system()
-        .create_restore_point("Mister Cleaner test")
-        .unwrap_err();
+    let e = failed(point("Mister Cleaner test"));
     eprintln!("restore point, System Restore off: {e}");
     assert_eq!(e.kind, ErrorKind::Disabled, "{e}");
 }
@@ -787,9 +816,7 @@ fn vm_restore_points_are_reported_only_when_made() {
     let _log = printed_log();
     // No daily limit: each point asked for is made.
     let _limit = DailyLimit::set(0);
-    let made = system()
-        .create_restore_point("Mister Cleaner test")
-        .expect("a restore point");
+    let made = point("Mister Cleaner test").expect("a restore point");
     eprintln!("restore point made: {made:?}");
     assert_eq!(
         listed_as(made.sequence).as_deref(),
@@ -825,7 +852,7 @@ fn vm_a_restore_point_is_made_from_a_thread_in_multithreaded_com() {
             let (mut reads, mut timed_out, mut longest) = (0, 0, Duration::ZERO);
             while !done.load(Ordering::Relaxed) {
                 let started = std::time::Instant::now();
-                let got = super::super::restore_points();
+                let got = super::super::restore_points(&|| false);
                 longest = longest.max(started.elapsed());
                 reads += 1;
                 match got {
@@ -841,7 +868,7 @@ fn vm_a_restore_point_is_made_from_a_thread_in_multithreaded_com() {
     let started = std::time::Instant::now();
     let made = super::super::super::tests::on_multithreaded_com(|| {
         let _log = printed_log();
-        system().create_restore_point("Mister Cleaner test, multi-threaded")
+        point("Mister Cleaner test, multi-threaded")
     });
     eprintln!("restore point after {:?}: {made:?}", started.elapsed());
     done.store(true, Ordering::Relaxed);
@@ -862,19 +889,17 @@ fn vm_the_daily_limit_is_reported_as_skipped() {
     }
     let _log = printed_log();
     let mut limit = DailyLimit::set(0);
-    let first = system()
-        .create_restore_point("Mister Cleaner test")
-        .expect("a restore point");
+    let first = point("Mister Cleaner test").expect("a restore point");
     // Windows' own limit: one a day (Windows 8 and later; Windows 7 has none).
     limit.to(24 * 60);
-    let before = super::super::restore_points().unwrap();
-    let second = system().create_restore_point("Mister Cleaner test, again");
+    let before = restore_points();
+    let second = point("Mister Cleaner test, again");
     eprintln!("second restore point: {second:?}");
     if build() >= 9200 {
-        let e = second.unwrap_err();
+        let e = failed(second);
         assert_eq!(e.kind, ErrorKind::Other, "{e}");
         assert_eq!(e.detail, super::super::RESTORE_POINT_SKIPPED);
-        assert_eq!(super::super::restore_points().unwrap(), before);
+        assert_eq!(restore_points(), before);
         match engine_restore_point() {
             RestorePointRecord::Failed { error, continued } => {
                 assert!(continued);

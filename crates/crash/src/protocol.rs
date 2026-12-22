@@ -152,6 +152,10 @@ pub struct Notes {
     /// Windows is ending the session: the app leaving now is no unexplained exit.
     #[serde(default)]
     pub ending: bool,
+    /// Why the dump this report was to have couldn't be written (the monitor's own note, for that
+    /// report only; the app never says it).
+    #[serde(default)]
+    pub no_dump: Option<String>,
 }
 
 impl Notes {

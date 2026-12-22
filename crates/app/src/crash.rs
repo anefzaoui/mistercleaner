@@ -582,7 +582,8 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
 pub const MONITOR_BAD_ARGS: u8 = 2;
 
 /// The release's symbols, when they were fetched into the data folder: reports name the stacks'
-/// functions from them. (A build from source names them from its own debug info.)
+/// functions from them. (A build from source names them from its own debug info, its .pdb, only
+/// when built with the `native-symbols` feature; without either, reports give modules and offsets.)
 fn symbol_stores(data: &Path) -> Vec<std::path::PathBuf> {
     let version = mcl_version::VERSION;
     if mcl_crash::symbols::have(data, version) {
