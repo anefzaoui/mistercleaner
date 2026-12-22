@@ -80,3 +80,97 @@ pub fn enter(stop: &Stop, part: Option<usize>) -> Option<Do> {
         _ => None,
     }
 }
+
+/// The keys pressed this frame, from `place` in `stops`: where they go, and what they ask. A page
+/// up or down goes `page` points; `open` says whether a section is.
+pub fn pressed(
+    ui: &Ui,
+    stops: &[Stop],
+    place: Place,
+    page: f32,
+    open: &dyn Fn(usize) -> bool,
+) -> (Option<Place>, Option<Do>) {
+    let n = place.n;
+    let (stop, part) = (&stops[n], place.part);
+    let last = stops.len() - 1;
+    let to = |m: usize| {
+        // Down a table the column stays.
+        let same = matches!((stop.at, stops[m].at),
+            (At::Row { i: a, .. }, At::Row { i: b, .. }) if a == b && stop.s == stops[m].s);
+        Some(Place::new(stops, m, part.filter(|_| same)))
+    };
+    let inside = |part| Some(Place::new(stops, n, part));
+    let (plain, menu, copy) = ui.input(|i| {
+        let menu =
+            i.key_pressed(Key::Menu) || (i.key_pressed(Key::F10) && i.modifiers.shift_only());
+        let copy = i.events.iter().any(|e| matches!(e, Event::Copy));
+        (i.modifiers.is_none(), menu, copy)
+    });
+    if menu {
+        return (inside(part), Some(Do::Menu(n, part)));
+    }
+    if copy {
+        return (None, Some(Do::Copy(n, part)));
+    }
+    if !plain {
+        return (None, None);
+    }
+    let key = |k| ui.input(|i| i.key_pressed(k));
+    if key(Key::ArrowDown) {
+        return (to((n + 1).min(last)), None);
+    }
+    if key(Key::ArrowUp) {
+        return (to(n.saturating_sub(1)), None);
+    }
+    if key(Key::Home) {
+        return (to(0), None);
+    }
+    if key(Key::End) {
+        return (to(last), None);
+    }
+    let y = stop.rect.min.y;
+    if key(Key::PageDown) {
+        let next = stops.iter().position(|s| s.rect.min.y >= y + page);
+        return (to(next.unwrap_or(last)), None);
+    }
+    if key(Key::PageUp) {
+        let before = stops.iter().rposition(|s| s.rect.min.y <= y - page);
+        return (to(before.unwrap_or(0)), None);
+    }
+    let head = stop.at == At::Head;
+    if key(Key::ArrowRight) {
+        return match part {
+            None if head && !open(stop.s) => (inside(None), Some(Do::Fold(stop.s))),
+            None if head => (to((n + 1).min(last)), None),
+            None if stop.parts.is_empty() => (None, None),
+            None => (inside(Some(0)), None),
+            Some(k) => (inside(Some((k + 1).min(stop.parts.len() - 1))), None),
+        };
+    }
+    if key(Key::ArrowLeft) {
+        return match part {
+            Some(k) => (inside(k.checked_sub(1)), None),
+            None if head && open(stop.s) => (inside(None), Some(Do::Fold(stop.s))),
+            None if head => (None, None),
+            None => (
+                stops[..n]
+                    .iter()
+                    .rposition(|s| s.at == At::Head)
+                    .and_then(to),
+                None,
+            ),
+        };
+    }
+    if key(Key::Enter) {
+        return (inside(part), enter(stop, part));
+    }
+    if key(Key::Space) {
+        // A button's other key; elsewhere the value is said again, as it is now.
+        let act = match enter(stop, part) {
+            Some(Do::Open(..)) | None => Do::Say,
+            Some(act) => act,
+        };
+        return (inside(part), Some(act));
+    }
+    (None, None)
+}
