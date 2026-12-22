@@ -328,3 +328,25 @@ fn a_failed_save_is_said_once_and_shown_until_one_works() {
     w.close();
     assert_eq!(saved(&dir)["theme"], "dark");
 }
+
+#[test]
+fn try_again_saves_the_change_that_failed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    w.click_on(theme_id(Choice::Dark));
+    w.until("said", |d| d.contains("couldn't be saved"));
+    w.click_on(button_id(Act::SaveAgain.label()));
+    w.app.prefs.settled();
+    w.until("said again: the person asked", |d| {
+        d.contains("couldn't be saved")
+    });
+    std::fs::remove_file(&dir).unwrap();
+    w.tab_to_and_press(button_id(Act::SaveAgain.label()), Key::Enter);
+    w.app.prefs.settled();
+    let drawn = w.drawn() + &w.drawn();
+    assert!(!drawn.contains("couldn't be saved"), "{drawn}");
+    assert!(!drawn.contains(NOT_KEPT), "{drawn}");
+    assert_eq!(saved(&dir)["theme"], "dark");
+}
