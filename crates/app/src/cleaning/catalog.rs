@@ -4,8 +4,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use mcl_cleaners::page::{PageItem, Tab};
-use mcl_cleaners::{Item, Source, WinVer};
+use mcl_cleaners::page::{self, PageItem, Tab};
+use mcl_cleaners::{Item, ItemKind, Source, WinVer};
 
 use crate::appicons::Known;
 
@@ -37,7 +37,11 @@ pub enum Row {
         /// The group it shows under, for the results ("Firefox - Cookies").
         group: String,
         label: String,
+        /// Starts ticked: never when something is lost.
         default_on: bool,
+        /// What the person loses, in a sentence, when it isn't safe: the page's tip says it, and
+        /// Run Cleaner has to ask first.
+        loses: Option<String>,
         /// The definition items that do its job, by id; empty when it needs Mister Cleaner's
         /// own code, which isn't written yet.
         defs: Vec<String>,
@@ -75,7 +79,8 @@ pub fn kind_of(heading: &str) -> Kind {
     }
 }
 
-/// The page's own items of one tab (and, when given, of one group only), under their groups.
+/// The page's own items of one tab (and, when given, of one group only), under their groups,
+/// ticked and marked as they are sorted (`mcl_cleaners::kinds`); one not offered has no row.
 pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut last: Option<&str> = None;
@@ -83,6 +88,10 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
         .iter()
         .filter(|p| p.tab == tab && only_group.is_none_or(|g| g == p.group))
     {
+        let sorted = page::sorted(p);
+        if sorted.kind == ItemKind::NotOffered {
+            continue;
+        }
         if last != Some(p.group) {
             rows.push(Row::Group {
                 name: p.group.to_string(),
@@ -94,7 +103,8 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
         rows.push(Row::Item {
             group: p.group.to_string(),
             label: p.label.to_string(),
-            default_on: p.default_on,
+            default_on: p.default_on && sorted.kind == ItemKind::Safe,
+            loses: (sorted.kind == ItemKind::Loses).then(|| sorted.why.to_string()),
             defs: p.definitions.iter().map(|d| d.to_string()).collect(),
             icon: None,
         });
@@ -156,6 +166,7 @@ pub fn app_rows(
     let mut by_heading: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
     for (i, d) in defs.iter().enumerate() {
         if d.source == Source::Winapp2
+            && d.kind != ItemKind::NotOffered
             && is_found(i)
             && d.windows.contains(windows)
             && !covered.contains(d.application.as_str())
@@ -191,8 +202,8 @@ pub fn app_rows(
             rows.push(Row::Item {
                 group: h.to_string(),
                 label: d.name.clone(),
-                // An entry that warns starts unticked whatever it says.
-                default_on: d.default_on && d.warning.is_none(),
+                default_on: d.starts_ticked(),
+                loses: d.loses().map(str::to_string),
                 defs: vec![d.id.clone()],
                 icon: None,
             });
@@ -299,7 +310,8 @@ mod tests {
                 // The page's own Firefox group, found through its heading's entry, whose own
                 // entry isn't listed again; Chrome isn't found.
                 "[Firefox]",
-                "Cookies +",
+                // Cookies sign the person out of websites: unticked, whatever the page asks.
+                "Cookies",
                 // Other browsers, then the five headings in order, then the rest by name.
                 "[Some Web Browser]",
                 "Some Web Browser Cache",
@@ -370,9 +382,49 @@ mod tests {
         }
     }
 
-    /// The Windows tab shows the same rows, in the same order and with the same ticks, as the
-    /// page did before its items came from the definitions: its look is measured against the
-    /// reference screen.
+    /// With every application of the real definitions found, no row leads to an item that isn't
+    /// offered, none that loses something starts ticked, and each of those says what goes (#149).
+    #[test]
+    fn no_row_offers_what_is_not_offered_or_ticks_a_loss() {
+        use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
+        let all = mcl_cleaners::definitions();
+        // Handed in as if they were offered: the page still leaves them out.
+        let defs: Vec<Item> = all.items.iter().chain(&all.not_offered).cloned().collect();
+        assert!(all.not_offered.len() > 10);
+        let kinds: std::collections::HashMap<&str, ItemKind> =
+            defs.iter().map(|d| (d.id.as_str(), d.kind)).collect();
+        let found = vec![true; defs.len()];
+        let mut rows = windows_rows(false);
+        rows.extend(app_rows(
+            PAGE_ITEMS,
+            APP_GROUPS,
+            WINDOWS_TAB_HEADINGS,
+            &defs,
+            &found,
+            WinVer(10, 0),
+        ));
+        assert!(rows.len() > 1000, "{}", rows.len());
+        for r in &rows {
+            let Row::Item {
+                group,
+                label,
+                default_on,
+                loses,
+                defs,
+                ..
+            } = r
+            else {
+                continue;
+            };
+            let of = |k| defs.iter().any(|d| kinds[d.as_str()] == k);
+            assert!(!of(ItemKind::NotOffered), "{group} - {label}");
+            assert!(!default_on || loses.is_none(), "{group} - {label}");
+            assert!(!of(ItemKind::Loses) || loses.is_some(), "{group} - {label}");
+        }
+    }
+
+    /// The Windows tab shows the reference screen's rows, in its order; it ticks fewer of them:
+    /// only what comes back by itself (#149, docs/spec/custom-clean.md).
     #[test]
     fn the_windows_tab_keeps_its_rows() {
         let rows = windows_rows(false);
@@ -383,10 +435,10 @@ mod tests {
             [
                 "[Microsoft Edge]",
                 "Internet Cache +",
-                "Cookies +",
-                "Internet History +",
-                "Download History +",
-                "Last Download Location +",
+                "Cookies",
+                "Internet History",
+                "Download History",
+                "Last Download Location",
                 "Session",
                 "Saved Form Information",
                 "Saved Passwords",
@@ -412,6 +464,17 @@ mod tests {
             ]
         );
         assert_eq!(n.last().unwrap(), "Wipe Free Space");
-        assert_eq!(defaults(&rows).iter().filter(|on| **on).count(), 21);
+        let ticked: Vec<&String> = n.iter().filter(|l| l.ends_with(" +")).collect();
+        assert_eq!(
+            ticked,
+            [
+                "Internet Cache +",
+                "Thumbnail Cache +",
+                "Temporary Files +",
+                "Memory Dumps +",
+                "DNS Cache +",
+            ]
+        );
+        assert_eq!(defaults(&rows).iter().filter(|on| **on).count(), 5);
     }
 }
