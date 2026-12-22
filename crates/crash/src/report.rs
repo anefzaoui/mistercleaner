@@ -752,7 +752,6 @@ fn is_wait(frame: &Frame, main: Option<&str>) -> bool {
         "_slow",
         "recv",
         "futex",
-        "join",
         "accept",
     ];
     /// The system's waits, sleeps and blocking I/O, by a part of their name.
@@ -780,7 +779,9 @@ fn is_wait(frame: &Frame, main: Option<&str>) -> bool {
     };
     let name = trim_function(name);
     if name.starts_with("std::") || name.starts_with("parking_lot") {
-        return RUST_WAITS.iter().any(|w| name.contains(w));
+        // A thread's `join` is a wait; a path's is not.
+        let joins = name.contains("::thread") && name.contains("join");
+        return joins || RUST_WAITS.iter().any(|w| name.contains(w));
     }
     let system = frame
         .module

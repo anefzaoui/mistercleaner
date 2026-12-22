@@ -696,6 +696,22 @@ fn a_file_in_a_reports_place_is_left_alone() {
     assert_ne!(path, dir.join("2026-11-01_04-12-10-freeze.dmp"));
 }
 
+/// Joining a thread is a wait; joining two paths is ordinary code.
+#[test]
+fn joining_a_path_is_no_wait() {
+    let named = |f: &str| is_wait(&frame(f), Some("mistercleaner.exe"));
+    for wait in [
+        "std::thread::JoinHandle<T>::join",
+        "std::thread::join_handle::JoinHandle<()>::join",
+        "std::sys::thread::windows::Thread::join",
+    ] {
+        assert!(named(wait), "{wait}");
+    }
+    for code in ["std::path::Path::join", "std::path::Path::_join"] {
+        assert!(!named(code), "{code}");
+    }
+}
+
 /// `mklink /J link target`, with no window (a junction needs no rights of its own).
 #[cfg(windows)]
 fn junction(link: &std::path::Path, target: &std::path::Path) {
