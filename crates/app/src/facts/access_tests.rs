@@ -278,3 +278,20 @@ fn a_tables_rows_have_cells_with_their_columns_names() {
     let size = h.named(Role::ColumnHeader, "Size").1;
     assert_eq!(size.description(), Some("How much it holds."));
 }
+
+#[test]
+fn a_sorted_column_says_so_and_the_rows_follow() {
+    let mut h = Harness::new(mixed());
+    let (id, _) = h.named(Role::ColumnHeader, "Slot");
+    h.ask(Action::Click, id);
+    let (_, n) = h.named(Role::ColumnHeader, "Slot");
+    assert_eq!(n.sort_direction(), Some(SortDirection::Ascending));
+    assert_eq!(n.description(), Some("sorted ascending"));
+    let first = &h.role(Role::Row)[0].1;
+    assert!(first.label().unwrap().starts_with("Slot: 1,"));
+    assert_eq!(first.row_index(), Some(0));
+    let (id, _) = h.named(Role::ColumnHeader, "Size");
+    h.ask(Action::Click, id);
+    let (_, n) = h.named(Role::ColumnHeader, "Size");
+    assert_eq!(n.description(), Some("sorted ascending"));
+}
