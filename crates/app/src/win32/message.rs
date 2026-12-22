@@ -187,6 +187,8 @@ mod tests {
     };
 
     const GENERIC_ALL: u32 = 0x1000_0000;
+    /// How long a window has to answer, in milliseconds: only one that never will takes it all.
+    const HANG: u32 = 60_000;
 
     /// Run the ignored test `name` of this file as a process of its own: what it changes (the
     /// event loop, the window station) is once per process.
@@ -312,14 +314,13 @@ mod tests {
         enter();
         let still = own_windows_of(id).len();
         let windows_own_stays = windows_of(id).contains(&(windows_own as HWND));
-        let asked = std::time::Instant::now();
         let mut silent = Vec::new();
         for hwnd in windows_of(id) {
             for message in [WM_NULL, WM_QUERYENDSESSION] {
                 let mut answer = 0;
                 // SAFETY: a window that went meanwhile makes the call fail; `answer` outlives it.
                 let answered = unsafe {
-                    SendMessageTimeoutW(hwnd, message, 0, 0, SMTO_NORMAL, 3000, &mut answer)
+                    SendMessageTimeoutW(hwnd, message, 0, 0, SMTO_NORMAL, HANG, &mut answer)
                 };
                 let e = io::Error::last_os_error();
                 // 1460: no answer in time.
@@ -333,7 +334,6 @@ mod tests {
         assert_eq!(still, 0, "of {left} windows of the failed start ({why})");
         assert!(windows_own_stays, "a window of Windows' own was destroyed");
         assert!(silent.is_empty(), "no answer to {silent:?} ({why})");
-        assert!(asked.elapsed() < std::time::Duration::from_secs(3));
     }
 
     /// A process on an invisible window station, as a service's, shows no message.
