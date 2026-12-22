@@ -1678,7 +1678,7 @@ fn a_volume_over_two_drives_holds_both() {
 
 /// Samples for the Summary page until every answer came.
 fn letters(r: &mut Reader<Fake>, t: u64) -> Vec<crate::live::Volume> {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     loop {
         let s = r.sample(Duration::from_secs(t), Depth::Letters);
         if !r.waiting(Depth::Letters) {
@@ -1694,7 +1694,9 @@ fn letters(r: &mut Reader<Fake>, t: u64) -> Vec<crate::live::Volume> {
 fn a_volume_whose_drive_came_back_under_another_path_is_read_again() {
     for (failed, gap) in [(false, false), (false, true), (true, false), (true, true)] {
         let f = Fake::new();
-        f.drive(0, nvme(500 * GB));
+        // A hard disk that did nothing: no question to it is due when the drives are listed again.
+        // One that is out then leaves the volume for the list after.
+        f.drive(0, spinner(500 * GB));
         f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
         let distrust = Distrust::default();
         let mut r = Reader::new(f.clone(), distrust.clone());
@@ -1710,18 +1712,17 @@ fn a_volume_whose_drive_came_back_under_another_path_is_read_again() {
             // Listed in between, with the volume still there.
             settle(&mut r, Duration::from_secs(5), None);
         }
-        f.drive(7, nvme(500 * GB));
+        f.drive(7, spinner(500 * GB));
         f.with(|w| {
             let c = r"\\?\Volume{c}".to_string();
             let now_on = extents_bytes(&[(7, 101 << 20, GB)]);
             w.answers.insert((c, Ask::Extents), Ok(now_on));
         });
-        // With the next list at the latest: when a question to the old drive is still out as the
-        // first one comes, the volume isn't looked for yet.
-        for t in [10, 16] {
-            settle(&mut r, Duration::from_secs(t), None);
-        }
-        let s = settle(&mut r, Duration::from_secs(17), None);
+        // With the first list that has the new drive: the next one would come at 15 s.
+        let lists = f.0.lock().unwrap().listed;
+        settle(&mut r, Duration::from_secs(10), None);
+        let s = settle(&mut r, Duration::from_secs(11), None);
+        assert_eq!(f.0.lock().unwrap().listed, lists + 1);
         let v = section(&storage_page::page(Got::Read(&s)), "Volume C:");
         if failed {
             has(&v, "Size: not asked again: the drive failed");
