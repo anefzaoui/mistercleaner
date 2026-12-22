@@ -20,6 +20,10 @@ pub mod pci;
 pub mod ram;
 pub mod select;
 pub mod smbios;
+pub mod storage;
+pub mod storage_decode;
+mod storage_guard;
+pub mod storage_page;
 pub mod summary;
 pub mod topology;
 
@@ -27,6 +31,9 @@ pub use model::{Chip, ChipState, Chips, Column, Item, NEEDS_DRIVER, Page, Row, S
 
 #[cfg(test)]
 mod testdata;
+
+#[cfg(test)]
+mod testdata_storage;
 
 #[cfg(test)]
 mod tests;
@@ -45,6 +52,12 @@ mod tests_os;
 
 #[cfg(test)]
 mod tests_ram;
+
+#[cfg(test)]
+mod tests_storage;
+
+#[cfg(test)]
+mod tests_storage_decode;
 
 #[cfg(test)]
 mod tests_cpu;
