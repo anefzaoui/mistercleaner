@@ -204,3 +204,30 @@ fn a_forged_journal_sends_an_undo_nowhere_else() {
         assert_eq!(env.fake.snapshot(), before);
     }
 }
+
+/// A profile copied to another account brings its journal along: shown, but neither undone nor
+/// deleted, as the files' own account isn't this one.
+#[test]
+fn another_accounts_journal_is_only_shown() {
+    let env = Env::new();
+    let (_, clean) = file(&env, "1.tmp");
+    let mut engine = theirs(&env);
+    let preview = engine
+        .preview("Test", vec![clean])
+        .made_by(BatchKind::Clean);
+    engine.run(&preview, &mut yes).expect("batch runs");
+    drop(engine);
+    env.fake.run_as(OTHER);
+    env.fake.advance(Duration::from_secs(30 * 24 * 3600));
+    let before = env.fake.snapshot();
+    let mut engine = theirs(&env);
+    let batch = engine.batch(1).expect("batch");
+    assert_eq!(batch.account.as_deref(), Some(SID));
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
+    assert_eq!(undo.failed, vec![(1, 1, UndoError::OtherAccount)]);
+    let purge = engine
+        .purge(BatchKind::Clean, env.fake.now())
+        .expect("purge");
+    assert_eq!((purge.purged, purge.kept), (vec![], vec![(1, 1)]));
+    assert_eq!(env.fake.snapshot(), before);
+}
