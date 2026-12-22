@@ -30,7 +30,6 @@
 1Browser Web Browsing Cookies
 1Browser Web Browsing History
 1Browser Web Browsing Session
-1Browser Web Storage
 3 Stars of Destiny
 32bit Web Browser
 360 Internet Security
@@ -685,7 +684,6 @@ Brave Origin Telemetry
 Brave Origin Web Browsing Cookies
 Brave Origin Web Browsing History
 Brave Origin Web Browsing Session
-Brave Origin Web Storage
 Brave Pinned Tabs
 Brave Privacy Sandbox
 Brave Progressive Web Apps
@@ -698,7 +696,6 @@ Brave Telemetry
 Brave Web Browsing Cookies
 Brave Web Browsing History
 Brave Web Browsing Session
-Brave Web Storage
 Bree AI
 BreeZip
 Breevy
@@ -1359,7 +1356,6 @@ Epic Privacy Browser Web Storage
 Epson
 Eraser
 Erosion
-Essential NetTools 3
 EssentialPIM
 Esumsoft POP Peeper
 Etherscan Password Sniffer
@@ -1578,7 +1574,6 @@ GeoVid Video Avatar
 GetDiz
 GetFLV
 GetMyIP
-GetRight
 Getting Over It with Bennett Foddy
 Ghost Browser Autofill Data & Search Engine Preferences
 Ghost Browser Autoplay Preferences
@@ -1799,7 +1794,6 @@ ImageRanger
 ImgBurn
 Immersity
 Immunet
-Imo Messenger
 Imperator Rome
 Infinity Engine
 Infix PDF Editor
@@ -2301,7 +2295,6 @@ MindManager
 Minecraft
 MiniTool Partition Wizard
 MiniTool ShadowMaker
-Miranda IM
 Miranda IM Chat Logs
 Mirkes.De Tiny Hexer
 MirrorFolder
@@ -2482,7 +2475,6 @@ Netflix
 NetworkActiv AUTAPF
 Neverwinter
 New Yankee in Santa's Service
-Newsbin Pro
 Newsleecher
 Nexon Launcher
 NextSecurity GetKey
@@ -2685,7 +2677,6 @@ Pacific Storm
 PageTech PCLReader
 Painkiller Hell & Damnation
 Paint Shop Pro
-Paint.NET
 PaintTool SAI
 Pale Moon Autocomplete History
 Pale Moon Autofill Data
@@ -2701,7 +2692,6 @@ Pale Moon Web Browsing Session Backups
 Pale Moon Web Storage
 Pale Moon Website Permissions
 Palia
-Paltalk Messenger
 Panasonic HD Writer
 Panda Antivirus
 Pandion
@@ -2891,7 +2881,6 @@ RegAlyzer
 RegDoctor
 RegHance
 RegHunter
-RegScrubVistaXP
 RegServo
 RegToBat
 RegVac Registry Cleaner
@@ -3016,7 +3005,6 @@ Samsung Internet Web Storage
 Samsung Kies
 Samsung Knox Matrix
 Samsung Link Sharing
-Samsung Live Message
 Samsung Live Wallpaper
 Samsung MSSCS
 Samsung Magician
@@ -3072,7 +3060,6 @@ Seagate Dashboard
 Seagate Premium Recovery Suite
 Seagate SeaTools for Windows
 Second Copy
-SecondLife
 SecuKitNXS
 SecuROM Diagnostics Tool
 SecureCRT
@@ -3524,7 +3511,6 @@ Trend Micro AntiRansomware Tool
 Trend Micro HijackThis Backups
 Trend Micro RUBotted
 Tribes: Ascend
-Trillian
 Trine
 Triolan DDD++
 TrojanHunter
@@ -3625,7 +3611,6 @@ VSO Batcher
 VSO Blindwrite
 VSO ConvertXToDVD
 VSO Converter
-VSO Downloader
 VSO Media Player
 Valfaris
 Valorant
@@ -3753,7 +3738,6 @@ WinAVI Video Converter
 WinAce
 WinCHM
 WinDjView
-WinExt Registry Fixer
 WinGate Proxy Server
 WinHTTrack
 WinHasher

@@ -1,17 +1,20 @@
 # What each option of Winapp2's entries is, sorted by reading what it deletes.
 # How to read and change this file: src/kinds.rs.
-# Only the entries a person has read are here. The others lose something, as far as anyone knows
+# Only the entries somebody has read are here. The others lose something, as far as anyone knows
 # (never ticked by default, with a sentence saying so), and are not offered at all when their name
-# or a path in them has a word for a way back, such as "backup" or "quarantine".
+# or a path in them has a word for a way back, such as "backup" or "quarantine", when they delete in
+# a person's own folders (Documents, Pictures, Downloads...), or when their files are conversations,
+# mail or unfinished downloads.
 
 # Read one by one: what Custom Clean's own items use, and entries that warn.
 [winapp2]
-Windows Temporary Files = safe
+Windows Temporary Files = safe after a day: Files of the last day stay; older ones go, also those opened from a mail or an archive.
 Windows Font Cache = safe
 Windows Logs = loses: Besides logs, downloads Windows and programs are making in the background are lost.
 Windows Error Reporting = loses: Reports of past crashes go, and so do settings made for keeping crash dumps.
 Windows Event Logs = loses: Windows' record of past events goes: it can no longer show why something went wrong.
-Windows Recent Documents = loses: The list of recent files goes, and so does what you pinned to Quick Access and jump lists.
+# Only the lists of Windows' own service accounts, which no person sees.
+Windows Recent Documents = safe
 Windows Taskbar = loses: The recent files in jump lists go, and so do those you pinned there.
 Windows Recycle Bin = loses: The files in the Recycle Bin can no longer be restored.
 Windows Activity History = loses: Windows' timeline of what you did on this PC goes.
@@ -28,11 +31,33 @@ HexChat = loses: Your saved conversations go.
 Inno Setup = loses: Inno Setup forgets the scripts you opened last.
 Media Player Classic = loses: Recent files, your place in DVDs and the folders you chose go.
 Microsoft Visual Studio = safe
-Spotify = loses: Songs you downloaded for listening offline go.
-Universal Windows Platform = loses: Cookies, site data and tabs of Internet Explorer and store apps go, and winget's settings.
+Spotify = loses: With Spotify from Microsoft Store, songs you downloaded for listening offline go.
+Universal Windows Platform = loses: Cookies, site data and tabs of Internet Explorer and store apps go.
 Venis IX = loses: Venis IX forgets the files you opened last.
 Windows Shell = loses: The programs you chose to open each kind of file with go, and so do cached icons.
 Windows Subsystems = loses: Windows' record of how much each program used the network and the processor goes.
+
+# Read one by one: not to be offered, and no word or folder in them says so.
+[winapp2]
+WinExt Registry Fixer = not offered: the registry as it was before each repair, the way back from it.
+RegScrubVistaXP = not offered: the registry entries it removed, the way back from it.
+Trillian = not offered: saved conversations and the lists of contacts.
+SecondLife = not offered: saved conversations.
+Miranda IM = not offered: the whole profile, with its contacts and conversations.
+Paltalk Messenger = not offered: everything the program keeps, with its conversations.
+Samsung Live Message = not offered: everything the app keeps, with the messages made in it.
+Imo Messenger = not offered: pictures from conversations.
+Newsbin Pro = not offered: the list of downloads, with those that aren't finished.
+GetRight = not offered: the list of downloads, with those that aren't finished.
+VSO Downloader = not offered: the list of downloads, with those that aren't finished.
+Essential NetTools 3 = not offered: reports the person saved, in their Documents.
+
+# Read one by one: a sample of the entries nobody had read.
+[winapp2]
+Paint.NET = loses: Everything Paint.NET keeps in its local folder goes, not only its cache.
+1Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Brave Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Brave Origin Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 
 # Programs that show web pages: the only backup in them is the embedded browser's empty one.
 [winapp2]

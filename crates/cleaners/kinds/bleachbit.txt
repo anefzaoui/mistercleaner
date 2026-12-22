@@ -12,7 +12,7 @@ known_clients = loses: Your list of friends goes, and the credits other users ea
 backup = loses: aMule's spare copy of its list of users goes: it can't repair a damaged list.
 
 [bleachbit/android_studio]
-gradle_cache = safe
+gradle_cache = safe: The next build downloads the libraries it needs again.
 ide_cache = safe
 logs = safe
 
@@ -57,8 +57,8 @@ shell_snapshots = safe
 tmp = safe
 
 [bleachbit/discord]
-cache = safe
-cookies = loses: You are signed out of Discord, and its window settings go.
+cache = loses: Besides the cache, the GIFs you marked as favorites may go.
+cookies = loses: The cookies of Discord's window go, and so do its settings, such as the zoom.
 history = loses: What Discord's window keeps for this session goes, such as where you were in it.
 vacuum = safe
 
@@ -145,7 +145,7 @@ downloads = loses: The list of files you downloaded goes, and the folder last us
 logs = safe
 
 [bleachbit/java]
-cache = safe
+cache = loses: Programs Java Web Start keeps for use offline go, and so does what they saved on this PC.
 
 [bleachbit/libreoffice]
 history = loses: LibreOffice forgets the files you opened last.
@@ -261,7 +261,7 @@ vacuum = safe
 [bleachbit/smartftp]
 mru = loses: The list of servers and folders you used last goes.
 cache = safe
-log = safe
+log = loses: SmartFTP's record of its connections and transfers goes.
 
 [bleachbit/thunderbird]
 cache = safe

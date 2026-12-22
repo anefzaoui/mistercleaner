@@ -81,7 +81,7 @@ pub const PAGE_ITEMS: &[PageItem] = &[
     item(W, "System", "Empty Recycle Bin", false, &[]),
     item(W, "System", "Temporary Files", true, &["winapp2/Windows Temporary Files"]),
     item(W, "System", "Clipboard", false, &[]),
-    item(W, "System", "Memory Dumps", true, &[]),
+    item(W, "System", "Memory Dumps", false, &[]),
     item(W, "System", "Chkdsk File Fragments", false, &[]),
     item(W, "System", "Windows Log Files", false, &["winapp2/Windows Logs"]),
     item(W, "System", "Windows Error Reporting", false, &["winapp2/Windows Error Reporting"]),
@@ -134,7 +134,8 @@ pub fn sorted(p: &PageItem) -> Sorted {
     let of = |id: &str| {
         kinds::lookup(id).unwrap_or(Sorted {
             kind: ItemKind::NotOffered,
-            why: "nobody has sorted it",
+            why: kinds::UNSORTED,
+            min_age: None,
         })
     };
     p.definitions
