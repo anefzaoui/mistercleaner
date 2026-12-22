@@ -4,6 +4,7 @@
 
 mod app;
 mod appicons;
+mod bottom_bar;
 mod caught;
 mod cleaning;
 #[cfg(windows)]

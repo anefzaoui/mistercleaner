@@ -2,7 +2,9 @@
 //! `MCL_DATA_DIR`), so a test copy shows them in a screenshot without a mouse or keyboard:
 //!
 //! - `MCL_LIST=<name>`: the list they apply to (`tree`, `results`, `registry`,
-//!   `registry-issues`, `tools`);
+//!   `registry-issues`, `tools`), or a System Info table (`sysinfo-` and its section's title in
+//!   lower case with dashes, as `sysinfo-pci-devices`; `-2` after it for the section's second
+//!   table), which takes `MCL_LIST_SORT` and `MCL_LIST_HEADER` only;
 //! - `MCL_LIST_SELECT=3,5-7`: those rows selected (by their place in the list's own order), the
 //!   first one focused;
 //! - `MCL_LIST_HOVER=<row>`: that row drawn as under the pointer;

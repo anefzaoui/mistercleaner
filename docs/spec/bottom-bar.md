@@ -1,7 +1,8 @@
 # Bottom bar
 
 The band under the content area, right of the sidebar: 42 px high, in the header's colour, with
-the size grip in its bottom-right corner (`crates/app/src/metrics.rs`, `crates/app/src/app.rs`).
+the size grip in its bottom-right corner (`crates/app/src/metrics.rs`,
+`crates/app/src/bottom_bar.rs`).
 
 ## "Check for updates"
 
@@ -9,9 +10,39 @@ the size grip in its bottom-right corner (`crates/app/src/metrics.rs`, `crates/a
 its text cell's top is 13 px below the bar's top. It is drawn underlined, in the link colour.
 These are the measured values.
 
-Today it is drawn text only: a click does nothing, and it has no hover or pressed look, no hand
-cursor and no name for screen readers. Making it a real link is issue
-[#125](https://github.com/anefzaoui/mistercleaner/issues/125).
+It is a link ([#125](https://github.com/anefzaoui/mistercleaner/issues/125)). A click, Enter or
+Space when it has the keyboard focus, or a screen reader's request starts the update check, one at
+a time; a key held down counts once. The link reaches 2 px left and right of its text cell and
+3 px above and below. It is the last stop of the Tab key, after the sidebar and the page. Screen
+readers get a link named "Check for updates", marked busy while a check runs.
+
+Only the link at rest was measured. Its other looks are ours (`theme.rs`):
+
+| State | Light | Dark |
+|---|---|---|
+| At rest | `#FFFFFF` | `#FFFFFF` |
+| Under the pointer, with the hand cursor | `#A9D1FF` | `#9CC7FF` |
+| Held | `#A9D1FF` on a `#383838` box | `#9CC7FF` on a `#343434` box |
+| Keyboard focus | the lists' dotted mark around it | the same |
+| While a check runs, with the plain cursor | `#B6B6B6` | `#A8A8A8` |
+
+## How the check goes
+
+Our addition, not on the reference screen. A click has to show that something happens, and the
+window that shows the answer is still to come
+([#17](https://github.com/anefzaoui/mistercleaner/issues/17)). Until then one line of text left of
+the version says it, from the first click on: nothing is there before it.
+
+| When | The line |
+|---|---|
+| A check runs | Checking for updates... |
+| Nothing newer is published | No newer version found |
+| A newer version is published | Version 0.2.0 is available |
+| There was no answer | Couldn't check for updates. Try again later. |
+
+The line is `#E6E6E6` (light) or `#E0E0E0` (dark), Tahoma 11 px, and ends with the same middle dot
+as the version. Screen readers say it when it changes. The log says why a check failed. Nothing is
+downloaded or installed.
 
 ## Deliberate difference: the running version
 
@@ -23,8 +54,8 @@ the link, so the bar reads `v0.1.0 (64-bit) · Check for updates`.
   (`mcl-version`), so the two always agree, a pre-release's `-pre.N` included.
 - `(64-bit)` or `(32-bit)` is the build's own bitness.
 - It is plain text in the header's dim colour (the header's version line colour), Tahoma 11 px,
-  not underlined. Only "Check for updates" is drawn as a link (and is to become one, #125): the
-  version is something to read, and a click on it shouldn't start a check.
+  not underlined. Only "Check for updates" is a link (#125): the version is something to read, and
+  a click on it doesn't start a check.
 - That colour is the reference's measured one for the header's lines. In the light theme it is
   `#B6B6B6` on `#4D4D4D`, about 4.2:1, a little under the 4.5:1 that small text should have. It is
   kept so that the version reads the same in the header and in the bar, as on the reference. The
@@ -34,7 +65,7 @@ the link, so the bar reads `v0.1.0 (64-bit) · Check for updates`.
 
 ## Checking it against the reference
 
-The link and the bar are unchanged and are compared as before. The version's area is left out of
+The link at rest and the bar are unchanged and are compared as before. The version's area is left out of
 a pixel comparison with the reference screen (`tools/dev/compare.py --ignore x0,y0,x1,y1`), by
 this rule:
 

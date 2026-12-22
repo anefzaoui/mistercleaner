@@ -470,6 +470,21 @@ pub fn slot_kind(v: u8) -> Option<&'static str> {
     })
 }
 
+/// A slot's width (as [`bus_width`] names it) as a number to sort by: the parallel buses by their
+/// bits, then the PCI Express ones by their lanes.
+fn width_key(width: &str) -> Option<f64> {
+    let n = |s: &str| s.parse::<f64>().ok();
+    match width.strip_prefix('x') {
+        Some(lanes) => n(lanes).map(|l| 1000.0 + l),
+        None => width.strip_suffix(" bit").and_then(n),
+    }
+}
+
+/// A firmware address (segment, bus, device, function) as a number to sort by.
+fn address_key(a: Option<(u16, u8, u8, u8)>) -> Option<f64> {
+    a.map(|(seg, b, d, f)| pci::location_key(seg.into(), b.into(), d.into(), f.into()))
+}
+
 /// A slot's data bus width byte.
 fn bus_width(v: u8) -> Option<&'static str> {
     Some(match v {
@@ -1081,6 +1096,10 @@ pub fn page(f: &BoardFacts) -> Page {
             Column::new("Bus:dev.fn")
                 .hint("Where it sits: bus, device and function, as Windows numbers them.")
         };
+        let places = || {
+            list.iter()
+                .map(|d| pci::location(d).map(|(b, dv, f)| pci::location_key(0, b, dv, f)))
+        };
         let mut sec = Section::new("PCI devices")
             .table(
                 Table::new(
@@ -1093,7 +1112,8 @@ pub fn page(f: &BoardFacts) -> Page {
                     what,
                 )
                 .icons(icons)
-                .source("Windows"),
+                .source("Windows")
+                .column_keys(2, places()),
             )
             .table(
                 Table::new(
@@ -1108,7 +1128,9 @@ pub fn page(f: &BoardFacts) -> Page {
                 ],
                     how,
                 )
-                .source("Windows"),
+                .source("Windows")
+                .column_keys(0, places())
+                .column_keys(2, list.iter().map(pci::link_rate)),
             );
         if f.build < 9200 && list.iter().all(|d| d.link.is_none()) {
             sec = sec.row(Row::missing(
@@ -1167,7 +1189,9 @@ pub fn page(f: &BoardFacts) -> Page {
                 ],
                 rows,
             )
-            .source(FIRMWARE),
+            .source(FIRMWARE)
+            .column_keys(2, f.slots.iter().map(|s| s.width.and_then(width_key)))
+            .column_keys(5, f.slots.iter().map(|s| address_key(s.address))),
         );
     }
     sections.push(sec);
@@ -1236,7 +1260,8 @@ pub fn page(f: &BoardFacts) -> Page {
                     rows,
                 )
                 .icons(icons)
-                .source(FIRMWARE),
+                .source(FIRMWARE)
+                .column_keys(3, f.onboard.iter().map(|d| address_key(d.address))),
             ),
         );
     }

@@ -205,9 +205,10 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         .iter()
         .skip(1)
         .enumerate()
-        .map(|(i, &(_, x))| {
+        .map(|(i, &(title, x))| {
             let next = COLUMNS.get(i + 2).map_or(LAST_DIVIDER, |c| c.1);
             list::Column {
+                title,
                 rect: Rect::from_min_max(at(x + 1.0, 116.0), at(next, 149.0)),
                 sortable: true,
             }
