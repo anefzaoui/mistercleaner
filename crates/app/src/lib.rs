@@ -16,7 +16,9 @@ mod instance;
 mod list;
 mod metrics;
 mod nav;
+mod notice;
 mod pages;
+mod prefs;
 mod startup;
 mod text;
 mod theme;
@@ -260,11 +262,21 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         return (Ok(()), None);
     };
     startup::begin_log(instance.alone());
-    // TODO(#16): shown in the window once settings land (startup::note_to_show).
-    let _note = startup::note_to_show();
-    // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
+    let mut prefs = prefs::Prefs::open(&instance);
+    if let Some(text) = startup::note_to_show() {
+        prefs.bar.put(notice::Notice {
+            about: notice::About::DataFolder,
+            text,
+            act: None,
+        });
+    }
+    prefs.demo();
+    // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
+    // Options: the theme this run starts with.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
+    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref())
+        .or_else(|| prefs.theme())
+        .unwrap_or_default();
     // Crash reports: the monitor beside this copy, and the report a crash left last time.
     let data = mcl_ipc::data_dir();
     #[cfg(windows)]
@@ -273,7 +285,10 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     }
     let report = data.as_deref().and_then(report_to_offer);
     let inbox = instance.serve();
-    let start = start_section().or_else(|| instance.start());
+    // Asked for on the command line, else where the person last went.
+    let start = start_section()
+        .or_else(|| instance.start())
+        .or_else(|| prefs.section());
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
@@ -307,6 +322,8 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
             inbox.window_is(&cc.egui_ctx);
             let mut app = app::App::new(start, choice);
             app.crash_report = report;
+            prefs.window_is(&cc.egui_ctx);
+            app.keep_in(prefs);
             Ok(Box::new(instance::Shell::new(app, inbox)))
         }),
     );
