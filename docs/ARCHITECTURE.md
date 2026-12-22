@@ -572,14 +572,16 @@ so instead.
 **Mister Cleaner's own folders** (`mcl-cleaners`' `own.rs`, #48) are left out by the engine, not
 by the definitions. `analyze` takes them as an argument of their own, `OwnFolders`, which can't be
 made without the program's folder and has no default; a folder that isn't a full path, or that
-passes through a link leading nowhere, refuses the whole analysis (`NotProtected`) rather than
-leaving it unprotected. The app hands over (`account.rs` `own_folders`) its program's folder, the
+passes through a link that can't be followed, refuses the whole analysis (`NotProtected`) rather than
+leaving it unprotected, and the page shows which folder and why. The app hands over (`account.rs` `own_folders`) its program's folder, the
 data folder, `%ProgramData%\Mister Cleaner` (the change engine's), the places used when the data
 folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
 hold:
 
-- each own folder counts as it was given and by its real path; one that isn't there yet, by the
-  real path of the nearest folder above it;
+- each own folder counts as it was given and by its real path. One that can't say its real path
+  keeps its name under the real path of the nearest folder above it that can: it isn't there yet,
+  this account may not open it (`%ProgramData%\Mister Cleaner` is the administrators' only), or its
+  drive has no real paths to give (some RAM disks);
 - a drive letter that stands for a folder of another drive (`subst`) is treated as a link;
 - a folder or file whose name ends in a dot or a space (made through `\\?\`) is left out: Windows
   would open another one in its place;
@@ -587,10 +589,20 @@ hold:
   the own folders' files for ones with more than one name. Normally there are none, and nothing more
   is asked; else each file about to be listed is compared by its identity (volume and file id),
   read by the app (`HardLinks`). When the own files can't all be read, or are more than 5,000
-  entries, every file with several names is left out;
+  entries, every file with several names is left out. The change engine's holding area isn't looked
+  through and doesn't count: what is in it was the person's, and cleaning another name of a held
+  file only moves that name;
 - a registry value whose name or text names a place in an own folder is left out, and so is a whole
   key whose default value does. A key that only lists such a value among others (Explorer's list of
-  the programs that ran) is still cleaned.
+  the programs that ran) is still cleaned. A text is free-form, so this covers the usual ways to
+  write a path (any case, `/`, a variable's first value, short names, links on the same drive), not
+  all: a space written as `%20` in a `file:///` address, a bracket right after the folder's name or
+  a variable's second value (`%ProgramFiles%` as the 32-bit folder) goes unseen, and the value is
+  cleaned. Only the registry value is then lost, never a file of ours.
+
+The edits an item makes inside a file (`in_file`: a browser's database, for one) aren't checked
+against the own folders: Analyze only names them and nothing applies them yet. What applies them
+has to check first.
 
 The definitions' thousands of file rules start from the same few folders and mostly name programs
 that aren't there. So within one analysis (or one search for the installed applications), Analyze
@@ -623,6 +635,7 @@ apply time, without trusting the list:
 - it re-checks that the target is still inside a folder its item declares and not in or above a
   protected folder, by the opened handle's real path (and its file identity, where it has one);
 - it refuses to empty (`truncate`) a file with more than one hard link, which would empty the
-  other names too (Analyze can't see link counts: this crate is safe stable Rust);
+  other names too (Analyze asks for a file's link count only when one of Mister Cleaner's own files
+  has several names);
 - for a registry key, it re-checks that no exclusion lies inside it and that it isn't one of the
   shared roots, and it opens keys without following registry links.
