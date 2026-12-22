@@ -360,6 +360,10 @@ impl StorageProbe for StorageWin {
         }
     }
 
+    fn log(&self, line: &str) {
+        tracing::debug!("System Info asked {line}");
+    }
+
     fn build(&self) -> u32 {
         super::build_number()
     }
