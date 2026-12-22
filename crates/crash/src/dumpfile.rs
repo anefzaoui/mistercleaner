@@ -95,7 +95,9 @@ pub fn sweep(dir: &Path) {
         let name = name.to_string_lossy();
         match std::fs::remove_file(entry.path()) {
             Ok(()) => tracing::info!("crash monitor: {name} was left unfinished: removed"),
-            Err(e) => tracing::warn!("crash monitor: {name} was left unfinished and stays: {e}"),
+            Err(e) => tracing::warn!(
+                "crash monitor: {name} is still open or can't be removed: it stays ({e})"
+            ),
         }
     }
 }
