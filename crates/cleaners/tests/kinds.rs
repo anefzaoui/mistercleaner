@@ -202,6 +202,12 @@ fn ways_back_are_not_offered() {
         "winapp2/Zoner Photo Studio",
         "winapp2/WinExt Registry Fixer",
         "winapp2/RegScrubVistaXP",
+        "winapp2/Windows Installer",
+        "winapp2/LibreOffice",
+        "winapp2/PHPStorm",
+        "winapp2/mRemoteNG",
+        "winapp2/Vivaldi Bookmark Backups",
+        "winapp2/Mozilla Firefox Web Browsing Session Backups",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -244,6 +250,22 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Internet Download Manager",
         "winapp2/GetRight",
         "winapp2/GnuCash",
+        "winapp2/UltraEdit",
+        "winapp2/Okular",
+        "winapp2/Ableton Live",
+        "winapp2/Windows Snipping Tool",
+        "winapp2/Windows Photos",
+        "winapp2/Windows PowerShell",
+        "winapp2/Google Drive",
+        "winapp2/Dropbox",
+        "winapp2/JDownloader",
+        "winapp2/PostBox",
+        "winapp2/Microsoft Office",
+        // Everything a Store app keeps, and nobody has read what that is.
+        "winapp2/Windows Clock",
+        "winapp2/Windows Widgets",
+        "winapp2/Twitter",
+        "winapp2/Cortana",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -273,6 +295,17 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Crypt of the NecroDancer", "Replays"),
         ("winapp2/MonoSnap", "screenshots"),
         ("winapp2/Google Chrome Web Browsing Session", "tabs"),
+        ("winapp2/Google Chrome Sync Data", "tab groups"),
+        ("winapp2/Microsoft Edge Caches", "web apps"),
+        ("winapp2/Opera Saved Usernames & Passwords", "password"),
+        ("winapp2/Mozilla Firefox Caches", "certificates"),
+        ("winapp2/Discord", "crashed"),
+        ("winapp2/VoipBuster", "calls"),
+        ("winapp2/Minecraft", "chat"),
+        ("winapp2/Everything", "bookmarks"),
+        ("winapp2/Windows Search", "searches you saved"),
+        ("winapp2/Windows Printing", "printed"),
+        ("winapp2/Steam", "sign in"),
         // Saved by hand, and in the same files as the last session.
         ("winapp2/Vivaldi Web Browsing Session", "essions you saved"),
         ("bleachbit/vivaldi/session", "essions you saved"),
