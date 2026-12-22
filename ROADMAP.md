@@ -18,10 +18,12 @@ changelog says.
   - ✅ System Info, with this PC's facts
   - ✅ The bottom bar shows the running version beside Check for updates ([#113](https://github.com/anefzaoui/mistercleaner/issues/113))
   - ✅ Check for updates in the bottom bar is a real link: by mouse, keyboard or screen reader it starts the update check, and the bar says how it goes ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
+    - ✅ Its review follow-ups: a request to this computer never goes through the proxy, tests for the window waking on the answer and for the focus mark, and the development switch asks only servers on this computer ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
   - 🔄 One list behind every list, tree and table, its behaviour from Mister Download Manager's ([#112](https://github.com/anefzaoui/mistercleaner/issues/112))
     - ✅ Scrolling as Windows does it (the wheel, the scroll bar's thumb, track and arrows), selection apart from ticking, the keys, keyboard focus, a context menu and Copy: Custom Clean's lists and results, Registry's checks and results, the Tools lists
     - ✅ The selection box with scrolling past the edges, a cut name's tip, the page's Ctrl+A, the lists for screen readers, and the tree's selection kept on its rows when the list changes
+    - ✅ Review follow-ups: the rows' places for screen readers right at every display scale, and a selection box let go while it scrolls picks only the rows it reached ([#130](https://github.com/anefzaoui/mistercleaner/issues/130))
     - ✅ Sorting by a column's header: ascending, descending, unsorted; numbers by value, text as Windows sorts it in the user's language (case aside, numbers inside names by value), rows without a value last; on Custom Clean's results, Registry's results and the Tools lists ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - ✅ System Info's tables sort by the same headers and the same sort: sizes, speeds, dates and places by value, missing facts last, the selection and Copy following the rows, live values keeping the sort; their headers and rows for screen readers ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - 📋 System Info's tables on the list's row selection and scrolling
