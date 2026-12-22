@@ -283,3 +283,58 @@ fn the_keys_of_format_1_keep_their_types() {
     assert_eq!(s.last_section.as_deref(), Some("tools/startup"));
     assert!(s.extra.is_empty(), "a key was renamed: {:?}", s.extra);
 }
+
+// ---- What the app is told ----
+
+#[test]
+fn the_report_says_whose_the_file_is_and_the_words_say_what_to_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(&p, &newer_unfit("tools"));
+    let s = settings_at(dir.path());
+    let Source::Partly { path, why } = &s.report().source else {
+        panic!("{:?}", s.report());
+    };
+    assert_eq!((path, *why), (&p, Unfit::Newer));
+    let words = why.notice(path);
+    for part in [
+        p.display().to_string().as_str(),
+        "newer version of Mister Cleaner",
+        "nothing in it is lost",
+        "changes to the settings aren't kept",
+        "install the newer version again",
+    ] {
+        assert!(words.contains(part), "{part:?} is not in: {words}");
+    }
+
+    let p = dir.path().join(BadlyMigrated::FILE);
+    write_json(&p, &json!({ "version": 1 }));
+    let s: Store<BadlyMigrated> = Store::open_timed(dir.path(), PATIENT);
+    let why = Unfit::Migration;
+    assert_eq!(
+        s.report().source,
+        Source::Partly {
+            path: p.clone(),
+            why
+        }
+    );
+    let words = why.notice(&p);
+    assert!(words.contains("older version of Mister Cleaner"), "{words}");
+}
+
+/// The file can't be read at all and its backup is a newer version's: what fits of the backup is
+/// used.
+#[test]
+fn an_unreadable_file_uses_what_fits_of_a_newer_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    std::fs::create_dir(&p).unwrap();
+    write_json(&backup_path(&p), &newer_unfit("registry"));
+    let backup = std::fs::read(backup_path(&p)).unwrap();
+    let mut s = settings_at(dir.path());
+    assert_eq!(s.get().last_section.as_deref(), Some("registry"));
+    assert!(s.edit(|s| s.language = None).is_err());
+    drop(s);
+    assert!(p.is_dir());
+    assert_eq!(std::fs::read(backup_path(&p)).unwrap(), backup);
+}
