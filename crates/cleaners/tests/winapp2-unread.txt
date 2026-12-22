@@ -313,7 +313,6 @@ Amazing World
 Amazon Cloud Player
 Amazon Downloader
 Amazon Games
-Amazon Kindle for PC
 Amazon Music
 America's Army 2
 Amnesia: The Dark Descent
@@ -380,11 +379,8 @@ Apowersoft Screen Capture Pro
 Apowersoft Streaming Audio Recorder
 Apowersoft Video Download Capture
 Apowersoft Video Editor
-Apple Devices
 Apple Music
-Apple Software Update
 Apple TV
-Apple iCloud
 Apple iTunes
 Arasan Chess
 Arc Autofill Data & Search Engine Preferences
@@ -465,7 +461,6 @@ Athentech Perfectly Clear
 Atlantis Quest
 Atlantis Word Processor
 Attila
-Audacity
 Audials
 Auslogics BitReplica
 Auslogics BoostSpeed
@@ -583,11 +578,9 @@ Bitdefender
 Bitwarden
 BlackBeltPrivacy DarkNet
 BlackBerry Desktop
-Blackmagic Design DaVinci Resolve
 Blade Symphony
 Blades of Time
 BleachBit
-Blender
 Blood Bowl: Legendary Edition
 Bloodstained: Ritual of the Night
 Blue Prince
@@ -808,7 +801,6 @@ Clean Master
 CleanMyPC Registry Cleaner
 CleanUp!
 ClearProg
-Clementine
 Click.to
 ClickFree Full Imaging Backup
 ClipGrab
@@ -1032,7 +1024,6 @@ Death to Spies: Moment of Truth
 Debenu
 Deep Java Library
 DeepBurner
-Deezer Desktop
 Default Programs Editor
 Defense Grid: The Awakening
 Defraggler
@@ -1279,7 +1270,6 @@ FEZ
 FFsplit
 FIGHTERStools
 FINAM Forex Terminal
-FL Studio
 FLEXnet
 FRSFileMgr
 FTL: Faster Than Light
@@ -1352,11 +1342,9 @@ FocusOn Renamer
 FolderSecurityViewer
 FonePaw Data Recovery
 FontBase
-Foobar2000
 Ford Sync My iTunes
 ForgetBox
 Form Pilot Office
-Format Factory
 Fort Firewall
 Forte Agent
 Fortnite
@@ -1394,7 +1382,6 @@ GG
 GIGABYTE
 GIGABYTE ControlCenter
 GIGABYTE EasyTune6
-GIMP
 GMote
 GNU
 GOG Galaxy
@@ -1481,7 +1468,6 @@ Goalscape
 Goat Simulator
 Going Under
 GoldenCheetah
-Gom Player
 GoodSync
 Goodix Fingerprint Driver
 Google App
@@ -1497,7 +1483,6 @@ Graphisoft BIMx
 Gratuitous Space Battles
 Green Ranch
 Greenfish Icon Editor Pro
-Greenshot
 GridinSoft Notepad
 Grim Tales: The Wishes CE
 GroupWise Messenger
@@ -1527,7 +1512,6 @@ Halite
 Halls of Torment
 Halo: Spartan Assault
 Hancom Office
-HandBrake
 Handle Regshot
 Handy Backup
 Happy Cloud
@@ -1582,7 +1566,6 @@ Hover Desk
 Huawei
 Huawei Hisuite
 Hue Sync
-Hulu
 Hulubulu Advanced Renamer
 Humble App
 Huru Beach Party
@@ -1627,7 +1610,6 @@ IdeaSoft Scrapbooks Plus 1.0
 ImTOO Video Converter Ultimate
 ImTOO iPad Video Converter
 ImageDupeless
-ImageGlass
 ImagePrinter Pro
 ImageRanger
 ImgBurn
@@ -1639,7 +1621,6 @@ Infonautics File Date Corrector
 InfraRecorder
 Ingit MapGPS
 Injector DLL
-InkScape
 InnoTab
 Inpaint
 InstEd
@@ -1759,11 +1740,9 @@ KlokworkTeamConsole
 KoPlayer
 Kobo Desktop
 Kodak
-Kodi
 Koffix Blocker
 Koinonein Bittorrent Client
 KoolPlaya
-Krita
 L0pht AntiSniff
 L0phtCrack
 LBRY
@@ -1812,7 +1791,6 @@ LibreWolf Synced Tabs
 LibreWolf Web Browsing Session Backups
 LibreWolf Website Permissions
 LightScribe
-LightShot
 Lightworks
 Lili: Child of Geos - Complete Edition
 LimePro
@@ -1869,7 +1847,6 @@ MEGAsync
 MEmu Android Emulator
 MKJogo MKLOL
 MKS_Vir Skaner Online
-MKVToolNix GUI
 MMOUI Minion
 MP3Gain
 MP3Gain StartUp
@@ -1931,7 +1908,6 @@ Media Jukebox
 Mediachance UtraSnap Pro
 Melbits World
 Melodics
-Meltytech Shotcut
 Memeo
 MemoMaster 5
 MemoQ
@@ -2068,7 +2044,6 @@ Movavi Video Converter
 Movavi Video Editor
 Movavi Video Suite
 Mp3Rocket
-Mp3tag
 MrSafe
 Mth Degree Samsung TV Discovery Tool
 Mullvad Autocomplete History
@@ -2089,7 +2064,6 @@ MultiHasher
 MultiView Inpaint
 Murder, She Wrote
 Muse Group Muse Hub
-MuseScore
 MusicBee
 My Family Tree
 My Horse and Me
@@ -2267,7 +2241,6 @@ Nuclear Dawn SK Gamemode
 Nuclear Dawn Tutorials
 O&O Defrag
 O&O SafeErase
-OBS Studio
 OE Classic
 OEM Logs
 OSO Update
@@ -2292,7 +2265,6 @@ OpenDNS Updater
 OpenFire
 OpenRA
 OpenRGB
-OpenShot
 OpenVPN
 Opera GX Storage Quota Manager
 Opera Storage Quota Manager
@@ -2400,7 +2372,6 @@ Plantronics Spokes
 Plants vs. Zombies
 Plarium Play
 PlayFirst Games
-Plex
 Plex Media Server
 PlumChoice Quick Connect
 Plus500
@@ -2419,7 +2390,6 @@ PortForward.com PortChecker
 PortScan & Stuff
 Portfolio Performance
 Postman
-PotPlayer
 PowerENGAGE
 PowerPoint Repair Toolbox
 PowerTerm WebConnect DeskView
@@ -2490,7 +2460,6 @@ Quest3D
 QuickDic
 QuickFind Autoplay Repair
 QuickPAR
-QuickTime Player
 Quicken WillMaker Plus
 Qurb4
 QwertyLab RunAsSystem
@@ -2595,7 +2564,6 @@ SBCleaner
 SBMAV Disk Cleaner
 SIMS RACER
 SIP Workbench VoIP Protocol Analyzer
-SMPlayer
 SOMA
 SPlayer
 SQL Anywhere 11
@@ -2723,7 +2691,6 @@ Serato DJ
 Serious Sam
 ServeToMe
 Serviio
-ShareX
 Shareaza
 Shatter
 Shattered Horizon
@@ -2875,7 +2842,6 @@ SpongeBob Diner Dash
 Spooky Mall
 SporTV
 Spotflux
-Spotify - Downloaded Songs
 Spoutcraft
 Sprint Hero RUU
 SpyHunter
@@ -2989,7 +2955,6 @@ TEdit
 TGCM
 TGRMN Software Bulk Rename Utility
 TI SmartView
-TIDAL
 TK-Data
 TP-Link
 TV-Browser
@@ -3209,7 +3174,6 @@ V-Ray
 VCW VicMan's Photo Editor
 VDownloader
 VHD Attach
-VLC Media Player
 VMware Personal Desktop Virtualization
 VNCViewer
 VS Logon Screen Customizer
@@ -3338,7 +3302,6 @@ WinZip Privacy Protector
 WinZip Registry Optimizer
 Winaero Tweaker
 Winamp
-Winamp Current Playlist
 Winamp Playlist Undo Plug-in
 Windows 7 Manager
 Windows Calculator
@@ -3514,7 +3477,6 @@ jv16 PowerTools
 jv16 PowerTools Backups
 jv16 RegCleaner
 mIRC Chat Logs
-mpv
 nLite
 nProtect Online Security
 osu!
