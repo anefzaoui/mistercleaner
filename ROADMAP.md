@@ -53,6 +53,7 @@ changelog says.
     - ✅ A dump that failed because the app loaded or unloaded a DLL while it was written is tried again, a few times at most, each failed try logged; the test that lost one now and then says why when it fails ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ The report window's Open folder and Report on GitHub: a failure of the desktop's shell is turned into plain text inside its COM scope, so it can no longer crash the app ([#108](https://github.com/anefzaoui/mistercleaner/issues/108))
     - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
+    - ✅ The crash monitor keeps to its own folders and its own app: the crashes and log folders are held as the data folder is, with one rule for links; every dump is of the app itself, tried again only while the app is there; one time limit for a whole hello; the app is built without the native symbol reader ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
