@@ -17,3 +17,7 @@ use mcl_sysinfo::{Page, network_page, storage_page};
 fn id(what: &str) -> Option<String> {
     Some(format!("ID-{what}"))
 }
+
+fn text(s: &str) -> Option<String> {
+    Some(s.to_string())
+}
