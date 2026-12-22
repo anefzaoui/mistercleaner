@@ -83,6 +83,12 @@ through a link an administrator doesn't keep, one whose owner or rule can't be r
 another program holds open stays as it is, and the next place is used. It is set aside once per
 run: a folder made there again meanwhile is passed over.
 
+No program can keep the start waiting with an oplock (Windows has whoever would break one wait for
+its holder's answer, with no time limit). The folders on the way and the old settings file are opened
+with `FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere. A rename can't ask
+for that, so the set-aside has 5 seconds in all, on a thread of its own: after them its wait is
+cancelled, the thread is waited for, and the folder's own name says whether it was renamed.
+
 Of the old folder it takes three settings and nothing else (#177): the theme, the language and the
 last section, so that one start as administrator doesn't cost a person their choices. Any program
 could have written that file, so `settings.json` is read through the handle the folder was renamed
