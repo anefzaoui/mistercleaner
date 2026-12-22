@@ -338,7 +338,7 @@ fn an_own_folder_this_account_cannot_open_is_known_by_its_name() {
     let _denied = Denied::on(&f.at(DATA));
     for own in [f.at(DATA), f.at(DATA).join("later")] {
         let a = analyze(&f, &[&logs], &NoRegistry, &[f.at(PROGRAM), own]).unwrap();
-        assert_eq!(listed(&a), [theirs.clone()]);
+        assert_eq!(listed(&a), std::slice::from_ref(&theirs));
     }
 
     // Its files can't be looked at: a file with several names may be one of them.
