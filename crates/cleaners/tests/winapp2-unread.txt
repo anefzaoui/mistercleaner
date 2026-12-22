@@ -636,25 +636,7 @@ CC Magic
 CCDump
 CCTV Security
 CCleaner
-CCleaner Browser Autofill Data & Search Engine Preferences
-CCleaner Browser Autoplay Preferences
-CCleaner Browser Bookmark Backups
-CCleaner Browser Bookmark Favicons
-CCleaner Browser Caches
-CCleaner Browser DRM Data
-CCleaner Browser Default App Handlers
-CCleaner Browser Download History
-CCleaner Browser Extension Cookies
-CCleaner Browser Pinned Tabs
-CCleaner Browser Privacy Sandbox
-CCleaner Browser Progressive Web Apps
-CCleaner Browser Saved Usernames & Passwords
-CCleaner Browser Security & Threat Detection
-CCleaner Browser Shopping Insights
 CCleaner Browser Storage Quota Manager
-CCleaner Browser Sync Data
-CCleaner Browser Telemetry
-CCleaner Browser Web Browsing History
 CD-R Diagnostic
 CDBurnerXP
 CDex

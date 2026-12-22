@@ -440,7 +440,25 @@ f40073ad9bdc1312 winapp2/BriskBard Web Storage
 e243777a97d06d71 winapp2/BrowserOS Web Browsing Cookies
 7ef4697d5b82f3d8 winapp2/BrowserOS Web Browsing Session
 d85efcdf1d0860a4 winapp2/BrowserOS Web Storage
+5ffb8c5e56f74467 winapp2/CCleaner Browser Autofill Data & Search Engine Preferences
+2b7e32d3ffa8f0ee winapp2/CCleaner Browser Autoplay Preferences
+26a146e7a2f0e5d5 winapp2/CCleaner Browser Bookmark Backups
+f64d52871b25b0db winapp2/CCleaner Browser Bookmark Favicons
+a2b270172385eeee winapp2/CCleaner Browser Caches
+bbc76279ef9d8f5e winapp2/CCleaner Browser DRM Data
+f495fe3a96fd561d winapp2/CCleaner Browser Default App Handlers
+73658c1f0e5baa46 winapp2/CCleaner Browser Download History
+95cc547402b74f8f winapp2/CCleaner Browser Extension Cookies
+cee8ef0d1252ea85 winapp2/CCleaner Browser Pinned Tabs
+14e04a626f3f6d1b winapp2/CCleaner Browser Privacy Sandbox
+56661acfc7f69c7e winapp2/CCleaner Browser Progressive Web Apps
+bffd9c296515980e winapp2/CCleaner Browser Saved Usernames & Passwords
+7ae26076082d3676 winapp2/CCleaner Browser Security & Threat Detection
+39e28e80d31ae6c5 winapp2/CCleaner Browser Shopping Insights
+563ed8878c9559e1 winapp2/CCleaner Browser Sync Data
+555a3f1fd96b287f winapp2/CCleaner Browser Telemetry
 2c648252fca4331d winapp2/CCleaner Browser Web Browsing Cookies
+d4948e70b73cd035 winapp2/CCleaner Browser Web Browsing History
 33d285fe0184c799 winapp2/CCleaner Browser Web Browsing Session
 d2304a36a61df430 winapp2/CCleaner Browser Web Storage
 2c5ebe4c53119081 winapp2/Cent Browser Web Browsing Cookies
