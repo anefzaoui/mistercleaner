@@ -2512,8 +2512,7 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
         say(cancel::remove_when_made(
             sequence,
             text,
-            &before,
-            seen.as_deref(),
+            cancel::older(before, seen).as_deref(),
             || restore_points(&|| false),
             remove_restore_point,
             REMOVED_WITHIN,

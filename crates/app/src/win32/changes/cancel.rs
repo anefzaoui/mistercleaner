@@ -238,23 +238,28 @@ pub(super) fn make(
     (Helper::Begun { sequence, ended }, seen)
 }
 
+/// The points older than the helper's own: those in the app's list from `before` and those it had `seen`
+/// itself right before it asked Windows; none (not known) when it couldn't see.
+pub(super) fn older(before: Vec<i64>, seen: Option<Vec<i64>>) -> Option<Vec<i64>> {
+    seen.map(|seen| [before, seen].concat())
+}
+
 /// The cancelled point `sequence`, made for `text`, removed (`remove`: Windows' status) once
 /// System Restore lists it, looked for (`list`) for up to `wait`, `pause` between two looks. Left
-/// alone when it isn't this helper's own: there `before` (the app's list) or `seen` by the helper
-/// right before it asked, or listed with another description; and always when the helper couldn't
-/// see (none). The status of one left without asking Windows is 0.
+/// alone when it isn't this helper's own: one of the `older` points ([`older`]) or listed with another
+/// description; and always when those aren't known (none). The status of one left without asking
+/// Windows is 0.
 pub(super) fn remove_when_made(
     sequence: i64,
     text: &str,
-    before: &[i64],
-    seen: Option<&[i64]>,
+    older: Option<&[i64]>,
     mut list: impl FnMut() -> Result<Vec<Point>, WmiError>,
     mut remove: impl FnMut(u32) -> u32,
     wait: Duration,
     mut pause: impl FnMut(),
 ) -> Helper {
     let left = |status| Helper::Left { sequence, status };
-    if before.contains(&sequence) || seen.is_none_or(|seen| seen.contains(&sequence)) {
+    if older.is_none_or(|older| older.contains(&sequence)) {
         return left(0);
     }
     let started = Instant::now();

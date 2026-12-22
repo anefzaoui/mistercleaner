@@ -8,7 +8,8 @@ use mcl_changes::{CancelledPoint, NoRestorePoint, RunProgress, RunStage};
 use mcl_sysinfo::os::WmiError;
 
 use super::super::cancel::{
-    LAST_WORD, Orders, Told, await_answer, cancel_line, make, remove_when_made, told, turn,
+    LAST_WORD, Orders, Told, await_answer, cancel_line, make, older as older_than,
+    remove_when_made, told, turn,
 };
 use super::super::{Helper, Point, asked_error, listed_before, listed_in_time, points_of};
 
@@ -117,8 +118,7 @@ fn removal_seen(
     let answer = remove_when_made(
         8,
         TEXT,
-        before,
-        seen,
+        older_than(before.to_vec(), seen.map(<[i64]>::to_vec)).as_deref(),
         || {
             looks += 1;
             assert!(looks < 1000, "still looking");
