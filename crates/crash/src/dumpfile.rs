@@ -100,3 +100,28 @@ pub fn sweep(dir: &Path) {
     }
 }
 
+/// Whether `name` is one [`stage`] or a report's staging gives: `<when>-<what>.dmp.part` or
+/// `.txt.part`, with a number before `.part` past the first (`.dmp-2.part`).
+fn is_staged(name: &str) -> bool {
+    let Some(rest) = name.strip_suffix(".part") else {
+        return false;
+    };
+    let Some((stem, n)) = rest.split_once(".dmp").or_else(|| rest.split_once(".txt")) else {
+        return false;
+    };
+    let numbered = n.is_empty() || (2..=SAME_NAME).any(|i| n == format!("-{i}"));
+    // `2026-11-01_04-12-09-`, then the kind's word.
+    const WHEN: &str = "0000-00-00_00-00-00-";
+    let Some((when, what)) = stem.split_at_checked(WHEN.len()) else {
+        return false;
+    };
+    let dated = when.bytes().zip(WHEN.bytes()).all(|(c, like)| match like {
+        b'0' => c.is_ascii_digit(),
+        _ => c == like,
+    });
+    numbered && dated && KINDS.iter().any(|k| k.word() == what)
+}
+
+/// Every kind of report.
+const KINDS: [Kind; 4] = [Kind::Crash, Kind::Panic, Kind::Freeze, Kind::Exit];
+
