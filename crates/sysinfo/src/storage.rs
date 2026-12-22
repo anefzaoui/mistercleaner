@@ -753,6 +753,7 @@ fn read_volume<P: StorageProbe>(
     before: &Volume,
     on: &BTreeSet<String>,
     numbers: &Numbers,
+    depth: Depth,
 ) -> Option<Volume> {
     let id = before.id.as_str();
     let mut v = before.clone();
@@ -788,10 +789,11 @@ fn read_volume<P: StorageProbe>(
         Err(w @ (Why::NoMedia | Why::Gone)) => Err(w),
         _ => q.volume(|p| p.space(id)),
     };
-    v.dirty = if q.probe.elevated() {
-        q.volume(|p| p.dirty(id))
-    } else {
-        Err(Why::NeedsAdmin)
+    v.dirty = match (q.probe.elevated(), depth) {
+        (false, _) => Err(Why::NeedsAdmin),
+        // It opens the volume with read access, and the Summary page doesn't show it.
+        (true, Depth::Letters) => Err(Why::Reading),
+        (true, Depth::Page) => q.volume(|p| p.dirty(id)),
     };
     Some(v)
 }
@@ -900,10 +902,18 @@ struct VolumeState {
 }
 
 impl VolumeState {
-    fn due(&self, now: Duration) -> bool {
-        self.asked
-            .is_none_or(|t| now.saturating_sub(t) >= VOLUME_EVERY)
+    fn due(&self, now: Duration, depth: Depth) -> bool {
+        (self.shallow(depth)
+            || self
+                .asked
+                .is_none_or(|t| now.saturating_sub(t) >= VOLUME_EVERY))
             && !self.optical()
+    }
+
+    /// Whether less was asked of it than `depth` shows.
+    fn shallow(&self, depth: Depth) -> bool {
+        let unmarked = |v: &Volume| v.space.is_ok() && v.dirty == Err(Why::Reading);
+        self.asked.is_none() || (depth == Depth::Page && self.value.as_ref().is_some_and(unmarked))
     }
 
     /// Optical drives have a page of their own; once seen to be one it isn't asked again.
@@ -1019,7 +1029,7 @@ impl<P: StorageProbe> Reader<P> {
             || self
                 .volumes
                 .iter()
-                .any(|(id, v)| v.asked.is_none() && self.may_ask_volume(id))
+                .any(|(id, v)| v.shallow(depth) && self.may_ask_volume(id))
     }
 
     fn may_ask(&self, key: &str) -> bool {
@@ -1050,7 +1060,7 @@ impl<P: StorageProbe> Reader<P> {
 
     /// Starts what is due: one thread at most for each drive.
     fn ask(&mut self, now: Duration, depth: Depth) {
-        let page = depth == Depth::Page;
+        let (page, shown) = (depth == Depth::Page, depth);
         if page
             && self
                 .work_asked
@@ -1066,11 +1076,11 @@ impl<P: StorageProbe> Reader<P> {
             .iter()
             .filter_map(|(path, d)| Some((d.known.as_ref()?.number.ok()?, path.clone())))
             .collect();
-        self.ask_places(now, &numbers);
+        self.ask_places(now, depth, &numbers);
         // Each due volume, in the queue of the first of its drives.
         let mut due: BTreeMap<String, Vec<(Volume, BTreeSet<String>)>> = BTreeMap::new();
         for (id, v) in &mut self.volumes {
-            if !v.due(now) {
+            if !v.due(now, depth) {
                 continue;
             }
             let Some(on) = self.distrust.drives_of(id) else {
@@ -1084,7 +1094,7 @@ impl<P: StorageProbe> Reader<P> {
                 due.entry(first.clone()).or_default().push((before, on));
             }
         }
-        self.ask_own(now, &numbers);
+        self.ask_own(now, depth, &numbers);
         let answered: BTreeSet<String> = self
             .drives
             .iter()
@@ -1183,7 +1193,8 @@ impl<P: StorageProbe> Reader<P> {
                         ended: Cell::new(None),
                     };
                     let id = v.id.clone();
-                    a.volumes.push((id, read_volume(&mut q, &v, &on, &numbers)));
+                    a.volumes
+                        .push((id, read_volume(&mut q, &v, &on, &numbers, shown)));
                 }
                 a
             });
@@ -1192,14 +1203,14 @@ impl<P: StorageProbe> Reader<P> {
 
     /// Asks which drives new volumes are on. Any of them may turn out to be on any drive, so
     /// this waits until every drive has answered and none is being asked, and holds them all.
-    fn ask_places(&mut self, now: Duration, numbers: &Numbers) {
+    fn ask_places(&mut self, now: Duration, depth: Depth, numbers: &Numbers) {
         if self.places.waiting.is_some() || !self.all_answered() {
             return;
         }
         let new: Vec<String> = self
             .volumes
             .iter()
-            .filter(|(id, v)| v.due(now) && self.distrust.drives_of(id).is_none())
+            .filter(|(id, v)| v.due(now, depth) && self.distrust.drives_of(id).is_none())
             .map(|(id, _)| id.clone())
             .collect();
         if new.is_empty() {
@@ -1235,12 +1246,12 @@ impl<P: StorageProbe> Reader<P> {
 
     /// Asks the volumes that are on no drive, each on its own: what is under them isn't known,
     /// so only while no drive failed.
-    fn ask_own(&mut self, now: Duration, numbers: &Numbers) {
+    fn ask_own(&mut self, now: Duration, depth: Depth, numbers: &Numbers) {
         if !self.all_answered() {
             return;
         }
         for (id, v) in &mut self.volumes {
-            if !v.due(now) || v.own.waiting.is_some() {
+            if !v.due(now, depth) || v.own.waiting.is_some() {
                 continue;
             }
             if self.distrust.drives_of(id).is_none_or(|on| !on.is_empty()) {
@@ -1265,7 +1276,7 @@ impl<P: StorageProbe> Reader<P> {
                     removable: false,
                     ended: Cell::new(None),
                 };
-                read_volume(&mut q, &before, &BTreeSet::new(), &numbers)
+                read_volume(&mut q, &before, &BTreeSet::new(), &numbers, depth)
             });
         }
     }
