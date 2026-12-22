@@ -498,7 +498,8 @@ the `-wal`.
 1. The database is listed: open it, then each side file there is, listed or not, for this run
    alone (no sharing, with the right to delete), and keep all of them open. **Any** failure to
    open one, whatever the error (in use, access denied, a bad path), means leave it: close them,
-   delete none of them, and report the database as left.
+   delete none of them, and report the database as left. All of them stay too when an exclude,
+   the age limit or a refusal keeps one of the side files.
 2. All are open: delete the database first, then `-journal`, `-wal` and `-shm`, each through the
    handle that holds it (`SetFileInformationByHandle`; by its path, Windows refuses a file held
    without sharing). A deleted file is gone once its handle is closed, so close it at once. If the
@@ -543,6 +544,7 @@ sharing; "denied" can't be opened for another reason):
 | `a.db`, `a.db-wal`, `a.db-shm` | all, `a.db` held | all there |
 | `a.db`, `a.db-wal` | both, `a.db` denied | both there |
 | `a.db`, `a.db-wal` | both, `a.db-wal` held | both there |
+| `a.db`, `a.db-wal` | `a.db`, `a.db-wal` excluded | both there |
 | `a.db`, `a.db-journal` with something in it | `*-journal` | both there |
 | `a.db`, `a.db-journal` of 0 bytes | `*-journal` | only `a.db` there |
 | `a.db`, `a.db-journal` of 0 bytes | `*-journal`, `a.db` held | both there |
