@@ -752,7 +752,7 @@ e570acfd278b7c2b winapp2/Crysis
 fad6d9ae2df8a550 winapp2/CurseForge
 3f0c1258728ff678 winapp2/CuteFTP
 1461058de6445e78 winapp2/CutePDF Writer
-a27f75a51a8c0281 winapp2/CyberLink
+3d48d0623a7c9c5b winapp2/CyberLink
 cae97e1fe9edb8d3 winapp2/CyberLink PhotoDirector
 551339cb930149f2 winapp2/CyberLink Power2Go
 258b9f227396bb12 winapp2/CyberLink PowerDVD
@@ -762,7 +762,7 @@ cae97e1fe9edb8d3 winapp2/CyberLink PhotoDirector
 bc01840539168afd winapp2/DB Browser for SQLite
 f024cdbfa87d0765 winapp2/DOOM 2016
 7f974eb134fc1322 winapp2/DS4Windows
-80106c3362ef2a38 winapp2/DVDFab
+89b35e658465a303 winapp2/DVDFab
 b95429630f84e9e8 winapp2/DVDVideoSoft
 4c50863e812df176 winapp2/Daemon Tools
 6614cb44a35a8f6d winapp2/Dashlane
@@ -1080,7 +1080,7 @@ c067ef90642f63c2 winapp2/Intel Shader Cache
 3615d74bd301e62d winapp2/Intel Wireless Wi-Fi Drivers
 ca115c345e41796f winapp2/Intuit QuickBooks
 9aec460d219f39bb winapp2/Intuit Quicken
-add3a6bf93e3ca81 winapp2/Intuit TurboTax
+8df2d97d38fb0848 winapp2/Intuit TurboTax
 57fc40a2d3443cb9 winapp2/Iridium Web Browsing Cookies
 5f6463d76ce70f42 winapp2/Iridium Web Browsing Session
 dbf587d1e54cc86c winapp2/Iridium Web Storage
@@ -1323,7 +1323,7 @@ db1c0f4dfd397547 winapp2/Microsoft Visual Studio Backups
 6d74c7d221f59967 winapp2/Microsoft Web Platform Installer
 f75e660ba95575c2 winapp2/Microsoft Whiteboard
 fff453932066e88f winapp2/Microsoft XML Notepad
-98986f25f71af29d winapp2/Microsoft Xbox
+70b771f2f5856675 winapp2/Microsoft Xbox
 798f9e757781185a winapp2/Midori Telemetry
 16906e2c6be3dd67 winapp2/Midori Web Browsing Cookies
 8fb8c83768966f44 winapp2/Midori Web Browsing Session
@@ -1585,7 +1585,7 @@ fcbad0b8e1a6b739 winapp2/Rainlendar 2
 a4af455069499966 winapp2/Rayman Legends
 11447e4ffeb6a45a winapp2/Razer
 94162830ca8b090c winapp2/RealPlayer
-7ba259c1d95db512 winapp2/Realtek
+2c5a297bc04f0e3b winapp2/Realtek
 b14def0bbc1383c8 winapp2/Recuva
 32a9e898d00b9c84 winapp2/RegScrubVistaXP
 2ab17a978eb264f6 winapp2/Resource Hacker
@@ -1729,7 +1729,7 @@ a891842c50e9bcfa winapp2/Star Wars: Battlefront II
 2ee6181e4ea8cf8d winapp2/Star Wars: The Old Republic
 3162fbf3198f8acb winapp2/StarCraft I/II
 ae00bd796149976f winapp2/Stardew Valley
-4647d91bd6718d4a winapp2/Stardock Fences
+dd50fa284db7fd07 winapp2/Stardock Fences
 68f364c203412382 winapp2/Stardock Start11
 b5cf295370a79a5e winapp2/Start Menu Reviver
 c470600a0d8132f9 winapp2/Steam
@@ -1900,7 +1900,7 @@ d0c88fa45fef001f winapp2/Vivaldi Web Browsing Session
 2303f77744358605 winapp2/WS FTP Pro
 0c5c116be76f8d45 winapp2/Wacom
 9ddb02e29903c61c winapp2/War Thunder
-9b6903cafed0e481 winapp2/Warcraft III
+f5adccb9d361e52e winapp2/Warcraft III
 76934b38ba0945b8 winapp2/Warframe
 e3d0057169aee321 winapp2/Wargaming.net GameCenter
 d4387cd23df524f9 winapp2/Wargaming.net World of Tanks
