@@ -64,3 +64,18 @@ fn only_our_own_staging_names_are_removed() {
     );
 }
 
+/// The sweep leaves a file another monitor still writes: an app that crashed and was started again at
+/// once has two monitors for a moment.
+#[cfg(windows)]
+#[test]
+fn a_file_still_written_is_not_swept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (file, staged) = stage(dir.path(), NAME, NONE).unwrap();
+    assert_eq!(staged, dir.path().join(format!("{NAME}.dmp.part")));
+    sweep(dir.path());
+    assert!(staged.is_file(), "removed under its writer");
+    drop(file);
+    sweep(dir.path());
+    assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
+}
+
