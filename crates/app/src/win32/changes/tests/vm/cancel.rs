@@ -110,15 +110,37 @@ fn vm_a_cancelled_restore_point_leaves_none_and_removes_no_other() {
         panic!("{point_was:?}")
     };
     assert!(took < PROMPT, "{took:?}");
-    // Another asked for right away waits for the cancelled one's end, is made, and stays.
-    let next = point("Mister Cleaner test, next").expect("a restore point");
+    assert!(number > kept.sequence);
     helpers_done();
     only(&before, text);
-    assert!(next.sequence > number && number > kept.sequence);
-    assert_eq!(
-        listed_as(next.sequence).as_deref(),
-        Some("Mister Cleaner test, next")
-    );
+}
+
+/// Asked for right after a cancelled one, a point waits for the cancelled one's end, is made, and
+/// stays, as do the older ones.
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_a_restore_point_right_after_a_cancelled_one_is_made() {
+    elevated();
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
+        return;
+    }
+    let _log = printed_log();
+    let _limit = DailyLimit::set(0);
+    point("Mister Cleaner test, kept").expect("a restore point");
+    for stage in [RunStage::Making, RunStage::Listing] {
+        let before = restore_points();
+        let text = format!("Mister Cleaner test, cancelled at {stage:?}");
+        cancelled_at(&text, Some(stage), Duration::ZERO);
+        let next = format!("Mister Cleaner test, after {stage:?}");
+        let made = point(&next);
+        eprintln!("asked for right after: {made:?}");
+        only(&before, &text);
+        assert_eq!(
+            listed_as(made.expect("a restore point").sequence),
+            Some(next)
+        );
+    }
 }
 
 /// The helper run by hand: what it says, `line` told to it once it has answered.
