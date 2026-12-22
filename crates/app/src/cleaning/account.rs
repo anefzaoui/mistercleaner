@@ -772,6 +772,25 @@ mod tests {
         left(&pc.at(r"Users\tester\Desktop"));
     }
 
+    /// The place a folder is really at counts, not its path.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_out_of_the_profile_is_left_out() {
+        use crate::win32::tests::junction;
+        let pc = Pc::new();
+        let temp = pc.root.join(r"Users\tester\AppData\Local\Temp");
+        std::fs::remove_dir(&temp).unwrap();
+        junction(&temp, &pc.root.join(r"Program Files\Some Tool"));
+        let (env, left_out) = pc.with("", "");
+        assert!(env.get("Temp").unwrap_or_default().is_empty());
+        assert_eq!(left_out, ["Temp"]);
+        // Below the link too, and when what it leads to is gone.
+        let below = pc.at(r"Users\tester\AppData\Local\Temp\sub");
+        assert_eq!(pc.with("TEMP", &below).1, ["Temp"]);
+        std::fs::remove_dir(pc.root.join(r"Program Files\Some Tool")).unwrap();
+        assert_eq!(pc.with("", "").1, ["Temp"]);
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]

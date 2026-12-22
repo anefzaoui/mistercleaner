@@ -6944,7 +6944,7 @@ pub mod icon {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A test's own folder in the temporary folder, removed with all it holds when the test ends,
@@ -7370,7 +7370,7 @@ mod tests {
 
     /// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its
     /// own (`CREATE_NO_WINDOW`), so a test never shows one.
-    pub(super) fn junction(link: &std::path::Path, target: &std::path::Path) {
+    pub(crate) fn junction(link: &std::path::Path, target: &std::path::Path) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")
