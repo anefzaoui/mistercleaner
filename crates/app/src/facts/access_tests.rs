@@ -75,3 +75,70 @@ fn long(rows: usize) -> Page {
     }
     page(vec![s])
 }
+
+impl Harness {
+    /// The one node of `role` a reader names `name`.
+    fn named(&self, role: Role, name: &str) -> (NodeId, Node) {
+        let all = self.role(role);
+        let mut found: Vec<_> = all
+            .iter()
+            .filter(|(_, n)| n.label() == Some(name))
+            .cloned()
+            .collect();
+        let names: Vec<_> = all.iter().filter_map(|(_, n)| n.label()).collect();
+        assert_eq!(found.len(), 1, "{role:?} {name:?} among {names:?}");
+        found.remove(0)
+    }
+
+    fn node(&self, id: NodeId) -> &Node {
+        let found = self.nodes.iter().find(|(i, _)| *i == id);
+        &found.expect("a node of the tree").1
+    }
+
+    /// The name of what a reader says has the focus: the focused node, or the part of it that is
+    /// active.
+    fn said(&self) -> String {
+        let focus = self.node(self.focus.expect("a focus"));
+        let at = focus.active_descendant().map_or(focus, |d| self.node(d));
+        at.label().unwrap_or_default().to_string()
+    }
+
+    /// A reader's request.
+    fn ask(&mut self, action: Action, target_node: NodeId) {
+        self.frame(vec![Event::AccessKitActionRequest(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        })]);
+        self.frame(vec![]);
+    }
+
+    /// Tab until the page itself has the keys.
+    fn tab_to_page(&mut self) {
+        for _ in 0..6 {
+            self.key(Key::Tab, NONE);
+            self.frame(vec![]);
+            if self.view_has_keys() {
+                return;
+            }
+        }
+        panic!("Tab doesn't reach the page");
+    }
+
+    fn view_has_keys(&self) -> bool {
+        let focused = self.ctx.memory(|m| m.focused());
+        let view = self.view.id;
+        focused.is_some() && focused == view
+    }
+
+    fn press(&mut self, key: Key) {
+        self.key(key, NONE);
+        self.frame(vec![]);
+    }
+
+    /// Everything the tree says, in one text.
+    fn tree(&self) -> String {
+        format!("{:?}", self.nodes)
+    }
+}
