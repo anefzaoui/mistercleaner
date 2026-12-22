@@ -3030,6 +3030,15 @@ fn key_names(key: &RegKey) -> SysResult<Vec<&str>> {
     Ok(names)
 }
 
+/// [`System::raised`], from what Windows says of this process and its account. `one_token`: the
+/// process has the only token of its session. That alone isn't enough: a start by a scheduled
+/// task or from another computer can look so too, on an account whose other programs have fewer
+/// rights. So UAC must be off for the whole computer, or the account be the built-in Administrator.
+fn raised(elevated: Option<bool>, one_token: bool, uac_off: bool, sid: Option<&str>) -> bool {
+    let builtin = sid.is_some_and(|s| s.starts_with("S-1-5-21-") && s.ends_with("-500"));
+    elevated != Some(false) && !(one_token && (uac_off || builtin))
+}
+
 impl System for Win32System {
     fn now(&self) -> SystemTime {
         SystemTime::now()
@@ -3137,6 +3146,32 @@ impl System for Win32System {
     }
 
     // ---- Files and folders ----
+
+    fn own_dir(&mut self, _path: &Path) -> SysResult<()> {
+        // Its walk comes with the removal of files (#19): until then the person's own engine
+        // doesn't open.
+        Err(SysError::new(
+            ErrorKind::Unsupported,
+            "the account's own changes aren't supported yet",
+        ))
+    }
+
+    fn raised(&self) -> SysResult<bool> {
+        let uac = RegKey::new(
+            RegRoot::LocalMachine,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+        );
+        let uac_off = matches!(
+            self.reg_value(&uac, "EnableLUA"),
+            Ok(Some(v)) if v.kind == RegValue::DWORD && v.data == [0; 4]
+        );
+        Ok(raised(
+            super::is_elevated(),
+            super::admin_without_split_token(),
+            uac_off,
+            super::user_sid().as_deref(),
+        ))
+    }
 
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         let parts = Parts::of(path)?;
