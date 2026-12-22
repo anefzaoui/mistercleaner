@@ -420,15 +420,16 @@ moment, so the limits are kept long: a slow disk took two and a half minutes to 
 half a minute to list it, and one given up on too early is a point the person doesn't have, or
 doesn't know of.
 
-A cancelled helper outlives the call, and the app when it is closed: for ten minutes at most, then
-it ends whatever Windows does. Until it ends it runs from the program's file, which can't be replaced
-or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
+A cancelled helper outlives the call, and the app when it is closed: for eleven minutes at most,
+then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
+replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
 the helper too, or try again later; it must not end it, as Windows would drop the point half made.
 
 Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
 one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
-removed only when every point the helper saw before it asked is still there beside it, and again ten
-seconds later; else it stays, in the place of the one it cost. What nothing here prevents: that
+removed only when every point the helper saw before it asked is still there beside it, and again in a
+look at the list begun thirty seconds later (a slow read isn't time gone by: its answer may date from
+its start); else it stays, in the place of the one it cost. What nothing here prevents: that
 deletion itself, and that Windows, on a slow disk, may drop them all (event 25).
 
 Each question to
