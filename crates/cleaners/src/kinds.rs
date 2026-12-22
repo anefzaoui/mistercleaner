@@ -25,8 +25,8 @@
 //! (a test fails until it is sorted), and one of Winapp2's thousands of entries is a loss with a
 //! general sentence ([`Item::unread`]), or isn't offered when it may delete a way back
 //! ([`WAY_BACK`]) or a person's own files: it deletes in their Documents, Pictures and the like,
-//! or its files are conversations, mail, unfinished downloads or work not saved yet ([`OWN`]), or
-//! the logs of a program for conversations or mail.
+//! or everything a Store app keeps, or its files are conversations, mail, unfinished downloads or
+//! work not saved yet ([`OWN`]), or the logs of a program for conversations or mail.
 //!
 //! An item is sorted for what it deletes today: a test keeps a fingerprint of each sorted item's
 //! rules and names the ones an update changed (`tests/kinds-read.txt`).
@@ -111,6 +111,7 @@ pub const WAY_BACK: &[&str] = &[
     "vault",
     "autosave",
     "auto save",
+    "autorec",
     "recover",
     "restor",
     "undo",
@@ -341,8 +342,8 @@ fn names_a_way_back(item: &Item) -> bool {
         })
 }
 
-/// Whether the item may delete what the person made or was sent: it deletes in their own folders,
-/// or a name in it has a word for conversations, mail, unfinished downloads or unsaved work.
+/// Whether the item may delete what the person made or was sent: it deletes in their own folders or
+/// everything a Store app keeps, or a name in it has a word for conversations, mail, unfinished downloads or unsaved work.
 fn deletes_own_files(item: &Item) -> bool {
     let has = |text: &str| {
         let text = text.to_lowercase();
@@ -360,6 +361,7 @@ fn deletes_own_files(item: &Item) -> bool {
         || item.rules.iter().any(|r| match r {
             Rule::Files(f) => {
                 in_an_own_folder(f)
+                    || takes_an_apps_data(f)
                     || has(&format!("{}\\", f.folder))
                     || f.names.iter().any(|n| has(n))
                     || ((talks(&item.name) || talks(&f.folder))
@@ -368,6 +370,29 @@ fn deletes_own_files(item: &Item) -> bool {
             Rule::InFile { path, .. } => has(path),
             Rule::Registry { .. } => false,
         })
+}
+
+/// Whether a rule deletes everything a Store app keeps for itself, whatever the files are called:
+/// its whole `LocalState` or `RoamingState` (alarms, notes, drafts, sign-ins), or its whole folder in
+/// `Packages`.
+fn takes_an_apps_data(rule: &FileRule) -> bool {
+    // No name means every name.
+    if !rule.names.is_empty() {
+        return false;
+    }
+    let folder = rule.folder.to_lowercase().replace('/', "\\");
+    let names: Vec<&str> = folder.split('\\').filter(|n| !n.is_empty()).collect();
+    let Some(at) = names.iter().position(|n| *n == "packages") else {
+        return false;
+    };
+    if !matches!(names[..at], ["%localappdata%"] | [.., "appdata", "local"]) {
+        return false;
+    }
+    match names[at + 1..] {
+        [] | [_] => rule.recurse,
+        [_, state] | [_, state, "*"] => ["localstate", "roamingstate", "*"].contains(&state),
+        _ => false,
+    }
 }
 
 /// Whether a rule's folder is, or can be, in one of the person's own folders. A `Downloads`
@@ -511,6 +536,13 @@ mod tests {
             r"FileKey1=%AppData%\A|*.db-shm;*.db-wal",
             r"FileKey1=%AppData%\SomeChat\Logs|*",
             r"FileKey1=%AppData%\A Messenger|*.log",
+            r"FileKey1=%AppData%\A\autorec|*|RECURSE",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|*|RECURSE",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|*.*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState\*|*",
+            r"FileKey1=%LocalAppData%\Packages\A*\RoamingState|*|REMOVESELF",
+            r"FileKey1=%LocalAppData%\Packages\A_x|*|RECURSE",
+            r"FileKey1=%SystemDrive%\Users\*\AppData\Local\Packages\A_x\LocalState|*",
         ] {
             assert_eq!(kind(own), ItemKind::NotOffered, "{own}");
         }
@@ -521,6 +553,12 @@ mod tests {
             r"FileKey1=%ProgramData%\A\Logs|*",
             r"FileKey1=%AppData%\SomeChat\Cache|*",
             r"FileKey1=%AppData%\DraftSight|plot.tmp",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|*.log",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState\Cache|*|RECURSE",
+            r"FileKey1=%LocalAppData%\Packages\A_x\TempState|*|REMOVESELF",
+            r"FileKey1=%LocalAppData%\Packages\A_x|*.log|RECURSE",
+            r"FileKey1=%LocalAppData%\A\packages\SquirrelTemp|*|REMOVESELF",
+            r"FileKey1=%LocalAppData%\A\LocalState|*",
             r"RegKey1=HKCU\Software\A|LastChatRoom",
         ] {
             assert_eq!(kind(other), ItemKind::Loses, "{other}");
