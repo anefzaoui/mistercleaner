@@ -376,3 +376,58 @@ fn an_older_backup_that_does_not_fit_is_set_aside() {
     }
     assert_eq!(std::fs::read(&s.report().set_aside[0]).unwrap(), unfit);
 }
+
+/// What is logged while `f` runs, on this thread.
+fn logged(f: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Lines(std::sync::Arc<Mutex<Vec<u8>>>);
+    impl io::Write for Lines {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let lines = Lines::default();
+    let to = lines.clone();
+    let log = tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::TRACE)
+        .with_writer(move || to.clone())
+        .finish();
+    tracing::subscriber::with_default(log, f);
+    let bytes = lines.0.lock().unwrap().clone();
+    String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn the_log_names_a_key_that_can_not_be_read_but_never_a_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(
+        &p,
+        &json!({
+            "version": Settings::VERSION + 1,
+            "language": ["secret-one"],
+            "check_updates_at_start": "secret-two",
+            "last_section": "secret-three",
+            "theme": { "secret-four": 5 },
+            "new": "secret-five"
+        }),
+    );
+    let log = logged(|| drop(settings_at(dir.path())));
+    for key in ["language", "check_updates_at_start", "theme"] {
+        assert!(log.contains(&format!("\"{key}\" can't be read")), "{log}");
+    }
+    assert!(!log.contains("secret"), "{log}");
+    // Damaged, and this version's own format with a wrong value: the same.
+    std::fs::write(&p, b"{ \"language\": \"secret-six").unwrap();
+    write_json(
+        &backup_path(&p),
+        &json!({ "version": 1, "theme": ["secret-seven"] }),
+    );
+    let log = logged(|| drop(settings_at(dir.path())));
+    assert!(log.contains("damaged"), "{log}");
+    assert!(!log.contains("secret"), "{log}");
+}
