@@ -790,6 +790,11 @@ mod tests {
         left(r"\\server\share\Temp");
         left("Temp");
         left(r"\Temp");
+        // The machine's own, and the whole drive.
+        left(&pc.at("Windows"));
+        left(&pc.at(r"Windows\Temp"));
+        left(&pc.at("Program Files"));
+        left(&format!(r"{}\", &pc.at("")[..2]));
         // Everything in these would count as temporary.
         left(&pc.at(r"Users\tester"));
         left(&pc.at(r"Users\tester\AppData"));
