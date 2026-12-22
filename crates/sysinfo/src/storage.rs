@@ -520,8 +520,11 @@ fn is_letter(mount: &str) -> bool {
 
 /// How long a drive or volume may take before the page says it didn't answer.
 pub const LIMIT: Duration = Duration::from_secs(10);
-/// How often the drives and volumes are listed again, each drive's number with them.
+/// How often the drives and volumes are listed again.
 const LIST_EVERY: Duration = Duration::from_secs(5);
+/// How often a drive is asked for its number and whether it is awake, when the lists stay as
+/// they are; at once when they changed.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// How often a volume's label, space and "needs a check" mark are read.
 const VOLUME_EVERY: Duration = Duration::from_secs(30);
 /// At most how often the counters are read (the page samples about once a second).
@@ -889,6 +892,8 @@ struct DriveState {
     /// It read or wrote since its temperature was last asked.
     worked: bool,
     checked: Duration,
+    /// What Windows lists changed since then.
+    recheck: bool,
     media_asked: Duration,
 }
 
@@ -950,6 +955,8 @@ pub struct Reader<P> {
     windows: Option<String>,
     list: Slot<Listed>,
     list_asked: Option<Duration>,
+    /// The drives' paths and the volumes' names as last listed.
+    listed: (BTreeSet<String>, BTreeSet<String>),
     drives: BTreeMap<String, DriveState>,
     volumes: BTreeMap<String, VolumeState>,
     /// Finds out which drives new volumes are on, while no drive is asked anything else.
@@ -968,6 +975,7 @@ impl<P: StorageProbe> Reader<P> {
             probe,
             list: Slot::default(),
             list_asked: None,
+            listed: Default::default(),
             drives: BTreeMap::new(),
             volumes: BTreeMap::new(),
             places: Slot::default(),
@@ -1112,8 +1120,13 @@ impl<P: StorageProbe> Reader<P> {
                 continue;
             };
             let first = d.shallow(depth);
-            let again = !first && now.saturating_sub(d.checked) >= LIST_EVERY;
-            let media = again && page && now.saturating_sub(d.media_asked) >= MEDIA_EVERY;
+            let removable = |f: &DriveFacts| f.descriptor.as_ref().is_ok_and(|d| d.removable);
+            let media = !first
+                && page
+                && now.saturating_sub(d.media_asked) >= MEDIA_EVERY
+                && d.known.as_deref().is_some_and(removable);
+            let again = !first
+                && (media || d.recheck || now.saturating_sub(d.checked) >= CHECK_EVERY);
             let temperature = !first && page && d.temperature_due(now);
             let (mut outs, mut keys, mut volumes) = (vec![out], vec![path.clone()], Vec::new());
             // The volumes, once their drives have all answered. One that is on several is asked
@@ -1140,7 +1153,7 @@ impl<P: StorageProbe> Reader<P> {
                 continue;
             }
             if first || again {
-                d.checked = now;
+                (d.checked, d.recheck) = (now, false);
             }
             if first || media {
                 d.media_asked = now;
@@ -1363,10 +1376,22 @@ impl<P: StorageProbe> Reader<P> {
         let Some((disks, volumes)) = &self.list.value else {
             return;
         };
+        let mut listed = self.listed.clone();
+        if let Some(disks) = disks {
+            listed.0 = disks.iter().map(|d| d.path.clone()).collect();
+        }
+        if let Some(volumes) = volumes {
+            listed.1 = volumes.iter().map(|(id, _)| id.clone()).collect();
+        }
+        if listed != self.listed {
+            for d in self.drives.values_mut() {
+                d.recheck = true;
+            }
+            self.listed = listed;
+        }
         if let Some(disks) = disks {
             let new = disks.iter().any(|d| !self.drives.contains_key(&d.path));
-            let listed = disks.iter().map(|d| d.path.clone()).collect();
-            for id in self.distrust.forget_moved(&listed) {
+            for id in self.distrust.forget_moved(&self.listed.0) {
                 if let Some(v) = self.volumes.get_mut(&id) {
                     (v.asked, v.value, v.known) = (None, None, None);
                 }
@@ -1565,6 +1590,7 @@ impl DriveState {
             temperature_asked: Duration::ZERO,
             worked: false,
             checked: Duration::ZERO,
+            recheck: false,
             media_asked: Duration::ZERO,
         }
     }
