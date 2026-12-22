@@ -327,3 +327,41 @@ fn a_listener_that_is_not_the_monitor_is_told_nothing() {
         "the app said more to a listener that didn't prove itself"
     );
 }
+
+/// A monitor that ends while the app runs is noticed, by its standard output closing: crash reports
+/// are off from then on, and the log says so. After a normal close its end is expected.
+#[test]
+fn a_monitor_that_ends_while_the_app_runs_is_noticed() {
+    for closing in [false, true] {
+        let reporter = reporter(None);
+        let (out, said) = std::io::pipe().unwrap();
+        Reporter::listen_for_port(&reporter, out);
+        let (key, mut port) = (reporter.key, said.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let handler = Box::new(Record(Received::default()));
+            let _ = loopback::serve(key, std::process::id(), None, handler, move |p| {
+                std::io::Write::write_all(&mut port, loopback::port_line(p).as_bytes())
+            });
+        });
+        let mut tries = Tries::new();
+        assert!(!reporter.connect_until(tries.started + CONNECT_FOR, &mut tries));
+        assert!(reporter.connected());
+        assert!(!reporter.off(), "a monitor that runs is taken for gone");
+        if closing {
+            reporter.clean();
+        }
+        let app = Arc::downgrade(&reporter);
+        // The monitor's process ends: Windows closes its standard output.
+        drop(said);
+        if closing {
+            // Nothing to wait for: `off` would be set in the time the other case takes.
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!reporter.off(), "a normal close is taken for a failure");
+        } else {
+            wait_until("a monitor gone isn't noticed", || reporter.off());
+        }
+        // The thread that waits for it doesn't keep the app's side alive.
+        drop(reporter);
+        wait_until("the app's side is kept alive", || app.upgrade().is_none());
+    }
+}
