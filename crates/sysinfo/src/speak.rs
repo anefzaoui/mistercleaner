@@ -33,3 +33,19 @@ fn pair(label: &str, value: &str) -> String {
 fn percent(share: f32) -> i32 {
     (share.clamp(0.0, 1.0) * 100.0).round() as i32
 }
+
+/// Whether `value` gives the percentage `pct` itself, rounded its own way ("37.4 %").
+fn says_percent(value: &str, pct: i32) -> bool {
+    value.match_indices('%').any(|(at, _)| {
+        let before = value[..at].trim_end();
+        let digits = before
+            .rfind(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .map_or(before, |p| {
+                let next = before[p..].chars().next().map_or(1, char::len_utf8);
+                &before[p + next..]
+            });
+        digits
+            .parse::<f32>()
+            .is_ok_and(|n| (n - pct as f32).abs() <= 1.0)
+    })
+}
