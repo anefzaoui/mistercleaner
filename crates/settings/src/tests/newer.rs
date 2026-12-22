@@ -519,3 +519,31 @@ fn starting_anew_keeps_every_old_file_and_saves_again() {
         "the newer version's keys stay in its file"
     );
 }
+
+/// A new start that can't be done changes nothing: every file has its name and its bytes, and
+/// nothing is saved over them.
+#[test]
+fn a_new_start_that_fails_puts_everything_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(&p, &newer_unfit("registry"));
+    write_json(&backup_path(&p), &newer_unfit("tools"));
+    let before = all_files(dir.path());
+    let faulty = Faulty {
+        fail_sync: true,
+        ..Faulty::default()
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
+    s.start_fresh().unwrap();
+    assert!(s.flush(None));
+    let why = s.fresh_outcome().unwrap().unwrap_err();
+    assert!(why.contains("the disk went away"), "{why}");
+    assert!(s.report().read_only);
+    assert!(s.edit(|s| s.language = None).is_err());
+    drop(s);
+    assert!(
+        all_files(dir.path()) == before,
+        "{:?}",
+        names_in(dir.path())
+    );
+}
