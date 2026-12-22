@@ -618,3 +618,28 @@ fn a_file_marked_read_only_is_said_and_has_the_way_out() {
     // For the folder to be removed.
     mark(&kept[0], false);
 }
+
+/// The end of the session: what waits is written at once, and so is what a failed save left; a
+/// disk that holds its writes is waited for no longer than the limit.
+#[test]
+fn the_last_call_saves_what_is_left_within_its_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::write(&data, b"in the way").unwrap();
+    let slow = Timing {
+        settle: Duration::from_secs(3600),
+        longest: Duration::from_secs(3600),
+    };
+    let mut s: Store<Settings> = Store::open_timed(&data, slow);
+    let last = s.last_call();
+    let minute = Duration::from_secs(60);
+    assert!(last.save(minute), "nothing to write");
+    s.edit(|s| s.theme = Some("dark".into())).unwrap();
+    assert!(!last.save(minute), "it can't be written");
+    std::fs::remove_file(&data).unwrap();
+    assert!(last.save(minute), "the failed one, again");
+    assert_eq!(read_json(&data.join(Settings::FILE))["theme"], "dark");
+    s.edit(|s| s.theme = Some("light".into())).unwrap();
+    assert!(last.save(minute));
+    assert_eq!(read_json(&data.join(Settings::FILE))["theme"], "light");
+}
