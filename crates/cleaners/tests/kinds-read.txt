@@ -773,7 +773,25 @@ fc6ec36c12c4bd51 winapp2/MuseScore
 e57d0cba78a5cbef winapp2/Mypal Web Browsing Cookies
 6a2a95f15dea2db0 winapp2/Mypal Web Browsing Session
 39977bfd71af79e0 winapp2/Mypal Web Storage
+3f1413c09875ba9b winapp2/NAVER Whale Autofill Data & Search Engine Preferences
+4a1a2c6052d6f7ca winapp2/NAVER Whale Autoplay Preferences
+0d4af1aa1486b647 winapp2/NAVER Whale Bookmark Backups
+a179c51690771cf3 winapp2/NAVER Whale Bookmark Favicons
+a601811acbebeff7 winapp2/NAVER Whale Caches
+1c373d080aa9013b winapp2/NAVER Whale DRM Data
+364772e89d55d718 winapp2/NAVER Whale Default App Handlers
+e0d2774c6ce1fedc winapp2/NAVER Whale Download History
+2cc8d6c87b3f8516 winapp2/NAVER Whale Extension Cookies
+93c4be4ee5e03025 winapp2/NAVER Whale Pinned Tabs
+d17636541fb467ae winapp2/NAVER Whale Privacy Sandbox
+271fc71d45d9e53c winapp2/NAVER Whale Progressive Web Apps
+cd1bb8c694aeb23c winapp2/NAVER Whale Saved Usernames & Passwords
+61705d98d3aac08c winapp2/NAVER Whale Security & Threat Detection
+c29e3781c81d924f winapp2/NAVER Whale Shopping Insights
+a90da0c0c97a0304 winapp2/NAVER Whale Sync Data
+701203ff58ac1aca winapp2/NAVER Whale Telemetry
 77be973fa7cddf9a winapp2/NAVER Whale Web Browsing Cookies
+2ee03a77d779c32c winapp2/NAVER Whale Web Browsing History
 498d55341e78d403 winapp2/NAVER Whale Web Browsing Session
 feeec39a7d841c79 winapp2/NAVER Whale Web Storage
 feb01825a7cb408c winapp2/NVIDIA Broadcast

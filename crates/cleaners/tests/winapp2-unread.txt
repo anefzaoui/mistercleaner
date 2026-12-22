@@ -1965,25 +1965,7 @@ Mypal Synced Tabs
 Mypal Web Browsing Session Backups
 Mypal Website Permissions
 Myst
-NAVER Whale Autofill Data & Search Engine Preferences
-NAVER Whale Autoplay Preferences
-NAVER Whale Bookmark Backups
-NAVER Whale Bookmark Favicons
-NAVER Whale Caches
-NAVER Whale DRM Data
-NAVER Whale Default App Handlers
-NAVER Whale Download History
-NAVER Whale Extension Cookies
-NAVER Whale Pinned Tabs
-NAVER Whale Privacy Sandbox
-NAVER Whale Progressive Web Apps
-NAVER Whale Saved Usernames & Passwords
-NAVER Whale Security & Threat Detection
-NAVER Whale Shopping Insights
 NAVER Whale Storage Quota Manager
-NAVER Whale Sync Data
-NAVER Whale Telemetry
-NAVER Whale Web Browsing History
 NCH Software BroadWave Streaming Audio
 NCH Software Express Burn
 NCH Software Express Points
