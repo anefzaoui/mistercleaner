@@ -214,3 +214,86 @@ fn two_copies_take_turns() {
     });
     assert!(start.elapsed().as_secs() < 3, "not waited for");
 }
+
+/// In the real places, against the account's own programs: they can read where the folder is and
+/// nothing in it, and can't change where it is said to be; a folder one of them made, or one that
+/// others can change, is left for a new one.
+#[test]
+#[ignore = "test machines only: makes folders in %ProgramData% and a key in HKLM"]
+fn vm_the_accounts_programs_get_neither_in_nor_in_its_place() {
+    use crate::win32::{as_unelevated, set_rule};
+    use std::io::ErrorKind::PermissionDenied;
+    use std::os::windows::fs::OpenOptionsExt;
+    assert_eq!(crate::win32::is_elevated(), Some(true), "run it elevated");
+    let home = take().unwrap();
+    let dir = home.dir().to_owned();
+    let top = dir.parent().unwrap().to_owned();
+    let inside = dir.join("inside.txt");
+    std::fs::write(&inside, "x").unwrap();
+    // What an elevated program makes may be the account's own, whose owner may change its rule.
+    let rule_of = |path: &Path| {
+        const WRITE_DAC: u32 = 0x0004_0000;
+        let mut file = std::fs::File::options();
+        file.access_mode(WRITE_DAC).open(path).map(drop)
+    };
+    // Held or not.
+    for held in [Some(home), None] {
+        let when = if held.is_some() { "held" } else { "let go" };
+        as_unelevated(|| {
+            assert_eq!(find().unwrap().now.as_deref(), Some(&*dir), "{when}");
+            for (what, got) in [
+                ("listed", std::fs::read_dir(&dir).map(drop)),
+                ("read by its path", std::fs::read(&inside).map(drop)),
+                ("written in", std::fs::write(dir.join("new.txt"), "x")),
+                ("removed", std::fs::remove_file(&inside)),
+                ("given another rule", rule_of(&inside)),
+            ] {
+                assert_eq!(got.unwrap_err().kind(), PermissionDenied, "{when}: {what}");
+            }
+            assert!(std::fs::rename(&dir, top.join("moved")).is_err(), "{when}");
+            let elsewhere = Names {
+                now: Some(new_name()),
+                before: Vec::new(),
+            };
+            assert!(Record::real().write(&elsewhere).is_err(), "{when}");
+        });
+    }
+    std::fs::remove_file(&inside).unwrap();
+
+    // One of their folders, even under a name that is written down.
+    let planted = new_name();
+    let theirs = top.join(&planted);
+    as_unelevated(|| std::fs::create_dir(&theirs).unwrap());
+    let old = Record::real().read().unwrap();
+    let names = Names {
+        now: Some(planted),
+        ..old.clone()
+    };
+    Record::real().write(&names).unwrap();
+    let second = take().unwrap();
+    eprintln!("left: {:?}", second.refused());
+    assert_eq!(second.refused().unwrap().0, theirs);
+    let second = second.dir().to_owned();
+    assert_ne!(second, theirs);
+
+    // One whose rule was loosened since.
+    set_rule(
+        &second,
+        "O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;BU)",
+    )
+    .unwrap();
+    let third = take().unwrap();
+    eprintln!("left: {:?}", third.refused());
+    assert_eq!(third.refused().unwrap().0, second);
+    assert!(theirs.is_dir() && second.is_dir(), "left as they are");
+    let found = find().unwrap();
+    assert_eq!(found.now.as_deref(), Some(third.dir()));
+    assert!(found.before.ends_with(&[theirs.clone(), second.clone()]));
+
+    let third_dir = third.dir().to_owned();
+    drop(third);
+    Record::real().write(&old).unwrap();
+    for made in [&theirs, &second, &third_dir] {
+        std::fs::remove_dir(made).unwrap();
+    }
+}
