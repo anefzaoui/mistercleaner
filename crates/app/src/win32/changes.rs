@@ -1913,6 +1913,11 @@ pub fn home() -> Option<PathBuf> {
     Some(program_data().ok()?.join("Mister Cleaner"))
 }
 
+/// The engine's holding area in [`home`]: what cleaning moved away, kept for an undo.
+pub fn holding(home: &Path) -> PathBuf {
+    home.join("changes").join(mcl_changes::HOLDING)
+}
+
 /// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
 /// machine's settings, never from the environment, which the account's programs can set).
 fn program_data() -> SysResult<PathBuf> {
