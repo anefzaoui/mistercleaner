@@ -108,3 +108,11 @@ pub fn cell(t: &Table, r: usize, c: usize, copies_hide: bool) -> Spoken {
         .map_or(text, |w| w.strip_suffix('.').unwrap_or(w));
     spoken(pair(title, text), about)
 }
+
+/// A table's row `r` (of `rows`): its cells, one after the other.
+pub fn table_row(t: &Table, r: usize) -> String {
+    let cells: Vec<String> = (0..t.columns.len())
+        .map(|c| cell(t, r, c, false).name)
+        .collect();
+    cells.join(", ")
+}
