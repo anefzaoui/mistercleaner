@@ -21,3 +21,16 @@ fn id(what: &str) -> Option<String> {
 fn text(s: &str) -> Option<String> {
     Some(s.to_string())
 }
+
+fn live() -> Live {
+    Live {
+        uptime_s: Some(3 * 3600),
+        memory: Some(Memory {
+            total: 32 << 30,
+            available: 20 << 30,
+            ..Memory::default()
+        }),
+        load: Some(37.0),
+        ..Live::default()
+    }
+}
