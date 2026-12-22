@@ -4,11 +4,13 @@
 //! finds the lock taken and hands its command line over on 127.0.0.1; `/exit` ends the first,
 //! and the lock is free again.
 
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Which part a started copy plays (none: the test run itself).
 const ROLE: &str = "MCL_IPC_TEST_ROLE";
@@ -23,6 +25,8 @@ fn child() {
     let Ok(role) = std::env::var(ROLE) else {
         return;
     };
+    // Its first words: a failure then tells a copy that never got going from one that stopped later.
+    println!("@@STARTED:{role}");
     match role.as_str() {
         "first" => first(),
         "second" => second(),
@@ -46,7 +50,7 @@ fn child() {
             println!("@@PLACES:{}", mcl_ipc::writable::app_places("tools").len());
         }
         "send" => {
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             let cmd = mcl_ipc::Command {
                 show: Some("custom".into()),
                 ..Default::default()
@@ -143,12 +147,44 @@ fn second() {
 struct Copy {
     child: Child,
     lines: Receiver<String>,
+    heard: Arc<Heard>,
+}
+
+/// What a started copy has said so far, for a failure's message.
+struct Heard {
+    /// The part it plays, with its command line if it has one, and its process id.
+    name: String,
+    started: Instant,
+    /// Each line with how long after the start it came.
+    lines: Mutex<Vec<(Duration, String)>>,
+}
+
+thread_local! {
+    /// The copies this test (each runs on its own thread) has started and not dropped yet.
+    static STARTED: RefCell<Vec<Arc<Heard>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Every copy of this test that is still held, and all it has said.
+fn all_said() -> String {
+    STARTED.with_borrow(|all| {
+        all.iter()
+            .map(|h| {
+                let lines = h.lines.lock().unwrap();
+                format!(
+                    "\n  {}, started {:.1?} ago, said: {lines:.1?}",
+                    h.name,
+                    h.started.elapsed()
+                )
+            })
+            .collect()
+    })
 }
 
 impl Drop for Copy {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        STARTED.with_borrow_mut(|all| all.retain(|h| !Arc::ptr_eq(h, &self.heard)));
     }
 }
 
@@ -168,24 +204,43 @@ impl Copy {
         for (k, v) in env {
             cmd.env(k, v);
         }
+        let started = Instant::now();
         let mut child = cmd.spawn().expect("started");
+        let args = env.iter().find(|(k, _)| *k == ARGS).map_or("", |(_, v)| v);
+        let heard = Arc::new(Heard {
+            name: format!("{role:?} {args} (process {})", child.id()),
+            started,
+            lines: Mutex::default(),
+        });
+        STARTED.with_borrow_mut(|all| all.push(heard.clone()));
+        let hears = heard.clone();
         let out = child.stdout.take().unwrap();
         let (tx, lines) = channel();
         std::thread::spawn(move || {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let at = hears.started.elapsed();
+                // Its own words only, not the test harness's around them.
+                if let Some(i) = line.find("@@") {
+                    hears.lines.lock().unwrap().push((at, line[i..].to_owned()));
+                }
                 if tx.send(line).is_err() {
                     break;
                 }
             }
         });
-        Copy { child, lines }
+        Copy {
+            child,
+            lines,
+            heard,
+        }
     }
 
     /// The rest of the first line starting with `mark`, within `wait`.
+    #[track_caller]
     fn said(&self, mark: &str, wait: Duration) -> String {
-        let until = std::time::Instant::now() + wait;
+        let asked = Instant::now();
         loop {
-            let left = until.saturating_duration_since(std::time::Instant::now());
+            let left = wait.saturating_sub(asked.elapsed());
             match self.lines.recv_timeout(left) {
                 // The test harness may have written its own words before ours on the line.
                 Ok(line) => {
@@ -193,19 +248,35 @@ impl Copy {
                         return rest.trim().to_owned();
                     }
                 }
-                Err(e) => panic!("no {mark:?} line: {e}"),
+                Err(e) => panic!(
+                    "no {mark:?} line from {} in {:.1?}: {}{}",
+                    self.heard.name,
+                    asked.elapsed(),
+                    match e {
+                        RecvTimeoutError::Timeout => "its output is still open",
+                        RecvTimeoutError::Disconnected => "its output has closed",
+                    },
+                    all_said()
+                ),
             }
         }
     }
 
     /// Its exit, within `wait`: whether it ended well.
+    #[track_caller]
     fn ended_well(&mut self, wait: Duration) -> bool {
-        let until = std::time::Instant::now() + wait;
+        let asked = Instant::now();
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return status.success();
             }
-            assert!(std::time::Instant::now() < until, "still running");
+            assert!(
+                asked.elapsed() < wait,
+                "{} is still running after {:.1?}{}",
+                self.heard.name,
+                asked.elapsed(),
+                all_said()
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
     }
