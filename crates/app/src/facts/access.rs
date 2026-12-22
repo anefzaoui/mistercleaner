@@ -200,3 +200,12 @@ pub fn expose(ui: &Ui, t: &Tree, open: &dyn Fn(usize) -> bool) {
             .accesskit_node_builder(t.view, |b| b.set_active_descendant(id.accesskit_id()));
     }
 }
+
+struct Make<'a> {
+    ctx: &'a egui::Context,
+    t: &'a Tree<'a>,
+    /// From content to screen.
+    origin: egui::Vec2,
+    /// The node of the thing that has the focus.
+    active: Option<Id>,
+}
