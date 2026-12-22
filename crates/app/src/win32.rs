@@ -8247,6 +8247,30 @@ pub(crate) mod tests {
         assert!(!tmp.path().join("second").exists() && !tmp.path().join("..").join("out").exists());
     }
 
+    /// On a volume that has no drive letter and no folder of its own, the rename goes by the volume's
+    /// GUID. (Windows takes that path; that such a volume has no other is what the test makes up.)
+    #[test]
+    fn a_rename_by_handle_works_on_a_volume_with_no_letter() {
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, VOLUME_NAME_DOS};
+        let tmp = scratch();
+        let first = tmp.path().join("first.txt");
+        std::fs::write(&first, b"kept").unwrap();
+        let h = open_entry_for(&first, DELETE, FILE_SHARE_READ).unwrap();
+        rename_in_place_with(&h, "second.txt".as_ref(), |volume| {
+            if volume == VOLUME_NAME_DOS {
+                return Err(std::io::Error::other("no letter, by the test"));
+            }
+            final_path_as(&h, volume)
+        })
+        .unwrap();
+        drop(h);
+        assert!(!first.exists());
+        assert_eq!(
+            std::fs::read(tmp.path().join("second.txt")).unwrap(),
+            b"kept"
+        );
+    }
+
     /// Only a judged refusal (who made it, who can change it) lets a folder be set aside, never
     /// one whose owner or rule can't be read.
     #[test]
