@@ -241,7 +241,6 @@ Aliens: Colonial Marines
 All Office Converter
 All Zombies Must Die!
 All in One Runtimes
-AllDup
 AloneWolf Brutal Force
 AloneWolf Dos Win Converter
 AloneWolf FFRestorer
@@ -374,9 +373,7 @@ Auslogics BoostSpeed
 Auslogics ChillMate
 Auslogics Disk Defrag
 Auslogics Driver Updater
-Auslogics Duplicate File Finder
 Auslogics Registry Cleaner
-Auslogics Registry Defrag
 Auslogics SSD Optimizer
 Auslogics Video Grabber
 Auslogics Windows Slimmer
@@ -596,7 +593,6 @@ ClearProg
 Click.to
 ClickFree Full Imaging Backup
 CloneDVD
-CloneSpy
 Clover
 Cobian Backup
 CobraTek PC Info
@@ -734,7 +730,6 @@ Death Track: Resurrection
 Death to Spies: Moment of Truth
 Debenu
 Deep Java Library
-DeepBurner
 Defense Grid: The Awakening
 Defraggler
 Delfix
@@ -821,7 +816,6 @@ EaseUS Partition Master
 EaseUS ToDo Backup
 East-Tec Eraser
 Easy CD-DA Extractor
-Easy Duplicate Finder
 EasyGPS
 Eclipse Project
 Ecobyte Replace Text
@@ -947,7 +941,6 @@ FocusOn Image Viewer
 FocusOn Renamer
 FolderSecurityViewer
 FonePaw Data Recovery
-FontBase
 Ford Sync My iTunes
 ForgetBox
 Form Pilot Office
@@ -1115,7 +1108,6 @@ IBM Security Trusteer Rapport
 ID Privacy Shield
 IDT NetGUI
 IDrive
-IISExpress
 IMVU
 IObit Advanced SystemCare
 IObit KB Downloader
@@ -1148,7 +1140,6 @@ Immunet
 Imperator Rome
 Infinity Engine
 Infonautics File Date Corrector
-InfraRecorder
 Ingit MapGPS
 Injector DLL
 InnoTab
@@ -1488,7 +1479,6 @@ My Riding Stables
 My Singing Monsters
 My ViewPad
 MyCraft
-MyDefrag
 MyLanViewer
 MyNextbase Player
 MyPC Backup
@@ -1839,7 +1829,6 @@ RoGlass
 Roadkil's Unstoppable Copier
 RoboBasket3
 Rochard
-Roland Cloud Manager
 RollBack Rx
 Romain Petges Attribute Changer
 Router Port Forwarding
@@ -2018,7 +2007,6 @@ SoftCDN YouTube Downloader
 SoftCafe MenuPro
 SoftThinks CD Creator
 Softros Process Blocker
-Softube Central
 Software Informer
 SoftwareOK BarcodeOK
 SolarWinds Wake-On-Lan
@@ -2282,7 +2270,6 @@ UsbFix
 UserBenchmark
 V - The File Viewer
 V&V Messenger Chat History
-V-Ray
 VCW VicMan's Photo Editor
 VDownloader
 VMware Personal Desktop Virtualization
@@ -2450,7 +2437,6 @@ Yandex Telemetry
 Yandex Web Browsing History
 Z-VSScopy
 ZX32 ZX Spectrum Emulator
-Zemana AntiMalware
 Zend Studio
 ZoneAlarm Internet
 ZoneIDTrimmer

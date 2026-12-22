@@ -1759,3 +1759,20 @@ Windows Grep = loses: Windows Grep forgets what you searched for and where.
 WinHasher = loses: WinHasher forgets the folder it opened last.
 Wordweb = loses: The list of words you looked up goes.
 Xplorer2 = loses: Xplorer2 forgets the folders and documents you opened last.
+
+# Logs of scans, defragmenting and burning; programs that show web pages.
+[winapp2]
+AllDup = loses: The logs of past searches for duplicates go.
+Auslogics Duplicate File Finder = loses: The reports of past searches for duplicates go.
+Auslogics Registry Defrag = loses: The reports of past defragmentations go.
+CloneSpy = loses: The log of duplicates found and deleted goes.
+DeepBurner = loses: The log of discs you burned goes.
+Easy Duplicate Finder = loses: The logs of past searches for duplicates go.
+FontBase = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+IISExpress = loses: The logs of requests to the websites you test go.
+InfraRecorder = loses: The logs of discs you burned go.
+MyDefrag = loses: The logs of past defragmentations go.
+Roland Cloud Manager = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Softube Central = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+V-Ray = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Zemana AntiMalware = loses: The reports of past scans go.
