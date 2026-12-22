@@ -45,6 +45,11 @@ extend-ignore-re = [
   # (crates/cleaners/src/kinds.rs, `OWN`).
   '"\.!?[a-z0-9]{2,10}"',
   '"dwnldata"',
+  # A chat program, mIRC (the same file, `TALK`).
+  '"mirc"',
+  # Items' names in crates/cleaners/kinds/*.txt, copied from the vendored files; what is said about
+  # each is ours and checked.
+  '(?m)^[^=#\n]+ = (safe|loses|not offered)',
 ]
 
 [default.extend-identifiers]
