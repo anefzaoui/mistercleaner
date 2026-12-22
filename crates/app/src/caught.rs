@@ -24,13 +24,6 @@ pub fn catch<T>(work: impl FnOnce() -> T) -> std::thread::Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
 }
 
-/// The innermost [`catch`] on this thread marks nothing from here on: it still catches a panic,
-/// but one that is reported as a crash, for its caller to let go on (nowindow.rs: the window is
-/// up).
-pub fn let_go() {
-    CATCHING.with(|c| c.set(c.get().saturating_sub(1)));
-}
-
 /// A caught panic's message, when it has one (for the log).
 pub fn text(payload: &(dyn std::any::Any + Send)) -> String {
     payload

@@ -106,6 +106,8 @@ windows-sys = { version = "0.61.2", features = [
     # The firewall's service state on the Operating System page (#77): the service manager, in
     # advapi32 as on Windows 7.
     "Win32_System_Services",
+    # Whether anybody can see a message box (win32/message.rs, #99).
+    "Win32_System_StationsAndDesktops",
 ] }
 raw-window-handle = "0.6"
 # COM, for one job: opening a web address or a folder as the desktop's own user from the

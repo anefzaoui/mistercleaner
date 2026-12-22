@@ -271,7 +271,6 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     if let Some(data) = &data {
         crash::start(data, choice.dark(app::system_dark()));
     }
-    let report = data.as_deref().and_then(report_to_offer);
     // Taken by the window once it is made; still here for the message when it isn't.
     let inbox = Rc::new(RefCell::new(Some(instance.serve())));
     let start = start_section().or_else(|| instance.start());
@@ -307,7 +306,8 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             let inbox = for_window.take().ok_or("the window was made twice")?;
             inbox.window_is(&cc.egui_ctx);
             let mut app = app::App::new(start, choice);
-            app.crash_report = report;
+            // Asked for only now: a report counts as offered once it is taken.
+            app.crash_report = data.as_deref().and_then(report_to_offer);
             let shell = instance::Shell::new(app, inbox);
             up.made();
             Ok(Box::new(shell))
@@ -334,13 +334,17 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     (result, Some(instance))
 }
 
-/// The message on the screen (win32/message.rs), when it can be shown. A test copy
+/// The message on the screen (win32/message.rs), when somebody can see it there. A test copy
 /// (`MCL_NO_FOREGROUND`) only logs its text: it opens nothing in front of the person at the
 /// computer.
 #[cfg(windows)]
 fn show_message(title: &str, text: &str) -> Option<win32::message::MessageBox> {
     if !instance::foreground_allowed() {
         tracing::info!("a message left out (MCL_NO_FOREGROUND, a test copy): {text:?}");
+        return None;
+    }
+    if !win32::message::can_be_seen() {
+        tracing::warn!("no message: this copy runs where nobody sees a window (a service?)");
         return None;
     }
     tracing::info!("a message says why there is no window");

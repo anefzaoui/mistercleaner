@@ -4,8 +4,9 @@
 //! needs no OpenGL, says what happened and what to do ([`tell`]).
 //!
 //! [`open`] runs the window and answers how it ended: closed, or not made ([`NoWindow`]: an error
-//! of eframe's, or a panic before the window was up). A panic once it is up is a crash, and stays
-//! the crash reports' (crash.rs).
+//! of eframe's, or a panic before the window was up). A panic of the graphics driver's then is
+//! told by the message alone; any other panic is a bug of ours and leaves its crash report too
+//! (crash.rs). One once the window is up is a crash as ever.
 //!
 //! While the message is open this copy is still the running one: it holds the lock, and takes the
 //! commands of second launches, so another start brings the message forward instead of showing a
@@ -41,24 +42,37 @@ pub struct NoWindow {
     pub why: String,
 }
 
+thread_local! {
+    /// This thread is making the window ([`open`], until [`Up::made`]).
+    static MAKING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Does the message alone tell of a panic on this thread now, with this text? One the graphics
+/// driver caused while the window is made: no crash report (crash.rs asks).
+pub fn says(panic: &str) -> bool {
+    MAKING.get() && panic_cause(panic) == Cause::Graphics
+}
+
 /// Handed to the window's maker, which says with it that the window is up.
 pub struct Up(Rc<Cell<bool>>);
 
 impl Up {
-    /// The window is made: a panic from now on is a crash, reported as one.
+    /// The window is made: a panic from now on is a crash, and nothing else.
     pub fn made(self) {
         self.0.set(true);
-        crate::caught::let_go();
+        MAKING.set(false);
     }
 }
 
-/// Run the window (`run`, `eframe::run_native`) until it closes. A panic before [`Up::made`] is
-/// caught, so it leaves no crash report: the message says it now, and the next start has nothing
-/// to add. A later one goes on as it came.
+/// Run the window (`run`, `eframe::run_native`) until it closes. A panic before [`Up::made`] ends
+/// here, for the message to say; a later one goes on as it came.
 pub fn open(run: impl FnOnce(Up) -> eframe::Result) -> Result<(), NoWindow> {
     let up = Rc::new(Cell::new(false));
     let told = Up(up.clone());
-    match crate::caught::catch(|| run(told)) {
+    MAKING.set(true);
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(told)));
+    MAKING.set(false);
+    match ended {
         Ok(ended) => ended.map_err(|e| NoWindow {
             cause: cause(&e),
             why: e.to_string(),
@@ -145,13 +159,21 @@ pub trait Message {
 /// Say why there is no window, in one message `show` opens (its title and text), and wait until
 /// it is closed; `log` is the log's file. Commands from second launches (`inbox`) are taken
 /// meanwhile: `/exit` closes the message (or keeps it from opening, when it came before), any
-/// other brings it forward. Without a message (`show` answers None) nothing is waited for.
+/// other brings it forward. One told its command was taken as the message was closing gets the
+/// message again, as nothing else would show. Without a message (`show` answers None) nothing is
+/// waited for.
+///
+/// The failed start left windows on this thread, which nobody serves any more: they are destroyed
+/// first, and what Windows keeps on the thread is answered while the message is open. Otherwise
+/// signing out and restarting would wait for them, and a driver's installer restarts the PC.
 pub fn tell<M: Message>(
     no: &NoWindow,
     log: Option<&Path>,
     inbox: &Inbox,
-    show: impl FnOnce(&str, &str) -> Option<M>,
+    show: impl Fn(&str, &str) -> Option<M>,
 ) {
+    #[cfg(windows)]
+    crate::win32::message::destroy_left_windows();
     let mut exit = false;
     while let Some(cmd) = inbox.wait(Duration::ZERO) {
         exit |= cmd.exit;
@@ -160,27 +182,45 @@ pub fn tell<M: Message>(
         tracing::info!("a second launch asked to exit: no message");
         return;
     }
-    let Some(message) = show(TITLE, &words(no.cause, log)) else {
-        return;
-    };
-    let mut forward_until: Option<Instant> = None;
-    while message.is_open() {
-        if let Some(cmd) = inbox.wait(TICK) {
-            if cmd.exit {
-                tracing::info!("a second launch asked to exit: the message closes");
-                exit = true;
-            } else {
-                tracing::info!("a second launch: the message comes forward");
-                forward_until = Some(Instant::now() + FORWARD_TRIES);
+    let text = words(no.cause, log);
+    loop {
+        let Some(message) = show(TITLE, &text) else {
+            return;
+        };
+        let mut wanted = false;
+        let mut forward_until: Option<Instant> = None;
+        while message.is_open() {
+            #[cfg(windows)]
+            crate::win32::message::answer_messages();
+            if let Some(cmd) = inbox.wait(TICK) {
+                if cmd.exit {
+                    tracing::info!("a second launch asked to exit: the message closes");
+                    exit = true;
+                } else if message.is_open() {
+                    tracing::info!("a second launch: the message comes forward");
+                    forward_until = Some(Instant::now() + FORWARD_TRIES);
+                } else {
+                    wanted = true;
+                }
+            }
+            if exit {
+                message.close();
+            } else if forward_until.is_some_and(|until| Instant::now() < until) {
+                message.come_forward();
             }
         }
-        if exit {
-            message.close();
-        } else if forward_until.is_some_and(|until| Instant::now() < until) {
-            message.come_forward();
+        // No command is taken from now on; those taken as the message closed are all here.
+        inbox.close();
+        while let Some(cmd) = inbox.wait(Duration::ZERO) {
+            exit |= cmd.exit;
+            wanted |= !cmd.exit;
         }
+        if exit || !wanted {
+            return;
+        }
+        tracing::info!("a second launch came as the message was closing: it opens again");
+        inbox.open();
     }
-    inbox.close();
 }
 
 #[cfg(test)]
@@ -203,17 +243,23 @@ mod tests {
         ]
     }
 
-    /// A message that closes after `looks` looks at it, or when asked to.
+    /// A message that closes after `looks` looks at it, or when asked to; `at_close` runs as it
+    /// does.
     struct Fake<'a> {
         looks: Cell<u32>,
+        at_close: &'a dyn Fn(),
         closed: &'a Cell<bool>,
         forward: &'a Cell<u32>,
     }
 
     impl Message for Fake<'_> {
         fn is_open(&self) -> bool {
-            self.looks.set(self.looks.get().saturating_sub(1));
-            self.looks.get() > 0 && !self.closed.get()
+            let left = self.looks.get();
+            self.looks.set(left.saturating_sub(1));
+            if left == 1 {
+                (self.at_close)();
+            }
+            left > 1 && !self.closed.get()
         }
         fn come_forward(&self) {
             self.forward.set(self.forward.get() + 1);
@@ -245,6 +291,7 @@ mod tests {
             send(during);
             Some(Fake {
                 looks: Cell::new(5),
+                at_close: &|| (),
                 closed: &closed,
                 forward: &forward,
             })
@@ -292,34 +339,40 @@ mod tests {
         }
     }
 
-    /// A panic before the window is up is caught, marked so that it leaves no crash report, and
-    /// leads to a message.
+    /// A panic before the window is up leads to a message. The graphics driver's leaves no crash
+    /// report beside it; any other is a bug, and does.
     #[test]
     fn a_panic_as_the_window_is_made_leads_to_a_message() {
-        let marked = Cell::new(false);
+        const DRIVER: &str = "called glCreateShader but it was not loaded.";
+        let (driver, other) = (Cell::new(false), Cell::new(true));
         let no = open(|_| {
-            marked.set(crate::caught::catching());
+            driver.set(says(DRIVER));
+            other.set(says("nowindow test: on purpose") || crate::caught::catching());
             panic!("nowindow test: on purpose")
         })
         .expect_err("a panic was taken for a normal close");
-        assert!(marked.get(), "the panic would leave a crash report");
+        assert!(
+            driver.get(),
+            "the driver's panic would leave a crash report"
+        );
+        assert!(!other.get(), "a bug's panic would leave no crash report");
+        assert!(!says(DRIVER), "the mark stayed after the window's end");
         assert_eq!(no.cause, Cause::Other);
         assert!(no.why.contains("nowindow test: on purpose"), "{}", no.why);
         assert_eq!(told(&no, &[], &[]).0, [words(Cause::Other, None)]);
         // The one glow panics with when the driver lacks a function.
-        let no = open(|_| panic!("called glCreateShader but it was not loaded.")).unwrap_err();
+        let no = open(|_| panic!("{DRIVER}")).unwrap_err();
         assert_eq!(no.cause, Cause::Graphics);
     }
 
-    /// Once the window is up, a panic is a crash: not marked as caught (so it is reported), and
-    /// it goes on.
+    /// Once the window is up, a panic is a crash, the driver's too: it is reported, and it goes on.
     #[test]
     fn a_panic_once_the_window_is_up_stays_a_crash() {
         let marked = Cell::new(true);
         let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             open(|up| {
                 up.made();
-                marked.set(crate::caught::catching());
+                marked.set(says("called glClear but it was not loaded."));
                 panic!("nowindow test: a crash on purpose")
             })
         }));
@@ -370,6 +423,32 @@ mod tests {
         assert!(forward > 0, "the message stayed behind");
     }
 
+    /// A second start told its command was taken as the message was closing gets it again; an
+    /// `/exit` then ends it.
+    #[test]
+    fn a_second_start_as_the_message_closes_opens_it_again() {
+        for (late, times) in [(mcl_ipc::Command::default(), 2), (exit(), 1)] {
+            let (tx, inbox) = Inbox::fake();
+            let (closed, forward) = (Cell::new(false), Cell::new(0));
+            let shown = Cell::new(0);
+            let send = || {
+                if shown.get() == 1 {
+                    tx.send(mcl_ipc::Incoming { cmd: late.clone() }).unwrap();
+                }
+            };
+            tell(&graphics(), None, &inbox, |_, _| {
+                shown.set(shown.get() + 1);
+                Some(Fake {
+                    looks: Cell::new(2),
+                    at_close: &send,
+                    closed: &closed,
+                    forward: &forward,
+                })
+            });
+            assert_eq!(shown.get(), times, "{late:?}");
+        }
+    }
+
     /// `/exit` closes the message; one that came before it opened keeps it from opening.
     #[test]
     fn an_exit_closes_the_message() {
@@ -390,6 +469,7 @@ mod tests {
         tell(&graphics(), None, &inbox, |_, _| {
             Some(Fake {
                 looks: Cell::new(4),
+                at_close: &|| (),
                 closed: &closed,
                 forward: &forward,
             })

@@ -226,7 +226,7 @@ impl Inbox {
     }
 
     /// Commands again: the window stays open after all.
-    fn open(&self) {
+    pub fn open(&self) {
         if let Some(gate) = &self.gate {
             gate.open();
         }
