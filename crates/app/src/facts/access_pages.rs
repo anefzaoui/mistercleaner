@@ -46,3 +46,63 @@ fn module(slot: &str, serial: &str) -> Module {
         ..Module::default()
     }
 }
+
+fn network() -> Snapshot {
+    let ip = |s: &str| s.parse().expect("an address");
+    let wired = Adapter {
+        guid: "{00000000-0000-0000-0000-00000000000A}".into(),
+        luid: 1,
+        name: "Ethernet".into(),
+        description: "Example Ethernet Adapter".into(),
+        mac: vec![0, 0, 0x5E, 0, 0x53, 1],
+        if_type: 6,
+        oper: 1,
+        mtu: 1500,
+        index4: 5,
+        gateways: vec![ip("192.0.2.1")],
+        dns: vec![ip("192.0.2.53"), ip("192.0.2.54")],
+        suffix: "id-suffix.example".into(),
+        dhcp4: Some(ip("192.0.2.2")),
+        ..Adapter::default()
+    };
+    Snapshot {
+        build: 26100,
+        at: 1_790_000_000,
+        rates: [(
+            wired.luid,
+            Rates {
+                receive: 4_000_000.0,
+                send: 1_000_000.0,
+                received: vec![1_000_000.0, 8_000_000.0, 4_000_000.0],
+                sent: vec![1_000_000.0],
+            },
+        )]
+        .into(),
+        slow: Arc::new(Slow {
+            host_name: id("host"),
+            user_proxy: Some(Proxy {
+                server: text("id-proxy.example:8080"),
+                ..Proxy::default()
+            }),
+            devices: Some(vec![NetDevice {
+                guid: wired.guid.clone(),
+                instance: r"PCI\MADE_UP\1".into(),
+                name: wired.description.clone(),
+                connection: text("Ethernet"),
+                ..NetDevice::default()
+            }]),
+            ..Slow::default()
+        }),
+        neighbours: Some(vec![Neighbour {
+            index: 5,
+            ip: ip("192.0.2.77"),
+            mac: vec![0, 0, 0x5E, 0, 0x53, 0x77],
+            state: 6,
+            router: false,
+        }]),
+        adapters: Some(vec![wired]),
+        interfaces: None,
+        routes: None,
+        wifi: Ok(Vec::new()),
+    }
+}
