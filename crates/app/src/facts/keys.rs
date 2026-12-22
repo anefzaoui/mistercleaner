@@ -70,3 +70,13 @@ impl Place {
         self.id == self.section
     }
 }
+
+/// What Enter does at a stop, or its part.
+pub fn enter(stop: &Stop, part: Option<usize>) -> Option<Do> {
+    match (stop.at, part) {
+        (At::Head, _) => Some(Do::Fold(stop.s)),
+        (At::Fact { i }, None) => Some(Do::Open(stop.s, i)),
+        (At::Row { i, r: 0 }, Some(c)) => Some(Do::Sort(stop.s, i, c)),
+        _ => None,
+    }
+}
