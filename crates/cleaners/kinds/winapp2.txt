@@ -1685,3 +1685,36 @@ Rock of Ages = loses: Setup files for DirectX and the like go: repairing the gam
 Hedgewars = not offered: videos the person recorded in the game that aren't made into a file yet.
 TEdit = not offered: the way back from changes to a world made in the editor.
 Terraria = not offered: the copies of worlds and characters from before their last change.
+
+# Programs with only caches, logs and crash reports to delete.
+[winapp2]
+aTube Catcher = safe
+Default Programs Editor = safe
+dvdcss = safe
+Free Snipping Tool = safe
+HTC Home Apis = safe
+Icaros = safe
+iFunbox = safe
+JOSM = safe
+KeyMapper = safe
+Kobo Desktop = safe
+Lyx = safe
+MakeHuman = safe
+Melodics = safe
+MPlayer = safe
+Open-Shell = safe
+priPrinter = safe
+PunkBuster = safe
+Qmmp = safe
+Roccat Swarm = safe
+SageThumbs = safe
+Spitfire Audio = safe
+SpywareBlaster Update File = safe
+Start Menu Reviver = safe
+Swift = safe
+Uninstall Tool = safe
+Videoder = safe
+VirtuaWin = safe
+winLAME = safe
+XMind = safe
+XYplorer = safe

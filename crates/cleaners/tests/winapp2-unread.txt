@@ -741,7 +741,6 @@ Death to Spies: Moment of Truth
 Debenu
 Deep Java Library
 DeepBurner
-Default Programs Editor
 Defense Grid: The Awakening
 Defraggler
 Delfix
@@ -978,7 +977,6 @@ Free Editor
 Free Hex Editor
 Free Image Editor
 Free PDF XP
-Free Snipping Tool
 Free Viewer
 FreeFixer
 Freemake Video Downloader
@@ -1095,7 +1093,6 @@ HP Smart
 HP Support Assistant
 HP Update
 HTC
-HTC Home Apis
 Hacknet
 Halite
 Halo: Spartan Assault
@@ -1142,7 +1139,6 @@ IObit StartMenu8
 IObit Uninstaller
 IP Hider Pro
 IPinside LWS Agent
-Icaros
 IceCat Autocomplete History
 IceCat Autofill Data
 IceCat Bookmark Backups
@@ -1212,7 +1208,6 @@ Iridium Sync Data
 Iridium Telemetry
 Iridium Web Browsing History
 JDownloader Backups
-JOSM
 JRecoverer Software
 JRiver Media Center 18
 Jade Empire
@@ -1263,7 +1258,6 @@ Kate's Video Toolkit
 Kazaa Lite Resurrection
 Kerish Doctor
 Keroon Reset Local Password Pro
-KeyMapper
 Keyboard Tracer
 Kinetic Jump Updater
 Kingo Root
@@ -1273,7 +1267,6 @@ Kiwix JS
 Kleaner
 KlokworkTeamConsole
 KoPlayer
-Kobo Desktop
 Kodak
 Koffix Blocker
 Koinonein Bittorrent Client
@@ -1329,7 +1322,6 @@ Lunascape Phoebe Web Browsing History
 Lupinho.Net Hardlink
 Lynx Web Browser
 Lyrik
-Lyx
 MAGIX Installation Manager
 MAGIX Photostory
 MAGIX Video Easy TERRATEC Edition
@@ -1344,7 +1336,6 @@ MP3Gain StartUp
 MP3jam
 MPEG Audio Collection
 MPK mini Software Manager
-MPlayer
 MTA: San Andreas Config/Login Data
 MTA: San Andreas Dedicated Server
 Macaw
@@ -1353,7 +1344,6 @@ MagicLine4NX
 MagicTweak Magic Utilities
 Magicka 2
 MailWasher Pro
-MakeHuman
 ManiaPlanet
 ManiacTools Music Duplicate
 ManiacTools mp3Tag Pro
@@ -1389,7 +1379,6 @@ Meausoft Mo-Search
 Media Jukebox
 Mediachance UtraSnap Pro
 Melbits World
-Melodics
 Memeo
 MemoMaster 5
 MemoQ
@@ -1663,7 +1652,6 @@ Open Blu-ray to DVD
 Open Blu-ray/DVD Ripper
 Open Freely
 Open With Arguments
-Open-Shell
 OpenCloner Blue-Cloner
 OpenDNS Updater
 OpenFire
@@ -1772,7 +1760,6 @@ PropertyList Editor
 Proteus
 Psi
 Psi Chat Logs
-PunkBuster
 Puran Defrag
 Puran Delete Empty Folders
 Puran Fix Shortcuts
@@ -1800,7 +1787,6 @@ QQBrowser Sync Data
 QQBrowser Telemetry
 QQBrowser Web Browsing History
 Qiqqa
-Qmmp
 Qt Framework
 Quest3D
 QuickDic
@@ -1877,7 +1863,6 @@ Rkill
 RoGlass
 Roadkil's Unstoppable Copier
 RoboBasket3
-Roccat Swarm
 Rochard
 Roland Cloud Manager
 RollBack Rx
@@ -1904,7 +1889,6 @@ SUPERAntiSpyware
 Safe Watch
 Sage ACT!
 Sage Simply Accounting
-SageThumbs
 Samsung Gallery
 Samsung Game Link
 Samsung HMD Odyssey Control
@@ -2088,7 +2072,6 @@ SoundMAX
 SpeedyComputer
 Spider Player
 Spiral Knights
-Spitfire Audio
 Spitkiss
 SpongeBob Diner Dash
 Spooky Mall
@@ -2099,7 +2082,6 @@ Sprint Hero RUU
 SpyShelter
 Spybot AntiBeacon
 Spybot Search and Destroy
-SpywareBlaster Update File
 Star Downloader
 Star Swarm Stress Test
 Star Wars: The Force Unleashed
@@ -2108,7 +2090,6 @@ StarOffice
 StarVaders
 Stardock Fences
 Stardock ObjectDock Plus
-Start Menu Reviver
 Startup Panic
 Staxel
 SteamWorld Dig
@@ -2149,7 +2130,6 @@ Supermium Web Browsing History
 Superstar Racing
 SuuntoLink
 Swiff Player
-Swift
 Syberfix Helpdesk
 Symantec Ghost
 Symantec SymSilent
@@ -2324,7 +2304,6 @@ UnHackMe
 Unchecky
 Unicenta Open POS
 Unigine Heaven DX11 Benchmark
-Uninstall Tool
 Universal Viewer
 Universe Sandbox
 Unlocker
@@ -2356,11 +2335,9 @@ Viddly YouTube Downloader
 Video Thumbnails Maker
 VideoGet
 VideoMach
-Videoder
 Vidmore Screen Recorder
 Vindictus
 Violett
-VirtuaWin
 Virtual Clone Drive
 VirtualDubMod
 VirtualFDD
@@ -2487,14 +2464,12 @@ Wordweb
 Wowhead Client
 X-NetStat
 X-Ways WinHex
-XMind
 XN Resource Editor
 XPhone
 XPort 360
 XPressUpdate
 XRayz LinkStash
 XWidget
-XYplorer
 Xara Photo & Graphic Designer
 Xara WebDesigner
 Xara WebDesigner Backups
@@ -2519,19 +2494,16 @@ ZoneAlarm Internet
 ZoneIDTrimmer
 Zoosk
 Zynga Games
-aTube Catcher
 abgx360
 bkspot BatteryCare
 cFosSpeed
 dBpoweramp
-dvdcss
 eSignaDesktop
 eSobi
 fopnu
 gSyncit
 herdProtect Anti-Malware Scanner
 iExpert Registry Clean Expert
-iFunbox
 iGP11
 iMobie
 iMobie Backups
@@ -2559,12 +2531,10 @@ mIRC Chat Logs
 nLite
 nProtect Online Security
 phase-6
-priPrinter
 qutIM
 qutIM Chat History
 rtmpGUI
 uTorrent
 wherewhere App Installer (Mobile)
-winLAME
 wufuc
 yWriter
