@@ -391,3 +391,52 @@ fn a_notice_moves_the_page_down_and_closing_it_moves_it_back() {
     w.click_on(button_id("Close"));
     assert_eq!(w.place(theme_id(Choice::Dark)).min.y, measured);
 }
+
+/// Slow to write by itself: what is saved within a test was hurried.
+const NEVER: Timing = Timing {
+    settle: Duration::from_secs(3600),
+    longest: Duration::from_secs(3600),
+};
+
+/// No start asks a device by itself: every section and page saved in the settings, by the app or
+/// by hand, with what System Info reads counted; then one the person goes to, for contrast.
+#[cfg(windows)]
+#[test]
+fn a_start_on_the_saved_section_asks_no_drive() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static AT_START: AtomicU32 = AtomicU32::new(0);
+    static BY_HAND: AtomicU32 = AtomicU32::new(0);
+    type Reader = Box<dyn FnMut(bool) -> mcl_sysinfo::live::Live>;
+    fn counts(on: &'static AtomicU32) -> Reader {
+        Box::new(move |_| {
+            on.fetch_add(1, Ordering::SeqCst);
+            mcl_sysinfo::live::Live::default()
+        })
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut saved: Vec<String> = vec!["sysinfo/nothing".into()];
+    for s in Section::ALL {
+        saved.push(s.id().to_owned());
+        let pages = s.pages().iter();
+        saved.extend(pages.map(|p| format!("{}/{}", s.id(), p.id)));
+    }
+    for id in &saved {
+        let json = format!(r#"{{ "version": 1, "last_section": "{id}" }}"#);
+        std::fs::write(file(dir.path()), json).unwrap();
+        let reader = crate::pages::sysinfo::read_by(|| counts(&AT_START));
+        let store = Store::open_timed(dir.path(), NEVER);
+        let mut w = Window::with(store, NOTHING, false, Some(reader));
+        w.frame(vec![]);
+        if id.starts_with("sysinfo") {
+            assert_eq!(w.app.section_id(), "health", "{id}");
+        } else {
+            assert!(w.app.section_id().starts_with(id.as_str()), "{id}");
+        }
+    }
+    let reader = crate::pages::sysinfo::read_by(|| counts(&BY_HAND));
+    let store = Store::open_timed(dir.path(), NEVER);
+    let mut w = Window::with(store, NOTHING, false, Some(reader));
+    w.app.select(Section::SysInfo, Some("summary"));
+    w.until("asked", |_| BY_HAND.load(Ordering::SeqCst) > 0);
+    assert_eq!(AT_START.load(Ordering::SeqCst), 0);
+}
