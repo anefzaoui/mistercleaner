@@ -149,7 +149,8 @@ fn volume(id: u8, mounts: &[&str], label: &str, extents: &[(u32, u64, u64)], fre
             cluster: Some(4096),
         }),
         dirty: Err(Why::NeedsAdmin),
-        bitlocker: Err(Why::AsAdmin),
+        // The USB drives below keep it from being asked, administrator or not.
+        bitlocker: Err(Why::AllNotAsked),
         asleep: false,
         windows: mounts.first() == Some(&r"C:\"),
     }
@@ -285,6 +286,7 @@ pub fn snapshot() -> Snapshot {
         )
     };
     let mut asleep = volume(5, &[r"G:\"], "", &[(3, MIB, 2000 * GB)], 0);
+    asleep.bitlocker = Err(Why::NotAsked);
     asleep.asleep = true;
     (asleep.info, asleep.space) = (Err(Why::Asleep), Err(Why::Asleep));
     let idle = |disk| work(disk, 0.0, 0.0, 0.0);
@@ -304,6 +306,7 @@ pub fn snapshot() -> Snapshot {
     let mut nvme = device(0, "Standard NVM Express Controller");
     (nvme.link, nvme.link_max) = (Some((4, 4)), Some((4, 4)));
     let mut card = volume(4, &[r"F:\"], "", &[(2, 0, 0)], 0);
+    card.bitlocker = Err(Why::NotAsked);
     card.device = VolumeDevice {
         removable: true,
         ..VolumeDevice::default()
