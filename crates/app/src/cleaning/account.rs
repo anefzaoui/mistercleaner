@@ -288,7 +288,7 @@ const ACCOUNT_FOLDERS: [(&str, &str); 12] = [
 pub const PROFILE: &str = "profile";
 
 /// Takes out of `env` each of the account's folders that isn't inside `profile`, by the places
-/// they really are at: Mister Cleaner runs as administrator, and only what is in the account's
+/// they really are at: Mister Cleaner may run as administrator, and only what is in the account's
 /// own profile is surely the account's to clean. The items that need such a folder then say that
 /// they left something out. A temporary folder that is, or holds, another of these folders is
 /// taken out too: everything in it would count as temporary. Their names, each once.
@@ -352,7 +352,8 @@ fn drive(path: &str) -> Option<&str> {
 
 /// Where `value` really is, when that is `home` (a real place) or inside it. `letter` is the drive
 /// the profile is named on: a path on another drive than it, or than `home`'s own, isn't even
-/// opened, as it may be a network drive that doesn't answer.
+/// opened, as it may be a network drive that doesn't answer. (It wouldn't be taken either
+/// way: its real place isn't in `home`.)
 fn inside(value: &str, letter: &str, home: &Path) -> Option<PathBuf> {
     let on = drive(value)?;
     // A real place is written `\\?\C:\...`.
