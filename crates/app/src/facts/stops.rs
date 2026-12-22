@@ -23,3 +23,14 @@ pub enum At {
     /// Row `r` of table `i`, as shown: 0 is its headers.
     Row { i: usize, r: usize },
 }
+
+/// One stop, where the layout has it (content coordinates).
+#[derive(Debug)]
+pub struct Stop {
+    pub id: Id,
+    pub s: usize,
+    pub at: At,
+    pub rect: Rect,
+    /// Its chips' or cells' places.
+    pub parts: Vec<Rect>,
+}
