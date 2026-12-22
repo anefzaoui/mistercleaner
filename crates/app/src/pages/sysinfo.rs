@@ -166,11 +166,11 @@ type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
 /// Makes the drives' reader, when a page that shows them opens.
 type MakeStorage = fn() -> Box<dyn FnMut(Depth) -> Snapshot>;
 
-/// This PC's drives; or, for a screenshot, a made-up PC's, and then no real drive is asked
-/// anything.
+/// This PC's drives; or, in every test and for a screenshot, a made-up PC's, and then no real
+/// drive is asked anything.
 fn storage_reader() -> Box<dyn FnMut(Depth) -> Snapshot> {
-    #[cfg(any(debug_assertions, feature = "dev"))]
-    if super::storage_demo::asked_for() {
+    #[cfg(any(test, debug_assertions, feature = "dev"))]
+    if cfg!(test) || super::storage_demo::asked_for() {
         return Box::new(|_| super::storage_demo::snapshot());
     }
     let mut r = readers::StorageReader::default();
@@ -1011,6 +1011,13 @@ mod tests {
             ..Live::default()
         };
         assert!(matches!(storage_of(Some(&failed)), Got::Failed));
+    }
+
+    /// A test that forgets to bring its own drives gets made-up ones, never this PC's.
+    #[test]
+    fn a_test_never_gets_the_real_drives() {
+        let made_up = crate::pages::storage_demo::snapshot();
+        assert_eq!((Sampler::default().storage)()(Depth::Page), made_up);
     }
 
     /// The drives are read for the two pages that show them, as deep as each shows, and for no
