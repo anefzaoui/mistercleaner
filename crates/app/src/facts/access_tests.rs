@@ -376,3 +376,37 @@ fn a_private_value_is_read_out_and_not_copied() {
         None
     );
 }
+
+/// A page drawn masked has the values nowhere: not in the tree, not in an explanation, not drawn.
+#[test]
+fn a_masked_page_has_no_private_value_anywhere() {
+    let mut pages = access_pages::all();
+    pages.push(mixed());
+    let mut looked = 0;
+    for p in pages {
+        let hidden = secrets(&p);
+        looked += hidden.len();
+        let open = copy::page_text(&p, true);
+        let mut h = Harness::new(p);
+        h.view.demo.open = true;
+        h.view.demo.mask = true;
+        h.frame(vec![]);
+        h.tab_to_page();
+        // Each stop in turn: what it says is held while it has the focus.
+        let mut tree = h.tree();
+        for _ in 0..h.nodes.len() {
+            h.press(Key::ArrowDown);
+            tree += &h.said();
+            for (_, t) in &h.texts {
+                tree += t;
+            }
+        }
+        for s in hidden {
+            // A word the page also shows openly ("none") hides nothing.
+            if !open.contains(&s) {
+                assert!(!tree.contains(&quoted(&s)), "{}: {s:?}", h.page.id);
+            }
+        }
+    }
+    assert!(looked > 30, "only {looked} private values were looked for");
+}
