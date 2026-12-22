@@ -162,8 +162,9 @@ pub struct LoadReport {
     /// and its backups'. They are never written over.
     pub set_aside: Vec<PathBuf>,
     /// The file is there but couldn't be read, was damaged and couldn't be set aside, or doesn't
-    /// fit this version ([`Source::Partly`]): it is never saved over, so nothing changed in this
-    /// run is kept.
+    /// fit this version ([`Source::Partly`]); or a backup was needed and one couldn't be read. It
+    /// is never saved over, so nothing changed in this run is kept, unless the person starts anew
+    /// ([`Store::start_fresh`]).
     pub read_only: bool,
     /// Neither the file nor any backup or damaged copy was there: a first start.
     pub first_start: bool,
@@ -219,6 +220,8 @@ pub struct Store<T: Document> {
     value: T,
     /// The value last handed to the writer (or read at start): what a commit compares with.
     handed: T,
+    /// The values of the new file being started ([`Store::start_fresh`]).
+    fresh: Option<T>,
     report: LoadReport,
     saver: saver::Saver,
 }
@@ -251,6 +254,7 @@ impl<T: Document> Store<T> {
         Store {
             path,
             handed: value.clone(),
+            fresh: None,
             value,
             report: loaded.report,
             saver,
@@ -294,7 +298,53 @@ impl<T: Document> Store<T> {
         Ok(())
     }
 
-    /// How the file was found at start.
+    /// Hand the values to the writer thread even when nothing changed since the last commit: to
+    /// try again after a save that failed ([`Store::outcome`]).
+    pub fn save_again(&mut self) -> io::Result<()> {
+        if self.report.read_only {
+            return Err(read_only());
+        }
+        self.saver.queue(file::encode::<T>(&self.value)?);
+        self.handed = self.value.clone();
+        Ok(())
+    }
+
+    /// The way out of a file that is never saved over ([`LoadReport::read_only`]): the writer
+    /// thread renames it and its backups (`<name>.old-<unix time>.bak`; nothing is deleted) and
+    /// writes a new file, with the values as they are now, but none of the keys this version
+    /// doesn't know nor the newer version's number, which belong to the old file. How it went:
+    /// [`Store::fresh_outcome`]. Nothing to do for a file that is saved.
+    pub fn start_fresh(&mut self) -> io::Result<()> {
+        if !self.report.read_only || self.fresh.is_some() {
+            return Ok(());
+        }
+        let fresh = known_only(&self.value);
+        self.saver.start_fresh(file::encode::<T>(&fresh)?);
+        self.fresh = Some(fresh);
+        Ok(())
+    }
+
+    /// How [`Store::start_fresh`] went, once: the names the old files have now, and changes are
+    /// saved from now on; or why it couldn't be done, and nothing changed.
+    pub fn fresh_outcome(&mut self) -> Option<Result<Vec<PathBuf>, String>> {
+        let outcome = self.saver.fresh_outcome()?;
+        let fresh = self.fresh.take();
+        if let (Ok(_), Some(fresh)) = (&outcome, fresh) {
+            self.report.read_only = false;
+            // What changed meanwhile is the next commit's.
+            self.value = known_only(&self.value);
+            self.handed = fresh;
+        }
+        Some(outcome)
+    }
+
+    /// Call `wake` after each write and each new start, on the writer thread, for a window to
+    /// look at [`Store::outcome`] and [`Store::fresh_outcome`].
+    pub fn on_outcome(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.saver.on_outcome(std::sync::Arc::new(wake));
+    }
+
+    /// How the file was found at start (`read_only` is false again after a new start).
     pub fn report(&self) -> &LoadReport {
         &self.report
     }
@@ -322,9 +372,30 @@ impl<T: Document> Store<T> {
 impl<T: Document> Drop for Store<T> {
     /// What is waiting is written before the store goes (for up to 5 seconds).
     fn drop(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        if self.fresh.is_some() && self.saver.flush(Some(deadline)) {
+            let _ = self.fresh_outcome();
+        }
         let _ = self.commit();
-        self.saver.stop(Instant::now() + Duration::from_secs(5));
+        self.saver.stop(deadline);
     }
+}
+
+/// `value` with the keys this version knows only, in this version's format.
+fn known_only<T: Document>(value: &T) -> T {
+    let known = || {
+        let mut json = serde_json::to_value(T::default()).ok()?;
+        let now = serde_json::to_value(value).ok()?;
+        for (key, v) in json.as_object_mut()? {
+            if key != "version"
+                && let Some(now) = now.get(key)
+            {
+                *v = now.clone();
+            }
+        }
+        serde_json::from_value(json).ok()
+    };
+    known().unwrap_or_default()
 }
 
 fn read_only() -> io::Error {
