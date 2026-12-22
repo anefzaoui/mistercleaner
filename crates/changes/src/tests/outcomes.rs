@@ -574,3 +574,39 @@ fn what_couldnt_be_deleted_at_once_is_said() {
         .expect("purge");
     assert_eq!(purge.purged, vec![(1, 1)]);
 }
+
+// ---- After a crash ----
+
+/// A program makes its cache file again at once. After a crash the held one is still known by
+/// its id: it was cleaned, it is locked down, and it goes with the purge as any other.
+#[test]
+fn a_held_file_is_known_again_whatever_took_its_place() {
+    let env = Env::new();
+    let file = p(r"D:\Junk\1.tmp");
+    let files = junk(&env, 1);
+    let engine = env.open();
+    let preview = engine.preview("Test", files).made_by(BatchKind::Clean);
+    // The restore point, then the move: the process dies right after it.
+    env.fake.crash_after(1);
+    run_crashing(engine, &preview);
+    env.fake.put_file(&file, 2);
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
+    assert_eq!(
+        env.fake.security(&held(&env, 1)).as_deref(),
+        Some(HELD_SECURITY)
+    );
+    // The new file is nobody's to replace: the undo says so and the old one stays held.
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(
+        matches!(&undo.failed[..], [(1, 1, UndoError::Drifted(_))]),
+        "{:?}",
+        undo.failed
+    );
+    env.fake.advance(8 * DAY);
+    let purge = engine
+        .purge(BatchKind::Clean, env.fake.now())
+        .expect("purge");
+    assert_eq!(purge.purged, vec![(1, 1)]);
+    assert_eq!(env.fake.file(&file).map(|f| f.size), Some(2));
+}
