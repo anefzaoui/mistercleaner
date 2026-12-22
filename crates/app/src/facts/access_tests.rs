@@ -142,3 +142,28 @@ impl Harness {
         format!("{:?}", self.nodes)
     }
 }
+
+/// Every private text of `p`.
+fn secrets(p: &Page) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in p.sections.iter().flat_map(|s| &s.items) {
+        match item {
+            Item::Row(r) if r.private && !r.missing => out.push(r.value.clone()),
+            Item::Row(_) => {}
+            Item::Chips(c) => {
+                let private = c.chips.iter().filter(|c| c.private);
+                out.extend(private.map(|c| c.text.clone()));
+            }
+            Item::Table(t) => {
+                for r in 0..t.rows.len() {
+                    for c in 0..t.columns.len() {
+                        if t.is_private(r, c) && t.missing(r, c).is_none() {
+                            out.push(t.rows[r][c].clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
