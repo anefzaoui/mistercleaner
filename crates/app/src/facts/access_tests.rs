@@ -241,3 +241,40 @@ fn the_tree_reads_from_top_to_bottom() {
     );
     assert!(order.is_sorted_by(|a, b| a.0 <= b.0), "{order:?}");
 }
+
+#[test]
+fn a_tables_rows_have_cells_with_their_columns_names() {
+    let h = Harness::new(mixed());
+    let (_, table) = h.named(Role::Table, "Slots");
+    assert_eq!(
+        (table.row_count(), table.column_count()),
+        (Some(2), Some(3))
+    );
+    let (_, row) = h.named(Role::Row, "Slot: 2, Size: 16 GB, Serial number: ID-s2");
+    let cells: Vec<&Node> = row.children().iter().map(|c| h.node(*c)).collect();
+    let names: Vec<_> = cells.iter().filter_map(|c| c.label()).collect();
+    assert_eq!(names, ["Slot: 2", "Size: 16 GB", "Serial number: ID-s2"]);
+    for (c, cell) in cells.iter().enumerate() {
+        assert_eq!(cell.role(), Role::Cell);
+        assert_eq!((cell.row_index(), cell.column_index()), (Some(0), Some(c)));
+    }
+    // An empty cell gives its reason, not its dash.
+    h.named(Role::Cell, "Size: Not reported by this PC's firmware");
+    h.named(
+        Role::Row,
+        "Slot: 1, Size: Not reported by this PC's firmware, Serial number: ID-s1",
+    );
+    // The headers come first, each with its explanation.
+    let first: Vec<Role> = table.children().iter().map(|c| h.node(*c).role()).collect();
+    assert_eq!(
+        first[..4],
+        [
+            Role::ColumnHeader,
+            Role::ColumnHeader,
+            Role::ColumnHeader,
+            Role::Row
+        ]
+    );
+    let size = h.named(Role::ColumnHeader, "Size").1;
+    assert_eq!(size.description(), Some("How much it holds."));
+}
