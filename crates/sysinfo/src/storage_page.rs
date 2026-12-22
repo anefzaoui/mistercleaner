@@ -6,14 +6,13 @@
 //! serials and ids, volume labels and mount folders. A section's title can't be
 //! hidden, so it never holds one.
 
-use crate::live::{self, DriveKind};
+use crate::fmt;
+use crate::live;
 use crate::model::*;
-use crate::os::{WmiError, bitlocker_text};
 use crate::pci;
 use crate::storage::*;
 use crate::storage_decode::{Attribute, Layout, Partition, PartitionKind, Rotation, Style};
 use crate::summary::{Got, TIMED_OUT};
-use crate::{fmt, summary};
 
 /// Sizes the page leaves unsaid: the gaps partition tools leave between partitions.
 const GAP: u64 = 2 << 20;
@@ -876,16 +875,8 @@ fn drive_section(d: &Drive, volumes: &[Volume]) -> Section {
     s
 }
 
-fn drive_kind(v: &Volume) -> DriveKind {
-    if v.device.removable {
-        DriveKind::Removable
-    } else {
-        DriveKind::Fixed
-    }
-}
-
 fn volume_icon(v: &Volume) -> String {
-    icon::volume(v.letter().unwrap_or(""), drive_kind(v))
+    icon::volume(v.letter().unwrap_or(""), v.kind())
 }
 
 /// "C:", or what a volume without a letter is: "Windows recovery on drive 0".
@@ -964,7 +955,7 @@ fn drive_row(d: &Drive) -> Row {
     Row::new(label, text).icon(drive_icon(d))
 }
 
-fn volume_section(v: &Volume, s: &Snapshot, drives: &[Drive]) -> Section {
+fn volume_section(v: &Volume, drives: &[Drive]) -> Section {
     let name = volume_name(v, drives);
     let title = match v.letter() {
         Some(l) if v.windows => format!("Volume {l} (Windows)"),
@@ -1047,21 +1038,6 @@ fn volume_section(v: &Volume, s: &Snapshot, drives: &[Drive]) -> Section {
             format!("drives {list} (one volume over several drives)")
         }
     }));
-    out = out.row(match (&s.bitlocker, v.letter()) {
-        _ if !s.elevated => Row::missing("BitLocker", Why::NeedsAdmin.text()),
-        (None, _) => Row::missing("BitLocker", summary::READING),
-        (Some(Err(WmiError::Missing)), _) => {
-            Row::missing("BitLocker", "not available on this edition of Windows")
-        }
-        (Some(Err(e)), _) => Row::missing("BitLocker", e.why()),
-        (Some(Ok(all)), letter) => match all
-            .iter()
-            .find(|e| letter.is_some() && e.letter.as_deref() == letter)
-        {
-            Some(e) => Row::new("BitLocker", bitlocker_text(e)),
-            None => Row::new("BitLocker", "can't be used on this volume"),
-        },
-    });
     out = out.row(
         fact("Needs a check", &v.dirty, |&d| {
             if d {
@@ -1134,7 +1110,7 @@ pub fn page(got: Got<'_, Snapshot>) -> Page {
             }
             sections.push(top);
             sections.extend(drives.iter().map(|d| drive_section(d, volumes)));
-            sections.extend(volumes.iter().map(|v| volume_section(v, s, drives)));
+            sections.extend(volumes.iter().map(|v| volume_section(v, drives)));
         }
     }
     Page {
