@@ -1108,22 +1108,266 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
         vec![(7, "Windows Update".to_owned()), (8, "other".to_owned())],
     ] {
         let e = listed_in_time(&before, 8, text, || Ok(list.clone()), wait, pause).unwrap_err();
-        assert_eq!(
-            (e.kind, e.detail.as_str()),
-            (ErrorKind::Other, RESTORE_POINT_NOT_LISTED)
-        );
+        assert_eq!(e.kind, ErrorKind::Other);
+        assert!(e.detail.starts_with(RESTORE_POINT_NOT_LISTED), "{e}");
     }
-    // The list unreadable: that error, as it is.
-    let e = listed_in_time(
-        &before,
+}
+
+/// While the snapshot is made on a slow disk, one read of the list can take longer than a WMI
+/// query is given: a read that timed out says nothing about the point, so the next look decides.
+#[test]
+fn a_restore_point_list_read_that_times_out_is_not_listed_yet() {
+    use super::listed_in_time;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let text = "Mister Cleaner: Test";
+    let mut looks = 0;
+    let mut pauses = 0;
+    let made = listed_in_time(
+        &[],
         8,
         text,
-        || Err(SysError::new(ErrorKind::AccessDenied, "denied")),
+        || {
+            looks += 1;
+            match looks {
+                1 | 3 => Err(WmiError::TimedOut),
+                2 => Ok(Vec::new()),
+                _ => Ok(vec![(8, text.to_owned())]),
+            }
+        },
+        Duration::from_secs(60),
+        || pauses += 1,
+    );
+    assert_eq!(made.map(|p| p.sequence), Ok(8));
+    assert_eq!((looks, pauses), (4, 3));
+}
+
+/// A list whose every read times out is given up on when the whole wait is over, as a point not
+/// listed in time; an error after a timed-out read still ends the wait.
+#[test]
+fn restore_point_list_reads_that_time_out_never_outlast_the_wait() {
+    use super::{RESTORE_POINT_NOT_LISTED, listed_in_time};
+    use mcl_sysinfo::os::WmiError;
+    use std::time::{Duration, Instant};
+    let wait = Duration::from_millis(60);
+    let mut looks = 0;
+    let started = Instant::now();
+    let e = listed_in_time(
+        &[],
+        8,
+        "Mister Cleaner: Test",
+        || {
+            looks += 1;
+            assert!(looks <= 100, "still looking after the wait");
+            std::thread::sleep(Duration::from_millis(10));
+            Err(WmiError::TimedOut)
+        },
         wait,
-        pause,
+        || {},
     )
     .unwrap_err();
-    assert_eq!(e.kind, ErrorKind::AccessDenied);
+    assert_eq!(e.kind, ErrorKind::Other);
+    assert!(e.detail.starts_with(RESTORE_POINT_NOT_LISTED), "{e}");
+    assert!(started.elapsed() >= wait, "gave up early");
+    // Timed out once, then refused: refused.
+    let mut looks = 0;
+    let e = listed_in_time(
+        &[],
+        8,
+        "Mister Cleaner: Test",
+        || {
+            looks += 1;
+            Err(if looks == 1 {
+                WmiError::TimedOut
+            } else {
+                WmiError::Denied
+            })
+        },
+        Duration::from_secs(60),
+        || {},
+    )
+    .unwrap_err();
+    assert!(e.detail.contains("access denied"), "{e}");
+    assert_eq!(looks, 2);
+}
+
+/// A list that can't be read fails the point at the first look, saying why: waiting wouldn't
+/// help.
+#[test]
+fn a_restore_point_list_that_cannot_be_read_fails_at_once() {
+    use super::listed_in_time;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let failed = 0x8004_1006_u32 as i32;
+    for (error, kind, code, detail) in [
+        (
+            WmiError::Missing,
+            ErrorKind::Unsupported,
+            None,
+            "no System Restore",
+        ),
+        (WmiError::Denied, ErrorKind::Other, None, "access denied"),
+        (
+            WmiError::Failed(failed),
+            ErrorKind::Other,
+            Some(i64::from(failed)),
+            "0x80041006",
+        ),
+    ] {
+        let mut looks = 0;
+        let e = listed_in_time(
+            &[],
+            8,
+            "Mister Cleaner: Test",
+            || {
+                looks += 1;
+                Err(error)
+            },
+            Duration::from_secs(60),
+            || panic!("waited after {error:?}"),
+        )
+        .unwrap_err();
+        assert_eq!((e.kind, e.code), (kind, code), "{e}");
+        assert!(e.detail.contains(detail), "{e}");
+        assert_eq!(looks, 1);
+    }
+}
+
+/// Windows drops a point whose helper has ended before its snapshot is done, so the helper stays
+/// longer than its point can be waited for: the whole wait, then two slow reads of the list (the
+/// one running as the wait ends and the last look after it).
+#[test]
+fn the_restore_point_helper_outlasts_the_wait_for_its_point() {
+    use super::{HELPER_LINGER, RESTORE_POINT_LISTED, SLOW_READ};
+    use std::time::Duration;
+    assert!(RESTORE_POINT_LISTED >= Duration::from_secs(10 * 60));
+    let longest = RESTORE_POINT_LISTED + 2 * SLOW_READ;
+    assert!(
+        HELPER_LINGER > longest,
+        "the helper stays {HELPER_LINGER:?}, its point is waited for up to {longest:?}"
+    );
+}
+
+/// A read that times out as the wait ends says nothing about the point: one more look decides,
+/// and only one. A list read in full as the wait ends needs none.
+#[test]
+fn a_restore_point_gets_one_last_look_after_a_read_that_timed_out() {
+    use super::{RESTORE_POINT_NOT_LISTED, listed_in_time};
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let text = "Mister Cleaner: Test";
+    // The wait is over by the end of the first read.
+    let look = |reads: Vec<Result<Vec<super::Point>, WmiError>>| {
+        let mut looks = 0;
+        let got = listed_in_time(
+            &[],
+            8,
+            text,
+            || {
+                looks += 1;
+                reads[looks - 1].clone()
+            },
+            Duration::ZERO,
+            || {},
+        );
+        (got.map(|p| p.sequence).map_err(|e| e.detail), looks)
+    };
+    let there = || Ok(vec![(8, text.to_owned())]);
+    let slow = || Err(WmiError::TimedOut);
+    assert_eq!(look(vec![slow(), there()]), (Ok(8), 2));
+    for (reads, looks) in [
+        (vec![slow(), slow(), there()], 2),
+        (vec![slow(), Ok(Vec::new()), there()], 2),
+        (vec![Ok(Vec::new()), there()], 1),
+    ] {
+        let (got, looked) = look(reads);
+        let why = got.expect_err("not listed in time");
+        assert!(why.starts_with(RESTORE_POINT_NOT_LISTED), "{why}");
+        assert_eq!(looked, looks);
+    }
+}
+
+/// The list from before the point is asked for, which a new point is told from: a read that times
+/// out is tried again for a while, anything else fails at once, and there is no going on without
+/// the list.
+#[test]
+fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
+    use super::listed_before;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let minute = Duration::from_secs(60);
+    let there = vec![(7, "Windows Update".to_owned())];
+    let mut looks = 0;
+    let got = listed_before(
+        || {
+            looks += 1;
+            if looks < 3 {
+                Err(WmiError::TimedOut)
+            } else {
+                Ok(there.clone())
+            }
+        },
+        minute,
+        || {},
+    );
+    assert_eq!(got, Ok(there.clone()));
+    assert_eq!(looks, 3);
+    // Timed out until its time is over: that error, never an empty list.
+    let mut looks = 0;
+    let e = listed_before(
+        || {
+            looks += 1;
+            assert!(looks <= 100, "still looking after its time");
+            std::thread::sleep(Duration::from_millis(10));
+            Err(WmiError::TimedOut)
+        },
+        Duration::from_millis(60),
+        || {},
+    )
+    .unwrap_err();
+    assert_eq!(e, super::list_error(WmiError::TimedOut));
+    assert!(looks > 1, "not tried again");
+    // Anything else: at once.
+    for error in [WmiError::Missing, WmiError::Denied, WmiError::Failed(5)] {
+        let e = listed_before(|| Err(error), minute, || panic!("waited after {error:?}"));
+        assert_eq!(e, Err(super::list_error(error)));
+    }
+}
+
+/// A new number not listed in time is named, so the journal says which point to look for.
+#[test]
+fn a_restore_point_not_listed_in_time_is_named() {
+    let e = super::listed_in_time(
+        &[],
+        8,
+        "Mister Cleaner: Test",
+        || Ok(Vec::new()),
+        std::time::Duration::ZERO,
+        || {},
+    )
+    .unwrap_err();
+    assert_eq!(
+        e.detail,
+        "Windows didn't list the restore point in time (its number: 8)"
+    );
+}
+
+/// What the log says of a wait's reads: how many, how many timed out, the longest.
+#[test]
+fn the_reads_of_the_restore_point_list_are_counted() {
+    use super::Reads;
+    use mcl_sysinfo::os::WmiError;
+    use std::time::Duration;
+    let mut reads = Reads::default();
+    assert_eq!(reads.read(|| Ok(Vec::new())), Ok(Vec::new()));
+    let slow = || {
+        std::thread::sleep(Duration::from_millis(20));
+        Err(WmiError::TimedOut)
+    };
+    assert_eq!(reads.read(slow), Err(WmiError::TimedOut));
+    assert_eq!(reads.read(|| Err(WmiError::Denied)), Err(WmiError::Denied));
+    assert_eq!((reads.count, reads.timed_out), (3, 1));
+    assert!(reads.longest >= Duration::from_millis(20), "{reads:?}");
 }
 
 #[test]

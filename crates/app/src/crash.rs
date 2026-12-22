@@ -810,7 +810,7 @@ mod tests {
     /// run). Ended when dropped. Its output stays open, so that the child can still write it.
     struct Idle {
         child: std::process::Child,
-        _out: std::io::BufReader<std::process::ChildStdout>,
+        _out: Option<std::io::BufReader<std::process::ChildStdout>>,
     }
 
     impl Idle {
@@ -825,18 +825,54 @@ mod tests {
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .expect("the idle child");
-            // Not dumped before it says it runs: a process Windows is still starting has no full
-            // list of modules yet, and a dump of it can fail. Most likely what a run under load
-            // once met: "the command length is incorrect" (ERROR_BAD_LENGTH) from the dump.
-            let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
+            let out = std::io::BufReader::new(child.stdout.take().expect("piped"));
+            // Held from here on, so that a panic below ends the child too.
+            let mut idle = Idle { child, _out: None };
+            // Not dumped before it says it runs: a process Windows is still starting loads its
+            // DLLs, and a dump fails when a DLL is loaded or unloaded while it is written
+            // (ERROR_BAD_LENGTH, "the command length is incorrect": #100).
+            idle._out = Some(until_ready(out, Duration::from_secs(60)).expect("the idle child"));
+            idle
+        }
+    }
+
+    /// Reads `out` up to [`IDLE_READY`]'s line and hands it back, or says why it can't: a child
+    /// that hangs before it says so fails its test after `limit`, not the whole run at its end.
+    fn until_ready<R: std::io::BufRead + Send + 'static>(
+        mut out: R,
+        limit: Duration,
+    ) -> Result<R, String> {
+        let read = move || {
             let mut line = String::new();
             while line.trim_end() != IDLE_READY {
                 line.clear();
-                let read = std::io::BufRead::read_line(&mut out, &mut line).expect("its output");
-                assert!(read > 0, "the idle child ended before it said it runs");
+                match out.read_line(&mut line) {
+                    Ok(0) => return Err("ended before it said it runs".to_string()),
+                    Ok(_) => {}
+                    Err(e) => return Err(format!("its output can't be read: {e}")),
+                }
             }
-            Idle { child, _out: out }
-        }
+            Ok(out)
+        };
+        let (told, ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || told.send(read()));
+        ready
+            .recv_timeout(limit)
+            .unwrap_or_else(|_| Err(format!("didn't say it runs within {limit:?}")))
+    }
+
+    #[test]
+    fn a_child_that_never_says_it_runs_is_not_waited_for() {
+        let limit = Duration::from_millis(50);
+        // Its output open and silent, as a hung child's.
+        let (silent, _held) = std::io::pipe().unwrap();
+        let hung = until_ready(std::io::BufReader::new(silent), limit);
+        assert!(hung.unwrap_err().contains("within 50ms"));
+        let ended = until_ready(&b"running 1 test\n"[..], Duration::from_secs(60));
+        assert!(ended.unwrap_err().contains("ended before"));
+        let text = format!("running 1 test\n{IDLE_READY}\nrest").leak();
+        let rest = until_ready(text.as_bytes(), Duration::from_secs(60));
+        assert_eq!(rest.unwrap(), b"rest");
     }
 
     impl Drop for Idle {

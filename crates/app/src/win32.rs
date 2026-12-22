@@ -2338,13 +2338,16 @@ mod wmi {
     }
 
     /// Runs `f` with COM started on this thread (a single-threaded apartment, as
-    /// [`super::with_com`] starts it). Everything COM made (interfaces, BSTRs, VARIANTs, and
+    /// [`super::with_com`] starts it), or in the multi-threaded COM the thread is already in:
+    /// everything asked for here works in both, and that COM is the caller's to end, after `f`.
+    /// Everything COM made (interfaces, BSTRs, VARIANTs, and
     /// `windows::core::Error`s, which hold the call's error object) is dropped inside `f`,
     /// before COM ends: only plain data ([`WmiError`], rows) leaves it. An error object
     /// released after `CoUninitialize` may call into an unloaded library. Not `with_com`
     /// itself: its answers must be `Copy` (#108), which a query's rows aren't, and its errors
     /// lose the HRESULT a [`WmiError`] keeps.
     fn on_com<T>(f: impl FnOnce() -> Result<T, WmiError>) -> Result<T, WmiError> {
+        use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
         use windows::Win32::System::Com::{
             COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
         };
@@ -2356,11 +2359,16 @@ mod wmi {
                 unsafe { CoUninitialize() };
             }
         }
-        // SAFETY: no arguments but the apartment's kind; balanced by `Com`.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }
-            .ok()
-            .map_err(fail)?;
-        let _com = Com;
+        // SAFETY: no arguments but the apartment's kind; balanced by `Com` when it succeeds.
+        let started =
+            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        // Refused because the thread is in multi-threaded COM: not counted, so not undone.
+        let _com = if started == RPC_E_CHANGED_MODE {
+            None
+        } else {
+            started.ok().map_err(fail)?;
+            Some(Com)
+        };
         f()
     }
 
@@ -7875,6 +7883,69 @@ mod tests {
             "{r:?}"
         );
         assert!(matches!(r.get("__RELPATH"), Some(Wmi::Text(_))), "{r:?}");
+    }
+
+    /// `f` on a thread of its own in multi-threaded COM, started and ended here. Whatever `f`
+    /// does, the thread must still be in it after: COM ended once too often would leave it.
+    pub(crate) fn on_multithreaded_com<T: Send + 'static>(
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        use windows::Win32::System::Com::{
+            APTTYPE, APTTYPE_MTA, APTTYPEQUALIFIER, APTTYPEQUALIFIER_NONE, COINIT_MULTITHREADED,
+            CoGetApartmentType, CoInitializeEx, CoUninitialize,
+        };
+        // An explicit one: a thread that never started COM may be in another thread's, with
+        // another qualifier.
+        fn multithreaded() -> bool {
+            let mut kind = APTTYPE::default();
+            let mut how = APTTYPEQUALIFIER::default();
+            // SAFETY: both locals receive the answer.
+            unsafe { CoGetApartmentType(&mut kind, &mut how) }.is_ok()
+                && kind == APTTYPE_MTA
+                && how == APTTYPEQUALIFIER_NONE
+        }
+        std::thread::spawn(move || {
+            // SAFETY: no reserved pointer; balanced below, on this thread.
+            unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+            assert!(multithreaded());
+            let got = f();
+            assert!(
+                multithreaded(),
+                "COM was ended on a thread that still uses it"
+            );
+            // SAFETY: balances the start above; everything `f` made of COM's is gone.
+            unsafe { CoUninitialize() };
+            got
+        })
+        .join()
+        .expect("no panic")
+    }
+
+    /// On a thread already in multi-threaded COM (a caller's own), a query, a method and an
+    /// error answer as on any other, and leave the thread's COM as they found it. Three rounds:
+    /// an end too many, or a COM object kept past it, would crash a later one.
+    #[test]
+    fn wmi_answers_on_a_thread_in_multithreaded_com() {
+        use mcl_sysinfo::os::{Wmi, WmiError};
+        for _ in 0..3 {
+            let (rows, owner, missing) = on_multithreaded_com(|| {
+                let path = format!("Win32_Process.Handle=\"{}\"", std::process::id());
+                (
+                    wmi::query(
+                        r"root\cimv2",
+                        "SELECT BuildNumber FROM Win32_OperatingSystem",
+                    ),
+                    wmi::call(r"root\cimv2", &path, "GetOwner"),
+                    wmi::query(r"root\cimv2", "SELECT * FROM Win32_NoSuchClassForMcl"),
+                )
+            });
+            let rows = rows.expect("Win32_OperatingSystem answers");
+            assert_eq!(rows.len(), 1);
+            assert!(matches!(rows[0].get("BuildNumber"), Some(Wmi::Text(_))));
+            let owner = owner.expect("GetOwner answers");
+            assert_eq!(owner.get("ReturnValue"), Some(&Wmi::Int(0)));
+            assert_eq!(missing, Err(WmiError::Missing));
+        }
     }
 
     /// Registry values become what they hold, by their type; a value too short for its type
