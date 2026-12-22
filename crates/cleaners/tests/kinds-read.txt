@@ -410,7 +410,25 @@ d2304a36a61df430 winapp2/CCleaner Browser Web Storage
 2c5ebe4c53119081 winapp2/Cent Browser Web Browsing Cookies
 fef28854558abb35 winapp2/Cent Browser Web Browsing Session
 9261ffd36f9d2c94 winapp2/Cent Browser Web Storage
+3eae10ba2c179671 winapp2/Chromium Autofill Data & Search Engine Preferences
+581607f9418266c7 winapp2/Chromium Autoplay Preferences
+698d815221550464 winapp2/Chromium Bookmark Backups
+389bbdbf1639ece8 winapp2/Chromium Bookmark Favicons
+d40c47fa749a4ce1 winapp2/Chromium Caches
+25385ca0d74aa38e winapp2/Chromium DRM Data
+126dac16567e6e28 winapp2/Chromium Default App Handlers
+8755f0dc0e26cc30 winapp2/Chromium Download History
+de1072fa892a1085 winapp2/Chromium Extension Cookies
+31731c2dfcc9a642 winapp2/Chromium Pinned Tabs
+348b97cdecf8ff46 winapp2/Chromium Privacy Sandbox
+f8c4f4281762a632 winapp2/Chromium Progressive Web Apps
+6c2bb1f7a8fdfccf winapp2/Chromium Saved Usernames & Passwords
+487a0a6d7e481bf0 winapp2/Chromium Security & Threat Detection
+39828342e9b66ba7 winapp2/Chromium Shopping Insights
+92afa6605a7b92a4 winapp2/Chromium Sync Data
+dc44c66910fd341e winapp2/Chromium Telemetry
 37767a5f13ed4d95 winapp2/Chromium Web Browsing Cookies
+62c34392f23e22d4 winapp2/Chromium Web Browsing History
 e25d23bf143313c7 winapp2/Chromium Web Browsing Session
 27aa0bc4e1d5dbb2 winapp2/Chromium Web Storage
 9590c568a086e8c0 winapp2/Clementine

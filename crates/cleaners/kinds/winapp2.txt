@@ -807,3 +807,24 @@ Pale Moon Saved Usernames & Passwords = loses: Every password saved in the brows
 Pale Moon Website Permissions = loses: The permissions and the zoom you chose for each website go.
 Pale Moon Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
 Pale Moon Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Chromium: the same files as Chrome, in its own profile.
+[winapp2]
+Chromium Autoplay Preferences = safe
+Chromium Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Chromium Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Chromium Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Chromium Default App Handlers = loses: The apps you chose for opening links go.
+Chromium Download History = loses: Downloads that aren't finished may have to start again.
+Chromium DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Chromium Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Chromium Pinned Tabs = loses: Your pinned tabs may go.
+Chromium Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Chromium Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Chromium Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Chromium Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Chromium Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Chromium Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Chromium Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Chromium Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Chromium Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

@@ -756,26 +756,8 @@ Christmas Adventure: Candy Storm
 Christmas Griddlers 2014
 Christmas Wonderland
 Chroma Squad
-Chromium Autofill Data & Search Engine Preferences
-Chromium Autoplay Preferences
-Chromium Bookmark Backups
-Chromium Bookmark Favicons
-Chromium Caches
-Chromium DRM Data
-Chromium Default App Handlers
-Chromium Download History
 Chromium Embedded Framework
-Chromium Extension Cookies
-Chromium Pinned Tabs
-Chromium Privacy Sandbox
-Chromium Progressive Web Apps
-Chromium Saved Usernames & Passwords
-Chromium Security & Threat Detection
-Chromium Shopping Insights
 Chromium Storage Quota Manager
-Chromium Sync Data
-Chromium Telemetry
-Chromium Web Browsing History
 Chronos Atomic Clock Synchronizer
 Chuzzle Deluxe
 Cinema Tycoon
