@@ -284,7 +284,7 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Mister Cleaner")
+        .with_title(title(elevated()))
         .with_icon(Arc::new(window_icon()))
         .with_inner_size([size[0] * zoom, size[1] * zoom])
         .with_min_inner_size([min[0] * zoom, min[1] * zoom]);
@@ -323,6 +323,23 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     #[cfg(windows)]
     crash::clean_exit();
     (result, Some(instance))
+}
+
+/// The window's title: a copy started as administrator says so in front, as Windows' own command
+/// windows do, so that it can be told from a normal one beside it.
+fn title(elevated: bool) -> &'static str {
+    match elevated {
+        true => "Administrator: Mister Cleaner",
+        false => "Mister Cleaner",
+    }
+}
+
+fn elevated() -> bool {
+    #[cfg(windows)]
+    let elevated = win32::is_elevated() == Some(true);
+    #[cfg(not(windows))]
+    let elevated = false;
+    elevated
 }
 
 /// The crash report this start offers, and whether one waits (the last section isn't reopened

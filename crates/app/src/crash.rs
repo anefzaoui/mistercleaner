@@ -105,7 +105,7 @@ pub fn start(data: &Path, dark: bool) -> bool {
 
 /// The session's description for the report.
 fn session(dark: bool) -> Session {
-    let install = if mcl_ipc::portable_dir().is_some() {
+    let install = if mcl_ipc::is_portable() {
         "A portable copy"
     } else if cfg!(debug_assertions) {
         "Built from source (debug)"

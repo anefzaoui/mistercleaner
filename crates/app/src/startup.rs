@@ -7,7 +7,9 @@ use std::sync::OnceLock;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::prefs::{Carried, Prefs};
+#[cfg(windows)]
+use crate::prefs::PersonsFile;
+use crate::prefs::Prefs;
 
 /// How long the end waits for the log's last lines (a disk that holds them longer loses them).
 pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
@@ -15,13 +17,12 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 /// First of all, this program is held for the run (`win32::own`, #124). Then, before anything asks
 /// for the data folder: every folder mcl-ipc makes from now on (the data
 /// folder, a portable copy's `data` folder, the log's folder) gets the access rule of
-/// `win32::make_private_dir` (the Administrators and the system; this account, to read only when
-/// elevated); a link on the way is passed when an administrator made it and keeps it
+/// `win32::make_private_dir` (the Administrators and the system; this account too, unless this copy
+/// is elevated); a link on the way is passed when an administrator made it and keeps it
 /// (`win32::link_kept_by_admin`: a profile moved to another disk); and the data folder is held
 /// for the run once taken (`win32::hold_dir`: it can't be moved away and replaced, and an
 /// elevated copy takes only a folder the user's unelevated programs neither made nor can change).
-/// An elevated copy sets aside a profile's folder refused only for that
-/// (`win32::set_aside_dir`), and makes the place new. The profile's places are fixed places in the
+/// An elevated copy keeps its data in the administrators' folder ([`elevated_place`]). The profile's places are fixed places in the
 /// profile folder the machine's list of profiles gives (`win32::profile_dir`), not the account's
 /// known folders, which its unelevated programs can point anywhere (#83).
 pub fn harden() {
@@ -33,9 +34,23 @@ pub fn harden() {
         mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
         mcl_ipc::set_folder_hold(crate::win32::hold_dir);
         if crate::win32::is_elevated() == Some(true) {
-            mcl_ipc::set_folder_set_aside(crate::win32::set_aside_dir);
+            mcl_ipc::set_elevated_place(elevated_place);
         }
     }
+}
+
+/// Where a copy started as administrator keeps this account's settings, log and crash reports
+/// (#177): its folder in the administrators' folder, which no other program can read or change. A
+/// test copy with a profile folder of its own (`MCL_PROFILE_DIR`) has it there, and leaves this
+/// computer's alone.
+#[cfg(windows)]
+fn elevated_place() -> Result<std::path::PathBuf, String> {
+    if let Some(profile) = mcl_ipc::test_profile_dir() {
+        return Ok(profile.join("Administrator"));
+    }
+    let home = crate::win32::admin_home::of_this_run()?;
+    let sid = crate::win32::user_sid().ok_or("this account's SID wasn't given")?;
+    Ok(home.account(&sid))
 }
 
 /// What a run that keeps the window starts with: its log ([`begin_log`]), and the staging files of
@@ -50,13 +65,14 @@ pub fn begin(alone: Option<&str>) -> (Option<std::path::PathBuf>, Option<JoinHan
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
 /// command over writes none). Its folder is made and checked as the data folder is, never through
 /// a link. Then the first lines: the version, Windows, elevation; why places were passed over for
-/// the data folder, and a folder set aside;
+/// the data folder;
 /// where it is (the home folder shows as `~`, by its real path too) and whether it was made now;
 /// why this copy runs without single instance (`alone`), if it does.
 ///
 /// With no data folder, or none the log can go in, this run's log goes to a folder of its own in
 /// the temporary folder ([`fallback_dir`]), and its first lines say why: a windowed program has no
-/// console to say it on. With no log at all, the app runs on without one.
+/// console to say it on. With no log at all, the app runs on without one; so does a copy started as
+/// administrator, whose log goes nowhere else (the bar says it: `Prefs::open`).
 fn begin_log(alone: Option<&str>) {
     let data = mcl_ipc::data_dir();
     let started = match &data {
@@ -67,6 +83,10 @@ fn begin_log(alone: Option<&str>) {
     };
     let without = match started {
         Ok(()) => None,
+        Err(why) if mcl_ipc::in_elevated_place() => {
+            eprintln!("no log: {why}");
+            return;
+        }
         Err(why) => {
             let fallback = fallback_dir();
             let started = mcl_ipc::take_dir(&fallback)
@@ -87,15 +107,6 @@ fn begin_log(alone: Option<&str>) {
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
     }
-    let set_aside = mcl_ipc::data_dir_set_aside();
-    for s in &set_aside {
-        tracing::warn!(
-            "data folder: {} set aside as {}: it wasn't Mister Cleaner's own (made, or open to \
-             change, by a program that wasn't elevated); a new one is made in its place",
-            s.was.display(),
-            s.now.display()
-        );
-    }
     if let Some((why, fallback)) = &without {
         tracing::warn!("{why}: this run's log is in {} instead", fallback.display());
     }
@@ -114,18 +125,32 @@ fn begin_log(alone: Option<&str>) {
     }
     let kind = if mcl_ipc::portable_dir().is_some() {
         "portable"
+    } else if mcl_ipc::in_elevated_place() {
+        "the administrators'"
     } else {
         "this copy's"
     };
-    let made = made_now(mcl_ipc::data_dir_made(), &data, &set_aside);
+    let made = made_now(mcl_ipc::data_dir_made());
     tracing::info!("data folder ({kind}): {}{made}", data.display());
 }
 
-/// The options this start begins with: the saved ones ([`Prefs::open`]), or those of a folder set
-/// aside ([`carry_over`]), and the note a set-aside left, in the bar.
+/// The options this start begins with: the saved ones ([`Prefs::open`]), and in a copy started as
+/// administrator the person's for those it has none of ([`Prefs::follow`]); and the note its first
+/// start leaves, in the bar.
 pub fn options(instance: &crate::instance::Instance) -> Prefs {
     let mut prefs = Prefs::open(instance);
-    carry_over(&mut prefs);
+    #[cfg(windows)]
+    if mcl_ipc::in_elevated_place() {
+        let (from, file) = persons_settings();
+        let from = from.map_or(String::new(), |dir| format!(" in {}", dir.display()));
+        tracing::info!("the person's own options{from}: {}", prefs.follow(&file));
+        if mcl_ipc::data_dir_made()
+            && let Some(data) = mcl_ipc::data_dir()
+            && let Err(e) = leave_note(&data, &elevated_note(&data))
+        {
+            tracing::warn!("the note for the window can't be written ({e})");
+        }
+    }
     // Not where it couldn't be closed for good: a copy that may write in the folder shows it.
     if let Some(text) = note_to_show().filter(|_| !instance.denied()) {
         prefs.bar.put(crate::notice::Notice {
@@ -138,67 +163,61 @@ pub fn options(instance: &crate::instance::Instance) -> Prefs {
     prefs
 }
 
-/// The settings of the folders this start set aside, what does no harm of them taken over by
-/// `prefs` (#177); and the note that says so, left in the new data folder for the window.
-fn carry_over(prefs: &mut Prefs) {
-    let set_aside = mcl_ipc::data_dir_set_aside();
-    let (false, Some(data)) = (set_aside.is_empty(), mcl_ipc::data_dir()) else {
-        return;
-    };
-    let note: String = set_aside
-        .iter()
-        .map(|s| {
-            let carried = prefs.carry_over(&s.settings);
-            tracing::info!("settings of {}: {carried:?}", s.now.display());
-            set_aside_note(s, &carried)
+/// The person's settings file, from the first of their own copy's places that has one, and that
+/// place. One that is there and can't be used ends the search: the next place's would be older.
+#[cfg(windows)]
+fn persons_settings() -> (Option<std::path::PathBuf>, PersonsFile) {
+    let name = <mcl_settings::Settings as mcl_settings::Document>::FILE;
+    mcl_ipc::person_places()
+        .into_iter()
+        .map(|dir| {
+            let file = crate::win32::persons_file(&dir, name);
+            (Some(dir), file)
         })
-        .collect();
-    if let Err(e) = leave_note(&data, &note) {
-        tracing::warn!("the note for the window can't be written ({e})");
-    }
+        .find(|(_, file)| *file != PersonsFile::None)
+        .unwrap_or((None, PersonsFile::None))
 }
 
-/// The note a set-aside leaves in the new data folder for the window to show (#73), as text.
-const NOTE: &str = "set-aside.txt";
+/// A note for the window, in the data folder: shown at each start until the person closes it.
+const NOTE: &str = "note.txt";
 
-/// What the person is told when a profile's folder was set aside: why, what became of its settings
-/// (`carried`), where it is now, and that nothing else of it is used.
-fn set_aside_note(s: &mcl_ipc::SetAside, carried: &Carried) -> String {
-    let mut settings = String::new();
-    match carried {
-        Carried::None => {}
-        Carried::Kept => settings = " The options already in the new one are in use.".to_owned(),
-        Carried::Left(why) => {
-            settings = format!(
-                " Your options couldn't be carried over ({why}), so they are back to their defaults."
-            );
-        }
-        Carried::Over {
-            what,
-            updates_on,
-            others,
-        } => {
-            if let Some((last, first)) = what.split_last() {
-                let (list, were) = match first {
-                    [] => (last.to_string(), "was"),
-                    _ => (format!("{} and {last}", first.join(", ")), "were"),
-                };
-                settings = format!(" Your {list} {were} carried over.");
-            }
-            if *updates_on {
-                settings.push_str(" Checking for updates is on again.");
-            }
-            if *others {
-                settings.push_str(" Your other options are back to their defaults.");
-            }
-        }
+/// What the person is told at the first start as administrator, whose folder is `data`.
+#[cfg(windows)]
+fn elevated_note(data: &std::path::Path) -> String {
+    let left = match mcl_ipc::test_profile_dir() {
+        None => crate::win32::admin_home::of_this_run()
+            .ok()
+            .and_then(|home| home.refused()),
+        Some(_) => None,
+    };
+    note_text(
+        data,
+        left.map(|(dir, _)| dir.as_path()),
+        mcl_ipc::is_portable(),
+    )
+}
+
+/// [`elevated_note`]'s text: `left`, the folder that isn't used any more; and whether this is a
+/// `portable` copy.
+#[cfg(windows)]
+fn note_text(data: &std::path::Path, left: Option<&std::path::Path>, portable: bool) -> String {
+    let mut text = String::new();
+    if let Some(left) = left {
+        text = format!(
+            "Other programs could change the folder Mister Cleaner used as administrator until now, {}. \
+             Nothing in it is used any more, and the options you had changed there are your own \
+             again. ",
+            left.display()
+        );
     }
-    format!(
-        "Programs without administrator rights could change Mister Cleaner's folder {}, so a new one \
-         took its place.{settings} The old folder is now {}, and nothing else in it is used: remove \
-         it once you no longer need it.\r\n",
-        s.was.display(),
-        s.now.display()
+    text += "Mister Cleaner runs as administrator. It then keeps its options, log and crash reports in a \
+             folder only administrators can open";
+    if portable {
+        text += ", not beside this portable copy";
+    }
+    text + &format!(
+        ": {}. Your own options are used until you change them here.\r\n",
+        data.display()
     )
 }
 
@@ -207,7 +226,7 @@ fn leave_note(data: &std::path::Path, note: &str) -> std::io::Result<()> {
     mcl_ipc::private_write(&data.join(NOTE), note.as_bytes())
 }
 
-/// The note a set-aside left in the data folder for the window, if one waits: shown in the bar
+/// The note left in the data folder for the window, if one waits: shown in the bar
 /// above the section (notice.rs) at each start until the person closes it ([`note_shown`]).
 fn note_to_show() -> Option<String> {
     note_in(&mcl_ipc::data_dir()?)
@@ -355,19 +374,13 @@ pub fn end() {
     mcl_crash::logs::flush(LOG_AT_THE_END);
 }
 
-/// What the log adds to the data folder's line when this run made it (`made`): why there was
-/// none before, the old one set aside when it stood at `data` (the folder as it was taken: its
-/// final path, while the place may be written another way). Nothing when it was there.
-fn made_now(made: bool, data: &std::path::Path, set_aside: &[mcl_ipc::SetAside]) -> &'static str {
-    let real = |p: &std::path::Path| std::fs::canonicalize(p).ok();
-    let here =
-        |was: &std::path::Path| was == data || real(was).is_some_and(|w| Some(w) == real(data));
-    if !made {
-        ""
-    } else if set_aside.iter().any(|s| here(&s.was)) {
-        ", made new now: the old one was set aside (see above)"
-    } else {
-        ", made now (there was none: a first start, or it was renamed or removed since the last run)"
+/// What the log adds to the data folder's line when this run made it (`made`).
+fn made_now(made: bool) -> &'static str {
+    match made {
+        true => {
+            ", made now (there was none: a first start, or it was renamed or removed since the last run)"
+        }
+        false => "",
     }
 }
 
@@ -466,29 +479,23 @@ mod tests {
     /// Set for [`a_start_with_settings`]: the folder's rules are [`made_up_folder_rules`].
     #[cfg(windows)]
     const MADE_UP: &str = "MCL_TEST_FOLDER_RULES";
-    /// A folder with this file in it is refused by them, and set aside.
+
+    /// What [`made_up_folder_rules`] makes of this start: `1`, or [`ELEVATED`].
     #[cfg(windows)]
-    const THEIRS: &str = "made-by-another-program";
+    const ELEVATED: &str = "elevated";
 
     /// Rules for the data folder that don't look at who runs the test, in place of [`harden`]'s
-    /// (the first set counts): one with [`THEIRS`] in it is refused and set aside, as an elevated
-    /// copy does with a folder other programs could change; any other is taken.
+    /// (the first set counts): any folder is taken; and with [`ELEVATED`] the start has the place of
+    /// a copy started as administrator, or can't have it when a file is there.
     #[cfg(windows)]
     fn made_up_folder_rules() {
         assert!(mcl_ipc::set_folder_hold(|dir| {
-            if dir.join(THEIRS).exists() {
-                return Err("another program made it".to_owned().into());
-            }
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             Ok(dir.to_owned())
         }));
-        assert!(mcl_ipc::set_folder_set_aside(|dir| {
-            let now = dir.with_extension("refused-1");
-            std::fs::rename(dir, &now).map_err(|e| e.to_string())?;
-            let old = std::fs::read(now.join("settings.json")).map_err(|e| e.to_string())?;
-            let settings = mcl_ipc::OldFile::Read(old.into());
-            Ok(mcl_ipc::Aside { now, settings })
-        }));
+        if std::env::var_os(MADE_UP).is_some_and(|v| v == ELEVATED) {
+            assert!(mcl_ipc::set_elevated_place(elevated_place));
+        }
     }
 
     /// [`a_start_with_settings`] run with `env`, its temporary folder `temp`: what it said.
@@ -513,34 +520,86 @@ mod tests {
     }
 
     const SAVED: &str = r#"{ "version": 1, "theme": "dark", "last_section": "registry", "check_updates_at_start": false }"#;
-    const SET_ASIDE: &str = "@@BAR:Programs without administrator rights";
+    const NOTED: &str = "@@BAR:Mister Cleaner runs as administrator. It then keeps";
 
-    /// The start takes the options over from the folder it sets aside, and says so. With made-up
-    /// rules for the folder, so that this runs without an administrator's rights too.
+    /// Every file under `dir`, and what is in it.
     #[cfg(windows)]
-    #[test]
-    fn a_start_carries_the_options_over_from_a_folder_it_sets_aside() {
-        let tmp = tempfile::tempdir().unwrap();
-        let profile = tmp.path().join("profile");
-        let data = profile.join(r"AppData\Roaming").join(mcl_ipc::FOLDER);
-        std::fs::create_dir_all(&data).unwrap();
-        std::fs::write(data.join("settings.json"), SAVED).unwrap();
-        std::fs::write(data.join(THEIRS), b"").unwrap();
-        let rules = std::path::Path::new("1");
-        for start in 1..=2 {
-            let said = start_with_settings(
-                tmp.path(),
-                &[("MCL_PROFILE_DIR", &profile), (MADE_UP, rules)],
-            );
-            assert!(said.contains("@@THEME:Some(Dark)"), "start {start}: {said}");
-            assert!(said.contains(r#"@@SECTION:Some("registry")"#), "{said}");
-            assert!(said.contains(SET_ASIDE), "until it is closed: {said}");
-            assert!(said.contains("were carried over"), "{said}");
+    fn all(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut all = Vec::new();
+        for e in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+            match e.is_dir() {
+                true => all.extend(self::all(&e)),
+                false => all.push((e.clone(), std::fs::read(&e).unwrap())),
+            }
         }
+        all.sort();
+        all
     }
 
-    /// A start in a folder it may only read, as an elevated copy leaves it to the others: the
-    /// options saved there are used and the bar says how to keep changes; the set-aside note and
+    /// Starts as administrator beside a person's own copy: their options are used, changed ones too,
+    /// nothing of theirs is touched, and the note is shown until it is closed. With made-up rules
+    /// for the folder, so that this runs without an administrator's rights too.
+    #[cfg(windows)]
+    #[test]
+    fn a_start_as_administrator_uses_the_persons_options_and_touches_nothing_of_theirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        let roaming = profile.join(r"AppData\Roaming");
+        let theirs = roaming.join(mcl_ipc::FOLDER);
+        let own = profile.join("Administrator");
+        std::fs::create_dir_all(&theirs).unwrap();
+        let start = || {
+            let env = [
+                ("MCL_PROFILE_DIR", &*profile),
+                (MADE_UP, std::path::Path::new(ELEVATED)),
+            ];
+            let before = all(&roaming);
+            let said = start_with_settings(tmp.path(), &env);
+            assert_eq!(all(&roaming), before, "{said}");
+            said
+        };
+        let said = start();
+        assert!(said.contains("@@THEME:None"), "none saved yet: {said}");
+        assert!(said.contains(NOTED), "{said}");
+        std::fs::write(theirs.join("settings.json"), SAVED).unwrap();
+        let said = start();
+        assert!(said.contains("@@THEME:Some(Dark)"), "{said}");
+        assert!(said.contains(r#"@@SECTION:Some("registry")"#), "{said}");
+        assert!(said.contains(NOTED), "until it is closed: {said}");
+        std::fs::write(theirs.join("settings.json"), SAVED.replace("dark", "light")).unwrap();
+        remove_note(&own);
+        let said = start();
+        assert!(said.contains("@@THEME:Some(Light)"), "{said}");
+        assert!(!said.contains("@@BAR:"), "{said}");
+        assert!(own.join(r"logs\mcl.log").is_file());
+        assert!(!own.join("settings.json").exists(), "nothing picked here");
+    }
+
+    /// A start as administrator that can't have its place: no other is used, not the person's
+    /// folder nor the temporary one, their options are, and the bar says it.
+    #[cfg(windows)]
+    #[test]
+    fn a_start_as_administrator_without_its_place_uses_no_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        let theirs = profile.join(r"AppData\Roaming").join(mcl_ipc::FOLDER);
+        std::fs::create_dir_all(&theirs).unwrap();
+        std::fs::write(theirs.join("settings.json"), SAVED).unwrap();
+        std::fs::write(profile.join("Administrator"), "in its place").unwrap();
+        let before = all(tmp.path());
+        let env = [
+            ("MCL_PROFILE_DIR", &*profile),
+            (MADE_UP, std::path::Path::new(ELEVATED)),
+        ];
+        let said = start_with_settings(tmp.path(), &env);
+        assert!(said.contains("@@THEME:Some(Dark)"), "{said}");
+        assert!(said.contains("can't have the folder"), "{said}");
+        assert_eq!(said.matches("@@BAR:").count(), 1, "{said}");
+        assert_eq!(all(tmp.path()), before);
+    }
+
+    /// A start in a folder it may only read: the
+    /// options saved there are used and the bar says how to keep changes; the note and
     /// the crash report wait for a copy that can close them for good. Nothing in it changes.
     #[cfg(windows)]
     #[test]
@@ -561,7 +620,7 @@ mod tests {
         let crashes = mcl_crash::report::crashes_dir(&data);
         std::fs::create_dir_all(&crashes).unwrap();
         std::fs::write(data.join("settings.json"), SAVED).unwrap();
-        std::fs::write(data.join(NOTE), "Programs without administrator rights").unwrap();
+        std::fs::write(data.join(NOTE), &NOTED[6..]).unwrap();
         let report = "2026-12-17_09-41-07-panic.txt";
         std::fs::write(crashes.join(report), "Description: x\n").unwrap();
         // No file and no folder may be added (Everyone, S-1-1-0): an administrator's copy neither.
@@ -584,26 +643,11 @@ mod tests {
         icacls(&data, &["/remove:d", "*S-1-1-0"]);
         assert!(kept, "the folder takes no file");
 
-        let elevated = crate::win32::is_elevated() == Some(true);
-        tell(match elevated {
-            true => "a read-only folder: elevated, the options' part not checked",
-            false => "a read-only folder: not elevated, all of it checked",
-        });
-        if elevated {
-            // Not this copy's case: an administrator's copy that can't write has another reason.
-            assert!(
-                said.contains("@@BAR:Mister Cleaner can't use its data"),
-                "{said}"
-            );
-        } else {
-            assert!(said.contains("@@THEME:Some(Dark)"), "{said}");
-            assert!(said.contains(r#"@@SECTION:Some("registry")"#), "{said}");
-            let developers = cfg!(any(debug_assertions, feature = "dev"));
-            assert_eq!(said.contains("with MCL_DATA_DIR"), developers, "{said}");
-            assert_eq!(said.contains("Run as administrator"), !developers, "{said}");
-        }
+        assert!(said.contains("@@THEME:Some(Dark)"), "{said}");
+        assert!(said.contains(r#"@@SECTION:Some("registry")"#), "{said}");
+        assert!(said.contains("may only read its folder"), "{said}");
         assert_eq!(said.matches("@@BAR:").count(), 1, "{said}");
-        assert!(!said.contains(SET_ASIDE), "{said}");
+        assert!(!said.contains(NOTED), "{said}");
         assert!(said.contains("@@REPORT:false true"), "one waits: {said}");
         let names = |dir: &std::path::Path| {
             let entries = std::fs::read_dir(dir).unwrap();
@@ -613,8 +657,8 @@ mod tests {
         };
         // Asked of Windows, not assumed: where the rule keeps folders out too, nothing is added; where
         // it doesn't, the log goes in its folder there, as at any start, and nothing else.
-        let kept_as_it_was = ["crashes", "set-aside.txt", "settings.json"];
-        let with_the_log = ["crashes", "logs", "set-aside.txt", "settings.json"];
+        let kept_as_it_was = ["crashes", "note.txt", "settings.json"];
+        let with_the_log = ["crashes", "logs", "note.txt", "settings.json"];
         tell(match folders {
             true => "a read-only folder: NOT CHECKED here, this process may add folders to it",
             false => "a read-only folder: checked, nothing can be added and nothing was",
@@ -628,12 +672,12 @@ mod tests {
         assert_eq!(left, SAVED);
     }
 
-    /// The whole way (#177), in a made-up profile: a data folder a normal start made, then two more
-    /// starts. An elevated run (CI's) sets it aside once and carries the options over; one that
-    /// isn't uses the folder as it is. Either way the options are the person's, at both starts.
+    /// The same with the real rules (#177): a data folder a normal start made, then two more starts.
+    /// An elevated run (CI's) has its own place, which the account's programs can't open, and leaves
+    /// theirs as it is; one that isn't uses theirs. Either way the options are the person's.
     #[cfg(windows)]
     #[test]
-    fn an_elevated_start_keeps_the_options_of_a_normal_one() {
+    fn an_elevated_start_uses_the_options_of_a_normal_one() {
         let tmp = tempfile::tempdir().unwrap();
         let profile = tmp.path().join("profile");
         let roaming = profile.join(r"AppData\Roaming");
@@ -645,25 +689,27 @@ mod tests {
         });
         let elevated = crate::win32::is_elevated() == Some(true);
         tell(match elevated {
-            true => "a real set-aside ran: elevated, the options carried over",
-            false => "no real set-aside ran: not elevated, the folder used as it is",
+            true => "a real start as administrator ran, in a place of its own",
+            false => "no real start as administrator ran: not elevated, the folder used as it is",
         });
-        let aside = roaming.join(format!("{}.refused-1", mcl_ipc::FOLDER));
+        let own = profile.join("Administrator");
         for start in 1..=2 {
             let said = start_with_settings(tmp.path(), &[("MCL_PROFILE_DIR", &profile)]);
             assert!(said.contains("@@THEME:Some(Dark)"), "start {start}: {said}");
             assert!(said.contains(r#"@@SECTION:Some("registry")"#), "{said}");
-            assert_eq!(said.contains(SET_ASIDE), elevated, "{said}");
-            let updates = "Checking for updates is on again";
-            assert_eq!(said.contains(updates), elevated, "{said}");
-            assert_eq!(aside.is_dir(), elevated);
-            let left = std::fs::read_to_string(match elevated {
-                true => aside.join("settings.json"),
-                false => data.join("settings.json"),
-            });
-            assert_eq!(left.unwrap(), SAVED, "the old file is as it was");
-            let folders = std::fs::read_dir(&roaming).unwrap().count();
-            assert_eq!(folders, if elevated { 2 } else { 1 });
+            assert_eq!(said.contains(NOTED), elevated, "{said}");
+            assert_eq!(own.is_dir(), elevated);
+            let left = std::fs::read_to_string(data.join("settings.json"));
+            assert_eq!(left.unwrap(), SAVED, "theirs is as it was");
+            assert_eq!(std::fs::read_dir(&roaming).unwrap().count(), 1);
+            if elevated {
+                assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1);
+                let log = own.join(r"logs\mcl.log");
+                assert!(log.is_file());
+                crate::win32::as_unelevated(|| {
+                    assert!(std::fs::read_dir(&own).is_err() && std::fs::read(&log).is_err());
+                });
+            }
         }
     }
 
@@ -804,120 +850,24 @@ mod tests {
         assert!(data.join(".b.4711-0.craft_tmp").exists());
     }
 
-    /// A set-aside leaves the window a note in the new data folder: where the old folder is now,
-    /// and what became of its settings; none waits when nothing was set aside.
+    /// The note says where the folder is and whose options are used; a portable copy's that it isn't
+    /// beside it; and which folder was left. Closed, it is gone.
+    #[cfg(windows)]
     #[test]
-    fn a_set_aside_leaves_a_note_for_the_window() {
+    fn the_note_of_a_first_start_as_administrator() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(note_in(tmp.path()), None);
-        let was = tmp.path().join("MisterCleaner");
-        let now = tmp.path().join("MisterCleaner.refused-1");
-        let set_aside = mcl_ipc::SetAside {
-            was: was.clone(),
-            now: now.clone(),
-            settings: mcl_ipc::OldFile::None,
-        };
-        let over = |what: &[&'static str], updates_on, others| Carried::Over {
-            what: what.to_vec(),
-            updates_on,
-            others,
-        };
-        let updates = "Checking for updates is on again.";
-        let others = "other options are back to their defaults";
-        for (carried, says, never) in [
-            (
-                over(&["theme", "language", "last section"], true, true),
-                &[
-                    "Your theme, language and last section were carried over.",
-                    updates,
-                    others,
-                ][..],
-                &[][..],
-            ),
-            (
-                over(&["theme", "last section"], false, false),
-                &["Your theme and last section were carried over."],
-                &[updates, others],
-            ),
-            (
-                over(&["theme"], false, false),
-                &["Your theme was carried over."],
-                &[updates, others],
-            ),
-            (
-                over(&[], true, false),
-                &[updates],
-                &["carried over", others],
-            ),
-            (
-                over(&[], false, true),
-                &[others],
-                &["carried over", updates],
-            ),
-            (
-                Carried::Left("the file is damaged".into()),
-                &["couldn't be carried over (the file is damaged)", "defaults"],
-                &[updates],
-            ),
-            (
-                Carried::Kept,
-                &["The options already in the new one are in use."],
-                &["carried over", "defaults", updates],
-            ),
-            (Carried::None, &[], &["carried over", "defaults", updates]),
-        ] {
-            leave_note(tmp.path(), &set_aside_note(&set_aside, &carried)).unwrap();
-            let note = note_in(tmp.path()).unwrap();
-            let paths = [&was, &now].map(|p| p.display().to_string());
-            let used = ["nothing else in it is used".to_owned()];
-            let says = says.iter().map(|s| s.to_string());
-            for s in says.chain(paths).chain(used) {
-                assert!(note.contains(&s), "{s}: {note}");
-            }
-            for s in never {
-                assert!(!note.contains(s), "{s}: {note}");
-            }
+        let old = std::path::Path::new(r"C:\x\old");
+        let beside = "not beside this portable copy";
+        for (left, portable) in [(None, false), (None, true), (Some(old), false)] {
+            let text = note_text(tmp.path(), left, portable);
+            assert!(text.contains(&tmp.path().display().to_string()), "{text}");
+            assert!(text.contains("Your own options are used"), "{text}");
+            assert_eq!(text.contains(beside), portable, "{text}");
+            assert_eq!(text.contains(r"C:\x\old"), left.is_some(), "{text}");
+            leave_note(tmp.path(), &text).unwrap();
+            assert_eq!(note_in(tmp.path()).unwrap(), text);
         }
-        // Closed in the window: not shown at the next start.
         remove_note(tmp.path());
         assert_eq!(note_in(tmp.path()), None);
-    }
-
-    /// A data folder made in place of one set aside says so, not that there was none; one made
-    /// with nothing set aside (or set aside elsewhere) says there was none; one found says nothing.
-    #[test]
-    fn a_folder_made_after_a_set_aside_says_why() {
-        let data = std::path::Path::new(r"E:\x\MisterCleaner");
-        let aside = |was: &str| mcl_ipc::SetAside {
-            was: was.into(),
-            now: r"E:\x\MisterCleaner.refused-1".into(),
-            settings: mcl_ipc::OldFile::None,
-        };
-        let here = made_now(true, data, &[aside(r"E:\x\MisterCleaner")]);
-        assert!(here.contains("the old one was set aside"), "{here}");
-        assert!(!here.contains("there was none"), "{here}");
-        for set_aside in [vec![], vec![aside(r"E:\y\MisterCleaner")]] {
-            let none = made_now(true, data, &set_aside);
-            assert!(none.contains("there was none"), "{none}");
-        }
-        assert_eq!(made_now(false, data, &[aside(r"E:\x\MisterCleaner")]), "");
-    }
-
-    /// The data folder as it was taken (its final path, `\\?\` and all) is told to be the place
-    /// set aside however that place was written.
-    #[test]
-    fn a_set_aside_place_is_known_by_its_held_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        let was = tmp.path().join("MisterCleaner");
-        std::fs::create_dir(&was).unwrap();
-        let held = std::fs::canonicalize(&was).unwrap();
-        assert_ne!(held, was);
-        let set_aside = [mcl_ipc::SetAside {
-            was,
-            now: tmp.path().join("MisterCleaner.refused-1"),
-            settings: mcl_ipc::OldFile::None,
-        }];
-        let made = made_now(true, &held, &set_aside);
-        assert!(made.contains("the old one was set aside"), "{made}");
     }
 }

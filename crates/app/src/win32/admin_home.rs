@@ -15,9 +15,6 @@
 //!   nothing in it is touched: a new one is made, and the old name stays written down as an earlier
 //!   one.
 //! - [`find`], in any copy: where they are, the earlier ones too. It judges and makes nothing.
-//!
-//! No copy takes it yet: the change engine isn't used by the app so far, and an elevated copy's own
-//! settings move there next (#177). Only the tests do, and every copy asks where it is.
 
 use super::changes::{Rules, Win32System, make_new, program_data, secure_folder};
 use mcl_changes::{ErrorKind, RegKey, RegRoot, RegValue, System};
@@ -42,11 +39,14 @@ pub struct AdminHome {
 }
 
 impl AdminHome {
+    // For the tests, and the change engine once the app uses it.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn dir(&self) -> &Path {
         &self.dir
     }
 
     /// The change engine's folder in it. Not made here: the engine makes and checks its own.
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn changes(&self) -> PathBuf {
         self.dir.join("changes")
     }
@@ -83,6 +83,12 @@ pub fn take() -> Result<AdminHome, String> {
     }
     let _one_at_a_time = Turn::wait(r"Global\MisterCleaner.AdminFolder", &[], TURN);
     take_in(&Rules::default(), &Record::real(), &mut new_name)
+}
+
+/// The folder of this run, taken once and held until the app ends; or why there is none.
+pub fn of_this_run() -> Result<&'static AdminHome, String> {
+    static HOME: std::sync::OnceLock<Result<AdminHome, String>> = std::sync::OnceLock::new();
+    HOME.get_or_init(take).as_ref().map_err(Clone::clone)
 }
 
 /// Where the administrators' folders are.
