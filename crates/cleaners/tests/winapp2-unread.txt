@@ -27,9 +27,7 @@
 1Browser Storage Quota Manager
 1Browser Sync Data
 1Browser Telemetry
-1Browser Web Browsing Cookies
 1Browser Web Browsing History
-1Browser Web Browsing Session
 3 Stars of Destiny
 32bit Web Browser
 360 Internet Security
@@ -51,11 +49,8 @@
 360 Secure Browser Storage Quota Manager
 360 Secure Browser Sync Data
 360 Secure Browser Telemetry
-360 Secure Browser Web Browsing Cookies
 360 Secure Browser Web Browsing History
 360 Secure Browser Web Browsing History Backups
-360 Secure Browser Web Browsing Session
-360 Secure Browser Web Storage
 3DMark
 3SwitcheD
 3delite Filesystem Dialogs Library
@@ -119,10 +114,7 @@ AOL Shield Shopping Insights
 AOL Shield Storage Quota Manager
 AOL Shield Sync Data
 AOL Shield Telemetry
-AOL Shield Web Browsing Cookies
 AOL Shield Web Browsing History
-AOL Shield Web Browsing Session
-AOL Shield Web Storage
 AOMEI Backupper
 AOMEI Cloner
 AOMEI FastRecovery
@@ -165,10 +157,7 @@ AVG Secure Browser Shopping Insights
 AVG Secure Browser Storage Quota Manager
 AVG Secure Browser Sync Data
 AVG Secure Browser Telemetry
-AVG Secure Browser Web Browsing Cookies
 AVG Secure Browser Web Browsing History
-AVG Secure Browser Web Browsing Session
-AVG Secure Browser Web Storage
 AVIcodec
 AVS Audio Converter
 AVS Audio Editor
@@ -307,7 +296,6 @@ Aimersoft DRM Media Converter
 Aimersoft Video Converter
 Aimersoft Video Editor
 AirBuccaneers
-AirDC++
 AirStrike 3D
 Aiseesoft Burnova
 Aiseesoft Media Converter Ultimate
@@ -437,10 +425,7 @@ Arc Shopping Insights
 Arc Storage Quota Manager
 Arc Sync Data
 Arc Telemetry
-Arc Web Browsing Cookies
 Arc Web Browsing History
-Arc Web Browsing Session
-Arc Web Storage
 ArcGIS ArcMap
 Arcane Worlds
 Arduino LLC Arduino IDE
@@ -456,10 +441,7 @@ ArtisBrowser Caches
 ArtisBrowser Privacy Sandbox
 ArtisBrowser Saved Usernames & Passwords
 ArtisBrowser Synced Tabs
-ArtisBrowser Web Browsing Cookies
-ArtisBrowser Web Browsing Session
 ArtisBrowser Web Browsing Session Backups
-ArtisBrowser Web Storage
 ArtisBrowser Website Permissions
 Ashampoo 3D CAD
 Ashampoo AI Filter
@@ -543,10 +525,7 @@ Avast Secure Browser Shopping Insights
 Avast Secure Browser Storage Quota Manager
 Avast Secure Browser Sync Data
 Avast Secure Browser Telemetry
-Avast Secure Browser Web Browsing Cookies
 Avast Secure Browser Web Browsing History
-Avast Secure Browser Web Browsing Session
-Avast Secure Browser Web Storage
 Avi-Mux GUI
 Avid
 Avidemux
@@ -571,10 +550,7 @@ Avira Secure Browser Shopping Insights
 Avira Secure Browser Storage Quota Manager
 Avira Secure Browser Sync Data
 Avira Secure Browser Telemetry
-Avira Secure Browser Web Browsing Cookies
 Avira Secure Browser Web Browsing History
-Avira Secure Browser Web Browsing Session
-Avira Secure Browser Web Storage
 Avira System Speedup
 AxCrypt
 Axialis CursorWorkshop
@@ -603,10 +579,7 @@ Basilisk Caches
 Basilisk Privacy Sandbox
 Basilisk Saved Usernames & Passwords
 Basilisk Synced Tabs
-Basilisk Web Browsing Cookies
-Basilisk Web Browsing Session
 Basilisk Web Browsing Session Backups
-Basilisk Web Storage
 Basilisk Website Permissions
 Batman: Arkham Asylum
 Batman: Arkham City
@@ -681,9 +654,7 @@ Brave Origin Shopping Insights
 Brave Origin Storage Quota Manager
 Brave Origin Sync Data
 Brave Origin Telemetry
-Brave Origin Web Browsing Cookies
 Brave Origin Web Browsing History
-Brave Origin Web Browsing Session
 Brave Pinned Tabs
 Brave Privacy Sandbox
 Brave Progressive Web Apps
@@ -693,9 +664,7 @@ Brave Shopping Insights
 Brave Storage Quota Manager
 Brave Sync Data
 Brave Telemetry
-Brave Web Browsing Cookies
 Brave Web Browsing History
-Brave Web Browsing Session
 Bree AI
 BreeZip
 Breevy
@@ -716,10 +685,7 @@ BriskBard Shopping Insights
 BriskBard Storage Quota Manager
 BriskBard Sync Data
 BriskBard Telemetry
-BriskBard Web Browsing Cookies
 BriskBard Web Browsing History
-BriskBard Web Browsing Session
-BriskBard Web Storage
 Broadcom Wireless LAN Driver
 Broforce
 Brother P-touch
@@ -743,10 +709,7 @@ BrowserOS Shopping Insights
 BrowserOS Storage Quota Manager
 BrowserOS Sync Data
 BrowserOS Telemetry
-BrowserOS Web Browsing Cookies
 BrowserOS Web Browsing History
-BrowserOS Web Browsing Session
-BrowserOS Web Storage
 Bugsplat
 Bulk Image Downloader
 Bullzip PDF Printer
@@ -778,10 +741,7 @@ CCleaner Browser Shopping Insights
 CCleaner Browser Storage Quota Manager
 CCleaner Browser Sync Data
 CCleaner Browser Telemetry
-CCleaner Browser Web Browsing Cookies
 CCleaner Browser Web Browsing History
-CCleaner Browser Web Browsing Session
-CCleaner Browser Web Storage
 CD-R Diagnostic
 CDBurnerXP
 CDex
@@ -828,10 +788,7 @@ Cent Browser Shopping Insights
 Cent Browser Storage Quota Manager
 Cent Browser Sync Data
 Cent Browser Telemetry
-Cent Browser Web Browsing Cookies
 Cent Browser Web Browsing History
-Cent Browser Web Browsing Session
-Cent Browser Web Storage
 Centarsia
 Ceville
 Chameleon
@@ -869,10 +826,7 @@ Chromium Shopping Insights
 Chromium Storage Quota Manager
 Chromium Sync Data
 Chromium Telemetry
-Chromium Web Browsing Cookies
 Chromium Web Browsing History
-Chromium Web Browsing Session
-Chromium Web Storage
 Chronos Atomic Clock Synchronizer
 Chuzzle Deluxe
 Cinema Tycoon
@@ -924,10 +878,7 @@ Coc Coc Shopping Insights
 Coc Coc Storage Quota Manager
 Coc Coc Sync Data
 Coc Coc Telemetry
-Coc Coc Web Browsing Cookies
 Coc Coc Web Browsing History
-Coc Coc Web Browsing Session
-Coc Coc Web Storage
 Cocosenor System Tuner
 CodeGear RAD Studio 2009
 CodeMeter
@@ -955,10 +906,7 @@ Comet Shopping Insights
 Comet Storage Quota Manager
 Comet Sync Data
 Comet Telemetry
-Comet Web Browsing Cookies
 Comet Web Browsing History
-Comet Web Browsing Session
-Comet Web Storage
 Comfort Keys Pro
 ComicRack
 Command Line Shell
@@ -983,10 +931,7 @@ Comodo Dragon Shopping Insights
 Comodo Dragon Storage Quota Manager
 Comodo Dragon Sync Data
 Comodo Dragon Telemetry
-Comodo Dragon Web Browsing Cookies
 Comodo Dragon Web Browsing History
-Comodo Dragon Web Browsing Session
-Comodo Dragon Web Storage
 Comodo GeekBuddy
 Comodo System Utilities
 Company of Heroes
@@ -1041,13 +986,9 @@ Cromite Shopping Insights
 Cromite Storage Quota Manager
 Cromite Sync Data
 Cromite Telemetry
-Cromite Web Browsing Cookies
 Cromite Web Browsing History
-Cromite Web Browsing Session
-Cromite Web Storage
 Crusader Kings
 CrypTool 2
-Crypt of the NecroDancer
 Crysis
 CrystalDiskInfo
 Cult of the Lamb
@@ -1235,10 +1176,7 @@ DuckDuckGo Shopping Insights
 DuckDuckGo Storage Quota Manager
 DuckDuckGo Sync Data
 DuckDuckGo Telemetry
-DuckDuckGo Web Browsing Cookies
 DuckDuckGo Web Browsing History
-DuckDuckGo Web Browsing Session
-DuckDuckGo Web Storage
 DuckieTV
 Duke Nukem 3D
 Dungeon Siege
@@ -1300,10 +1238,7 @@ Ecosia Browser Shopping Insights
 Ecosia Browser Storage Quota Manager
 Ecosia Browser Sync Data
 Ecosia Browser Telemetry
-Ecosia Browser Web Browsing Cookies
 Ecosia Browser Web Browsing History
-Ecosia Browser Web Browsing Session
-Ecosia Browser Web Storage
 Edna & Harvey: Harvey's New Eyes
 EffeTech HTTP Sniffer
 Effective File Search
@@ -1349,10 +1284,7 @@ Epic Privacy Browser Shopping Insights
 Epic Privacy Browser Storage Quota Manager
 Epic Privacy Browser Sync Data
 Epic Privacy Browser Telemetry
-Epic Privacy Browser Web Browsing Cookies
 Epic Privacy Browser Web Browsing History
-Epic Privacy Browser Web Browsing Session
-Epic Privacy Browser Web Storage
 Epson
 Eraser
 Erosion
@@ -1449,10 +1381,7 @@ FlashPeak SlimJet Shopping Insights
 FlashPeak SlimJet Storage Quota Manager
 FlashPeak SlimJet Sync Data
 FlashPeak SlimJet Telemetry
-FlashPeak SlimJet Web Browsing Cookies
 FlashPeak SlimJet Web Browsing History
-FlashPeak SlimJet Web Browsing Session
-FlashPeak SlimJet Web Storage
 Flashpoint Launcher
 FlipBooks
 Floorp Autocomplete History
@@ -1463,10 +1392,7 @@ Floorp Caches
 Floorp Privacy Sandbox
 Floorp Saved Usernames & Passwords
 Floorp Synced Tabs
-Floorp Web Browsing Cookies
-Floorp Web Browsing Session
 Floorp Web Browsing Session Backups
-Floorp Web Storage
 Floorp Website Permissions
 FocusOn Image Viewer
 FocusOn Renamer
@@ -1531,7 +1457,6 @@ Gadu-Gadu
 Gainedge Better Explorer
 Gainedge Better Explorer Open Tabs
 Gainedge Better Explorer Saved Tabs
-Gajim
 Game Maker
 Game-Cloner
 GameAnalyics
@@ -1565,10 +1490,7 @@ Genspark Browser Shopping Insights
 Genspark Browser Storage Quota Manager
 Genspark Browser Sync Data
 Genspark Browser Telemetry
-Genspark Browser Web Browsing Cookies
 Genspark Browser Web Browsing History
-Genspark Browser Web Browsing Session
-Genspark Browser Web Storage
 Genymobile
 GeoVid Video Avatar
 GetDiz
@@ -1593,10 +1515,7 @@ Ghost Browser Shopping Insights
 Ghost Browser Storage Quota Manager
 Ghost Browser Sync Data
 Ghost Browser Telemetry
-Ghost Browser Web Browsing Cookies
 Ghost Browser Web Browsing History
-Ghost Browser Web Browsing Session
-Ghost Browser Web Storage
 GhostMouse
 Ghostbuster
 GigaTribe
@@ -1636,10 +1555,7 @@ Google Chrome Shopping Insights
 Google Chrome Storage Quota Manager
 Google Chrome Sync Data
 Google Chrome Telemetry
-Google Chrome Web Browsing Cookies
 Google Chrome Web Browsing History
-Google Chrome Web Browsing Session
-Google Chrome Web Storage
 Google Drive
 Google Earth
 Google Quick Share
@@ -1710,10 +1626,7 @@ Helium Shopping Insights
 Helium Storage Quota Manager
 Helium Sync Data
 Helium Telemetry
-Helium Web Browsing Cookies
 Helium Web Browsing History
-Helium Web Browsing Session
-Helium Web Storage
 Heroes of Hammerwatch
 Heroes of a Broken Land
 Heroes of the Storm
@@ -1773,12 +1686,8 @@ IceCat Caches
 IceCat Privacy Sandbox
 IceCat Saved Usernames & Passwords
 IceCat Synced Tabs
-IceCat Web Browsing Cookies
-IceCat Web Browsing Session
 IceCat Web Browsing Session Backups
-IceCat Web Storage
 IceCat Website Permissions
-IceChat
 Icecream Screen Recorder
 Icewind Dale
 IcoFX
@@ -1851,13 +1760,9 @@ Iridium Shopping Insights
 Iridium Storage Quota Manager
 Iridium Sync Data
 Iridium Telemetry
-Iridium Web Browsing Cookies
 Iridium Web Browsing History
-Iridium Web Browsing Session
-Iridium Web Storage
 IsoBuster
 It Takes Two
-JAJC
 JDownloader
 JDownloader Backups
 JOSM
@@ -1886,10 +1791,7 @@ Jatter Shopping Insights
 Jatter Storage Quota Manager
 Jatter Sync Data
 Jatter Telemetry
-Jatter Web Browsing Cookies
 Jatter Web Browsing History
-Jatter Web Browsing Session
-Jatter Web Storage
 JavaRa
 Javelin PDF Reader
 Jellyfin Media Player
@@ -1986,10 +1888,7 @@ LibreWolf Caches
 LibreWolf Privacy Sandbox
 LibreWolf Saved Usernames & Passwords
 LibreWolf Synced Tabs
-LibreWolf Web Browsing Cookies
-LibreWolf Web Browsing Session
 LibreWolf Web Browsing Session Backups
-LibreWolf Web Storage
 LibreWolf Website Permissions
 LightScribe
 LightShot
@@ -2031,7 +1930,6 @@ Lunascape Phoebe Privacy Sandbox
 Lunascape Phoebe Storage Quota Manager
 Lunascape Phoebe Telemetry
 Lunascape Phoebe Web Browsing History
-Lunascape Phoebe Web Storage
 Lupinho.Net Hardlink
 Lynx Web Browser
 Lyrik
@@ -2104,10 +2002,7 @@ Maxthon Shopping Insights
 Maxthon Storage Quota Manager
 Maxthon Sync Data
 Maxthon Telemetry
-Maxthon Web Browsing Cookies
 Maxthon Web Browsing History
-Maxthon Web Browsing Session
-Maxthon Web Storage
 McAfee
 McAfee Real Protect
 McAfee Safe Connect
@@ -2130,10 +2025,7 @@ Mercury Caches
 Mercury Privacy Sandbox
 Mercury Saved Usernames & Passwords
 Mercury Synced Tabs
-Mercury Web Browsing Cookies
-Mercury Web Browsing Session
 Mercury Web Browsing Session Backups
-Mercury Web Storage
 Mercury Website Permissions
 Messenger for Desktop
 MetaTrader
@@ -2186,10 +2078,7 @@ Microsoft Edge Shopping Insights
 Microsoft Edge Storage Quota Manager
 Microsoft Edge Sync Data
 Microsoft Edge Telemetry
-Microsoft Edge Web Browsing Cookies
 Microsoft Edge Web Browsing History
-Microsoft Edge Web Browsing Session
-Microsoft Edge Web Storage
 Microsoft Expression Encoder
 Microsoft Expression Web
 Microsoft Flight Simulator X
@@ -2208,7 +2097,6 @@ Microsoft NuGet Package Cache
 Microsoft Office
 Microsoft Office Unsaved Files
 Microsoft OneDrive
-Microsoft OneNote
 Microsoft Orca
 Microsoft Outlook
 Microsoft Paint 3D
@@ -2281,10 +2169,7 @@ Midori Caches
 Midori Privacy Sandbox
 Midori Saved Usernames & Passwords
 Midori Synced Tabs
-Midori Web Browsing Cookies
-Midori Web Browsing Session
 Midori Web Browsing Session Backups
-Midori Web Storage
 Midori Website Permissions
 MindGems Audio Dedupe
 MindGems Easy Web Gallery Builder
@@ -2308,7 +2193,6 @@ ModelPort Object Importer for ArchiCAD
 Molotov.tv
 MonAlbumPhoto
 Monkey's Audio
-MonoSnap
 Monster Prom
 Moon Hunters
 Moonlight Game Streaming
@@ -2333,10 +2217,7 @@ Mozilla Firefox Caches
 Mozilla Firefox Privacy Sandbox
 Mozilla Firefox Saved Usernames & Passwords
 Mozilla Firefox Synced Tabs
-Mozilla Firefox Web Browsing Cookies
-Mozilla Firefox Web Browsing Session
 Mozilla Firefox Web Browsing Session Backups
-Mozilla Firefox Web Storage
 Mozilla Firefox Website Permissions
 Mp3Rocket
 Mp3tag
@@ -2351,17 +2232,13 @@ Mullvad Privacy Sandbox
 Mullvad Saved Usernames & Passwords
 Mullvad Synced Tabs
 Mullvad VPN
-Mullvad Web Browsing Cookies
-Mullvad Web Browsing Session
 Mullvad Web Browsing Session Backups
-Mullvad Web Storage
 Mullvad Website Permissions
 Multi Commander
 Multi Password Recovery
 Multi-Edit 2008
 MultiHasher
 MultiView Inpaint
-Mumble
 Murder, She Wrote
 Muse Group Muse Hub
 MuseScore
@@ -2390,10 +2267,7 @@ Mypal Caches
 Mypal Privacy Sandbox
 Mypal Saved Usernames & Passwords
 Mypal Synced Tabs
-Mypal Web Browsing Cookies
-Mypal Web Browsing Session
 Mypal Web Browsing Session Backups
-Mypal Web Storage
 Mypal Website Permissions
 Myst
 NAVER Whale Autofill Data & Search Engine Preferences
@@ -2414,10 +2288,7 @@ NAVER Whale Shopping Insights
 NAVER Whale Storage Quota Manager
 NAVER Whale Sync Data
 NAVER Whale Telemetry
-NAVER Whale Web Browsing Cookies
 NAVER Whale Web Browsing History
-NAVER Whale Web Browsing Session
-NAVER Whale Web Storage
 NCH Software BroadWave Streaming Audio
 NCH Software Express Burn
 NCH Software Express Points
@@ -2518,10 +2389,7 @@ Norton Neo Shopping Insights
 Norton Neo Storage Quota Manager
 Norton Neo Sync Data
 Norton Neo Telemetry
-Norton Neo Web Browsing Cookies
 Norton Neo Web Browsing History
-Norton Neo Web Browsing Session
-Norton Neo Web Storage
 Norton Online Backup
 Norton Power Eraser
 Norton Secure Browser Autofill Data & Search Engine Preferences
@@ -2542,10 +2410,7 @@ Norton Secure Browser Shopping Insights
 Norton Secure Browser Storage Quota Manager
 Norton Secure Browser Sync Data
 Norton Secure Browser Telemetry
-Norton Secure Browser Web Browsing Cookies
 Norton Secure Browser Web Browsing History
-Norton Secure Browser Web Browsing Session
-Norton Secure Browser Web Storage
 Norton Secure VPN
 Norton Utilities
 Notepad++
@@ -2620,10 +2485,7 @@ Opera GX Shopping Insights
 Opera GX Storage Quota Manager
 Opera GX Sync Data
 Opera GX Telemetry
-Opera GX Web Browsing Cookies
 Opera GX Web Browsing History
-Opera GX Web Browsing Session
-Opera GX Web Storage
 Opera Preferences Backups
 Opera Privacy Sandbox
 Opera Progressive Web Apps
@@ -2633,10 +2495,7 @@ Opera Shopping Insights
 Opera Storage Quota Manager
 Opera Sync Data
 Opera Telemetry
-Opera Web Browsing Cookies
 Opera Web Browsing History
-Opera Web Browsing Session
-Opera Web Storage
 OptimumLink
 Oracle Java
 Oracle VirtualBox
@@ -2686,10 +2545,7 @@ Pale Moon Caches
 Pale Moon Privacy Sandbox
 Pale Moon Saved Usernames & Passwords
 Pale Moon Synced Tabs
-Pale Moon Web Browsing Cookies
-Pale Moon Web Browsing Session
 Pale Moon Web Browsing Session Backups
-Pale Moon Web Storage
 Pale Moon Website Permissions
 Palia
 Panasonic HD Writer
@@ -2830,10 +2686,7 @@ QQBrowser Shopping Insights
 QQBrowser Storage Quota Manager
 QQBrowser Sync Data
 QQBrowser Telemetry
-QQBrowser Web Browsing Cookies
 QQBrowser Web Browsing History
-QQBrowser Web Browsing Session
-QQBrowser Web Storage
 QTTabBar
 QTranslate
 Qiqqa
@@ -2998,10 +2851,7 @@ Samsung Internet Shopping Insights
 Samsung Internet Storage Quota Manager
 Samsung Internet Sync Data
 Samsung Internet Telemetry
-Samsung Internet Web Browsing Cookies
 Samsung Internet Web Browsing History
-Samsung Internet Web Browsing Session
-Samsung Internet Web Storage
 Samsung Kies
 Samsung Knox Matrix
 Samsung Link Sharing
@@ -3051,10 +2901,7 @@ SeaMonkey Caches
 SeaMonkey Privacy Sandbox
 SeaMonkey Saved Usernames & Passwords
 SeaMonkey Synced Tabs
-SeaMonkey Web Browsing Cookies
-SeaMonkey Web Browsing Session
 SeaMonkey Web Browsing Session Backups
-SeaMonkey Web Storage
 SeaMonkey Website Permissions
 Seagate Dashboard
 Seagate Premium Recovery Suite
@@ -3108,10 +2955,7 @@ Shift Shopping Insights
 Shift Storage Quota Manager
 Shift Sync Data
 Shift Telemetry
-Shift Web Browsing Cookies
 Shift Web Browsing History
-Shift Web Browsing Session
-Shift Web Storage
 Shogun2
 ShooterGame
 ShortKeys
@@ -3139,10 +2983,7 @@ Sigma Shopping Insights
 Sigma Storage Quota Manager
 Sigma Sync Data
 Sigma Telemetry
-Sigma Web Browsing Cookies
 Sigma Web Browsing History
-Sigma Web Browsing Session
-Sigma Web Storage
 SignKorea
 Signal Messenger
 Silent Hunter III
@@ -3174,11 +3015,8 @@ Sleipnir Shopping Insights
 Sleipnir Storage Quota Manager
 Sleipnir Sync Data
 Sleipnir Telemetry
-Sleipnir Web Browsing Cookies
 Sleipnir Web Browsing History
-Sleipnir Web Browsing Session
 Sleipnir Web Browsing Session Backups
-Sleipnir Web Storage
 Slender: The Arrival
 Slim PDF Reader
 Smart Explorer
@@ -3302,7 +3140,6 @@ SumatraPDF
 Sundered
 SuniSoft Registry Clean Expert
 SuperEasy Software Driver Updater
-SuperMP3Download
 SuperSync
 SuperWinMenu
 Superliminal
@@ -3324,10 +3161,7 @@ Supermium Shopping Insights
 Supermium Storage Quota Manager
 Supermium Sync Data
 Supermium Telemetry
-Supermium Web Browsing Cookies
 Supermium Web Browsing History
-Supermium Web Browsing Session
-Supermium Web Storage
 Superstar Racing
 Surfshark VPN
 SuuntoLink
@@ -3441,10 +3275,7 @@ Thorium Shopping Insights
 Thorium Storage Quota Manager
 Thorium Sync Data
 Thorium Telemetry
-Thorium Web Browsing Cookies
 Thorium Web Browsing History
-Thorium Web Browsing Session
-Thorium Web Storage
 ThumbsPlus
 Thunderbird Autocomplete History
 Thunderbird Autofill Data
@@ -3454,10 +3285,7 @@ Thunderbird Caches
 Thunderbird Privacy Sandbox
 Thunderbird Saved Usernames & Passwords
 Thunderbird Synced Tabs
-Thunderbird Web Browsing Cookies
-Thunderbird Web Browsing Session
 Thunderbird Web Browsing Session Backups
-Thunderbird Web Storage
 Thunderbird Website Permissions
 TightVNC
 TikiOne Steam Cleaner
@@ -3544,10 +3372,7 @@ UC Shopping Insights
 UC Storage Quota Manager
 UC Sync Data
 UC Telemetry
-UC Web Browsing Cookies
 UC Web Browsing History
-UC Web Browsing Session
-UC Web Storage
 UMPlayer
 UPX Shell
 USB Disk Security
@@ -3573,10 +3398,7 @@ Ulaa Shopping Insights
 Ulaa Storage Quota Manager
 Ulaa Sync Data
 Ulaa Telemetry
-Ulaa Web Browsing Cookies
 Ulaa Web Browsing History
-Ulaa Web Browsing Session
-Ulaa Web Storage
 UltraCompare
 UltraDefrag
 UltraEdit
@@ -3656,10 +3478,7 @@ Vivaldi Shopping Insights
 Vivaldi Storage Quota Manager
 Vivaldi Sync Data
 Vivaldi Telemetry
-Vivaldi Web Browsing Cookies
 Vivaldi Web Browsing History
-Vivaldi Web Browsing Session
-Vivaldi Web Storage
 Vizzed Retro Game Room
 Vodafone
 VoiCenter
@@ -3688,10 +3507,7 @@ Waterfox Caches
 Waterfox Privacy Sandbox
 Waterfox Saved Usernames & Passwords
 Waterfox Synced Tabs
-Waterfox Web Browsing Cookies
-Waterfox Web Browsing Session
 Waterfox Web Browsing Session Backups
-Waterfox Web Storage
 Waterfox Website Permissions
 Watto Studios Game Extractor
 Wave Systems Corp
@@ -3713,10 +3529,7 @@ Wavebox Shopping Insights
 Wavebox Storage Quota Manager
 Wavebox Sync Data
 Wavebox Telemetry
-Wavebox Web Browsing Cookies
 Wavebox Web Browsing History
-Wavebox Web Browsing Session
-Wavebox Web Storage
 Waves Audio
 Wavosaur
 Weather Watcher Live
@@ -3786,7 +3599,6 @@ Windows Mail and Calendar
 Windows Media Extensions
 Windows Media Player
 Windows Metafile Viewer
-Windows Notepad
 Windows Notifications
 Windows Package Manager
 Windows Password Reset Audit
@@ -3898,10 +3710,7 @@ Yandex Shopping Insights
 Yandex Storage Quota Manager
 Yandex Sync Data
 Yandex Telemetry
-Yandex Web Browsing Cookies
 Yandex Web Browsing History
-Yandex Web Browsing Session
-Yandex Web Storage
 YouTube-DL
 YouTubeByClick
 Z-VSScopy
@@ -3915,10 +3724,7 @@ Zen Caches
 Zen Privacy Sandbox
 Zen Saved Usernames & Passwords
 Zen Synced Tabs
-Zen Web Browsing Cookies
-Zen Web Browsing Session
 Zen Web Browsing Session Backups
-Zen Web Storage
 Zen Website Permissions
 Zend Studio
 ZipGenius
@@ -3977,7 +3783,6 @@ mRemoteNG
 mpv
 nLite
 nProtect Online Security
-neXBC
 osu!
 pgAdmin
 phase-6

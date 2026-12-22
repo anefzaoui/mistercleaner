@@ -213,8 +213,20 @@ fn ways_back_are_not_offered() {
 fn a_persons_own_files_are_not_offered() {
     let defs = definitions();
     for id in [
-        "winapp2/Trillian",
-        "winapp2/SecondLife",
+        "winapp2/Windows Notepad",
+        "winapp2/Microsoft OneNote",
+        "winapp2/Notepad++ - Session",
+        "winapp2/Sublime Text Session",
+        "winapp2/iZotope RX 2",
+        "winapp2/IceChat",
+        "winapp2/JAJC",
+        "winapp2/Gajim",
+        "winapp2/AirDC++",
+        "winapp2/Mumble",
+        "winapp2/neXBC",
+        "winapp2/SuperMP3Download",
+        "winapp2/Zoom",
+        "winapp2/Plex Media Server",
         "winapp2/Tencent QQ",
         "winapp2/Snagit",
         "winapp2/DivX",
@@ -255,6 +267,12 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/1Browser Web Storage", "websites"),
         ("winapp2/Brave Web Storage", "websites"),
         ("winapp2/Spotify", "Microsoft Store"),
+        ("winapp2/HexChat", "conversations"),
+        ("winapp2/Trillian", "conversations"),
+        ("winapp2/SecondLife", "conversations"),
+        ("winapp2/Crypt of the NecroDancer", "Replays"),
+        ("winapp2/MonoSnap", "screenshots"),
+        ("winapp2/Google Chrome Web Browsing Session", "tabs"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");

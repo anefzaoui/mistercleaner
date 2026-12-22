@@ -375,3 +375,198 @@ dab1a58b1c37d877 winapp2/Windows Subsystems
 2426472ea8b87f1b winapp2/Windows Taskbar
 83247566a0edf7a2 winapp2/Windows Temporary Files
 ef28ef61c1415b59 winapp2/Zen Telemetry
+28f0a97834ac3d8b winapp2/1Browser Web Browsing Cookies
+fe5bdf0c86253f1d winapp2/1Browser Web Browsing Session
+408147b4dc878a5f winapp2/360 Secure Browser Web Browsing Cookies
+cb579cdb288b62c5 winapp2/360 Secure Browser Web Browsing Session
+65fdf1591a306ca6 winapp2/360 Secure Browser Web Storage
+74f58fc48c6c190a winapp2/AOL Shield Web Browsing Cookies
+8d49285fd55928f8 winapp2/AOL Shield Web Browsing Session
+782843ff2115a099 winapp2/AOL Shield Web Storage
+81d35164c02565cd winapp2/AVG Secure Browser Web Browsing Cookies
+7011645c4ddc90e0 winapp2/AVG Secure Browser Web Browsing Session
+70c8012d798a50b1 winapp2/AVG Secure Browser Web Storage
+9ce4105715dce315 winapp2/AirDC++
+78e95f43dd536ac7 winapp2/Arc Web Browsing Cookies
+fb666c62bbd7e931 winapp2/Arc Web Browsing Session
+72946c1e6ecea1c4 winapp2/Arc Web Storage
+8d9cd677c7b0720b winapp2/ArtisBrowser Web Browsing Cookies
+bbb7c99eeb9eeebc winapp2/ArtisBrowser Web Browsing Session
+25ed6d07f051d661 winapp2/ArtisBrowser Web Storage
+5350320a112a43ff winapp2/Avast Secure Browser Web Browsing Cookies
+3dee520cce833c3e winapp2/Avast Secure Browser Web Browsing Session
+7ece976333dccf96 winapp2/Avast Secure Browser Web Storage
+504078838fd6592a winapp2/Avira Secure Browser Web Browsing Cookies
+6ad7d3131ea921fe winapp2/Avira Secure Browser Web Browsing Session
+396f1a86733f08c5 winapp2/Avira Secure Browser Web Storage
+69db90d504e2b922 winapp2/Basilisk Web Browsing Cookies
+2b61af44210a137e winapp2/Basilisk Web Browsing Session
+486e8e2220307fdf winapp2/Basilisk Web Storage
+5f219fefdfaf3a4f winapp2/Brave Origin Web Browsing Cookies
+0da214e273350322 winapp2/Brave Origin Web Browsing Session
+7b0a986c149c3a40 winapp2/Brave Web Browsing Cookies
+53ae7d692013bb74 winapp2/Brave Web Browsing Session
+4e171a27b5e49a4c winapp2/BriskBard Web Browsing Cookies
+74ab0acf2b575301 winapp2/BriskBard Web Browsing Session
+f40073ad9bdc1312 winapp2/BriskBard Web Storage
+e243777a97d06d71 winapp2/BrowserOS Web Browsing Cookies
+7ef4697d5b82f3d8 winapp2/BrowserOS Web Browsing Session
+d85efcdf1d0860a4 winapp2/BrowserOS Web Storage
+2c648252fca4331d winapp2/CCleaner Browser Web Browsing Cookies
+33d285fe0184c799 winapp2/CCleaner Browser Web Browsing Session
+d2304a36a61df430 winapp2/CCleaner Browser Web Storage
+2c5ebe4c53119081 winapp2/Cent Browser Web Browsing Cookies
+fef28854558abb35 winapp2/Cent Browser Web Browsing Session
+9261ffd36f9d2c94 winapp2/Cent Browser Web Storage
+37767a5f13ed4d95 winapp2/Chromium Web Browsing Cookies
+e25d23bf143313c7 winapp2/Chromium Web Browsing Session
+27aa0bc4e1d5dbb2 winapp2/Chromium Web Storage
+b99d79530ad89197 winapp2/Coc Coc Web Browsing Cookies
+65aad86810f3b47d winapp2/Coc Coc Web Browsing Session
+e1a57f7705d83e0b winapp2/Coc Coc Web Storage
+890fec481550efac winapp2/Comet Web Browsing Cookies
+a00f4ec558dba7b7 winapp2/Comet Web Browsing Session
+1a9a78d00fab8f41 winapp2/Comet Web Storage
+4409b70f5007b2b1 winapp2/Comodo Dragon Web Browsing Cookies
+c2aff193aaad1a6e winapp2/Comodo Dragon Web Browsing Session
+313caca761dceee7 winapp2/Comodo Dragon Web Storage
+29241361e2dc7075 winapp2/Cromite Web Browsing Cookies
+b25a3de63bb3150f winapp2/Cromite Web Browsing Session
+76c35d47f534adf5 winapp2/Cromite Web Storage
+0c92e3dfa5cf04f0 winapp2/Crypt of the NecroDancer
+b57dcc5ccf9afd69 winapp2/DuckDuckGo Web Browsing Cookies
+44ae0164a9451a6f winapp2/DuckDuckGo Web Browsing Session
+f99c9935f901e3b1 winapp2/DuckDuckGo Web Storage
+da3ba662d11f4e75 winapp2/Ecosia Browser Web Browsing Cookies
+c2975d5e5e06fc0a winapp2/Ecosia Browser Web Browsing Session
+1123f5082a352fea winapp2/Ecosia Browser Web Storage
+164be7e81f93803c winapp2/Epic Privacy Browser Web Browsing Cookies
+43d2d871522504fa winapp2/Epic Privacy Browser Web Browsing Session
+a9816c6682ade65e winapp2/Epic Privacy Browser Web Storage
+b4e623c56d8ea5fb winapp2/FlashPeak SlimJet Web Browsing Cookies
+5e0bddbfb57f2fba winapp2/FlashPeak SlimJet Web Browsing Session
+5a2f6731c7eec4a6 winapp2/FlashPeak SlimJet Web Storage
+6c172ecd5ae3a5df winapp2/Floorp Web Browsing Cookies
+df5887c1ecdca219 winapp2/Floorp Web Browsing Session
+136170b7fe865dbc winapp2/Floorp Web Storage
+b8520dee8da051e5 winapp2/Gajim
+4b7e6acb7866ab36 winapp2/Genspark Browser Web Browsing Cookies
+3d1ac8742feee5c3 winapp2/Genspark Browser Web Browsing Session
+81b0871a5769e90b winapp2/Genspark Browser Web Storage
+deee11d91f8c6aa1 winapp2/Ghost Browser Web Browsing Cookies
+67a37c7f55b3663a winapp2/Ghost Browser Web Browsing Session
+cdca1c6d74092fc6 winapp2/Ghost Browser Web Storage
+3f100f5155878948 winapp2/Google Chrome Web Browsing Cookies
+c95c8a490865567e winapp2/Google Chrome Web Browsing Session
+3a57c59b2c9722ab winapp2/Google Chrome Web Storage
+a51d66bb49c9ebaa winapp2/Helium Web Browsing Cookies
+d6f89c8bd7f8224e winapp2/Helium Web Browsing Session
+19cf521ae985952a winapp2/Helium Web Storage
+1506e77cc10c9e41 winapp2/IceCat Web Browsing Cookies
+05202aaeb81b48c9 winapp2/IceCat Web Browsing Session
+8200bea3225d6a78 winapp2/IceCat Web Storage
+25f5d1092811bc8b winapp2/IceChat
+57fc40a2d3443cb9 winapp2/Iridium Web Browsing Cookies
+5f6463d76ce70f42 winapp2/Iridium Web Browsing Session
+dbf587d1e54cc86c winapp2/Iridium Web Storage
+a345a6e7471e1618 winapp2/JAJC
+1acd84089953a5f3 winapp2/Jatter Web Browsing Cookies
+a1386ddf28c49a68 winapp2/Jatter Web Browsing Session
+085d71165b8b3e02 winapp2/Jatter Web Storage
+6057b95db6dcac46 winapp2/LibreWolf Web Browsing Cookies
+8b751539d6c38b1a winapp2/LibreWolf Web Browsing Session
+1842d541511f7f87 winapp2/LibreWolf Web Storage
+7c82adc61608a340 winapp2/Lunascape Phoebe Web Storage
+e8365b19c37a9285 winapp2/Maxthon Web Browsing Cookies
+90ef4f73a3735b16 winapp2/Maxthon Web Browsing Session
+3130d18005291526 winapp2/Maxthon Web Storage
+3f7418f523ba2af5 winapp2/Mercury Web Browsing Cookies
+705744972eb4bb50 winapp2/Mercury Web Browsing Session
+a3edc34627f46b79 winapp2/Mercury Web Storage
+1c03ae2ee30a8ca2 winapp2/Microsoft Edge Web Browsing Cookies
+b8cf7eeb456bc6bb winapp2/Microsoft Edge Web Browsing Session
+26fca9326ce528a3 winapp2/Microsoft Edge Web Storage
+7b73611d7e2794f1 winapp2/Microsoft OneNote
+16906e2c6be3dd67 winapp2/Midori Web Browsing Cookies
+8fb8c83768966f44 winapp2/Midori Web Browsing Session
+fb7632c0574b0ec6 winapp2/Midori Web Storage
+74cd6cd973b53d9a winapp2/MonoSnap
+b520232494723cc9 winapp2/Mozilla Firefox Web Browsing Cookies
+30acd8a64eab2987 winapp2/Mozilla Firefox Web Browsing Session
+47096856bc290ac0 winapp2/Mozilla Firefox Web Storage
+9c1944c298cdb755 winapp2/Mullvad Web Browsing Cookies
+d4e495261cfe534b winapp2/Mullvad Web Browsing Session
+552c20fd27583690 winapp2/Mullvad Web Storage
+328c0134d6517adf winapp2/Mumble
+e57d0cba78a5cbef winapp2/Mypal Web Browsing Cookies
+6a2a95f15dea2db0 winapp2/Mypal Web Browsing Session
+39977bfd71af79e0 winapp2/Mypal Web Storage
+77be973fa7cddf9a winapp2/NAVER Whale Web Browsing Cookies
+498d55341e78d403 winapp2/NAVER Whale Web Browsing Session
+feeec39a7d841c79 winapp2/NAVER Whale Web Storage
+44bd9b42af1dcf42 winapp2/Norton Neo Web Browsing Cookies
+e7ebebc5b2616dc3 winapp2/Norton Neo Web Browsing Session
+5cb03f9c8a5976e6 winapp2/Norton Neo Web Storage
+8fda10ad92d9899b winapp2/Norton Secure Browser Web Browsing Cookies
+b39d42d8828fd7f8 winapp2/Norton Secure Browser Web Browsing Session
+50f7672edd6dc620 winapp2/Norton Secure Browser Web Storage
+ca7231abd5458e9b winapp2/Opera GX Web Browsing Cookies
+1dd933da5a2eef8c winapp2/Opera GX Web Browsing Session
+0f8c3aa381ab5955 winapp2/Opera GX Web Storage
+d07b2f86e4f82fe2 winapp2/Opera Web Browsing Cookies
+f83617e5c31f552a winapp2/Opera Web Browsing Session
+8a7b2bd535a3ead4 winapp2/Opera Web Storage
+b5e805973db1ac81 winapp2/Pale Moon Web Browsing Cookies
+7e83dfcc57c496dc winapp2/Pale Moon Web Browsing Session
+673933d5eff5ce8e winapp2/Pale Moon Web Storage
+1ce7f4f9297aeab1 winapp2/QQBrowser Web Browsing Cookies
+fc5278ff0474aba4 winapp2/QQBrowser Web Browsing Session
+0e1714b80bcc52e8 winapp2/QQBrowser Web Storage
+f562d4705c91d9a7 winapp2/Samsung Internet Web Browsing Cookies
+d072b63d27bbb926 winapp2/Samsung Internet Web Browsing Session
+a35243514b8d28be winapp2/Samsung Internet Web Storage
+a1b50ca219a0e97e winapp2/SeaMonkey Web Browsing Cookies
+3dfe2cfd1a146bae winapp2/SeaMonkey Web Browsing Session
+5cf7701caddd744f winapp2/SeaMonkey Web Storage
+493afddfc9b73c70 winapp2/Shift Web Browsing Cookies
+202dc115df97e18f winapp2/Shift Web Browsing Session
+d21f2c59f2c699f7 winapp2/Shift Web Storage
+ada866f1b34dae3d winapp2/Sigma Web Browsing Cookies
+7f3773a1f1fd741f winapp2/Sigma Web Browsing Session
+3e293a0d9be4207e winapp2/Sigma Web Storage
+f24b76348b3b349b winapp2/Sleipnir Web Browsing Cookies
+c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
+6c8b04377b7c5426 winapp2/Sleipnir Web Storage
+a74b1496dde4b07f winapp2/SuperMP3Download
+7aeb604af0116d8b winapp2/Supermium Web Browsing Cookies
+48b10693bdf2bae9 winapp2/Supermium Web Browsing Session
+617820009775e3a5 winapp2/Supermium Web Storage
+adb27ab207905d4e winapp2/Thorium Web Browsing Cookies
+1485415b75a22a15 winapp2/Thorium Web Browsing Session
+280c060bee73c783 winapp2/Thorium Web Storage
+b32bc7696f40eebe winapp2/Thunderbird Web Browsing Cookies
+5f87ef5d05ac4399 winapp2/Thunderbird Web Browsing Session
+3afefe790b4d075f winapp2/Thunderbird Web Storage
+7f259dc0f75fbe49 winapp2/UC Web Browsing Cookies
+6873a35f2a804204 winapp2/UC Web Browsing Session
+b26e729171e1a911 winapp2/UC Web Storage
+3172125cf6bd280d winapp2/Ulaa Web Browsing Cookies
+456c6dad8f4b73a7 winapp2/Ulaa Web Browsing Session
+38f03b8b3d0a4ea8 winapp2/Ulaa Web Storage
+054a4bb02426fc66 winapp2/Vivaldi Web Browsing Cookies
+d0c88fa45fef001f winapp2/Vivaldi Web Browsing Session
+93f846f02d31a22c winapp2/Vivaldi Web Storage
+44659c6ec08c58fc winapp2/Waterfox Web Browsing Cookies
+035a321ecb7d40e7 winapp2/Waterfox Web Browsing Session
+0d40e4c2c3936e64 winapp2/Waterfox Web Storage
+eca431055d6a4fd7 winapp2/Wavebox Web Browsing Cookies
+376c2894429dd2a8 winapp2/Wavebox Web Browsing Session
+1609e8165baea421 winapp2/Wavebox Web Storage
+fb66fe18249fa078 winapp2/Windows Notepad
+136f0d48d9d444a6 winapp2/Yandex Web Browsing Cookies
+745fd3d9b3bab065 winapp2/Yandex Web Browsing Session
+14c633082375412b winapp2/Yandex Web Storage
+5d63c1c9bb692386 winapp2/Zen Web Browsing Cookies
+fda7cb57c7ae1368 winapp2/Zen Web Browsing Session
+5473f7cbfdf73af0 winapp2/Zen Web Storage
+6c9122f5ab4cd7d1 winapp2/neXBC
