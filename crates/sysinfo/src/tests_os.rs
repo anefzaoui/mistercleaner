@@ -23,6 +23,8 @@ struct Fake {
     /// Files' versions, by lower-case path.
     files: HashMap<String, String>,
     updates: Option<Result<os_more::UpdateTimes, WmiError>>,
+    /// How many times Windows Update was asked.
+    updates_asked: std::cell::Cell<u32>,
     /// Whether the firewall's service runs.
     firewall_service: Option<bool>,
     /// The power manager's hibernation: possible, and on.
@@ -177,6 +179,7 @@ impl OsSystem for Fake {
         Some("Balanced".into())
     }
     fn update_times(&self) -> Result<os_more::UpdateTimes, WmiError> {
+        self.updates_asked.set(self.updates_asked.get() + 1);
         self.updates.unwrap_or(Ok(os_more::UpdateTimes::default()))
     }
     fn service_running(&self, name: &str) -> Option<bool> {
@@ -634,6 +637,19 @@ fn no_query_asks_for_win32_product() {
             .iter()
             .all(|q| !q.to_ascii_lowercase().contains("win32_product"))
     );
+}
+
+/// Windows Update's times are a read of their own, which can take long: neither the quick facts
+/// nor the slow ones wait for it.
+#[test]
+fn only_the_updates_reader_asks_windows_update() {
+    for f in [win11(), win7()] {
+        let facts = os::read(&f);
+        let _ = os::read_slow(&f, facts.build());
+        assert_eq!(f.updates_asked.get(), 0, "build {}", facts.build());
+        let _ = os_more::read_updates(&f);
+        assert_eq!(f.updates_asked.get(), 1);
+    }
 }
 
 /// A Windows 7 SP1 PC: no Secure Boot, Fast Startup, Device Guard, DMA protection or Smart App
