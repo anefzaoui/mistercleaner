@@ -560,3 +560,33 @@ fn a_new_start_cut_short_is_not_a_first_start() {
     let empty = tempfile::tempdir().unwrap();
     assert!(settings_at(empty.path()).report().first_start);
 }
+
+/// A new start that fails and can't be undone: the reason names the file that keeps its new name,
+/// and so does the next start.
+#[cfg(windows)]
+#[test]
+fn a_new_start_that_can_not_be_undone_says_where_the_file_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(&p, &newer_unfit("registry"));
+    let bytes = std::fs::read(&p).unwrap();
+    // The new file's flush fails, and by then a folder has the old file's name.
+    let faulty = Faulty {
+        fail_sync: true,
+        in_the_way: Some(p.clone()),
+        ..Faulty::default()
+    };
+    let mut s: Store<Settings> = Store::open_on(dir.path(), PATIENT, Box::new(faulty));
+    s.start_fresh().unwrap();
+    assert!(s.flush(None));
+    let why = s.fresh_outcome().unwrap().unwrap_err();
+    assert!(why.contains("keep their new names"), "{why}");
+    drop(s);
+    let old = file::newest_old(&p).unwrap();
+    assert!(why.contains(&old.display().to_string()), "{why}");
+    assert_eq!(std::fs::read(&old).unwrap(), bytes);
+    std::fs::remove_dir_all(&p).unwrap();
+    let s = settings_at(dir.path());
+    assert!(!s.report().first_start);
+    assert_eq!(s.report().renamed.as_ref(), Some(&old));
+}
