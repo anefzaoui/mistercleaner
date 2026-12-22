@@ -309,8 +309,7 @@ fn an_app_that_isnt_held_is_reported_without_a_dump() {
     );
 }
 
-/// A dump that fails leaves no file behind, and its report says why; a later report of the same
-/// run, whose dump was written, doesn't.
+/// A dump that fails leaves no file behind, and its report says why.
 #[test]
 fn a_failed_dump_leaves_no_file_and_its_report_says_why() {
     let dir = tempfile::tempdir().unwrap();
@@ -320,14 +319,10 @@ fn a_failed_dump_leaves_no_file_and_its_report_says_why() {
         ..args(dir.path())
     };
     let (watch, _app_end, app) = watching(&m, child.held(), Duration::from_secs(60));
-    app.request_dump(&crash_handler::CrashContext {
-        // The first page is never anyone's memory.
-        exception_pointers: std::ptr::without_provenance(0x10),
-        process_id: child.id(),
-        thread_id: 0,
-        exception_code: 0,
-    })
-    .unwrap();
+    // A process that isn't there to be read any more, only held.
+    let pid = child.id();
+    drop(child);
+    dump(&app, pid);
     let outcome = watch.join().unwrap();
     let Outcome::Dump {
         dump: None,
@@ -342,12 +337,65 @@ fn a_failed_dump_leaves_no_file_and_its_report_says_why() {
     assert!(left.is_empty(), "a failed dump's file stays: {left:?}");
     let made = report::make(None, kind, *notes, &m.data, &[]);
     assert!(made.text.contains("\nNo snapshot: "), "{}", made.text);
-    assert!(made.text.contains("can't be read"), "{}", made.text);
-    dump(&app, child.id());
+    // What comes after doesn't say it again.
+    app.send_message(crate::protocol::kind::CLEAN, b"null")
+        .unwrap();
+    drop(app);
     match events.recv_timeout(Duration::from_secs(30)) {
-        Ok(Event::Dump { notes, .. }) => assert_eq!(notes.no_dump, None),
+        Ok(Event::Gone { notes, .. }) => assert_eq!(notes.no_dump, None),
         other => panic!("{other:?}"),
     }
+}
+
+/// A crash whose own record can't be read still has its report with every thread's stack: it names
+/// the thread that asked, and says what is missing. The next report doesn't.
+#[test]
+fn a_crash_whose_record_cant_be_read_still_has_its_stacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = MonitorArgs {
+        parent: child.id(),
+        ..args(dir.path())
+    };
+    let (watch, _app_end, app) = watching(&m, child.held(), Duration::from_secs(60));
+    // One of its threads, from a dump of its own.
+    dump(&app, child.id());
+    let Outcome::Dump {
+        dump: Some(first),
+        events,
+        ..
+    } = watch.join().unwrap()
+    else {
+        panic!("the first dump wasn't written");
+    };
+    let thread = crate::analyze::analyze(&first, &[]).unwrap().threads[0].id;
+    app.request_dump(&crash_handler::CrashContext {
+        // The first page is never anyone's memory.
+        exception_pointers: std::ptr::without_provenance(0x10),
+        process_id: child.id(),
+        thread_id: thread,
+        exception_code: 0,
+    })
+    .unwrap();
+    dump(&app, child.id());
+    let next = || match events.recv_timeout(Duration::from_secs(30)) {
+        Ok(Event::Dump { path, kind, notes }) => (path, kind, notes),
+        other => panic!("{other:?}"),
+    };
+    let (path, kind, notes) = next();
+    let made = report::make(Some(&path), kind, notes, &m.data, &[]);
+    assert!(
+        made.text.contains("its own record couldn't be read"),
+        "{}",
+        made.text
+    );
+    assert_eq!(made.crashed_thread().map(|t| t.id), Some(thread));
+    assert!(
+        made.text.contains("-- Thread that crashed: "),
+        "{}",
+        made.text
+    );
+    assert_eq!(next().2.exception_lost, None);
 }
 
 /// With no file to write a dump in (its folder gone), the report is still asked for, and says so.

@@ -82,6 +82,7 @@ impl loopback::Handler for Handler {
         let kind = notes.dump_kind();
         if let Ok(mut n) = self.notes.lock() {
             n.dump_done();
+            n.exception_lost = None;
         }
         match result {
             Ok((mut file, path)) => {
@@ -102,6 +103,12 @@ impl loopback::Handler for Handler {
             n.log.clear();
         }
         LoopAction::Continue
+    }
+
+    fn on_exception_unreadable(&self, thread: u32) {
+        if let Ok(mut n) = self.notes.lock() {
+            n.exception_lost = Some(thread);
+        }
     }
 
     fn on_message(&self, kind: u32, buffer: Vec<u8>) {

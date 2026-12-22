@@ -159,6 +159,12 @@ pub fn text(input: &Input, homes: &Homes) -> String {
                 let _ = writeln!(s, "It answered again later.");
             }
         }
+        Kind::Crash if input.notes.exception_lost.is_some() => {
+            let _ = writeln!(
+                s,
+                "What kind of crash it was isn't known: its own record couldn't be read. The stacks below could."
+            );
+        }
         Kind::Crash => {
             if let Some(a) = input.analysis {
                 let _ = writeln!(
@@ -333,7 +339,7 @@ impl Made {
             return None;
         }
         let a = self.analysis.as_ref()?;
-        a.thread(a.requesting?)
+        a.thread(a.requesting.or(self.notes.exception_lost)?)
     }
 }
 
@@ -852,7 +858,7 @@ fn key_thread<'a>(kind: Kind, input: &Input<'a>) -> Option<&'a Thread> {
     if kind == Kind::Freeze {
         return window_thread(a, input.notes.freeze.as_ref()?);
     }
-    a.thread(a.requesting?)
+    a.thread(a.requesting.or(input.notes.exception_lost)?)
 }
 
 /// A freeze's window thread in its dump: by its id, or the first when it is the main thread.

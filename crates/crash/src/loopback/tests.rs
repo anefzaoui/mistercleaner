@@ -15,6 +15,8 @@ struct Heard {
     files: usize,
     /// Why each dump that failed did (a failure then says why, #100).
     failed: Vec<String>,
+    /// The threads whose exception wasn't in their dump.
+    exceptions_lost: Vec<u32>,
 }
 
 struct Record(Arc<Mutex<Heard>>, PathBuf);
@@ -38,6 +40,9 @@ impl Handler for Record {
             Err(e) => h.failed.push(e),
         }
         LoopAction::Continue
+    }
+    fn on_exception_unreadable(&self, thread: u32) {
+        self.0.lock().unwrap().exceptions_lost.push(thread);
     }
     fn on_message(&self, kind: u32, buffer: Vec<u8>) {
         self.0.lock().unwrap().messages.push((kind, buffer));
@@ -418,9 +423,8 @@ fn dumped_process(dump: &Path) -> Option<u32> {
 
 /// The connection lives on after a dump: a frozen app that asked for one goes on, and what it
 /// says next (its recovery), a second dump (a later crash) and its leaving all still arrive.
-/// Its child is dumped a few milliseconds after it starts, while Windows still loads its DLLs:
-/// one run in 300 lost a dump that way (one in 12 with the processors busy) until such a dump was
-/// tried again (#100).
+/// (Its child runs before it is dumped, as an app that asks does: one Windows was still setting up
+/// lost its dumps now and then, all of them on a busy computer, #100.)
 #[test]
 fn the_connection_lives_on_after_a_dump() {
     let dir = tempfile::tempdir().unwrap();
@@ -577,10 +581,10 @@ fn an_answer_sent_a_byte_at_a_time_is_given_up_at_the_limit() {
     slow.join().unwrap();
 }
 
-/// A dump whose exception can't be read in the app's memory fails the same way every time: it is
-/// said at once, not after more tries.
+/// A dump whose exception can't be read in the app's memory would fail every time: it is written
+/// without the exception, and says so.
 #[test]
-fn a_dump_with_an_unreadable_exception_isnt_tried_again() {
+fn a_dump_with_an_unreadable_exception_is_written_without_it() {
     let dir = tempfile::tempdir().unwrap();
     let child = crate::test_child::Idle::start();
     let m = monitor_of(dir.path(), child.id(), child.held());
@@ -588,10 +592,20 @@ fn a_dump_with_an_unreadable_exception_isnt_tried_again() {
     let mut context = context(child.id());
     // The first page is never anyone's memory.
     context.exception_pointers = std::ptr::without_provenance(0x10);
+    context.thread_id = 7;
     app.request_dump(&context).unwrap();
-    let failed = m.heard.lock().unwrap().failed.clone();
-    assert_eq!(failed.len(), 1, "{failed:?}");
-    assert!(!failed[0].contains("tries"), "{failed:?}");
+    let (dumps, failed, lost) = {
+        let h = m.heard.lock().unwrap();
+        (h.dumps, h.failed.clone(), h.exceptions_lost.clone())
+    };
+    assert_eq!((dumps, lost), (1, vec![7]), "{failed:?}");
+    let written = dir.path().join("test-1.dmp");
+    assert_eq!(dumped_process(&written), Some(child.id()));
+    // A dump with nothing left out says nothing.
+    app.request_dump(&self::context(child.id())).unwrap();
+    let h = m.heard.lock().unwrap();
+    assert_eq!((h.dumps, h.exceptions_lost.len()), (2, 1));
+    drop(h);
     drop(app);
     m.ended();
 }
@@ -702,8 +716,8 @@ fn a_dump_isnt_tried_again_once_the_app_left() {
 }
 
 /// The dump itself ([`write_dump`]) asks whether the app is still connected before another try: one
-/// that fails for a reason worth another (here its exception can't be read, every time) is given up
-/// because the app is gone, once it is.
+/// that failed for a reason worth another (here its exception can't be read) is given up because the
+/// app is gone, once it is.
 #[test]
 fn the_dump_is_given_up_once_the_app_left() {
     let dir = tempfile::tempdir().unwrap();
@@ -719,16 +733,15 @@ fn the_dump_is_given_up_once_the_app_left() {
         thread_id: 0,
         exception_code: 0,
     };
-    let why = |name: &str| {
+    let dump = |name: &str| {
         let file = File::create(dir.path().join(name)).unwrap();
-        write_dump(&request, &held, &stream, file).expect_err("a dump was written")
+        write_dump(&request, &held, &stream, file).map(|(_, whole)| whole)
     };
-    let connected = why("connected.dmp");
-    assert!(!connected.contains("the app is gone"), "{connected}");
+    assert_eq!(dump("connected.dmp"), Ok(false), "while the app is there");
     drop(app);
     // Its end has arrived once a read says so.
     assert_eq!(stream.peek(&mut [0u8; 1]).unwrap(), 0);
-    let gone = why("gone.dmp");
+    let gone = dump("gone.dmp").expect_err("a dump was written");
     assert!(gone.ends_with("(the app is gone)"), "{gone}");
 }
 
