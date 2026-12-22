@@ -338,3 +338,35 @@ fn what_is_deleted_at_once_is_gone_when_the_batch_ends() {
     assert_eq!(undo.undone, vec![(1, 3)]);
     assert_eq!(env.fake.export(&key), before);
 }
+
+/// A crash never leaves it unclear. Before the deletion was written down, the file is held and can
+/// still come back: a start doesn't delete it. After, the deletion is finished.
+#[test]
+fn a_crash_while_deleting_at_once_leaves_a_file_held_or_gone() {
+    // The move made, its outcome not written.
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let before = env.fake.snapshot();
+    let engine = env.open();
+    let preview = engine.preview("Test", files).deleting_at_once();
+    env.fake.crash_after(1);
+    run_crashing(engine, &preview);
+    let (mut engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::Applied)]);
+    assert!(exists(&env, &held(&env, 1)));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+
+    // The deletion written down, not made.
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let engine = env.open();
+    let preview = engine.preview("Test", files).deleting_at_once();
+    env.fake.crash_before(Op::DeleteTree);
+    run_crashing(engine, &preview);
+    let (engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::Purged)]);
+    assert_eq!(status(&engine, 1), Status::Purged);
+    assert!(!exists(&env, &held(&env, 1)));
+}
