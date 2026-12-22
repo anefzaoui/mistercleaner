@@ -26,7 +26,7 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
 - System Info's states are shown by switches too: `MCL_FACTS_SCROLL=<points>` scrolls,
   `MCL_FACTS_DEMO=mask` hides the identifying values (for a shot that is published; look at it
-  all the same). A table's sort: `MCL_LIST=sysinfo-<its section's title, in lower case with
+  all the same), `MCL_FACTS_DEMO=keys` shows where the keys are. A table's sort: `MCL_LIST=sysinfo-<its section's title, in lower case with
   dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
