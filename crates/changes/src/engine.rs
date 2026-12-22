@@ -1444,10 +1444,7 @@ impl<S: System> Engine<S> {
                 let _ = delete_copy(&mut self.sys, &copy);
                 return Err(e);
             }
-            return Ok(made);
-        }
-        if let Change::Clean { path, .. } | Change::Remove { path, .. } = &step.change {
-            return self.hold(at, step, path, checked);
+            return Ok(Made::Yes);
         }
         if let Change::RemoveEmptyFolder { path, .. } = &step.change {
             let id = expect_id(target)?;
@@ -1465,7 +1462,10 @@ impl<S: System> Engine<S> {
                     .move_path(&to, path, id, expect_id(checked.parent)?)?;
                 return Ok(Made::NotEmpty);
             }
-            return Ok(Made::Yes);
+            return Ok(made);
+        }
+        if let Change::Clean { path, .. } | Change::Remove { path, .. } = &step.change {
+            return self.hold(at, step, path, checked);
         }
         let made = match &step.change {
             Change::SetValue { key, name, value } => {
@@ -1598,6 +1598,7 @@ impl<S: System> Engine<S> {
             .map_err(|e| UndoError::HoldingMissing(format!("the key's export: {e}")))
     }
 
+            set,
     // ---- Recovery ----
 
     fn recover(&mut self) -> Result<Recovery, EngineError> {
@@ -1617,6 +1618,7 @@ impl<S: System> Engine<S> {
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
             })
+                            Left::Denied,
             .collect();
         for (batch, seq, status, step) in cut {
             let found = match status {
@@ -1645,7 +1647,9 @@ impl<S: System> Engine<S> {
                 seq,
                 time,
                 found: found.clone(),
+                let own = self.places.is_some();
             })?;
+                    Ok(_) if own => {}
             tracing::warn!(
                 batch,
                 seq,
@@ -1665,7 +1669,6 @@ impl<S: System> Engine<S> {
             self.append(Record::End {
                 batch,
                 time,
-            set,
                 end: End::Interrupted,
             })?;
             recovery.interrupted.push(batch);
@@ -1685,7 +1688,6 @@ impl<S: System> Engine<S> {
         let mut report = UndoReport::default();
         self.undo_list(&[(batch, seq)], options, &mut report);
         match report.failed.pop() {
-                            Left::Denied,
             Some((_, _, e)) => Err(e),
             None => Ok(()),
         }
@@ -1710,9 +1712,7 @@ impl<S: System> Engine<S> {
             Status::Failed { partial: true } => true,
             Status::Failed { partial: false } => return Err(UndoError::NothingToUndo),
             Status::Unknown(why) if !options.force => return Err(UndoError::Drifted(why.clone())),
-                let own = self.places.is_some();
             Status::Unknown(_) => true,
-                    Ok(_) if own => {}
             Status::Undone => return Err(UndoError::AlreadyUndone),
             Status::Purging | Status::Purged => return Err(UndoError::Purged),
             Status::Pending | Status::Undoing => return Err(UndoError::Pending),
@@ -1786,9 +1786,9 @@ impl<S: System> Engine<S> {
             guards.entry(batch).or_insert_with(|| {
                 let exclusions = self
                     .batches
-            let made = self.hold(at, step, path, checked)?;
                     .get(&batch)
                     .map(|b| b.exclusions.clone())
+            let made = self.hold(at, step, path, checked)?;
                     .unwrap_or_default();
                 self.guard(&exclusions)
             });
@@ -1957,23 +1957,23 @@ impl<S: System> Engine<S> {
     ) -> SysResult<()> {
         let key = &real(&self.hives, key)?;
         // Only what the write could have created: the key itself and the keys above it, never
-        // a trunk, whatever the journal says.
-        let canon = |k: &RegKey| self.hives.canon(k).unwrap_or_default();
-        let own = canon(key);
-        let created: Vec<RegKey> = created
-            .iter()
                     // Only the very file that was confirmed: a person looks at this one.
                     Err(e) if e.kind == ErrorKind::Changed => Found::Unknown(
                         "something else is in its place in the holding area".to_owned(),
                     ),
+        // a trunk, whatever the journal says.
+        let canon = |k: &RegKey| self.hives.canon(k).unwrap_or_default();
+        let own = canon(key);
+                Status::Undoing if self.moved((batch, seq), &step).is_some() => Found::NotUndone,
+                _ if self.moved((batch, seq), &step).is_some() => Found::Applied,
+        let created: Vec<RegKey> = created
+                    // What is held stays unsettled until it can be looked at.
+                    (Err(_), _) if step.change.moves() => continue,
+            .iter()
             .filter_map(|k| self.hives.real(k))
             .filter(|k| {
                 let c = canon(k);
-                Status::Undoing if self.moved((batch, seq), &step).is_some() => Found::NotUndone,
-                _ if self.moved((batch, seq), &step).is_some() => Found::Applied,
                 !c.is_empty() && crate::model::key_within(&own, &c) && !Hives::is_trunk(&c)
-                    // What is held stays unsettled until it can be looked at.
-                    (Err(_), _) if step.change.moves() => continue,
             })
             .collect();
         match old {
@@ -1987,27 +1987,14 @@ impl<S: System> Engine<S> {
                 // The keys the write created go too, deepest first, when nothing else is in them.
                 for k in created.iter().rev() {
                     match self.sys.reg_delete_empty_key(k) {
-                        Ok(()) => {}
-                        Err(e)
-                            if matches!(e.kind, ErrorKind::NotFound | ErrorKind::AlreadyExists) => {
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// Undoes a batch: its changes that stand, last first. Goes on past a change it can't undo
             // Held after all, and the crash may have come before its lockdown.
             if matches!(found, Found::Applied | Found::NotUndone)
                 && let Some(lock) = self.lock_again((batch, seq), &step)
             {
                 self.append(lock)?;
             }
-    /// (an app removal, a change made since by something else) and reports each.
-    pub fn undo_batch(&mut self, batch: u64, options: UndoOptions) -> UndoReport {
+                        Ok(()) => {}
+                        Err(e)
         // What an earlier run couldn't lock down.
         let open: Vec<(Pos, Step)> = self
             .batches
@@ -2021,6 +2008,35 @@ impl<S: System> Engine<S> {
                 self.append(lock)?;
             }
         }
+                            if matches!(e.kind, ErrorKind::NotFound | ErrorKind::AlreadyExists) => {
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Undoes a batch: its changes that stand, last first. Goes on past a change it can't undo
+    /// (an app removal, a change made since by something else) and reports each.
+    pub fn undo_batch(&mut self, batch: u64, options: UndoOptions) -> UndoReport {
+    /// Whether a step was another account's: everything in the person's own journal, and an entry
+    /// of `HKCU` in the administrators', where it would name this account's. What is held of
+    /// the latter is deleted all the same (`deleting`).
+    fn foreign(&self, batch: &BatchView, step: &Step, deleting: bool) -> bool {
+        batch
+            .account
+            .as_deref()
+            .is_some_and(|a| a != self.hives.account())
+            && (self.places.is_some()
+                || !deleting
+                    && step
+                        .change
+                        .key()
+                        .is_some_and(|k| k.root == RegRoot::CurrentUser))
+    }
+
         let mut report = UndoReport::default();
         self.undo_batch_into(batch, options, &mut report);
         report
@@ -2039,24 +2055,15 @@ impl<S: System> Engine<S> {
             .map(|s| (batch, s.seq))
             .collect();
         self.undo_list(&list, options, report);
-    /// Whether a step was another account's: everything in the person's own journal, and an entry
-    /// of `HKCU` in the administrators', where it would name this account's. What is held of
-    /// the latter is deleted all the same (`deleting`).
-    fn foreign(&self, batch: &BatchView, step: &Step, deleting: bool) -> bool {
-        batch
-            .account
-            .as_deref()
-            .is_some_and(|a| a != self.hives.account())
-            && (self.places.is_some()
-                || !deleting
-                    && step
-                        .change
-                        .key()
-                        .is_some_and(|k| k.root == RegRoot::CurrentUser))
     }
 
-    }
-
+        if self
+            .batches
+            .get(&batch)
+            .is_some_and(|b| self.foreign(b, step, false))
+        {
+            return Err(UndoError::OtherAccount);
+        }
     /// Undoes changes in the order given, in chunks.
     fn undo_list(&mut self, list: &[(u64, u32)], options: UndoOptions, report: &mut UndoReport) {
         let mut standing = TargetIndex::default();
@@ -2093,13 +2100,6 @@ impl<S: System> Engine<S> {
     }
 
     fn step(&self, batch: u64, seq: u32) -> Option<&StepView> {
-        if self
-            .batches
-            .get(&batch)
-            .is_some_and(|b| self.foreign(b, step, false))
-        {
-            return Err(UndoError::OtherAccount);
-        }
         self.batches.get(&batch).and_then(|b| b.steps.get(&seq))
     }
 
@@ -2501,13 +2501,13 @@ enum UndoPlan {
 fn real(hives: &Hives, key: &RegKey) -> SysResult<RegKey> {
     hives
         .real(key)
+        .ok_or_else(|| SysError::new(ErrorKind::Invalid, "HKCR and HKCC are views of other keys"))
+}
                 if self.foreign(b, &s.step, true) {
                     unsettled.push(b.id);
                     report.kept.push((b.id, s.seq));
                     continue;
                 }
-        .ok_or_else(|| SysError::new(ErrorKind::Invalid, "HKCR and HKCC are views of other keys"))
-}
 
 /// The state a change leaves its target in.
 fn new_state(change: &Change) -> State {
