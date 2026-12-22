@@ -548,8 +548,8 @@ fn leave_out(item: &mut Item, lines: &[&str]) -> bool {
 }
 
 /// The files Windows keeps beside a registry hive (`settings.dat`): its newest changes, which aren't
-/// in the hive yet. By the names a hive has: `.dat` or `.hve`, or one of Windows' own without an
-/// ending.
+/// in the hive yet. By the names a hive has: `.dat` or `.hve`, one of Windows' own without an
+/// ending, or Visual Studio's own hive.
 pub const HIVE_LOGS: &[&str] = &[
     "*.dat.LOG*",
     "*.hve.LOG*",
@@ -562,6 +562,7 @@ pub const HIVE_LOGS: &[&str] = &[
     "DRIVERS.LOG?",
     "BBI.LOG?",
     "ELAM.LOG?",
+    "privateregistry.bin.LOG*",
     "*.TM.blf",
     "*.regtrans-ms",
 ];
@@ -870,6 +871,7 @@ mod tests {
             "ntuser.dat.log1",
             "Amcache.hve.LOG1",
             "SOFTWARE.LOG2",
+            "privateregistry.bin.LOG1",
             "NTUSER.DAT{0a}.TM.blf",
             "NTUSER.DAT{0a}.TMContainer00000000000000000001.regtrans-ms",
         ] {
