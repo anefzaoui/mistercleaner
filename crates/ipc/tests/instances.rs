@@ -14,6 +14,8 @@ use std::time::Duration;
 const ROLE: &str = "MCL_IPC_TEST_ROLE";
 /// A second launch's command line, its arguments separated by `|`.
 const ARGS: &str = "MCL_IPC_TEST_ARGS";
+/// Set: a second launch has no time limit of its own, so only the app's end or its answer ends it.
+const NO_LIMIT: &str = "MCL_IPC_TEST_NO_LIMIT";
 
 /// The part a started copy plays; nothing in the test run itself.
 #[test]
@@ -120,7 +122,11 @@ fn second() {
     let cmd = mcl_ipc::parse_args(&args).expect("a command for the running app");
     let exit = cmd.exit;
     let running = || matches!(mcl_ipc::instance_lock(), Err(mcl_ipc::LockError::Held));
-    match mcl_ipc::Handover::new(cmd).send_while(Duration::from_secs(10), || !exit || running()) {
+    let limit = match std::env::var_os(NO_LIMIT) {
+        Some(_) => Duration::MAX,
+        None => Duration::from_secs(10),
+    };
+    match mcl_ipc::Handover::new(cmd).send_while(limit, || !exit || running()) {
         Ok(taken) => {
             println!("@@PID:{}", taken.pid.unwrap_or(0));
             println!("@@SENT:taken");
@@ -263,13 +269,15 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
 
 /// The app quits on `/exit` before its answer reaches the launch that asked (#98): the launch
 /// sees that no app is there any more and ends, instead of asking a closed port until it gives up.
+/// The launch has no time limit here, so that it ends at all shows that it saw the app's end.
 #[test]
 fn an_exit_whose_answer_never_comes_ends_with_the_app() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let mut first = Copy::start(&me(), "ends-first", &[], Some(&data));
     first.said("READY", WAIT);
-    let mut exit = Copy::start(&me(), "second", &[(ARGS, "/exit")], Some(&data));
+    let env = [(ARGS, "/exit"), (NO_LIMIT, "1")];
+    let mut exit = Copy::start(&me(), "second", &env, Some(&data));
     assert_eq!(exit.said("SENT", WAIT), "ended");
     assert!(exit.ended_well(WAIT), "the launch ends");
     assert_eq!(first.said("GOT", WAIT), "exit=true");
