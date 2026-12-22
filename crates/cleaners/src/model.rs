@@ -45,6 +45,9 @@ pub struct Item {
     pub close_first: Vec<String>,
     /// What it cleans.
     pub rules: Vec<Rule>,
+    /// The line each rule was read from, in the same order (`FileKey3=%AppData%\A|*.log`): how a
+    /// rule to leave out is named ([`crate::kinds`]). Winapp2 only; the other files number nothing.
+    pub lines: Vec<String>,
     /// What it must leave alone, inside what it cleans.
     pub excludes: Vec<Exclude>,
 }
