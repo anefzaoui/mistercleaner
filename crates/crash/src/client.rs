@@ -67,6 +67,8 @@ struct Kept {
     session: Option<Session>,
     state: Option<AppState>,
     clean: bool,
+    /// Windows is ending the session: it may end the monitor before the app.
+    ending: bool,
 }
 
 /// How the tries to connect have gone so far, carried from the window thread's first try to
@@ -176,9 +178,14 @@ impl Reporter {
 
     /// The monitor's process has ended. While the app still runs, connected to it, that is no normal
     /// end (another program ended it, or it failed): the log says crash reports are off from here on.
+    /// Nothing is said when Windows is ending the session, and may end the monitor first.
     /// (Before the connection it is the connector's to see.)
     fn monitor_ended(&self) {
-        if self.connected() && !self.is_clean() && !self.off() {
+        let expected = {
+            let kept = self.lock_kept();
+            kept.clean || kept.ending
+        };
+        if self.connected() && !expected && !self.off() {
             self.give_up("the crash monitor has ended");
         }
     }
@@ -327,6 +334,7 @@ impl Reporter {
     /// it off (`false`: WM_ENDSESSION said no). Logging off or shutting down may end the app
     /// before it quits normally; the monitor then makes no report of it.
     pub fn ending(&self, ending: bool) {
+        self.lock_kept().ending = ending;
         if let Some(client) = self.client.get() {
             Self::send_json(client, kind::ENDING, &ending);
             // In before the system ends the process.
