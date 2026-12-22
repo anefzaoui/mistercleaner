@@ -332,11 +332,15 @@ fn a_cancelled_point_that_cost_an_older_one_stays() {
 /// them is slow; else an older point deleted meanwhile is missed.
 #[test]
 fn a_slow_look_does_not_use_up_the_settling_time() {
-    let settle = Duration::from_secs(1);
-    // The look `slow` takes longer than the settling time; the third one answers `third`.
-    let run = |slow: usize, third: &[Point]| {
+    let settle = Duration::from_millis(300);
+    // The look `slow` takes longer than the settling time. Each one begun that time after the first
+    // one's end shows `later`, however many there are: that depends on the machine. Also given: how
+    // long after the first one's end the last one began.
+    let run = |slow: usize, later: &[Point]| {
         let own = (8, TEXT.to_owned());
         let mut looks = 0;
+        let mut first_ended: Option<Instant> = None;
+        let mut last_began = Duration::ZERO;
         let mut removed = Vec::new();
         let answer = finish(
             8,
@@ -347,11 +351,16 @@ fn a_slow_look_does_not_use_up_the_settling_time() {
             },
             || {
                 looks += 1;
+                last_began = first_ended.map_or(Duration::ZERO, |ended| ended.elapsed());
                 if looks == slow {
-                    std::thread::sleep(settle + Duration::from_millis(200));
+                    std::thread::sleep(settle + Duration::from_millis(100));
                 }
-                let mut points = if looks < 3 { older() } else { third.to_vec() };
+                let mut points = match last_began >= settle {
+                    true => later.to_vec(),
+                    false => older(),
+                };
                 points.push(own.clone());
+                first_ended.get_or_insert_with(Instant::now);
                 Ok(points)
             },
             |n| {
@@ -359,19 +368,23 @@ fn a_slow_look_does_not_use_up_the_settling_time() {
                 0
             },
             Looks { wait: LONG, settle },
-            || {},
+            || std::thread::sleep(Duration::from_millis(5)),
         );
-        (answer, removed, looks)
+        (answer, removed, last_began)
     };
     let left = Helper::Left {
         sequence: 8,
         status: 0,
     };
-    // The oldest is gone at the third look: ours stays.
-    assert_eq!(run(2, &older()[1..]), (left, Vec::new(), 3));
-    assert_eq!(run(1, &older()[1..]), (left, Vec::new(), 3));
-    // All still there at a look begun after the settling time: removed at that one.
-    assert_eq!(run(2, &older()), (Helper::Removed(8), vec![8], 3));
+    for slow in [1, 2] {
+        // The oldest is gone at the first look that counts: ours stays.
+        let (answer, removed, _) = run(slow, &older()[1..]);
+        assert_eq!((answer, removed), (left, Vec::new()), "look {slow} slow");
+        // All still there at it: removed then, not before.
+        let (answer, removed, began) = run(slow, &older());
+        assert_eq!((answer, removed), (Helper::Removed(8), vec![8]));
+        assert!(began >= settle, "look {slow} slow: {began:?}");
+    }
 }
 
 /// One point that can't be read makes the whole list an error: left out, it would pass for new.
