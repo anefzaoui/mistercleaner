@@ -464,9 +464,31 @@ struct Walk<'a> {
     counted: HashSet<String>,
     /// Places this item already left out, so two rules meeting one count it once.
     skipped_at: HashSet<String>,
-    /// Real paths already looked up: a folder name as a definition or the environment spells it,
-    /// and the folder's real path (`None`: not a plain local folder).
-    real: HashMap<PathBuf, Option<PathBuf>>,
+    /// The places already asked about, each as a definition or the environment spells it in its
+    /// folder's real path. The definitions' thousands of rules start from the same few folders and
+    /// mostly name programs that aren't there, so without this nearly every question is one
+    /// already answered. See [`Walk::folders`] for what happens when an answer has changed since.
+    seen: HashMap<PathBuf, Place>,
+}
+
+/// What the file system said about a folder's name.
+#[derive(Clone)]
+enum Place {
+    /// A folder, and its real path, a child of the folder it was looked up in.
+    Folder(PathBuf),
+    /// A reparse point, or a name that leads out of the folder it was looked up in.
+    Reparse,
+    /// A folder whose real path couldn't be read.
+    Unreadable,
+    /// Nothing, or a file.
+    NoFolder,
+}
+
+/// A folder [`Walk::walk_down`] reached.
+struct Reached {
+    path: PathBuf,
+    /// Whether an answer remembered from earlier was used on the way.
+    remembered: bool,
 }
 
 /// The real path of an existing file or folder: long names, the file system's case, no `\\?\`
@@ -580,13 +602,42 @@ impl Walk<'_> {
         report.targets.push(target);
     }
 
-    fn real(&mut self, path: &Path) -> Option<PathBuf> {
-        if let Some(r) = self.real.get(path) {
-            return r.clone();
+    /// What `name` in `dir` (a real path) is, asked once in an analysis; and whether the answer
+    /// is a remembered one.
+    fn place(&mut self, dir: &Path, name: &str) -> (Place, bool) {
+        let path = dir.join(name);
+        if let Some(place) = self.seen.get(&path) {
+            return (place.clone(), true);
         }
-        let r = self.disk.real_path(path);
-        self.real.insert(path.to_path_buf(), r.clone());
-        r
+        self.entries += 1;
+        let place = match self.disk.kind_at(&path) {
+            // The folder's real path: a short (8.3) name or another spelling becomes the one
+            // protected folders are compared with. The folder was just seen not to be a reparse
+            // point, and every folder above it was too, so this follows no link.
+            Some(Kind::Folder) => match self.disk.real_path(&path) {
+                // The real path must still be a child of the folder it was looked up in:
+                // anything else (a link swapped in after the check above, a name Windows reads
+                // as another path) left it.
+                Some(real) if is_child_of(&real, dir) => Place::Folder(real),
+                Some(_) => Place::Reparse,
+                None => Place::Unreadable,
+            },
+            Some(Kind::Reparse) => Place::Reparse,
+            _ => Place::NoFolder,
+        };
+        self.seen.insert(path, place.clone());
+        (place, false)
+    }
+
+    /// Whether a folder reached through remembered answers is still that folder now: a folder
+    /// whose real path is its own, so neither it nor any folder above it became a link.
+    fn still_there(&mut self, dir: &Reached) -> bool {
+        !dir.remembered
+            || (matches!(self.disk.kind_at(&dir.path), Some(Kind::Folder))
+                && self
+                    .disk
+                    .real_path(&dir.path)
+                    .is_some_and(|real| fold_path(&real) == fold_path(&dir.path)))
     }
 
     /// Whether `path` is protected, or (`or_above`) holds a protected folder.
@@ -632,50 +683,59 @@ impl Walk<'_> {
 
     /// The folders a pattern matches, found by listing from its drive down; never through a
     /// reparse point, never into a protected folder.
+    ///
+    /// What earlier rules asked on the way is remembered, so it can be out of date. A folder
+    /// reached that way is checked again right before anything is read in it; when it is no
+    /// longer the same, everything remembered is dropped and the pattern is walked afresh. What
+    /// stays possible is to miss a folder created since an earlier rule found it missing: it is
+    /// then not listed, so not cleaned.
     fn folders(&mut self, p: &PathPattern, report: &mut ItemReport) -> Vec<PathBuf> {
-        let mut current = vec![PathBuf::from(format!("{}\\", p.drive))];
+        if let Some(found) = self.walk_down(p, report) {
+            return found;
+        }
+        self.seen.clear();
+        // A pattern never asks about one place twice, so this walk has nothing remembered.
+        self.walk_down(p, report).unwrap_or_default()
+    }
+
+    /// [`Walk::folders`] once; `None` when a remembered folder isn't the same any more.
+    fn walk_down(&mut self, p: &PathPattern, report: &mut ItemReport) -> Option<Vec<PathBuf>> {
+        let mut current = vec![Reached {
+            path: PathBuf::from(format!("{}\\", p.drive)),
+            remembered: false,
+        }];
         for glob in &p.names {
             let mut next = Vec::new();
             for dir in current {
                 if self.over() {
-                    return Vec::new();
+                    return Some(Vec::new());
                 }
                 match glob.as_literal() {
                     Some(name) => {
-                        let path = dir.join(name);
-                        self.entries += 1;
-                        match self.disk.kind_at(&path) {
-                            Some(Kind::Folder) => {
-                                // The folder's real path: a short (8.3) name or another spelling
-                                // becomes the one protected folders are compared with. The
-                                // folder was just seen not to be a reparse point, and every
-                                // folder above it was too, so this follows no link.
-                                let Some(real) = self.real(&path) else {
-                                    self.skip(&mut report.skipped.unreadable, &path);
-                                    continue;
-                                };
-                                // The real path must still be a child of the folder it was
-                                // looked up in: anything else (a link swapped in after the
-                                // check above, a name Windows reads as another path) left it.
-                                if !is_child_of(&real, &dir) {
-                                    self.skip(&mut report.skipped.reparse_points, &path);
-                                    continue;
-                                }
-                                if self.is_protected(&real, false) {
-                                    self.skip(&mut report.skipped.protected, &real)
-                                } else {
-                                    next.push(real)
-                                }
+                        let (place, remembered) = self.place(&dir.path, name);
+                        match place {
+                            Place::Folder(real) if self.is_protected(&real, false) => {
+                                self.skip(&mut report.skipped.protected, &real)
                             }
-                            Some(Kind::Reparse) => {
-                                self.skip(&mut report.skipped.reparse_points, &path)
+                            Place::Folder(real) => next.push(Reached {
+                                path: real,
+                                remembered: remembered || dir.remembered,
+                            }),
+                            Place::Reparse => {
+                                self.skip(&mut report.skipped.reparse_points, &dir.path.join(name))
                             }
-                            _ => {}
+                            Place::Unreadable => {
+                                self.skip(&mut report.skipped.unreadable, &dir.path.join(name))
+                            }
+                            Place::NoFolder => {}
                         }
                     }
-                    _ => {
-                        let Ok(read) = self.disk.read_dir(&dir) else {
-                            self.skip(&mut report.skipped.unreadable, &dir);
+                    None => {
+                        if !self.still_there(&dir) {
+                            return None;
+                        }
+                        let Ok(read) = self.disk.read_dir(&dir.path) else {
+                            self.skip(&mut report.skipped.unreadable, &dir.path);
                             continue;
                         };
                         for entry in read {
@@ -696,7 +756,10 @@ impl Walk<'_> {
                                 Ok(Kind::Folder) if self.is_protected(&path, false) => {
                                     self.skip(&mut report.skipped.protected, &path)
                                 }
-                                Ok(Kind::Folder) => next.push(path),
+                                Ok(Kind::Folder) => next.push(Reached {
+                                    path,
+                                    remembered: false,
+                                }),
                                 Ok(Kind::Reparse) => {
                                     self.skip(&mut report.skipped.reparse_points, &path)
                                 }
@@ -709,7 +772,12 @@ impl Walk<'_> {
             }
             current = next;
         }
-        current
+        for dir in &current {
+            if !self.still_there(dir) {
+                return None;
+            }
+        }
+        Some(current.into_iter().map(|dir| dir.path).collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -904,7 +972,7 @@ impl<'a> Walk<'a> {
             progress: None,
             counted: HashSet::new(),
             skipped_at: HashSet::new(),
-            real: HashMap::new(),
+            seen: HashMap::new(),
         }
     }
 }
