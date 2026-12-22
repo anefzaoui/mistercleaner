@@ -244,6 +244,16 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
                 false,
             );
         }
+        Run::Refused(refused) => {
+            panel_line(ui, o, 0, REFUSED, true);
+            // The reason names a folder, so it can be longer than the panel is wide.
+            let width = panel.right() - 12.0 - (o.x + PANEL_TEXT_X);
+            let reason = lines(&refused.0, |s| text::width(ui, s, UI) <= width);
+            for (n, line) in reason.iter().enumerate() {
+                panel_line(ui, o, 1 + n, line, false);
+            }
+            panel_line(ui, o, 1 + reason.len(), REFUSED_THEN, false);
+        }
         Run::Done(report) => {
             progress_bar(ui, p, 1.0);
             results(ui, p, report, &mut st.custom_results);
@@ -647,6 +657,40 @@ fn progress_bar(ui: &Ui, p: Place, fraction: f32) {
 }
 
 /// The panel's text lines: 18 px apart from (345, 116).
+/// What the page says when Analyze didn't run; between the two, the reason.
+const REFUSED: &str =
+    "Analyze didn't run: Mister Cleaner can't make sure that it leaves its own files alone.";
+const REFUSED_THEN: &str =
+    "Nothing was changed. Once this is put right, close Mister Cleaner and start it again.";
+
+/// `s` in lines that each `fit`, broken after a space or a `\`, else anywhere.
+fn lines(s: &str, fits: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = s.trim();
+    while !rest.is_empty() {
+        let ends = rest.char_indices().map(|(at, c)| at + c.len_utf8());
+        let fitting: Vec<usize> = ends
+            .take_while(|end| fits(rest[..*end].trim_end()))
+            .collect();
+        // One character at least, however narrow the panel.
+        let most = fitting.last().copied();
+        let most = most.unwrap_or_else(|| rest.chars().next().map_or(1, char::len_utf8));
+        let end = if most == rest.len() {
+            most
+        } else {
+            let broken = fitting.iter().rev().copied();
+            let mut broken = broken.filter(|end| rest[..*end].ends_with([' ', '\\']));
+            broken.next().unwrap_or(most)
+        };
+        lines.push(rest[..end].trim_end().to_string());
+        rest = rest[end..].trim_start();
+    }
+    lines
+}
+
+/// The left edge of the panel's lines of text.
+const PANEL_TEXT_X: f32 = 345.0;
+
 fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
     let t = theme::get();
     let (style, color) = if bold {
@@ -656,7 +700,7 @@ fn panel_line(ui: &Ui, o: Pos2, n: usize, s: &str, bold: bool) {
     };
     text::draw(
         ui,
-        o + vec2(345.0, 116.0 + 18.0 * n as f32),
+        o + vec2(PANEL_TEXT_X, 116.0 + 18.0 * n as f32),
         s,
         style,
         color,
@@ -1030,6 +1074,47 @@ mod tests {
         assert!(size_text(u64::MAX).ends_with(" TB"));
     }
 
+    /// A refused Analyze says why, in full, inside the panel: only the person can put it right.
+    #[cfg(windows)]
+    #[test]
+    fn a_refused_analyze_shows_its_reason() {
+        let ctx = egui::Context::default();
+        let folder = r"C:\Users\someone\AppData\Local\A folder with a rather long name\".repeat(3);
+        for reason in [
+            "Windows doesn't say where %ProgramData% is".to_string(),
+            format!("{folder}Temp passes through a link that leads nowhere"),
+        ] {
+            let mut st = PageState::default();
+            st.custom.run = Run::Refused(mcl_cleaners::NotProtected(reason.clone()));
+            frame(&ctx, &mut st, Vec::new());
+            let drawn = text::take_drawn();
+            let at = |s: &str| drawn.iter().position(|d| d.text == s).expect("drawn");
+            let said = &drawn[at(REFUSED) + 1..at(REFUSED_THEN)];
+            assert!(said.len() < 6, "{said:?}");
+            let bare = |s: &str| s.replace(' ', "");
+            let all: String = said.iter().map(|d| bare(&d.text)).collect();
+            assert_eq!(all, bare(&reason));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for d in &drawn[at(REFUSED)..=at(REFUSED_THEN)] {
+                    let right = d.pos.x + text::width(ui, &d.text, d.style);
+                    assert!(right < 998.0, "{d:?} ends at {right}");
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn a_long_text_breaks_after_a_space_or_a_backslash() {
+        let ten = |s: &str| s.chars().count() <= 10;
+        assert_eq!(lines("short", ten), ["short"]);
+        assert_eq!(lines("one two three", ten), ["one two", "three"]);
+        assert_eq!(lines(r"C:\ab\cdefgh i", ten), [r"C:\ab\", "cdefgh i"]);
+        assert_eq!(lines("éééééééééééé", ten), ["éééééééééé", "éé"]);
+        assert_eq!(lines("ab", |_| false), ["a", "b"]);
+        assert_eq!(lines("", ten), [] as [&str; 0]);
+    }
+
     /// #112: a tree row keeps its id when rows come or go around it, so the selection stays on
     /// it; a name met twice still gets two ids.
     #[test]
@@ -1208,7 +1293,9 @@ mod tests {
             env: mcl_cleaners::Env::new(),
             registry: Arc::new(mcl_cleaners::NoRegistry),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: true,
         };
         let installed = icons::installed(&account);
@@ -1697,7 +1784,9 @@ mod tests {
             env: test_env(&root),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: false,
         };
         let ctx = egui::Context::default();

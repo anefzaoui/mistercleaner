@@ -261,7 +261,7 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     let instance::Claim::Runs(instance) = instance::claim() else {
         return (Ok(()), None);
     };
-    startup::begin_log(instance.alone());
+    let (data, _sweep) = startup::begin(instance.alone());
     let mut prefs = prefs::Prefs::open(&instance);
     if let Some(text) = startup::note_to_show() {
         prefs.bar.put(notice::Notice {
@@ -280,7 +280,6 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         .or_else(|| prefs.theme())
         .unwrap_or_default();
     // Crash reports: the monitor beside this copy, and the report a crash left last time.
-    let data = mcl_ipc::data_dir();
     #[cfg(windows)]
     if let Some(data) = &data {
         crash::start(data, choice.dark(app::system_dark()));

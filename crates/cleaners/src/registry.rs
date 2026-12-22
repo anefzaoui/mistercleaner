@@ -5,7 +5,7 @@
 //! cleaned (its `HKEY_USERS\<SID>` when the administrator is another account), is a follow-up of
 //! the Custom Clean page.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// A registry root key.
@@ -120,8 +120,22 @@ pub fn too_broad(key: &RegKey) -> Option<&'static str> {
         .then_some("it is a root Windows and other programs share")
 }
 
+/// What a value holds, as text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValueText {
+    /// A string, variables not expanded; the strings of a list one per line.
+    Text(String),
+    /// Not a string, or there is no such value.
+    NoText,
+    /// It is there and couldn't be read.
+    Unreadable,
+}
+
 /// What Analyze asks of the registry. Names compare without regard to case.
 pub trait RegistryView {
+    /// What a value holds (`name` empty: the key's default value): one that names a place in
+    /// Mister Cleaner's own folders is left alone.
+    fn value_text(&self, key: &RegKey, name: &str) -> ValueText;
     fn key_exists(&self, key: &RegKey) -> bool;
     fn value_exists(&self, key: &RegKey, name: &str) -> bool;
 }
@@ -130,6 +144,9 @@ pub trait RegistryView {
 pub struct NoRegistry;
 
 impl RegistryView for NoRegistry {
+    fn value_text(&self, _: &RegKey, _: &str) -> ValueText {
+        ValueText::NoText
+    }
     fn key_exists(&self, _: &RegKey) -> bool {
         false
     }
@@ -143,6 +160,7 @@ impl RegistryView for NoRegistry {
 pub struct MemoryRegistry {
     keys: BTreeSet<(Hive, String)>,
     values: BTreeSet<(Hive, String, String)>,
+    texts: BTreeMap<(Hive, String, String), String>,
 }
 
 impl MemoryRegistry {
@@ -165,9 +183,23 @@ impl MemoryRegistry {
         let (hive, path) = key.folded();
         self.values.insert((hive, path, name.to_lowercase()));
     }
+
+    /// Adds a value that holds `text`, and its key.
+    pub fn add_text(&mut self, key: &RegKey, name: &str, text: &str) {
+        self.add_value(key, name);
+        let (hive, path) = key.folded();
+        self.texts
+            .insert((hive, path, name.to_lowercase()), text.to_string());
+    }
 }
 
 impl RegistryView for MemoryRegistry {
+    fn value_text(&self, key: &RegKey, name: &str) -> ValueText {
+        let (hive, path) = key.folded();
+        self.texts
+            .get(&(hive, path, name.to_lowercase()))
+            .map_or(ValueText::NoText, |t| ValueText::Text(t.clone()))
+    }
     fn key_exists(&self, key: &RegKey) -> bool {
         self.keys.contains(&key.folded())
     }

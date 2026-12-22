@@ -11,15 +11,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use mcl_cleaners::{Env, MemoryRegistry, RegKey, RegistryView, WinVer};
+use mcl_cleaners::{
+    Env, HardLinks, MemoryRegistry, NotProtected, OwnFolders, RegKey, RegistryView, WinVer,
+};
 
 /// What Detect and Analyze look at.
 pub struct Account {
     pub env: Env,
     pub registry: Arc<dyn RegistryView + Send + Sync>,
     pub windows: WinVer,
-    /// Folders never listed: Mister Cleaner's own (its data folder, its program's folder).
-    pub protected: Vec<PathBuf>,
+    /// Mister Cleaner's own folders, which Analyze never looks into; or why they can't be told,
+    /// and then it doesn't run.
+    pub protected: Result<OwnFolders, NotProtected>,
     /// The account this copy runs as, on this PC: its programs' App Paths and Uninstall entries
     /// may be read for their icons. False for a test profile, which shows only what is in it.
     pub own: bool,
@@ -61,15 +64,7 @@ pub fn check_test_profile(profile: Option<&Path>) -> Result<PathBuf, &'static st
 impl Account {
     /// The account this copy cleans: the test profile when one is set, else its own.
     pub fn current() -> Account {
-        let protected: Vec<PathBuf> = [
-            mcl_ipc::data_dir(),
-            std::env::current_exe()
-                .ok()
-                .and_then(|e| e.parent().map(Path::to_path_buf)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let protected = own_folders();
         match test_profile() {
             Some(root) => {
                 // The log never names a folder: it says only that this copy looks at a test profile.
@@ -94,6 +89,56 @@ impl Account {
             },
         }
     }
+}
+
+/// Every folder Mister Cleaner keeps something in: its program's, the data folder, the change
+/// engine's, the ones it uses when the data folder can't be written, and this run's log when it
+/// had to go elsewhere.
+pub(crate) fn own_folders() -> Result<OwnFolders, NotProtected> {
+    let program = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+        .ok_or_else(|| NotProtected("the program's own folder isn't known".into()))?;
+    let mut others = mcl_ipc::writable::app_places("");
+    others.extend(crate::startup::log_elsewhere());
+    #[cfg(windows)]
+    let home = crate::win32::changes::home()
+        .ok_or_else(|| NotProtected("Windows doesn't say where %ProgramData% is".into()))?;
+    #[cfg(windows)]
+    others.push(home.clone());
+    let own = OwnFolders::new(
+        &program,
+        mcl_ipc::data_dir().as_deref(),
+        others,
+        hard_links(),
+    )?;
+    #[cfg(windows)]
+    let own = own.with_holding(crate::win32::changes::holding(&home));
+    Ok(own)
+}
+
+#[cfg(windows)]
+fn hard_links() -> Arc<dyn HardLinks> {
+    Arc::new(crate::win32::FileNames)
+}
+
+#[cfg(not(windows))]
+fn hard_links() -> Arc<dyn HardLinks> {
+    // Mister Cleaner is Windows-only for now: a file with several names can't be told here, so
+    // it is left out.
+    struct Untold;
+    impl HardLinks for Untold {
+        fn of(&self, _: &Path) -> mcl_cleaners::Links {
+            mcl_cleaners::Links::Unknown
+        }
+    }
+    Arc::new(Untold)
+}
+
+/// `folder` as Mister Cleaner's own one, for tests.
+#[cfg(test)]
+pub fn protect(folder: &Path) -> Result<OwnFolders, NotProtected> {
+    OwnFolders::new(folder, None, [], hard_links())
 }
 
 /// A test profile's Windows version, from its `windows.txt` (`6.1` for Windows 7, `10.0` for
@@ -289,6 +334,29 @@ pub fn memory_registry(text: &str) -> MemoryRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app hands over every folder of its own: its program's, the change engine's, the
+    /// places beside the data folder, and the data folder when it has one.
+    #[test]
+    fn every_own_folder_is_handed_over() {
+        let own = own_folders().unwrap();
+        let program = std::env::current_exe().unwrap();
+        let mut wanted = vec![program.parent().unwrap().to_path_buf()];
+        wanted.extend(mcl_ipc::data_dir());
+        wanted.push(std::env::temp_dir().join(mcl_ipc::FOLDER));
+        #[cfg(windows)]
+        wanted.push(crate::win32::changes::home().unwrap());
+        for folder in wanted {
+            assert!(own.paths().contains(&folder), "{}", folder.display());
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            own.holding().unwrap(),
+            crate::win32::changes::home()
+                .unwrap()
+                .join(r"changes\holding")
+        );
+    }
 
     #[test]
     fn a_test_profile_keeps_every_variable_inside_it() {

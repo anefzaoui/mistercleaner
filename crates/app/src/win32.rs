@@ -4974,7 +4974,69 @@ impl Drop for RegKeyHandle {
     }
 }
 
+/// How many names a file has, for Analyze to know Mister Cleaner's own files by any of them (#48).
+pub struct FileNames;
+
+impl mcl_cleaners::HardLinks for FileNames {
+    fn of(&self, path: &std::path::Path) -> mcl_cleaners::Links {
+        changes::names_of(path)
+    }
+}
+
+/// The longest registry text read for Analyze, in bytes: a path is far shorter.
+const MOST_VALUE_BYTES: u32 = 1 << 20;
+
 impl mcl_cleaners::RegistryView for LiveRegistry {
+    fn value_text(&self, key: &mcl_cleaners::RegKey, name: &str) -> mcl_cleaners::ValueText {
+        use mcl_cleaners::ValueText;
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
+        use windows_sys::Win32::System::Registry::{
+            REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ, RegQueryValueExW,
+        };
+        // A key that is gone, or that can't be read: Analyze found it there just before.
+        let Some(h) = LiveRegistry::open(key) else {
+            return ValueText::Unreadable;
+        };
+        let name = wide(name);
+        let mut data: Vec<u16> = Vec::new();
+        loop {
+            let (mut kind, mut bytes) = (0u32, (data.len() * 2) as u32);
+            let to = if data.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                data.as_mut_ptr().cast()
+            };
+            // SAFETY: an open key and a NUL-terminated name; `to` is null (only the size is asked
+            // for) or holds `bytes` bytes.
+            let r = unsafe {
+                RegQueryValueExW(
+                    h.0,
+                    name.as_ptr(),
+                    std::ptr::null(),
+                    &mut kind,
+                    to,
+                    &mut bytes,
+                )
+            };
+            return match r {
+                ERROR_FILE_NOT_FOUND => ValueText::NoText,
+                0 if ![REG_SZ, REG_EXPAND_SZ, REG_MULTI_SZ].contains(&kind) => ValueText::NoText,
+                0 if bytes == 0 => ValueText::Text(String::new()),
+                0 if !data.is_empty() => {
+                    data.truncate((bytes / 2) as usize);
+                    let text = String::from_utf16_lossy(&data);
+                    ValueText::Text(text.trim_end_matches('\0').replace('\0', "\n"))
+                }
+                // The size is known now; or it grew meanwhile, and is asked for again.
+                0 | ERROR_MORE_DATA if bytes <= MOST_VALUE_BYTES => {
+                    data = vec![0; (bytes as usize).div_ceil(2).max(data.len() + 1)];
+                    continue;
+                }
+                _ => ValueText::Unreadable,
+            };
+        }
+    }
+
     fn key_exists(&self, key: &mcl_cleaners::RegKey) -> bool {
         LiveRegistry::open(key).is_some()
     }
@@ -6934,6 +6996,65 @@ mod tests {
         let missing = RegKey::parse(r"HKLM\SOFTWARE\No Such Key Of Mister Cleaner").unwrap();
         assert!(!reg.key_exists(&missing));
         assert!(!reg.value_exists(&missing, "x"));
+        use mcl_cleaners::ValueText;
+        let text = reg.value_text(&cur, "CurrentBuildNumber");
+        let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+        assert!(matches!(&text, ValueText::Text(t) if digits(t)), "{text:?}");
+        // A number, and a value that isn't there.
+        for none in [
+            "CurrentMajorVersionNumber",
+            "No Such Value Of Mister Cleaner",
+        ] {
+            assert_eq!(reg.value_text(&cur, none), ValueText::NoText, "{none}");
+        }
+    }
+
+    /// A file's other names are known by the file's identity, the same from each of them; one that
+    /// isn't there is unknown, never taken for a file with one name.
+    #[test]
+    fn a_file_s_hard_links_have_one_identity() {
+        use mcl_cleaners::{HardLinks, Links};
+        let tmp = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["a", "b", "c"].map(|n| tmp.path().join(n));
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&c, b"x").unwrap();
+        assert_eq!(FileNames.of(&a), Links::One);
+        std::fs::hard_link(&a, &b).unwrap();
+        let first = FileNames.of(&a);
+        assert!(matches!(first, Links::Several { .. }), "{first:?}");
+        assert_eq!(FileNames.of(&b), first);
+        assert_eq!(FileNames.of(&c), Links::One);
+        assert_eq!(FileNames.of(&tmp.path().join("none")), Links::Unknown);
+    }
+
+    /// Analyze with the app's own reader: a file linked to one in Mister Cleaner's folder is left
+    /// out, a file with two names of its own isn't.
+    #[test]
+    fn analyze_leaves_out_a_hard_link_to_an_own_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        for d in ["Own", "App"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join(r"Own\settings.json"), b"{}").unwrap();
+        std::fs::write(root.join(r"App\a.log"), b"x").unwrap();
+        std::fs::hard_link(root.join(r"Own\settings.json"), root.join(r"App\ours.log")).unwrap();
+        std::fs::hard_link(root.join(r"App\a.log"), root.join(r"App\b.log")).unwrap();
+        let ini = "[A *]\nLangSecRef=3021\nFileKey1=%AppData%\\App|*.log\n";
+        let items = mcl_cleaners::winapp2::parse("t.ini", ini).items;
+        let env = mcl_cleaners::Env::new().with("AppData", root.display().to_string());
+        let own = mcl_cleaners::OwnFolders::new(
+            &root.join("Own"),
+            None,
+            [],
+            std::sync::Arc::new(FileNames),
+        )
+        .unwrap();
+        let options = mcl_cleaners::Options::default();
+        let nothing = mcl_cleaners::NoRegistry;
+        let found = mcl_cleaners::analyze(&[&items[0]], &env, &nothing, &own, &options).unwrap();
+        assert_eq!(found.files(), 2, "{:?}", found.items[0].targets);
+        assert_eq!(found.items[0].skipped.protected, 1);
     }
 
     #[test]

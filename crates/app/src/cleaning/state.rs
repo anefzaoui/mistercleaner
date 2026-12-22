@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use mcl_cleaners::Item;
+use mcl_cleaners::{Item, NotProtected};
 
 use super::account::Account;
 use super::catalog::{self, Row};
@@ -26,6 +26,9 @@ pub enum Run {
     Done(Report),
     /// It failed inside Mister Cleaner (the log says why); Analyze can be clicked again.
     Failed,
+    /// It didn't run: Mister Cleaner's own folders can't be made sure of. The page says which and
+    /// why, as only the person can put it right.
+    Refused(NotProtected),
 }
 
 /// Calls for the window to be drawn again (a thread's work is ready).
@@ -130,7 +133,7 @@ impl Custom {
         match &self.run {
             Run::Running(a) => a.cancel(),
             Run::Finding => self.run = Run::Idle,
-            Run::Idle | Run::Done(_) | Run::Failed => {
+            Run::Idle | Run::Done(_) | Run::Failed | Run::Refused(_) => {
                 if self.apps.is_some() {
                     self.start(wake);
                 } else {
@@ -203,7 +206,11 @@ impl Custom {
         if let Run::Running(a) = &self.run {
             match a.poll() {
                 Polled::Pending => {}
-                Polled::Ready(report) => self.run = Run::Done(report),
+                Polled::Ready(Ok(report)) => self.run = Run::Done(report),
+                Polled::Ready(Err(refused)) => {
+                    tracing::warn!("Custom Clean: Analyze didn't run: {refused}");
+                    self.run = Run::Refused(refused);
+                }
                 Polled::Failed(why) => {
                     tracing::warn!(
                         "Custom Clean: Analyze ended without results ({why}); it can be run again"
@@ -244,7 +251,9 @@ mod tests {
             env: test_env(&root),
             registry: Arc::new(memory_registry("")),
             windows: mcl_cleaners::WinVer(10, 0),
-            protected: Vec::new(),
+            protected: crate::cleaning::account::protect(
+                &std::env::temp_dir().join("Mister Cleaner tests, not made"),
+            ),
             own: false,
         };
         Custom::new(fixture, Some(Arc::new(account)))
@@ -344,6 +353,25 @@ mod tests {
         let mut c = custom(root);
         c.defs = defs;
         c
+    }
+
+    /// Told apart from a failure: the page has the reason to show. And it can be tried again.
+    #[test]
+    fn an_analyze_that_is_refused_keeps_the_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut c = custom(tmp.path());
+        let mut account = Arc::into_inner(c.account.take().unwrap()).unwrap();
+        account.protected = crate::cleaning::account::protect(Path::new("no full path"));
+        c.account = Some(Arc::new(account));
+        let w = wake();
+        for _ in 0..2 {
+            c.analyze(&w);
+            settle(&mut c, &w);
+            match &c.run {
+                Run::Refused(why) => assert_eq!(why.0, "no full path is not a full path"),
+                _ => panic!("not refused"),
+            }
+        }
     }
 
     #[test]
