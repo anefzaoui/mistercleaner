@@ -4967,28 +4967,29 @@ pub fn windows_version() -> String {
 
 // ---- Crash reports (crash.rs, mcl-crash) -------------------------------------------------------
 
-/// The app's process `pid`, held open for the crash monitor (mcl-crash's `monitor::watch`): while
-/// the handle lives, Windows gives that id to no other process, so a dump asked for by it is never
-/// of another program. Refused when the process of that id is younger than the monitor: the app
-/// started the monitor, so the app has ended and its id was given again.
+/// The app's process `pid`, held open for the crash monitor (mcl-crash's `monitor::watch`, which
+/// calls this once it has read the app's key): while the handle lives, Windows gives that id to no
+/// other process, so a dump asked for by it is never of another program. Refused when the app has
+/// ended: its id may be another program's by now.
 pub fn hold_app(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::AsHandle;
-    // SAFETY: this process's pseudo-handle, always open.
-    let this = unsafe {
-        std::os::windows::io::BorrowedHandle::borrow_raw(
-            windows_sys::Win32::System::Threading::GetCurrentProcess(),
-        )
-    };
+    hold_while_open(pid, std::io::stdin().as_handle())
+}
+
+/// The process `pid`, opened and known to be the one that holds the other end of `pipe` (empty by
+/// now, and only that process has its other end). Opened first, asked after: an end still open once
+/// the process is held means its owner was running all along, so the id was still its own when it
+/// was opened. No clock is involved.
+fn hold_while_open(
+    pid: u32,
+    pipe: std::os::windows::io::BorrowedHandle<'_>,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     let app = open_process(pid)?;
-    if started(app.as_handle())? > started(this)? {
-        return Err(std::io::Error::other(
-            "the process of that id is younger than the monitor",
-        ));
-    }
+    still_open(pipe)?;
     Ok(app)
 }
 
-/// The process `pid`, opened to ask when it started and to read its memory.
+/// The process `pid`, opened to read its memory.
 fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::{
@@ -5003,30 +5004,36 @@ fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> 
     Ok(unsafe { OwnedHandle::from_raw_handle(h) })
 }
 
-/// When the process open as `h` started, in Windows' file time (100 ns units).
-fn started(h: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<u64> {
+/// Whether the other end of `pipe` is still open, or why that can't be told. Nothing is taken from
+/// it. A pipe with something left in it answers as an open one does even when its other end is
+/// closed (Windows says so only once it is empty): that is no proof, and an error.
+fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::GetProcessTimes;
-    const NONE: FILETIME = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let (mut made, mut ended, mut kernel, mut user) = (NONE, NONE, NONE, NONE);
-    // SAFETY: an open handle with the right to ask; the four times outlive the call.
+    let mut left = 0u32;
+    // SAFETY: an open handle, no buffer asked for, and `left` outlives the call.
     let ok = unsafe {
-        GetProcessTimes(
-            h.as_raw_handle(),
-            &mut made,
-            &mut ended,
-            &mut kernel,
-            &mut user,
+        windows_sys::Win32::System::Pipes::PeekNamedPipe(
+            pipe.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut left,
+            std::ptr::null_mut(),
         )
     };
     if ok == 0 {
-        return Err(std::io::Error::last_os_error());
+        let e = std::io::Error::last_os_error();
+        return Err(std::io::Error::new(
+            e.kind(),
+            format!("the app has ended: {e}"),
+        ));
     }
-    Ok(u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime))
+    if left > 0 {
+        return Err(std::io::Error::other(
+            "the app's pipe isn't empty: whether the app still runs can't be told",
+        ));
+    }
+    Ok(())
 }
 
 static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
@@ -8354,17 +8361,56 @@ mod tests {
             .unwrap()
     }
 
-    /// The monitor holds only a process that was there before it, as the app that started it was:
-    /// one that started since only has the app's id.
+    /// The monitor holds the process of the app's id only while the app has its end of the pipe open:
+    /// closed, the app has ended, and the id may be another program's. When that process started, by
+    /// the clock, says nothing (one younger than the monitor is held: a clock can be set back).
     #[test]
-    fn the_monitor_holds_no_process_younger_than_itself() {
-        assert!(hold_app(std::process::id()).is_ok());
-        let mut younger = waiting_program();
-        let held = hold_app(younger.id());
-        younger.kill().unwrap();
-        younger.wait().unwrap();
-        let why = held.unwrap_err().to_string();
-        assert!(why.contains("younger"), "{why}");
+    fn the_monitor_holds_the_app_only_while_its_pipe_is_open() {
+        use std::io::Write;
+        use std::os::windows::io::AsHandle;
+        let mut app = waiting_program();
+        let (monitors_end, apps_end) = std::io::pipe().unwrap();
+        let open = hold_while_open(app.id(), monitors_end.as_handle());
+        drop(apps_end);
+        let closed = hold_while_open(app.id(), monitors_end.as_handle());
+        // Closed with something still in it: no proof that the app is there.
+        let (monitors_end, mut apps_end) = std::io::pipe().unwrap();
+        apps_end.write_all(b"x").unwrap();
+        drop(apps_end);
+        let full = hold_while_open(app.id(), monitors_end.as_handle());
+        app.kill().unwrap();
+        app.wait().unwrap();
+        assert!(open.is_ok(), "{open:?}");
+        let why = closed.expect_err("held once the app had ended").to_string();
+        assert!(why.contains("the app has ended"), "{why}");
+        let why = full.expect_err("held with no proof").to_string();
+        assert!(why.contains("isn't empty"), "{why}");
+    }
+
+    /// When the process open as `h` started, in Windows' file time (100 ns units).
+    fn started(h: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<u64> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::GetProcessTimes;
+        const NONE: FILETIME = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut made, mut ended, mut kernel, mut user) = (NONE, NONE, NONE, NONE);
+        // SAFETY: an open handle with the right to ask; the four times outlive the call.
+        let ok = unsafe {
+            GetProcessTimes(
+                h.as_raw_handle(),
+                &mut made,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime))
     }
 
     /// An ended process held open keeps its id: opened by it again, it is still that process, and

@@ -165,9 +165,10 @@ standard input, the monitor says its port over its standard output (both pipes o
 hold), and each connection proves both sides with that key before anything else is said. The
 standard input also tells the monitor the app has ended: Windows closes it however the app ends.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
-was ending the session. The monitor holds the app's process open from its own start
-(`win32.rs` `hold_app`: only a process older than the monitor), so its id names no other process
-until the monitor ends; a dump is tried again only while the app's connection is open. The
+was ending the session. The monitor holds the app's process open once it has read the
+key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
+so it is the app whatever the clock says), so its id names no other process until the monitor
+ends; a dump is tried again only while the app's connection is open. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends. A report (`report.rs`, in

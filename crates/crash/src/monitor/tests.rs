@@ -94,6 +94,11 @@ fn reports(data: &Path) -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// [`watch`]'s `hold` that gives `held`, or can't hold the app.
+fn holding(held: Option<OwnedHandle>) -> impl FnOnce(u32) -> std::io::Result<OwnedHandle> {
+    move |_| held.ok_or_else(|| std::io::Error::other("not held, by the test"))
+}
+
 /// A watch started as the app starts its monitor: its key over the pipe, its port read back
 /// from what the monitor says. Returns the watch, the app's end of the pipe (drop it: the app is
 /// gone), and the app's connection.
@@ -115,7 +120,7 @@ fn watching(
     let (said, out) = std::sync::mpsc::channel();
     let watch = {
         let m = m.clone();
-        std::thread::spawn(move || watch_with(&m, held, pipe, Out(said), grace))
+        std::thread::spawn(move || watch_with(&m, holding(held), pipe, Out(said), grace))
     };
     let line = out.recv_timeout(Duration::from_secs(10)).unwrap();
     let port = loopback::read_port_line(&mut line.as_slice()).unwrap();
@@ -292,6 +297,35 @@ fn an_app_that_isnt_held_is_reported_without_a_dump() {
     assert!(reports(&m.data).is_empty(), "a dump's file was made");
 }
 
+/// The app is held once its key is read, when nothing is left in its pipe: what `hold` asks of the
+/// pipe is then an answer.
+#[test]
+fn the_app_is_held_after_its_key_is_read() {
+    use std::sync::Arc;
+    struct Line(std::io::Cursor<Vec<u8>>, Arc<AtomicBool>);
+    impl Read for Line {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            let all = self.0.position() == self.0.get_ref().len() as u64;
+            self.1.store(all, Ordering::Release);
+            Ok(n)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let m = args(dir.path());
+    let read = Arc::new(AtomicBool::new(false));
+    let line = loopback::key_line(&loopback::new_key().unwrap()).into_bytes();
+    let pipe = Line(std::io::Cursor::new(line), read.clone());
+    let (said, _out) = std::sync::mpsc::channel();
+    let (held, when) = std::sync::mpsc::channel();
+    let hold = move |_| {
+        held.send(read.load(Ordering::Acquire)).unwrap();
+        Err(std::io::Error::other("not held, by the test"))
+    };
+    watch_with(&m, hold, pipe, Out(said), Duration::ZERO);
+    assert_eq!(when.try_recv(), Ok(true), "held before the key was read");
+}
+
 /// With no folder to write in, the monitor doesn't start watching: the app learns there are no
 /// reports.
 #[test]
@@ -301,7 +335,13 @@ fn a_monitor_without_its_folder_says_so_at_once() {
     std::fs::create_dir_all(&m.data).unwrap();
     std::fs::write(crashes_dir(&m.data), b"a file in its place").unwrap();
     let (said, out) = std::sync::mpsc::channel();
-    let outcome = watch_with(&m, None, std::io::empty(), Out(said), Duration::ZERO);
+    let outcome = watch_with(
+        &m,
+        holding(None),
+        std::io::empty(),
+        Out(said),
+        Duration::ZERO,
+    );
     assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
     assert!(out.try_recv().is_err(), "a port was said");
 }
@@ -315,7 +355,7 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
     let (said, out) = std::sync::mpsc::channel();
     let outcome = watch_with(
         &m,
-        None,
+        holding(None),
         std::io::empty(),
         Out(said),
         Duration::from_millis(50),

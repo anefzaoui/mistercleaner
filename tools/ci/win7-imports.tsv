@@ -264,6 +264,7 @@ kernel32.dll	MultiByteToWideChar	5.0	docs: sdk-api-src/content/stringapiset/nf-s
 kernel32.dll	OpenProcess	5.1	docs: sdk-api-src/content/processthreadsapi/nf-processthreadsapi-openprocess.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	OpenThread	5.1	docs: sdk-api-src/content/processthreadsapi/nf-processthreadsapi-openthread.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	OutputDebugStringW	5.1	docs: sdk-api-src/content/debugapi/nf-debugapi-outputdebugstringa.md (Windows XP [desktop apps | UWP apps])
+kernel32.dll	PeekNamedPipe	5.0	docs: sdk-api-src/content/namedpipeapi/nf-namedpipeapi-peeknamedpipe.md (Windows 2000 Professional [desktop apps | UWP apps])
 kernel32.dll	PostQueuedCompletionStatus	5.1	docs: sdk-api-src/content/ioapiset/nf-ioapiset-postqueuedcompletionstatus.md (Windows XP [desktop apps | UWP apps])
 kernel32.dll	QueryDosDeviceW	5.1	docs: sdk-api-src/content/fileapi/nf-fileapi-querydosdevicew.md (Windows XP [desktop apps only])
 kernel32.dll	QueryPerformanceCounter	5.0	docs: sdk-api-src/content/profileapi/nf-profileapi-queryperformancecounter.md (Windows 2000 Professional [desktop apps | UWP apps])
