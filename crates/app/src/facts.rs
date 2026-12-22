@@ -3,7 +3,9 @@
 //! and lets people take the facts away: a copy button on each row (on hover), on each section
 //! and for the page; a mouse selection across rows and sections; Ctrl+A and Ctrl+C; a context
 //! menu (copy the value, the row, the section, the page; select all); hover explanations of
-//! technical terms; and a switch that hides identifying details from copies.
+//! technical terms; and a switch that hides identifying details from copies. A table sorts by a
+//! click on a column's header (#111, facts/sorting.rs); the page is then laid out, selected and
+//! copied in the order shown.
 //!
 //! Text is egui's (the app's Segoe UI at 12 px, as its buttons and headings), so it can be
 //! measured to the character for selection, and it stays sharp at every display scale. The
@@ -20,11 +22,15 @@ use egui::{
     Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use mcl_sysinfo::copy::{self, Piece};
+use mcl_sysinfo::order::{Orders, Picked};
 use mcl_sysinfo::select::{Caret, Selection};
 use mcl_sysinfo::{ChipState, Item, Page};
 
+use crate::list;
 use crate::theme;
 use crate::widgets::{self as w, bold, font};
+
+mod sorting;
 
 const PAD: f32 = 16.0;
 /// The page's title band, above the scrolled sections.
@@ -55,7 +61,9 @@ pub struct View {
     pieces: usize,
     scroll: f32,
     folded: HashSet<(String, usize)>,
-    sel: Option<Selection>,
+    /// The selected text; it stays on its rows when a table is sorted another way.
+    sel: Option<Picked>,
+    sorts: sorting::Sorts,
     dragging: bool,
     menu: Option<Menu>,
     /// "Copied" and when it was said (seconds of egui's clock).
@@ -74,6 +82,7 @@ impl Default for View {
             scroll: 0.0,
             folded: HashSet::new(),
             sel: None,
+            sorts: sorting::Sorts::default(),
             dragging: false,
             menu: None,
             flash: None,
@@ -130,9 +139,10 @@ impl Demo {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Target {
     /// A row, chip list or table row: the piece under the pointer (if any), its item, and the
-    /// table row.
+    /// table row, both by their place in the page's own order: the row may move while the menu
+    /// is open.
     Item {
-        piece: Option<usize>,
+        piece: Option<Piece>,
         s: usize,
         i: usize,
         row: Option<usize>,
@@ -177,11 +187,11 @@ enum HotKind {
         /// Its cells without a fact, with the reason each gives on hover.
         gaps: Vec<(Rect, String)>,
     },
-    /// A table's column heading: its own hit area (one per column: the hot's rect), by its
-    /// table (item `i`).
-    Column {
+    /// A table (item `i`), before its rows: its headers' cells, and its first title's piece.
+    Table {
         i: usize,
-        hint: Option<String>,
+        cells: Vec<Rect>,
+        titles: usize,
     },
 }
 
@@ -222,8 +232,15 @@ fn piece_index(page: &Page) -> HashMap<Piece, usize> {
         .collect()
 }
 
-/// Lays the page out for a scrolled area `width` wide.
-fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> Layout {
+/// Lays the page out for a scrolled area `width` wide; `sorted` gives the column a table (its
+/// section and item) is sorted by.
+fn layout(
+    ui: &Ui,
+    page: &Page,
+    width: f32,
+    folded: &dyn Fn(usize) -> bool,
+    sorted: &dyn Fn(usize, usize) -> Option<usize>,
+) -> Layout {
     let t = theme::get();
     let idx = piece_index(page);
     let p = ui.painter();
@@ -499,6 +516,7 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 ));
                             }
                         }
+                        let sorted_by = sorted(s, i);
                         // Places a row's text; `whole` gives a stand-in's piece its own length.
                         let mut place = |row: usize,
                                          gs: &[Arc<Galley>],
@@ -514,6 +532,13 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                                 } else {
                                     cx + 10.0
                                 };
+                                // The sorted title leaves room for its chevron.
+                                let gx = if row == 0 && sorted_by == Some(c) {
+                                    let end = (cx + widths[c]).min(right);
+                                    gx.min(end - list::CHEVRON_ROOM - g.size().x)
+                                } else {
+                                    gx
+                                };
                                 l.runs.push(Run {
                                     piece: idx[&Piece::Cell(s, i, row, c)],
                                     pos: pos2(gx.round(), (top + (h - g.size().y) / 2.0).round()),
@@ -525,17 +550,26 @@ fn layout(ui: &Ui, page: &Page, width: f32, folded: &dyn Fn(usize) -> bool) -> L
                         };
                         place(0, &heads, &|_| None, y, 24.0);
                         let mut cx = tx;
-                        for (c, col) in tb.columns.iter().enumerate() {
-                            l.hots.push(Hot {
-                                s,
-                                rect: Rect::from_min_size(pos2(cx, y), vec2(widths[c], 24.0)),
-                                kind: HotKind::Column {
-                                    i,
-                                    hint: col.hint.clone(),
-                                },
-                            });
-                            cx += widths[c];
-                        }
+                        let heads_at = widths.iter().map(|w| {
+                            // A table wider than its card ends at its frame.
+                            let end = (cx + w).min(right);
+                            let cell =
+                                Rect::from_min_max(pos2(cx.min(right), y), pos2(end, y + 24.0));
+                            cx += w;
+                            cell
+                        });
+                        l.hots.push(Hot {
+                            s,
+                            kind: HotKind::Table {
+                                i,
+                                cells: heads_at.collect(),
+                                titles: idx[&Piece::Cell(s, i, 0, 0)],
+                            },
+                            rect: Rect::from_min_max(
+                                hrow.min,
+                                pos2(right, hrow.max.y + tb.rows.len() as f32 * ROW_H),
+                            ),
+                        });
                         y += 24.0;
                         for (r, gs) in cells.iter().enumerate() {
                             let row = &tb.rows[r];
@@ -725,6 +759,15 @@ pub fn show(
     item_icon: &dyn Fn(&str) -> Option<crate::appicons::Known>,
 ) -> Option<Asked> {
     let t = theme::get();
+    // The tables' rows as their headers sort them: from here on the page is the one shown.
+    let orders = v.sorts.orders(page);
+    let sorted;
+    let page = if orders.is_empty() {
+        page
+    } else {
+        sorted = orders.shown(page);
+        &sorted
+    };
     let masked;
     let page = if v.demo.mask {
         masked = copy::masked(page);
@@ -832,7 +875,13 @@ pub fn show(
         .filter(|(id, _)| *id == page.id)
         .map(|(_, s)| *s)
         .collect();
-    let l = layout(ui, page, view.width(), &|s| folded_now.contains(&s));
+    let l = layout(
+        ui,
+        page,
+        view.width(),
+        &|s| folded_now.contains(&s),
+        &|s, i| v.sorts.column(s, i),
+    );
     let max_scroll = (l.height - view.height()).max(0.0);
     if let Some(at) = v.demo.scroll
         && v.demo
@@ -869,12 +918,9 @@ pub fn show(
     {
         let shift = ui.input(|i| i.modifiers.shift);
         if let Some(c) = hit(&l, content(start)) {
-            v.sel = Some(match v.sel {
-                Some(s) if shift => Selection {
-                    anchor: s.anchor,
-                    focus: c,
-                },
-                _ => Selection::at(c),
+            v.sel = Some(match v.sel.take() {
+                Some(s) if shift => extended(&s, page, &orders, c),
+                _ => Picked::new(Selection::at(c), &orders),
             });
             v.dragging = true;
         }
@@ -882,7 +928,7 @@ pub fn show(
     if v.dragging {
         if let Some(p) = ui.input(|i| i.pointer.interact_pos()) {
             if let (Some(sel), Some(c)) = (v.sel.as_mut(), hit(&l, content(p))) {
-                sel.focus = c;
+                *sel = extended(sel, page, &orders, c);
             }
             // Past the top or bottom: scroll along.
             let step = if p.y < view.min.y {
@@ -902,7 +948,8 @@ pub fn show(
         }
     }
     // A click anywhere in the sections (on a row too, which takes the click) lets go of the
-    // selection, or with Shift extends it; a double click selects the piece under it.
+    // selection, or with Shift extends it; a double click selects the piece under it. Not on a
+    // table's headers: those sort, and the selection stays on its rows.
     let (clicked, double) = ui.input(|i| {
         (
             i.pointer.button_clicked(egui::PointerButton::Primary),
@@ -910,21 +957,25 @@ pub fn show(
                 .button_double_clicked(egui::PointerButton::Primary),
         )
     });
-    if (clicked || double) && over_view && !v.dragging {
+    let on_header = pointer.is_some_and(|p| {
+        l.hots.iter().any(|h| match &h.kind {
+            HotKind::Table { cells, .. } => cells.iter().any(|c| c.contains(content(p))),
+            _ => false,
+        })
+    });
+    if (clicked || double) && over_view && !v.dragging && !on_header {
         let shift = ui.input(|i| i.modifiers.shift);
         let at = pointer.and_then(|p| hit(&l, content(p)));
-        v.sel = match (v.sel, at) {
+        v.sel = match (v.sel.take(), at) {
             (_, Some(c)) if double => {
                 let len = pieces[c.piece].1.chars().count();
-                Some(Selection {
+                let whole = Selection {
                     anchor: Caret::new(c.piece, 0),
                     focus: Caret::new(c.piece, len),
-                })
+                };
+                Some(Picked::new(whole, &orders))
             }
-            (Some(s), Some(c)) if shift => Some(Selection {
-                anchor: s.anchor,
-                focus: c,
-            }),
+            (Some(s), Some(c)) if shift => Some(extended(&s, page, &orders, c)),
             _ => None,
         };
     }
@@ -932,13 +983,14 @@ pub fn show(
     // Keys: Ctrl+A selects the page, Ctrl+C copies the selection, Escape lets go.
     let texts: Vec<&str> = pieces.iter().map(|(_, s)| s.as_str()).collect();
     if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::A)) {
-        v.sel = Some(Selection::all(&texts));
+        v.sel = Some(Picked::new(Selection::all(&texts), &orders));
     }
     if ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy)))
-        && let Some(sel) = v.sel
-        && !sel.is_empty()
+        && let Some(picked) = &v.sel
+        && !picked.sel.is_empty()
     {
-        copy_to(sel.text(page, v.hide_private), "the selection", v);
+        let text = picked.text(page, &orders, v.hide_private);
+        copy_to(text, "the selection", v);
     }
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         if v.menu.is_some() {
@@ -966,13 +1018,66 @@ pub fn show(
         None
     };
     let mut context: Option<Target> = None;
+    // The piece under the pointer, as the page's own (a menu's target).
+    let under = || {
+        let n = pointer.and_then(|p| piece_at(&l, content(p)))?;
+        Some(orders.own(pieces[n].0))
+    };
+    // Each table in view: the Ui its headers and rows are in, and its headers.
+    let mut tables: Vec<(Ui, Vec<list::Cell>)> = Vec::new();
+    // The titles on a lit or sorted header, by their pieces.
+    let mut lit: HashSet<usize> = HashSet::new();
     for (n, h) in l.hots.iter().enumerate() {
         let rect = Rect::from_min_max(to_screen(h.rect.min), to_screen(h.rect.max));
         if !rect.intersects(view) {
             continue;
         }
-        let id = ui.scope_id().with(("facts-hot", n));
-        let resp = ui.interact(rect.intersect(view), id, Sense::click());
+        let table = |i: usize| match &page.sections[h.s].items[i] {
+            Item::Table(t) => Some(t),
+            _ => None,
+        };
+        if let HotKind::Table { i, cells, titles } = &h.kind {
+            let Some(tb) = table(*i) else { continue };
+            let id = ui
+                .scope_id()
+                .with(("facts-table", page.id.as_str(), h.s, *i));
+            let name = &page.sections[h.s].title;
+            let mut inside = sorting::table_ui(ui, id, rect, name, tb);
+            inside.set_clip_rect(view.intersect(ui.clip_rect()));
+            let at: Vec<Rect> = cells.iter().map(|c| c.translate(o.to_vec2())).collect();
+            let cells = v.sorts.headers(&mut inside, id, (h.s, *i), tb, &at);
+            for (c, cell) in cells.iter().enumerate() {
+                if cell.lit() {
+                    lit.insert(titles + c);
+                }
+                if cell.look != list::Look::Rest
+                    && let Some(hint) = &tb.columns[c].hint
+                {
+                    hint_shown = Some((cell.rect.left_bottom() + vec2(0.0, 4.0), hint.clone()));
+                }
+                // The headings are the table's first row: its menu copies them, or the table.
+                if cell.menu {
+                    context = Some(Target::Item {
+                        piece: under(),
+                        s: h.s,
+                        i: *i,
+                        row: Some(0),
+                    });
+                }
+            }
+            tables.push((inside, cells));
+            continue;
+        }
+        // A table's row is known by its place in the table's own order, inside its table.
+        let (host, id) = match &h.kind {
+            HotKind::TableRow { i, r, .. } => (
+                tables.last().map_or(&*ui, |(inside, _)| inside),
+                ui.scope_id()
+                    .with(("facts-row", h.s, *i, orders.own_row(h.s, *i, *r))),
+            ),
+            _ => (&*ui, ui.scope_id().with(("facts-hot", n))),
+        };
+        let resp = host.interact(rect.intersect(view), id, Sense::click());
         let forced = demo_hover == Some(n);
         let hovered = (resp.hovered() && !v.dragging) || forced;
         match &h.kind {
@@ -1039,7 +1144,7 @@ pub fn show(
                 }
                 if resp.secondary_clicked() || lr.secondary_clicked() {
                     context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        piece: under(),
                         s: h.s,
                         i: *i,
                         row: None,
@@ -1054,7 +1159,7 @@ pub fn show(
                 }
                 if resp.secondary_clicked() {
                     context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        piece: under(),
                         s: h.s,
                         i: *i,
                         row: None,
@@ -1062,6 +1167,9 @@ pub fn show(
                 }
             }
             HotKind::TableRow { i, r, gaps } => {
+                if let Some(tb) = table(*i) {
+                    sorting::describe_row(ui, id, tb, r - 1);
+                }
                 if hovered {
                     hovered_row = Some((n, rect.intersect(view)));
                     // A cell without a fact says why.
@@ -1076,29 +1184,15 @@ pub fn show(
                 }
                 if resp.secondary_clicked() {
                     context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
+                        piece: under(),
                         s: h.s,
                         i: *i,
-                        row: Some(*r),
+                        row: Some(orders.own_row(h.s, *i, *r)),
                     });
                 }
             }
-            HotKind::Column { i, hint } => {
-                if let Some(hint) = hint
-                    && resp.hovered()
-                {
-                    hint_shown = Some((rect.left_bottom() + vec2(0.0, 4.0), hint.clone()));
-                }
-                // The headings are the table's first row: its menu copies them, or the table.
-                if resp.secondary_clicked() {
-                    context = Some(Target::Item {
-                        piece: pointer.and_then(|p| piece_at(&l, content(p))),
-                        s: h.s,
-                        i: *i,
-                        row: Some(0),
-                    });
-                }
-            }
+            // Handled above, before its rows.
+            HotKind::Table { .. } => {}
         }
     }
     if vp.secondary_clicked() && context.is_none() {
@@ -1132,10 +1226,11 @@ pub fn show(
             let s = l.hots[n].s;
             let start = piece_index(page)[&Piece::Label(s, i)];
             let end = (start + 7).min(pieces.len() - 1);
-            v.sel = Some(Selection {
+            let part = Selection {
                 anchor: Caret::new(start, 2),
                 focus: Caret::new(end, pieces[end].1.chars().count() / 2),
-            });
+            };
+            v.sel = Some(Picked::new(part, &orders));
             if v.demo.menu
                 && let Some(h) = l.hots.get(n + 2)
                 && let HotKind::Row { i: mi, .. } = h.kind
@@ -1163,6 +1258,9 @@ pub fn show(
     }
     if let Some((_, rect)) = hovered_row {
         painter.rect_filled(rect, 0.0, t.left_bg);
+    }
+    for (inside, cells) in &tables {
+        list::paint_header(inside, cells);
     }
     for pnt in &l.paints {
         match pnt {
@@ -1236,10 +1334,14 @@ pub fn show(
         }
     }
     // The selection, under its text.
-    if let Some(sel) = v.sel {
+    if let Some(picked) = &v.sel {
+        let places = picked.places(page, &orders);
         for run in &l.runs {
             let shown = run.galley.text().chars().count();
-            if let Some(range) = sel.range(run.piece, run.whole.unwrap_or(shown)) {
+            if let Some(range) = picked
+                .sel
+                .range(places[run.piece], run.whole.unwrap_or(shown))
+            {
                 // A stand-in is selected whole, however little of its piece is.
                 let range = match run.whole {
                     Some(_) if range.start < range.end => 0..shown,
@@ -1260,7 +1362,11 @@ pub fn show(
         if at.y > view.max.y || at.y + run.galley.size().y < view.min.y {
             continue;
         }
-        painter.galley(at, run.galley.clone(), t.text);
+        if lit.contains(&run.piece) {
+            painter.galley_with_override_text_color(at, run.galley.clone(), t.panel_text);
+        } else {
+            painter.galley(at, run.galley.clone(), t.text);
+        }
     }
     if let Some((rect, hov)) = row_button {
         copy_button(ui, rect, None, hov);
@@ -1308,13 +1414,20 @@ pub fn show(
         tooltip(ui, at, &text);
     }
     if let Some(menu) = v.menu.take() {
-        let (open, copied) = context_menu(ui, page, &texts, menu, v, frame);
+        let (open, copied) = context_menu(ui, page, &orders, &texts, menu, v, frame);
         v.menu = open;
         if let Some((text, what)) = copied {
             copy_to(text, what, v);
         }
     }
     asked
+}
+
+/// `picked` with its end moved to `to`, on the page as shown in `orders`.
+fn extended(picked: &Picked, page: &Page, orders: &Orders, to: Caret) -> Picked {
+    let mut out = picked.rebased(page, orders);
+    out.sel.focus = to;
+    out
 }
 
 /// The piece of text right under `p`, if any.
@@ -1332,11 +1445,12 @@ fn piece_at(l: &Layout, p: Pos2) -> Option<usize> {
 /// What a menu item copied: the text, and what it was ("the row").
 type Copied = Option<(String, &'static str)>;
 
-/// The context menu at `menu.pos`: returns it again while it stays open, and what an item
-/// copied.
+/// The context menu at `menu.pos`, on `page` as shown in `orders`: returns it again while it stays
+/// open, and what an item copied.
 fn context_menu(
     ui: &Ui,
     page: &Page,
+    orders: &Orders,
     texts: &[&str],
     menu: Menu,
     v: &mut View,
@@ -1344,7 +1458,7 @@ fn context_menu(
 ) -> (Option<Menu>, Copied) {
     let t = theme::get();
     let hide = v.hide_private;
-    let has_sel = v.sel.is_some_and(|s| !s.is_empty());
+    let has_sel = v.sel.as_ref().is_some_and(|p| !p.sel.is_empty());
     let pieces = copy::pieces(page);
     // (label, enabled, what it does)
     enum Do {
@@ -1362,9 +1476,12 @@ fn context_menu(
     let (value, row, section) = match menu.target {
         Target::Item { piece, s, i, row } => {
             // The value: the piece under the pointer, else the row's value.
+            let place = |p: Piece| pieces.iter().position(|(q, _)| *q == p);
             let value = piece
-                .filter(|&n| !matches!(pieces[n].0, Piece::Label(..)))
+                .filter(|p| !matches!(p, Piece::Label(..)))
+                .and_then(|p| place(orders.shown_piece(p)))
                 .or_else(|| pieces.iter().position(|(p, _)| *p == Piece::Value(s, i)));
+            let row = row.map(|r| orders.shown_row(s, i, r));
             (value, Some((s, i, row)), Some(s))
         }
         Target::Section(s) => (None, None, Some(s)),
@@ -1439,7 +1556,10 @@ fn context_menu(
                     && resp.clicked()
                 {
                     result = Some(match act {
-                        Do::CopySel => v.sel.map(|s| (s.text(page, hide), "the selection")),
+                        Do::CopySel => v
+                            .sel
+                            .as_ref()
+                            .map(|p| (p.text(page, orders, hide), "the selection")),
                         Do::Value(n) => {
                             Some((copy::piece_text(page, pieces[*n].0, hide), "the value"))
                         }
@@ -1452,7 +1572,7 @@ fn context_menu(
                         Do::Section(s) => Some((copy::section_text(page, *s, hide), "the section")),
                         Do::Page => Some((copy::page_text(page, hide), "the page")),
                         Do::SelectAll => {
-                            v.sel = Some(Selection::all(texts));
+                            v.sel = Some(Picked::new(Selection::all(texts), orders));
                             None
                         }
                     });
@@ -1586,6 +1706,9 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
             p.galley(pos + vec2(8.0, 5.0), g, t.text);
         });
 }
+
+#[cfg(test)]
+mod sort_tests;
 
 #[cfg(test)]
 mod tests {

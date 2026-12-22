@@ -33,9 +33,9 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/strip-dark.svg">
-    <img src="docs/images/strip.svg" alt="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. 8 areas beyond a classic cleaner planned: debloat, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source." width="880">
+    <img src="docs/images/strip.svg" alt="6 sections in place today. 8 tools planned, from Uninstall to Drive Wiper. Debloat planned: one section for apps, privacy, services, updates and more. 0 ads, trials or sign-ups: free and open source." width="880">
   </picture><br>
-  <sub><b>6 sections</b> in place today, Health Check to Options · <b>8 tools</b> planned, Uninstall to Drive Wiper · <b>+8 areas</b> beyond a classic cleaner, planned: debloat, privacy, services, updates and more · <b>0</b> ads, trials or sign-ups</sub>
+  <sub><b>6 sections</b> in place today, Health Check to Options · <b>8 tools</b> planned, Uninstall to Drive Wiper · <b>Debloat</b> planned: one section for apps, privacy, services, updates and more · <b>0</b> ads, trials or sign-ups</sub>
 </p>
 
 <p align="center">
@@ -64,11 +64,11 @@ One rule holds for all of it: **nothing changes without a way back.** Every clea
 uninstall or tweak is previewed first and can be undone (a registry backup, a restore point, or
 the item's own undo), and it is tested in a virtual machine, never on a real PC first.
 
-**Where it is today:** an early interface. The window, its sections and their pages are in
-place, in light and dark, and System Info reads this PC's facts. The cleaner definitions and a
-read-only Analyze, the settings store and the signed update check are built but not wired into
-the window yet. Nothing cleans, fixes or changes the system yet: the buttons are there, the
-engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
+**Where it is today:** an early interface. The window, its sections and their pages are in place,
+in light and dark, System Info reads this PC's facts, and Check for updates in the bottom bar asks
+GitHub for the latest version. The cleaner definitions, a read-only Analyze and the settings store
+are built but not wired into the window yet. Nothing cleans, fixes or changes the system yet: the
+buttons are there, the engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
 
 ## Features
 
@@ -110,7 +110,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 - 📋 **Health Check**: a guided check, with repairs for protections that were switched off
   ([#29](https://github.com/anefzaoui/mistercleaner/issues/29)).
 - 📋 **Tools**:
-  - **Uninstall** with leftover cleanup, bulk and silent uninstall, and Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+  - **Uninstall** with leftover cleanup, bulk and silent uninstall, and a link to Debloat for Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
   - **Startup**: Run keys, scheduled tasks, services and context menu entries ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
   - **Browser Plugins** ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
   - **Software Updater**, through winget ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
@@ -121,20 +121,24 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
 
 **Beyond a cleaner**
 
-New sections, each tweak its own switch with a risk label and an exact undo. A tweak that
-switches a protection off is never one click. Where the tweaks come from: a catalogue of
+One new section, **Debloat**, with a page for each part of Windows
+([the agreed layout](docs/debloat.md)), each tweak its own switch with a risk label and an exact
+undo. Protections that are off are shown and can be turned back on; Mister Cleaner never turns one
+off. Used another debloater? [Where each of its menus is planned](docs/coming-from-another-debloater.md).
+Where the tweaks come from: a catalogue of
 open-source Windows debloat, privacy and tweak projects
 ([#9](https://github.com/anefzaoui/mistercleaner/issues/9)); only code under a GPL-compatible
 licence is adapted, and it is credited.
 
-- 📋 **Debloat**: apps and Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
-- 📋 **Privacy and telemetry**, Copilot and Recall included ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
-- 📋 **Services and scheduled tasks** ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
+- 📋 **Apps** and **Windows components** ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+- 📋 **Privacy** and **AI features**, Copilot and Recall included ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+- 📋 **Edge and other programs** ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
+- 📋 **Services and tasks** ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
 - 📋 **Performance** ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
-- 📋 **Windows Update control** ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
+- 📋 **Update settings** ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
 - 📋 **Network** ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
-- 📋 **Security hardening** ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
-- 📋 **Interface tweaks**: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+- 📋 **Security**: hardening, and protections turned back on ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
+- 📋 **Taskbar and Start**, **File Explorer**, **Desktop and input** ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
 
 **Under the hood**
 
@@ -173,9 +177,10 @@ features aren't built yet.
 
 ## Windows versions
 
-Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. One build runs on all of them, 64-bit
-and 32-bit: it is made with Rust's Windows 7 targets, and CI checks that Windows 7 SP1 has every
-function it uses ([Windows 7](docs/windows-7.md), [#91](https://github.com/anefzaoui/mistercleaner/issues/91)).
+Mister Cleaner is made for **Windows 7 SP1 to Windows 11**. There are no releases
+yet: today you build it from source, and the build made with Rust's Windows 7 targets, 64-bit or
+32-bit, is the one for all of them. CI checks that Windows 7 SP1 has every function it imports
+([Windows 7](docs/windows-7.md), [#91](https://github.com/anefzaoui/mistercleaner/issues/91)).
 It has been tried on Windows 11, and in virtual machines on Windows 7 SP1 (64-bit and 32-bit) and
 Windows 10. It draws with OpenGL 2.0 or later, which a PC gets with its graphics driver. Installers
 and zips come with the first releases ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
@@ -236,7 +241,7 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
 | [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread (not used by the app yet) |
-| [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (not used by the app yet) |
+| [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (the app runs the check from its bottom bar; the download isn't used yet) |
 | [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer; the program's version info |
 
 ## Contributing
