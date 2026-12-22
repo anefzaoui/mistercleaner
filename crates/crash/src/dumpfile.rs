@@ -25,3 +25,15 @@ pub struct ByHandle {
     pub rename: fn(&File, &Path) -> io::Result<()>,
 }
 
+/// A new file for the dump `name` in the crashes folder `dir`, open for writing under its staging
+/// name, and its path. The folder is taken as [`crate::place`] says.
+pub fn stage(dir: &Path, name: &str, by: ByHandle) -> io::Result<(File, PathBuf)> {
+    let dir = crate::place::made(dir)?;
+    let (file, path) = staged(&dir, &format!("{name}.dmp"), &mut stage_options())?;
+    if let Err(e) = (by.going)(&file, true) {
+        // It is still never taken for a dump, and the next monitor removes it.
+        tracing::warn!("crash monitor: an unfinished dump would stay until the next start: {e}");
+    }
+    Ok((file, path))
+}
+
