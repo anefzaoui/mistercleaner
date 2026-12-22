@@ -273,6 +273,17 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Crypt of the NecroDancer", "Replays"),
         ("winapp2/MonoSnap", "screenshots"),
         ("winapp2/Google Chrome Web Browsing Session", "tabs"),
+        // Saved by hand, and in the same files as the last session.
+        ("winapp2/Vivaldi Web Browsing Session", "essions you saved"),
+        ("bleachbit/vivaldi/session", "essions you saved"),
+        ("winapp2/Opera Web Browsing Session", "workspaces"),
+        ("winapp2/Opera GX Web Browsing Session", "workspaces"),
+        ("winapp2/Mozilla Firefox Web Browsing Session", "tab groups"),
+        ("winapp2/Zen Web Browsing Session", "tab groups"),
+        ("bleachbit/firefox/session", "tab groups"),
+        ("bleachbit/librewolf/session", "tab groups"),
+        ("bleachbit/waterfox/session", "tab groups"),
+        ("bleachbit/zen/session", "tab groups"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");
