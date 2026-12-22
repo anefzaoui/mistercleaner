@@ -1625,3 +1625,23 @@ Epic Privacy Browser Sync Data = loses: Saved tab groups and the reading list go
 Epic Privacy Browser Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Epic Privacy Browser Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Epic Privacy Browser Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Helium: the same files as Chrome, in its own profile.
+[winapp2]
+Helium Autoplay Preferences = safe
+Helium Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Helium Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Helium Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Helium Default App Handlers = loses: The apps you chose for opening links go.
+Helium Download History = loses: Downloads that aren't finished may have to start again.
+Helium DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Helium Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Helium Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Helium Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Helium Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Helium Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Helium Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Helium Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Helium Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Helium Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Helium Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

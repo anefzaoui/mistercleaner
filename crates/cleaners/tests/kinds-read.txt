@@ -897,7 +897,24 @@ bcc59061aa0cd110 winapp2/Gwent - The Witcher Card Game
 305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
 cfb65fc7a012c14e winapp2/HandBrake
 2ad1f145427a8f3c winapp2/Hearthstone
+0c8861089a1cb4a3 winapp2/Helium Autofill Data & Search Engine Preferences
+65231c30c892d6c7 winapp2/Helium Autoplay Preferences
+4d9fbed2c73065d4 winapp2/Helium Bookmark Backups
+3b19e20a3e286da8 winapp2/Helium Bookmark Favicons
+3a8e832015e0acba winapp2/Helium Caches
+9a992a9563906ea1 winapp2/Helium DRM Data
+0f9b188f2d73f094 winapp2/Helium Default App Handlers
+8aa136effe918d9e winapp2/Helium Download History
+5c1808b1876533b5 winapp2/Helium Extension Cookies
+9ca808f5ca80663e winapp2/Helium Privacy Sandbox
+e00f8216cb6f3c63 winapp2/Helium Progressive Web Apps
+8d8c07c3b9ada2aa winapp2/Helium Saved Usernames & Passwords
+cd135d883cda5132 winapp2/Helium Security & Threat Detection
+69355e228c0f274d winapp2/Helium Shopping Insights
+c59004277c93ea56 winapp2/Helium Sync Data
+ff26fee4da53bee9 winapp2/Helium Telemetry
 a51d66bb49c9ebaa winapp2/Helium Web Browsing Cookies
+c1fae2d66d99d60c winapp2/Helium Web Browsing History
 d6f89c8bd7f8224e winapp2/Helium Web Browsing Session
 19cf521ae985952a winapp2/Helium Web Storage
 0dc1ba1a5b7c1001 winapp2/Heroes of the Storm

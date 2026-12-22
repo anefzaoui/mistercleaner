@@ -1119,25 +1119,8 @@ Hauppauge WinTV
 Hearts of Iron IV
 Heatsoft Handy File Tool
 Hedgewars
-Helium Autofill Data & Search Engine Preferences
-Helium Autoplay Preferences
-Helium Bookmark Backups
-Helium Bookmark Favicons
-Helium Caches
-Helium DRM Data
-Helium Default App Handlers
-Helium Download History
-Helium Extension Cookies
 Helium Music Manager
-Helium Privacy Sandbox
-Helium Progressive Web Apps
-Helium Saved Usernames & Passwords
-Helium Security & Threat Detection
-Helium Shopping Insights
 Helium Storage Quota Manager
-Helium Sync Data
-Helium Telemetry
-Helium Web Browsing History
 Heroes of Hammerwatch
 Heroes of a Broken Land
 Hex Editor Neo
