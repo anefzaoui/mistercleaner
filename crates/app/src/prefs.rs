@@ -55,6 +55,8 @@ const WAY_OUT: &str = "Or start with new settings: the old files are kept, under
 pub enum Carried {
     /// It had none.
     None,
+    /// Not taken over: the new folder has settings already, which are used.
+    Kept,
     /// Not taken over: why.
     Left(String),
     Over {
@@ -198,7 +200,7 @@ impl Prefs {
             return left("this run keeps no settings");
         };
         if !store.report().first_start || *store.get() != Settings::default() {
-            return left("the new folder has settings already");
+            return Carried::Kept;
         }
         let Some(old) = carry::old(bytes) else {
             return left("the file is damaged");
@@ -544,11 +546,11 @@ mod tests {
             prefs.carry_over(&old("dark")),
             over(&["theme"], false, false)
         );
-        assert!(matches!(prefs.carry_over(&old("light")), Carried::Left(_)));
+        assert_eq!(prefs.carry_over(&old("light")), Carried::Kept);
         assert_eq!(prefs.theme(), Some(Choice::Dark));
         prefs.finish();
         let mut prefs = Prefs::with(Store::open(tmp.path()));
-        assert!(matches!(prefs.carry_over(&old("light")), Carried::Left(_)));
+        assert_eq!(prefs.carry_over(&old("light")), Carried::Kept);
         assert_eq!(prefs.theme(), Some(Choice::Dark));
         assert!(matches!(
             Prefs::without_store().carry_over(&old("dark")),
