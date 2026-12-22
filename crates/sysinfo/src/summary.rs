@@ -153,6 +153,11 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
                 v.push(Row::missing("Drive", "none found"));
             }
             for vol in now.map_or(&[][..], |l| &l.volumes[..]) {
+                let icon = icon::volume(&vol.letter, vol.kind);
+                if let Some(why) = vol.missing {
+                    v.push(Row::missing(vol.letter.clone(), why.text()).icon(icon));
+                    continue;
+                }
                 let (text, used) = live::volume(vol);
                 let label = match (vol.label.is_empty(), vol.file_system.is_empty()) {
                     (true, true) => vol.letter.clone(),
@@ -160,11 +165,7 @@ fn rows_for(id: &str, b: &Basics, cpu: Cpu<'_>, now: Option<&Live>) -> Vec<Row> 
                     (false, true) => format!("{} {}", vol.letter, vol.label),
                     (false, false) => format!("{} {} ({})", vol.letter, vol.label, vol.file_system),
                 };
-                v.push(
-                    Row::new(label, text)
-                        .bar(used)
-                        .icon(icon::volume(&vol.letter, vol.kind)),
-                );
+                v.push(Row::new(label, text).bar(used).icon(icon));
             }
             v
         }
