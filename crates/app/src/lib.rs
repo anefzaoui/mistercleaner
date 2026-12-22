@@ -263,7 +263,9 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     };
     let (data, _sweep) = startup::begin(instance.alone());
     let mut prefs = prefs::Prefs::open(&instance);
-    if let Some(text) = startup::note_to_show() {
+    startup::carry_over(&mut prefs);
+    // Not where it couldn't be closed for good: a copy that may write in the folder shows it.
+    if let Some(text) = startup::note_to_show().filter(|_| !instance.denied()) {
         prefs.bar.put(notice::Notice {
             about: notice::About::DataFolder,
             text,
@@ -284,10 +286,19 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     if let Some(data) = &data {
         crash::start(data, choice.dark(app::system_dark()));
     }
-    let report = data.as_deref().and_then(report_to_offer);
+    // A copy that couldn't mark a report as offered leaves it to one that can.
+    let denied = instance.denied();
+    let report = data
+        .as_deref()
+        .filter(|_| !denied)
+        .and_then(report_to_offer);
+    let crashed = match &data {
+        Some(data) if denied => crashui::waits(&mcl_crash::report::crashes_dir(data)),
+        _ => report.is_some(),
+    };
     let inbox = instance.serve();
     // Asked for on the command line, else where the person last went (not after a crash).
-    let last = prefs.section(report.is_some());
+    let last = prefs.section(crashed);
     let start = start_section().or_else(|| instance.start()).or(last);
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
