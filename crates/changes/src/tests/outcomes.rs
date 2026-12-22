@@ -78,3 +78,59 @@ fn a_file_that_cant_go_is_left_and_the_batch_goes_on() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// Each reason a page counts, from what really happens between the preview and the removal.
+#[test]
+fn every_file_left_says_why() {
+    type Scene = fn(&FakeSystem);
+    let scenes: [(&str, Scene, Left); 5] = [
+        (
+            "Windows says no",
+            |f| f.fail(Op::Move, 0, denied()),
+            Left::Denied,
+        ),
+        (
+            "written since the preview",
+            |f| f.touch(&p(r"D:\Junk\1.tmp"), 99),
+            Left::Changed,
+        ),
+        (
+            "gone since the preview",
+            |f| assert!(f.take_away(&p(r"D:\Junk\1.tmp"))),
+            Left::Gone,
+        ),
+        (
+            "gone at the last moment",
+            |f| f.before_op(Op::Move, 0, |f| assert!(f.take_away(&p(r"D:\Junk\1.tmp")))),
+            Left::Gone,
+        ),
+        (
+            "another file at the last moment",
+            |f| {
+                f.before_op(Op::Move, 0, |f| {
+                    f.take_away(&p(r"D:\Junk\1.tmp"));
+                    f.put_file(&p(r"D:\Junk\1.tmp"), 1);
+                })
+            },
+            Left::Changed,
+        ),
+    ];
+    for (what, scene, why) in scenes {
+        let env = Env::new();
+        let mut files = junk(&env, 1);
+        env.fake.put_dir(&p(r"D:\Junk2"));
+        env.fake.put_file(&p(r"D:\Junk2\last.tmp"), 7);
+        files.push(Change::Clean {
+            path: p(r"D:\Junk2\last.tmp"),
+            root: p(r"D:\Junk2"),
+        });
+        let mut engine = env.open();
+        let preview = engine.preview("Test", files);
+        scene(&env.fake);
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.outcome, Outcome::Complete, "{what}");
+        assert_eq!(report.left, [(1, why)], "{what}");
+        assert_eq!(report.done, vec![2], "{what}: the next one goes");
+        assert!(!exists(&env, &held(&env, 1)), "{what}: nothing held");
+    }
+}
