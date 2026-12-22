@@ -91,11 +91,43 @@ fn counts_per_kind() {
 
 /// One plain sentence that fits on a line of the window.
 fn is_a_sentence(s: &str) -> bool {
+    // With a rule left out a short second one says what stays (`says_what_stays`).
+    let s = match s.split_once(". ") {
+        Some((first, rest)) if s.len() <= 110 && says_what_stays(rest) => &s[..=first.len()],
+        _ => s,
+    };
     s.len() <= 110
         && s.ends_with('.')
         && !s.trim_end_matches('.').contains(". ")
         // aMule writes its name with a small letter.
         && (s.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()) || s.starts_with("aMule"))
+}
+
+/// "Your screenshots stay."
+fn says_what_stays(s: &str) -> bool {
+    (s.ends_with(" stay.") || s.ends_with(" stays.")) && !s.trim_end_matches('.').contains(". ")
+}
+
+/// An entry with a rule left out says what stays, and no other entry does.
+#[test]
+fn what_stays_is_said() {
+    let bad: Vec<String> = definitions()
+        .items
+        .iter()
+        .filter_map(|i| {
+            let said = i.loses().or(i.note()).unwrap_or_default();
+            let last = said.rsplit(". ").next().unwrap();
+            let left_out = !kinds::left_out(&i.id).is_empty();
+            let two = said.contains(". ");
+            (if left_out {
+                !says_what_stays(last)
+            } else {
+                two
+            })
+            .then(|| format!("{}: {said}", i.id))
+        })
+        .collect();
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]
@@ -207,7 +239,6 @@ fn ways_back_are_not_offered() {
         "winapp2/WinExt Registry Fixer",
         "winapp2/RegScrubVistaXP",
         "winapp2/Windows Installer",
-        "winapp2/LibreOffice",
         "winapp2/PHPStorm",
         "winapp2/mRemoteNG",
         "winapp2/Vivaldi Bookmark Backups",
@@ -216,11 +247,8 @@ fn ways_back_are_not_offered() {
         "winapp2/Euro Truck Simulator Profile Backups",
         "winapp2/Aegisub",
         "winapp2/Anki Backups",
-        "winapp2/MAGIX ACID Pro",
         "winapp2/PhraseExpress",
-        "winapp2/Rainlendar 2",
         "winapp2/Ashampoo WinOptimizer",
-        "winapp2/Garmin Express",
         "winapp2/HostsMan Backups",
         "winapp2/Total Uninstall Backups",
         "winapp2/Spybot Search and Destroy Backups",
@@ -230,14 +258,8 @@ fn ways_back_are_not_offered() {
         "winapp2/Technic Launcher Backups",
         // Old versions of synced files are kept below the folder its logs are deleted from.
         "winapp2/GoodSync",
-        "winapp2/Vortex",
-        "winapp2/Terraria",
         "winapp2/TEdit",
-        "winapp2/Clover",
         "winapp2/XWidget",
-        "winapp2/Dell SupportAssist",
-        // Its own backups of playlists and settings.
-        "winapp2/Foobar2000",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -308,7 +330,6 @@ fn nothing_offered_searches_the_drive_for_a_folder_by_part_of_its_name() {
 fn a_persons_own_files_are_not_offered() {
     let defs = definitions();
     for id in [
-        "winapp2/Windows Notepad",
         "winapp2/Microsoft OneNote",
         "winapp2/Notepad++ - Session",
         "winapp2/Sublime Text Session",
@@ -321,10 +342,7 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/neXBC",
         "winapp2/SuperMP3Download",
         "winapp2/Zoom",
-        "winapp2/Plex Media Server",
         "winapp2/Tencent QQ",
-        "winapp2/Snagit",
-        "winapp2/DivX",
         "winapp2/Essential NetTools 3",
         "winapp2/Miranda IM",
         "winapp2/Miranda IM Chat Logs",
@@ -341,11 +359,8 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/GnuCash",
         "winapp2/UltraEdit",
         "winapp2/Okular",
-        "winapp2/Ableton Live",
         "winapp2/Windows Snipping Tool",
         "winapp2/Windows Photos",
-        "winapp2/Windows PowerShell",
-        "winapp2/Google Drive",
         "winapp2/Dropbox",
         "winapp2/JDownloader",
         "winapp2/PostBox",
@@ -357,8 +372,6 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Winamp Playlist Undo Plug-in",
         "winapp2/Thunderbird Saved Usernames & Passwords",
         "winapp2/XnView",
-        "winapp2/BlueStacks",
-        "winapp2/PCSX2",
         "winapp2/MonoSnap",
         "cleanerml/heroes_of_the_storm/screenshots",
         "cleanerml/simutrans/screenshot",
@@ -373,34 +386,16 @@ fn a_persons_own_files_are_not_offered() {
         "cleanerml/simutrans/save",
         "cleanerml/kchmviewer/profile",
         "cleanerml/textsrch/lastdir",
-        "winapp2/World of Warcraft",
-        "winapp2/Crypt of the NecroDancer",
-        "winapp2/Fortnite",
-        "winapp2/Adobe Flash Player",
         "winapp2/Winamp Current Playlist",
-        "winapp2/Windows Media Player",
-        "winapp2/Gom Player",
-        "winapp2/Honeyview",
-        "winapp2/Everything",
         "winapp2/Microsoft HTML Help",
-        "winapp2/QuickTime Player",
-        "winapp2/Windows Search",
-        "winapp2/ACDSee Photo Studio",
         "winapp2/Windows CD Burning Queue",
         "winapp2/Windows Power Efficiency Diagnostics",
-        "winapp2/Kodi",
-        "winapp2/Adobe Acrobat",
-        "winapp2/Adobe Acrobat Reader",
-        "winapp2/Google Earth",
         "winapp2/iSpy",
         "winapp2/nLite",
-        "winapp2/Hedgewars",
         "winapp2/System Explorer",
         "winapp2/JRiver Media Center 18",
         // Folders of a whole drive, found by a name a person may have given their own.
-        "winapp2/Python",
         "winapp2/System Driver Installation Files",
-        "winapp2/Mullvad VPN",
         "winapp2/Microsoft SQL Server",
         // Its passwords, and the keys of its mail program.
         "winapp2/SeaMonkey Saved Usernames & Passwords",
@@ -410,16 +405,11 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Windows Widgets",
         "winapp2/Twitter",
         "winapp2/Cortana",
-        "winapp2/Dying Light",
         "winapp2/EA Games Battlefield 2042 Screenshots",
-        "winapp2/Farming Simulator",
-        "winapp2/Nexus Mods App",
-        "winapp2/Stellaris",
         "winapp2/Farming Simulator Old AutoSaves",
         "winapp2/Adobe InCopy",
         "winapp2/Aegisub Backups",
         "winapp2/Ashampoo Snap AutoSaves",
-        "winapp2/Kingsoft Office",
         "winapp2/AIDA64",
         "winapp2/PCMark 10",
         "winapp2/Tencent WeChat Work",
@@ -585,7 +575,16 @@ fn deletes(item: &Item) -> String {
 }
 
 fn fingerprint(item: &Item) -> String {
-    Sha256::digest(deletes(item).as_bytes())[..8]
+    fingerprint_without(item, kinds::left_out(&item.id))
+}
+
+/// Of an entry with rules left out, also which ones, and the number of every rule it has.
+fn fingerprint_without(item: &Item, left_out: &[&str]) -> String {
+    let mut read = deletes(item);
+    if !left_out.is_empty() {
+        read += &format!("\n-\n{}\n-\n{}", item.lines.join("\n"), left_out.join("\n"));
+    }
+    Sha256::digest(read.as_bytes())[..8]
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -664,6 +663,27 @@ fn a_fingerprint_sees_every_part_of_a_rule() {
     .map(|a| bb(a))
     .collect();
     assert_eq!(prints.len(), 8);
+}
+
+/// Which rules are left out counts, and so does the number of each rule of such an entry.
+#[test]
+fn a_fingerprint_sees_what_is_left_out_and_the_numbers() {
+    let item = |keys: &str| {
+        winapp2::parse("x.ini", &format!("[A *]\n{keys}\n"))
+            .items
+            .remove(0)
+    };
+    let (a, b) = (r"FileKey1=%AppData%\A|*.log", r"FileKey2=%AppData%\B|*");
+    let read = item(&format!("{a}\n{b}"));
+    let renumbered = item(&format!("{a}\n{}", b.replace("Key2", "Key3")));
+    let prints = [
+        fingerprint_without(&read, &[]),
+        fingerprint_without(&read, &[a]),
+        fingerprint_without(&read, &[b]),
+        fingerprint_without(&read, &[a, b]),
+        fingerprint_without(&renumbered, &[a]),
+    ];
+    assert_eq!(BTreeSet::from(prints).len(), 5);
 }
 
 struct Fixture {
@@ -810,6 +830,63 @@ fn folder_of(f: &Fixture, folder: &str) -> PathBuf {
     let path = path.trim_end_matches('\\').replace('*', "any");
     assert!(!path.contains(['%', '$']), "{path}");
     PathBuf::from(path)
+}
+
+/// A file each name of a rule finds, in the rule's folder.
+fn made_for(f: &Fixture, rule: &FileRule) -> Vec<PathBuf> {
+    let folder = folder_of(f, &rule.folder);
+    let names = if rule.names.is_empty() {
+        vec!["*".to_string()]
+    } else {
+        rule.names.clone()
+    };
+    names
+        .iter()
+        .map(|n| write(&folder, &n.replace('*', "made").replace('?', "a")))
+        .collect()
+}
+
+/// Each entry with rules left out, on a made-up account that has a file for every rule: the ones
+/// left out find nothing, whichever other rule reaches the same place, and the rest is still
+/// listed.
+#[test]
+fn what_is_left_out_is_never_listed_and_the_rest_is() {
+    let vendored = vendored();
+    let mut seen = 0;
+    for item in definitions()
+        .items
+        .iter()
+        .filter(|i| !kinds::left_out(&i.id).is_empty())
+    {
+        seen += 1;
+        let whole = Item {
+            kind: ItemKind::Loses,
+            ..vendored.iter().find(|i| i.id == item.id).unwrap().clone()
+        };
+        let left_out = kinds::left_out(&item.id);
+        assert_eq!(item.rules.len(), item.lines.len(), "{}", item.id);
+        assert_eq!(item.rules.len() + left_out.len(), whole.rules.len());
+        assert!(!item.lines.iter().any(|l| left_out.contains(&l.as_str())));
+        let f = fixture();
+        let mut stays = BTreeSet::new();
+        let mut files = false;
+        for (rule, line) in whole.rules.iter().zip(&whole.lines) {
+            let Rule::Files(rule) = rule else { continue };
+            let made = made_for(&f, rule);
+            if left_out.contains(&line.as_str()) {
+                stays.extend(made);
+            } else {
+                files = true;
+            }
+        }
+        let before: BTreeSet<PathBuf> = listed(&whole, &f.env).into_iter().collect();
+        assert!(stays.is_subset(&before), "{}: {stays:#?}", item.id);
+        let now: BTreeSet<PathBuf> = listed(item, &f.env).into_iter().collect();
+        let taken: Vec<_> = now.intersection(&stays).collect();
+        assert!(taken.is_empty(), "{}: {taken:#?}", item.id);
+        assert_eq!(!now.is_empty(), files, "{}: nothing is left", item.id);
+    }
+    assert!(seen >= 40, "{seen}");
 }
 
 /// The vendored deletions limited to certain file names by a filter: option, folder, a name the
