@@ -533,3 +533,24 @@ fn a_stop_waits_for_the_end_of_a_set() {
     assert_eq!(report.done, vec![1, 2, 3]);
     assert!(exists(&env, &p(r"D:\Junk\4.tmp")));
 }
+
+/// Another file where the confirmed one was held isn't deleted for it: it is shown.
+#[test]
+fn a_start_deletes_only_the_very_file_that_was_confirmed() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let engine = env.open();
+    let preview = engine.preview("Test", files).deleting_at_once();
+    env.fake.crash_before(Op::DeleteTree);
+    run_crashing(engine, &preview);
+    assert!(env.fake.take_away(&held(&env, 1)));
+    env.fake.put_file(&held(&env, 1), 9);
+    let (mut engine, recovery) = env.reopen();
+    assert!(matches!(recovery.found[..], [(1, 1, Found::Unknown(_))]));
+    assert!(exists(&env, &held(&env, 1)));
+    env.fake.advance(DAY);
+    let purge = engine
+        .purge(BatchKind::Other, env.fake.now())
+        .expect("purge");
+    assert_eq!((purge.purged, purge.kept), (vec![], vec![(1, 1)]));
+}
