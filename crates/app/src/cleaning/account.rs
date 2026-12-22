@@ -94,7 +94,7 @@ impl Account {
 /// Every folder Mister Cleaner keeps something in: its program's, the data folder, the change
 /// engine's, the ones it uses when the data folder can't be written, and this run's log when it
 /// had to go elsewhere.
-fn own_folders() -> Result<OwnFolders, NotProtected> {
+pub(crate) fn own_folders() -> Result<OwnFolders, NotProtected> {
     let program = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(Path::to_path_buf))
@@ -102,16 +102,19 @@ fn own_folders() -> Result<OwnFolders, NotProtected> {
     let mut others = mcl_ipc::writable::app_places("");
     others.extend(crate::startup::log_elsewhere());
     #[cfg(windows)]
-    others.push(
-        crate::win32::changes::home()
-            .ok_or_else(|| NotProtected("Windows doesn't say where %ProgramData% is".into()))?,
-    );
-    OwnFolders::new(
+    let home = crate::win32::changes::home()
+        .ok_or_else(|| NotProtected("Windows doesn't say where %ProgramData% is".into()))?;
+    #[cfg(windows)]
+    others.push(home.clone());
+    let own = OwnFolders::new(
         &program,
         mcl_ipc::data_dir().as_deref(),
         others,
         hard_links(),
-    )
+    )?;
+    #[cfg(windows)]
+    let own = own.with_holding(crate::win32::changes::holding(&home));
+    Ok(own)
 }
 
 #[cfg(windows)]
@@ -346,6 +349,13 @@ mod tests {
         for folder in wanted {
             assert!(own.paths().contains(&folder), "{}", folder.display());
         }
+        #[cfg(windows)]
+        assert_eq!(
+            own.holding().unwrap(),
+            crate::win32::changes::home()
+                .unwrap()
+                .join(r"changes\holding")
+        );
     }
 
     #[test]
