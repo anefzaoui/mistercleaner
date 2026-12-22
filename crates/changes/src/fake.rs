@@ -32,6 +32,7 @@ pub enum Op {
     ImportKey,
     Move,
     DeleteTree,
+    DeleteFolder,
     SetService,
     SetTask,
     RemovePackage,
@@ -1329,6 +1330,21 @@ impl System for FakeSystem {
         }
         self.did(Op::Move);
         Ok(())
+    }
+
+    fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.check(Op::DeleteFolder).map_err(|f| f.error)?;
+        if !self.folder_is_empty(path, expected)? {
+            return Err(SysError::new(ErrorKind::AlreadyExists, "not empty").with_code(145));
+        }
+        let key = self.key(path);
+        self.state.borrow_mut().files.remove(&key);
+        self.did(Op::DeleteFolder);
+        Ok(())
+    }
+
+    fn has_held_security(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        Ok(self.file_security(path, expected)? == crate::system::HELD_SECURITY)
     }
 
     fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
