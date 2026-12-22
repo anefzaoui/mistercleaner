@@ -281,10 +281,7 @@ AloneWolf TestYourSelf
 AloneWolf Text Replacer
 Alternate File Shredder
 Amazing World
-Amazon Cloud Player
-Amazon Downloader
 Amazon Games
-Amazon Music
 America's Army 2
 Amnesia: The Dark Descent
 AmoyShare AnyEraser
@@ -614,7 +611,6 @@ Call of Atlantis
 Call of Juarez
 CamStudio
 Cameyo
-Camtasia
 Canon
 Caphyon
 Caprine
@@ -818,7 +814,6 @@ CyberLink ColorDirector
 CyberLink PhotoDirector
 CyberLink Power2Go
 CyberLink PowerDVD
-CyberLink PowerDirector
 CyberLink PowerProducer
 CyberLink YouCam
 CyberScrub Privacy Suite
@@ -857,7 +852,6 @@ DVDSmith
 DVDVideoSoft
 DVDx
 DVIPS Shell
-Daemon Tools
 Dakota AG
 Damned
 Danger Scavenger
@@ -1596,7 +1590,6 @@ Lexmark Photo Editor
 Lexware
 LibreCAD
 LightScribe
-Lightworks
 Lili: Child of Geos - Complete Edition
 LimePro
 LimeWire
@@ -1674,7 +1667,6 @@ Malwarebytes
 ManiaPlanet
 ManiacTools Music Duplicate
 ManiacTools mp3Tag Pro
-ManyCam
 Marine Sharpshooter 3
 Mass Effect
 MassTube
@@ -1766,7 +1758,6 @@ Microsoft Messaging
 Microsoft Mixed Reality Link
 Microsoft Mixed Reality Portal
 Microsoft Mobile Plans
-Microsoft Movies & TV
 Microsoft Office Unsaved Files
 Microsoft OneDrive
 Microsoft Orca
@@ -1819,7 +1810,6 @@ Mirrors Edge Catalyst Backup
 MixMeister
 Mixed In Key
 Mixilab Animotica
-Mixxx
 Mobogenie
 ModelPort Object Importer for ArchiCAD
 Molotov.tv
@@ -1835,7 +1825,6 @@ Motherboard Monitor 5
 Motorola Device Manager
 Mount & Blade
 Mousotron
-Movavi
 Movavi Photo Editor
 Movavi Screen Recorder
 Movavi Video Converter
@@ -2593,7 +2582,6 @@ SterJo NetStalker
 Stranded Deep
 Stranglehold
 Stream-Cloner
-Stremio
 Stronghold Crusader
 StudioLine Photo Basic
 SubiT
@@ -2753,7 +2741,6 @@ Toolbar Cleaner
 Toolwiz Care
 Toontown Rewritten
 TopStyle 5
-Topaz Video AI
 Torchlight
 Torrent Search
 TortoiseHg
@@ -2888,8 +2875,6 @@ Vindictus
 Violett
 VirtuaWin
 Virtual Clone Drive
-VirtualDJ
-VirtualDJ Tracklist
 VirtualDub
 VirtualDubMod
 VirtualFDD
@@ -2940,7 +2925,6 @@ Waves Audio
 Wavosaur
 Weather Watcher Live
 WebP Codec
-WebTorrent
 Webroot SecureAnywhere
 West of Loathing
 Western Digital Dashboard
@@ -2974,7 +2958,6 @@ WinZip Privacy Protector
 WinZip Registry Optimizer
 Winaero Tweaker
 Winamp
-Winamp Playlist Undo Plug-in
 Windows 7 Manager
 Windows Calculator
 Windows Camera
@@ -2989,7 +2972,6 @@ Windows Lock Screen
 Windows Mail
 Windows Mail and Calendar
 Windows Media Extensions
-Windows Media Player
 Windows Metafile Viewer
 Windows Password Reset Audit
 Windows Photo Gallery
@@ -3022,7 +3004,6 @@ WolfQuest
 Wolfenstein: MP
 Wondershare
 Wondershare AllMyTube
-Wondershare DVD Creator
 Wondershare Dr.Fone
 Wondershare Filmora
 Wondershare Helper Compact

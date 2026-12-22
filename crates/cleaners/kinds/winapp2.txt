@@ -1063,3 +1063,25 @@ Wondershare PDF Editor = loses: The editor forgets the files you opened last.
 Autodesk Revit = not offered: the log files of a database, which may not open without them.
 Corel PaintShop Pro AutoPreserve = not offered: the untouched originals of photos that were edited.
 XnView = not offered: the categories and ratings given to pictures, and their backup.
+
+# Media players, editors and recorders.
+[winapp2]
+Amazon Cloud Player = safe
+Amazon Downloader = safe
+Lightworks = safe
+ManyCam = safe
+Mixxx = safe
+Movavi = safe
+Topaz Video AI = safe
+WebTorrent = safe
+Wondershare DVD Creator = safe
+Amazon Music = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Camtasia = loses: Camtasia forgets the projects, recordings and folders you used last.
+Daemon Tools = loses: DAEMON Tools forgets the disc images in its list.
+Microsoft Movies & TV = loses: Protected films you downloaded may need a new permit to play, and your searches go.
+Stremio = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+VirtualDJ = loses: The history of the sets you played goes.
+VirtualDJ Tracklist = loses: The track lists of the sets you played go.
+Windows Media Player = loses: Playlists and history in Media Player may go, and protected media may need a new permit.
+CyberLink PowerDirector = not offered: projects saved by themselves, and titles the person made.
+Winamp Playlist Undo Plug-in = not offered: playlists that undo can still bring back.
