@@ -317,9 +317,24 @@ cb579cdb288b62c5 winapp2/360 Secure Browser Web Browsing Session
 7011645c4ddc90e0 winapp2/AVG Secure Browser Web Browsing Session
 70c8012d798a50b1 winapp2/AVG Secure Browser Web Storage
 b4f25ba02a8d2417 winapp2/Ableton Live
+b0c0f5038dcd7653 winapp2/Adobe
+a3f239c59c8d6979 winapp2/Adobe Acrobat
+99a8af5ed9efd49e winapp2/Adobe Acrobat Distiller
 fcd127dedb78ac9c winapp2/Adobe Acrobat Reader
+ba0097beaace0b99 winapp2/Adobe Air
+4180edeee8c473da winapp2/Adobe Audition
+616bb1f783e1b306 winapp2/Adobe Bridge
+41b30f88b8aba46d winapp2/Adobe Camera Raw
+e5baf2caa0c7215c winapp2/Adobe Crash Reporter
+b1047fa03fb83355 winapp2/Adobe Creative Cloud
+8a0c257a6ffea16b winapp2/Adobe Dreamweaver
+3dc3eb8dbeaee764 winapp2/Adobe Flash Player
 f8fc7c4ca6148976 winapp2/Adobe Fresco
+29ac506a24e42c12 winapp2/Adobe Illustrator
+a367c1d572d90cec winapp2/Adobe InDesign
+32c22507e0241f8e winapp2/Adobe Lightroom
 0915cbe53e74912d winapp2/Adobe Photoshop
+7449451bb6bd7faf winapp2/Adobe XD
 9ce4105715dce315 winapp2/AirDC++
 e0ccd5eac108a99f winapp2/Amazon Prime Video
 fe3e40a049490602 winapp2/Apowersoft GitMind

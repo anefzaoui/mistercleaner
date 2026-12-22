@@ -244,32 +244,17 @@ Adaptec's Audio CD
 Adaware Privacy
 Adaware Web Companion
 Add-in Express
-Adobe
-Adobe Acrobat
-Adobe Acrobat Distiller
 Adobe After Effects
-Adobe Air
-Adobe Audition
-Adobe Bridge
-Adobe Camera Raw
 Adobe Character Animator
-Adobe Crash Reporter
-Adobe Creative Cloud
-Adobe Dreamweaver
 Adobe Elements Organizer
 Adobe Experience Platform SDK
 Adobe Express Photos
-Adobe Flash Player
-Adobe Illustrator
 Adobe InCopy
-Adobe InDesign
-Adobe Lightroom
 Adobe Media Encoder
 Adobe Photoshop Elements
 Adobe Premiere Elements
 Adobe Premiere Pro
 Adobe Premiere Rush
-Adobe XD
 Advanced CSV Converter
 Advanced Registry Doctor
 Advanced Uninstaller
