@@ -356,3 +356,23 @@ fn a_file_without_a_version_is_not_said_to_be_an_older_versions() {
     assert!(words.contains("no version number"), "{words}");
     assert!(!words.contains("older version"), "{words}");
 }
+
+/// An older backup that doesn't fit, behind one that does, is set aside: the next saves would
+/// rotate it away.
+#[test]
+fn an_older_backup_that_does_not_fit_is_set_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(&backup_path(&p), &json!({ "version": 1, "language": "de" }));
+    write_json(&generation_path(&p, 1), &newer_unfit("tools"));
+    let unfit = std::fs::read(generation_path(&p, 1)).unwrap();
+    let mut s = settings_at(dir.path());
+    assert_eq!(s.get().language.as_deref(), Some("de"));
+    assert!(!s.report().read_only);
+    assert_eq!(corrupt_copies(dir.path()), s.report().set_aside);
+    for k in 0..4 {
+        s.edit(|s| s.last_section = n(k)).unwrap();
+        assert!(s.flush(None));
+    }
+    assert_eq!(std::fs::read(&s.report().set_aside[0]).unwrap(), unfit);
+}
