@@ -106,3 +106,73 @@ fn network() -> Snapshot {
         wifi: Ok(Vec::new()),
     }
 }
+
+/// All of them.
+pub fn all() -> Vec<Page> {
+    let live = live();
+    let cpu = CpuFacts {
+        build: 26100,
+        sockets: vec![Socket {
+            designation: text("CPU 1"),
+            populated: true,
+            serial: id("cpu-serial"),
+            asset_tag: id("cpu-tag"),
+            ..Socket::default()
+        }],
+        load: Some(37.0),
+        arch: "x64",
+        ..CpuFacts::default()
+    };
+    let os = OsFacts {
+        version: (10, 0, 26100),
+        product_name: text("Windows 11 Pro"),
+        registered_owner: id("owner"),
+        registered_org: id("organisation"),
+        product_id: id("product"),
+        computer: id("computer"),
+        user: id("user"),
+        zone_display: text("(UTC+01:00) ID-zone"),
+        ..OsFacts::default()
+    };
+    let ram = RamFacts {
+        has_table: true,
+        modules: vec![
+            module("DIMM_A1", "module-1"),
+            Module {
+                slot: text("DIMM_A2"),
+                ..Module::default()
+            },
+            module("DIMM_B1", "module-2"),
+        ],
+        installed: Some(32 << 30),
+        ..RamFacts::default()
+    };
+    let board = BoardFacts {
+        build: 26100,
+        has_table: true,
+        bios: Some(Bios::default()),
+        system: Some(System {
+            maker: text("Example"),
+            serial: id("system-serial"),
+            uuid: id("uuid"),
+            ..System::default()
+        }),
+        boards: vec![Board {
+            maker: text("Example"),
+            serial: id("board-serial"),
+            asset_tag: id("board-tag"),
+            ..Board::default()
+        }],
+        chassis: Some(Chassis::default()),
+        ..BoardFacts::default()
+    };
+    vec![
+        summary::page(&Basics::default(), Cpu::Read(&cpu), Some(&live)),
+        cpu::page(&cpu),
+        os::page(Got::Read(&os), Got::Reading, Got::TimedOut, Some(&live)),
+        ram::page(Got::Read(&ram), Some(&live)),
+        board::page(&board),
+        storage_page::page(Got::Read(&crate::pages::storage_demo::snapshot())),
+        network_page::page(Got::Read(&network()), None),
+    ]
+}
