@@ -420,6 +420,12 @@ it ends whatever Windows does. Until it ends it runs from the program's file, wh
 or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
 the helper too, or try again later; it must not end it, as Windows would drop the point half made.
 
+Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
+one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
+removed only when every point the helper saw before it asked is still there beside it, and again ten
+seconds later; else it stays, in the place of the one it cost. What nothing here prevents: that
+deletion itself, and that Windows, on a slow disk, may drop them all (event 25).
+
 Each question to
 WMI runs on a thread of its own with a limit for all of it (connecting, starting the query, its
 rows: under three minutes), as Windows gives starting a query none. A call that never comes back
