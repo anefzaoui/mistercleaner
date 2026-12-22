@@ -131,6 +131,12 @@ hands its command line over and ends: `/show <section>` (or `--section`) selects
 brings the window forward, a plain launch brings it forward, `/exit` closes it. Debug test copies
 run with `MCL_NO_FOREGROUND=1` never take the foreground.
 
+When the window can't be made (OpenGL older than 2.0, another error of eframe's, or a panic before
+the window is up), the crash monitor is let go without a report and a plain Windows message says
+what happened and what to do (`nowindow.rs`). Until it is closed this copy keeps the lock and its
+channel: another launch brings the message forward, `/exit` closes it. The program then ends with
+exit code 1. A test copy (`MCL_NO_FOREGROUND=1`) only logs the message.
+
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
 again for 10 s: a starting copy takes its command once it listens, and an ending one, which
 answers `gone` once its window has closed, leaves it the lock, so closing the window and starting
@@ -414,6 +420,7 @@ The app's own files:
 | `lib.rs` | start: the command line picks the role (the app, `--measure`, `--dump-icons`, the `--crash-monitor`); the app's options (`--section`, `--theme`, `MCL_POS`, `MCL_THEME`, and in debug builds `MCL_ZOOM` for high-DPI shots), fonts, window, icon |
 | `startup.rs` | the folders' access rule, the link check and the hold, the log's start (its first lines: version, Windows, elevation, the data folder; the temporary folder when there is none) and its end |
 | `instance.rs` | one running copy: a second launch's hand-over, and the commands the window takes at each frame |
+| `nowindow.rs` | the window that can't be made: how it ended, the message's words, and the wait while it is open (the box itself is `win32/message.rs`) |
 | `crash.rs` | crash reports, the app's side: starting the monitor, the panic hook, the freeze watchdog, the crash tests, and the monitor's own role |
 | `crashui.rs` | the crash report window: the report to offer, the pre-filled issue's address, the window itself |
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
