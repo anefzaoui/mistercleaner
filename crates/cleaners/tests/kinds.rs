@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 use mcl_cleaners::page::{self, PAGE_ITEMS};
 use mcl_cleaners::sources::{FILES, Source};
 use mcl_cleaners::{
-    Env, Exclude, FileRule, Item, ItemKind, NoRegistry, Options, Rule, Target, analyze, cleanerml,
-    definitions, kinds, winapp2,
+    Analysis, Env, Exclude, FileRule, HardLinks, Item, ItemKind, Links, NoRegistry, Options,
+    OwnFolders, RegistryView, Rule, Target, cleanerml, definitions, kinds, winapp2,
 };
 use sha2::{Digest, Sha256};
 
@@ -212,10 +212,78 @@ fn ways_back_are_not_offered() {
         "winapp2/mRemoteNG",
         "winapp2/Vivaldi Bookmark Backups",
         "winapp2/Mozilla Firefox Web Browsing Session Backups",
+        "winapp2/Fallout Shelter",
+        "winapp2/Euro Truck Simulator Profile Backups",
+        "winapp2/Aegisub",
+        "winapp2/Anki Backups",
+        "winapp2/MAGIX ACID Pro",
+        "winapp2/PhraseExpress",
+        "winapp2/Rainlendar 2",
+        "winapp2/Ashampoo WinOptimizer",
+        "winapp2/Garmin Express",
+        "winapp2/HostsMan Backups",
+        "winapp2/Total Uninstall Backups",
+        "winapp2/Spybot Search and Destroy Backups",
+        "winapp2/jv16 PowerTools Backups",
+        "winapp2/Trend Micro HijackThis Backups",
+        "winapp2/Revo Uninstaller Backups",
+        "winapp2/Technic Launcher Backups",
+        // Old versions of synced files are kept below the folder its logs are deleted from.
+        "winapp2/GoodSync",
+        "winapp2/Vortex",
+        "winapp2/Terraria",
+        "winapp2/TEdit",
+        "winapp2/Clover",
+        "winapp2/XWidget",
+        "winapp2/Dell SupportAssist",
+        // Its own backups of playlists and settings.
+        "winapp2/Foobar2000",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
     }
+}
+
+/// The folder of a rule when its first name below the drive's root has a wildcard, or when it is
+/// the root itself and every folder in it is searched.
+fn anywhere_on_the_drive(folder: &str, recurse: bool) -> bool {
+    let folder = folder.replace('/', "\\").to_lowercase();
+    let below = ["%systemdrive%", "$systemdrive", "%homedrive%"]
+        .iter()
+        .find_map(|v| folder.strip_prefix(v))
+        .or_else(|| folder.get(1..).and_then(|f| f.strip_prefix(':')));
+    let Some(below) = below else { return false };
+    let first = below.trim_start_matches('\\').split('\\').next().unwrap();
+    first.contains(['*', '?', '[']) || (first.is_empty() && recurse)
+}
+
+/// `C:\Python*` is Python's folder, and also one a person named `Python projects`.
+#[test]
+fn nothing_offered_searches_the_drive_for_a_folder_by_part_of_its_name() {
+    // Ids with the reason why no person's folder can have such a name.
+    const ALLOWED: &[(&str, &str)] = &[];
+    assert!(anywhere_on_the_drive(r"%SystemDrive%\Python*", true));
+    assert!(anywhere_on_the_drive(r"C:\Python?\Lib", false));
+    assert!(anywhere_on_the_drive("%SystemDrive%", true));
+    assert!(!anywhere_on_the_drive("%SystemDrive%", false));
+    assert!(!anywhere_on_the_drive(r"%SystemDrive%\Temp\PDFT*", true));
+    assert!(!anywhere_on_the_drive(r"%ProgramFiles%\Python*", true));
+    let found: Vec<String> = definitions()
+        .items
+        .iter()
+        .filter(|i| !ALLOWED.iter().any(|(id, _)| *id == i.id))
+        .flat_map(|i| {
+            i.rules.iter().filter_map(move |r| {
+                let (folder, recurse) = match r {
+                    Rule::Files(f) => (&f.folder, f.recurse),
+                    Rule::InFile { path, .. } => (path, false),
+                    _ => return None,
+                };
+                anywhere_on_the_drive(folder, recurse).then(|| format!("{}: {folder}", i.id))
+            })
+        })
+        .collect();
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 /// What a person made, was sent or is still downloading, whatever its entry is called.
@@ -272,11 +340,71 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Winamp Playlist Undo Plug-in",
         "winapp2/Thunderbird Saved Usernames & Passwords",
         "winapp2/XnView",
+        "winapp2/BlueStacks",
+        "winapp2/PCSX2",
+        "winapp2/MonoSnap",
+        "cleanerml/heroes_of_the_storm/screenshots",
+        "cleanerml/simutrans/screenshot",
+        "cleanerml/simutrans/maps",
+        "bleachbit/zoom/recordings",
+        "bleachbit/winamp/mru",
+        "bleachbit/flash/cookies",
+        "bleachbit/claude/memory",
+        "bleachbit/amule/known_clients",
+        "cleanerml/heroes_of_the_storm/replays",
+        "cleanerml/simutrans/save",
+        "cleanerml/kchmviewer/profile",
+        "cleanerml/textsrch/lastdir",
+        "winapp2/World of Warcraft",
+        "winapp2/Crypt of the NecroDancer",
+        "winapp2/Fortnite",
+        "winapp2/Adobe Flash Player",
+        "winapp2/Winamp Current Playlist",
+        "winapp2/Windows Media Player",
+        "winapp2/Gom Player",
+        "winapp2/Honeyview",
+        "winapp2/Everything",
+        "winapp2/Microsoft HTML Help",
+        "winapp2/QuickTime Player",
+        "winapp2/Windows Search",
+        "winapp2/ACDSee Photo Studio",
+        "winapp2/Windows CD Burning Queue",
+        "winapp2/Windows Power Efficiency Diagnostics",
+        "winapp2/Kodi",
+        "winapp2/Adobe Acrobat",
+        "winapp2/Adobe Acrobat Reader",
+        "winapp2/Google Earth",
+        "winapp2/iSpy",
+        "winapp2/nLite",
+        "winapp2/Hedgewars",
+        "winapp2/System Explorer",
+        "winapp2/JRiver Media Center 18",
+        // Folders of a whole drive, found by a name a person may have given their own.
+        "winapp2/Python",
+        "winapp2/System Driver Installation Files",
+        "winapp2/Mullvad VPN",
+        "winapp2/Microsoft SQL Server",
+        // Its passwords, and the keys of its mail program.
+        "winapp2/SeaMonkey Saved Usernames & Passwords",
+        "winapp2/SeaMonkey Caches",
         // Everything a Store app keeps, and nobody has read what that is.
         "winapp2/Windows Clock",
         "winapp2/Windows Widgets",
         "winapp2/Twitter",
         "winapp2/Cortana",
+        "winapp2/Dying Light",
+        "winapp2/EA Games Battlefield 2042 Screenshots",
+        "winapp2/Farming Simulator",
+        "winapp2/Nexus Mods App",
+        "winapp2/Stellaris",
+        "winapp2/Farming Simulator Old AutoSaves",
+        "winapp2/Adobe InCopy",
+        "winapp2/Aegisub Backups",
+        "winapp2/Ashampoo Snap AutoSaves",
+        "winapp2/Kingsoft Office",
+        "winapp2/AIDA64",
+        "winapp2/PCMark 10",
+        "winapp2/Tencent WeChat Work",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -303,8 +431,6 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/HexChat", "conversations"),
         ("winapp2/Trillian", "conversations"),
         ("winapp2/SecondLife", "conversations"),
-        ("winapp2/Crypt of the NecroDancer", "Replays"),
-        ("winapp2/MonoSnap", "screenshots"),
         ("winapp2/Google Chrome Web Browsing Session", "tabs"),
         ("winapp2/Google Chrome Sync Data", "tab groups"),
         ("winapp2/Microsoft Edge Caches", "web apps"),
@@ -314,8 +440,6 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/VoipBuster", "calls"),
         ("winapp2/NVIDIA Overlay", "history"),
         ("winapp2/Minecraft", "chat"),
-        ("winapp2/Everything", "bookmarks"),
-        ("winapp2/Windows Search", "searches you saved"),
         ("winapp2/Windows Printing", "printed"),
         ("winapp2/Steam", "sign in"),
         // Saved by hand, and in the same files as the last session.
@@ -344,16 +468,39 @@ fn what_each_of_these_loses_is_said() {
             "winapp2/Yandex Autofill Data & Search Engine Preferences",
             "passwords",
         ),
-        ("winapp2/BlueStacks", "Screenshots"),
-        ("winapp2/PCSX2", "Screenshots"),
-        ("winapp2/Fortnite", "Replays"),
         ("winapp2/Path of Exile", "chat"),
+        ("winapp2/Path of Exile", "explored"),
+        ("winapp2/EA App", "settings"),
         ("winapp2/Steam Games", "not finished"),
-        ("winapp2/Google Earth", "crashed"),
         ("winapp2/Microsoft Teams", "signed out"),
+        ("winapp2/Microsoft Teams", "backgrounds you added"),
         ("winapp2/NVIDIA App", "you recorded"),
         ("winapp2/Oracle Java", "Web Start"),
-        ("winapp2/Windows Media Player", "Playlists"),
+        ("winapp2/Star Citizen", "sign in"),
+        ("winapp2/EVE Online", "chat"),
+        ("winapp2/FreeFileSync", "syncs"),
+        ("winapp2/SyncBackFree", "syncs"),
+        ("winapp2/Syncovery", "syncs"),
+        ("winapp2/FastCopy", "copies"),
+        ("winapp2/Microsoft Robocopy GUI", "copies"),
+        ("winapp2/IObit Malware Fighter", "scans"),
+        ("winapp2/4K Video Downloader", "downloaded"),
+        ("winapp2/Chocolatey", "zip"),
+        ("winapp2/Patch My PC", "settings"),
+        ("winapp2/SoftEther VPN", "connections"),
+        ("winapp2/Native Instruments Software", "Traktor"),
+        ("winapp2/CefSharp", "signed out"),
+        ("winapp2/QTTabBar", "tabs"),
+        ("winapp2/SABnzbd", "history"),
+        ("winapp2/Macrium Reflect", "reports"),
+        ("winapp2/MetaTrader", "orders"),
+        ("winapp2/The Elder Scrolls Online", "chat"),
+        ("winapp2/NetSurf Browser", "signed out"),
+        ("winapp2/Fre:ac", "corrected"),
+        ("winapp2/ClipX", "copied"),
+        ("winapp2/FAR Manager", "commands"),
+        ("winapp2/CloneSpy", "deleted"),
+        ("winapp2/Rayman Legends", "repairing"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");
@@ -523,6 +670,22 @@ fn fixture() -> Fixture {
         root,
         env,
     }
+}
+
+/// No file here has a second name.
+struct OneName;
+
+impl HardLinks for OneName {
+    fn of(&self, _: &Path) -> Links {
+        Links::One
+    }
+}
+
+/// Analyze with Mister Cleaner's own folder somewhere no item here looks.
+fn analyze(items: &[&Item], env: &Env, registry: &dyn RegistryView, options: &Options) -> Analysis {
+    let elsewhere = std::env::temp_dir().join("Mister Cleaner tests, not made");
+    let own = OwnFolders::new(&elsewhere, None, [], std::sync::Arc::new(OneName)).unwrap();
+    mcl_cleaners::analyze(items, env, registry, &own, options).unwrap()
 }
 
 fn listed(item: &Item, env: &Env) -> Vec<PathBuf> {
@@ -725,8 +888,19 @@ fn limited_deletions_list_only_the_names_they_are_limited_to() {
             )
         };
         let (takes, leaves) = (put(takes), put(leaves));
-        let item = definitions().get(id).unwrap_or_else(|| panic!("{id}"));
-        assert_eq!(listed(item, &f.env), std::slice::from_ref(&takes), "{id}");
+        let defs = definitions();
+        // Also of an item that isn't offered: what it would take is why it isn't.
+        let item = Item {
+            kind: ItemKind::Loses,
+            ..defs
+                .items
+                .iter()
+                .chain(&defs.not_offered)
+                .find(|i| i.id == *id)
+                .unwrap_or_else(|| panic!("{id}"))
+                .clone()
+        };
+        assert_eq!(listed(&item, &f.env), std::slice::from_ref(&takes), "{id}");
         // Without its limit it would take both: the limit is what the test sees.
         let mut dropped = item.clone();
         for r in &mut dropped.rules {

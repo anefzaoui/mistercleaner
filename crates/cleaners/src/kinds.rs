@@ -18,8 +18,10 @@
 //!   nobody made or changed in the last day ([`SETTLED`]).
 //! - `loses: <sentence>`: the person loses something. Offered, never ticked by default; the
 //!   sentence says what goes, and Run Cleaner asks first.
-//! - `not offered: <reason>`: a way back to something the person made, or a security program's.
-//!   Never shown, never analyzed; the reason is for whoever reads the file.
+//! - `not offered: <reason>`: something the person made (saved games, recordings, replays,
+//!   exports, projects, notes, playlists, bookmarks), a way back to it, or a security program's.
+//!   A sentence saying it goes doesn't make it cleaning. Never shown, never analyzed; the reason
+//!   is for whoever reads the file.
 //!
 //! What nobody has sorted is never taken for safe: an option of a CleanerML file isn't offered
 //! (a test fails until it is sorted), and one of Winapp2's thousands of entries is a loss with a
@@ -100,6 +102,21 @@ pub(crate) const UNSORTED: &str = "nobody has sorted it";
 /// The sentence of a Winapp2 entry nobody has read.
 pub const UNREAD: &str =
     "Nobody has checked this entry yet: it may delete lists, sign-ins, settings or saved files.";
+
+/// Where Firefox, Thunderbird and the programs made from them keep saved passwords, and the keys
+/// and certificates that open those and encrypted mail. An unread Winapp2 entry that names one
+/// isn't offered.
+pub const KEYS: &[&str] = &[
+    "key3.db",
+    "key4.db",
+    "logins.json",
+    "signons.sqlite",
+    "cert8.db",
+    "cert9.db",
+];
+
+/// Why an unread entry that names a file of [`KEYS`] isn't offered.
+const KEYS_UNREAD: &str = "it may delete saved passwords or keys, and nobody has read it";
 
 /// Words that stand for a way back, in lower case. An unread Winapp2 entry with one in its name,
 /// in a path or in a file name it deletes isn't offered: it may delete a backup of what the
@@ -313,6 +330,8 @@ pub fn of(item: &Item) -> Sorted {
     lookup(&item.id).unwrap_or_else(|| {
         if item.source != Source::Winapp2 {
             Sorted::new(ItemKind::NotOffered, UNSORTED)
+        } else if names_keys(item) {
+            Sorted::new(ItemKind::NotOffered, KEYS_UNREAD)
         } else if names_a_way_back(item) {
             Sorted::new(
                 ItemKind::NotOffered,
@@ -326,6 +345,23 @@ pub fn of(item: &Item) -> Sorted {
         } else {
             Sorted::new(ItemKind::Loses, UNREAD)
         }
+    })
+}
+
+/// Whether the item deletes a file of [`KEYS`] by its name, or by a mask that means one (`key*.db`).
+/// One that only fits it doesn't count: `*.db` is any database, `log*` is logs.
+fn names_keys(item: &Item) -> bool {
+    item.rules.iter().any(|r| match r {
+        Rule::Files(f) => f.names.iter().any(|n| {
+            let name = n.to_lowercase();
+            let mask = Glob::parse(n, f.dialect);
+            ["key", "login", "signon", "cert"]
+                .iter()
+                .any(|w| name.contains(w))
+                && KEYS.iter().any(|k| mask.matches(k))
+        }),
+        Rule::InFile { path, .. } => KEYS.iter().any(|k| path.to_lowercase().ends_with(k)),
+        Rule::Registry { .. } => false,
     })
 }
 
@@ -515,6 +551,43 @@ mod tests {
             kinds,
             [Loses, NotOffered, NotOffered, NotOffered, NotOffered]
         );
+    }
+
+    /// The files of a browser or mail program that hold saved passwords, or the keys that open
+    /// them and encrypted mail: an unread entry that names one isn't offered.
+    #[test]
+    fn an_unread_entry_that_names_passwords_or_keys_is_not_offered() {
+        let sorted = |names: &str| {
+            let ini = format!("[A *]\nFileKey1=%AppData%\\A\\Profiles\\*|{names}\n");
+            of(&crate::winapp2::parse("x.ini", &ini).items[0])
+        };
+        for own in [
+            "key3.db",
+            "key4.db",
+            "logins.json",
+            "signons.sqlite",
+            "cert8.db",
+            "cert9.db",
+            "KEY4.DB",
+            "cache.txt;cert9.db;x.json",
+            "key*.db",
+            "cert?.db",
+            "logins*",
+        ] {
+            assert_eq!(sorted(own).kind, ItemKind::NotOffered, "{own}");
+            assert_eq!(sorted(own).why, KEYS_UNREAD, "{own}");
+        }
+        for other in [
+            "*.db",
+            "*.json",
+            "log*",
+            "*log*.*",
+            "hotkey.db",
+            "logins.log",
+            "places.sqlite",
+        ] {
+            assert_eq!(sorted(other).kind, ItemKind::Loses, "{other}");
+        }
     }
 
     /// An unread entry that deletes in the person's own folders, or conversations, mail or

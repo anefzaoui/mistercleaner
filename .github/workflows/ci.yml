@@ -144,9 +144,11 @@ jobs:
         shell: bash
         # Windows runners run elevated: the tests that check more when elevated (the data folder's
         # hold and set-aside, win32.rs) must, and `ci_runs_these_tests_elevated` fails if not.
+        # `--no-fail-fast`: cargo otherwise stops at the first test program with a failure, and the
+        # failures of those after it show only in the next run.
         env:
           MCL_EXPECT_ELEVATED: "1"
-        run: cargo test --locked ${{ needs.plan.outputs.cargo_args }}
+        run: cargo test --locked --no-fail-fast ${{ needs.plan.outputs.cargo_args }}
 
       # The programs themselves (the window program's subsystem, its icon resource, its link
       # arguments): the tests build the libraries, not these. A crate without one: nothing to do.
@@ -241,11 +243,12 @@ jobs:
       - name: Tests
         # From bash, as the rust job's: Git's bash makes the account the owner of what the tests
         # make, PowerShell leaves it to the Administrators, and the link tests expect the first
-        # (#104). Elevated runners, and the tests that check more when elevated must.
+        # (#104). Elevated runners, and the tests that check more when elevated must. Every failing
+        # test shows in one run (`--no-fail-fast`), as in the rust job.
         shell: bash
         env:
           MCL_EXPECT_ELEVATED: "1"
-        run: pwsh -NoProfile -File tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} test --locked --workspace
+        run: pwsh -NoProfile -File tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} test --locked --workspace --no-fail-fast
 
       # --deep: the tests' programs are in folders below, which change with cargo's version.
       - name: Windows 7 SP1 has every function the debug programs and the tests import

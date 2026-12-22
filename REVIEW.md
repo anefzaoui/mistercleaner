@@ -147,5 +147,16 @@ Added as misses show up, each under the paths or kinds of change that trigger it
   startup items, apps or settings.
   - [ ] It previews before acting, can be undone (backup or restore point), touches only what the
         preview listed, and was run in a VM only, never on the maintainer's PC.
+- **Triggered by:** an entry of Custom Clean sorted as safe or as losing something
+  (`crates/cleaners/kinds/`; what each entry deletes is in the vendored files in
+  `crates/cleaners/data/`, how entries are sorted in `crates/cleaners/src/kinds.rs`).
+  - [ ] For each safe one, asked from its paths: does the program throw something else away when
+        this is gone, and can a recursive rule reach files, or old versions of files, that the
+        person made? If either may be so, it isn't safe. (Missed twice: an editor's local history
+        that goes with its caches in #168, the old versions a sync program keeps in #175.)
+  - [ ] For each one that loses something, asked from its paths: could this be a person's own file
+        (a saved game, recording, replay, export, project, note, playlist, bookmark), and can a
+        wildcard match a folder of theirs? What a person made is not offered, whatever its sentence
+        says. (Missed: a meeting program's recordings, two games' saves and replays.)
 - **Triggered by:** code adapted from a debloater script or other project.
   - [ ] Its licence is GPL-3.0-compatible and ATTRIBUTION.md names its source.

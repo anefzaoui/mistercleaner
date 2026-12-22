@@ -4,9 +4,7 @@
 
 use crate::cpu::ClockSample;
 use crate::fmt;
-use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 /// One sample of everything live. A part Windows didn't give is empty or `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -16,6 +14,7 @@ pub struct Live {
     /// When it was sampled, in seconds since 1970 (UTC): what ages ("3 hours ago") count to.
     pub now: Option<i64>,
     pub memory: Option<Memory>,
+    /// The drive letters, as the Summary page last read them (every 30 s, while it shows).
     pub volumes: Vec<Volume>,
     /// Each logical processor's load, % (its `\Processor Information` instance name).
     pub loads: Vec<(String, f64)>,
@@ -30,6 +29,8 @@ pub struct Live {
     pub perf: Option<Perf>,
     /// Each page file: its size and use now.
     pub page_files: Vec<PageFile>,
+    /// The Storage page's facts, only while it is on screen.
+    pub storage: Option<Arc<crate::storage::Snapshot>>,
     /// The Network page's facts, only while it is on screen.
     pub network: Option<Arc<crate::network::Snapshot>>,
     /// The live values couldn't be read and won't be (their reader failed and was given up):
@@ -107,6 +108,8 @@ pub struct Volume {
     pub file_system: String,
     pub total: u64,
     pub free: u64,
+    /// Why there is no space to show; the rest is unknown too then.
+    pub missing: Option<crate::storage::Why>,
 }
 
 /// A graphics adapter's live values (Windows 10 on; its temperature from Windows 10 1803 on,
@@ -231,35 +234,6 @@ pub fn round_tenth(n: u64) -> u64 {
     let (n, unit) = (n as u128, unit as u128);
     let tenths = (n * 10 + unit / 2) / unit;
     u64::try_from(tenths * unit / 10).unwrap_or(u64::MAX)
-}
-
-/// Drive letters that answered "not ready" (an empty card reader or removable drive): asked
-/// again only every [`NotReady::RETRY`], so an empty slot costs nothing on most samples.
-#[derive(Debug, Default)]
-pub struct NotReady {
-    since: HashMap<String, Instant>,
-}
-
-impl NotReady {
-    /// How long a drive that wasn't ready is left alone.
-    pub const RETRY: Duration = Duration::from_secs(10);
-
-    /// Whether drive `root` failed less than [`Self::RETRY`] before `now`: not asked this time.
-    pub fn skip(&self, root: &str, now: Instant) -> bool {
-        self.since
-            .get(root)
-            .is_some_and(|t| now.saturating_duration_since(*t) < Self::RETRY)
-    }
-
-    /// Drive `root` wasn't ready at `now`.
-    pub fn failed(&mut self, root: &str, now: Instant) {
-        self.since.insert(root.to_string(), now);
-    }
-
-    /// Drive `root` answered: asked every time again.
-    pub fn ready(&mut self, root: &str) {
-        self.since.remove(root);
-    }
 }
 
 /// The page files in `NtQuerySystemInformation(SystemPageFileInformation)`'s buffer: entries of
