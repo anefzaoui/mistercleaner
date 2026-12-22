@@ -358,7 +358,7 @@ fn limited_deletions_list_only_the_names_they_are_limited_to() {
         };
         let (takes, leaves) = (put(takes), put(leaves));
         let item = definitions().get(id).unwrap_or_else(|| panic!("{id}"));
-        assert_eq!(listed(item, &f.env), [takes.clone()], "{id}");
+        assert_eq!(listed(item, &f.env), std::slice::from_ref(&takes), "{id}");
         // Without its limit it would take both: the limit is what the test sees.
         let mut dropped = item.clone();
         for r in &mut dropped.rules {
