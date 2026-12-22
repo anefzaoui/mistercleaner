@@ -590,3 +590,31 @@ fn a_new_start_that_can_not_be_undone_says_where_the_file_is() {
     assert!(!s.report().first_start);
     assert_eq!(s.report().renamed.as_ref(), Some(&old));
 }
+
+/// This version's own file, marked read-only in Windows: used, said, and the way out works.
+#[cfg(windows)]
+#[test]
+fn a_file_marked_read_only_is_said_and_has_the_way_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(&p, &json!({ "version": 1, "theme": "dark" }));
+    let mark = |p: &Path, on: bool| {
+        let mut rights = std::fs::metadata(p).unwrap().permissions();
+        rights.set_readonly(on);
+        std::fs::set_permissions(p, rights).unwrap();
+    };
+    mark(&p, true);
+    let mut s = settings_at(dir.path());
+    assert_eq!(s.get().theme.as_deref(), Some("dark"));
+    let words = s.report().notice(&p).unwrap();
+    assert!(words.contains("marked read-only"), "{words}");
+    assert!(s.edit(|s| s.theme = Some("light".into())).is_err());
+    s.start_fresh().unwrap();
+    assert!(s.flush(None));
+    let kept = s.fresh_outcome().unwrap().unwrap();
+    drop(s);
+    assert_eq!(read_json(&p)["theme"], "light");
+    assert_eq!(read_json(&kept[0])["theme"], "dark");
+    // For the folder to be removed.
+    mark(&kept[0], false);
+}
