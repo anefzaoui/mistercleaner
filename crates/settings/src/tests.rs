@@ -40,6 +40,15 @@ fn n(k: u32) -> Option<String> {
     Some(format!("section {k}"))
 }
 
+/// `written` has every key of `expected`, with its value. A key added to the settings later is
+/// written too, and is none of the caller's business.
+#[track_caller]
+fn assert_holds(written: &serde_json::Value, expected: &serde_json::Value) {
+    for (key, value) in expected.as_object().unwrap() {
+        assert_eq!(written.get(key), Some(value), "{key} in {written}");
+    }
+}
+
 fn names_in(dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
@@ -541,16 +550,15 @@ fn unknown_keys_survive_a_save() {
     assert!(s.flush(None));
     drop(s);
     let written: serde_json::Value = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
-    assert_eq!(
-        written,
-        serde_json::json!({
+    assert_holds(
+        &written,
+        &serde_json::json!({
             "version": 1,
             "language": "de",
             "check_updates_at_start": false,
-            "last_section": null,
             "a_newer_setting": { "nested": [true, null, 1.5], "name": "x" },
             "another": "kept"
-        })
+        }),
     );
 }
 

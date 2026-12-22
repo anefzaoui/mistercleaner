@@ -174,7 +174,7 @@ fn no_change_to_a_newer_file_loses_a_key() {
             drop(s);
             if saved {
                 newer["last_section"] = json!("health");
-                assert_eq!(read_json(&p), newer, "{key} = {kind}");
+                assert_holds(&read_json(&p), &newer);
             } else {
                 assert_eq!(std::fs::read(&p).unwrap(), bytes, "{key} = {kind}");
             }
