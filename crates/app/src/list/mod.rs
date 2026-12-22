@@ -144,6 +144,8 @@ pub struct ListState {
     marquee_rest: f32,
     /// The row under the pointer, and since when (seconds): its tip shows after a rest.
     tip: Option<(usize, f64)>,
+    /// The keys were used after the pointer last moved: the tip is the focused row's.
+    tip_by_keys: bool,
     /// Development switches: the tip of the row drawn as under the pointer shows.
     dev_tip: bool,
     /// Development switches: a selection box held with the pointer here (window points).
@@ -211,6 +213,7 @@ impl ListState {
             marquee: None,
             marquee_rest: 0.0,
             tip: None,
+            tip_by_keys: false,
             dev_tip: false,
             dev_box: None,
             dev_rows: (0.0, 1.0),
@@ -725,10 +728,25 @@ pub fn show(
         .dev_hover
         .or_else(|| hover_pos.and_then(|p| row_at(p, st.scroll)))
         .filter(|_| st.menu.is_none());
-    // The pointer resting on a row: after a while, its whole text if the page cut it.
+    // The pointer resting on a row, or the keys' focus on it, whichever was used last: after a
+    // while, its whole text if the page cut it, and what else it has to say.
     let now = ui.input(|i| i.time);
-    let under = hover_pos
-        .and_then(|p| row_at(p, st.scroll))
+    let caret_shown = keys_used && has_keys;
+    let focus_idx = st.sel.focus_in(list.rows);
+    let (moved, keyed) = ui.input(|i| {
+        let any = |f: fn(&Event) -> bool| i.events.iter().any(f);
+        (
+            any(|e| matches!(e, Event::PointerMoved(_))),
+            any(|e| matches!(e, Event::Key { pressed: true, .. })),
+        )
+    });
+    st.tip_by_keys = (st.tip_by_keys || keyed) && !moved;
+    let under = if st.tip_by_keys && caret_shown {
+        focus_idx
+    } else {
+        hover_pos.and_then(|p| row_at(p, st.scroll))
+    };
+    let under = under
         .filter(|_| st.menu.is_none() && st.marquee.is_none())
         .map(|i| list.rows[i]);
     let pressed = ui.input(|i| i.pointer.any_down());
@@ -750,8 +768,6 @@ pub fn show(
     if st.dev_tip {
         out.tip = hovered.and_then(|i| list.rows.get(i).copied());
     }
-    let caret_shown = keys_used && has_keys;
-    let focus_idx = st.sel.focus_in(list.rows);
     let clip = ui.clip_rect();
     ui.set_clip_rect(
         Rect::from_min_max(
