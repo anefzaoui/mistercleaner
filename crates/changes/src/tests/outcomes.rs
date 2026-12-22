@@ -261,3 +261,30 @@ fn a_purge_takes_only_the_batches_of_its_kind() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.export(&key), before);
 }
+
+/// One administrator changes an entry of their own, another opens Mister Cleaner and undoes: `HKCU`
+/// would be the wrong one now, so nothing is written, and nothing is said undone.
+#[test]
+fn an_undo_by_another_account_leaves_both_registries_alone() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Recent");
+    env.fake.put_value(&key, "v", RegValue::sz("mine"));
+    let mut engine = env.open();
+    run(&mut engine, vec![delete_v(&key)]);
+    drop(engine);
+
+    env.fake.run_as(OTHER);
+    let mut engine = env.open();
+    for force in [false, true] {
+        let undo = engine.undo_batch(1, UndoOptions { force });
+        assert_eq!(undo.failed, vec![(1, 1, UndoError::OtherAccount)]);
+    }
+    assert_eq!(status(&engine, 1), Status::Done);
+    let theirs = RegKey::new(RegRoot::Users, &format!(r"{OTHER}\Software\Recent"));
+    assert!(!env.fake.key_exists(&theirs));
+    drop(engine);
+    env.fake.run_as(SID);
+    let undo = env.open().undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.value(&key, "v"), Some(RegValue::sz("mine")));
+}
