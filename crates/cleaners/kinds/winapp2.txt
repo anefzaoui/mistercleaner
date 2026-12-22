@@ -1131,3 +1131,28 @@ Logitech Logi Bolt = loses: Logi Bolt's spare copy of its settings goes.
 Logitech Streamlabs Desktop = loses: Streamlabs Desktop's backups of its settings go, and so do its logs.
 NVIDIA App = loses: Performance logs you recorded go, and the history of the web pages inside the NVIDIA app.
 NVIDIA Geforce Experience = loses: Drivers it downloaded go until it downloads them again.
+
+# Chat, VPNs, file sync, developer and system tools.
+[winapp2]
+Box Drive = safe
+Box For Office = safe
+Cloudflare Warp VPN = safe
+Directory Opus = safe
+DisplayFusion = safe
+Hotspot Shield = safe
+MiKTeX = safe
+Private Internet Access VPN = safe
+Proton Mail = safe
+Proton Mail-bridge = safe
+Slack = safe
+Total Commander = safe
+Cheat Engine = loses: Cheat Engine forgets the files you opened last.
+Listary = loses: Listary forgets what you searched for and opened.
+Mailbird = loses: The history of the web pages inside Mailbird goes, and what was typed in their forms.
+Microsoft SQL Server = loses: The server's record of errors and sign-ins goes, and its tools forget recent files.
+Microsoft Teams = loses: You may be signed out of Teams, and what its pages saved on this PC goes.
+Mullvad VPN = loses: Mullvad VPN forgets the account numbers you used on this PC.
+Oracle Java = loses: Web Start programs go, and so do Java's installers and spare copies of its settings.
+uTorrent Web = loses: Spare copies uTorrent Web keeps of its own files go, and so do its logs.
+Wireshark = loses: The installer of Npcap that came with Wireshark goes.
+Malwarebytes = not offered: a security program's backups of its settings, with the record of its scans.

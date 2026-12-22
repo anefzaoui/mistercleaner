@@ -449,6 +449,8 @@ fa196f39a8fb3c73 winapp2/Basilisk Telemetry
 dc39fc8bf165bcb3 winapp2/Blackmagic Design DaVinci Resolve
 d851589fb4c30d17 winapp2/Blender
 d64d18a34c27c672 winapp2/BlueStacks
+117bd4b60fe9cdee winapp2/Box Drive
+cd26b9004c5709fe winapp2/Box For Office
 04c055499bdd2f24 winapp2/Brave Autofill Data & Search Engine Preferences
 cb59517f54daae6f winapp2/Brave Autoplay Preferences
 a3bc3c49c14f1783 winapp2/Brave Bookmark Backups
@@ -512,6 +514,7 @@ d6a66631f7f5c21b winapp2/Canon Zoom Browser
 2c5ebe4c53119081 winapp2/Cent Browser Web Browsing Cookies
 fef28854558abb35 winapp2/Cent Browser Web Browsing Session
 9261ffd36f9d2c94 winapp2/Cent Browser Web Storage
+235fe83eddda2cf8 winapp2/Cheat Engine
 3eae10ba2c179671 winapp2/Chromium Autofill Data & Search Engine Preferences
 581607f9418266c7 winapp2/Chromium Autoplay Preferences
 698d815221550464 winapp2/Chromium Bookmark Backups
@@ -534,6 +537,7 @@ dc44c66910fd341e winapp2/Chromium Telemetry
 e25d23bf143313c7 winapp2/Chromium Web Browsing Session
 27aa0bc4e1d5dbb2 winapp2/Chromium Web Storage
 9590c568a086e8c0 winapp2/Clementine
+5f761bb01a2fe7a0 winapp2/Cloudflare Warp VPN
 805e7e68e7b3e1ca winapp2/Coc Coc Autofill Data & Search Engine Preferences
 f940753f6d999a30 winapp2/Coc Coc Autoplay Preferences
 328787090a6e985f winapp2/Coc Coc Bookmark Backups
@@ -586,7 +590,9 @@ c0856bbfda975f3a winapp2/Dell Customer Connect
 505b9523bd71cbaf winapp2/Dell Power Manager
 45425b8d4cbe74ba winapp2/Dell PremierColor
 01324f7e79c61f1f winapp2/Dell Product Registration
+f00626b0ec093fa8 winapp2/Directory Opus
 a3a6b193d4de1e0d winapp2/Discord
+5e7b049facdf18b6 winapp2/DisplayFusion
 4cf5f9d8605f1795 winapp2/DjVuReader
 f9c804eb3b6be5c3 winapp2/Dolphin Emulator
 fab32949ba850ae8 winapp2/Dropbox
@@ -690,6 +696,7 @@ d6f89c8bd7f8224e winapp2/Helium Web Browsing Session
 19cf521ae985952a winapp2/Helium Web Storage
 25c50fe4c29e20c6 winapp2/Heroic Games Launcher
 957559bf9f461482 winapp2/HexChat
+f3fb6b010ee7570f winapp2/Hotspot Shield
 d50ac7770d657a8f winapp2/Hulu
 30e301ca32782e06 winapp2/Humble App
 122de77f3630ba55 winapp2/IceCat Telemetry
@@ -749,6 +756,7 @@ c0e33d480ea43dbe winapp2/LibreWolf Web Browsing Session Backups
 cf345a3877e9c3a9 winapp2/LibreWolf Website Permissions
 6386b89da927f330 winapp2/LightShot
 db745307c170cf4d winapp2/Lightworks
+a6b31172786c171c winapp2/Listary
 b85d3ade7aad49fa winapp2/Logitech ASTRO C40 TR Configuration Software
 6e7338e72c640ba7 winapp2/Logitech Astro Command Center
 5e5b98c737e26f6f winapp2/Logitech Capture
@@ -771,6 +779,8 @@ ae3c6dee3cff12c6 winapp2/MEGAsync
 8c1bd0347e6393d2 winapp2/MEmu Android Emulator
 f38ffb326f8761e6 winapp2/MKVToolNix GUI
 e71f6272aeabc4d1 winapp2/MSI Afterburner
+612092b9febe9104 winapp2/Mailbird
+7314d05ec6cf9675 winapp2/Malwarebytes
 af94f4aa94cb5e6c winapp2/ManyCam
 faec6aed87c192ed winapp2/Master PDF Editor
 e8365b19c37a9285 winapp2/Maxthon Web Browsing Cookies
@@ -782,6 +792,7 @@ fd6eb96e15c0fd2f winapp2/Media Player Classic
 3f7418f523ba2af5 winapp2/Mercury Web Browsing Cookies
 705744972eb4bb50 winapp2/Mercury Web Browsing Session
 a3edc34627f46b79 winapp2/Mercury Web Storage
+4cbb744b9e214609 winapp2/MiKTeX
 edfae688a42e720b winapp2/Microsoft Bing Wallpapers
 a8a991e6cd12e4e7 winapp2/Microsoft Copilot
 f52b8027c90d53cc winapp2/Microsoft DirectX Shader Cache
@@ -850,6 +861,8 @@ e77226af680fbe4a winapp2/Microsoft PowerToys Text Extractor
 b8f8e7208a0dcb12 winapp2/Microsoft PowerToys ZoomIt
 e52bec4497319078 winapp2/Microsoft Project 2010
 368861d787618490 winapp2/Microsoft Robocopy GUI
+205b81e3a6ead571 winapp2/Microsoft SQL Server
+79f5a73e32782e0e winapp2/Microsoft Teams
 4fb32a04da00efcc winapp2/Microsoft VS Code
 780cec19dfd9ec8e winapp2/Microsoft Visio
 5aa65878f8d4e9ce winapp2/Microsoft Visual Studio
@@ -881,6 +894,7 @@ b520232494723cc9 winapp2/Mozilla Firefox Web Browsing Cookies
 25ed17caf10ff397 winapp2/Mozilla Firefox Website Permissions
 30c1d445a825e0c1 winapp2/Mp3tag
 b63972c93bf7b699 winapp2/Mullvad Telemetry
+0ad9762871be0e1f winapp2/Mullvad VPN
 9c1944c298cdb755 winapp2/Mullvad Web Browsing Cookies
 d4e495261cfe534b winapp2/Mullvad Web Browsing Session
 552c20fd27583690 winapp2/Mullvad Web Storage
@@ -984,6 +998,7 @@ d07b2f86e4f82fe2 winapp2/Opera Web Browsing Cookies
 92a2512920680a43 winapp2/Opera Web Browsing History
 f83617e5c31f552a winapp2/Opera Web Browsing Session
 8a7b2bd535a3ead4 winapp2/Opera Web Storage
+8687f752ac76affa winapp2/Oracle Java
 9ffd3f9a128358ac winapp2/Oracle VirtualBox
 cfebd41e613e03b8 winapp2/PCSX2
 dd10a1d051bae016 winapp2/PDF-XChange
@@ -1017,7 +1032,10 @@ fced173c8e71bb45 winapp2/PostBox
 48082501f80330a4 winapp2/Postman
 4d7b998dff4a9c60 winapp2/PotPlayer
 2dcee6623f50c687 winapp2/PowerISO
+0e2a15a989fbaec6 winapp2/Private Internet Access VPN
 dd0ad0b50664d9e9 winapp2/Process Hacker
+bf57fcc93a9e3a83 winapp2/Proton Mail
+a7f10ed5fd265fdc winapp2/Proton Mail-bridge
 01185d12a8cf4984 winapp2/Proton VPN
 c2edf7397e78dda4 winapp2/PuTTY
 0aafa61280d0b2b8 winapp2/Python
@@ -1093,6 +1111,7 @@ ada866f1b34dae3d winapp2/Sigma Web Browsing Cookies
 3e293a0d9be4207e winapp2/Sigma Web Storage
 2610049700ba001d winapp2/Signal Messenger
 7e364f60ca980ffe winapp2/SketchUp Make
+8b7642b0b22d0549 winapp2/Slack
 f24b76348b3b349b winapp2/Sleipnir Web Browsing Cookies
 c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
 6c8b04377b7c5426 winapp2/Sleipnir Web Storage
@@ -1141,6 +1160,7 @@ b32bc7696f40eebe winapp2/Thunderbird Web Browsing Cookies
 86c4f7fd1a4b51b2 winapp2/Thunderbird Website Permissions
 8d8535b7b844773b winapp2/Topaz Photo AI
 2147b9c68e5df3b8 winapp2/Topaz Video AI
+29ed60046d984ea7 winapp2/Total Commander
 baef5fdae4644e91 winapp2/Trillian
 52c7f0b9a68a7b0b winapp2/Twitch
 7f259dc0f75fbe49 winapp2/UC Web Browsing Cookies
@@ -1250,6 +1270,7 @@ dab1a58b1c37d877 winapp2/Windows Subsystems
 a401a1d016ab6f2a winapp2/Windows Volume Mixer
 34be495d7ac99a60 winapp2/Windscribe VPN
 b8f792ef4415afaf winapp2/Wire
+f080c7ff53e741ef winapp2/Wireshark
 0ed5a42043e95f8b winapp2/Wondershare DVD Creator
 86f43e8940e77f84 winapp2/Wondershare PDF Editor
 289ebae9aaa09dfa winapp2/XnView
@@ -1292,3 +1313,4 @@ d7361a4b1eed19fb winapp2/mRemoteNG
 6c9122f5ab4cd7d1 winapp2/neXBC
 541e7e266ddbcbee winapp2/pgAdmin
 45fb32e548dd272d winapp2/qBittorrent
+0d3d4d6eb900b8a6 winapp2/uTorrent Web

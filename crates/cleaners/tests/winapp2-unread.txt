@@ -517,8 +517,6 @@ Borderlands
 Borland C++ Builder 5.0
 Borland Delphi 7
 Borland Developer Studio 2006
-Box Drive
-Box For Office
 Brave Origin Autofill Data & Search Engine Preferences
 Brave Origin Autoplay Preferences
 Brave Origin Bookmark Backups
@@ -642,7 +640,6 @@ Chameleon
 Chameleon Clock
 Chameleon Startup Manager
 Champions Online
-Cheat Engine
 CheatBook
 Chicken Hunter
 Chicken Invaders
@@ -684,7 +681,6 @@ ClipX
 Clockify
 CloneDVD
 CloneSpy
-Cloudflare Warp VPN
 Clover
 Cobian Backup
 CobraTek PC Info
@@ -902,14 +898,12 @@ Digital Confidence Batch Purifier
 Digital Janitor
 Dimension 4
 Directory Lister
-Directory Opus
 Disco Elysium
 Dishonored
 Disk Space Fan
 DiskBoss
 DiskMax
 DiskTrix Ultimate Defrag
-DisplayFusion
 DivFix++
 DivX
 Dj MixStation
@@ -1369,7 +1363,6 @@ Hostile Makeover
 HostsMan Backups
 HostsMan HostsServer
 Hotline Miami
-Hotspot Shield
 Hover Desk
 Huawei
 Huawei Hisuite
@@ -1579,7 +1572,6 @@ Lili: Child of Geos - Complete Edition
 LimePro
 LimeWire
 LinkAlyzer
-Listary
 Loadout
 Locate32
 LockHunter
@@ -1630,9 +1622,7 @@ MagicTweak Magic Utilities
 Magicka
 Magicka 2
 MailWasher Pro
-Mailbird
 MakeHuman
-Malwarebytes
 ManiaPlanet
 ManiacTools Music Duplicate
 ManiacTools mp3Tag Pro
@@ -1692,7 +1682,6 @@ Metadata Analyzer
 Metamorphose
 Metapad
 Metin2
-MiKTeX
 MiTeC DFM Editor
 MiTeC HexEditor
 MiTeC INI Editor
@@ -1735,7 +1724,6 @@ Microsoft People
 Microsoft Phone Link
 Microsoft Power Automate
 Microsoft Print 3D
-Microsoft SQL Server
 Microsoft Small Basic
 Microsoft Solitaire Collection
 Microsoft Sticky Notes
@@ -1743,7 +1731,6 @@ Microsoft Store
 Microsoft Support and Recovery Assistant
 Microsoft Surface
 Microsoft Sway
-Microsoft Teams
 Microsoft Tips
 Microsoft To Do
 Microsoft Ultimate Word Games
@@ -1810,7 +1797,6 @@ Mullvad Caches
 Mullvad Privacy Sandbox
 Mullvad Saved Usernames & Passwords
 Mullvad Synced Tabs
-Mullvad VPN
 Mullvad Web Browsing Session Backups
 Mullvad Website Permissions
 Multi Commander
@@ -1997,7 +1983,6 @@ OpenRGB
 Opera GX Storage Quota Manager
 Opera Storage Quota Manager
 OptimumLink
-Oracle Java
 Osmos
 Outer Wilds
 Outer Wilds Mod Manager
@@ -2112,7 +2097,6 @@ Prince of Persia
 Prison Architect
 PrivaZer
 PrivacyRoot Wipe
-Private Internet Access VPN
 Privoxy
 Pro PC Cleaner
 ProDiscover
@@ -2125,8 +2109,6 @@ Programmer's Notepad
 Project64
 PropertyList Editor
 Proteus
-Proton Mail
-Proton Mail-bridge
 Psi
 Psi Chat Logs
 PunkBuster
@@ -2414,7 +2396,6 @@ Similarity
 Sins of a Solar Empire Rebellion
 Sky Go
 Skyrim Script Extender
-Slack
 Sleeping Dogs
 Sleipnir Autofill Data & Search Engine Preferences
 Sleipnir Autoplay Preferences
@@ -2709,7 +2690,6 @@ Toshiba BluetoothStack
 Toshiba Book Place
 Toshiba FlashCards
 Toshiba PC Diagnostic Tool Utility
-Total Commander
 Total Recorder
 Total Registry
 Total Uninstall
@@ -2954,7 +2934,6 @@ Winsome Technologies Stamp And Number Pro
 Winsome Technologies TIFF PDF Counter
 Winsome Technologies TIFF Splitter
 Wirecast
-Wireshark
 Wise Care 365
 Wise Video/YouTube Downloader
 WiseVector StopX
@@ -3072,7 +3051,6 @@ qutIM Chat History
 rocksdanister Lively Wallpaper
 rtmpGUI
 uTorrent
-uTorrent Web
 wherewhere App Installer (Mobile)
 winLAME
 wufuc
