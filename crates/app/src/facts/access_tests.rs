@@ -295,3 +295,51 @@ fn a_sorted_column_says_so_and_the_rows_follow() {
     let (_, n) = h.named(Role::ColumnHeader, "Size");
     assert_eq!(n.description(), Some("sorted ascending"));
 }
+
+/// Each fact's and cell's place, through the tree's own scaling, holds the text drawn for it.
+#[test]
+fn places_are_right_at_every_display_scale() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut h = Harness::new(mixed());
+        h.ctx.set_zoom_factor(scale);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(h.ctx.pixels_per_point(), scale);
+        for (role, name, drawn) in [
+            (
+                Role::ListItem,
+                "In use: 12 GB of 32 GB, 38 %",
+                "12 GB of 32 GB",
+            ),
+            (Role::Cell, "Size: 16 GB", "16 GB"),
+            (Role::Cell, "Serial number: ID-s1", "ID-s1"),
+            (Role::ColumnHeader, "Size", "Size"),
+            (Role::Button, "Slots", "Slots"),
+        ] {
+            let (id, n) = h.named(role, name);
+            let mut place = n.bounds().expect("bounds");
+            let mut at = Some(id);
+            while let Some(id) = at {
+                if let Some(t) = h.node(id).transform() {
+                    place = t.transform_rect_bbox(place);
+                }
+                let up = h.nodes.iter().find(|(_, n)| n.children().contains(&id));
+                at = up.map(|(i, _)| *i);
+            }
+            let (text, _) = h
+                .texts
+                .iter()
+                .find(|(_, t)| t == drawn)
+                .unwrap_or_else(|| panic!("{drawn:?} isn't drawn"));
+            let text = *text * scale;
+            let node = Rect::from_min_max(
+                pos2(place.x0 as f32, place.y0 as f32),
+                pos2(place.x1 as f32, place.y1 as f32),
+            );
+            assert!(
+                node.expand(1.0).contains_rect(text) && node.height() < 40.0 * scale,
+                "{name:?} at {scale}: {node:?}, drawn at {text:?}"
+            );
+        }
+    }
+}
