@@ -119,8 +119,8 @@ impl Account {
     }
 }
 
-/// Every folder Mister Cleaner keeps something in: its program's, the data folder, the change
-/// engine's, the ones it uses when the data folder can't be written, and this run's log when it
+/// Every folder Mister Cleaner keeps something in: its program's, the data folder, the
+/// administrators' (the earlier ones too: what they hold is still there), the ones it uses when the data folder can't be written, and this run's log when it
 /// had to go elsewhere.
 pub(crate) fn own_folders() -> Result<OwnFolders, NotProtected> {
     let program = std::env::current_exe()
@@ -130,10 +130,9 @@ pub(crate) fn own_folders() -> Result<OwnFolders, NotProtected> {
     let mut others = mcl_ipc::writable::app_places("");
     others.extend(crate::startup::log_elsewhere());
     #[cfg(windows)]
-    let home = crate::win32::changes::home()
-        .ok_or_else(|| NotProtected("Windows doesn't say where %ProgramData% is".into()))?;
+    let homes = crate::win32::admin_home::find().map_err(NotProtected)?;
     #[cfg(windows)]
-    others.push(home.clone());
+    others.extend(homes.all().cloned());
     let own = OwnFolders::new(
         &program,
         mcl_ipc::data_dir().as_deref(),
@@ -141,7 +140,9 @@ pub(crate) fn own_folders() -> Result<OwnFolders, NotProtected> {
         hard_links(),
     )?;
     #[cfg(windows)]
-    let own = own.with_holding(crate::win32::changes::holding(&home));
+    let own = homes.all().fold(own, |own, home| {
+        own.with_holding(crate::win32::changes::holding(home))
+    });
     Ok(own)
 }
 
@@ -888,16 +889,19 @@ mod tests {
         wanted.extend(mcl_ipc::data_dir());
         wanted.push(std::env::temp_dir().join(mcl_ipc::FOLDER));
         #[cfg(windows)]
-        wanted.push(crate::win32::changes::home().unwrap());
+        let homes = crate::win32::admin_home::find().unwrap();
+        #[cfg(windows)]
+        wanted.extend(homes.all().cloned());
         for folder in wanted {
             assert!(own.paths().contains(&folder), "{}", folder.display());
         }
         #[cfg(windows)]
-        assert_eq!(
-            own.holding().unwrap(),
-            crate::win32::changes::home()
-                .unwrap()
-                .join(r"changes\holding")
+        assert!(
+            own.holding().iter().eq(homes
+                .all()
+                .map(|h| h.join(r"changes\holding"))
+                .collect::<Vec<_>>()
+                .iter())
         );
     }
 

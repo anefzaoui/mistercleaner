@@ -53,6 +53,7 @@ fn win_error(code: u32, what: &str) -> SysError {
         | ERROR_WRITE_PROTECT
         | ERROR_CANT_ACCESS_FILE => ErrorKind::AccessDenied,
         ERROR_SHARING_VIOLATION
+        | ERROR_OPLOCK_BREAK_IN_PROGRESS
         | ERROR_LOCK_VIOLATION
         | ERROR_USER_MAPPED_FILE
         | ERROR_SERVICE_MARKED_FOR_DELETE => ErrorKind::InUse,
@@ -1884,7 +1885,7 @@ fn delete_in(h: &OwnedHandle) -> SysResult<()> {
 
 /// Who may own and change the engine's folder, and where its checks start.
 #[derive(Clone, Debug)]
-struct Rules {
+pub(super) struct Rules {
     /// The first folder standard accounts can't change: `%ProgramData%`, asked of Windows each
     /// time when none (tests: a folder of their own).
     top: Option<PathBuf>,
@@ -1893,6 +1894,22 @@ struct Rules {
     trusted: Vec<String>,
     /// The rule (SDDL) a missing folder below `top` is made with.
     make: String,
+}
+
+impl Rules {
+    /// The folder the checks start at.
+    pub(super) fn top(&self) -> SysResult<PathBuf> {
+        match &self.top {
+            Some(top) => Ok(top.clone()),
+            None => program_data(),
+        }
+    }
+
+    /// The rule a missing folder is made with.
+    #[cfg(test)]
+    pub(super) fn make(&self) -> &str {
+        &self.make
+    }
 }
 
 impl Default for Rules {
@@ -1910,20 +1927,15 @@ impl Default for Rules {
 /// `S-1-5-32-544` is the Administrators, `S-1-5-18` the system.)
 const ADMIN_FOLDER: &str = "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)";
 
-/// Where Mister Cleaner keeps what is the machine's, not an account's: `%ProgramData%\Mister Cleaner`,
-/// the engine's folder in it. No item may clean there (#48). `None` when Windows doesn't say.
-pub fn home() -> Option<PathBuf> {
-    Some(program_data().ok()?.join("Mister Cleaner"))
-}
-
-/// The engine's holding area in [`home`]: what cleaning moved away, kept for an undo.
+/// The engine's holding area in the administrators' folder `home` ([`super::admin_home`]): what
+/// cleaning moved away, kept for an undo.
 pub fn holding(home: &Path) -> PathBuf {
     home.join("changes").join(mcl_changes::HOLDING)
 }
 
 /// `%ProgramData%` as Windows gives it (`SHGetFolderPathW(CSIDL_COMMON_APPDATA)`, read from the
 /// machine's settings, never from the environment, which the account's programs can set).
-fn program_data() -> SysResult<PathBuf> {
+pub(super) fn program_data() -> SysResult<PathBuf> {
     use windows_sys::Win32::UI::Shell::{CSIDL_COMMON_APPDATA, SHGetFolderPathW};
     let mut buf = [0u16; 260];
     // SAFETY: `buf` holds MAX_PATH characters, as the call needs; no window or token.
@@ -2895,15 +2907,39 @@ fn within(inner: &Parts, outer: &Parts) -> bool {
             .all(|(a, b)| same(a, b))
 }
 
+/// The folder `path` checked by `rules` as the engine's is ([`secure_walk`]): it and those above it
+/// open, held while the handles live.
+pub(super) fn secure_folder(path: &Path, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
+    secure_walk(&Parts::of(path)?, rules)
+}
+
+/// A new folder `name` in the folder `top`, made with its rule in the same call; whatever has the name
+/// already is [`ErrorKind::AlreadyExists`].
+pub(super) fn make_new(top: &Path, name: &str, rules: &Rules) -> SysResult<()> {
+    let what = "the folder couldn't be made";
+    let rule = super::Descriptor::of(&rules.make).map_err(|e| io_error(&e, what))?;
+    let top = super::open_dir(top, false).map_err(|e| io_error(&e, what))?;
+    super::open_beneath(&top, OsStr::new(name), Some(&rule))
+        .map(drop)
+        .map_err(|e| io_error(&e, what))
+}
+
+/// The accounts the rule of the folder at `path` names, sorted.
+#[cfg(test)]
+pub(super) fn sids_in_rule(path: &Path) -> Vec<String> {
+    let h = super::open_dir(path, false).unwrap();
+    let dacl = read_rule(&h).unwrap().dacl.expect("a rule");
+    let mut sids: Vec<String> = dacl.into_iter().map(|ace| ace.sid).collect();
+    sids.sort();
+    sids.dedup();
+    sids
+}
+
 /// The engine's folder and the ones above it walked, checked and made as
 /// [`System::secure_dir`] says; the handles to hold.
 fn secure_walk(parts: &Parts, rules: &Rules) -> SysResult<Vec<OwnedHandle>> {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND};
-    let top = match &rules.top {
-        Some(top) => top.clone(),
-        None => program_data()?,
-    };
-    let top = Parts::of(&top)?;
+    let top = Parts::of(&rules.top()?)?;
     if top.names.is_empty() || !within(parts, &top) || parts.names.len() == top.names.len() {
         return Err(SysError::new(
             ErrorKind::AccessDenied,
@@ -3633,4 +3669,4 @@ const _: () =
     assert!(HELPER_LINGER.as_secs() > RESTORE_POINT_LISTED.as_secs() + 2 * SLOW_READ.as_secs());
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -228,10 +228,12 @@ fn vm_hklm_keys_round_trip_in_both_views_owners_included() {
 fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
     elevated();
     let top = super::super::program_data().unwrap();
-    let dir = top.join("Mister Cleaner").join("changes");
+    let home = super::super::super::admin_home::take().unwrap();
+    let dir = home.changes();
     let mut sys = Win32System::new();
     sys.secure_dir(&dir).unwrap();
-    for made in [top.join("Mister Cleaner"), dir.clone()] {
+    assert_eq!(home.dir().parent(), Some(top.as_path()));
+    for made in [home.dir().to_owned(), dir.clone()] {
         let rule = sddl(&sys, &made);
         eprintln!("{}: {rule}", made.display());
         assert!(rule.starts_with("O:BA"), "{}: {rule}", made.display());
@@ -244,7 +246,12 @@ fn vm_the_engine_folder_in_program_data_is_made_for_administrators_only() {
     }
     // Held: not even an administrator renames it meanwhile.
     let moved = top.join("Mister Cleaner moved");
-    assert!(std::fs::rename(top.join("Mister Cleaner"), &moved).is_err());
+    assert!(std::fs::rename(home.dir(), &moved).is_err());
+    // The next copy finds the same one, and any copy knows it.
+    let again = super::super::super::admin_home::take().unwrap();
+    assert_eq!(again.dir(), home.dir());
+    let found = super::super::super::admin_home::find().unwrap();
+    assert_eq!(found.now.as_deref(), Some(home.dir()));
     drop(sys);
     // A folder the Users may write, and one a standard account owns, are refused.
     let weak = top.join(format!("MisterCleanerTest-{}", unique()));

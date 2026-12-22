@@ -1,0 +1,210 @@
+use super::super::changes::tests::{TestKey, rules};
+use super::super::tests::scratch;
+use super::*;
+
+const ONE: &str = "Mister Cleaner-0123456789abcdef";
+const TWO: &str = "Mister Cleaner-fedcba9876543210";
+
+/// Names given out in turn, `ONE` then `TWO`; a third is a failure.
+fn in_turn() -> impl FnMut() -> String {
+    let mut names = [ONE, TWO].into_iter();
+    move || names.next().expect("no third name").to_owned()
+}
+
+/// Everybody may change it from now on.
+fn loosen(dir: &Path) {
+    super::super::set_rule(dir, "D:(A;OICI;FA;;;WD)").unwrap();
+}
+
+#[test]
+fn the_folder_is_made_once_and_written_down() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    assert_eq!(find_in(tmp.path(), &record), Ok(Found::default()));
+    let mut name = in_turn();
+    let home = take_in(&rules, &record, &mut name).unwrap();
+    assert_eq!(home.dir(), tmp.path().join(ONE));
+    assert_eq!(home.refused(), None);
+    assert_eq!(home.changes(), home.dir().join("changes"));
+    assert_eq!(home.account("S-1-5-21-7"), home.dir().join("S-1-5-21-7"));
+    // Held: nobody renames it. Shared for what is done in it.
+    let moved = std::fs::rename(home.dir(), tmp.path().join("moved"));
+    assert_eq!(moved.unwrap_err().raw_os_error(), Some(32));
+    std::fs::write(home.dir().join("x"), b"").unwrap();
+    // Another copy meanwhile, and the next start: the same one.
+    let again = take_in(&rules, &record, &mut name).unwrap();
+    assert_eq!(again.dir(), home.dir());
+    drop((home, again));
+    assert_eq!(
+        take_in(&rules, &record, &mut name).unwrap().dir(),
+        tmp.path().join(ONE)
+    );
+    let found = find_in(tmp.path(), &record).unwrap();
+    assert_eq!(found.now, Some(tmp.path().join(ONE)));
+    assert!(found.before.is_empty());
+}
+
+/// The folder has its rule from the moment it is there, and gives no one else any right, reading
+/// included.
+#[test]
+fn a_new_folder_is_open_to_nobody_else() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let rules = rules(tmp.path());
+    let home = take_in(&rules, &Record(key.0.clone()), &mut in_turn()).unwrap();
+    let theirs = super::super::changes::sids_in_rule(home.dir());
+    let mut wanted = vec![
+        "S-1-5-18".to_owned(),
+        "S-1-5-32-544".to_owned(),
+        super::super::user_sid().unwrap(),
+    ];
+    wanted.sort();
+    assert_eq!(theirs, wanted);
+    // The real one: no account but these two, not even this one.
+    assert_eq!(
+        Rules::default().make(),
+        "O:S-1-5-32-544D:P(A;OICI;FA;;;S-1-5-32-544)(A;OICI;FA;;;S-1-5-18)"
+    );
+}
+
+/// A name that is taken is never taken over, whoever made what has it.
+#[test]
+fn what_has_the_name_already_is_left_alone() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    std::fs::create_dir(tmp.path().join(ONE)).unwrap();
+    std::fs::write(tmp.path().join(ONE).join("theirs"), b"x").unwrap();
+    let record = Record(key.0.clone());
+    let home = take_in(&rules(tmp.path()), &record, &mut in_turn()).unwrap();
+    assert_eq!(home.dir(), tmp.path().join(TWO));
+    assert_eq!(std::fs::read_dir(home.dir()).unwrap().count(), 0);
+    assert!(tmp.path().join(ONE).join("theirs").exists());
+    let found = find_in(tmp.path(), &record).unwrap();
+    assert_eq!(found.all().count(), 1, "theirs isn't ours: {found:?}");
+}
+
+/// A folder others can change by now is left with all it holds, and named; the new one is the one
+/// from then on, and both stay Mister Cleaner's own.
+#[test]
+fn a_loosened_folder_is_left_and_stays_known() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    let mut name = in_turn();
+    let old = take_in(&rules, &record, &mut name)
+        .unwrap()
+        .dir()
+        .to_owned();
+    std::fs::write(old.join("held"), b"kept").unwrap();
+    loosen(&old);
+    let home = take_in(&rules, &record, &mut name).unwrap();
+    assert_eq!(home.dir(), tmp.path().join(TWO));
+    let (left, why) = home.refused().unwrap();
+    assert_eq!(left, &old);
+    assert!(why.contains("change it"), "{why}");
+    assert_eq!(std::fs::read(old.join("held")).unwrap(), b"kept");
+    let found = find_in(tmp.path(), &record).unwrap();
+    assert_eq!(found.now.as_deref(), Some(home.dir()));
+    assert_eq!(found.before, [old]);
+    assert_eq!(found.all().count(), 2);
+    // The next start has nothing to say any more, and makes no third.
+    drop(home);
+    assert_eq!(take_in(&rules, &record, &mut name).unwrap().refused(), None);
+}
+
+/// When it is `%ProgramData%` itself that others can change, no folder in it can be trusted: none is
+/// left behind, at this start or the next, and the record stays as it was.
+#[test]
+fn nothing_is_made_where_nothing_can_be_kept() {
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    loosen(tmp.path());
+    for _ in 0..2 {
+        assert!(take_in(&rules, &record, &mut in_turn()).is_err());
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+        assert_eq!(find_in(tmp.path(), &record), Ok(Found::default()));
+    }
+}
+
+/// A folder that is only busy is no reason to leave it for a new one.
+#[test]
+fn a_busy_folder_is_not_replaced() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (tmp, key) = (scratch(), TestKey::new());
+    let (rules, record) = (rules(tmp.path()), Record(key.0.clone()));
+    let mut name = in_turn();
+    let dir = take_in(&rules, &record, &mut name)
+        .unwrap()
+        .dir()
+        .to_owned();
+    let alone = std::fs::File::options()
+        .access_mode(1)
+        .share_mode(0)
+        .custom_flags(0x0200_0000)
+        .open(&dir)
+        .unwrap();
+    take_in(&rules, &record, &mut name).unwrap_err();
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    drop(alone);
+    assert_eq!(take_in(&rules, &record, &mut name).unwrap().dir(), dir);
+}
+
+/// What is written down can name nothing but these folders.
+#[test]
+fn a_damaged_record_names_no_other_place() {
+    for bad in [
+        "",
+        "Mister Cleaner",
+        "Mister Cleaner-",
+        "Mister Cleaner-0123456789abcde",
+        "Mister Cleaner-0123456789abcdef0",
+        "Mister Cleaner-0123456789abcdeg",
+        r"Mister Cleaner-..\..\..\Windows\Syst",
+        r"C:\Windows",
+        "Microsoft",
+    ] {
+        assert!(!is_name(bad), "{bad}");
+        let (tmp, key) = (scratch(), TestKey::new());
+        let record = Record(key.0.clone());
+        let now = Some(bad.to_owned());
+        let before = vec![bad.to_owned(), TWO.to_owned()];
+        record.write(&Names { now, before }).unwrap();
+        let found = find_in(tmp.path(), &record).unwrap();
+        assert_eq!(found.now, None, "{bad}");
+        assert_eq!(found.before, [tmp.path().join(TWO)], "{bad}");
+    }
+    assert!(is_name(&new_name()));
+    assert_ne!(new_name(), new_name());
+    // A number where the name should be.
+    let key = TestKey::new();
+    let value = RegValue {
+        kind: 4,
+        data: vec![1, 0, 0, 0],
+    };
+    Win32System::new()
+        .reg_set_value(&key.0, NOW, &value)
+        .unwrap();
+    assert_eq!(Record(key.0.clone()).read(), Ok(Names::default()));
+}
+
+/// Two copies at once: one folder. A lock another account's program made under the name isn't waited
+/// for.
+#[test]
+fn two_copies_take_turns() {
+    let name = format!(r"Local\MisterCleanerTest-{}", new_name());
+    let own = [super::super::user_sid().unwrap()];
+    let first = Turn::wait(&name, &own);
+    assert!(first.0.is_some());
+    std::thread::scope(|s| {
+        let second = s.spawn(|| Turn::wait(&name, &own).0.is_some());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!second.is_finished(), "waits for its turn");
+        drop(first);
+        assert!(second.join().unwrap());
+    });
+    let _theirs = Turn::wait(&name, &own);
+    let start = std::time::Instant::now();
+    let other = ["S-1-5-21-1-2-3-1001".to_owned()];
+    std::thread::scope(|s| {
+        let without = s.spawn(|| Turn::wait(&name, &other).0.is_none());
+        assert!(without.join().unwrap());
+    });
+    assert!(start.elapsed().as_secs() < 3, "not waited for");
+}
