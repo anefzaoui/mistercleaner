@@ -791,6 +791,19 @@ mod tests {
         assert_eq!(pc.with("", "").1, ["Temp"]);
     }
 
+    /// The whole profile moved, `Users` a link to its new place: still the account's.
+    #[cfg(windows)]
+    #[test]
+    fn a_profile_behind_a_link_is_the_accounts() {
+        use crate::win32::tests::junction;
+        let pc = Pc::new();
+        std::fs::rename(pc.root.join("Users"), pc.root.join("Moved")).unwrap();
+        junction(&pc.root.join("Users"), &pc.root.join("Moved"));
+        let (env, left_out) = pc.with("", "");
+        assert_eq!(left_out, Vec::<&str>::new());
+        assert_eq!(all(&env), all(&pc.unchecked()));
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]
