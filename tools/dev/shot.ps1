@@ -62,7 +62,8 @@ $env:MCL_DATA_DIR = $data
 # never brought forward by a second launch.
 $env:MCL_POS = "-1900,-1060"
 $env:MCL_NO_FOREGROUND = "1"
-if ($Size) { $env:MCL_SIZE = $Size }
+# Without -Size the default size, whatever the caller had set (an empty value removes it).
+$env:MCL_SIZE = $Size
 $p = $null
 try {
   $p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru
