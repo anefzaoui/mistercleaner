@@ -13,7 +13,9 @@
 //!   programs around it.
 //!
 //! An update that replaces the program while it runs has to end the app first: the held file
-//! can't be renamed meanwhile.
+//! can't be renamed meanwhile. A restore point helper told to give its point up outlives the app
+//! by up to ten minutes and runs from the same file: the update waits for it or tries again later,
+//! and doesn't end it (docs/ARCHITECTURE.md; win32/changes/cancel.rs).
 
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};

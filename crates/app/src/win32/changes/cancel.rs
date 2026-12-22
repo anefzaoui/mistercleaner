@@ -10,8 +10,9 @@
 //!
 //! The app writes one line on the helper's standard input: `cancel` and the numbers of the points
 //! listed before this one was asked for. Within its daily limit Windows answers with the number of
-//! an older point, somebody's way back: the helper never removes a number from that line, nor a
-//! point listed with another description.
+//! an older point, somebody's way back: the helper never removes a number from that line, nor one
+//! it saw itself right before it asked Windows, nor a point listed with another description. When
+//! it couldn't read that list, it removes nothing.
 
 use std::cell::RefCell;
 use std::io::{BufRead, Read};
@@ -137,7 +138,8 @@ fn listed(points: &[Point], sequence: i64) -> bool {
 pub(super) enum Told {
     /// Give the point up; the numbers of the points there were before it.
     Cancel(Vec<i64>),
-    /// The app is done with the helper, or gone (its end of the pipe is closed).
+    /// The app is done with the helper, or gone (its end of the pipe is closed). Before Windows is
+    /// asked, that is a Cancel too: nobody wants the point any more.
     LetGo,
 }
 
@@ -177,11 +179,15 @@ pub(super) struct Orders {
 }
 
 impl Orders {
-    /// Reads `input` until it says something or ends.
-    pub(super) fn read(input: impl Read + Send + 'static) -> Orders {
+    /// Reads `input` until it says something or ends; `then` runs after that, on the same thread.
+    pub(super) fn read(
+        input: impl Read + Send + 'static,
+        then: impl FnOnce() + Send + 'static,
+    ) -> Orders {
         let (send, word) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = send.send(told(input));
+            then();
         });
         Orders {
             word,
@@ -198,52 +204,57 @@ impl Orders {
         got.clone()
     }
 
-    pub(super) fn cancelled(&self) -> bool {
-        matches!(self.wait(Duration::ZERO), Some(Told::Cancel(_)))
+    /// Whether nobody waits for the point any more: cancelled, let go, or the app is gone.
+    pub(super) fn given_up(&self) -> bool {
+        self.wait(Duration::ZERO).is_some()
     }
 }
 
-/// The helper's calls: unless cancelled before, it says it asks (`say`), begins the point and
-/// ends it (`event`: `SRSetRestorePointW`'s event and number; its success, status and number).
+/// The helper's calls: it reads the points there are (`seen`: their numbers, none when they
+/// couldn't be read), then, unless `cancelled` before, says it asks (`say`), begins the point and
+/// ends it (`event`: `SRSetRestorePointW`'s event and number; its success, status and number). Its
+/// answer, and what it saw.
 pub(super) fn make(
+    seen: impl FnOnce() -> Option<Vec<i64>>,
     mut event: impl FnMut(u32, i64) -> (bool, u32, i64),
     cancelled: impl Fn() -> bool,
     mut say: impl FnMut(Helper),
-) -> Helper {
+) -> (Helper, Option<Vec<i64>>) {
     use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
     // A failure without a status still isn't a success.
     let failure = |status: u32| if status == 0 { u32::MAX } else { status };
+    let seen = seen();
     if cancelled() {
-        return Helper::NotAsked;
+        return (Helper::NotAsked, seen);
     }
     say(Helper::Asking);
     let (ok, status, sequence) = event(BEGIN_SYSTEM_CHANGE, 0);
     if !ok {
-        return Helper::Refused(failure(status));
+        return (Helper::Refused(failure(status)), seen);
     }
     // Ended whether cancelled meanwhile or not: a cancelled point is finished, then removed.
     let (ok, status, _) = event(END_SYSTEM_CHANGE, sequence);
-    Helper::Begun {
-        sequence,
-        ended: if ok { 0 } else { failure(status) },
-    }
+    let ended = if ok { 0 } else { failure(status) };
+    (Helper::Begun { sequence, ended }, seen)
 }
 
 /// The cancelled point `sequence`, made for `text`, removed (`remove`: Windows' status) once
 /// System Restore lists it, looked for (`list`) for up to `wait`, `pause` between two looks. Left
-/// alone when it isn't this helper's own: there `before`, or listed with another description. The
-/// status of one left without asking Windows is 0.
+/// alone when it isn't this helper's own: there `before` (the app's list) or `seen` by the helper
+/// right before it asked, or listed with another description; and always when the helper couldn't
+/// see (none). The status of one left without asking Windows is 0.
 pub(super) fn remove_when_made(
     sequence: i64,
     text: &str,
     before: &[i64],
+    seen: Option<&[i64]>,
     mut list: impl FnMut() -> Result<Vec<Point>, WmiError>,
     mut remove: impl FnMut(u32) -> u32,
     wait: Duration,
     mut pause: impl FnMut(),
 ) -> Helper {
     let left = |status| Helper::Left { sequence, status };
-    if before.contains(&sequence) {
+    if before.contains(&sequence) || seen.is_none_or(|seen| seen.contains(&sequence)) {
         return left(0);
     }
     let started = Instant::now();
@@ -272,28 +283,30 @@ pub(super) fn remove_when_made(
     }
 }
 
-/// This helper's turn, held until the process ends: one point at a time on the computer, so none
-/// is told from a cancelled one still being finished and removed. False when an earlier helper
-/// isn't done after `wait`, or `stop` says so first.
-pub(super) fn turn(wait: Duration, stop: impl Fn() -> bool) -> bool {
-    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+/// The lock every helper takes before it asks Windows, one on the computer.
+pub(super) const TURN_NAME: &str = r"Global\MisterCleaner.RestorePoint";
+
+/// This helper's turn (the lock `name`), held until the process ends: one point at a time on the
+/// computer, so none is told from a cancelled one still being finished and removed. False when an
+/// earlier helper isn't done after `wait`, when `stop` says so first, or when the lock can't be
+/// opened or waited for: without it nobody knows whose turn it is.
+pub(super) fn turn(name: &str, wait: Duration, stop: impl Fn() -> bool) -> bool {
+    use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
-    let name = super::super::wide(r"Global\MisterCleaner.RestorePoint");
+    let name = super::super::wide(name);
     // SAFETY: a NUL-terminated name; the handle is kept on purpose for the process's life.
     let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if mutex.is_null() {
-        // Not one of ours: a helper's opens for a helper (both run as administrator).
-        return true;
+        return false;
     }
     let started = Instant::now();
     loop {
-        // SAFETY: a live handle. Anything but a time-out (its owner ended without giving it back,
-        // as every helper does) is this helper's turn.
-        if unsafe { WaitForSingleObject(mutex, LOOK.as_millis() as u32) } != WAIT_TIMEOUT {
-            return true;
-        }
-        if stop() || started.elapsed() >= wait {
-            return false;
+        // SAFETY: a live handle.
+        match unsafe { WaitForSingleObject(mutex, LOOK.as_millis() as u32) } {
+            // Free, or its owner ended without giving it back, as every helper does.
+            WAIT_OBJECT_0 | WAIT_ABANDONED => return true,
+            WAIT_TIMEOUT if !stop() && started.elapsed() < wait => {}
+            _ => return false,
         }
     }
 }

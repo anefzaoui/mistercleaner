@@ -8,7 +8,7 @@ use std::time::Instant;
 use mcl_changes::{CancelledPoint, NoRestorePoint, RunStage};
 use mcl_sysinfo::os::WmiError;
 
-use super::super::super::cancel::{cancel_line, turn};
+use super::super::super::cancel::{TURN_NAME, cancel_line, turn};
 use super::super::super::{Helper, Point};
 use super::*;
 
@@ -18,7 +18,7 @@ const PROMPT: Duration = Duration::from_millis(1500);
 /// Waits until no helper is at work (each holds the turn until it ends).
 fn helpers_done() {
     let started = Instant::now();
-    let free = std::thread::spawn(|| turn(Duration::from_secs(600), || false))
+    let free = std::thread::spawn(|| turn(TURN_NAME, Duration::from_secs(600), || false))
         .join()
         .unwrap();
     assert!(free, "a helper is still at work");
@@ -171,6 +171,52 @@ fn helper_told(text: &str, line: &str) -> Vec<Helper> {
     said
 }
 
+/// An app that is gone while its helper waits for its turn wants no point any more: Windows isn't
+/// asked, and the helper ends.
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_a_helper_whose_app_is_gone_before_its_turn_asks_nothing() {
+    use std::os::windows::process::CommandExt;
+    elevated();
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
+        return;
+    }
+    helpers_done();
+    let before = restore_points();
+    let (held, is_held) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        held.send(turn(TURN_NAME, Duration::ZERO, || false))
+            .unwrap();
+        let _ = released.recv();
+    });
+    assert!(is_held.recv().unwrap());
+    let mut child = Command::new(app_exe())
+        .args(["--restore-point", "Mister Cleaner test, app gone"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(child.try_wait().unwrap().is_none(), "it didn't wait");
+    // The app's end of the pipe closes, as when its process ends.
+    drop(child.stdin.take());
+    let started = Instant::now();
+    let said: Vec<_> = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .map(|line| Helper::parse(&line.unwrap()))
+        .collect();
+    let code = child.wait().unwrap();
+    eprintln!("said {said:?}, {code}, {:.1?} later", started.elapsed());
+    assert_eq!(said, [Some(Helper::NotAsked)]);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    drop(release);
+    holder.join().unwrap();
+    assert_eq!(restore_points(), before);
+}
+
 /// Within Windows' daily limit the helper is answered with an older point's number: a Cancel
 /// never removes that one, whether the app named it or not.
 #[test]
@@ -195,8 +241,15 @@ fn vm_a_cancel_within_the_daily_limit_keeps_the_older_point() {
         sequence: number,
         status: 0,
     };
-    for line in [cancel_line(&before), cancel_line(&[])] {
-        let said = helper_told("Mister Cleaner test, never made", &line);
+    // Also asked with the older point's own description, the app's list not naming it: only what
+    // the helper saw itself keeps it then.
+    for (text, line) in [
+        ("Mister Cleaner test, never made", cancel_line(&before)),
+        ("Mister Cleaner test, never made", cancel_line(&[])),
+        ("Mister Cleaner test, older", cancel_line(&before)),
+        ("Mister Cleaner test, older", cancel_line(&[])),
+    ] {
+        let said = helper_told(text, &line);
         assert_eq!(
             said,
             [
@@ -321,12 +374,9 @@ fn silent_wmi() -> Suspended {
 #[ignore = "test machines only: stops WMI's service in its tracks for some minutes"]
 fn vm_a_wmi_that_does_not_answer_is_a_time_out() {
     use super::super::super::super::wmi;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
     use std::sync::mpsc::channel;
-    static BEHIND: wmi::Behind = wmi::Behind {
-        count: AtomicUsize::new(0),
-        most: 4,
-    };
+    static BEHIND: wmi::Places = wmi::Places::new(4);
     elevated();
     let query = "SELECT BuildNumber FROM Win32_OperatingSystem";
     let two_minutes = Duration::from_secs(120);
@@ -340,7 +390,7 @@ fn vm_a_wmi_that_does_not_answer_is_a_time_out() {
             let services = wmi::connect(r"root\cimv2")?;
             connected.send(()).unwrap();
             is_silent.recv().unwrap();
-            wmi::rows(&services, query)
+            wmi::rows(&services, query, wmi::Cut::Kept)
         });
         (got, started.elapsed())
     });
@@ -355,23 +405,23 @@ fn vm_a_wmi_that_does_not_answer_is_a_time_out() {
         started.elapsed()
     );
     let (asked, took) = asking.join().unwrap();
-    let behind = BEHIND.count.load(SeqCst);
+    let behind = BEHIND.taken().behind;
     eprintln!(
         "a query on a connection made before: {:?} after {took:.1?}, {behind} left behind",
         asked.as_ref().map(Vec::len)
     );
     drop(silent);
     let started = Instant::now();
-    while BEHIND.count.load(SeqCst) > 0 && started.elapsed() < two_minutes {
+    while BEHIND.taken().behind > 0 && started.elapsed() < two_minutes {
         std::thread::sleep(Duration::from_millis(50));
     }
     eprintln!(
         "{} left behind {:.1?} after WMI came back",
-        BEHIND.count.load(SeqCst),
+        BEHIND.taken().behind,
         started.elapsed()
     );
     assert_eq!(connecting, Err(WmiError::TimedOut));
     assert_eq!(asked, Err(WmiError::TimedOut));
-    assert_eq!((behind, BEHIND.count.load(SeqCst)), (1, 0));
+    assert_eq!((behind, BEHIND.taken().behind), (1, 0));
     assert_eq!(wmi::query(r"root\cimv2", query).map(|r| r.len()), Ok(1));
 }

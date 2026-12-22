@@ -8,9 +8,9 @@ use mcl_changes::{CancelledPoint, NoRestorePoint, RunProgress, RunStage};
 use mcl_sysinfo::os::WmiError;
 
 use super::super::cancel::{
-    LAST_WORD, Orders, Told, await_answer, cancel_line, make, remove_when_made, told,
+    LAST_WORD, Orders, Told, await_answer, cancel_line, make, remove_when_made, told, turn,
 };
-use super::super::{Helper, Point, listed_before, listed_in_time};
+use super::super::{Helper, Point, asked_error, listed_before, listed_in_time, points_of};
 
 const TEXT: &str = "Mister Cleaner: Test";
 const LONG: Duration = Duration::from_secs(3600);
@@ -56,16 +56,21 @@ fn the_cancel_line_is_read_strictly() {
 fn a_cancelled_helper_asks_nothing_or_finishes_its_point() {
     use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
     let said = RefCell::new(Vec::new());
-    let answer = make(
+    let (answer, _) = make(
+        || None,
         |event, _| panic!("Windows asked ({event})"),
         || true,
         |line| said.borrow_mut().push(line),
     );
     assert_eq!(answer, Helper::NotAsked);
     assert!(said.borrow().is_empty());
-    // Cancelled while Windows makes it.
+    // Cancelled while Windows makes it. The points there are were read before it was asked.
     let events = RefCell::new(Vec::new());
-    let answer = make(
+    let (answer, seen) = make(
+        || {
+            assert!(events.borrow().is_empty() && said.borrow().is_empty());
+            Some(vec![6, 7])
+        },
         |event, sequence| {
             events.borrow_mut().push((event, sequence));
             (true, 0, 8)
@@ -80,6 +85,7 @@ fn a_cancelled_helper_asks_nothing_or_finishes_its_point() {
             ended: 0
         }
     );
+    assert_eq!(seen, Some(vec![6, 7]));
     assert_eq!(*said.borrow(), [Helper::Asking]);
     assert_eq!(
         *events.borrow(),
@@ -88,9 +94,20 @@ fn a_cancelled_helper_asks_nothing_or_finishes_its_point() {
 }
 
 /// The removal of a cancelled point: `lists`, one per look (the last again and again); the
-/// numbers removed.
+/// numbers removed. The helper saw what the app saw.
 fn removal(
     before: &[i64],
+    lists: Vec<Result<Vec<Point>, WmiError>>,
+    status: u32,
+    wait: Duration,
+) -> (Helper, Vec<u32>) {
+    removal_seen(before, Some(before), lists, status, wait)
+}
+
+/// [`removal`], the helper having seen `seen` right before it asked Windows.
+fn removal_seen(
+    before: &[i64],
+    seen: Option<&[i64]>,
     lists: Vec<Result<Vec<Point>, WmiError>>,
     status: u32,
     wait: Duration,
@@ -101,6 +118,7 @@ fn removal(
         8,
         TEXT,
         before,
+        seen,
         || {
             looks += 1;
             assert!(looks < 1000, "still looking");
@@ -157,6 +175,110 @@ fn only_the_helpers_own_finished_point_is_removed() {
     );
     // Windows refuses to remove it: said, with its status.
     assert_eq!(removal(&[], vec![own()], 13, LONG), (left(13), vec![8]));
+}
+
+/// What the helper saw right before it asked Windows counts as much as the app's list: a point made
+/// in between, even with the same description, is an older one. When it couldn't see, nothing is
+/// removed.
+#[test]
+fn a_point_the_helper_saw_or_could_not_see_is_never_removed() {
+    let list = || vec![Ok(vec![(8, TEXT.to_owned())])];
+    let left = Helper::Left {
+        sequence: 8,
+        status: 0,
+    };
+    assert_eq!(
+        removal_seen(&[6, 7], Some(&[6, 7, 8]), list(), 0, LONG),
+        (left, Vec::new())
+    );
+    assert_eq!(
+        removal_seen(&[6, 7], None, list(), 0, LONG),
+        (left, Vec::new())
+    );
+    assert_eq!(
+        removal_seen(&[6], Some(&[6, 7]), list(), 0, LONG),
+        (Helper::Removed(8), vec![8])
+    );
+}
+
+/// One point that can't be read makes the whole list an error: left out, it would pass for new.
+#[test]
+fn a_list_with_an_unreadable_point_is_an_error() {
+    use mcl_sysinfo::os::{Wmi, WmiRow};
+    let row = |number: Option<Wmi>, text: Option<&str>| {
+        let mut row = WmiRow::new();
+        if let Some(number) = number {
+            row.insert("SequenceNumber".to_owned(), number);
+        }
+        if let Some(text) = text {
+            row.insert("Description".to_owned(), Wmi::Text(text.to_owned()));
+        }
+        row
+    };
+    let good = || row(Some(Wmi::Int(6)), Some("Setup"));
+    assert_eq!(points_of(&[]), Ok(Vec::new()));
+    assert_eq!(
+        points_of(&[good(), row(Some(Wmi::Int(7)), None)]),
+        Ok(vec![(6, "Setup".to_owned()), (7, String::new())])
+    );
+    for number in [
+        None,
+        Some(Wmi::Null),
+        Some(Wmi::Text("7".to_owned())),
+        Some(Wmi::Int(-1)),
+        Some(Wmi::Int(1 << 32)),
+    ] {
+        let said = format!("{number:?}");
+        let got = points_of(&[good(), row(number, Some("Windows Update"))]);
+        assert!(matches!(got, Err(WmiError::Failed(_))), "{said}: {got:?}");
+    }
+}
+
+/// "In use" says that Windows wasn't asked, so no answer of Windows' own is told so.
+#[test]
+fn an_answer_of_windows_is_never_in_use() {
+    use mcl_changes::ErrorKind;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+    let e = asked_error(ERROR_SHARING_VIOLATION, "x");
+    assert_eq!(e.kind, ErrorKind::Other);
+    assert_eq!(e.code, Some(i64::from(ERROR_SHARING_VIOLATION)));
+    let denied = asked_error(ERROR_ACCESS_DENIED, "x").kind;
+    assert_eq!(denied, ErrorKind::AccessDenied);
+}
+
+/// One helper at a time: a second has no turn while the first holds it, also when told to stop;
+/// it has once the first has ended. A lock that can't be opened is nobody's turn.
+#[test]
+fn a_turn_is_refused_while_another_holds_it_or_the_lock_is_not_to_be_had() {
+    let name = format!(r"Local\mcl-turn-{}", std::process::id());
+    let short = Duration::from_millis(120);
+    let (held, is_held) = channel();
+    let (release, released) = channel::<()>();
+    let first = std::thread::spawn({
+        let name = name.clone();
+        move || {
+            held.send(turn(&name, short, || false)).unwrap();
+            let _ = released.recv();
+        }
+    });
+    assert!(is_held.recv().unwrap());
+    let started = Instant::now();
+    assert!(!turn(&name, short, || false));
+    assert!(started.elapsed() >= short);
+    assert!(!turn(&name, LONG, || true));
+    // Its thread ends without giving it back, as a helper does.
+    drop(release);
+    first.join().unwrap();
+    assert!(turn(&name, LONG, || false));
+    // The name taken by something that isn't a lock.
+    let event = format!("{name}-event");
+    let wide = super::super::super::wide(&event);
+    // SAFETY: a NUL-terminated name; the handle stays open until the test program ends.
+    let taken = unsafe {
+        windows_sys::Win32::System::Threading::CreateEventW(std::ptr::null(), 0, 0, wide.as_ptr())
+    };
+    assert!(!taken.is_null());
+    assert!(!turn(&event, LONG, || false));
 }
 
 /// A helper played by the test.
@@ -309,13 +431,26 @@ fn a_cancel_ends_the_looks_at_the_list() {
     assert!(listed_in_time(&stop, &older(), 8, TEXT, &mut list, LONG, || {}).is_err());
 }
 
-/// The app's word is there for every later look at it, and an input that ends lets go.
+/// The app's word is there for every later look at it. An input that ends (the app is gone) lets
+/// go, and before Windows is asked that gives the point up as a Cancel does. Either way the
+/// helper's own end is set.
 #[test]
-fn the_apps_word_is_kept() {
-    let orders = Orders::read(&b"cancel 6\n"[..]);
+fn the_apps_word_is_kept_and_an_app_that_is_gone_gives_up() {
+    let read = |input: &'static [u8]| {
+        let (then, ran) = channel();
+        let orders = Orders::read(input, move || then.send(()).unwrap());
+        ran.recv().unwrap();
+        orders
+    };
+    let orders = read(b"cancel 6\n");
     assert_eq!(orders.wait(LONG), Some(Told::Cancel(vec![6])));
-    assert!(orders.cancelled() && orders.cancelled());
-    let orders = Orders::read(&b""[..]);
+    assert!(orders.given_up() && orders.given_up());
+    let orders = read(b"");
+    assert!(orders.given_up());
     assert_eq!(orders.wait(LONG), Some(Told::LetGo));
-    assert!(!orders.cancelled());
+    // Nothing said yet: the point is wanted, and no end is set.
+    let (input, open) = std::io::pipe().unwrap();
+    let orders = Orders::read(input, || panic!("nothing was said"));
+    assert!(!orders.given_up());
+    std::mem::forget(open);
 }
