@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Document, Object};
 
+/// **Never change a key's meaning or type in place: add a new key.** People go back to an older
+/// version, and that version reads this file too: a key whose type changed no longer fits it (it
+/// then uses what it can read and saves nothing), and one whose meaning changed is misread
+/// without a word. So a setting that needs another type or meaning gets a new name, with its
+/// default here; [`Document::migrate`] may fill it from the old key. An older version keeps the
+/// new key as it came ([`Settings::extra`]). The test `the_keys_of_format_1_keep_their_types`
+/// holds today's keys to it: extend it with each new key, never edit what it has.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -41,7 +48,8 @@ impl Default for Settings {
 
 impl Document for Settings {
     const FILE: &'static str = "settings.json";
-    /// 1: the first format. A change that needs more than a new key with its default (a key
-    /// renamed, a value's meaning changed) raises it and adds its step to [`Document::migrate`].
+    /// 1: the first format. A change that needs more than a new key with its default (a new
+    /// key filled from an old one) raises it and adds its step to [`Document::migrate`]. Never a
+    /// key's type or meaning changed in place (see [`Settings`]).
     const VERSION: u32 = 1;
 }

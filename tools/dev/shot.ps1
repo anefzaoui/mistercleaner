@@ -20,6 +20,8 @@ if ($Size) {
   if ($wh.Count -ne 2 -or $wh[0] * $z -gt 1880 -or $wh[1] * $z -gt 1000) {
     throw "-Size $Size at zoom $z doesn't fit the test monitor (at most 1880x1000 pixels)"
   }
+  # Below the reference screen a page's content is cut off, and the app ignores such a size.
+  if ($wh[0] -lt 1008 -or $wh[1] -lt 669) { throw "-Size $Size is smaller than the reference screen (1008x669)" }
 }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $PSScriptRoot "env.ps1")
@@ -62,7 +64,8 @@ $env:MCL_DATA_DIR = $data
 # never brought forward by a second launch.
 $env:MCL_POS = "-1900,-1060"
 $env:MCL_NO_FOREGROUND = "1"
-if ($Size) { $env:MCL_SIZE = $Size }
+# Without -Size the default size, whatever the caller had set (an empty value removes it).
+$env:MCL_SIZE = $Size
 $p = $null
 try {
   $p = Start-Process -FilePath $exe -ArgumentList "--section", $Section -PassThru

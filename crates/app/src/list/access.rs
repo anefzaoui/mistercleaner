@@ -115,7 +115,6 @@ pub fn expose(
             .accessibility_parent(node.list),
     );
     rows_ui.set_clip_rect(Rect::NOTHING);
-    let ppp = ctx.pixels_per_point();
     let level = |i: usize| node.levels.get(i).copied().unwrap_or(0);
     for i in reach {
         let id = node.rows[i];
@@ -149,14 +148,22 @@ pub fn expose(
             b.add_action(Action::ScrollIntoView);
             b.add_action(Action::Click);
             b.add_action(Action::Focus);
+            // In points: egui's root node scales the whole tree to the display's pixels.
             b.set_bounds(egui::accesskit::Rect {
-                x0: f64::from(bounds.left() * ppp),
-                y0: f64::from(bounds.top() * ppp),
-                x1: f64::from(bounds.right() * ppp),
-                y1: f64::from(bounds.bottom() * ppp),
+                x0: f64::from(bounds.left()),
+                y0: f64::from(bounds.top()),
+                x1: f64::from(bounds.right()),
+                y1: f64::from(bounds.bottom()),
             });
         });
     }
+}
+
+/// Adds what a row says besides its name, for screen readers, to a row shown this frame (after
+/// [`super::show`]).
+pub fn describe(ui: &Ui, list: Id, row: usize, text: &str) {
+    ui.ctx()
+        .accesskit_node_builder(row_id(list, row), |b| b.set_description(text));
 }
 
 /// Row `i`'s place among its siblings in a tree of `levels`, and how many they are.

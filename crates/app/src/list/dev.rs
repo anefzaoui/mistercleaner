@@ -119,7 +119,10 @@ pub fn dev(ui: &Ui, st: &mut ListState, name: &str, id: Id) {
     }
     st.dev_hover = switch("MCL_LIST_HOVER").and_then(|v| v.parse().ok());
     match switch("MCL_LIST_KEYS").as_deref() {
-        Some("marks") => super::show_focus_marks(ui.ctx()),
+        Some("marks") => {
+            super::show_focus_marks(ui.ctx());
+            st.tip_by_keys = true;
+        }
         Some("off") => ui.memory_mut(|m| m.surrender_focus(id)),
         _ => {}
     }
