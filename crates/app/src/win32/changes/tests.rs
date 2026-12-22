@@ -1772,8 +1772,13 @@ fn more_rights_than_the_accounts_other_programs() {
     assert!(raised(Some(true), true, false, None));
     assert!(raised(None, true, false, person));
     // And of this very process.
-    let elevated = super::super::is_elevated() == Some(true);
-    assert!(elevated || !Win32System::new().raised().unwrap());
+    let now = Win32System::new().raised().unwrap();
+    match super::super::is_elevated() {
+        Some(false) => assert!(!now),
+        Some(true) if !super::super::admin_without_split_token() => assert!(now),
+        // Which one is right is this computer's own setting: only the cases above tell.
+        other => println!("not checked for this process: elevated {other:?}, one token, {now}"),
+    }
 }
 
 /// Nothing outside the tests opens the change engine, cleans or deletes for good yet: Run Cleaner
