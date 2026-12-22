@@ -242,6 +242,96 @@ pub(super) fn make(
     (Helper::Begun { sequence, ended }, seen)
 }
 
+/// System Restore, as the helper works with it (tests play it).
+pub(super) trait Windows {
+    /// `SRSetRestorePointW`: the event, the number it ends and the description. Whether it
+    /// succeeded, Windows' status and the number.
+    fn event(&self, event: u32, sequence: i64, text: &str) -> (bool, u32, i64);
+    /// Every point System Restore lists, given up on as soon as `stop` says so.
+    fn list(&self, stop: &dyn Fn() -> bool) -> Result<Vec<Point>, WmiError>;
+    /// `SRRemoveRestorePoint`: Windows' status.
+    fn remove(&self, number: u32) -> u32;
+}
+
+/// How long the helper waits, for each thing it waits for (changes.rs has the app's; tests have
+/// their own).
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    /// For its turn.
+    pub(super) turn: Duration,
+    /// For the app's word, its point ended.
+    pub(super) linger: Duration,
+    /// For its point in the list.
+    pub(super) wait: Duration,
+    /// For everything, once nobody waits for the point: its own end.
+    pub(super) given_up: Duration,
+    /// For the older points to have lasted beside it.
+    pub(super) settle: Duration,
+    /// Between two looks.
+    pub(super) pause: Duration,
+}
+
+/// The helper's whole work for `text`, once it is started: its turn (the lock `turn_name`), the
+/// point ([`make`]), then what the app says of it (`orders`), each answer said (`say`). The
+/// process's exit code.
+pub(super) fn help(
+    text: &str,
+    windows: &impl Windows,
+    turn_name: &str,
+    limits: &Limits,
+    orders: &Orders,
+    say: &mut dyn FnMut(Helper),
+) -> u8 {
+    let gone = || orders.given_up();
+    let (answer, seen) = if turn(turn_name, limits.turn, gone) {
+        make(
+            || {
+                let points = windows.list(&gone).ok()?;
+                Some(points.iter().map(|(n, _)| i64::from(*n)).collect())
+            },
+            |event, sequence| windows.event(event, sequence, text),
+            gone,
+            &mut *say,
+        )
+    } else {
+        (Helper::NotAsked, None)
+    };
+    say(answer);
+    let Helper::Begun { sequence, ended } = answer else {
+        return 1;
+    };
+    // One Windows didn't finish isn't waited over, only given up if the app has said so.
+    let wait = if ended == 0 {
+        limits.linger
+    } else {
+        Duration::ZERO
+    };
+    if let Some(Told::Cancel(before)) = orders.wait(wait) {
+        say(remove_when_made(
+            sequence,
+            text,
+            &Older { before, seen },
+            || windows.list(&|| false),
+            |number| windows.remove(number),
+            Looks {
+                wait: limits.wait,
+                settle: limits.settle,
+            },
+            || std::thread::sleep(limits.pause),
+        ));
+    }
+    u8::from(ended != 0)
+}
+
+/// Ends this process `time` from now (exit code 3), whatever its other threads wait for.
+pub(super) fn end_after(time: Duration) {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    std::thread::sleep(time);
+    // SAFETY: ends this process, whose every other thread may be stuck in Windows: nothing of it
+    // is waited for, as `exit` would.
+    unsafe { TerminateProcess(GetCurrentProcess(), 3) };
+}
+
 /// The points there were before the helper's own.
 pub(super) struct Older {
     /// In the app's list.
