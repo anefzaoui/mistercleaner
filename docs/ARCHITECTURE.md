@@ -485,6 +485,15 @@ such an entry is a loss with a general sentence, or not offered when
   has a word for conversations, mail, unfinished downloads or work not saved yet (open sessions,
   drafts, a database's `-wal` file), or it deletes the logs of a program for conversations or mail.
 
+**One rule of an entry can be left out**, when only that rule reaches something the person made: a
+line `without FileKey2=...` below the entry's own in `kinds/winapp2.txt`, the vendored line word for
+word. `kinds::sort` alone acts on it, when the definitions load, so the page, Analyze and Run Cleaner
+all get the entry already without it. The rule becomes an exclusion of the entry: another rule that
+reaches the same files, a folder removed whole above them and a registry key around a value all
+leave them alone, and a folder that holds something excluded isn't listed. If the line isn't in the
+entry any more, by number and text, the entry counts as unread and isn't offered. Its sentence ends
+with what stays.
+
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
 `Item::close_first` names the programs BleachBit's files say to close first (`<running>`), for Run
@@ -662,7 +671,8 @@ each write isn't seen.
 
 `tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
 one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
-keeps a fingerprint of each sorted item's rules, and an update that changes them fails the same
+keeps a fingerprint of each sorted item's rules (and of the rules left out, with the numbers of the
+entry's rules), and an update that changes them fails the same
 tests, by name, until the item is read again.
 
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
