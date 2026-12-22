@@ -549,6 +549,34 @@ fn a_hello_sent_a_byte_at_a_time_is_closed_at_the_limit() {
     m.ended();
 }
 
+/// The app's side has the same one limit: a listener that answers a byte now and then doesn't keep
+/// the app waiting past it.
+#[test]
+fn an_answer_sent_a_byte_at_a_time_is_given_up_at_the_limit() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let slow = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        s.read_exact(&mut [0u8; MAGIC.len() + KEY]).unwrap();
+        let limit = Instant::now() + HELLO_WITHIN * 3;
+        // Until the app has gone (its end closed: the send fails), or long past its limit.
+        while Instant::now() < limit && s.write_all(&[0]).is_ok() {
+            std::thread::sleep(HELLO_WITHIN / 6);
+        }
+    });
+    let started = Instant::now();
+    let e = Client::connect(port, &new_key().unwrap())
+        .err()
+        .expect("connected to a listener that never answered");
+    let waited = started.elapsed();
+    assert!(waited < HELLO_WITHIN * 2, "waited {waited:?}: {e}");
+    assert!(
+        [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut].contains(&e.kind()),
+        "{e:?}"
+    );
+    slow.join().unwrap();
+}
+
 /// A dump whose exception can't be read in the app's memory fails the same way every time: it is
 /// said at once, not after more tries.
 #[test]
@@ -634,7 +662,21 @@ fn a_dump_that_keeps_failing_is_given_up() {
     )
     .unwrap_err();
     assert_eq!(calls, DUMP_TRIES);
-    assert!(e.ends_with(&format!("(after {DUMP_TRIES} tries)")), "{e}");
+    // The code, not Windows' words for it, which are in the computer's language.
+    assert_eq!(
+        e,
+        format!("Windows error 0x80070018 (after {DUMP_TRIES} tries)")
+    );
+}
+
+/// What a report says of an error: Windows' code for it, never its words, which are in the computer's
+/// language; the reasons written here are said as they are.
+#[test]
+fn a_windows_error_is_told_by_its_code() {
+    let told = |code| super::told(&io::Error::from_raw_os_error(code));
+    assert_eq!(told(5), "Windows error 5");
+    assert_eq!(told(DUMP_BAD_LENGTH), "Windows error 0x80070018");
+    assert_eq!(super::told(&io::Error::other("our words")), "our words");
 }
 
 /// A dump is tried again only while the app's connection is open: an app that left meanwhile (the
@@ -671,6 +713,37 @@ fn a_dump_isnt_tried_again_once_the_app_left() {
     .unwrap_err();
     assert_eq!(calls, 2);
     assert!(e.ends_with("(the app is gone)"), "{e}");
+}
+
+/// The dump itself ([`write_dump`]) asks whether the app is still connected before another try: one
+/// that fails for a reason worth another (here its exception can't be read, every time) is given up
+/// because the app is gone, once it is.
+#[test]
+fn the_dump_is_given_up_once_the_app_left() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let held = child.held().unwrap();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let app = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let request = DumpRequest {
+        // The first page is never anyone's memory.
+        exception_pointers: 0x10,
+        process_id: child.id(),
+        thread_id: 0,
+        exception_code: 0,
+    };
+    let why = |name: &str| {
+        let file = File::create(dir.path().join(name)).unwrap();
+        write_dump(&request, &held, &stream, file).expect_err("a dump was written")
+    };
+    let connected = why("connected.dmp");
+    assert!(!connected.contains("the app is gone"), "{connected}");
+    drop(app);
+    // Its end has arrived once a read says so.
+    assert_eq!(stream.peek(&mut [0u8; 1]).unwrap(), 0);
+    let gone = why("gone.dmp");
+    assert!(gone.ends_with("(the app is gone)"), "{gone}");
 }
 
 /// Any other failure (the app's process can't be opened, the disk is full) is the dump's at once:

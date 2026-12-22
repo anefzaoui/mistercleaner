@@ -938,6 +938,22 @@ fn item_known(key: &str) -> Option<Known> {
     Some(k)
 }
 
+/// For the window's tests (app/settings_tests.rs): a state whose live values come from `make`
+/// and whose drives come from `storage`, with nothing read from this PC first.
+#[cfg(test)]
+pub fn read_by(make: MakeReader, storage: MakeStorage) -> State {
+    State {
+        live: Sampler {
+            shared: Arc::default(),
+            make,
+            storage,
+        },
+        basics: Some(Basics::default()),
+        cpu_started: true,
+        ..State::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicBool;

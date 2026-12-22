@@ -16,6 +16,7 @@ use crate::model::{
     Change, Exclusions, PathInfo, Pos, RegKey, RegRoot, RegTree, State, TargetIndex, Undo,
     path_text, size,
 };
+use crate::progress::{CancelledPoint, NoRestorePoint, RunProgress};
 use crate::protect::{self, Protected};
 use crate::system::{ErrorKind, FileId, HELD_SECURITY, SysError, SysResult, System};
 
@@ -343,7 +344,8 @@ pub enum Outcome {
         at: u32,
         error: String,
     },
-    /// No restore point, and the caller said not to go on: nothing was changed.
+    /// Nothing was changed: the batch was cancelled ([`RunProgress::cancel`]), or there was no
+    /// restore point and the caller said not to go on.
     Cancelled,
 }
 
@@ -937,6 +939,18 @@ impl<S: System> Engine<S> {
         preview: &Preview,
         ask: &mut dyn Ask,
     ) -> Result<BatchReport, EngineError> {
+        self.run_with_progress(preview, ask, &RunProgress::default())
+    }
+
+    /// [`Engine::run`], with what a page shows meanwhile and its Cancel. A batch cancelled before
+    /// its changes start changes nothing ([`Outcome::Cancelled`]), its report says what became of
+    /// the restore point ([`RestorePointRecord::Cancelled`]), and `ask` isn't asked.
+    pub fn run_with_progress(
+        &mut self,
+        preview: &Preview,
+        ask: &mut dyn Ask,
+        progress: &RunProgress,
+    ) -> Result<BatchReport, EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
         }
@@ -974,10 +988,29 @@ impl<S: System> Engine<S> {
 
         let rp = match self
             .sys
-            .create_restore_point(&format!("Mister Cleaner: {}", preview.title))
+            .create_restore_point(&format!("Mister Cleaner: {}", preview.title), progress)
         {
+            Err(NoRestorePoint::Cancelled(point)) => RestorePointRecord::Cancelled { point },
+            // Cancelled as it was made, or as it failed: nobody is asked, nothing is changed.
+            Ok(point) if progress.is_cancelled() => RestorePointRecord::Cancelled {
+                point: CancelledPoint::Made {
+                    sequence: point.sequence,
+                },
+            },
+            Err(NoRestorePoint::Failed(e)) if progress.is_cancelled() => {
+                tracing::warn!(batch, error = %e.log_form(), "no restore point");
+                RestorePointRecord::Cancelled {
+                    // Any other error may have come after Windows began it.
+                    point: match e.kind {
+                        ErrorKind::Disabled | ErrorKind::Unsupported => CancelledPoint::NotMade,
+                        // Another point is in the way: Windows wasn't asked.
+                        ErrorKind::InUse => CancelledPoint::NotAsked,
+                        _ => CancelledPoint::Unknown { sequence: None },
+                    },
+                }
+            }
             Ok(point) => RestorePointRecord::Made { point },
-            Err(e) => {
+            Err(NoRestorePoint::Failed(e)) => {
                 tracing::warn!(batch, error = %e.log_form(), "no restore point");
                 let continued = ask.continue_without_restore_point(&e);
                 RestorePointRecord::Failed {
@@ -993,10 +1026,17 @@ impl<S: System> Engine<S> {
             result: rp.clone(),
         })?;
         report.restore_point = Some(rp.clone());
-        if let RestorePointRecord::Failed {
-            continued: false, ..
-        } = rp
-        {
+        let stopped = matches!(
+            rp,
+            RestorePointRecord::Cancelled { .. }
+                | RestorePointRecord::Failed {
+                    continued: false,
+                    ..
+                }
+        );
+        // The last moment a Cancel counts: from here on it is refused.
+        if stopped || !progress.start_changes() {
+            tracing::info!(batch, "change batch cancelled: nothing changed");
             let time = self.now();
             self.append(Record::End {
                 batch,

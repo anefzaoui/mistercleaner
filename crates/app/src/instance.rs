@@ -270,8 +270,7 @@ impl Shell {
     /// One command; whether it wants the window (anything but `/exit`).
     fn take(&mut self, cmd: mcl_ipc::Command, ctx: &egui::Context) -> bool {
         if cmd.exit {
-            // Nothing of the window's needs saving yet; the settings store saves here once it
-            // exists (#5).
+            // The settings are saved as the window closes (App::on_exit), before the lock goes.
             tracing::info!("a second launch asked to exit: closing");
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return false;
@@ -386,6 +385,21 @@ mod tests {
 
     fn not_running() -> Result<(), SendError> {
         Err(SendError::NotRunning("refused".into()))
+    }
+
+    /// A copy that runs without the lock may not be the only one: it opens no settings, shows the
+    /// defaults, and says that nothing is kept.
+    #[test]
+    fn a_copy_without_the_lock_opens_no_settings() {
+        let alone = Instance {
+            lock: None,
+            alone: Some("x can't be opened".into()),
+            cmd: None,
+        };
+        let mut prefs = crate::prefs::Prefs::open(&alone);
+        assert_eq!(prefs.kept(), crate::prefs::Kept::No);
+        assert_eq!((prefs.theme(), prefs.section(false)), (None, None));
+        assert!(prefs.bar.waiting()[0].text.contains("aren't kept"));
     }
 
     /// No lock to take (a file where the data folder should be): this launch runs on its own at

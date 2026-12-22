@@ -264,7 +264,7 @@ impl Reporter {
                     }
                     // Up to the deadline, not past it: the window thread is held no longer
                     // than its first try, and the last try is made at the deadline.
-                    std::thread::sleep(tries.wait.min(left));
+                    pause(tries.wait.min(left));
                     tries.wait = (tries.wait * 2).min(RETRY_MAX);
                 }
             }
@@ -427,6 +427,20 @@ impl Reporter {
             .as_mut()
             .is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))))
     }
+}
+
+/// Wait before the next try. (The tests ask how long this thread was made to wait so, [`ASKED`]: how
+/// long it really took says more about how busy the computer is.)
+fn pause(wait: Duration) {
+    #[cfg(test)]
+    ASKED.set(ASKED.get() + wait);
+    std::thread::sleep(wait);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// All this thread has asked [`pause`] for.
+    static ASKED: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 /// What a failed try means for [`SAME_REFUSALS`]: `None` when the monitor simply isn't there yet

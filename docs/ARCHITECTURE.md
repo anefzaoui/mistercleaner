@@ -8,7 +8,7 @@ are libraries:
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
-| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
+| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. The app keeps the theme and the last section in it (`prefs.rs`) |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
@@ -76,7 +76,7 @@ leftovers, a program that made it first) would otherwise be lost for good: every
 would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
 `MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
 rule, takes nothing from the old folder, says so in the log, and leaves a note in the new folder
-for the window to show (shown once settings land, #16). Only a folder judged for sure is set
+for the window to show (in its notice bar at each start, until the person closes it). Only a folder judged for sure is set
 aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
 whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
 through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
@@ -165,9 +165,11 @@ standard input, the monitor says its port over its standard output (both pipes o
 hold), and each connection proves both sides with that key before anything else is said. The
 standard input also tells the monitor the app has ended: Windows closes it however the app ends.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
-was ending the session. The monitor holds the app's process open from its own start
-(`win32.rs` `hold_app`: only a process older than the monitor), so its id names no other process
-until the monitor ends; a dump is tried again only while the app's connection is open. The
+was ending the session. The monitor holds the app's process open once it has read the
+key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
+so it is the app whatever the clock says), so its id names no other process until the monitor
+ends; a dump is tried again only while the app's connection is open, and a report whose dump
+failed says why ("No snapshot"), with no file left of it. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends. A report (`report.rs`, in
@@ -227,7 +229,12 @@ journalled with its old value, and can be undone (#18).
 | `RemovePackage` | name, publisher, version, Store family | none by the engine: a Store app comes back from the Store; a provisioned app or a desktop program only with the restore point. The preview says so |
 
 **A batch** (`Engine::run`, from an `Engine::preview` the person saw): a restore point first (if
-none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). Then the
+none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). A page that
+runs a batch (`Engine::run_with_progress`, on a thread of its own) shares a `RunProgress` with it:
+the stage to show (asking for the restore point, Windows making it, waiting for it in System
+Restore's list, making the changes) and a Cancel, which counts until the changes start and is
+refused after. A cancelled batch changes nothing, and its report and the journal say what became
+of the restore point (`CancelledPoint`: not asked for, none made, being made, made, unknown). Then the
 changes in order, in chunks of up to 256: each target is read again (changed since the preview:
 skipped, never touched) and what its undo needs is saved; the chunk's intents are written to the
 journal and flushed to the disk; then each change is checked once more right before it is made
@@ -395,7 +402,44 @@ Windows' one-a-day limit is reported as skipped, and a point not listed in ten m
 not listed in time, with its number, never as made. A read of the list that times out meanwhile
 counts as not listed yet; any other error ends the wait. The list is read once before the point is
 asked for too (a read that times out is tried again for a minute): without it no point is asked
-for. The log says how long each step took. Its tests run on this PC
+for. The log says how long each step took. A Cancel is looked at throughout and the call returns
+about a second later at most, never cutting a point Windows is making: the helper, told on its
+standard input with the numbers of the points there were before, finishes it, waits until it is
+listed (three minutes at most), then tries to remove it (`SRRemoveRestorePoint`), with nobody
+waiting (`win32/changes/cancel.rs`).
+It removes only its own: Windows' daily limit answers with an older point's number, so a number
+from before, one the helper saw itself right before it asked Windows, or one listed with another
+description is left alone, and when the helper couldn't read the list it removes nothing. The list
+counts only whole: one point in it that can't be read is an error.
+One helper works at a time (a named lock; without it Windows isn't asked), so a point asked for next
+is never taken for the one being removed. An app that is gone gives up a point Windows wasn't asked
+for yet.
+
+How long it can all take, when everything is as slow as it is waited for: the list from before,
+under four minutes; the helper's answer, twenty (its turn, six at most, and its own read of the list
+in them); the new point in the list, under sixteen: about forty minutes. A Cancel ends that at any
+moment, so the limits are kept long: a slow disk took up to nine minutes to make a point and
+half a minute to list it, and one given up on too early is a point the person doesn't have, or
+doesn't know of.
+
+A cancelled helper outlives the call, and the app when it is closed: for eleven minutes at most,
+then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
+replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
+the helper too, or try again later; it must not end it, as Windows would drop the point half made.
+
+Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
+one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
+removed only when every point the helper saw before it asked is still there beside it, and again in a
+look at the list begun thirty seconds later (a slow read isn't time gone by: its answer may date from
+its start); else it stays, in the place of the one it cost. What nothing here prevents: that
+deletion itself, and that Windows, on a slow disk, may drop them all (event 25).
+
+Each question to
+WMI runs on a thread of its own with a limit for all of it (connecting, starting the query, its
+rows: under three minutes), as Windows gives starting a query none. A call that never comes back
+leaves its thread behind, which owns all it uses. There are four places for such threads, taken
+before a thread starts: with none free a question waits for one within its limit, and with all four
+held by calls left behind WMI isn't asked again until one comes back. Its tests run on this PC
 in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%ProgramData%`,
 restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
 with the rest of the module.
@@ -425,6 +469,8 @@ The app's own files:
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `metrics.rs` | every measured size and position of the window's frame |
+| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (for a second at most). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
+| `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
 | `list/` | the one list behind every list, tree and table (#112, behaviour from Mister Download Manager's): `mod.rs` the rows, their scrolling, the keys, the focus and the wheel; `selection.rs` the selection, kept by id; `scrollbar.rs` the classic scroll bar; `menu.rs` the context menu; `header.rs` the column headers, which sort (#111); `sort.rs` the sort itself, each key worked out once per sort; `access.rs` the list and its rows for screen readers (AccessKit); `dev.rs` switches that show a state in a screenshot. A page gives it the rows in order and paints each row in its own layout |

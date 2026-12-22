@@ -57,6 +57,8 @@ pub fn text(input: &Input, homes: &Homes) -> String {
     let _ = writeln!(s, "Signature: {}", signature(kind, input));
     if let Some(d) = &input.dump {
         let _ = writeln!(s, "Dump: {d}");
+    } else if let Some(why) = &input.notes.no_dump {
+        let _ = writeln!(s, "No snapshot: {why}");
     }
     // What draws, at the top: a freeze or a crash inside a graphics driver is read from it, and
     // the end of a long report is what a size limit cuts.

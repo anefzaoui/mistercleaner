@@ -78,7 +78,7 @@ impl loopback::Handler for Handler {
     }
 
     fn on_minidump_created(&self, result: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
-        let notes = self.notes();
+        let mut notes = self.notes();
         let kind = notes.dump_kind();
         if let Ok(mut n) = self.notes.lock() {
             n.dump_done();
@@ -91,6 +91,7 @@ impl loopback::Handler for Handler {
             }
             Err(error) => {
                 tracing::error!("crash monitor: the dump failed: {error}");
+                notes.no_dump = Some(error.clone());
                 self.send(Event::DumpFailed { kind, notes, error });
             }
         }
@@ -198,21 +199,19 @@ pub enum Outcome {
 ///
 /// `hold` opens the app's process, given its id, with the right to read its memory, and only when it
 /// really is the app's (the app's Windows layer: it needs a call into Windows). It is called once,
-/// first of all, and the process is held for the whole watch: every try of every dump is then of
-/// that process, whatever becomes of its id. When it can't be held, dumps are refused, and reports
-/// are made without one.
+/// as soon as the key is read and before anything else reads the pipe: the pipe is then empty, and
+/// `hold` can ask whether the app still has its end of it open. The process is held for the whole
+/// watch: every try of every dump is then of that process, whatever becomes of its id. When it
+/// can't be held, dumps are refused, and reports are made without one.
 pub fn watch(m: &MonitorArgs, hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>) -> Outcome {
-    let app = hold(m.parent)
-        .inspect_err(|e| tracing::error!("crash monitor: no dumps, the app isn't held ({e})"))
-        .ok();
-    watch_with(m, app, std::io::stdin(), std::io::stdout(), PARENT_GRACE)
+    watch_with(m, hold, std::io::stdin(), std::io::stdout(), PARENT_GRACE)
 }
 
-/// [`watch`] of the app's process `held`, with the app's end of the pipe read from `parent`, the
-/// port told to `app`, and `grace` for [`PARENT_GRACE`].
+/// [`watch`], with the app's end of the pipe read from `parent`, the port told to `app`, and
+/// `grace` for [`PARENT_GRACE`].
 fn watch_with(
     m: &MonitorArgs,
-    held: Option<OwnedHandle>,
+    hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>,
     mut parent: impl Read + Send + 'static,
     mut app: impl Write + Send + 'static,
     grace: Duration,
@@ -229,6 +228,9 @@ fn watch_with(
             return Outcome::Closed;
         }
     };
+    let held = hold(m.parent)
+        .inspect_err(|e| tracing::error!("crash monitor: no dumps, the app isn't held ({e})"))
+        .ok();
     let (tx, rx) = std::sync::mpsc::channel();
     {
         let (data, events, failed) = (m.data.clone(), tx.clone(), tx.clone());
