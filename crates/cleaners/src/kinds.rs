@@ -36,6 +36,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use crate::model::{FileRule, Item, Rule};
+use crate::pattern::Glob;
 use crate::sources::Source;
 
 /// What cleaning an item means for the person.
@@ -122,6 +123,8 @@ pub const WAY_BACK: &[&str] = &[
     "localhistory",
     "local history",
     r"user\history",
+    // An editor on the IntelliJ platform drops its local history when these are gone.
+    r"\system\caches",
     "deleted items",
     "debug saves",
     r"\auto\prev",
@@ -343,7 +346,8 @@ fn names_a_way_back(item: &Item) -> bool {
 }
 
 /// Whether the item may delete what the person made or was sent: it deletes in their own folders or
-/// everything a Store app keeps, or a name in it has a word for conversations, mail, unfinished downloads or unsaved work.
+/// everything a Store app keeps, or a name in it has a word for conversations, mail, unfinished
+/// downloads or unsaved work.
 fn deletes_own_files(item: &Item) -> bool {
     let has = |text: &str| {
         let text = text.to_lowercase();
@@ -373,11 +377,13 @@ fn deletes_own_files(item: &Item) -> bool {
 }
 
 /// Whether a rule deletes everything a Store app keeps for itself, whatever the files are called:
-/// its whole `LocalState` or `RoamingState` (alarms, notes, drafts, sign-ins), or its whole folder in
-/// `Packages`.
+/// its whole `LocalState` or `RoamingState` (alarms, notes, drafts, sign-ins), its whole `LocalCache`
+/// (where Windows puts the `AppData` of a desktop program from the Store, in `Local` and `Roaming`),
+/// or its whole folder in `Packages`. Wildcards count as the names they match.
 fn takes_an_apps_data(rule: &FileRule) -> bool {
+    let every = |name: &str| name.contains('*') && name.chars().all(|c| "*?".contains(c));
     // No name means every name.
-    if !rule.names.is_empty() {
+    if !(rule.names.is_empty() || rule.names.iter().any(|n| every(n))) {
         return false;
     }
     let folder = rule.folder.to_lowercase().replace('/', "\\");
@@ -385,14 +391,24 @@ fn takes_an_apps_data(rule: &FileRule) -> bool {
     let Some(at) = names.iter().position(|n| *n == "packages") else {
         return false;
     };
-    if !matches!(names[..at], ["%localappdata%"] | [.., "appdata", "local"]) {
+    if !matches!(
+        names[..at],
+        ["%localappdata%"] | [.., "appdata", "local"] | [.., "local settings", "application data"]
+    ) {
         return false;
     }
-    match names[at + 1..] {
-        [] | [_] => rule.recurse,
-        [_, state] | [_, state, "*"] => ["localstate", "roamingstate", "*"].contains(&state),
-        _ => false,
-    }
+    // What is below the app's own folder.
+    let Some((state, below)) = names[at + 1..].get(1..).and_then(|n| n.split_first()) else {
+        return rule.recurse;
+    };
+    let is = |mask: &str, names: &[&str]| {
+        let mask = Glob::parse(mask, rule.dialect);
+        names.iter().any(|n| mask.matches(n))
+    };
+    let whole = |names: &[&str]| names.iter().all(|n| every(n));
+    (is(state, &["localstate", "roamingstate", "localcache"]) && whole(below))
+        || (is(state, &["localcache"])
+            && matches!(below, [sub, rest @ ..] if is(sub, &["local", "roaming"]) && whole(rest)))
 }
 
 /// Whether a rule's folder is, or can be, in one of the person's own folders. A `Downloads`
@@ -543,6 +559,20 @@ mod tests {
             r"FileKey1=%LocalAppData%\Packages\A*\RoamingState|*|REMOVESELF",
             r"FileKey1=%LocalAppData%\Packages\A_x|*|RECURSE",
             r"FileKey1=%SystemDrive%\Users\*\AppData\Local\Packages\A_x\LocalState|*",
+            r"FileKey1=%UserProfile%\Local Settings\Application Data\Packages\A_x\LocalState|*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\*|*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\Local*|*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\*State|*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalSt?te|*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState\*\*|*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|?*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|**",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|*;*.log",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|*.log;*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalCache|*|RECURSE",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalCache\Local|*|RECURSE",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalCache\Roaming\*|*",
+            r"FileKey1=%UserProfile%\.A\system\caches|*",
         ] {
             assert_eq!(kind(own), ItemKind::NotOffered, "{own}");
         }
@@ -556,6 +586,9 @@ mod tests {
             r"FileKey1=%LocalAppData%\Packages\A_x\LocalState|*.log",
             r"FileKey1=%LocalAppData%\Packages\A_x\LocalState\Cache|*|RECURSE",
             r"FileKey1=%LocalAppData%\Packages\A_x\TempState|*|REMOVESELF",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalCache\*Cache|*|RECURSE",
+            r"FileKey1=%LocalAppData%\Packages\A_x\LocalCache\Roaming\A\Logs|*",
+            r"FileKey1=%LocalAppData%\Packages\A_x\*\Logs|*",
             r"FileKey1=%LocalAppData%\Packages\A_x|*.log|RECURSE",
             r"FileKey1=%LocalAppData%\A\packages\SquirrelTemp|*|REMOVESELF",
             r"FileKey1=%LocalAppData%\A\LocalState|*",
