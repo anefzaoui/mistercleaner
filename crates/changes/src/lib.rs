@@ -52,7 +52,7 @@
 //! # Journal and holding area
 //!
 //! `<dir>\journal.jsonl` ([`journal`]) and `<dir>\holding\b<batch>\<n>` (moved files and
-//! folders, `<n>.key.json` key exports). `<dir>` is `%ProgramData%\Mister Cleaner\changes`,
+//! folders, `<n>.key.json` key exports). `<dir>` is `%ProgramData%\Mister Cleaner-<random>\changes`,
 //! which only administrators can write ([`System::secure_dir`], checked before anything in it
 //! is read): Mister Cleaner runs elevated and acts on what the journal says. A holding item's
 //! place is worked out from its batch and number, never taken from the journal's text. Only
