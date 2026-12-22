@@ -261,7 +261,11 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     let instance::Claim::Runs(instance) = instance::claim() else {
         return (Ok(()), None);
     };
-    let startup::Begun { data, log, .. } = startup::begin(instance.alone());
+    let startup::Begun {
+        data,
+        log,
+        sweep: _sweep,
+    } = startup::begin(instance.alone());
     let mut prefs = prefs::Prefs::open(&instance);
     if let Some(text) = startup::note_to_show() {
         prefs.bar.put(notice::Notice {
