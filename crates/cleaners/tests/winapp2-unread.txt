@@ -918,7 +918,6 @@ Corel PhotoImpact X3
 Corel VideoStudio Pro
 Corel Wordperfect
 CorelDRAW Graphics Suite X7
-Corsair iCue
 Cortana
 Counter-Strike
 CrashRpt
@@ -950,7 +949,6 @@ Cromite Web Browsing History
 Crusader Kings
 CrypTool 2
 Crysis
-CrystalDiskInfo
 Cult of the Lamb
 Cultist Simulator
 CurrencyManage
@@ -1258,7 +1256,6 @@ Eusing Cleaner
 Eusing Free Registry Cleaner
 Eusing Launcher
 Everyday Genius: SquareLogic
-Everything
 Evince Document Viewer
 ExactFile
 ExamDiff Pro
@@ -1654,14 +1651,10 @@ Intel Driver & Support Assistant
 Intel Extreme Tuning Utility
 Intel Graphics Command Center
 Intel Graphics Driver
-Intel Graphics Software
-Intel NPU Driver
 Intel Processor Diagnostic Tool
-Intel Shader Cache
 Intel System Usage Report Service
 Intel Thunderbolt Control Center
 Intel Unison
-Intel Update Manager
 Intel Wireless Wi-Fi Drivers
 Inter-Tel Device
 Internet Business Promoter
@@ -1884,7 +1877,6 @@ MP3jam
 MPEG Audio Collection
 MPK mini Software Manager
 MPlayer
-MSI Afterburner
 MTA: San Andreas
 MTA: San Andreas Config/Login Data
 MTA: San Andreas Dedicated Server
@@ -2168,18 +2160,10 @@ NSIS
 NT Registry Optimizer
 NTI Backup Now
 NVIDIA App
-NVIDIA Broadcast
 NVIDIA Control Panel
 NVIDIA ForceWare
-NVIDIA FrameView
-NVIDIA G-Assist
 NVIDIA Geforce Experience
-NVIDIA Graphics Drivers
 NVIDIA Image Comparison Analysis Tool
-NVIDIA Omniverse
-NVIDIA Overlay
-NVIDIA Shader Cache
-NVIDIA Update Files
 Nahimic Companion
 Nancy Drew: The Secret of Shadow Ranch
 Nanjing Swansoft SSCNC Simulator
@@ -2522,7 +2506,6 @@ Radialix 2
 RadioBOSS
 Rage
 Rainlendar 2
-Rainmeter
 Ranch Rush
 Raspberry Pi Imager
 Rayman Legends

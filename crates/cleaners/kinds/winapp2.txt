@@ -583,3 +583,23 @@ Universal Extractor = loses: Universal Extractor forgets the files and folders y
 WinRAR = loses: WinRAR forgets the archives and folders you typed last.
 WinZip = loses: WinZip forgets the archives you opened last.
 ZipGenius = loses: ZipGenius forgets the archives you opened last.
+
+# Graphics drivers and hardware tools.
+[winapp2]
+Corsair iCue = safe
+Intel Graphics Software = safe
+Intel NPU Driver = safe
+Intel Shader Cache = safe
+Intel Update Manager = safe
+NVIDIA Broadcast = safe
+NVIDIA FrameView = safe
+NVIDIA G-Assist = safe
+NVIDIA Omniverse = safe
+NVIDIA Overlay = safe
+NVIDIA Shader Cache = safe
+NVIDIA Update Files = safe
+Rainmeter = safe
+CrystalDiskInfo = loses: The history of your drives' health goes.
+Everything = loses: Everything forgets your bookmarks, your searches and what you opened.
+MSI Afterburner = loses: The log of temperatures and speeds you recorded goes.
+NVIDIA Graphics Drivers = loses: Reports of past graphics driver crashes go: they can show why the screen failed.

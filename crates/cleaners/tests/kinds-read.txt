@@ -412,10 +412,12 @@ a00f4ec558dba7b7 winapp2/Comet Web Browsing Session
 c2aff193aaad1a6e winapp2/Comodo Dragon Web Browsing Session
 313caca761dceee7 winapp2/Comodo Dragon Web Storage
 223e5e343387ede5 winapp2/ConTEXT
+afefb602c7c64b17 winapp2/Corsair iCue
 29241361e2dc7075 winapp2/Cromite Web Browsing Cookies
 b25a3de63bb3150f winapp2/Cromite Web Browsing Session
 76c35d47f534adf5 winapp2/Cromite Web Storage
 0c92e3dfa5cf04f0 winapp2/Crypt of the NecroDancer
+7302ba55e97efd94 winapp2/CrystalDiskInfo
 1461058de6445e78 winapp2/CutePDF Writer
 4cf5f9d8605f1795 winapp2/DjVuReader
 fab32949ba850ae8 winapp2/Dropbox
@@ -430,6 +432,7 @@ c2975d5e5e06fc0a winapp2/Ecosia Browser Web Browsing Session
 a9816c6682ade65e winapp2/Epic Privacy Browser Web Storage
 ee1f3ab1d86a29d8 winapp2/Essential NetTools 3
 bb6682c1f8a1c878 winapp2/Evernote
+582c41d0fd532927 winapp2/Everything
 b4e623c56d8ea5fb winapp2/FlashPeak SlimJet Web Browsing Cookies
 5e0bddbfb57f2fba winapp2/FlashPeak SlimJet Web Browsing Session
 5a2f6731c7eec4a6 winapp2/FlashPeak SlimJet Web Storage
@@ -488,6 +491,10 @@ d220e34f6bba1224 winapp2/Imo Messenger
 6ba84327e55423fd winapp2/Infix PDF Editor
 9793191ac7f17a48 winapp2/Inno Setup
 5e8df49ad2c4d3e8 winapp2/InnoExtractor
+ceb16fb46649360a winapp2/Intel Graphics Software
+3f01e70a991c8c53 winapp2/Intel NPU Driver
+c067ef90642f63c2 winapp2/Intel Shader Cache
+71bc3cb465358fea winapp2/Intel Update Manager
 57fc40a2d3443cb9 winapp2/Iridium Web Browsing Cookies
 5f6463d76ce70f42 winapp2/Iridium Web Browsing Session
 dbf587d1e54cc86c winapp2/Iridium Web Storage
@@ -504,6 +511,7 @@ c5654eed0d56d621 winapp2/LibreWolf Telemetry
 8b751539d6c38b1a winapp2/LibreWolf Web Browsing Session
 1842d541511f7f87 winapp2/LibreWolf Web Storage
 7c82adc61608a340 winapp2/Lunascape Phoebe Web Storage
+e71f6272aeabc4d1 winapp2/MSI Afterburner
 faec6aed87c192ed winapp2/Master PDF Editor
 e8365b19c37a9285 winapp2/Maxthon Web Browsing Cookies
 90ef4f73a3735b16 winapp2/Maxthon Web Browsing Session
@@ -615,6 +623,14 @@ e57d0cba78a5cbef winapp2/Mypal Web Browsing Cookies
 77be973fa7cddf9a winapp2/NAVER Whale Web Browsing Cookies
 498d55341e78d403 winapp2/NAVER Whale Web Browsing Session
 feeec39a7d841c79 winapp2/NAVER Whale Web Storage
+feb01825a7cb408c winapp2/NVIDIA Broadcast
+60420bdb4d46e796 winapp2/NVIDIA FrameView
+ddce66fbff31b2c7 winapp2/NVIDIA G-Assist
+fb244f1768a021fd winapp2/NVIDIA Graphics Drivers
+d6f3ea63816c8116 winapp2/NVIDIA Omniverse
+d7df56d006bdfed7 winapp2/NVIDIA Overlay
+dfcfd6dfc3dc16b1 winapp2/NVIDIA Shader Cache
+6dd57ee519c8a876 winapp2/NVIDIA Update Files
 1d76e9dcbc0fc6dc winapp2/Newsbin Pro
 4b90277b34aa789f winapp2/Nitro PDF Reader
 44bd9b42af1dcf42 winapp2/Norton Neo Web Browsing Cookies
@@ -685,6 +701,7 @@ fced173c8e71bb45 winapp2/PostBox
 1ce7f4f9297aeab1 winapp2/QQBrowser Web Browsing Cookies
 fc5278ff0474aba4 winapp2/QQBrowser Web Browsing Session
 0e1714b80bcc52e8 winapp2/QQBrowser Web Storage
+16411b42e88cdbea winapp2/Rainmeter
 32a9e898d00b9c84 winapp2/RegScrubVistaXP
 57f1b93d4e717cac winapp2/Samsung Account
 f562d4705c91d9a7 winapp2/Samsung Internet Web Browsing Cookies
