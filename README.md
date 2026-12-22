@@ -64,11 +64,11 @@ One rule holds for all of it: **nothing changes without a way back.** Every clea
 uninstall or tweak is previewed first and can be undone (a registry backup, a restore point, or
 the item's own undo), and it is tested in a virtual machine, never on a real PC first.
 
-**Where it is today:** an early interface. The window, its sections and their pages are in
-place, in light and dark, and System Info reads this PC's facts. The cleaner definitions and a
-read-only Analyze, the settings store and the signed update check are built but not wired into
-the window yet. Nothing cleans, fixes or changes the system yet: the buttons are there, the
-engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
+**Where it is today:** an early interface. The window, its sections and their pages are in place,
+in light and dark, System Info reads this PC's facts, and Check for updates in the bottom bar asks
+GitHub for the latest version. The cleaner definitions, a read-only Analyze and the settings store
+are built but not wired into the window yet. Nothing cleans, fixes or changes the system yet: the
+buttons are there, the engine behind them comes next ([ROADMAP.md](ROADMAP.md)).
 
 ## Features
 
@@ -237,7 +237,7 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | [`mcl-crash`](crates/crash) | The log; later the crash watcher and its reports |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
 | [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread (not used by the app yet) |
-| [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (not used by the app yet) |
+| [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (the app runs the check from its bottom bar; the download isn't used yet) |
 | [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer; the program's version info |
 
 ## Contributing
