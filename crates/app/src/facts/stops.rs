@@ -55,3 +55,24 @@ impl Stop {
 fn section_id(base: Id, page: &Page, s: usize) -> Id {
     base.with(("facts-section", fold_key(page, s)))
 }
+
+/// The ids of section `s`'s items, each by its own name; a table's is what its headers and rows
+/// go by too.
+pub fn item_ids(base: Id, page: &Page, s: usize) -> Vec<Id> {
+    let section = section_id(base, page, s);
+    // Several of one name: the first, the second...
+    let mut seen: HashMap<Option<&str>, usize> = HashMap::new();
+    let items = page.sections[s].items.iter();
+    items
+        .map(|item| {
+            let name = match item {
+                Item::Row(r) => Some(r.label.as_str()),
+                Item::Chips(c) => Some(c.label.as_str()),
+                Item::Table(_) => None,
+            };
+            let nth = seen.entry(name).or_default();
+            *nth += 1;
+            section.with(("facts-item", name, *nth))
+        })
+        .collect()
+}
