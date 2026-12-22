@@ -171,7 +171,7 @@ fn look(sources: &Sources) -> Outcome {
 /// builds), as test copies are never given real mouse or keyboard input. `hover`, `press`,
 /// `focus`, `checking`, `latest`, `newer` and `failed` only show that state; `check` starts a
 /// real check, as a click does, and only against a made-up release on this computer
-/// (`MCL_UPDATE_FEED=http://127.0.0.1:<port>/...`).
+/// (`MCL_UPDATE_FEED`, `MCL_UPDATE_WEB` and `MCL_UPDATE_RAW` all at `http://127.0.0.1:<port>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Demo {
     Hover,
@@ -206,11 +206,20 @@ impl UpdateCheck {
     }
 }
 
-/// Whether `feed` is a server on this computer: the only one `MCL_UPDATE_BAR=check` may ask.
-fn loopback(feed: &str) -> bool {
-    feed.strip_prefix("http://127.0.0.1:")
-        .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(port, _)| port.parse::<u16>().is_ok())
+/// Whether every address of `sources` is a server on this computer: the only ones
+/// `MCL_UPDATE_BAR=check` may ask. All three, as a refusal from the feed sends the check on to the
+/// other two.
+fn all_loopback(sources: &Sources) -> bool {
+    [&sources.feed, &sources.web, &sources.raw]
+        .into_iter()
+        .all(|at| loopback(at))
+}
+
+/// Whether `at` is `http://127.0.0.1:<port>`, with or without a path.
+fn loopback(at: &str) -> bool {
+    at.strip_prefix("http://127.0.0.1:")
+        .and_then(|rest| rest.split('/').next())
+        .is_some_and(|port| port.parse::<u16>().is_ok())
 }
 
 /// The bar's dim text left of the link: the version line and a middle dot between them
@@ -279,10 +288,12 @@ pub fn show(ui: &mut Ui, r: Rect, t: &Theme, version: &str, check: &mut UpdateCh
         }
         Some(Demo::Check) => {
             check.demo = None;
-            if loopback(&sources().feed) {
+            if all_loopback(&sources()) {
                 check.ask(ui.ctx());
             } else {
-                tracing::warn!("MCL_UPDATE_BAR=check needs MCL_UPDATE_FEED on 127.0.0.1");
+                tracing::warn!(
+                    "MCL_UPDATE_BAR=check needs MCL_UPDATE_FEED, _WEB and _RAW on 127.0.0.1"
+                );
             }
         }
         _ => {}

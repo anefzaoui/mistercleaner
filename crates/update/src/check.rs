@@ -116,7 +116,7 @@ pub async fn check(
     current: &str,
     install: Install,
 ) -> Result<Found, Error> {
-    let body = match github::api_get(&net.client, &sources.feed).await {
+    let body = match github::api_get(net.client.to(&sources.feed), &sources.feed).await {
         Ok(Api::Answer(body)) => body,
         Ok(Api::RateLimited(refusal)) => {
             return match from_pages(net, sources, current, install).await {
@@ -146,7 +146,7 @@ async fn from_pages(
     current: &str,
     install: Install,
 ) -> Result<Found, Error> {
-    let tag = github::latest_tag(&net.hops, &sources.web, REPO).await?;
+    let tag = github::latest_tag(net.hops.to(&sources.web), &sources.web, REPO).await?;
     tracing::info!("the latest release is {tag}, from GitHub's pages");
     let version = version_of(&tag)?;
     if !newer(version, current) {
@@ -165,7 +165,7 @@ async fn from_pages(
     let mut assets = Vec::new();
     for name in names {
         let url = github::download_url(&sources.web, REPO, &tag, &name);
-        let there = net.hops.head(&url).send().await.is_ok_and(|r| {
+        let there = net.hops.to(&url).head(&url).send().await.is_ok_and(|r| {
             let s = r.status();
             s.is_success() || s.is_redirection()
         });

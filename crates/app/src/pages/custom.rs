@@ -1699,9 +1699,9 @@ mod tests {
         );
 
         // Analyze again, by its button: measured at y 598 on the reference, it keeps its distance
-        // from the bottom of the test's taller window (#110).
-        let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
-        click(&ctx, &mut st, pos2(390.0, Place::new(area).bottom(598.0)));
+        // from the bottom of the test's window, 82 px taller (#110). Written out, not worked out
+        // with the page's own helper, which could be wrong in both.
+        click(&ctx, &mut st, pos2(390.0, 680.0));
         assert!(
             !matches!(st.custom.run, Run::Done(_)),
             "the button started a new Analyze"
