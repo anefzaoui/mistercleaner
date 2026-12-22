@@ -364,3 +364,16 @@ fn a_failed_save_is_tried_again_at_the_end() {
     w.close();
     assert_eq!(saved(&dir)["theme"], "dark");
 }
+
+/// With nothing to say, the page starts where it was measured; under a notice, right below it.
+#[test]
+fn a_notice_moves_the_page_down_and_closing_it_moves_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(file(dir.path()), b"{ damaged").unwrap();
+    let mut w = Window::open(dir.path(), OPTIONS);
+    let measured = m::HEADER_H + 92.0;
+    let below = w.place(theme_id(Choice::Dark)).min.y - measured;
+    assert!(below >= 60.0, "{below}");
+    w.click_on(button_id("Close"));
+    assert_eq!(w.place(theme_id(Choice::Dark)).min.y, measured);
+}
