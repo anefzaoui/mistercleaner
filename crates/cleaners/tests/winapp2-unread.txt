@@ -561,8 +561,6 @@ BriskBard Telemetry
 BriskBard Web Browsing History
 Broadcom Wireless LAN Driver
 Broforce
-Brother P-touch
-Brother Printer Drivers
 Brothers - A Tale of Two Sons
 BrowserOS Autofill Data & Search Engine Preferences
 BrowserOS Autoplay Preferences
@@ -1068,7 +1066,6 @@ Epic Privacy Browser Storage Quota Manager
 Epic Privacy Browser Sync Data
 Epic Privacy Browser Telemetry
 Epic Privacy Browser Web Browsing History
-Epson
 Eraser
 Erosion
 EssentialPIM
@@ -1437,15 +1434,11 @@ InstEd
 InstallShield
 Instant Dungeon!
 Intel
-Intel Application Optimization
 Intel Driver & Support Assistant
-Intel Extreme Tuning Utility
 Intel Graphics Command Center
 Intel Graphics Driver
-Intel Processor Diagnostic Tool
 Intel System Usage Report Service
 Intel Thunderbolt Control Center
-Intel Wireless Wi-Fi Drivers
 Inter-Tel Device
 Internet Business Promoter
 Internet Download Manager
@@ -1591,23 +1584,8 @@ Loadout
 Locate32
 LockHunter
 LogMeIn Hamachi
-Logitech ASTRO C40 TR Configuration Software
 Logitech Alert Commander
-Logitech Capture
-Logitech Firmware Update Tool
-Logitech G HUB
-Logitech G HUB - Window Size/Location
-Logitech Gaming Software
-Logitech Harmony
-Logitech Logi Bolt
-Logitech Logi Tune
 Logitech LogiOptions
-Logitech LogiOptions+
-Logitech MIXLINE
-Logitech Presentation
-Logitech SetPoint
-Logitech Streamlabs Desktop
-Logitech Unifying Software
 Lost Photos
 Luck be a Landlord
 Lunascape Phoebe Bookmark Favicons
@@ -1892,10 +1870,8 @@ NETGEAR Genie
 NSIS
 NT Registry Optimizer
 NTI Backup Now
-NVIDIA App
 NVIDIA Control Panel
 NVIDIA ForceWare
-NVIDIA Geforce Experience
 NVIDIA Image Comparison Analysis Tool
 Nahimic Companion
 Nancy Drew: The Secret of Shadow Ranch

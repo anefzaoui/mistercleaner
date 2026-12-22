@@ -1104,3 +1104,30 @@ Fortnite = loses: Replays you haven't saved go.
 Path of Exile = loses: What was said in the game's chat goes, with its logs.
 PCSX2 = loses: Screenshots you took in the emulator go.
 Steam Games = loses: Downloads not finished start again, and a game missing a file may have to be repaired.
+
+# Programs for mice, keyboards, printers, processors and graphics cards.
+[winapp2]
+Brother P-touch = safe
+Brother Printer Drivers = safe
+Intel Application Optimization = safe
+Intel Extreme Tuning Utility = safe
+Intel Wireless Wi-Fi Drivers = safe
+Logitech ASTRO C40 TR Configuration Software = safe
+Logitech Firmware Update Tool = safe
+Logitech Gaming Software = safe
+Logitech Harmony = safe
+Logitech Logi Tune = safe
+Logitech LogiOptions+ = safe
+Logitech MIXLINE = safe
+Logitech Presentation = safe
+Logitech SetPoint = safe
+Logitech Unifying Software = safe
+Epson = loses: The log of the faxes you sent and received goes.
+Intel Processor Diagnostic Tool = loses: The results of the processor tests you ran go.
+Logitech Capture = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Logitech G HUB = loses: You may be signed out of G HUB, and text files of its plugins go.
+Logitech G HUB - Window Size/Location = loses: G HUB forgets the size and the place of its window.
+Logitech Logi Bolt = loses: Logi Bolt's spare copy of its settings goes.
+Logitech Streamlabs Desktop = loses: Streamlabs Desktop's backups of its settings go, and so do its logs.
+NVIDIA App = loses: Performance logs you recorded go, and the history of the web pages inside the NVIDIA app.
+NVIDIA Geforce Experience = loses: Drivers it downloaded go until it downloads them again.

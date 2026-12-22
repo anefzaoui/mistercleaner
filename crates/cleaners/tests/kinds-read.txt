@@ -477,6 +477,8 @@ e96628ffc211af99 winapp2/Brave Web Storage
 4e171a27b5e49a4c winapp2/BriskBard Web Browsing Cookies
 74ab0acf2b575301 winapp2/BriskBard Web Browsing Session
 f40073ad9bdc1312 winapp2/BriskBard Web Storage
+51ac93cc949d92cb winapp2/Brother P-touch
+740bea2dd2e5b24e winapp2/Brother Printer Drivers
 e243777a97d06d71 winapp2/BrowserOS Web Browsing Cookies
 7ef4697d5b82f3d8 winapp2/BrowserOS Web Browsing Session
 d85efcdf1d0860a4 winapp2/BrowserOS Web Storage
@@ -602,6 +604,7 @@ e674d78a194e5446 winapp2/Epic Games Launcher
 164be7e81f93803c winapp2/Epic Privacy Browser Web Browsing Cookies
 43d2d871522504fa winapp2/Epic Privacy Browser Web Browsing Session
 a9816c6682ade65e winapp2/Epic Privacy Browser Web Storage
+f73866f668038bed winapp2/Epson
 ee1f3ab1d86a29d8 winapp2/Essential NetTools 3
 bb6682c1f8a1c878 winapp2/Evernote
 582c41d0fd532927 winapp2/Everything
@@ -700,11 +703,15 @@ d220e34f6bba1224 winapp2/Imo Messenger
 46cdf521bb059347 winapp2/InkScape
 9793191ac7f17a48 winapp2/Inno Setup
 5e8df49ad2c4d3e8 winapp2/InnoExtractor
+3ffb395b11b0491c winapp2/Intel Application Optimization
+060b981a8c9bc7d9 winapp2/Intel Extreme Tuning Utility
 ceb16fb46649360a winapp2/Intel Graphics Software
 3f01e70a991c8c53 winapp2/Intel NPU Driver
+d07f522ee16913bd winapp2/Intel Processor Diagnostic Tool
 c067ef90642f63c2 winapp2/Intel Shader Cache
 1ce936b411fc4c3c winapp2/Intel Unison
 71bc3cb465358fea winapp2/Intel Update Manager
+3615d74bd301e62d winapp2/Intel Wireless Wi-Fi Drivers
 57fc40a2d3443cb9 winapp2/Iridium Web Browsing Cookies
 5f6463d76ce70f42 winapp2/Iridium Web Browsing Session
 dbf587d1e54cc86c winapp2/Iridium Web Storage
@@ -742,7 +749,22 @@ c0e33d480ea43dbe winapp2/LibreWolf Web Browsing Session Backups
 cf345a3877e9c3a9 winapp2/LibreWolf Website Permissions
 6386b89da927f330 winapp2/LightShot
 db745307c170cf4d winapp2/Lightworks
+b85d3ade7aad49fa winapp2/Logitech ASTRO C40 TR Configuration Software
 6e7338e72c640ba7 winapp2/Logitech Astro Command Center
+5e5b98c737e26f6f winapp2/Logitech Capture
+806771f0b8b93f04 winapp2/Logitech Firmware Update Tool
+038b267a9065347c winapp2/Logitech G HUB
+ffd7da9b6234ee97 winapp2/Logitech G HUB - Window Size/Location
+ce07b3a10d75f815 winapp2/Logitech Gaming Software
+b62117b880cd5ea1 winapp2/Logitech Harmony
+c4d5563dd94ed078 winapp2/Logitech Logi Bolt
+60dcd47a8ae583aa winapp2/Logitech Logi Tune
+27d67e461678cb64 winapp2/Logitech LogiOptions+
+508e99be31354957 winapp2/Logitech MIXLINE
+7ba818e1876abcd3 winapp2/Logitech Presentation
+170cb001108b8647 winapp2/Logitech SetPoint
+e7cdf660466fc7b5 winapp2/Logitech Streamlabs Desktop
+f90e8af796c13aa0 winapp2/Logitech Unifying Software
 7c82adc61608a340 winapp2/Lunascape Phoebe Web Storage
 e3c5b6f1c714e74e winapp2/MATLAB
 ae3c6dee3cff12c6 winapp2/MEGAsync
@@ -890,9 +912,11 @@ a90da0c0c97a0304 winapp2/NAVER Whale Sync Data
 2ee03a77d779c32c winapp2/NAVER Whale Web Browsing History
 498d55341e78d403 winapp2/NAVER Whale Web Browsing Session
 feeec39a7d841c79 winapp2/NAVER Whale Web Storage
+f0ec605bd2ca1b24 winapp2/NVIDIA App
 feb01825a7cb408c winapp2/NVIDIA Broadcast
 60420bdb4d46e796 winapp2/NVIDIA FrameView
 ddce66fbff31b2c7 winapp2/NVIDIA G-Assist
+989b4a00b22aa99e winapp2/NVIDIA Geforce Experience
 fb244f1768a021fd winapp2/NVIDIA Graphics Drivers
 d6f3ea63816c8116 winapp2/NVIDIA Omniverse
 d7df56d006bdfed7 winapp2/NVIDIA Overlay
