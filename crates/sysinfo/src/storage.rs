@@ -73,6 +73,12 @@
 //! Each drive has a thread of its own ([`StorageProbe::spawn`]) while it is asked. One that
 //! doesn't answer within [`LIMIT`] says so; the others go on.
 //!
+//! # The log
+//!
+//! Every question leaves a debug line ([`StorageProbe::log`]; `MCL_LOG=debug` turns them on):
+//! which drive or volume, by number, which question, what came and how long it took. So an event
+//! in Windows' System log ("disk 2 ... reset") can be matched to what was asked just before.
+//!
 //! # The Summary page
 //!
 //! Its drive letters come from the same reader and the same record ([`Depth::Letters`]).
@@ -88,7 +94,7 @@ use crate::storage_decode::{
     Smart, Temperature,
 };
 pub use crate::storage_guard::Distrust;
-use crate::storage_guard::{Asker, COUNTERS, LISTS, Out, trusted};
+use crate::storage_guard::{Asker, COUNTERS, LISTS, Out, Whom, trusted};
 
 /// `STORAGE_BUS_TYPE`s the page treats apart.
 pub mod bus {
@@ -171,6 +177,27 @@ impl Ask {
         Ask::Forecast,
         Ask::Media,
     ];
+
+    /// What it asks for, in the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Ask::Number => "its number",
+            DEVICE => "what it is",
+            ALIGNMENT => "sector sizes",
+            SEEK_PENALTY => "moving parts",
+            TRIM => "TRIM",
+            TEMPERATURE => "temperature",
+            ATA_IDENTITY => "ATA identity",
+            NVME_IDENTITY => "NVMe identity",
+            NVME_HEALTH => "NVMe health log",
+            Ask::Property(_) | Ask::Protocol { .. } => "another property",
+            Ask::Geometry => "its size",
+            Ask::Layout => "partitions",
+            Ask::Extents => "its drives",
+            Ask::Forecast => "SMART",
+            Ask::Media => "a card or disk in it",
+        }
+    }
 
     /// Its control code.
     pub fn code(self) -> u32 {
@@ -562,7 +589,7 @@ fn read_drive<P: StorageProbe>(q: &mut Asker<P>, device: &DiskDevice, depth: Dep
     let descriptor = q.get(path, DEVICE, decode::descriptor);
     q.trusted = trusted(device, &descriptor);
     q.removable = descriptor.as_ref().is_ok_and(|d| d.removable);
-    let number = q.get(path, Ask::Number, decode::number);
+    let number = q.number(path);
     let quiet = if q.asleep(path) {
         Some(Why::Asleep)
     } else if q.removable && depth == Depth::Page {
@@ -652,7 +679,7 @@ fn read_again<P: StorageProbe>(
 ) -> Option<DriveFacts> {
     let path = device.path.as_str();
     q.removable = before.descriptor.as_ref().is_ok_and(|d| d.removable);
-    let number = q.get(path, Ask::Number, decode::number);
+    let number = q.number(path);
     if number.is_ok() && number != before.number {
         return Some(read_drive(q, device, depth));
     }
@@ -691,7 +718,7 @@ fn volume_parts<P: StorageProbe>(
     id: &str,
 ) -> (Fact<VolumeDevice>, Fact<Vec<Extent>>) {
     let bare = id.trim_end_matches('\\');
-    let device = q.volume(|p| p.volume_device(id));
+    let device = q.volume(id, "its device", |p| p.volume_device(id));
     let d = match device {
         Ok(d) if !d.optical => d,
         Ok(_) => return (device, Err(Why::NotGiven)),
@@ -699,12 +726,12 @@ fn volume_parts<P: StorageProbe>(
     };
     q.removable |= d.removable;
     let extents = q
-        .volume(|p| p.ask(bare, Ask::Extents))
+        .volume(id, Ask::Extents.name(), |p| p.ask(bare, Ask::Extents))
         .and_then(|b| decode::extents(&b).ok_or(Why::Damaged));
     // A drive with no partitions of its own (an old card reader) knows only its number.
     let extents = match extents {
         Err(why @ (Why::NotGiven | Why::NoMedia)) => q
-            .volume(|p| p.ask(bare, Ask::Number))
+            .volume(id, Ask::Number.name(), |p| p.ask(bare, Ask::Number))
             .and_then(|b| decode::number(&b).ok_or(Why::Damaged))
             .map(|disk| {
                 vec![Extent {
@@ -786,23 +813,30 @@ fn read_volume<P: StorageProbe>(
     if !v.device.mounted {
         return none(v, Why::NotMounted);
     }
-    v.info = q.volume(|p| p.volume_info(id)).map(|mut i| {
-        i.label = crate::board::clean(&i.label);
-        i.file_system = crate::board::clean(&i.file_system);
-        i
-    });
+    v.info = q
+        .volume(id, "label and file system", |p| p.volume_info(id))
+        .map(|mut i| {
+            i.label = crate::board::clean(&i.label);
+            i.file_system = crate::board::clean(&i.file_system);
+            i
+        });
     v.space = match v.info {
         // Empty, or unplugged, since a moment ago: not asked again.
         Err(w @ (Why::NoMedia | Why::Gone)) => Err(w),
-        _ => q.volume(|p| p.space(id)),
+        _ => q.volume(id, "space", |p| p.space(id)),
     };
     v.dirty = match (q.probe.elevated(), depth) {
         (false, _) => Err(Why::NeedsAdmin),
         // It opens the volume with read access, and the Summary page doesn't show it.
         (true, Depth::Letters) => Err(Why::Reading),
-        (true, Depth::Page) => q.volume(|p| p.dirty(id)),
+        (true, Depth::Page) => q.volume(id, "needs a check", |p| p.dirty(id)),
     };
     Some(v)
+}
+
+/// Whether there was an answer at all, in the log.
+fn came(any: bool) -> String {
+    if any { "ok" } else { "no answer" }.into()
 }
 
 /// One question's answer over time: the last one, and the one being waited for.
@@ -988,6 +1022,9 @@ impl<P: StorageProbe> Reader<P> {
     /// The facts now; `now` counts from any fixed moment.
     pub fn sample(&mut self, now: Duration, depth: Depth) -> Snapshot {
         let deadline = Instant::now() + GRACE;
+        for line in self.distrust.overdue() {
+            self.probe.log(&line);
+        }
         if self.list.waiting.is_none()
             && self
                 .list_asked
@@ -995,15 +1032,21 @@ impl<P: StorageProbe> Reader<P> {
             && let Some(out) = self.distrust.take(vec![LISTS.into()], self.me)
         {
             self.list_asked = Some(now);
-            self.list.ask(&self.probe, now, vec![out], |p| {
-                let volumes = p.volumes().map(|all| {
-                    let with = |id: String| {
-                        let mounts = p.mounts(&id);
-                        (id, mounts)
-                    };
-                    all.into_iter().take(MAX_VOLUMES).map(with).collect()
-                });
-                (p.disks(), volumes)
+            let distrust = self.distrust.clone();
+            self.list.ask(&self.probe, now, vec![out], move |p| {
+                let list = || -> Listed {
+                    let volumes = p.volumes().map(|all| {
+                        let with = |id: String| {
+                            let mounts = p.mounts(&id);
+                            (id, mounts)
+                        };
+                        all.into_iter().take(MAX_VOLUMES).map(with).collect()
+                    });
+                    (p.disks(), volumes)
+                };
+                distrust.question(p, Whom::Lists, "listed", list, |l| {
+                    came(l.0.is_some() && l.1.is_some())
+                })
             });
         }
         if self.list.take(deadline) {
@@ -1216,7 +1259,13 @@ impl<P: StorageProbe> Reader<P> {
             && let Some(out) = self.distrust.take(vec![COUNTERS.into()], self.me)
         {
             self.work_asked = Some(now);
-            self.work.ask(&self.probe, now, vec![out], |p| p.activity());
+            let distrust = self.distrust.clone();
+            self.work.ask(&self.probe, now, vec![out], move |p| {
+                let ask = || p.activity();
+                distrust.question(p, Whom::Counters, "performance counters", ask, |a| {
+                    came(a.is_some())
+                })
+            });
         }
     }
 

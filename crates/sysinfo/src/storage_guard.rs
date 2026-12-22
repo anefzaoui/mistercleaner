@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use crate::storage::{Ask, Fact, LIMIT, StorageProbe, Why, bus};
-use crate::storage_decode::Descriptor;
+use crate::storage_decode::{self as decode, Descriptor};
 
 /// What isn't one drive's to answer, and may hang all the same: the lists, and the counters.
 pub(crate) const LISTS: &str = "lists";
@@ -24,6 +24,63 @@ struct Record {
     readers: u64,
     /// The drives each volume is on, by path; none for one that is on no drive Windows names.
     places: BTreeMap<String, BTreeSet<String>>,
+    /// For the log: which drive and volume is which, Windows' numbers for the drives, and the
+    /// questions that are out.
+    drives: BTreeMap<String, usize>,
+    volumes: BTreeMap<String, usize>,
+    numbers: BTreeMap<String, u32>,
+    asking: BTreeMap<u64, Asking>,
+    asked: u64,
+}
+
+/// A question that is out, as the log names it.
+#[derive(Debug)]
+struct Asking {
+    /// "drive 1 (disk 2), its size".
+    what: String,
+    since: Instant,
+    /// The log says already that it takes too long.
+    said: bool,
+}
+
+/// Who a question goes to.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Whom<'a> {
+    /// By its path.
+    Drive(&'a str),
+    /// By its name.
+    Volume(&'a str),
+    Lists,
+    Counters,
+}
+
+impl Record {
+    /// Its name in the log: numbers only, since paths and names can hold serial numbers. Windows'
+    /// own number for a drive, once known, is the one in the System log's disk events.
+    fn name(&mut self, whom: Whom<'_>) -> String {
+        fn nth(of: &mut BTreeMap<String, usize>, key: &str) -> usize {
+            let next = of.len() + 1;
+            *of.entry(key.into()).or_insert(next)
+        }
+        let (kind, n, disks) = match whom {
+            Whom::Lists => return "the drives and volumes".into(),
+            Whom::Counters => return "every drive".into(),
+            Whom::Drive(path) => {
+                let disk = self.numbers.get(path).copied();
+                ("drive", nth(&mut self.drives, path), Vec::from_iter(disk))
+            }
+            Whom::Volume(id) => {
+                let on = self.places.get(id).into_iter().flatten();
+                let disks = on.filter_map(|p| self.numbers.get(p).copied()).collect();
+                ("volume", nth(&mut self.volumes, id), disks)
+            }
+        };
+        let list: Vec<String> = disks.iter().map(|d| format!("disk {d}")).collect();
+        match &list[..] {
+            [] => format!("{kind} {n}"),
+            _ => format!("{kind} {n} ({})", list.join(", ")),
+        }
+    }
 }
 
 /// The program's one record of the drives: the ones that failed to answer once, never asked
@@ -138,6 +195,54 @@ impl Distrust {
         })
     }
 
+    /// Asks one question, and gives the log a line about it: whom, what, what came (as `said`
+    /// puts it), and how long it took.
+    pub(crate) fn question<P: StorageProbe, T>(
+        &self,
+        probe: &P,
+        whom: Whom<'_>,
+        what: &str,
+        ask: impl FnOnce() -> T,
+        said: impl FnOnce(&T) -> String,
+    ) -> T {
+        let mut r = self.record();
+        r.asked += 1;
+        let id = r.asked;
+        let asking = Asking {
+            what: format!("{}, {what}", r.name(whom)),
+            since: Instant::now(),
+            said: false,
+        };
+        r.asking.insert(id, asking);
+        drop(r);
+        let mut line = Line {
+            distrust: self,
+            probe,
+            id,
+            said: "broke down".into(),
+        };
+        let answer = ask();
+        line.said = said(&answer);
+        answer
+    }
+
+    /// Lines for the questions that are out for longer than the limit: one for each, once.
+    pub(crate) fn overdue(&self) -> Vec<String> {
+        let mut r = self.record();
+        let late = r.asking.values_mut().filter(|a| !a.said);
+        late.filter(|a| a.since.elapsed() >= self.limit)
+            .map(|a| {
+                a.said = true;
+                a.line("no answer yet")
+            })
+            .collect()
+    }
+
+    /// Windows' number for a drive, for the log.
+    pub(crate) fn numbered(&self, path: &str, number: u32) {
+        self.record().numbers.insert(path.into(), number);
+    }
+
     /// The drives the volume is on, when that is known.
     pub(crate) fn drives_of(&self, volume: &str) -> Option<BTreeSet<String>> {
         self.record().places.get(volume).cloned()
@@ -162,6 +267,38 @@ impl Distrust {
             Some(on) => r.places.insert(volume.to_string(), on),
             None => r.places.remove(volume),
         };
+    }
+}
+
+impl Asking {
+    fn line(&self, said: &str) -> String {
+        let ms = self.since.elapsed().as_millis();
+        format!("{}: {said}, {ms} ms", self.what)
+    }
+}
+
+/// Writes a question's line when it is over, also when its reader broke down.
+struct Line<'a, P: StorageProbe> {
+    distrust: &'a Distrust,
+    probe: &'a P,
+    id: u64,
+    said: String,
+}
+
+impl<P: StorageProbe> Drop for Line<'_, P> {
+    fn drop(&mut self) {
+        let asking = self.distrust.record().asking.remove(&self.id);
+        if let Some(a) = asking {
+            self.probe.log(&a.line(&self.said));
+        }
+    }
+}
+
+/// "ok", or Windows' error number.
+fn outcome<T>(r: &Result<T, u32>) -> String {
+    match r {
+        Ok(_) => "ok".into(),
+        Err(code) => format!("error {code}"),
     }
 }
 
@@ -212,21 +349,60 @@ impl<P: StorageProbe> Asker<'_, P> {
         if !self.trusted && !ask.basic() {
             return Err(Why::NotAsked);
         }
-        let b = self.probe.ask(path, ask).map_err(|e| self.error(e, true))?;
-        read(&b).ok_or(Why::Damaged)
+        let answer = self.distrust.question(
+            self.probe,
+            Whom::Drive(path),
+            ask.name(),
+            || self.probe.ask(path, ask),
+            outcome,
+        );
+        read(&answer.map_err(|e| self.error(e, true))?).ok_or(Why::Damaged)
     }
 
-    /// Asks a volume: its drive's own errors are failures, a file system's aren't.
-    pub fn volume<T>(&self, ask: impl FnOnce(&P) -> Result<T, u32>) -> Fact<T> {
+    /// Windows' number for the drive at `path`.
+    pub fn number(&self, path: &str) -> Fact<u32> {
+        let n = self.get(path, Ask::Number, decode::number);
+        if let Ok(n) = n {
+            self.distrust.numbered(path, n);
+        }
+        n
+    }
+
+    /// Asks the volume `id` for `what`: its drive's own errors are failures, a file system's
+    /// aren't.
+    pub fn volume<T>(
+        &self,
+        id: &str,
+        what: &str,
+        ask: impl FnOnce(&P) -> Result<T, u32>,
+    ) -> Fact<T> {
         if self.stopped() {
             return Err(self.why());
         }
-        ask(self.probe).map_err(|e| self.error(e, false))
+        self.distrust
+            .question(
+                self.probe,
+                Whom::Volume(id),
+                what,
+                || ask(self.probe),
+                outcome,
+            )
+            .map_err(|e| self.error(e, false))
     }
 
     /// Whether Windows says the drive at `path` is asleep.
     pub fn asleep(&self, path: &str) -> bool {
-        !self.stopped() && self.probe.awake(path) == Some(false)
+        let said = |a: &Option<bool>| match a {
+            Some(true) => "yes".into(),
+            Some(false) => "no".into(),
+            None => "not told".into(),
+        };
+        let ask = || self.probe.awake(path);
+        !self.stopped()
+            && self
+                .distrust
+                .question(self.probe, Whom::Drive(path), "awake", ask, said)
+                == Some(false)
     }
 
     fn stopped(&self) -> bool {
