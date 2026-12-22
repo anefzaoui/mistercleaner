@@ -205,6 +205,81 @@ fn own_env() -> Env {
     )
 }
 
+/// The variables that name an account's own folders, each with the name the page gives it.
+const ACCOUNT_FOLDERS: [(&str, &str); 12] = [
+    ("UserProfile", PROFILE),
+    ("AppData", r"AppData\Roaming"),
+    ("LocalAppData", r"AppData\Local"),
+    ("LocalLowAppData", r"AppData\LocalLow"),
+    ("LocalAppDataLow", r"AppData\LocalLow"),
+    ("Temp", "Temp"),
+    ("Tmp", "Temp"),
+    ("Documents", "Documents"),
+    ("Music", "Music"),
+    ("Pictures", "Pictures"),
+    ("Video", "Videos"),
+    ("IELocalAppData", r"AppData\Local"),
+];
+
+/// The account's whole profile among the folders left out: Windows didn't say where it is.
+pub const PROFILE: &str = "profile";
+
+/// Takes out of `env` each of the account's folders that isn't inside `profile`, by the places
+/// they really are at: Mister Cleaner runs as administrator, and only what is in the account's
+/// own profile is surely the account's to clean. The items that need such a folder then say that
+/// they left something out. A temporary folder that is, or holds, another of these folders is
+/// taken out too: everything in it would count as temporary. Their names, each once.
+fn confine(env: &mut Env, profile: Option<&Path>) -> Vec<&'static str> {
+    let home = profile.and_then(|p| Some((drive(&p.to_string_lossy())?.to_string(), real(p)?)));
+    let Some((letter, home)) = home else {
+        for (var, _) in ACCOUNT_FOLDERS {
+            env.set(var, []);
+        }
+        return vec![PROFILE];
+    };
+    let mut left_out: Vec<&'static str> = Vec::new();
+    let mut leave = |name| {
+        if !left_out.contains(&name) {
+            left_out.push(name);
+        }
+    };
+    // Each folder with its real place; none: left out.
+    let mut places: Vec<(&str, Option<PathBuf>)> = Vec::new();
+    for (var, name) in ACCOUNT_FOLDERS {
+        let Some(value) = env.get(var).and_then(|v| v.first()) else {
+            continue;
+        };
+        let place = inside(value, &letter, &home).filter(|p| var == "UserProfile" || *p != home);
+        if place.is_none() {
+            leave(name);
+        }
+        places.push((var, place));
+    }
+    let is_temp = |var: &str| var == "Temp" || var == "Tmp";
+    let mut others: Vec<PathBuf> = places
+        .iter()
+        .filter(|(var, _)| !is_temp(var))
+        .filter_map(|(_, place)| place.clone())
+        .collect();
+    others.extend(["Desktop", "Downloads"].map(|n| home.join(n)));
+    for (var, place) in &places {
+        let keeps = match place {
+            Some(p) if is_temp(var) => {
+                let wide = others.iter().any(|o| o.starts_with(p));
+                if wide {
+                    leave("Temp");
+                }
+                !wide
+            }
+            place => place.is_some(),
+        };
+        if !keeps {
+            env.set(var, []);
+        }
+    }
+    left_out
+}
+
 /// The drive a full path starts with (`C:`).
 fn drive(path: &str) -> Option<&str> {
     let d = path.get(..2)?;
