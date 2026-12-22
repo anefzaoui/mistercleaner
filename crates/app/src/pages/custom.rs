@@ -780,6 +780,25 @@ fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
 
+/// What the page says of the account's folders that weren't looked at.
+fn left_out_text(folders: &[&str]) -> String {
+    if folders.contains(&crate::cleaning::account::PROFILE) {
+        return "Not looked at: your profile folder, as Windows didn't say where it is.".into();
+    }
+    match folders {
+        [] => String::new(),
+        [one] => format!(
+            "Not looked at: your {one} folder. It isn't in a place of its own inside your \
+             profile folder, so it may hold more than your own files."
+        ),
+        [first @ .., last] => format!(
+            "Not looked at: your {} and {last} folders. They aren't in places of their own \
+             inside your profile folder, so they may hold more than your own files.",
+            first.join(", ")
+        ),
+    }
+}
+
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
 /// the context menu copies them, and a scroll bar shows when they don't all fit.
@@ -1102,6 +1121,24 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    #[test]
+    fn folders_left_out_are_named() {
+        assert_eq!(
+            left_out_text(&["Temp"]),
+            "Not looked at: your Temp folder. It isn't in a place of its own inside your profile \
+             folder, so it may hold more than your own files."
+        );
+        assert!(
+            left_out_text(&["Documents", "Music", "Videos"]).starts_with(
+                "Not looked at: your Documents, Music and Videos folders. They aren't in places"
+            )
+        );
+        assert_eq!(
+            left_out_text(&[crate::cleaning::account::PROFILE]),
+            "Not looked at: your profile folder, as Windows didn't say where it is."
+        );
     }
 
     #[test]
