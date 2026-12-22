@@ -370,3 +370,67 @@ fn a_crash_while_deleting_at_once_leaves_a_file_held_or_gone() {
     assert_eq!(status(&engine, 1), Status::Purged);
     assert!(!exists(&env, &held(&env, 1)));
 }
+
+/// Whether the system "crashed" as this preview ran.
+fn crashes(mut engine: Engine<FakeSystem>, preview: &Preview) -> bool {
+    catch_unwind(AssertUnwindSafe(|| engine.run(preview, &mut yes))).is_err()
+}
+
+/// Cut before or after any of its calls, so between any two of its journal's writes: each file is
+/// at its place, held, or deleted, and deleted only when that was written down before the crash.
+/// The next start finishes those and begins no other; what is held comes back.
+#[test]
+fn a_crash_between_any_two_steps_is_settled() {
+    type Cut = Box<dyn Fn(&FakeSystem, usize)>;
+    let before =
+        |op: Op| -> Cut { Box::new(move |fake, n| fake.before_op(op, n, |_| panic!("crash"))) };
+    let cuts: [(Cut, usize); 4] = [
+        (Box::new(|fake, n| fake.crash_after(n)), 10),
+        (before(Op::Move), 3),
+        (before(Op::SetSecurity), 3),
+        (before(Op::DeleteTree), 3),
+    ];
+    for (i, (cut, wanted)) in cuts.iter().enumerate() {
+        let mut seen = 0;
+        loop {
+            let env = Env::new();
+            let files = junk(&env, 3);
+            let engine = env.open();
+            let preview = engine.preview("Test", files).deleting_at_once();
+            cut(&env.fake, seen);
+            if !crashes(engine, &preview) {
+                break;
+            }
+            let records = crate::journal::read(&env.dir().join(crate::journal::FILE));
+            let confirmed: Vec<u32> = records
+                .expect("journal")
+                .iter()
+                .filter_map(|r| match r {
+                    Record::PurgeIntent { seq, .. } => Some(*seq),
+                    _ => None,
+                })
+                .collect();
+            let (mut engine, _) = env.reopen();
+            for seq in 1..=3 {
+                let here = exists(&env, &p(&format!(r"D:\Junk\{seq}.tmp")));
+                let kept = exists(&env, &held(&env, seq));
+                let gone = confirmed.contains(&seq);
+                assert_eq!(
+                    (here && kept, !here && !kept),
+                    (false, gone),
+                    "{i} {seen} {seq}"
+                );
+                if gone {
+                    assert_eq!(status(&engine, seq), Status::Purged);
+                }
+            }
+            engine.undo_batch(1, UndoOptions::default());
+            for seq in 1..=3 {
+                let here = exists(&env, &p(&format!(r"D:\Junk\{seq}.tmp")));
+                assert_eq!(here, !confirmed.contains(&seq), "{i} {seen} {seq}");
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, *wanted, "{i}");
+    }
+}
