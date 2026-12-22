@@ -360,6 +360,14 @@ fn only_a_loopback_feed_may_be_checked_by_the_development_switch() {
     ] {
         assert!(!loopback(other), "{other:?}");
     }
+    // The feed's refusal sends the check to the other two: each has to be here.
+    let here = || "http://127.0.0.1:8123".to_owned();
+    let sources = |feed, web, raw| Sources { feed, web, raw };
+    let github = Sources::github();
+    assert!(all_loopback(&sources(here(), here(), here())));
+    assert!(!all_loopback(&sources(github.feed, here(), here())));
+    assert!(!all_loopback(&sources(here(), github.web, here())));
+    assert!(!all_loopback(&sources(here(), here(), github.raw)));
 }
 
 #[test]
