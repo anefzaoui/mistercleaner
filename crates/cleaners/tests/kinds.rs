@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 use mcl_cleaners::page::{self, PAGE_ITEMS};
 use mcl_cleaners::sources::{FILES, Source};
 use mcl_cleaners::{
-    Env, Exclude, FileRule, Item, ItemKind, NoRegistry, Options, Rule, Target, analyze, cleanerml,
-    definitions, kinds, winapp2,
+    Analysis, Env, Exclude, FileRule, HardLinks, Item, ItemKind, Links, NoRegistry, Options,
+    OwnFolders, RegistryView, Rule, Target, cleanerml, definitions, kinds, winapp2,
 };
 use sha2::{Digest, Sha256};
 
@@ -709,6 +709,22 @@ fn fixture() -> Fixture {
         root,
         env,
     }
+}
+
+/// No file here has a second name.
+struct OneName;
+
+impl HardLinks for OneName {
+    fn of(&self, _: &Path) -> Links {
+        Links::One
+    }
+}
+
+/// Analyze with Mister Cleaner's own folder somewhere no item here looks.
+fn analyze(items: &[&Item], env: &Env, registry: &dyn RegistryView, options: &Options) -> Analysis {
+    let elsewhere = std::env::temp_dir().join("Mister Cleaner tests, not made");
+    let own = OwnFolders::new(&elsewhere, None, [], std::sync::Arc::new(OneName)).unwrap();
+    mcl_cleaners::analyze(items, env, registry, &own, options).unwrap()
 }
 
 fn listed(item: &Item, env: &Env) -> Vec<PathBuf> {
