@@ -134,3 +134,39 @@ fn every_file_left_says_why() {
         assert!(!exists(&env, &held(&env, 1)), "{what}: nothing held");
     }
 }
+
+/// What the preview already knows won't go is counted by the same reasons as what is left later.
+#[test]
+fn what_the_preview_refuses_is_counted_by_the_same_reasons() {
+    let env = Env::new();
+    let mut files = junk(&env, 2);
+    env.fake.put_file(&p(r"E:\Far\3.tmp"), 3);
+    files.push(Change::Clean {
+        path: p(r"E:\Far\3.tmp"),
+        root: p(r"E:\Far"),
+    });
+    // Reached through a junction, then a file that isn't there.
+    env.fake.put_file(&p(r"D:\Other\4.tmp"), 4);
+    env.fake.junction(&p(r"D:\Junk\link"), &p(r"D:\Other"));
+    files.extend([clean(r"D:\Junk\link\4.tmp"), clean(r"D:\Junk\5.tmp")]);
+    let engine = env.open();
+    let preview = engine.preview_excluding(
+        "Test",
+        files,
+        Exclusions {
+            paths: vec![p(r"D:\Junk\1.tmp")],
+            keys: Vec::new(),
+        },
+    );
+    let why: Vec<Option<Left>> = preview.items().iter().map(|i| i.left()).collect();
+    assert_eq!(
+        why,
+        [
+            Some(Left::Excluded),
+            None,
+            Some(Left::OtherDrive),
+            Some(Left::Refused),
+            Some(Left::Gone)
+        ]
+    );
+}
