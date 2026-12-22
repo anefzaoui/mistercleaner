@@ -1,6 +1,4 @@
 # The Winapp2 entries nobody has read yet, one a line (tests/kinds.rs).
-.NET Framework
-.NET Platform
 .NET Reflector
 .Thumbnails
 //N.P.P.D. RUSH// - The Milk of Ultra Violet
@@ -72,8 +70,6 @@
 4shared Desktop
 4t Tray Minimizer
 7+ Taskbar Tweaker
-7-Zip
-7-Zip ZS
 7z SFX Builder
 A Hat in Time
 A Space Adventure - Remastered Edition
@@ -81,15 +77,12 @@ A-PDF PDF Content Splitter
 A-PDF Watermark
 ABBYY FineReader
 ABBYY Lingvo
-ABBYY PDFTransformer
 ABBYY ScreenshotReader
 AC74
-ACDSee Photo Studio
 AHA Dialer
 AI Roboform
 AIDA64
 AIMP
-ALZip
 AM-DeadLink
 AMD
 AMID EVIL
@@ -123,41 +116,14 @@ APC PowerChute Personal Edition
 ASAP Utilities
 ASCOMP Cleaning Suite
 ASUS
-ASUS Dial & Control Panel
-ASUS Expert Site Manager
-ASUS ExpertWidget
 ASUS GlideX
-ASUS Keyboard Hotkeys
-ASUS ProArt Creator Hub
-ASUS Quick Launch
-ASUS ROG GameVisual
-ASUS TUF Aura Core
-ASUS USB Charger Plus
 ASUS Windows Mixed Reality Headset
 ASUS eSupport
 AV Stumpfl Wings Platinum
 AVG
 AVG AntiVirus
 AVG PC TuneUp
-AVG Secure Browser Autofill Data & Search Engine Preferences
-AVG Secure Browser Autoplay Preferences
-AVG Secure Browser Bookmark Backups
-AVG Secure Browser Bookmark Favicons
-AVG Secure Browser Caches
-AVG Secure Browser DRM Data
-AVG Secure Browser Default App Handlers
-AVG Secure Browser Download History
-AVG Secure Browser Extension Cookies
-AVG Secure Browser Pinned Tabs
-AVG Secure Browser Privacy Sandbox
-AVG Secure Browser Progressive Web Apps
-AVG Secure Browser Saved Usernames & Passwords
-AVG Secure Browser Security & Threat Detection
-AVG Secure Browser Shopping Insights
 AVG Secure Browser Storage Quota Manager
-AVG Secure Browser Sync Data
-AVG Secure Browser Telemetry
-AVG Secure Browser Web Browsing History
 AVIcodec
 AVS Audio Converter
 AVS Audio Editor
@@ -212,7 +178,6 @@ Ability Office PhotoPaint
 Ability Office Presentation
 Ability Office Spreadsheet
 Ability Office Write
-Ableton Live
 AbsoluteFTP
 Abvent Artlantis
 Abyssmedia Quick Batch File Compiler
@@ -247,32 +212,18 @@ Adaptec's Audio CD
 Adaware Privacy
 Adaware Web Companion
 Add-in Express
-Adobe
-Adobe Acrobat
-Adobe Acrobat Distiller
 Adobe After Effects
-Adobe Air
 Adobe Audition
-Adobe Bridge
-Adobe Camera Raw
 Adobe Character Animator
-Adobe Crash Reporter
-Adobe Creative Cloud
-Adobe Dreamweaver
 Adobe Elements Organizer
 Adobe Experience Platform SDK
 Adobe Express Photos
-Adobe Flash Player
-Adobe Illustrator
 Adobe InCopy
-Adobe InDesign
-Adobe Lightroom
 Adobe Media Encoder
 Adobe Photoshop Elements
 Adobe Premiere Elements
 Adobe Premiere Pro
 Adobe Premiere Rush
-Adobe XD
 Advanced CSV Converter
 Advanced Registry Doctor
 Advanced Uninstaller
@@ -282,7 +233,6 @@ Adware-Removal-Tool
 Aegisub
 Aegisub Backups
 Aero Glass
-Affinity Designer
 Age of Conan
 Age of Empires
 Age of Oracles: Tara's Journey
@@ -331,11 +281,6 @@ AloneWolf TestYourSelf
 AloneWolf Text Replacer
 Alternate File Shredder
 Amazing World
-Amazon Cloud Player
-Amazon Downloader
-Amazon Games
-Amazon Kindle for PC
-Amazon Music
 America's Army 2
 Amnesia: The Dark Descent
 AmoyShare AnyEraser
@@ -346,8 +291,6 @@ AmoyShare Pixeraser
 AmoyShare TuneBer
 AnalogX PortMapper
 And Yet It Moves
-Android SDK Tools
-Android Studio
 Anfibia Deskman
 Anim8or
 Ankama Dofus
@@ -379,7 +322,6 @@ AnvSoft Syncios YouTube Video Downloader
 AnvSoft Syncios iOS Eraser Pro
 Any.do
 AnyBurn
-AnyDesk
 AnyMP4 DVD Ripper
 AnywaySoft Any VPN
 ApexDC++
@@ -401,34 +343,13 @@ Apowersoft Screen Capture Pro
 Apowersoft Streaming Audio Recorder
 Apowersoft Video Download Capture
 Apowersoft Video Editor
-Apple Devices
 Apple Music
-Apple Software Update
 Apple TV
-Apple iCloud
 Apple iTunes
 Arasan Chess
-Arc Autofill Data & Search Engine Preferences
-Arc Autoplay Preferences
-Arc Bookmark Backups
-Arc Bookmark Favicons
-Arc Caches
-Arc DRM Data
-Arc Default App Handlers
-Arc Download History
-Arc Extension Cookies
-Arc Privacy Sandbox
-Arc Progressive Web Apps
-Arc Saved Usernames & Passwords
-Arc Security & Threat Detection
-Arc Shopping Insights
 Arc Storage Quota Manager
-Arc Sync Data
-Arc Telemetry
-Arc Web Browsing History
 ArcGIS ArcMap
 Arcane Worlds
-Arduino LLC Arduino IDE
 Ares
 Argus Monitor
 Artifex GSview
@@ -486,7 +407,6 @@ Athentech Perfectly Clear
 Atlantis Quest
 Atlantis Word Processor
 Attila
-Audacity
 Audials
 Auslogics BitReplica
 Auslogics BoostSpeed
@@ -500,32 +420,9 @@ Auslogics SSD Optimizer
 Auslogics Video Grabber
 Auslogics Windows Slimmer
 AutoIt3
-Autodesk AutoCAD
-Autodesk Design Review
-Autodesk Installer
-Autodesk Inventor
-Autodesk Revit
 Avast
 Avast Cleanup
-Avast Secure Browser Autofill Data & Search Engine Preferences
-Avast Secure Browser Autoplay Preferences
-Avast Secure Browser Bookmark Backups
-Avast Secure Browser Bookmark Favicons
-Avast Secure Browser Caches
-Avast Secure Browser DRM Data
-Avast Secure Browser Default App Handlers
-Avast Secure Browser Download History
-Avast Secure Browser Extension Cookies
-Avast Secure Browser Pinned Tabs
-Avast Secure Browser Privacy Sandbox
-Avast Secure Browser Progressive Web Apps
-Avast Secure Browser Saved Usernames & Passwords
-Avast Secure Browser Security & Threat Detection
-Avast Secure Browser Shopping Insights
 Avast Secure Browser Storage Quota Manager
-Avast Secure Browser Sync Data
-Avast Secure Browser Telemetry
-Avast Secure Browser Web Browsing History
 Avi-Mux GUI
 Avid
 Avidemux
@@ -585,7 +482,6 @@ Batman: Arkham Asylum
 Batman: Arkham City
 Batman: Arkham Origins
 Battle Islands
-Battle.net
 BeamNG.drive
 Beckhoff TwinCat
 Behringer SYNTHTRIBE
@@ -601,18 +497,14 @@ BitTorrent
 BitTorrent Incomplete Downloads
 Bitcoin
 Bitdefender
-Bitwarden
 BlackBeltPrivacy DarkNet
 BlackBerry Desktop
-Blackmagic Design DaVinci Resolve
 Blade Symphony
 Blades of Time
 BleachBit
-Blender
 Blood Bowl: Legendary Edition
 Bloodstained: Ritual of the Night
 Blue Prince
-BlueStacks
 Blueberry Software Camigo
 Blueberry Software FlashBack Express
 Blueberry Software FlashbackSDK
@@ -625,17 +517,6 @@ Borderlands
 Borland C++ Builder 5.0
 Borland Delphi 7
 Borland Developer Studio 2006
-Box Drive
-Box For Office
-Brave Autofill Data & Search Engine Preferences
-Brave Autoplay Preferences
-Brave Bookmark Backups
-Brave Bookmark Favicons
-Brave Caches
-Brave DRM Data
-Brave Default App Handlers
-Brave Download History
-Brave Extension Cookies
 Brave Origin Autofill Data & Search Engine Preferences
 Brave Origin Autoplay Preferences
 Brave Origin Bookmark Backups
@@ -655,18 +536,8 @@ Brave Origin Storage Quota Manager
 Brave Origin Sync Data
 Brave Origin Telemetry
 Brave Origin Web Browsing History
-Brave Pinned Tabs
-Brave Privacy Sandbox
-Brave Progressive Web Apps
-Brave Saved Usernames & Passwords
-Brave Security & Threat Detection
-Brave Shopping Insights
 Brave Storage Quota Manager
-Brave Sync Data
-Brave Telemetry
-Brave Web Browsing History
 Bree AI
-BreeZip
 Breevy
 BriskBard Autofill Data & Search Engine Preferences
 BriskBard Autoplay Preferences
@@ -688,8 +559,6 @@ BriskBard Telemetry
 BriskBard Web Browsing History
 Broadcom Wireless LAN Driver
 Broforce
-Brother P-touch
-Brother Printer Drivers
 Brothers - A Tale of Two Sons
 BrowserOS Autofill Data & Search Engine Preferences
 BrowserOS Autoplay Preferences
@@ -723,25 +592,7 @@ CC Magic
 CCDump
 CCTV Security
 CCleaner
-CCleaner Browser Autofill Data & Search Engine Preferences
-CCleaner Browser Autoplay Preferences
-CCleaner Browser Bookmark Backups
-CCleaner Browser Bookmark Favicons
-CCleaner Browser Caches
-CCleaner Browser DRM Data
-CCleaner Browser Default App Handlers
-CCleaner Browser Download History
-CCleaner Browser Extension Cookies
-CCleaner Browser Pinned Tabs
-CCleaner Browser Privacy Sandbox
-CCleaner Browser Progressive Web Apps
-CCleaner Browser Saved Usernames & Passwords
-CCleaner Browser Security & Threat Detection
-CCleaner Browser Shopping Insights
 CCleaner Browser Storage Quota Manager
-CCleaner Browser Sync Data
-CCleaner Browser Telemetry
-CCleaner Browser Web Browsing History
 CD-R Diagnostic
 CDBurnerXP
 CDex
@@ -749,18 +600,12 @@ CFE Exam Prep Course
 CLZ Movie Collector
 Caesium Image Compressor
 Calendar Magic
-Calibre
 Calico
 Call of Atlantis
 Call of Juarez
 CamStudio
 Cameyo
-Camtasia
 Canon
-Canon Digital Photo Professional 4
-Canon PRINT
-Canon Print Assistant
-Canon Zoom Browser
 Caphyon
 Caprine
 Captcha Brotherhood
@@ -795,7 +640,6 @@ Chameleon
 Chameleon Clock
 Chameleon Startup Manager
 Champions Online
-Cheat Engine
 CheatBook
 Chicken Hunter
 Chicken Invaders
@@ -807,26 +651,8 @@ Christmas Adventure: Candy Storm
 Christmas Griddlers 2014
 Christmas Wonderland
 Chroma Squad
-Chromium Autofill Data & Search Engine Preferences
-Chromium Autoplay Preferences
-Chromium Bookmark Backups
-Chromium Bookmark Favicons
-Chromium Caches
-Chromium DRM Data
-Chromium Default App Handlers
-Chromium Download History
 Chromium Embedded Framework
-Chromium Extension Cookies
-Chromium Pinned Tabs
-Chromium Privacy Sandbox
-Chromium Progressive Web Apps
-Chromium Saved Usernames & Passwords
-Chromium Security & Threat Detection
-Chromium Shopping Insights
 Chromium Storage Quota Manager
-Chromium Sync Data
-Chromium Telemetry
-Chromium Web Browsing History
 Chronos Atomic Clock Synchronizer
 Chuzzle Deluxe
 Cinema Tycoon
@@ -848,7 +674,6 @@ Clean Master
 CleanMyPC Registry Cleaner
 CleanUp!
 ClearProg
-Clementine
 Click.to
 ClickFree Full Imaging Backup
 ClipGrab
@@ -856,29 +681,10 @@ ClipX
 Clockify
 CloneDVD
 CloneSpy
-Cloudflare Warp VPN
 Clover
 Cobian Backup
 CobraTek PC Info
-Coc Coc Autofill Data & Search Engine Preferences
-Coc Coc Autoplay Preferences
-Coc Coc Bookmark Backups
-Coc Coc Bookmark Favicons
-Coc Coc Caches
-Coc Coc DRM Data
-Coc Coc Default App Handlers
-Coc Coc Download History
-Coc Coc Extension Cookies
-Coc Coc Pinned Tabs
-Coc Coc Privacy Sandbox
-Coc Coc Progressive Web Apps
-Coc Coc Saved Usernames & Passwords
-Coc Coc Security & Threat Detection
-Coc Coc Shopping Insights
 Coc Coc Storage Quota Manager
-Coc Coc Sync Data
-Coc Coc Telemetry
-Coc Coc Web Browsing History
 Cocosenor System Tuner
 CodeGear RAD Studio 2009
 CodeMeter
@@ -950,15 +756,10 @@ CopyQ
 CopyTo Synchronizer
 CopyTrans
 Core Temp
-Corel AfterShot Pro
 Corel Downloads
 Corel PaintShop Pro
-Corel PaintShop Pro AutoPreserve
-Corel PhotoImpact X3
 Corel VideoStudio Pro
-Corel Wordperfect
 CorelDRAW Graphics Suite X7
-Corsair iCue
 Cortana
 Counter-Strike
 CrashRpt
@@ -990,17 +791,14 @@ Cromite Web Browsing History
 Crusader Kings
 CrypTool 2
 Crysis
-CrystalDiskInfo
 Cult of the Lamb
 Cultist Simulator
 CurrencyManage
-CurseForge
 CursorArts
 CursorFX
 CustomFolder
 CuteFTP
 CuteHTML 2.3
-CutePDF Writer
 Cyber Privacy Suite
 CyberLink
 CyberLink AudioDirector
@@ -1008,7 +806,6 @@ CyberLink ColorDirector
 CyberLink PhotoDirector
 CyberLink Power2Go
 CyberLink PowerDVD
-CyberLink PowerDirector
 CyberLink PowerProducer
 CyberLink YouCam
 CyberScrub Privacy Suite
@@ -1023,7 +820,6 @@ DAMN NFO Viewer
 DARK
 DATEV
 DAZ 3D Studio
-DB Browser for SQLite
 DBFView
 DC Universe Online
 DC++
@@ -1048,7 +844,6 @@ DVDSmith
 DVDVideoSoft
 DVDx
 DVIPS Shell
-Daemon Tools
 Dakota AG
 Damned
 Danger Scavenger
@@ -1075,22 +870,13 @@ Death to Spies: Moment of Truth
 Debenu
 Deep Java Library
 DeepBurner
-Deezer Desktop
 Default Programs Editor
 Defense Grid: The Awakening
 Defraggler
 Delfix
 Dell
-Dell Customer Connect
-Dell Digital Delivery
-Dell Help & Support
 Dell Installation Files
-Dell Mobile Connect
-Dell My Dell
 Dell PC Doctor
-Dell Power Manager
-Dell PremierColor
-Dell Product Registration
 Dell Stage Suite
 Dell SupportAssist
 Dell Update
@@ -1112,26 +898,21 @@ Digital Confidence Batch Purifier
 Digital Janitor
 Dimension 4
 Directory Lister
-Directory Opus
 Disco Elysium
-Discord
 Dishonored
 Disk Space Fan
 DiskBoss
 DiskMax
 DiskTrix Ultimate Defrag
-DisplayFusion
 DivFix++
 DivX
 Dj MixStation
-DjVuReader
 DocX Viewer
 DoctorWeb
 DocuCom PDF
 Document Trace Remover
 Dolby Access
 Dollar Dash
-Dolphin Emulator
 Dome Keeper
 Don't Starve
 Donkey Kong Country
@@ -1158,7 +939,6 @@ DriverGenius
 DriverMax
 DriverPack Solution
 DriverRadarPro
-Dropbox
 DuckDuckGo Autofill Data & Search Engine Preferences
 DuckDuckGo Autoplay Preferences
 DuckDuckGo Bookmark Backups
@@ -1193,8 +973,6 @@ Dying Light
 Dyn Updater
 Dynalist Obsidian
 Dynamo
-EA App
-EA App Game Installers
 EA Games Battlefield 2042
 EA Games Battlefield 2042 Screenshots
 EA Games Battlefield 5
@@ -1214,7 +992,6 @@ EaseUS MobiSaver
 EaseUS Partition Master
 EaseUS ToDo Backup
 East-Tec Eraser
-Easy Anti-Cheat
 Easy CD-DA Extractor
 Easy Duplicate Finder
 EasyGPS
@@ -1252,7 +1029,6 @@ ElsterFormular
 Eltima SWF Player
 Eluktronics Bluetooth Device Firmware Update Tool
 Eluktronics Control Center
-EmEditor
 Email Address Collector
 EmailTray
 Empire Earth
@@ -1265,7 +1041,6 @@ Endless Space
 EnhanceMy XP/Vista/Se7en/8
 Enhanso
 Enpass
-Epic Games Launcher
 Epic Privacy Browser Autofill Data & Search Engine Preferences
 Epic Privacy Browser Autoplay Preferences
 Epic Privacy Browser Bookmark Backups
@@ -1285,7 +1060,6 @@ Epic Privacy Browser Storage Quota Manager
 Epic Privacy Browser Sync Data
 Epic Privacy Browser Telemetry
 Epic Privacy Browser Web Browsing History
-Epson
 Eraser
 Erosion
 EssentialPIM
@@ -1300,9 +1074,7 @@ EuroSYSTEMS SmartCut Pro
 Eusing Cleaner
 Eusing Free Registry Cleaner
 Eusing Launcher
-Evernote
 Everyday Genius: SquareLogic
-Everything
 Evince Document Viewer
 ExactFile
 ExamDiff Pro
@@ -1318,7 +1090,6 @@ Exportizer
 Express Photo Digital
 F-Secure
 F-Secure Password Manager
-FACEIT Client
 FAR Manager
 FBReader
 FCleaner
@@ -1326,11 +1097,9 @@ FEZ
 FFsplit
 FIGHTERStools
 FINAM Forex Terminal
-FL Studio
 FLEXnet
 FRSFileMgr
 FTL: Faster Than Light
-Facebook
 Facebook Messenger
 Faceprov
 Factorio
@@ -1352,7 +1121,6 @@ FileCleaner
 FileLocator Pro
 FileMind QuickFix
 FileSearchEX
-FileZilla
 Final Factory
 Find Junk Files
 Finders Keepers
@@ -1384,46 +1152,28 @@ FlashPeak SlimJet Telemetry
 FlashPeak SlimJet Web Browsing History
 Flashpoint Launcher
 FlipBooks
-Floorp Autocomplete History
-Floorp Autofill Data
-Floorp Bookmark Backups
-Floorp Bookmark Favicons
-Floorp Caches
-Floorp Privacy Sandbox
-Floorp Saved Usernames & Passwords
-Floorp Synced Tabs
-Floorp Web Browsing Session Backups
-Floorp Website Permissions
 FocusOn Image Viewer
 FocusOn Renamer
 FolderSecurityViewer
 FonePaw Data Recovery
 FontBase
-Foobar2000
 Ford Sync My iTunes
 ForgetBox
 Form Pilot Office
-Format Factory
 Fort Firewall
 Forte Agent
-Fortnite
 Forward Observer
 Fotoboeken
 Fotoworks XL
 Found: Free to Play
 Fox Digital Copy
-Foxit PDF Editor
-Foxit PhantomPDF
-Foxit Reader
 Fractal: Make Blooms Not War
 Franzis CutOut
 Fre:ac
 Free Blu-ray Ripper
-Free Download Manager
 Free Editor
 Free Hex Editor
 Free Image Editor
-Free Opener
 Free PDF XP
 Free Snipping Tool
 Free Viewer
@@ -1445,10 +1195,8 @@ GG
 GIGABYTE
 GIGABYTE ControlCenter
 GIGABYTE EasyTune6
-GIMP
 GMote
 GNU
-GOG Galaxy
 GRIME
 GS RichCopy 360
 GSpot
@@ -1464,7 +1212,6 @@ GameRanger
 GameSave Manager
 Gardens Inc. 2: The Road to Fame
 Gardenscapes
-Garena
 Garmin Express
 Garmin MapSource
 GarrysMod
@@ -1521,7 +1268,6 @@ Ghostbuster
 GigaTribe
 Gigantic
 Ginger
-GitHub Desktop
 Gizmo
 Glary Utilities
 Global Delight Technologies Boom 3D
@@ -1532,34 +1278,10 @@ Goalscape
 Goat Simulator
 Going Under
 GoldenCheetah
-Gom Player
 GoodSync
 Goodix Fingerprint Driver
-Google App
 Google Apps Sync
-Google Chrome Autofill Data & Search Engine Preferences
-Google Chrome Autoplay Preferences
-Google Chrome Bookmark Backups
-Google Chrome Bookmark Favicons
-Google Chrome Caches
-Google Chrome DRM Data
-Google Chrome Default App Handlers
-Google Chrome Download History
-Google Chrome Extension Cookies
-Google Chrome Pinned Tabs
-Google Chrome Privacy Sandbox
-Google Chrome Progressive Web Apps
-Google Chrome Saved Usernames & Passwords
-Google Chrome Security & Threat Detection
-Google Chrome Shopping Insights
 Google Chrome Storage Quota Manager
-Google Chrome Sync Data
-Google Chrome Telemetry
-Google Chrome Web Browsing History
-Google Drive
-Google Earth
-Google Quick Share
-Google Updater
 Gothic 3
 GradeKeeper
 Grand Theft Auto
@@ -1567,7 +1289,6 @@ Graphisoft BIMx
 Gratuitous Space Battles
 Green Ranch
 Greenfish Icon Editor Pro
-Greenshot
 GridinSoft Notepad
 Grim Tales: The Wishes CE
 GroupWise Messenger
@@ -1583,10 +1304,8 @@ HP
 HP Display Center
 HP Drive Key Boot Utility
 HP Guide
-HP HyperX NGENUITY
 HP Installation Files
 HP Jumpstart
-HP MediaSmart Photo
 HP Smart
 HP Support Assistant
 HP Update
@@ -1597,14 +1316,12 @@ Halite
 Halls of Torment
 Halo: Spartan Assault
 Hancom Office
-HandBrake
 Handle Regshot
 Handy Backup
 Happy Cloud
 Hard Disk Sentinel
 Hard Drive Inspector
 Hauppauge WinTV
-Hearthstone
 Hearts of Iron IV
 Heatsoft Handy File Tool
 Hedgewars
@@ -1630,7 +1347,6 @@ Helium Web Browsing History
 Heroes of Hammerwatch
 Heroes of a Broken Land
 Heroes of the Storm
-Heroic Games Launcher
 Hex Editor Neo
 Hex Workshop Hex Editor
 Hi-Rez Studios
@@ -1647,14 +1363,11 @@ Hostile Makeover
 HostsMan Backups
 HostsMan HostsServer
 Hotline Miami
-Hotspot Shield
 Hover Desk
 Huawei
 Huawei Hisuite
 Hue Sync
-Hulu
 Hulubulu Advanced Renamer
-Humble App
 Huru Beach Party
 HxD Hexeditor
 HyperSnap
@@ -1697,7 +1410,6 @@ IdeaSoft Scrapbooks Plus 1.0
 ImTOO Video Converter Ultimate
 ImTOO iPad Video Converter
 ImageDupeless
-ImageGlass
 ImagePrinter Pro
 ImageRanger
 ImgBurn
@@ -1705,33 +1417,21 @@ Immersity
 Immunet
 Imperator Rome
 Infinity Engine
-Infix PDF Editor
 Infonautics File Date Corrector
 InfraRecorder
 Ingit MapGPS
 Injector DLL
-InkScape
-InnoExtractor
 InnoTab
 Inpaint
 InstEd
 InstallShield
 Instant Dungeon!
 Intel
-Intel Application Optimization
 Intel Driver & Support Assistant
-Intel Extreme Tuning Utility
 Intel Graphics Command Center
 Intel Graphics Driver
-Intel Graphics Software
-Intel NPU Driver
-Intel Processor Diagnostic Tool
-Intel Shader Cache
 Intel System Usage Report Service
 Intel Thunderbolt Control Center
-Intel Unison
-Intel Update Manager
-Intel Wireless Wi-Fi Drivers
 Inter-Tel Device
 Internet Business Promoter
 Internet Download Manager
@@ -1763,7 +1463,6 @@ Iridium Telemetry
 Iridium Web Browsing History
 IsoBuster
 It Takes Two
-JDownloader
 JDownloader Backups
 JOSM
 JRecoverer Software
@@ -1797,9 +1496,6 @@ Javelin PDF Reader
 Jellyfin Media Player
 Jet Downloader
 JetBrains dotPeek v1.1
-Jetbrains IntelliJ IDEA
-Jetbrains Pycharm
-Jetbrains WebStorm
 Jetico Personal Firewall
 Jitsi
 Jitsi Chat/File History
@@ -1813,7 +1509,6 @@ Just Manager
 K-Lite Codec Pack
 KDE
 KMS Emulator
-Kakao Talk
 Kalypso Launcher
 Kamo
 KarenWare Hasher
@@ -1837,25 +1532,19 @@ KlokworkTeamConsole
 KoPlayer
 Kobo Desktop
 Kodak
-Kodi
 Koffix Blocker
 Koinonein Bittorrent Client
 KoolPlaya
-Krita
 L0pht AntiSniff
 L0phtCrack
 LBRY
-LDPlayer
 LEGO Universe
 LG ODD Auto Firmware Update
 LG PC Suite
 LG Software Innovations 1Click DVD Copy Pro
-LINE Messenger
 LINE Messenger Plugin
 Lantern
-Larian Launcher
 Last.FM
-LastPass
 Launchy
 Lavender's Botanicals
 Layers of Fear
@@ -1866,7 +1555,6 @@ Leapfrog Connect
 Leawo Blu-ray Ripper
 Leawo Prof. Media
 Leawo Video Converter
-Legacy Games Launcher
 Legends of Amberland
 LeiaSR SDK
 Leica Cyclone
@@ -1879,47 +1567,17 @@ Lexmark Inkjet
 Lexmark Photo Editor
 Lexware
 LibreCAD
-LibreOffice
-LibreWolf Autocomplete History
-LibreWolf Autofill Data
-LibreWolf Bookmark Backups
-LibreWolf Bookmark Favicons
-LibreWolf Caches
-LibreWolf Privacy Sandbox
-LibreWolf Saved Usernames & Passwords
-LibreWolf Synced Tabs
-LibreWolf Web Browsing Session Backups
-LibreWolf Website Permissions
 LightScribe
-LightShot
-Lightworks
 Lili: Child of Geos - Complete Edition
 LimePro
 LimeWire
 LinkAlyzer
-Listary
 Loadout
 Locate32
 LockHunter
 LogMeIn Hamachi
-Logitech ASTRO C40 TR Configuration Software
 Logitech Alert Commander
-Logitech Astro Command Center
-Logitech Capture
-Logitech Firmware Update Tool
-Logitech G HUB
-Logitech G HUB - Window Size/Location
-Logitech Gaming Software
-Logitech Harmony
-Logitech Logi Bolt
-Logitech Logi Tune
 Logitech LogiOptions
-Logitech LogiOptions+
-Logitech MIXLINE
-Logitech Presentation
-Logitech SetPoint
-Logitech Streamlabs Desktop
-Logitech Unifying Software
 Lost Photos
 Luck be a Landlord
 Lunascape Phoebe Bookmark Favicons
@@ -1941,14 +1599,10 @@ MAGIX Vegas Pro
 MAGIX Video Easy TERRATEC Edition
 MAGIX Video Pro
 MAL Updater
-MATLAB
 MAXQDA Reader
 MBBSoftware Audio Control
-MEGAsync
-MEmu Android Emulator
 MKJogo MKLOL
 MKS_Vir Skaner Online
-MKVToolNix GUI
 MMOUI Minion
 MP3Gain
 MP3Gain StartUp
@@ -1956,7 +1610,6 @@ MP3jam
 MPEG Audio Collection
 MPK mini Software Manager
 MPlayer
-MSI Afterburner
 MTA: San Andreas
 MTA: San Andreas Config/Login Data
 MTA: San Andreas Dedicated Server
@@ -1969,17 +1622,13 @@ MagicTweak Magic Utilities
 Magicka
 Magicka 2
 MailWasher Pro
-Mailbird
 MakeHuman
-Malwarebytes
 ManiaPlanet
 ManiacTools Music Duplicate
 ManiacTools mp3Tag Pro
-ManyCam
 Marine Sharpshooter 3
 Mass Effect
 MassTube
-Master PDF Editor
 Mavis Beacon
 Max Recorder
 Maxprog iCash
@@ -2012,7 +1661,6 @@ Media Jukebox
 Mediachance UtraSnap Pro
 Melbits World
 Melodics
-Meltytech Shotcut
 Memeo
 MemoMaster 5
 MemoQ
@@ -2034,7 +1682,6 @@ Metadata Analyzer
 Metamorphose
 Metapad
 Metin2
-MiKTeX
 MiTeC DFM Editor
 MiTeC HexEditor
 MiTeC INI Editor
@@ -2053,91 +1700,30 @@ Microsoft Azure VPN Client
 Microsoft Bing Dynamic
 Microsoft Clipchamp
 Microsoft Company Portal
-Microsoft Copilot
 Microsoft Dependency Walker
 Microsoft Deployment Toolkit
 Microsoft Diagnostics and Recovery Toolkit
 Microsoft DirectX
-Microsoft DirectX Shader Cache
-Microsoft Edge Autofill Data & Search Engine Preferences
-Microsoft Edge Autoplay Preferences
-Microsoft Edge Bookmark Backups
-Microsoft Edge Bookmark Favicons
-Microsoft Edge Caches
-Microsoft Edge DRM Data
-Microsoft Edge Default App Handlers
-Microsoft Edge Download History
-Microsoft Edge Extension Cookies
 Microsoft Edge PDF Restore Data
-Microsoft Edge Pinned Tabs
-Microsoft Edge Privacy Sandbox
-Microsoft Edge Progressive Web Apps
-Microsoft Edge Saved Usernames & Passwords
-Microsoft Edge Security & Threat Detection
-Microsoft Edge Shopping Insights
 Microsoft Edge Storage Quota Manager
-Microsoft Edge Sync Data
-Microsoft Edge Telemetry
-Microsoft Edge Web Browsing History
 Microsoft Expression Encoder
 Microsoft Expression Web
 Microsoft Flight Simulator X
 Microsoft Garage Mouse Without Borders
-Microsoft HTML Help
 Microsoft Journal
-Microsoft Management Console
 Microsoft Message Analyzer
 Microsoft Messaging
 Microsoft Mixed Reality Link
 Microsoft Mixed Reality Portal
 Microsoft Mobile Plans
-Microsoft Movies & TV
-Microsoft News
-Microsoft NuGet Package Cache
-Microsoft Office
 Microsoft Office Unsaved Files
 Microsoft OneDrive
 Microsoft Orca
-Microsoft Outlook
 Microsoft Paint 3D
 Microsoft People
 Microsoft Phone Link
-Microsoft PlayReady
 Microsoft Power Automate
-Microsoft PowerToys
-Microsoft PowerToys Advanced Paste
-Microsoft PowerToys Always On Top
-Microsoft PowerToys Awake
-Microsoft PowerToys Color Picker
-Microsoft PowerToys Command Not Found
-Microsoft PowerToys Command Palette
-Microsoft PowerToys Crop And Lock
-Microsoft PowerToys Environment Variables
-Microsoft PowerToys Fancy Zones
-Microsoft PowerToys File Explorer Add-ons
-Microsoft PowerToys File Locksmith
-Microsoft PowerToys Hosts File Editor
-Microsoft PowerToys Image Resizer
-Microsoft PowerToys Keyboard Manager
-Microsoft PowerToys Light Switch
-Microsoft PowerToys Mouse Utilities
-Microsoft PowerToys Mouse Without Borders
-Microsoft PowerToys New+
-Microsoft PowerToys Peek
-Microsoft PowerToys PowerRename
-Microsoft PowerToys Quick Accent
-Microsoft PowerToys Registry Preview
-Microsoft PowerToys Run
-Microsoft PowerToys Screen Ruler
-Microsoft PowerToys Settings
-Microsoft PowerToys Shortcut Guide
-Microsoft PowerToys Text Extractor
-Microsoft PowerToys Workspaces
-Microsoft PowerToys ZoomIt
 Microsoft Print 3D
-Microsoft Project 2010
-Microsoft Robocopy GUI
-Microsoft SQL Server
 Microsoft Small Basic
 Microsoft Solitaire Collection
 Microsoft Sticky Notes
@@ -2145,15 +1731,9 @@ Microsoft Store
 Microsoft Support and Recovery Assistant
 Microsoft Surface
 Microsoft Sway
-Microsoft Teams
 Microsoft Tips
 Microsoft To Do
 Microsoft Ultimate Word Games
-Microsoft VS Code
-Microsoft Visio
-Microsoft Visual Studio Backups
-Microsoft Visual Studio Installation Packages
-Microsoft Web Platform Installer
 Microsoft Whiteboard
 Microsoft Works Suite 2006
 Microsoft XML Notepad
@@ -2177,7 +1757,6 @@ MindGems Fast Duplicate File Finder
 MindGems Folder Size
 MindGems Visual Similarity Duplicate Image Finder
 MindManager
-Minecraft
 MiniTool Partition Wizard
 MiniTool ShadowMaker
 Miranda IM Chat Logs
@@ -2187,7 +1766,6 @@ Mirrors Edge Catalyst Backup
 MixMeister
 Mixed In Key
 Mixilab Animotica
-Mixxx
 Mobogenie
 ModelPort Object Importer for ArchiCAD
 Molotov.tv
@@ -2203,24 +1781,12 @@ Motherboard Monitor 5
 Motorola Device Manager
 Mount & Blade
 Mousotron
-Movavi
 Movavi Photo Editor
 Movavi Screen Recorder
 Movavi Video Converter
 Movavi Video Editor
 Movavi Video Suite
-Mozilla Firefox Autocomplete History
-Mozilla Firefox Autofill Data
-Mozilla Firefox Bookmark Backups
-Mozilla Firefox Bookmark Favicons
-Mozilla Firefox Caches
-Mozilla Firefox Privacy Sandbox
-Mozilla Firefox Saved Usernames & Passwords
-Mozilla Firefox Synced Tabs
-Mozilla Firefox Web Browsing Session Backups
-Mozilla Firefox Website Permissions
 Mp3Rocket
-Mp3tag
 MrSafe
 Mth Degree Samsung TV Discovery Tool
 Mullvad Autocomplete History
@@ -2231,7 +1797,6 @@ Mullvad Caches
 Mullvad Privacy Sandbox
 Mullvad Saved Usernames & Passwords
 Mullvad Synced Tabs
-Mullvad VPN
 Mullvad Web Browsing Session Backups
 Mullvad Website Permissions
 Multi Commander
@@ -2241,7 +1806,6 @@ MultiHasher
 MultiView Inpaint
 Murder, She Wrote
 Muse Group Muse Hub
-MuseScore
 MusicBee
 My Family Tree
 My Horse and Me
@@ -2256,7 +1820,6 @@ MyNextbase Player
 MyPC Backup
 MyPhoneExplorer
 MySMS
-MySQL Workbench
 MyToolkit
 MyWinLocker
 Mypal Autocomplete History
@@ -2270,25 +1833,7 @@ Mypal Synced Tabs
 Mypal Web Browsing Session Backups
 Mypal Website Permissions
 Myst
-NAVER Whale Autofill Data & Search Engine Preferences
-NAVER Whale Autoplay Preferences
-NAVER Whale Bookmark Backups
-NAVER Whale Bookmark Favicons
-NAVER Whale Caches
-NAVER Whale DRM Data
-NAVER Whale Default App Handlers
-NAVER Whale Download History
-NAVER Whale Extension Cookies
-NAVER Whale Pinned Tabs
-NAVER Whale Privacy Sandbox
-NAVER Whale Progressive Web Apps
-NAVER Whale Saved Usernames & Passwords
-NAVER Whale Security & Threat Detection
-NAVER Whale Shopping Insights
 NAVER Whale Storage Quota Manager
-NAVER Whale Sync Data
-NAVER Whale Telemetry
-NAVER Whale Web Browsing History
 NCH Software BroadWave Streaming Audio
 NCH Software Express Burn
 NCH Software Express Points
@@ -2311,19 +1856,9 @@ NETGEAR Genie
 NSIS
 NT Registry Optimizer
 NTI Backup Now
-NVIDIA App
-NVIDIA Broadcast
 NVIDIA Control Panel
 NVIDIA ForceWare
-NVIDIA FrameView
-NVIDIA G-Assist
-NVIDIA Geforce Experience
-NVIDIA Graphics Drivers
 NVIDIA Image Comparison Analysis Tool
-NVIDIA Omniverse
-NVIDIA Overlay
-NVIDIA Shader Cache
-NVIDIA Update Files
 Nahimic Companion
 Nancy Drew: The Secret of Shadow Ranch
 Nanjing Swansoft SSCNC Simulator
@@ -2338,7 +1873,6 @@ Nero TuneItUp
 NesterJ
 Net-Peeker
 Net2Printer RDP
-NetBeans IDE
 NetLimiter
 NetSurf Browser
 NetUtils WNetStat
@@ -2347,9 +1881,7 @@ NetworkActiv AUTAPF
 Neverwinter
 New Yankee in Santa's Service
 Newsleecher
-Nexon Launcher
 NextSecurity GetKey
-Nextcloud
 Nextup TextAloud
 Nexus Mod Manager
 Nexus Mods App
@@ -2360,14 +1892,12 @@ Nikon ViewNX 2 Pic Viewer
 NirSoft AddrView
 NirSoft RegScanner
 NirSoft RegistryChangesView
-Nitro PDF Reader
 Nitrous Backups
 No-IP DUC
 NoBot
 NodeSoft FileVer
 Noise Blocker
 Noise Engineering
-NordVPN
 Norman Malware Cleaner
 Norman Security Suite
 Norton
@@ -2413,12 +1943,9 @@ Norton Secure Browser Telemetry
 Norton Secure Browser Web Browsing History
 Norton Secure VPN
 Norton Utilities
-Notepad++
 Notepad++ - Backups & Unsaved Files
 Notepad++ - Session
-Notion
 NowSmart Cut
-Nox
 Npcap Loopback Adapter
 Nuance Dragon Natually Speaking 12
 Nuclear Dawn Cache
@@ -2429,7 +1956,6 @@ Nuclear Dawn SK Gamemode
 Nuclear Dawn Tutorials
 O&O Defrag
 O&O SafeErase
-OBS Studio
 OE Classic
 OEM Logs
 OSO Update
@@ -2438,7 +1964,6 @@ OcenAudio
 Oculus
 Off-Road Drive
 Office Password Recovery
-Okular
 OmniTracker
 One More Multiverse
 OneSafe PC Cleaner
@@ -2453,52 +1978,11 @@ Open-Shell
 OpenCloner Blue-Cloner
 OpenDNS Updater
 OpenFire
-OpenOffice.org
 OpenRA
 OpenRGB
-OpenShot
-OpenVPN
-Opera Autofill Data & Search Engine Preferences
-Opera Autoplay Preferences
-Opera Bookmark Backups
-Opera Bookmark Favicons
-Opera Caches
-Opera DRM Data
-Opera Default App Handlers
-Opera Download History
-Opera Extension Cookies
-Opera GX Autofill Data & Search Engine Preferences
-Opera GX Autoplay Preferences
-Opera GX Bookmark Backups
-Opera GX Bookmark Favicons
-Opera GX Caches
-Opera GX DRM Data
-Opera GX Default App Handlers
-Opera GX Download History
-Opera GX Extension Cookies
-Opera GX Preferences Backups
-Opera GX Privacy Sandbox
-Opera GX Progressive Web Apps
-Opera GX Saved Usernames & Passwords
-Opera GX Security & Threat Detection
-Opera GX Shopping Insights
 Opera GX Storage Quota Manager
-Opera GX Sync Data
-Opera GX Telemetry
-Opera GX Web Browsing History
-Opera Preferences Backups
-Opera Privacy Sandbox
-Opera Progressive Web Apps
-Opera Saved Usernames & Passwords
-Opera Security & Threat Detection
-Opera Shopping Insights
 Opera Storage Quota Manager
-Opera Sync Data
-Opera Telemetry
-Opera Web Browsing History
 OptimumLink
-Oracle Java
-Oracle VirtualBox
 Osmos
 Outer Wilds
 Outer Wilds Mod Manager
@@ -2512,24 +1996,17 @@ PC Optimizer Pro
 PC TechZone Merlin InstantFeedback
 PC Trek Advanced Password Recovery Suite
 PCMark 10
-PCSX2
 PCWinBooster
 PDF Annotator
 PDF Architect
 PDF Editor 4
 PDF Explorer
-PDF-XChange
-PDF24 Creator
-PDFCreator
 PDFStreamDumper
 PDFill PDF Tools
-PDFsam
 PE Module Explorer
-PHPStorm
 PKZip
 PPTX Repair Kit
 PS3 Media Server
-PSPad
 PSoC Designer 5.4
 PUBG Lite
 Pacific Storm
@@ -2537,16 +2014,6 @@ PageTech PCLReader
 Painkiller Hell & Damnation
 Paint Shop Pro
 PaintTool SAI
-Pale Moon Autocomplete History
-Pale Moon Autofill Data
-Pale Moon Bookmark Backups
-Pale Moon Bookmark Favicons
-Pale Moon Caches
-Pale Moon Privacy Sandbox
-Pale Moon Saved Usernames & Passwords
-Pale Moon Synced Tabs
-Pale Moon Web Browsing Session Backups
-Pale Moon Website Permissions
 Palia
 Panasonic HD Writer
 Panda Antivirus
@@ -2562,7 +2029,6 @@ Passware Encryption Analyzer
 Passware Search Index Examiner
 Patch My PC
 Patch Quest
-Path of Exile
 PeaZip
 Peerblock
 Pegasus Mail
@@ -2590,7 +2056,6 @@ PicView
 PictoQuest
 PictureTrail Photo Editor
 Pictus
-Pidgin
 Pidgin Chat Logs
 Pinnacle Studio
 Pioneer Rekordbox
@@ -2603,9 +2068,7 @@ Planet Horse
 Planets Under Attack
 Plantronics Spokes
 Plants vs. Zombies
-Plarium Play
 PlayFirst Games
-Plex
 Plex Media Server
 PlumChoice Quick Connect
 Plus500
@@ -2623,11 +2086,7 @@ Porcunipine
 PortForward.com PortChecker
 PortScan & Stuff
 Portfolio Performance
-PostBox
-Postman
-PotPlayer
 PowerENGAGE
-PowerISO
 PowerPoint Repair Toolbox
 PowerTerm WebConnect DeskView
 PowerZip
@@ -2638,13 +2097,11 @@ Prince of Persia
 Prison Architect
 PrivaZer
 PrivacyRoot Wipe
-Private Internet Access VPN
 Privoxy
 Pro PC Cleaner
 ProDiscover
 ProFantasy Software CC3 View
 Procaster
-Process Hacker
 ProcessLasso
 Processing
 ProgDVB
@@ -2652,12 +2109,8 @@ Programmer's Notepad
 Project64
 PropertyList Editor
 Proteus
-Proton Mail
-Proton Mail-bridge
-Proton VPN
 Psi
 Psi Chat Logs
-PuTTY
 PunkBuster
 Puran Defrag
 Puran Delete Empty Folders
@@ -2667,7 +2120,6 @@ PureRa
 Puritan File Destroyer Elite
 Pushbullet
 PySol Fan Club edition
-Python
 QQBrowser Autofill Data & Search Engine Preferences
 QQBrowser Autoplay Preferences
 QQBrowser Bookmark Backups
@@ -2697,7 +2149,6 @@ Quest3D
 QuickDic
 QuickFind Autoplay Repair
 QuickPAR
-QuickTime Player
 Quicken WillMaker Plus
 Qurb4
 QwertyLab RunAsSystem
@@ -2713,7 +2164,6 @@ Radialix 2
 RadioBOSS
 Rage
 Rainlendar 2
-Rainmeter
 Ranch Rush
 Raspberry Pi Imager
 Rayman Legends
@@ -2770,8 +2220,6 @@ Riding Star 3
 Rift of the NecroDancer
 RimWorld
 Ring Central
-Riot Client
-Riot Vanguard
 Rise Of Legends
 Rise of Nations
 Rise of the Tomb Raider
@@ -2781,13 +2229,10 @@ Riverbed AirPcap
 Rkill
 RoGlass
 Roadkil's Unstoppable Copier
-Roblox
 RoboBasket3
 Roccat Swarm
 Rochard
 Rock of Ages
-Rocket League
-Rockstar Games Launcher
 Roland Cloud Manager
 RollBack Rx
 Romain Petges Attribute Changer
@@ -2796,14 +2241,12 @@ Roxio
 Roxio Creator Pro
 RssBandit
 RuTracker Proxy
-Rust
 SABnzbd
 SAM Broadcaster
 SBCleaner
 SBMAV Disk Cleaner
 SIMS RACER
 SIP Workbench VoIP Protocol Analyzer
-SMPlayer
 SOMA
 SPlayer
 SQL Anywhere 11
@@ -2818,61 +2261,23 @@ Safe Watch
 Sage ACT!
 Sage Simply Accounting
 SageThumbs
-Samsung Air Command
-Samsung Bixby
-Samsung Cloud
-Samsung Device Care
-Samsung Display Manager
-Samsung Find
-Samsung Flow
-Samsung Galaxy Book Settings
-Samsung Galaxy Book Smart Switch
-Samsung Galaxy Buds
 Samsung Gallery
 Samsung Game Link
 Samsung HMD Odyssey Control
 Samsung HMD Odyssey Experience
 Samsung HMD Odyssey Home
-Samsung Internet Autofill Data & Search Engine Preferences
-Samsung Internet Autoplay Preferences
-Samsung Internet Bookmark Backups
-Samsung Internet Bookmark Favicons
-Samsung Internet Caches
-Samsung Internet DRM Data
-Samsung Internet Default App Handlers
-Samsung Internet Download History
-Samsung Internet Extension Cookies
-Samsung Internet Pinned Tabs
-Samsung Internet Privacy Sandbox
-Samsung Internet Progressive Web Apps
-Samsung Internet Saved Usernames & Passwords
-Samsung Internet Security & Threat Detection
-Samsung Internet Shopping Insights
 Samsung Internet Storage Quota Manager
-Samsung Internet Sync Data
-Samsung Internet Telemetry
-Samsung Internet Web Browsing History
 Samsung Kies
 Samsung Knox Matrix
-Samsung Link Sharing
 Samsung Live Wallpaper
 Samsung MSSCS
 Samsung Magician
 Samsung Notes
 Samsung Odyssey 3D Hub
-Samsung PENUP
-Samsung Parental Controls
-Samsung Pass
-Samsung Phone
 Samsung Printer Experience
-Samsung Private Share
 Samsung Quick Search
-Samsung Quick Share
-Samsung Recovery
 Samsung Screen Recorder
 Samsung Search
-Samsung Second Screen
-Samsung Settings
 Samsung Smart Switch
 Samsung Software Upgrade Assistant
 Samsung Studio
@@ -2890,7 +2295,6 @@ ScanSnap
 Scooter Software Beyond Compare
 Screenpresso
 Scribus
-Scrivener
 ScummVM
 SdfBrowser
 SeaMonkey Autocomplete History
@@ -2931,7 +2335,6 @@ Serato DJ
 Serious Sam
 ServeToMe
 Serviio
-ShareX
 Shareaza
 Shatter
 Shattered Horizon
@@ -2985,17 +2388,14 @@ Sigma Sync Data
 Sigma Telemetry
 Sigma Web Browsing History
 SignKorea
-Signal Messenger
 Silent Hunter III
 Silhouette Studio
 SimCity 4
 SimCity Societies
 Similarity
 Sins of a Solar Empire Rebellion
-SketchUp Make
 Sky Go
 Skyrim Script Extender
-Slack
 Sleeping Dogs
 Sleipnir Autofill Data & Search Engine Preferences
 Sleipnir Autoplay Preferences
@@ -3018,7 +2418,6 @@ Sleipnir Telemetry
 Sleipnir Web Browsing History
 Sleipnir Web Browsing Session Backups
 Slender: The Arrival
-Slim PDF Reader
 Smart Explorer
 Smart Install Maker
 Smart PDF Creator Pro
@@ -3034,7 +2433,6 @@ Snuggle Truck
 Sobees
 Sobolsoft Remove Metadata In Multiple Files Software
 SocialFolders
-Soda PDF
 Soda Player
 Soft Organizer
 SoftCDN YouTube Downloader
@@ -3085,7 +2483,6 @@ SpongeBob Diner Dash
 Spooky Mall
 SporTV
 Spotflux
-Spotify - Downloaded Songs
 Spoutcraft
 Sprint Hero RUU
 SpyHunter
@@ -3113,9 +2510,6 @@ Stardock Start11
 Start Menu Reviver
 Startup Panic
 Staxel
-Steam
-Steam Games
-Steam Packages
 SteamWorld Dig
 SteamWorld Dig 2
 Steed
@@ -3129,14 +2523,11 @@ SterJo NetStalker
 Stranded Deep
 Stranglehold
 Stream-Cloner
-Stremio
 Stronghold Crusader
 StudioLine Photo Basic
 SubiT
-Sublime Text Backups
 Sublime Text Session
 Success Story
-SumatraPDF
 Sundered
 SuniSoft Registry Clean Expert
 SuperEasy Software Driver Updater
@@ -3175,18 +2566,12 @@ SyncBackFree
 SyncTrayzor
 Synchronize It!
 Syncovery
-Syncthing
 Synergy
 Synthesia
 SysTools AD Browser
 SysTools PDF Unlocker
 SysTracer
-Sysinternals DebugView
-Sysinternals Process Explorer
-Sysinternals Process Monitor
-Sysinternals VMMap
 Sysinternals ZoomIt
-System Driver Installation Files
 System Explorer
 System Mechanic
 System Tray Cleaner
@@ -3202,7 +2587,6 @@ TEdit
 TGCM
 TGRMN Software Bulk Rename Utility
 TI SmartView
-TIDAL
 TK-Data
 TP-Link
 TV-Browser
@@ -3215,14 +2599,10 @@ Team Fortress 2
 TeamLink
 TeamSpeak 3
 TeamSpeak 3 Chats
-TeamViewer
 TechSmith DubIt
-Technic Launcher
 Technic Launcher Backups
 Teeworlds
 Teeworlds Downloads/Maps
-Telegram Desktop
-Telerik Fiddler Everywhere
 Tencent AndroidServer
 Tencent QQ
 Tencent WeChat
@@ -3277,16 +2657,6 @@ Thorium Sync Data
 Thorium Telemetry
 Thorium Web Browsing History
 ThumbsPlus
-Thunderbird Autocomplete History
-Thunderbird Autofill Data
-Thunderbird Bookmark Backups
-Thunderbird Bookmark Favicons
-Thunderbird Caches
-Thunderbird Privacy Sandbox
-Thunderbird Saved Usernames & Passwords
-Thunderbird Synced Tabs
-Thunderbird Web Browsing Session Backups
-Thunderbird Website Permissions
 TightVNC
 TikiOne Steam Cleaner
 Time Adjuster
@@ -3312,8 +2682,6 @@ Toolbar Cleaner
 Toolwiz Care
 Toontown Rewritten
 TopStyle 5
-Topaz Photo AI
-Topaz Video AI
 Torchlight
 Torrent Search
 TortoiseHg
@@ -3322,7 +2690,6 @@ Toshiba BluetoothStack
 Toshiba Book Place
 Toshiba FlashCards
 Toshiba PC Diagnostic Tool Utility
-Total Commander
 Total Recorder
 Total Registry
 Total Uninstall
@@ -3350,7 +2717,6 @@ Turnip Boy Commits Tax Evasion
 TweakNow PowerPack Backups
 Tweaking.com Windows Repair
 Twinkle Tray
-Twitch
 Twitter
 Two Worlds Epic Edition
 Tzip
@@ -3401,7 +2767,6 @@ Ulaa Telemetry
 Ulaa Web Browsing History
 UltraCompare
 UltraDefrag
-UltraEdit
 UltraISO
 Ultratron
 UnHackMe
@@ -3411,7 +2776,6 @@ Unicenta Open POS
 Unified Remote
 Unigine Heaven DX11 Benchmark
 Uninstall Tool
-Universal Extractor
 Universal Viewer
 Universe Sandbox
 Unlocker
@@ -3424,7 +2788,6 @@ V-Ray
 VCW VicMan's Photo Editor
 VDownloader
 VHD Attach
-VLC Media Player
 VMware Personal Desktop Virtualization
 VNCViewer
 VS Logon Screen Customizer
@@ -3448,41 +2811,19 @@ VideoGet
 VideoMach
 Videoder
 Vidmore Screen Recorder
-Vim
 Vindictus
 Violett
 VirtuaWin
 Virtual Clone Drive
-VirtualDJ
-VirtualDJ Tracklist
 VirtualDub
 VirtualDubMod
 VirtualFDD
 Visual Watermark
 Vit Registry Fix
-Vivaldi Autofill Data & Search Engine Preferences
-Vivaldi Autoplay Preferences
-Vivaldi Bookmark Backups
-Vivaldi Bookmark Favicons
-Vivaldi Caches
-Vivaldi DRM Data
-Vivaldi Default App Handlers
-Vivaldi Download History
-Vivaldi Extension Cookies
-Vivaldi Pinned Tabs
-Vivaldi Privacy Sandbox
-Vivaldi Progressive Web Apps
-Vivaldi Saved Usernames & Passwords
-Vivaldi Security & Threat Detection
-Vivaldi Shopping Insights
 Vivaldi Storage Quota Manager
-Vivaldi Sync Data
-Vivaldi Telemetry
-Vivaldi Web Browsing History
 Vizzed Retro Game Room
 Vodafone
 VoiCenter
-VoipBuster
 Volkswagen DiscoverCare
 Vortex
 VueScan
@@ -3499,16 +2840,6 @@ Warframe
 Wargaming.net GameCenter
 Wargaming.net World of Tanks
 Warhammer
-Waterfox Autocomplete History
-Waterfox Autofill Data
-Waterfox Bookmark Backups
-Waterfox Bookmark Favicons
-Waterfox Caches
-Waterfox Privacy Sandbox
-Waterfox Saved Usernames & Passwords
-Waterfox Synced Tabs
-Waterfox Web Browsing Session Backups
-Waterfox Website Permissions
 Watto Studios Game Extractor
 Wave Systems Corp
 Wavebox Autofill Data & Search Engine Preferences
@@ -3534,13 +2865,11 @@ Waves Audio
 Wavosaur
 Weather Watcher Live
 WebP Codec
-WebTorrent
 Webroot SecureAnywhere
 West of Loathing
 Western Digital Dashboard
 Western Digital SmartWare
 WhatPulse
-WhatsApp
 Who Pressed Mute On Uncle Marcus
 Who's On My WiFi
 Whoer VPN
@@ -3552,13 +2881,10 @@ WinAce
 WinCHM
 WinDjView
 WinGate Proxy Server
-WinHTTrack
 WinHasher
 WinImage
-WinMerge
 WinMount
 WinPcap
-WinRAR
 WinRemote
 WinSetupFromUSB
 WinSysClean
@@ -3568,66 +2894,33 @@ WinTools.net
 WinX DVD Author
 WinX DVD Ripper Platinum
 WinX YouTube Downloader
-WinZip
 WinZip Privacy Protector
 WinZip Registry Optimizer
 Winaero Tweaker
 Winamp
-Winamp Current Playlist
-Winamp Playlist Undo Plug-in
 Windows 7 Manager
-Windows AutoPlay Devices
-Windows CD Burning Queue
 Windows Calculator
 Windows Camera
 Windows Clock
 Windows Credential Manager Saved Credentials
-Windows Cryptographic Services
-Windows Device Manager
-Windows Event Viewer
 Windows Feedback Hub
 Windows File Manager
-Windows Game Statistics
 Windows Get Help
 Windows Grep
-Windows Image Acquisition
-Windows Installer
 Windows Language Libraries
 Windows Lock Screen
 Windows Mail
 Windows Mail and Calendar
 Windows Media Extensions
-Windows Media Player
 Windows Metafile Viewer
-Windows Notifications
-Windows Package Manager
 Windows Password Reset Audit
 Windows Photo Gallery
-Windows Photo Viewer
-Windows Photos
-Windows Power Efficiency Diagnostics
-Windows PowerShell
-Windows Printing
-Windows Program Compatibility Assistant
-Windows Recent Wallpaper Locations
-Windows Registry Editor
 Windows Remote Desktop Saved Connections
-Windows Retail Demo
 Windows Scan
-Windows Search
-Windows Settings
-Windows Shell - Folder/Dialog Box View Settings
-Windows Shell - Theme Colors History
-Windows Signature Verification
-Windows Snipping Tool
 Windows Start Menu
 Windows System Assessment Tool
-Windows Task Scheduler
-Windows Update
 Windows Voice Recorder
-Windows Volume Mixer
 Windows Widgets
-Windscribe VPN
 Winemaker Extraordinaire
 Winget-AutoUpdate
 Winsome Technologies File Renamer
@@ -3640,9 +2933,7 @@ Winsome Technologies PDF to Image Converter
 Winsome Technologies Stamp And Number Pro
 Winsome Technologies TIFF PDF Counter
 Winsome Technologies TIFF Splitter
-Wire
 Wirecast
-Wireshark
 Wise Care 365
 Wise Video/YouTube Downloader
 WiseVector StopX
@@ -3652,12 +2943,10 @@ WolfQuest
 Wolfenstein: MP
 Wondershare
 Wondershare AllMyTube
-Wondershare DVD Creator
 Wondershare Dr.Fone
 Wondershare Filmora
 Wondershare Helper Compact
 Wondershare MobileGo
-Wondershare PDF Editor
 Wondershare Recoverit
 Wondershare Repairit
 Wondershare SafeEraser
@@ -3686,29 +2975,14 @@ Xerox Printer Driver
 Xiaomi
 Xilisoft AVI to DVD Converter
 Xilisoft Video Converter
-XnView
 Xplorer2
 Xsplit
 XviD
 YACReader
-Yandex Autofill Data & Search Engine Preferences
-Yandex Autoplay Preferences
-Yandex Bookmark Backups
-Yandex Bookmark Favicons
 Yandex Caches
 Yandex DRM Data
-Yandex Default App Handlers
-Yandex Download History
-Yandex Extension Cookies
 Yandex NeuroEdit
-Yandex Pinned Tabs
-Yandex Privacy Sandbox
-Yandex Progressive Web Apps
-Yandex Saved Usernames & Passwords
-Yandex Security & Threat Detection
-Yandex Shopping Insights
 Yandex Storage Quota Manager
-Yandex Sync Data
 Yandex Telemetry
 Yandex Web Browsing History
 YouTube-DL
@@ -3716,22 +2990,10 @@ YouTubeByClick
 Z-VSScopy
 ZX32 ZX Spectrum Emulator
 Zemana AntiMalware
-Zen Autocomplete History
-Zen Autofill Data
-Zen Bookmark Backups
-Zen Bookmark Favicons
-Zen Caches
-Zen Privacy Sandbox
-Zen Saved Usernames & Passwords
-Zen Synced Tabs
-Zen Web Browsing Session Backups
-Zen Website Permissions
 Zend Studio
-ZipGenius
 ZoneAlarm Internet
 ZoneIDTrimmer
 Zoner Photo Studio
-Zoom
 Zoosk
 Zynga Games
 aTube Catcher
@@ -3741,7 +3003,6 @@ cFosSpeed
 dBpoweramp
 dupeGuru
 dvdcss
-eM Client
 eMule
 eSignaDesktop
 eSobi
@@ -3779,22 +3040,17 @@ jv16 PowerTools
 jv16 PowerTools Backups
 jv16 RegCleaner
 mIRC Chat Logs
-mRemoteNG
-mpv
 nLite
 nProtect Online Security
 osu!
-pgAdmin
 phase-6
 priPrinter
 privacy.sexy
-qBittorrent
 qutIM
 qutIM Chat History
 rocksdanister Lively Wallpaper
 rtmpGUI
 uTorrent
-uTorrent Web
 wherewhere App Installer (Mobile)
 winLAME
 wufuc

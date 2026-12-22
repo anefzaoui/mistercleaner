@@ -13,7 +13,7 @@ backup = loses: aMule's spare copy of its list of users goes: it can't repair a 
 
 [bleachbit/android_studio]
 gradle_cache = safe: The next build downloads the libraries it needs again.
-ide_cache = safe
+ide_cache = not offered: without these the editor drops its local history, the way back to earlier versions of a file.
 logs = safe
 
 [bleachbit/brave]
@@ -77,7 +77,7 @@ cookies = loses: You are signed out of websites, and they forget what they remem
 crash_reports = safe
 forms = loses: What you typed in web forms and in the search box is no longer suggested.
 passwords = loses: The passwords saved in the browser go and cannot be brought back.
-session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 site_preferences = loses: The permissions and settings you chose for each website go.
 url_history = loses: The list of pages you visited and of files you downloaded goes.
@@ -157,7 +157,7 @@ cookies = loses: You are signed out of websites, and they forget what they remem
 crash_reports = safe
 forms = loses: What you typed in web forms and in the search box is no longer suggested.
 passwords = loses: The passwords saved in the browser go and cannot be brought back.
-session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 site_preferences = loses: The permissions and settings you chose for each website go.
 url_history = loses: The list of pages you visited and of files you downloaded goes.
@@ -284,7 +284,7 @@ cookies = loses: You are signed out of websites, and they forget what they remem
 crash_reports = safe
 form_history = loses: What you typed in web forms goes, and so do the names, addresses and cards saved to fill them in.
 history = loses: The list of pages you visited goes, and the address bar stops suggesting them.
-session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+session = loses: The sessions you saved go, and the tabs open when the browser closed can't be brought back.
 site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 statistics = safe
 sync = loses: The browser is signed out of its account, and changes not synced yet are lost.
@@ -318,7 +318,7 @@ cookies = loses: You are signed out of websites, and they forget what they remem
 crash_reports = safe
 forms = loses: What you typed in web forms and in the search box is no longer suggested.
 passwords = loses: The passwords saved in the browser go and cannot be brought back.
-session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 site_preferences = loses: The permissions and settings you chose for each website go.
 url_history = loses: The list of pages you visited and of files you downloaded goes.
@@ -344,7 +344,7 @@ thumbnails = safe
 
 [bleachbit/windows_media_player]
 mru = loses: Windows Media Player forgets the files, addresses and folders you opened last.
-cache = safe
+cache = loses: Music and videos converted for your devices have to be converted again.
 
 [bleachbit/winrar]
 history = loses: WinRAR forgets the archives, folders and searches you used last.
@@ -359,7 +359,7 @@ mru = loses: WordPad forgets the files you opened last.
 [bleachbit/yahoo_messenger]
 cache = safe
 chat_logs = loses: Your saved conversations go.
-logs = safe
+logs = loses: Yahoo Messenger's logs go; they may hold conversations.
 
 [bleachbit/zen]
 backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
@@ -368,7 +368,7 @@ cookies = loses: You are signed out of websites, and they forget what they remem
 crash_reports = safe
 forms = loses: What you typed in web forms and in the search box is no longer suggested.
 passwords = loses: The passwords saved in the browser go and cannot be brought back.
-session = loses: Open tabs, windows and Zen's workspaces can no longer be brought back.
+session = loses: Open tabs, windows, saved tab groups and Zen's workspaces can no longer be brought back.
 site_data = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
 site_preferences = loses: The permissions and settings you chose for each website go.
 url_history = loses: The list of pages you visited and of files you downloaded goes.

@@ -9,6 +9,7 @@
 //! its `crates/app/src/crashui.rs` (`monitor_main`, up to the report window).
 
 use std::io::{Read, Write};
+use std::os::windows::io::OwnedHandle;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,8 +70,8 @@ impl Handler {
 }
 
 impl loopback::Handler for Handler {
-    /// A new file, never one already there, in a crashes folder with no junction or link on
-    /// the way ([`report::new_file`]).
+    /// A new file, never one already there, in the crashes folder the monitor holds
+    /// ([`report::new_file`]).
     fn create_minidump_file(&self) -> std::io::Result<(std::fs::File, PathBuf)> {
         let kind = self.notes().dump_kind();
         report::new_file(&self.dir, &stem(kind), "dmp")
@@ -143,11 +144,13 @@ impl loopback::Handler for Handler {
 
 /// Serve the app holding `key` on 127.0.0.1 until it disconnects, sending what happens to
 /// `events`; `ready` tells the app the port (the monitor's standard output). Blocks: run it on a
-/// thread of its own. `parent`: the app's process, the only one whose dump is written.
+/// thread of its own. `parent`: the app's process, the only one whose dump is written, and `app`
+/// that process held open ([`watch`]'s `hold`); with None no dump is written.
 pub fn serve(
     key: Key,
     data: &Path,
     parent: u32,
+    app: Option<OwnedHandle>,
     events: Sender<Event>,
     ready: impl FnOnce(u16) -> std::io::Result<()>,
 ) -> Result<(), String> {
@@ -157,7 +160,7 @@ pub fn serve(
         events: Mutex::new(events),
         heard: AtomicBool::new(false),
     };
-    loopback::serve(key, parent, Box::new(handler), ready)
+    loopback::serve(key, parent, app, Box::new(handler), ready)
 }
 
 /// How long the monitor waits, once the app's process is gone, for its connection to say how it
@@ -182,7 +185,7 @@ pub enum Outcome {
     Exited(Box<Made>),
     /// The app closed normally, or went before it ever connected: nothing to report.
     Closed,
-    /// The monitor couldn't listen: the app can never connect.
+    /// The monitor couldn't listen, or has no folder to write in: the app can never connect.
     Failed(String),
 }
 
@@ -192,19 +195,33 @@ pub enum Outcome {
 /// ([`crate::client::Reporter::start`] makes it): the key comes over it first, and Windows closes
 /// it when the app's process ends, however it ends, so the monitor learns it at once, with no
 /// call into Windows and nothing to poll. The port goes back over the standard output.
-pub fn watch(m: &MonitorArgs) -> Outcome {
-    watch_with(m, std::io::stdin(), std::io::stdout(), PARENT_GRACE)
+///
+/// `hold` opens the app's process, given its id, with the right to read its memory, and only when it
+/// really is the app's (the app's Windows layer: it needs a call into Windows). It is called once,
+/// first of all, and the process is held for the whole watch: every try of every dump is then of
+/// that process, whatever becomes of its id. When it can't be held, dumps are refused, and reports
+/// are made without one.
+pub fn watch(m: &MonitorArgs, hold: impl FnOnce(u32) -> std::io::Result<OwnedHandle>) -> Outcome {
+    let app = hold(m.parent)
+        .inspect_err(|e| tracing::error!("crash monitor: no dumps, the app isn't held ({e})"))
+        .ok();
+    watch_with(m, app, std::io::stdin(), std::io::stdout(), PARENT_GRACE)
 }
 
-/// [`watch`], with the app's end of the pipe read from `parent`, the port told to `app`, and
-/// `grace` for [`PARENT_GRACE`].
+/// [`watch`] of the app's process `held`, with the app's end of the pipe read from `parent`, the
+/// port told to `app`, and `grace` for [`PARENT_GRACE`].
 fn watch_with(
     m: &MonitorArgs,
+    held: Option<OwnedHandle>,
     mut parent: impl Read + Send + 'static,
     mut app: impl Write + Send + 'static,
     grace: Duration,
 ) -> Outcome {
-    // The key first: an app gone before it gave it had no crash to report.
+    // Where the reports go, held from now on: with nowhere to write there is nothing to watch for.
+    if let Err(e) = crate::place::made(&crashes_dir(&m.data)) {
+        return Outcome::Failed(format!("the crashes folder can't be used: {e}"));
+    }
+    // Then the key: an app gone before it gave it had no crash to report.
     let key = match loopback::read_key_line(&mut parent) {
         Ok(key) => key,
         Err(e) => {
@@ -223,7 +240,7 @@ fn watch_with(
         let spawned = std::thread::Builder::new()
             .name("crash monitor serve".into())
             .spawn(move || {
-                if let Err(e) = serve(key, &data, parent, events, ready) {
+                if let Err(e) = serve(key, &data, parent, held, events, ready) {
                     // The app can't connect: say so, rather than waiting beside it as a second
                     // process that can never report anything.
                     let _ = failed.send(Event::ServeFailed(e));
