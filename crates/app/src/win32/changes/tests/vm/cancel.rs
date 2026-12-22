@@ -68,6 +68,42 @@ fn only(before: &[Point], text: &str) {
     assert!(!now.iter().any(|(_, t)| t == text), "{text} was left");
 }
 
+/// After a Cancel nobody is worse off than before, whatever room Windows has for restore points: the
+/// points there were are still there and the cancelled one (`text`) is gone, or Windows deleted an
+/// older one to make room and the cancelled one stays in its place.
+fn no_worse_off(before: &[Point], text: &str) {
+    let now = restore_points();
+    let gone: Vec<_> = before.iter().filter(|p| !now.contains(p)).collect();
+    let stays = now.iter().any(|(_, t)| t == text);
+    eprintln!("restore points before {before:?}, now {now:?}; gone {gone:?}");
+    assert_eq!(stays, !gone.is_empty(), "{text}");
+    assert!(before.is_empty() || !now.is_empty(), "no way back is left");
+}
+
+/// Cancelled where Windows has little room for restore points, so that a new one may cost the
+/// oldest: a way back is always left.
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_a_cancel_never_costs_the_way_back() {
+    elevated();
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
+        return;
+    }
+    let _log = printed_log();
+    let _limit = DailyLimit::set(0);
+    point("Mister Cleaner test, kept").expect("a restore point");
+    for stage in [RunStage::Making, RunStage::Listing] {
+        let before = restore_points();
+        assert!(!before.is_empty());
+        let text = format!("Mister Cleaner test, little room at {stage:?}");
+        cancelled_at(&text, Some(stage), Duration::ZERO);
+        helpers_done();
+        no_worse_off(&before, &text);
+    }
+}
+
+/// Needs room for all its points, as the next one does (`vssadmin resize shadowstorage`; `vm.rs`).
 #[test]
 #[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
 fn vm_a_cancelled_restore_point_leaves_none_and_removes_no_other() {
@@ -281,6 +317,9 @@ fn vm_a_batch_cancelled_at_its_restore_point_changes_nothing() {
     let mut probe = world.system();
     probe.sys.helper = Some(super::super::super::Program::Other(app_exe()));
     probe.points = true;
+    // Somebody's way back.
+    point("Mister Cleaner test, kept").expect("a restore point");
+    let before = restore_points();
     let (mut engine, _) = Engine::open(probe, world.config()).expect("engine opens");
     let preview = engine.preview("Test, cancelled", world.changes());
     let to_make = preview.to_apply().count();
@@ -309,7 +348,7 @@ fn vm_a_batch_cancelled_at_its_restore_point_changes_nothing() {
     let again = engine.preview("Test, again", world.changes());
     assert_eq!(again.to_apply().count(), to_make);
     helpers_done();
-    only(&[], "Mister Cleaner: Test, cancelled");
+    no_worse_off(&before, "Mister Cleaner: Test, cancelled");
 }
 
 /// A process stopped in its tracks until dropped.

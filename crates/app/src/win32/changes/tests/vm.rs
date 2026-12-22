@@ -11,11 +11,16 @@
 //! first with System Restore off (`MCL_VM_SR=off`), then on (`MCL_VM_SR=on`); then the machine
 //! is reverted to its clean checkpoint.
 //!
-//! On a slow disk Windows itself may drop every restore point while it makes another (System log,
-//! Volsnap event 25: the shadow storage "could not grow in time"; `Checkpoint-Computer` in a row
-//! shows it too), and then these tests rightly fail. There, before the "on" phase, set the
-//! storage's least size: `reg add HKLM\SYSTEM\CurrentControlSet\Services\VolSnap /v
-//! MinDiffAreaFileSize /t REG_DWORD /d 3000`, then delete the shadow copies there are.
+//! Windows itself may drop older restore points while it makes another, and then the tests that
+//! need them to stay rightly fail. Its System log (Volsnap) says why:
+//!
+//! - event 33, the oldest: the storage's limit is reached. Raise it for those tests (`vssadmin
+//!   resize shadowstorage`). `vm_a_cancel_never_costs_the_way_back` is for a machine at its limit;
+//! - event 25, all of them, on a slow disk: the storage "could not grow in time"
+//!   (`Checkpoint-Computer` in a row shows it too). Set its least size
+//!   (`HKLM\SYSTEM\CurrentControlSet\Services\VolSnap`, `MinDiffAreaFileSize`, in MB), then delete
+//!   the shadow copies there are. Every point takes that much: it has to fit in the limit many
+//!   times over.
 
 mod cancel;
 
