@@ -301,6 +301,7 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Mozilla Firefox Caches", "certificates"),
         ("winapp2/Discord", "crashed"),
         ("winapp2/VoipBuster", "calls"),
+        ("winapp2/NVIDIA Overlay", "history"),
         ("winapp2/Minecraft", "chat"),
         ("winapp2/Everything", "bookmarks"),
         ("winapp2/Windows Search", "searches you saved"),

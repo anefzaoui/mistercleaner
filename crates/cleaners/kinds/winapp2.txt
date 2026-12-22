@@ -595,7 +595,7 @@ NVIDIA Broadcast = safe
 NVIDIA FrameView = safe
 NVIDIA G-Assist = safe
 NVIDIA Omniverse = safe
-NVIDIA Overlay = safe
+NVIDIA Overlay = loses: The history of the web pages inside NVIDIA's overlay goes, and what was typed in their forms.
 NVIDIA Shader Cache = safe
 NVIDIA Update Files = safe
 Rainmeter = safe
@@ -701,17 +701,14 @@ WinMerge = loses: WinMerge forgets the files and folders you compared last.
 # Chat, mail, downloads, file sync, remote control, VPNs and password managers.
 [winapp2]
 eM Client = safe
-Facebook Messenger = safe
 FileZilla = safe
 Google Updater = safe
 Kakao Talk = safe
 LastPass = safe
 NordVPN = safe
 OpenVPN = safe
-Proton Mail = safe
 Proton VPN = safe
 qBittorrent = safe
-Slack = safe
 Telegram Desktop = safe
 Windscribe VPN = safe
 Wire = safe

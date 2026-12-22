@@ -1261,6 +1261,7 @@ FINAM Forex Terminal
 FLEXnet
 FRSFileMgr
 FTL: Faster Than Light
+Facebook Messenger
 Faceprov
 Factorio
 Fallout Shelter
@@ -2367,6 +2368,7 @@ Programmer's Notepad
 Project64
 PropertyList Editor
 Proteus
+Proton Mail
 Proton Mail-bridge
 Psi
 Psi Chat Logs
@@ -2698,6 +2700,7 @@ Sins of a Solar Empire Rebellion
 SketchUp Make
 Sky Go
 Skyrim Script Extender
+Slack
 Sleeping Dogs
 Sleipnir Autofill Data & Search Engine Preferences
 Sleipnir Autoplay Preferences

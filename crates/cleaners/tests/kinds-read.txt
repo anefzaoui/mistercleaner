@@ -456,7 +456,6 @@ bb6682c1f8a1c878 winapp2/Evernote
 6beec43f1550cc4b winapp2/FACEIT Client
 5749b175d022b3dd winapp2/FL Studio
 777048f59aef1174 winapp2/Facebook
-461dc8154d62b32a winapp2/Facebook Messenger
 a92587da02f73ee0 winapp2/FileZilla
 b4e623c56d8ea5fb winapp2/FlashPeak SlimJet Web Browsing Cookies
 5e0bddbfb57f2fba winapp2/FlashPeak SlimJet Web Browsing Session
@@ -776,7 +775,6 @@ fced173c8e71bb45 winapp2/PostBox
 4d7b998dff4a9c60 winapp2/PotPlayer
 2dcee6623f50c687 winapp2/PowerISO
 dd0ad0b50664d9e9 winapp2/Process Hacker
-bf57fcc93a9e3a83 winapp2/Proton Mail
 01185d12a8cf4984 winapp2/Proton VPN
 c2edf7397e78dda4 winapp2/PuTTY
 0aafa61280d0b2b8 winapp2/Python
@@ -809,7 +807,6 @@ ada866f1b34dae3d winapp2/Sigma Web Browsing Cookies
 7f3773a1f1fd741f winapp2/Sigma Web Browsing Session
 3e293a0d9be4207e winapp2/Sigma Web Storage
 2610049700ba001d winapp2/Signal Messenger
-8b7642b0b22d0549 winapp2/Slack
 f24b76348b3b349b winapp2/Sleipnir Web Browsing Cookies
 c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
 6c8b04377b7c5426 winapp2/Sleipnir Web Storage
