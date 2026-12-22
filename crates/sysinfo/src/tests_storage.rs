@@ -50,6 +50,8 @@ struct World {
     /// How often the drives were listed; while `list_hangs`, that never comes back.
     listed: usize,
     list_hangs: bool,
+    /// What a list says that hung: what was there when it was asked for, not when it came.
+    list_is_old: bool,
     /// While this holds the counters don't come back.
     counters_hang: bool,
     log: Vec<String>,
@@ -77,6 +79,7 @@ impl Fake {
             together: Vec::new(),
             listed: 0,
             list_hangs: false,
+            list_is_old: false,
             counters_hang: false,
             log: Vec::new(),
         })))
@@ -146,6 +149,11 @@ impl Fake {
         })
     }
 
+    /// How often the drives were listed.
+    fn lists(&self) -> usize {
+        self.0.lock().unwrap().listed
+    }
+
     fn asked(&self) -> Vec<String> {
         self.0.lock().unwrap().asked.clone()
     }
@@ -206,11 +214,16 @@ impl StorageProbe for Fake {
         self.0.lock().unwrap().elevated
     }
     fn disks(&self) -> Option<Vec<DiskDevice>> {
-        self.with(|w| w.listed += 1);
+        let then = {
+            let mut w = self.0.lock().unwrap();
+            w.listed += 1;
+            w.disks.clone()
+        };
         while self.0.lock().unwrap().list_hangs {
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.0.lock().unwrap().disks.clone()
+        let w = self.0.lock().unwrap();
+        if w.list_is_old { then } else { w.disks.clone() }
     }
     fn ask(&self, path: &str, ask: Ask) -> Result<Vec<u8>, u32> {
         self.note(format!("{ask:?} {path}"));
@@ -1718,17 +1731,20 @@ fn unplugged(distrust: &Distrust, code: u32, late: bool) -> (Fake, Reader<Fake>)
     (f, r)
 }
 
-/// Drive 0 and C: are still read, at `t` and half a minute on, and so are the counters.
+/// Drive 0 and C: are still read, at `t` and half a minute on, and so are the counters: every
+/// time, or once a drive said that it is gone, only when a list just came.
 #[track_caller]
 fn the_rest_is_read(f: &Fake, r: &mut Reader<Fake>, t: u64, case: &str) {
     for t in [t, t + 1, t + 31] {
+        let before = f.lists();
         f.with(|w| w.asked.clear());
         let s = settle(r, Duration::from_secs(t), Some(&[]));
         let p = storage_page::page(Got::Read(&s));
         let (d, c) = (section(&p, "Drive 0"), section(&p, "Volume C:"));
         assert!(d.contains("Temperature: 41 °C"), "{case}, {t} s:\n{d}");
         assert!(c.contains("Used: 512 MB"), "{case}, {t} s:\n{c}");
-        assert!(f.count("counters") > 0, "{case}, {t} s: no counters");
+        let want = f.lists() > before || !r.distrust.any_gone();
+        assert_eq!(f.count("counters") > 0, want, "{case}, {t} s: counters");
     }
     assert!(
         f.count(r"space \\?\Volume{c}") > 0,
@@ -1874,6 +1890,10 @@ fn volume_text(r: &mut Reader<Fake>, t: u64, volume: &str) -> String {
 /// What Windows answers for a device that isn't there any more.
 const GONE: [u32; 4] = [55, 433, 1167, 1617];
 
+/// What the page says of the volumes of a drive that was unplugged while it was asked.
+const LEFT_ALONE: &str = "Size: not asked again until this program is restarted: \
+                          its drive was unplugged while it was asked";
+
 /// #170. A drive that answers "gone" and is then missing from the list was unplugged: the
 /// counters go on, on the next visit too, and a drive plugged in later is read with its volume.
 #[test]
@@ -1889,19 +1909,15 @@ fn a_drive_unplugged_while_it_is_asked_holds_no_other_back() {
         the_rest_is_read(&f, &mut r, 37, &case);
         for v in ["Volume E:", "Volume G:"] {
             let v = volume_text(&mut r, 69, v);
-            assert!(v.contains("Size: the drive was unplugged"), "{case}:\n{v}");
+            assert!(v.contains(LEFT_ALONE), "{case}:\n{v}");
         }
-        let to_it = |a: &String| a.contains("disk1") || a.contains("{e}") || a.contains("{g}");
-        assert!(!f.asked().iter().any(to_it), "{case}: {:?}", f.asked());
-        // E: and G: may be on the new one, so they are looked for again; their drive isn't asked.
         plug_in_another(&f);
         settle(&mut r, Duration::from_secs(80), Some(&[]));
-        assert_eq!(f.sent(1), [""; 0], "{case}");
         let v = volume_text(&mut r, 81, "Volume F:");
         assert!(v.contains("Used: 512 MB"), "{case}:\n{v}");
         let mut again = Reader::new(f.clone(), distrust.clone());
         the_rest_is_read(&f, &mut again, 0, &case);
-        assert_eq!(f.sent(1), [""; 0], "{case}");
+        assert_eq!(to_drive_1(&f), [""; 0], "{case}");
     }
 }
 
@@ -1958,9 +1974,10 @@ fn an_unplugged_drive_that_comes_back_is_still_not_asked() {
     the_rest_is_read(&f, &mut r, 97, "gone once more");
 }
 
-/// #170. Plugged in at another place it is a new drive, and its volumes are read there.
+/// #170. Plugged in at another place it is a new drive, which is read; the volumes it brings are
+/// those of the drive that said it is gone, so they aren't, and the page says why.
 #[test]
-fn an_unplugged_drive_under_another_path_brings_its_volumes() {
+fn an_unplugged_drive_under_another_path_is_read_without_its_volumes() {
     for gap in [false, true] {
         let (f, mut r) = unplugged_while_asked(&Distrust::default(), 433, Ask::Number);
         unlist(&f, "disk1");
@@ -1977,10 +1994,13 @@ fn an_unplugged_drive_under_another_path_brings_its_volumes() {
         });
         settle(&mut r, Duration::from_secs(43), Some(&[]));
         for v in ["Volume E:", "Volume G:"] {
-            let v = volume_text(&mut r, 44, v);
-            has(&v, "On: drive 7");
-            has(&v, "Used: 512 MB");
+            has(&volume_text(&mut r, 44, v), LEFT_ALONE);
         }
+        assert_eq!(to_drive_1(&f), [""; 0], "listed in between: {gap}");
+        let s = settle(&mut r, Duration::from_secs(75), Some(&[]));
+        let d = section(&storage_page::page(Got::Read(&s)), "Drive 7");
+        has(&d, "Temperature: 36 °C");
+        assert!(f.count("counters") > 0);
     }
 }
 
@@ -2002,7 +2022,7 @@ fn any_other_failure_counts_when_the_drive_is_gone() {
     for late_first in [true, false] {
         let distrust = Distrust::default();
         let disk1 = ["disk1".to_string()];
-        distrust.listed(&disk1.clone().into());
+        distrust.listed(&disk1.clone().into(), &Default::default());
         if late_first {
             distrust.add(&disk1);
         }
@@ -2010,7 +2030,7 @@ fn any_other_failure_counts_when_the_drive_is_gone() {
         if !late_first {
             distrust.add(&disk1);
         }
-        distrust.listed(&Default::default());
+        distrust.listed(&Default::default(), &Default::default());
         assert!(distrust.any_failed(), "late first: {late_first}");
     }
 }
@@ -2051,6 +2071,166 @@ fn gone_from_a_volume_that_no_one_missing_drive_explains_counts() {
     let mut r = Reader::new(f.clone(), Distrust::default());
     settle(&mut r, Duration::ZERO, Some(&[]));
     gone(&f, "{ram}", &mut r);
+}
+
+/// Questions to drive 1, or to E: or G: on it.
+fn to_drive_1(f: &Fake) -> Vec<String> {
+    let mut all = f.asked();
+    all.retain(|a| a.contains("disk1") || a.contains("{e}") || a.contains("{g}"));
+    all
+}
+
+/// #170, A. A drive that keeps resetting comes and goes under one path. The counters ask every
+/// drive, so they aren't read while it is there, whether a list has told of it yet or not.
+#[test]
+fn a_drive_that_comes_and_goes_is_not_asked_by_the_counters() {
+    let mut there = Vec::new();
+    for (away, back) in [(3, 7), (5, 5), (7, 3), (6, 11), (11, 2)] {
+        let (f, mut r) = unplugged_while_asked(&Distrust::default(), 433, Ask::Number);
+        let (with, mut n) = (f.disks(), 0);
+        unlist(&f, "disk1");
+        let without = f.disks();
+        for half in 0..1200 {
+            let present = half / 2 % (away + back) >= away;
+            let disks = if present { &with } else { &without };
+            f.with(|w| {
+                w.disks.clone_from(disks);
+                w.asked.clear();
+            });
+            settle(
+                &mut r,
+                Duration::from_millis(32_000 + half * 500),
+                Some(&[]),
+            );
+            assert_eq!(to_drive_1(&f), [""; 0], "{away} s away, {back} s back");
+            n += if present { f.count("counters") } else { 0 };
+        }
+        there.push(n);
+    }
+    assert_eq!(there, [0; 5], "counters read while it was there");
+}
+
+/// #170, B. The page, or the Summary, is opened anew while the drive is away and its volumes are
+/// still listed: they aren't asked, since it may be back by then.
+#[test]
+fn a_page_opened_anew_leaves_the_volumes_of_an_unplugged_drive_alone() {
+    for depth in [Depth::Page, Depth::Letters] {
+        let distrust = Distrust::default();
+        let (f, mut r) = unplugged_while_asked(&distrust, 433, Ask::Number);
+        unlist(&f, "disk1");
+        settle(&mut r, Duration::from_secs(37), Some(&[]));
+        drop(r);
+        let mut r = Reader::new(f.clone(), distrust.clone());
+        for t in [0, 1, 6, 31, 62] {
+            match depth {
+                Depth::Page => drop(settle(&mut r, Duration::from_secs(t), Some(&[]))),
+                Depth::Letters => drop(letters(&mut r, t)),
+            }
+        }
+        assert_eq!(to_drive_1(&f), [""; 0], "{depth:?}");
+        // From the Summary to the page between two lists: nothing is waited for, and the counters
+        // come with the next list.
+        if depth == Depth::Letters {
+            f.with(|w| w.asked.clear());
+            settle(&mut r, Duration::from_secs(63), Some(&[]));
+            assert_eq!(f.count("counters"), 0);
+            settle(&mut r, Duration::from_secs(68), Some(&[]));
+            assert_eq!(f.count("counters"), 1);
+        }
+    }
+}
+
+/// #170, C. Another drive is plugged in while it is away: that one is read with its volume, and
+/// the volumes of the one that is away still aren't asked.
+#[test]
+fn a_new_drive_has_no_volume_of_an_unplugged_one_asked() {
+    let (f, mut r) = unplugged_while_asked(&Distrust::default(), 433, Ask::Number);
+    unlist(&f, "disk1");
+    settle(&mut r, Duration::from_secs(37), Some(&[]));
+    plug_in_another(&f);
+    for t in [43, 44, 75, 106] {
+        has(&volume_text(&mut r, t, "Volume F:"), "Used: 512 MB");
+    }
+    assert_eq!(to_drive_1(&f), [""; 0]);
+}
+
+/// #170, D. The drive is back, and the list that would tell comes a minute late, or tells what
+/// was there a minute ago: no counters until a list came at once.
+#[test]
+fn a_late_list_starts_no_counters_for_a_drive_that_is_back() {
+    for old in [false, true] {
+        let (f, mut r) = unplugged_while_asked(&Distrust::default(), 433, Ask::Number);
+        let with = f.disks();
+        unlist(&f, "disk1");
+        settle(&mut r, Duration::from_secs(37), Some(&[]));
+        f.with(|w| (w.list_hangs, w.list_is_old) = (true, old));
+        // The list is out, and says what was there when it was asked for, before the drive is back.
+        let (before, end) = (f.lists(), Instant::now() + Duration::from_secs(60));
+        while f.lists() == before {
+            r.sample(Duration::from_secs(43), Depth::Page);
+            assert!(Instant::now() < end, "no list was asked for");
+        }
+        f.with(|w| {
+            w.disks = with;
+            w.asked.clear();
+        });
+        for t in (44..104).step_by(3) {
+            r.sample(Duration::from_secs(t), Depth::Page);
+        }
+        f.with(|w| w.list_hangs = false);
+        for t in [104, 105, 110] {
+            settle(&mut r, Duration::from_secs(t), Some(&[]));
+        }
+        assert_eq!(f.count("counters"), 0, "old list: {old}");
+        assert_eq!(to_drive_1(&f), [""; 0], "old list: {old}");
+    }
+}
+
+/// #170, E. The drive says "gone" to its very first question, before it was known which volumes
+/// are on it: any listed then may be, or listed later beside it, so none is asked while it is
+/// away. One that comes later with another drive is read.
+#[test]
+fn volumes_that_may_be_on_a_drive_that_said_gone_are_not_asked() {
+    for (reopened, late) in [(false, false), (true, false), (false, true), (true, true)] {
+        let f = Fake::new();
+        f.drive(0, nvme(500 * GB));
+        f.drive(1, spinner(1000 * GB));
+        let e = || f.volume("e", &[r"E:\"], &[(1, 1 << 20, GB)]);
+        if !late {
+            e();
+        }
+        f.with(|w| {
+            w.answers.insert(("disk1".into(), Ask::Number), Err(433));
+        });
+        let distrust = Distrust::default();
+        let mut r = Reader::new(f.clone(), distrust.clone());
+        settle(&mut r, Duration::ZERO, Some(&[]));
+        assert!(distrust.any_failed());
+        f.with(|w| w.asked.clear());
+        if late {
+            e();
+            settle(&mut r, Duration::from_secs(5), Some(&[]));
+        }
+        unlist(&f, "disk1");
+        settle(&mut r, Duration::from_secs(10), Some(&[]));
+        if reopened {
+            r = Reader::new(f.clone(), distrust.clone());
+        }
+        plug_in_another(&f);
+        for t in [16, 17, 48] {
+            settle(&mut r, Duration::from_secs(t), Some(&[]));
+        }
+        assert_eq!(
+            to_drive_1(&f),
+            [""; 0],
+            "reopened: {reopened}, late: {late}"
+        );
+        has(&volume_text(&mut r, 49, "Volume F:"), "Used: 512 MB");
+        has(
+            &volume_text(&mut r, 50, "Volume E:"),
+            "Size: not asked: a drive failed to answer, and this may be on it",
+        );
+    }
 }
 
 /// N2. "Needs a check" opens the volume with read access, and the Summary page doesn't show it:
