@@ -112,6 +112,10 @@ struct FakeState {
     /// Folders (normal form) on a file system without stable file ids (FAT, exFAT, a share).
     no_ids: Vec<String>,
     now_ms: u64,
+    /// The account Mister Cleaner runs as, when it isn't [`SID`].
+    account: Option<String>,
+    /// What [`System::raised`] says.
+    raised: bool,
     /// 32-bit Windows: the registry has one view ([`FakeSystem::one_registry_view`]).
     one_view: bool,
     failures: Vec<Failure>,
@@ -311,6 +315,19 @@ impl FakeSystem {
     }
 
     // ---- Setting the scene ----
+
+    /// Another account starts Mister Cleaner from now on: its registry is `HKU\\<sid>`. (The
+    /// scene's own `HKCU` stays [`SID`]'s.)
+    pub fn run_as(&self, sid: &str) {
+        self.ensure_key(&RegKey::new(RegRoot::Users, &format!(r"{sid}\Software")));
+        self.state.borrow_mut().account = Some(sid.to_owned());
+    }
+
+    /// Mister Cleaner has more rights than the account's other programs from now on
+    /// ([`System::raised`]).
+    pub fn raise(&self) {
+        self.state.borrow_mut().raised = true;
+    }
 
     /// 32-bit Windows: the registry has one view, a 32-bit view's key is the native one.
     pub fn one_registry_view(&self) {
@@ -891,7 +908,8 @@ impl System for FakeSystem {
     }
 
     fn user_sid(&self) -> SysResult<String> {
-        Ok(SID.to_owned())
+        let account = self.state.borrow().account.clone();
+        Ok(account.unwrap_or_else(|| SID.to_owned()))
     }
 
     fn two_registry_views(&self) -> SysResult<bool> {
@@ -1037,6 +1055,15 @@ impl System for FakeSystem {
         put(self, key, tree)?;
         self.did(Op::ImportKey);
         Ok(())
+    }
+
+    fn raised(&self) -> SysResult<bool> {
+        Ok(self.state.borrow().raised)
+    }
+
+    fn own_dir(&mut self, path: &Path) -> SysResult<()> {
+        // What is refused is the same here: a link on the way, other accounts that can write it.
+        self.secure_dir(path)
     }
 
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
