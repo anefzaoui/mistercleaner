@@ -517,25 +517,7 @@ Borderlands
 Borland C++ Builder 5.0
 Borland Delphi 7
 Borland Developer Studio 2006
-Brave Origin Autofill Data & Search Engine Preferences
-Brave Origin Autoplay Preferences
-Brave Origin Bookmark Backups
-Brave Origin Bookmark Favicons
-Brave Origin Caches
-Brave Origin DRM Data
-Brave Origin Default App Handlers
-Brave Origin Download History
-Brave Origin Extension Cookies
-Brave Origin Pinned Tabs
-Brave Origin Privacy Sandbox
-Brave Origin Progressive Web Apps
-Brave Origin Saved Usernames & Passwords
-Brave Origin Security & Threat Detection
-Brave Origin Shopping Insights
 Brave Origin Storage Quota Manager
-Brave Origin Sync Data
-Brave Origin Telemetry
-Brave Origin Web Browsing History
 Brave Storage Quota Manager
 Bree AI
 Breevy
