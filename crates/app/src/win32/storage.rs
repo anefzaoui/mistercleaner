@@ -8,8 +8,9 @@
 //! page says so.
 
 use std::ptr::{null, null_mut};
+use std::sync::{Arc, Mutex};
 
-use mcl_sysinfo::os::{OsSystem, WmiError, WmiRow};
+use mcl_sysinfo::os::OsSystem;
 use mcl_sysinfo::storage::{
     Activity, Ask, DiskDevice, Space, StorageProbe, VolumeDevice, VolumeInfo,
 };
@@ -21,7 +22,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::Storage::FileSystem as fs;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
-use super::{OsWin, device_property, icon, property_text, property_u32, wide, wmi};
+use super::{OsWin, device_property, icon, property_text, property_u32, wide};
 
 /// winioctl.h's `GUID_DEVINTERFACE_DISK`, the interface every drive has.
 const GUID_DEVINTERFACE_DISK: windows_sys::core::GUID =
@@ -114,10 +115,14 @@ fn empty_device() -> setup::SP_DEVINFO_DATA {
     }
 }
 
-/// Adds what `instance` (a drive's parent) is to `out`.
+/// The most devices between a drive and the top of the tree.
+const MAX_DEPTH: usize = 32;
+
+/// Adds what `instance` (a drive's parent) is to `out`, and all it hangs on, up to the top of
+/// the device tree. From what Windows keeps of its devices: none is opened.
 fn controller(instance: String, out: &mut DiskDevice) {
     use windows_sys::Win32::Devices::Properties::{
-        DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_FriendlyName,
+        DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_FriendlyName, DEVPKEY_Device_Parent,
     };
     // SAFETY: an empty set of no class, with no window.
     let Some(list) =
@@ -125,20 +130,29 @@ fn controller(instance: String, out: &mut DiskDevice) {
     else {
         return;
     };
-    let id = wide(&instance);
-    let mut d = empty_device();
-    // SAFETY: id is NUL-terminated; d's size is set.
-    if unsafe { setup::SetupDiOpenDeviceInfoW(list.0, id.as_ptr(), null_mut(), 0, &mut d) } == 0 {
-        return;
+    let mut next = Some(instance.clone());
+    while let Some(at) = next.take().filter(|_| out.ancestors.len() < MAX_DEPTH) {
+        let id = wide(&at);
+        out.ancestors.push(at);
+        let mut d = empty_device();
+        // SAFETY: id is NUL-terminated; d's size is set.
+        if unsafe { setup::SetupDiOpenDeviceInfoW(list.0, id.as_ptr(), null_mut(), 0, &mut d) } == 0
+        {
+            break;
+        }
+        let prop = |key: &DEVPROPKEY| device_property(list.0, &d, key);
+        let text = |key: &DEVPROPKEY| prop(key).and_then(|(t, b)| property_text(t, &b));
+        next = text(&DEVPKEY_Device_Parent);
+        if out.ancestors.len() > 1 {
+            continue;
+        }
+        let number = |pid: u32| prop(&pci(pid)).and_then(|(t, b)| property_u32(t, &b));
+        out.controller =
+            text(&DEVPKEY_Device_FriendlyName).or_else(|| text(&DEVPKEY_Device_DeviceDesc));
+        out.link = number(9).zip(number(10));
+        out.link_max = number(11).zip(number(12));
+        out.controller_instance = Some(instance.clone());
     }
-    let prop = |key: &DEVPROPKEY| device_property(list.0, &d, key);
-    let text = |key: &DEVPROPKEY| prop(key).and_then(|(t, b)| property_text(t, &b));
-    let number = |pid: u32| prop(&pci(pid)).and_then(|(t, b)| property_u32(t, &b));
-    out.controller =
-        text(&DEVPKEY_Device_FriendlyName).or_else(|| text(&DEVPKEY_Device_DeviceDesc));
-    out.link = number(9).zip(number(10));
-    out.link_max = number(11).zip(number(12));
-    out.controller_instance = Some(instance);
 }
 
 /// Every drive that is present, as SetupAPI lists the disk interface.
@@ -320,8 +334,11 @@ fn mounts(volume: &str) -> Vec<String> {
 }
 
 /// The page's questions, answered by this PC.
-#[derive(Clone, Copy)]
-pub struct StorageWin;
+#[derive(Clone, Default)]
+pub struct StorageWin {
+    /// Opened when they are first read, on the thread that reads them.
+    counters: Arc<Mutex<Option<Counters>>>,
+}
 
 impl StorageProbe for StorageWin {
     fn spawn(&self, job: Box<dyn FnOnce() + Send>) {
@@ -445,8 +462,9 @@ impl StorageProbe for StorageWin {
             .filter(|r| r.ends_with(":\\"))
     }
 
-    fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
-        wmi::query(namespace, query)
+    fn activity(&self) -> Option<Vec<Activity>> {
+        let mut c = self.counters.lock().unwrap_or_else(|e| e.into_inner());
+        c.get_or_insert_with(Counters::default).sample()
     }
 }
 
@@ -544,7 +562,7 @@ impl Counters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcl_sysinfo::storage::{DEVICE, Distrust, Reader, Snapshot};
+    use mcl_sysinfo::storage::{DEVICE, Depth, Distrust, Reader, Snapshot};
     use std::time::Duration;
 
     /// This PC's drives and volumes answer (read-only questions, no access asked for); nothing
@@ -553,11 +571,11 @@ mod tests {
     #[test]
     #[ignore = "asks this PC's real drives"]
     fn this_pcs_drives_answer() {
-        let mut r = Reader::new(StorageWin, Distrust::default());
+        let mut r = Reader::new(StorageWin::default(), Distrust::default());
         let end = std::time::Instant::now() + Duration::from_secs(30);
         let s: Snapshot = loop {
-            let s = r.sample(Duration::ZERO, None);
-            if !r.waiting() {
+            let s = r.sample(Duration::ZERO, Depth::Page);
+            if !r.waiting(Depth::Page) {
                 break s;
             }
             assert!(std::time::Instant::now() < end, "the drives didn't answer");
@@ -580,14 +598,15 @@ mod tests {
 
     #[test]
     fn a_drive_that_is_not_there_gives_an_error() {
+        let win = StorageWin::default();
         let path = r"\\.\PhysicalDrive9999";
-        assert_eq!(StorageWin.ask(path, DEVICE), Err(2));
-        assert_eq!(StorageWin.awake(path), None);
+        assert_eq!(win.ask(path, DEVICE), Err(2));
+        assert_eq!(win.awake(path), None);
         let volume = r"\\?\Volume{00000000-0000-0000-0000-000000000000}\";
-        assert!(StorageWin.volume_device(volume).is_err());
-        assert!(StorageWin.mounts(volume).is_empty());
-        assert!(StorageWin.volume_info(volume).is_err());
-        assert!(StorageWin.space(volume).is_err());
+        assert!(win.volume_device(volume).is_err());
+        assert!(win.mounts(volume).is_empty());
+        assert!(win.volume_info(volume).is_err());
+        assert!(win.space(volume).is_err());
     }
 
     /// The threads that touch drives never show Windows' "No Disk" box (#101), and a panic on
@@ -595,7 +614,7 @@ mod tests {
     #[test]
     fn its_threads_are_quiet_and_caught() {
         let (tx, rx) = std::sync::mpsc::channel();
-        StorageWin.spawn(Box::new(move || {
+        StorageWin::default().spawn(Box::new(move || {
             let _ = tx.send((
                 super::super::thread_errors_are_quiet(),
                 crate::caught::catching(),
