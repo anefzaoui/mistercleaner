@@ -3,20 +3,23 @@
 //! and its program's folder. The exclusion is the engine's, not each definition's: without an
 //! [`OwnFolders`] there is no Analyze, and without Analyze no list of [`crate::Target`]s.
 //!
-//! How a place is known to be Mister Cleaner's, however it is spelled:
+//! How a place is known to be Mister Cleaner's:
 //! - every path the walk builds is a real one (long names, no link, no other drive letter), and
 //!   each own folder is made real before it is compared; as it was given, it counts too;
 //! - a name Windows opens as another (`MisterCleaner.` made through `\\?\`) is left out by the walk;
 //! - a file elsewhere can be a hard link to an own file, with nothing in its path to show it: then
 //!   the file's identity is compared ([`HardLinks`]).
 //!
-//! What can't be told is left out; an own folder that can't be made sure of refuses the whole
-//! analysis ([`NotProtected`]).
+//! A registry text is only read for the usual ways to write a path ([`Settled::is_named_in`]): one
+//! written otherwise is not seen to name an own folder.
+//!
+//! A file that can't be told from an own one is left out; an own folder whose path can't be, as it
+//! goes through a link leading nowhere, refuses the whole analysis ([`NotProtected`]).
 
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -60,6 +63,8 @@ impl std::error::Error for NotProtected {}
 #[derive(Clone)]
 pub struct OwnFolders {
     folders: Vec<PathBuf>,
+    /// The change engine's holding area ([`OwnFolders::with_holding`]).
+    holding: Option<PathBuf>,
     links: Arc<dyn HardLinks>,
 }
 
@@ -88,8 +93,26 @@ impl OwnFolders {
             .collect();
         match folders.iter().find(|f| !f.is_absolute()) {
             Some(f) => Err(NotProtected(format!("{} is not a full path", f.display()))),
-            None => Ok(OwnFolders { folders, links }),
+            None => Ok(OwnFolders {
+                folders,
+                holding: None,
+                links,
+            }),
         }
+    }
+
+    /// With `dir`, inside one of the folders, as the change engine's holding area. Nothing in it is
+    /// ever matched, as in the rest; but the files there are the person's, moved, not Mister
+    /// Cleaner's: they aren't searched for other names, and however many they are, they don't
+    /// count towards [`MOST_OWN_ENTRIES`].
+    pub fn with_holding(mut self, dir: PathBuf) -> OwnFolders {
+        self.holding = Some(dir);
+        self
+    }
+
+    /// The change engine's holding area ([`OwnFolders::with_holding`]).
+    pub fn holding(&self) -> Option<&Path> {
+        self.holding.as_deref()
     }
 
     /// The folders as they were given: the change engine protects the same ones.
@@ -102,9 +125,8 @@ impl OwnFolders {
         let mut real = Vec::new();
         let mut folded: Vec<String> = Vec::new();
         for folder in &self.folders {
-            let given = std::path::absolute(folder).unwrap_or_else(|_| folder.clone());
-            let at = nearest_real(&given, disk)
-                .map_err(|e| NotProtected(format!("{} {e}", folder.display())))?;
+            let given = full(folder);
+            let at = real_of(&given, disk)?;
             for form in [&plain(&given), &at] {
                 let form = fold_path(form).trim_end_matches('\\').to_string();
                 if !folded.contains(&form) {
@@ -113,13 +135,31 @@ impl OwnFolders {
             }
             real.push(at);
         }
+        let holding = match &self.holding {
+            Some(dir) => Some(fold_path(&real_of(&full(dir), disk)?)),
+            None => None,
+        };
         Ok(Settled {
             folded,
             real,
+            holding,
             links: self.links.clone(),
             linked: None,
         })
     }
+}
+
+fn full(folder: &Path) -> PathBuf {
+    std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf())
+}
+
+/// An own folder's [`nearest_real`]; without one, nothing may be analyzed.
+fn real_of(folder: &Path, disk: &mut Disk) -> Result<PathBuf, NotProtected> {
+    nearest_real(folder, disk).map_err(|e| {
+        // Rebuilt from its parts: no `\` at its end when it is shown.
+        let folder: PathBuf = folder.components().collect();
+        NotProtected(format!("{} {e}", folder.display()))
+    })
 }
 
 /// `path` without a `\\?\` prefix.
@@ -133,36 +173,56 @@ fn plain(path: &Path) -> PathBuf {
 }
 
 /// The real path of `path`, or where it would be: the real path of the nearest folder above it
-/// that exists, and the missing names after it. `Err` when that can't be told.
+/// that can say its own, and the names after it. `Err` when a link on the way can't be followed:
+/// it may lead anywhere later.
 fn nearest_real(path: &Path, disk: &mut Disk) -> Result<PathBuf, String> {
-    let mut missing = Vec::new();
+    nearest_real_by(path, &mut |at| match disk.canonical(at) {
+        Ok(real) => Asked::Real(real),
+        Err(e) => match disk.kind_at(at) {
+            Some(Kind::Reparse) => Asked::LostLink(e),
+            _ => Asked::Name,
+        },
+    })
+}
+
+/// What a place answers when it is asked for its real path.
+enum Asked {
+    Real(PathBuf),
+    /// It can't say: it isn't there, this account may not open it (the change engine's folder is
+    /// the administrators' only), or its drive can't tell (some RAM disks). It isn't a link as far
+    /// as can be seen, so its name is its own, and only the folder above it is asked.
+    Name,
+    /// A link that can't be followed.
+    LostLink(io::Error),
+}
+
+/// [`nearest_real`], each place asked with `ask`.
+fn nearest_real_by(path: &Path, ask: &mut dyn FnMut(&Path) -> Asked) -> Result<PathBuf, String> {
+    let mut names = Vec::new();
     let mut at = path;
     loop {
-        let e = match disk.canonical(at) {
-            Ok(real) => {
+        match ask(at) {
+            Asked::Real(real) => {
                 let mut real = plain(&real);
-                real.extend(missing.iter().rev());
+                real.extend(names.iter().rev());
                 return Ok(real);
             }
-            Err(e) => e,
-        };
-        // A name that can't be one (`a?b`) isn't there either.
-        if !matches!(
-            e.kind(),
-            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidFilename
-        ) {
-            return Err(format!("can't be opened ({e})"));
-        }
-        // It is there and leads nowhere: a link whose target is missing now, not later.
-        if e.kind() == ErrorKind::NotFound && disk.kind_at(at).is_some() {
-            return Err("passes through a link that leads nowhere".into());
+            Asked::LostLink(e) if e.kind() == ErrorKind::NotFound => {
+                return Err("passes through a link that leads nowhere".into());
+            }
+            Asked::LostLink(e) => {
+                return Err(format!(
+                    "passes through a link that can't be followed ({e})"
+                ));
+            }
+            Asked::Name => {}
         }
         match (at.parent(), at.file_name()) {
             (Some(parent), Some(name)) => {
-                missing.push(name);
+                names.push(name);
                 at = parent;
             }
-            // Its drive isn't there, so nothing on it can be listed under another spelling.
+            // Its drive isn't there or can't tell: known by the path it was given.
             _ => return Ok(plain(path)),
         }
     }
@@ -183,6 +243,8 @@ struct Linked {
 pub(crate) struct Settled {
     folded: Vec<String>,
     real: Vec<PathBuf>,
+    /// The holding area, real and folded.
+    holding: Option<String>,
     links: Arc<dyn HardLinks>,
     /// Looked for once the first file is about to be listed.
     linked: Option<Linked>,
@@ -201,9 +263,10 @@ impl Settled {
     /// Whether the file at `path` is another name of an own file, or may be one. Costs a look at
     /// the own folders once, and at the file itself only when an own file has other names.
     pub(crate) fn is_other_name(&mut self, path: &Path, disk: &mut Disk) -> bool {
-        let linked = self
-            .linked
-            .get_or_insert_with(|| look_for_links(&self.real, &*self.links, disk));
+        let linked = self.linked.get_or_insert_with(|| {
+            let holding = self.holding.as_deref();
+            look_for_links(&self.real, holding, &*self.links, disk)
+        });
         if linked.complete && linked.files.is_empty() {
             return false;
         }
@@ -216,7 +279,11 @@ impl Settled {
         }
     }
 
-    /// Whether a registry text (a value's name or what it holds) names a place in an own folder.
+    /// Whether a registry text (a value's name or what it holds) names a place in an own folder,
+    /// as far as the usual ways to write one go: any case, `/` for `\`, a variable with its first
+    /// value, a short name or a link on an own folder's drive. Not seen: characters written as
+    /// codes (`%20`), a variable's second value (`%ProgramFiles%` as the 32-bit folder), and a
+    /// closing bracket or other mark after the name that a file's name could have too.
     pub(crate) fn is_named_in(&self, text: &str, env: &Env, disk: &mut Disk) -> bool {
         let text = squeeze(&with_values(text, env).to_lowercase());
         if self.folded.iter().any(|own| names(&text, &squeeze(own))) {
@@ -291,7 +358,12 @@ fn names(text: &str, own: &str) -> bool {
     })
 }
 
-fn look_for_links(folders: &[PathBuf], links: &dyn HardLinks, disk: &mut Disk) -> Linked {
+fn look_for_links(
+    folders: &[PathBuf],
+    holding: Option<&str>,
+    links: &dyn HardLinks,
+    disk: &mut Disk,
+) -> Linked {
     let mut found = Linked {
         files: HashSet::new(),
         complete: true,
@@ -301,7 +373,8 @@ fn look_for_links(folders: &[PathBuf], links: &dyn HardLinks, disk: &mut Disk) -
     let mut waiting: Vec<PathBuf> = folders.to_vec();
     while let Some(dir) = waiting.pop() {
         // An own folder can be inside another.
-        if !done.insert(fold_path(&dir)) {
+        let folded = fold_path(&dir);
+        if Some(folded.as_str()) == holding || !done.insert(folded) {
             continue;
         }
         let read = match disk.read_dir(&dir) {
@@ -387,6 +460,34 @@ mod tests {
             assert!(!names(no, own), "{no}");
         }
         assert_eq!(squeeze(r"C:\\a//b\/c"), r"C:\a\b\c");
+    }
+
+    /// A place that can't say its real path keeps its name, whatever the reason; only a link that
+    /// can't be followed refuses.
+    #[test]
+    fn a_folder_that_cannot_say_its_real_path_keeps_its_name() {
+        let at = Path::new(r"R:\Link\Temp\MisterCleaner");
+        // A RAM disk whose driver has no real paths to give: not one place on it answers.
+        let ask = &mut |_: &Path| Asked::Name;
+        assert_eq!(nearest_real_by(at, ask), Ok(at.to_path_buf()));
+        // The folder above answers.
+        let ask = &mut |p: &Path| match p.ends_with("Link") {
+            true => Asked::Real(PathBuf::from(r"\\?\C:\Real")),
+            false => Asked::Name,
+        };
+        let real = PathBuf::from(r"C:\Real\Temp\MisterCleaner");
+        assert_eq!(nearest_real_by(at, ask), Ok(real));
+        for (kind, why) in [
+            (ErrorKind::NotFound, "leads nowhere"),
+            (ErrorKind::PermissionDenied, "can't be followed"),
+        ] {
+            let ask = &mut |p: &Path| match p.ends_with("Link") {
+                true => Asked::LostLink(kind.into()),
+                false => Asked::Name,
+            };
+            let refused = nearest_real_by(at, ask).unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
     }
 
     #[test]
