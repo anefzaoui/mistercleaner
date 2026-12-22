@@ -386,10 +386,9 @@ fn a_folder_only_administrators_change_is_told_from_the_accounts_own() {
     assert!(of(system.parent().unwrap()));
     let own = dir.path().join("own");
     std::fs::create_dir(&own).unwrap();
-    // Where every program of the account is an administrator's (CI's runner), its own folder is
-    // administrators' only: then it is given to the Users.
+    // Where every program of the account is an administrator's (CI's runner), its own folder may be
+    // administrators' only (it depends on the owner Windows gave it): then it is given to the Users.
     if admin_without_split_token() {
-        assert!(of(&own));
         super::super::set_owner_restoring(&own, "S-1-5-32-545").unwrap();
     }
     assert!(!of(&own));
