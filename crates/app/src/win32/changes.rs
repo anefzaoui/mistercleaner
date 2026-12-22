@@ -2170,6 +2170,28 @@ fn restore_points() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
         .collect())
 }
 
+/// A Windows without System Restore (Server editions).
+fn no_system_restore() -> SysError {
+    SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore")
+}
+
+/// Why System Restore's list couldn't be read, as the engine reports it.
+fn list_error(e: mcl_sysinfo::os::WmiError) -> SysError {
+    use mcl_sysinfo::os::WmiError;
+    match e {
+        WmiError::Missing => no_system_restore(),
+        WmiError::Failed(code) => SysError::new(
+            ErrorKind::Other,
+            format!("System Restore's list {}", e.why()),
+        )
+        .with_code(i64::from(code)),
+        _ => SysError::new(
+            ErrorKind::Other,
+            format!("System Restore's list: {}", e.why()),
+        ),
+    }
+}
+
 // ---- Restore points: the helper ----
 //
 // `SRSetRestorePointW` needs its caller's COM security opened to the services System Restore
@@ -2384,8 +2406,9 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
     }
 }
 
-/// How long the helper stays at most after its point is ended, waiting to be let go.
-const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How long the helper stays at most after its point is ended, waiting to be let go: longer than
+/// the app looks for the point ([`RESTORE_POINT_LISTED`]), or Windows would drop it meanwhile.
+const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// Waits until standard input ends (closed by the app, or none at all), or [`HELPER_LINGER`].
 fn linger() {
@@ -3142,24 +3165,7 @@ impl System for Win32System {
     // ---- Restore points ----
 
     fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
-        use mcl_sysinfo::os::WmiError;
         use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
-        let unsupported =
-            || SysError::new(ErrorKind::Unsupported, "this Windows has no System Restore");
-        let listed = || {
-            restore_points().map_err(|e| match e {
-                WmiError::Missing => unsupported(),
-                WmiError::Failed(code) => SysError::new(
-                    ErrorKind::Other,
-                    format!("System Restore's list {}", e.why()),
-                )
-                .with_code(i64::from(code)),
-                _ => SysError::new(
-                    ErrorKind::Other,
-                    format!("System Restore's list: {}", e.why()),
-                ),
-            })
-        };
         let exe = self.helper.clone().ok_or_else(|| {
             SysError::new(ErrorKind::Other, "the restore point helper isn't known")
         })?;
@@ -3172,12 +3178,34 @@ impl System for Win32System {
                 text.pop();
             }
         }
-        let before = listed()?;
+        let pause = || std::thread::sleep(std::time::Duration::from_secs(2));
+        let mut reads = Reads::default();
+        let started = std::time::Instant::now();
+        let before = listed_before(|| reads.read(restore_points), LISTED_BEFORE, pause);
+        tracing::info!(
+            "restore point: the list from before {} in {:.1?} ({} reads, {} timed out, longest {:.1?})",
+            if before.is_ok() { "read" } else { "not read" },
+            started.elapsed(),
+            reads.count,
+            reads.timed_out,
+            reads.longest
+        );
+        let before = before?;
         // The helper stays while its point is looked for (see `restore_point_main`): `_run` is
         // let go when this returns.
-        let (answer, _run) = ask_helper(&exe, &text)?;
+        let started = std::time::Instant::now();
+        let asked = ask_helper(&exe, &text);
+        tracing::info!(
+            "restore point: the helper {} after {:.1?}",
+            match &asked {
+                Ok((answer, _)) => format!("answered \"{}\"", answer.line()),
+                Err(e) => format!("failed ({})", e.log_form()),
+            },
+            started.elapsed()
+        );
+        let (answer, _run) = asked?;
         let sequence = match answer {
-            Helper::Missing => return Err(unsupported()),
+            Helper::Missing => return Err(no_system_restore()),
             Helper::Refused(ERROR_SERVICE_DISABLED) => {
                 return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
                     .with_code(i64::from(ERROR_SERVICE_DISABLED)));
@@ -3191,14 +3219,69 @@ impl System for Win32System {
             Helper::Begun { sequence, .. } => sequence,
         };
         // Made: listed now, not before, with this description.
-        listed_in_time(
+        let mut reads = Reads::default();
+        let started = std::time::Instant::now();
+        let made = listed_in_time(
             &before,
             sequence,
             &text,
-            listed,
+            || reads.read(restore_points),
             RESTORE_POINT_LISTED,
-            || std::thread::sleep(std::time::Duration::from_secs(2)),
-        )
+            pause,
+        );
+        tracing::info!(
+            "restore point {sequence}: {} after a wait of {:.1?} ({} reads, {} timed out, longest {:.1?})",
+            if made.is_ok() {
+                "listed"
+            } else {
+                "not reported as made"
+            },
+            started.elapsed(),
+            reads.count,
+            reads.timed_out,
+            reads.longest
+        );
+        made
+    }
+}
+
+/// System Restore's list from before a point is asked for, which the new one is told from: a read
+/// that times out (a disk busy with something else) is tried again for up to `wait`, `pause`
+/// between two; then, or for any other error, there is no list and no point is asked for.
+fn listed_before(
+    mut listed: impl FnMut() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError>,
+    wait: std::time::Duration,
+    mut pause: impl FnMut(),
+) -> SysResult<Vec<Point>> {
+    let looked = std::time::Instant::now();
+    loop {
+        match listed() {
+            Err(mcl_sysinfo::os::WmiError::TimedOut) if looked.elapsed() < wait => pause(),
+            got => return got.map_err(list_error),
+        }
+    }
+}
+
+/// The reads of System Restore's list in one wait, for the log.
+#[derive(Debug, Default)]
+struct Reads {
+    count: u32,
+    timed_out: u32,
+    longest: std::time::Duration,
+}
+
+impl Reads {
+    /// One read by `list`, counted.
+    fn read(
+        &mut self,
+        list: impl FnOnce() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError>,
+    ) -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
+        let started = std::time::Instant::now();
+        let got = list();
+        self.count += 1;
+        self.timed_out += u32::from(got == Err(mcl_sysinfo::os::WmiError::TimedOut));
+        self.longest = self.longest.max(started.elapsed());
+        got
     }
 }
 
@@ -3207,12 +3290,15 @@ impl System for Win32System {
 /// `pause` between two looks. Windows 8 and later answer a second request in a day with the
 /// number of a point already listed and make none: [`RESTORE_POINT_SKIPPED`]. A point made is
 /// listed once its snapshot is done; one still not listed after `wait` is
-/// [`RESTORE_POINT_NOT_LISTED`], never reported as made.
+/// [`RESTORE_POINT_NOT_LISTED`], never reported as made. A read of the list that times out counts
+/// as not listed yet: the snapshot being made slows a slow disk, and one read has a much shorter
+/// limit than the whole wait; one that times out as the wait ends gets one last look. Any other
+/// error ends the wait.
 fn listed_in_time(
     before: &[Point],
     sequence: i64,
     text: &str,
-    mut listed: impl FnMut() -> SysResult<Vec<Point>>,
+    mut listed: impl FnMut() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError>,
     wait: std::time::Duration,
     mut pause: impl FnMut(),
 ) -> SysResult<RestorePoint> {
@@ -3221,15 +3307,25 @@ fn listed_in_time(
     }
     let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);
     let looked = std::time::Instant::now();
+    let mut last = false;
     loop {
-        if listed()?.iter().any(|(n, t)| new(*n) && t == text) {
+        let (list, timed_out) = match listed() {
+            Ok(list) => (list, false),
+            Err(mcl_sysinfo::os::WmiError::TimedOut) => (Vec::new(), true),
+            Err(e) => return Err(list_error(e)),
+        };
+        if list.iter().any(|(n, t)| new(*n) && t == text) {
             return Ok(RestorePoint {
                 sequence: sequence as u64,
             });
         }
-        if looked.elapsed() >= wait {
-            return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_NOT_LISTED));
+        if last || (looked.elapsed() >= wait && !timed_out) {
+            return Err(SysError::new(
+                ErrorKind::Other,
+                format!("{RESTORE_POINT_NOT_LISTED} (its number: {sequence})"),
+            ));
         }
+        last = looked.elapsed() >= wait;
         pause();
     }
 }
@@ -3238,13 +3334,29 @@ fn listed_in_time(
 /// point already listed) is reported with.
 pub const RESTORE_POINT_SKIPPED: &str = "restore point skipped: Windows allows one a day";
 
-/// What a restore point Windows numbered but didn't list in time is reported with (Windows 7
-/// has no daily limit; a slow disk may take minutes).
+/// What a restore point Windows numbered but didn't list in time is reported with, its number
+/// after it (Windows 7 has no daily limit; a slow disk may take minutes).
 pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore point in time";
 
-/// How long a restore point Windows made is waited for in its list (its snapshot took about
-/// two minutes in a Windows 10 test machine on a slow disk).
-const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+/// How long a restore point Windows made is waited for in its list, at most, once the helper has
+/// answered: the wait ends as soon as the point is there. In test machines on a slow disk it took
+/// up to 24 seconds (Windows 10), after one to two and a half minutes in the helper; the rest is
+/// room for slower ones.
+const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// How long the list from before a point is tried again for while its reads time out.
+const LISTED_BEFORE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The longest a read of the list is reckoned to take: connecting to WMI (two minutes at most,
+/// `WBEM_FLAG_CONNECT_USE_MAX_WAIT`), then its rows ([`super::wmi::WAIT`]). Starting the query
+/// between the two has no limit of its own.
+const SLOW_READ: std::time::Duration =
+    std::time::Duration::from_secs(2 * 60 + super::wmi::WAIT.as_secs());
+
+// The helper outlasts the wait for its point: the wait, the read running as it ends and one last
+// look (see `listed_in_time`).
+const _: () =
+    assert!(HELPER_LINGER.as_secs() > RESTORE_POINT_LISTED.as_secs() + 2 * SLOW_READ.as_secs());
 
 #[cfg(test)]
 mod tests;

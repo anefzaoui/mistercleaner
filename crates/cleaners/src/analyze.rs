@@ -159,6 +159,9 @@ pub struct Analysis {
     pub items: Vec<ItemReport>,
     pub stopped: Option<Stopped>,
     pub entries_seen: u64,
+    /// Questions put to the file system: what a path is, its real path, a folder's listing (one,
+    /// however many entries it has). What an analysis costs, whatever the disk's speed.
+    pub disk_questions: u64,
 }
 
 impl Analysis {
@@ -219,23 +222,13 @@ pub fn analyze(
     registry: &dyn RegistryView,
     options: &Options,
 ) -> Analysis {
-    let mut walk = Walk {
-        env,
-        limits: options.limits,
-        protected: options
-            .protected
-            .iter()
-            .map(|p| fold_path(&real_or_lexical(p)))
-            .collect(),
-        start: Instant::now(),
-        entries: 0,
-        targets: 0,
-        stopped: None,
-        progress: options.progress.clone(),
-        counted: HashSet::new(),
-        skipped_at: HashSet::new(),
-        real: HashMap::new(),
-    };
+    let mut walk = Walk::new(env, options.limits);
+    walk.protected = options
+        .protected
+        .iter()
+        .map(|p| fold_path(&walk.disk.real_or_lexical(p)))
+        .collect();
+    walk.progress = options.progress.clone();
     let mut out = Analysis::default();
     for (n, item) in items.iter().enumerate() {
         if let Some(p) = &walk.progress {
@@ -248,7 +241,7 @@ pub fn analyze(
             item: item.id.clone(),
             ..ItemReport::default()
         };
-        let excludes = Excludes::new(item, env, &mut report);
+        let excludes = Excludes::new(item, env, &mut walk.disk, &mut report);
         for rule in &item.rules {
             if walk.stopped.is_some() {
                 break;
@@ -270,6 +263,7 @@ pub fn analyze(
     }
     out.stopped = walk.stopped;
     out.entries_seen = walk.entries;
+    out.disk_questions = walk.disk.questions;
     out
 }
 
@@ -326,7 +320,7 @@ struct Excludes {
 }
 
 impl Excludes {
-    fn new(item: &Item, env: &Env, report: &mut ItemReport) -> Excludes {
+    fn new(item: &Item, env: &Env, disk: &mut Disk, report: &mut ItemReport) -> Excludes {
         let mut x = Excludes {
             files: Vec::new(),
             trees: Vec::new(),
@@ -347,7 +341,8 @@ impl Excludes {
                         .iter()
                         .map(|n| Glob::parse(n, Dialect::Winapp2))
                         .collect();
-                    for p in patterns.into_iter().map(real_prefix) {
+                    for p in patterns {
+                        let p = real_prefix(p, disk);
                         if tree {
                             x.trees.push((p, names.clone()));
                         } else {
@@ -417,7 +412,7 @@ impl Excludes {
 /// The pattern with its leading literal names replaced by the real path of the deepest of them
 /// that exists, so it compares with the real paths the walk builds (an environment value may use
 /// a short 8.3 name).
-fn real_prefix(mut p: PathPattern) -> PathPattern {
+fn real_prefix(mut p: PathPattern, disk: &mut Disk) -> PathPattern {
     let literal = p
         .names
         .iter()
@@ -428,7 +423,7 @@ fn real_prefix(mut p: PathPattern) -> PathPattern {
         for g in &p.names[..n] {
             path.push(g.as_literal().unwrap_or_default());
         }
-        if let Some(real) = real_path(&path) {
+        if let Some(real) = disk.real_path(&path) {
             let names = path_names(&real);
             if let Some((drive, rest)) = names.split_first() {
                 let mut out: Vec<Glob> = rest.iter().map(|n| Glob::literal(n)).collect();
@@ -457,6 +452,7 @@ fn path_names(path: &Path) -> Vec<String> {
 
 struct Walk<'a> {
     env: &'a Env,
+    disk: Disk,
     limits: Limits,
     protected: Vec<String>,
     start: Instant,
@@ -468,9 +464,31 @@ struct Walk<'a> {
     counted: HashSet<String>,
     /// Places this item already left out, so two rules meeting one count it once.
     skipped_at: HashSet<String>,
-    /// Real paths already looked up: a folder name as a definition or the environment spells it,
-    /// and the folder's real path (`None`: not a plain local folder).
-    real: HashMap<PathBuf, Option<PathBuf>>,
+    /// The places already asked about, each as a definition or the environment spells it in its
+    /// folder's real path. The definitions' thousands of rules start from the same few folders and
+    /// mostly name programs that aren't there, so without this nearly every question is one
+    /// already answered. See [`Walk::folders`] for what happens when an answer has changed since.
+    seen: HashMap<PathBuf, Place>,
+}
+
+/// What the file system said about a folder's name.
+#[derive(Clone)]
+enum Place {
+    /// A folder, and its real path, a child of the folder it was looked up in.
+    Folder(PathBuf),
+    /// A reparse point, or a name that leads out of the folder it was looked up in.
+    Reparse,
+    /// A folder whose real path couldn't be read.
+    Unreadable,
+    /// Nothing, or a file.
+    NoFolder,
+}
+
+/// A folder [`Walk::walk_down`] reached.
+struct Reached {
+    path: PathBuf,
+    /// Whether an answer remembered from earlier was used on the way.
+    remembered: bool,
 }
 
 /// The real path of an existing file or folder: long names, the file system's case, no `\\?\`
@@ -485,12 +503,38 @@ pub fn real_path(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The real path when it exists, else the path as given without a `\\?\` prefix.
-fn real_or_lexical(path: &Path) -> PathBuf {
-    real_path(path).unwrap_or_else(|| {
-        let text = path.to_string_lossy();
-        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_string())
-    })
+/// The one way from here to the file system, which counts what it is asked
+/// ([`Analysis::disk_questions`]).
+#[derive(Default)]
+struct Disk {
+    questions: u64,
+}
+
+impl Disk {
+    /// Reads what `path` is without following it (a junction or link is reported as such).
+    fn kind_at(&mut self, path: &Path) -> Option<Kind> {
+        self.questions += 1;
+        fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
+    }
+
+    /// [`real_path`], counted.
+    fn real_path(&mut self, path: &Path) -> Option<PathBuf> {
+        self.questions += 1;
+        real_path(path)
+    }
+
+    /// The real path when it exists, else the path as given without a `\\?\` prefix.
+    fn real_or_lexical(&mut self, path: &Path) -> PathBuf {
+        self.real_path(path).unwrap_or_else(|| {
+            let text = path.to_string_lossy();
+            PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_string())
+        })
+    }
+
+    fn read_dir(&mut self, dir: &Path) -> std::io::Result<fs::ReadDir> {
+        self.questions += 1;
+        fs::read_dir(dir)
+    }
 }
 
 struct Compiled {
@@ -523,11 +567,6 @@ fn kind_of(meta: &fs::Metadata) -> Kind {
     } else {
         Kind::File(meta.len())
     }
-}
-
-/// Reads what `path` is without following it (a junction or link is reported as such).
-fn kind_at(path: &Path) -> Option<Kind> {
-    fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
 }
 
 impl Walk<'_> {
@@ -563,13 +602,42 @@ impl Walk<'_> {
         report.targets.push(target);
     }
 
-    fn real(&mut self, path: &Path) -> Option<PathBuf> {
-        if let Some(r) = self.real.get(path) {
-            return r.clone();
+    /// What `name` in `dir` (a real path) is, asked once in an analysis; and whether the answer
+    /// is a remembered one.
+    fn place(&mut self, dir: &Path, name: &str) -> (Place, bool) {
+        let path = dir.join(name);
+        if let Some(place) = self.seen.get(&path) {
+            return (place.clone(), true);
         }
-        let r = real_path(path);
-        self.real.insert(path.to_path_buf(), r.clone());
-        r
+        self.entries += 1;
+        let place = match self.disk.kind_at(&path) {
+            // The folder's real path: a short (8.3) name or another spelling becomes the one
+            // protected folders are compared with. The folder was just seen not to be a reparse
+            // point, and every folder above it was too, so this follows no link.
+            Some(Kind::Folder) => match self.disk.real_path(&path) {
+                // The real path must still be a child of the folder it was looked up in:
+                // anything else (a link swapped in after the check above, a name Windows reads
+                // as another path) left it.
+                Some(real) if is_child_of(&real, dir) => Place::Folder(real),
+                Some(_) => Place::Reparse,
+                None => Place::Unreadable,
+            },
+            Some(Kind::Reparse) => Place::Reparse,
+            _ => Place::NoFolder,
+        };
+        self.seen.insert(path, place.clone());
+        (place, false)
+    }
+
+    /// Whether a folder reached through remembered answers is still that folder now: a folder
+    /// whose real path is its own, so neither it nor any folder above it became a link.
+    fn still_there(&mut self, dir: &Reached) -> bool {
+        !dir.remembered
+            || (matches!(self.disk.kind_at(&dir.path), Some(Kind::Folder))
+                && self
+                    .disk
+                    .real_path(&dir.path)
+                    .is_some_and(|real| fold_path(&real) == fold_path(&dir.path)))
     }
 
     /// Whether `path` is protected, or (`or_above`) holds a protected folder.
@@ -615,50 +683,59 @@ impl Walk<'_> {
 
     /// The folders a pattern matches, found by listing from its drive down; never through a
     /// reparse point, never into a protected folder.
+    ///
+    /// What earlier rules asked on the way is remembered, so it can be out of date. A folder
+    /// reached that way is checked again right before anything is read in it; when it is no
+    /// longer the same, everything remembered is dropped and the pattern is walked afresh. What
+    /// stays possible is to miss a folder created since an earlier rule found it missing: it is
+    /// then not listed, so not cleaned.
     fn folders(&mut self, p: &PathPattern, report: &mut ItemReport) -> Vec<PathBuf> {
-        let mut current = vec![PathBuf::from(format!("{}\\", p.drive))];
+        if let Some(found) = self.walk_down(p, report) {
+            return found;
+        }
+        self.seen.clear();
+        // A pattern never asks about one place twice, so this walk has nothing remembered.
+        self.walk_down(p, report).unwrap_or_default()
+    }
+
+    /// [`Walk::folders`] once; `None` when a remembered folder isn't the same any more.
+    fn walk_down(&mut self, p: &PathPattern, report: &mut ItemReport) -> Option<Vec<PathBuf>> {
+        let mut current = vec![Reached {
+            path: PathBuf::from(format!("{}\\", p.drive)),
+            remembered: false,
+        }];
         for glob in &p.names {
             let mut next = Vec::new();
             for dir in current {
                 if self.over() {
-                    return Vec::new();
+                    return Some(Vec::new());
                 }
                 match glob.as_literal() {
                     Some(name) => {
-                        let path = dir.join(name);
-                        self.entries += 1;
-                        match kind_at(&path) {
-                            Some(Kind::Folder) => {
-                                // The folder's real path: a short (8.3) name or another spelling
-                                // becomes the one protected folders are compared with. The
-                                // folder was just seen not to be a reparse point, and every
-                                // folder above it was too, so this follows no link.
-                                let Some(real) = self.real(&path) else {
-                                    self.skip(&mut report.skipped.unreadable, &path);
-                                    continue;
-                                };
-                                // The real path must still be a child of the folder it was
-                                // looked up in: anything else (a link swapped in after the
-                                // check above, a name Windows reads as another path) left it.
-                                if !is_child_of(&real, &dir) {
-                                    self.skip(&mut report.skipped.reparse_points, &path);
-                                    continue;
-                                }
-                                if self.is_protected(&real, false) {
-                                    self.skip(&mut report.skipped.protected, &real)
-                                } else {
-                                    next.push(real)
-                                }
+                        let (place, remembered) = self.place(&dir.path, name);
+                        match place {
+                            Place::Folder(real) if self.is_protected(&real, false) => {
+                                self.skip(&mut report.skipped.protected, &real)
                             }
-                            Some(Kind::Reparse) => {
-                                self.skip(&mut report.skipped.reparse_points, &path)
+                            Place::Folder(real) => next.push(Reached {
+                                path: real,
+                                remembered: remembered || dir.remembered,
+                            }),
+                            Place::Reparse => {
+                                self.skip(&mut report.skipped.reparse_points, &dir.path.join(name))
                             }
-                            _ => {}
+                            Place::Unreadable => {
+                                self.skip(&mut report.skipped.unreadable, &dir.path.join(name))
+                            }
+                            Place::NoFolder => {}
                         }
                     }
-                    _ => {
-                        let Ok(read) = fs::read_dir(&dir) else {
-                            self.skip(&mut report.skipped.unreadable, &dir);
+                    None => {
+                        if !self.still_there(&dir) {
+                            return None;
+                        }
+                        let Ok(read) = self.disk.read_dir(&dir.path) else {
+                            self.skip(&mut report.skipped.unreadable, &dir.path);
                             continue;
                         };
                         for entry in read {
@@ -679,7 +756,10 @@ impl Walk<'_> {
                                 Ok(Kind::Folder) if self.is_protected(&path, false) => {
                                     self.skip(&mut report.skipped.protected, &path)
                                 }
-                                Ok(Kind::Folder) => next.push(path),
+                                Ok(Kind::Folder) => next.push(Reached {
+                                    path,
+                                    remembered: false,
+                                }),
                                 Ok(Kind::Reparse) => {
                                     self.skip(&mut report.skipped.reparse_points, &path)
                                 }
@@ -692,7 +772,12 @@ impl Walk<'_> {
             }
             current = next;
         }
-        current
+        for dir in &current {
+            if !self.still_there(dir) {
+                return None;
+            }
+        }
+        Some(current.into_iter().map(|dir| dir.path).collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -706,7 +791,7 @@ impl Walk<'_> {
         excludes: &Excludes,
         report: &mut ItemReport,
     ) {
-        let Ok(read) = fs::read_dir(folder) else {
+        let Ok(read) = self.disk.read_dir(folder) else {
             self.skip(&mut report.skipped.unreadable, folder);
             return;
         };
@@ -877,6 +962,7 @@ impl<'a> Walk<'a> {
     fn new(env: &'a Env, limits: Limits) -> Walk<'a> {
         Walk {
             env,
+            disk: Disk::default(),
             limits,
             protected: Vec::new(),
             start: Instant::now(),
@@ -886,7 +972,7 @@ impl<'a> Walk<'a> {
             progress: None,
             counted: HashSet::new(),
             skipped_at: HashSet::new(),
-            real: HashMap::new(),
+            seen: HashMap::new(),
         }
     }
 }
@@ -928,9 +1014,10 @@ fn first_match(walk: &mut Walk, path: &str) -> Option<PathBuf> {
             .find_map(|dir| match last.as_literal() {
                 Some(name) => {
                     let at = dir.join(name);
-                    matches!(kind_at(&at), Some(Kind::File(_) | Kind::Folder)).then_some(at)
+                    matches!(walk.disk.kind_at(&at), Some(Kind::File(_) | Kind::Folder))
+                        .then_some(at)
                 }
-                None => fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
+                None => walk.disk.read_dir(&dir).ok()?.flatten().find_map(|e| {
                     (last.matches(&e.file_name().to_string_lossy())
                         && e.metadata()
                             .is_ok_and(|m| !matches!(kind_of(&m), Kind::Reparse)))
