@@ -887,90 +887,6 @@ fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
     })
 }
 
-/// Each drive letter on a fixed, removable or RAM drive, with its size and free space. A drive
-/// with no media (an empty card reader) answers "not ready" and is asked again only every
-/// [`NotReady::RETRY`](mcl_sysinfo::live::NotReady::RETRY); the calling thread fails such calls
-/// quietly ([`quiet_thread_errors`]) instead of showing Windows' "No Disk" box.
-fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo::live::Volume> {
-    use mcl_sysinfo::live::DriveKind;
-    use windows_sys::Win32::Foundation::{ERROR_NOT_READY, GetLastError};
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
-    };
-    const DRIVE_REMOVABLE: u32 = 2;
-    const DRIVE_FIXED: u32 = 3;
-    const DRIVE_RAMDISK: u32 = 6;
-    let mut buf = [0u16; 512];
-    // SAFETY: `buf` holds 512 characters.
-    let n = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) } as usize;
-    if n == 0 || n > buf.len() {
-        return Vec::new();
-    }
-    let now = std::time::Instant::now();
-    let mut out = Vec::new();
-    for root in buf[..n].split(|&c| c == 0).filter(|r| !r.is_empty()) {
-        let name = String::from_utf16_lossy(root);
-        if not_ready.skip(&name, now) {
-            continue;
-        }
-        let mut w = root.to_vec();
-        w.push(0);
-        // Fixed, removable and RAM drives. Never a network drive (its space would be asked of
-        // another computer, which can hang) nor an optical one (asking spins the disc up).
-        // SAFETY: `w` is NUL-terminated.
-        let kind = match unsafe { GetDriveTypeW(w.as_ptr()) } {
-            DRIVE_FIXED => DriveKind::Fixed,
-            DRIVE_REMOVABLE => DriveKind::Removable,
-            DRIVE_RAMDISK => DriveKind::Ram,
-            _ => continue,
-        };
-        // The volume's name first: with no media it fails at once with "not ready", and the
-        // drive is left alone for a while.
-        let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
-        // SAFETY: both buffers hold 261 characters; the other outputs are optional.
-        let ok = unsafe {
-            GetVolumeInformationW(
-                w.as_ptr(),
-                label.as_mut_ptr(),
-                label.len() as u32,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                fs.as_mut_ptr(),
-                fs.len() as u32,
-            )
-        } != 0;
-        // SAFETY: a plain call, right after the one that failed.
-        if !ok && unsafe { GetLastError() } == ERROR_NOT_READY {
-            not_ready.failed(&name, now);
-            continue;
-        }
-        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
-        // SAFETY: `w` is NUL-terminated; the three numbers are written.
-        if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
-            // SAFETY: a plain call, right after the one that failed.
-            if unsafe { GetLastError() } == ERROR_NOT_READY {
-                not_ready.failed(&name, now);
-            }
-            continue;
-        }
-        not_ready.ready(&name);
-        let text = |b: &[u16]| {
-            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-            String::from_utf16_lossy(&b[..end])
-        };
-        out.push(mcl_sysinfo::live::Volume {
-            letter: name.trim_end_matches('\\').to_string(),
-            kind,
-            label: if ok { text(&label) } else { String::new() },
-            file_system: if ok { text(&fs) } else { String::new() },
-            total,
-            free,
-        });
-    }
-    out
-}
-
 /// The battery, if the PC has one.
 fn live_battery() -> Option<mcl_sysinfo::live::Battery> {
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -1125,8 +1041,6 @@ pub struct LiveReader {
     nets: std::collections::HashMap<u64, (u64, u64)>,
     /// Each network interface's device instance id, read once.
     net_devices: std::collections::HashMap<u64, Option<String>>,
-    /// Drive letters with no media just now, asked again only now and then.
-    not_ready: mcl_sysinfo::live::NotReady,
     last: Option<std::time::Instant>,
 }
 
@@ -1183,12 +1097,12 @@ impl LiveReader {
             gpu_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
             nets: std::collections::HashMap::new(),
             net_devices: std::collections::HashMap::new(),
-            not_ready: mcl_sysinfo::live::NotReady::default(),
             last: None,
         }
     }
 
-    /// One sample. The counters' rates need two: the first sample has no loads or clocks.
+    /// One sample. The counters' rates need two: the first sample has no loads or clocks. No
+    /// drive is asked anything here: the drives' own reader does that (win32/storage.rs).
     pub fn sample(&mut self) -> mcl_sysinfo::live::Live {
         use mcl_sysinfo::live::Live;
         if self.query != 0 {
@@ -1206,7 +1120,6 @@ impl LiveReader {
             memory: live_memory(),
             perf: live_perf(),
             page_files: live_page_files(),
-            volumes: live_volumes(&mut self.not_ready),
             battery: live_battery(),
             now: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

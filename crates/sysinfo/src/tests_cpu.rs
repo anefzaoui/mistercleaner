@@ -961,26 +961,3 @@ fn the_largest_numbers_never_overflow() {
     };
     assert!(crate::live::volume(&v).0.contains("(0 %)"));
 }
-
-/// A drive that wasn't ready is left alone for [`NotReady::RETRY`], then asked again; one that
-/// answers is asked every time.
-#[test]
-fn a_drive_with_no_media_is_asked_again_only_now_and_then() {
-    use crate::live::NotReady;
-    use std::time::{Duration, Instant};
-    let t0 = Instant::now();
-    let mut n = NotReady::default();
-    assert!(!n.skip("E:\\", t0));
-    n.failed("E:\\", t0);
-    assert!(n.skip("E:\\", t0 + Duration::from_secs(1)));
-    assert!(n.skip("E:\\", t0 + NotReady::RETRY - Duration::from_millis(1)));
-    assert!(!n.skip("C:\\", t0 + Duration::from_secs(1)));
-    assert!(!n.skip("E:\\", t0 + NotReady::RETRY));
-    // Still empty at the retry: left alone again from then.
-    let t1 = t0 + NotReady::RETRY;
-    n.failed("E:\\", t1);
-    assert!(n.skip("E:\\", t1 + Duration::from_secs(9)));
-    // A card went in: asked every time.
-    n.ready("E:\\");
-    assert!(!n.skip("E:\\", t1 + Duration::from_secs(1)));
-}
