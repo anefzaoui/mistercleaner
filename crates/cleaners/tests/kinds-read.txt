@@ -316,7 +316,25 @@ d21573abb65ea557 winapp2/ALZip
 74f58fc48c6c190a winapp2/AOL Shield Web Browsing Cookies
 8d49285fd55928f8 winapp2/AOL Shield Web Browsing Session
 782843ff2115a099 winapp2/AOL Shield Web Storage
+e7bbeb0973e53c7d winapp2/AVG Secure Browser Autofill Data & Search Engine Preferences
+23c5b3859249d1d9 winapp2/AVG Secure Browser Autoplay Preferences
+168a5e945c27ecea winapp2/AVG Secure Browser Bookmark Backups
+ea12049aa48959fe winapp2/AVG Secure Browser Bookmark Favicons
+04b91ee6d41751ed winapp2/AVG Secure Browser Caches
+895dca6faa5317ce winapp2/AVG Secure Browser DRM Data
+01be5f0a3afe4cd5 winapp2/AVG Secure Browser Default App Handlers
+f650f2e3b5fbb094 winapp2/AVG Secure Browser Download History
+60ca163254071f1a winapp2/AVG Secure Browser Extension Cookies
+ee916ba0b0a8fa30 winapp2/AVG Secure Browser Pinned Tabs
+bb1a3e2e9385e50f winapp2/AVG Secure Browser Privacy Sandbox
+4b61acaac5a775ed winapp2/AVG Secure Browser Progressive Web Apps
+79ea7170ffd7b138 winapp2/AVG Secure Browser Saved Usernames & Passwords
+9fe8fcafb48ccf38 winapp2/AVG Secure Browser Security & Threat Detection
+6ff7564fd42df6cb winapp2/AVG Secure Browser Shopping Insights
+d35339074b429c2d winapp2/AVG Secure Browser Sync Data
+928efd729f05ee6d winapp2/AVG Secure Browser Telemetry
 81d35164c02565cd winapp2/AVG Secure Browser Web Browsing Cookies
+96e9afb8eb7ca9fc winapp2/AVG Secure Browser Web Browsing History
 7011645c4ddc90e0 winapp2/AVG Secure Browser Web Browsing Session
 70c8012d798a50b1 winapp2/AVG Secure Browser Web Storage
 b4f25ba02a8d2417 winapp2/Ableton Live

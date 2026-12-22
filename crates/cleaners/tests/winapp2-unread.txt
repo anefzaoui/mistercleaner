@@ -134,25 +134,7 @@ AV Stumpfl Wings Platinum
 AVG
 AVG AntiVirus
 AVG PC TuneUp
-AVG Secure Browser Autofill Data & Search Engine Preferences
-AVG Secure Browser Autoplay Preferences
-AVG Secure Browser Bookmark Backups
-AVG Secure Browser Bookmark Favicons
-AVG Secure Browser Caches
-AVG Secure Browser DRM Data
-AVG Secure Browser Default App Handlers
-AVG Secure Browser Download History
-AVG Secure Browser Extension Cookies
-AVG Secure Browser Pinned Tabs
-AVG Secure Browser Privacy Sandbox
-AVG Secure Browser Progressive Web Apps
-AVG Secure Browser Saved Usernames & Passwords
-AVG Secure Browser Security & Threat Detection
-AVG Secure Browser Shopping Insights
 AVG Secure Browser Storage Quota Manager
-AVG Secure Browser Sync Data
-AVG Secure Browser Telemetry
-AVG Secure Browser Web Browsing History
 AVIcodec
 AVS Audio Converter
 AVS Audio Editor
