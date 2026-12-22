@@ -727,3 +727,26 @@ fn an_undo_that_fails_leaves_the_held_file_locked_down() {
         .expect("purge");
     assert_eq!(purge.purged, vec![(1, 1)]);
 }
+
+/// The same when the process dies between giving it its rights and moving it.
+#[test]
+fn an_undo_cut_by_a_crash_leaves_the_held_file_locked_down() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let mut engine = env.open();
+    run(&mut engine, files);
+    env.fake.crash_before(Op::Move);
+    let cut = catch_unwind(AssertUnwindSafe(|| {
+        engine.undo_batch(1, UndoOptions::default())
+    }));
+    assert!(cut.is_err());
+    drop(engine);
+    // Something is at its place again before the next start.
+    env.fake.put_file(&p(r"D:\Junk\1.tmp"), 9);
+    let (_engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, 1, Found::NotUndone)]);
+    assert_eq!(
+        env.fake.security(&held(&env, 1)).as_deref(),
+        Some(HELD_SECURITY)
+    );
+}
