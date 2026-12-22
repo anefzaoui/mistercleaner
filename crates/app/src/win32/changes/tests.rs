@@ -1648,6 +1648,16 @@ impl System for Probe {
         self.before("delete_tree", path);
         self.sys.delete_tree(path, expected)
     }
+    fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.before("delete_empty_folder", path);
+        self.sys.delete_empty_folder(path, expected)
+    }
+    fn has_held_security(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        match &self.held_as {
+            Some(own) => Ok(self.file_security(path, expected)? == as_windows_writes(own)),
+            None => self.sys.has_held_security(path, expected),
+        }
+    }
     fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
         self.before("copy_file", from);
         self.sys.copy_file(from, to, expected)
@@ -1693,6 +1703,33 @@ impl System for Probe {
             .into())
         }
     }
+}
+
+/// A held folder that something was made in stays, with what is in it; an empty one goes, a
+/// read-only one too; another folder in its place, or a file, is never taken for it.
+#[test]
+fn an_emptied_folder_is_deleted_only_while_it_is_empty() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let folder = s.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let id = id_of(&sys, &folder);
+    let inside = folder.join("new.txt");
+    std::fs::write(&inside, b"new").unwrap();
+    let kept = kind(sys.delete_empty_folder(&folder, id));
+    assert_eq!(kept, ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&inside).unwrap(), b"new");
+    assert_eq!(
+        kind(sys.delete_empty_folder(&inside, id_of(&sys, &inside))),
+        ErrorKind::Invalid
+    );
+    std::fs::remove_file(&inside).unwrap();
+    let other = s.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let changed = kind(sys.delete_empty_folder(&other, id));
+    assert_eq!(changed, ErrorKind::Changed);
+    sys.delete_empty_folder(&folder, id).unwrap();
+    assert!(!folder.exists() && other.exists());
 }
 
 /// Whether this process has more rights than the account's other programs: only an account all of
