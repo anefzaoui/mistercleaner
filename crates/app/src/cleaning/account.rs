@@ -922,6 +922,65 @@ mod tests {
         );
     }
 
+    /// With a test profile, no definition leads to a folder outside it: the machine's folders are
+    /// made up too, whatever Windows says of the real ones, and the registry is its list.
+    #[test]
+    fn a_test_profile_keeps_every_definition_inside_it() {
+        use mcl_cleaners::pattern::{Dialect, Glob, expand};
+        use mcl_cleaners::{Detect, Exclude, Rule};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        std::fs::write(root.join("registry.txt"), "HKCU\\Software\\Made Up\n").unwrap();
+        let own = protect(&root.join("Mister Cleaner"));
+        let account = Account::of_test_profile(&root, own);
+        assert!(!account.own);
+        assert_eq!(account.left_out, Vec::<&str>::new());
+        let key = |k: &str| account.registry.key_exists(&RegKey::parse(k).unwrap());
+        assert!(key(r"HKCU\Software\Made Up"));
+        assert!(!key(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion"));
+
+        let text = root.display().to_string();
+        let mut names = text.split('\\');
+        let drive = names.next().unwrap().to_uppercase();
+        let names: Vec<Glob> = names.map(Glob::literal).collect();
+        let (mut inside, mut unusable) = (0, 0);
+        for item in &mcl_cleaners::definitions().items {
+            let mut paths: Vec<(&str, Dialect)> = Vec::new();
+            for d in &item.detect {
+                if let Detect::Path(p) = d {
+                    paths.push((p, Dialect::Winapp2));
+                }
+            }
+            for rule in &item.rules {
+                if let Rule::Files(f) = rule {
+                    paths.push((&f.folder, f.dialect));
+                }
+            }
+            for x in &item.excludes {
+                if let Exclude::Files { folder, .. } | Exclude::Tree { folder, .. } = x {
+                    paths.push((folder, Dialect::Winapp2));
+                }
+            }
+            for (path, dialect) in paths {
+                // A path that can't be used is never opened.
+                let Ok(patterns) = expand(path, &account.env, dialect) else {
+                    unusable += 1;
+                    continue;
+                };
+                for p in patterns {
+                    assert!(
+                        p.drive == drive && p.names.starts_with(&names),
+                        "{}: {path} leads to {p:?}",
+                        item.id
+                    );
+                    inside += 1;
+                }
+            }
+        }
+        println!("{inside} paths inside the test profile, {unusable} unusable");
+        assert!(inside > 5000 && unusable < 20, "{inside}, {unusable}");
+    }
+
     #[test]
     fn variables_from_an_environment() {
         let vars = [
