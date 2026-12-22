@@ -715,3 +715,32 @@ fn a_long_table_reaches_the_rows_around_the_view() {
     let last = h.role(Role::Row).pop().expect("rows").1;
     assert_eq!(last.row_index(), Some(4999));
 }
+
+#[test]
+fn the_menu_opens_and_works_with_the_keys() {
+    for (key, mods) in [(Key::F10, Modifiers::SHIFT), (Key::Menu, NONE)] {
+        let mut h = Harness::new(mixed());
+        h.tab_to_page();
+        h.press(Key::ArrowDown);
+        h.key(key, mods);
+        h.frame(vec![]);
+        assert_eq!(h.role(Role::Menu).len(), 1);
+        assert_eq!(h.said(), "Copy value");
+        h.press(Key::ArrowDown);
+        assert_eq!(h.said(), "Copy row");
+        h.copied = None;
+        h.press(Key::Enter);
+        assert_eq!(h.copied.take(), Some(copy::item_text(&mixed(), 0, 0, true)));
+        assert!(h.role(Role::Menu).is_empty(), "it closed");
+        assert!(h.view_has_keys());
+        assert_eq!(h.said(), "In use: 12 GB of 32 GB, 38 %");
+        // Up from the first item goes to the last, past the line between them.
+        h.key(key, mods);
+        h.press(Key::ArrowUp);
+        assert_eq!(h.said(), "Select all");
+        h.press(Key::ArrowUp);
+        assert_eq!(h.said(), "Copy page");
+        h.press(Key::Escape);
+        assert!(h.role(Role::Menu).is_empty());
+    }
+}
