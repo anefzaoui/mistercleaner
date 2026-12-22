@@ -1074,12 +1074,14 @@ fn interface(s: &Snapshot, index: u32) -> String {
     }
 }
 
-/// An address as a number to sort by: IPv4's exactly, IPv6's nearly (its first 53 bits).
-fn address_key(ip: &IpAddr) -> f64 {
-    match ip {
-        IpAddr::V4(v) => f64::from(u32::from(*v)),
-        IpAddr::V6(v) => u128::from(*v) as f64,
-    }
+/// What a column of addresses sorts by: each one's place among them. (An IPv6 address is too long
+/// to be such a number itself.) None for a cell that has words instead.
+fn places<T: Ord + Copy>(cells: &[Option<T>]) -> Vec<Option<f64>> {
+    let mut all: Vec<T> = cells.iter().flatten().copied().collect();
+    all.sort_unstable();
+    all.dedup();
+    let place = |v: &T| all.binary_search(v).ok().map(|n| n as f64);
+    cells.iter().map(|c| c.as_ref().and_then(place)).collect()
 }
 
 /// `n` rows were left out of a table: how many more there are.
@@ -1131,6 +1133,14 @@ fn routes(s: &Snapshot, v6: bool) -> Section {
             ]
         })
         .collect();
+    let destinations: Vec<_> = shown
+        .iter()
+        .map(|r| Some((r.destination, r.prefix)))
+        .collect();
+    let gateways: Vec<_> = shown
+        .iter()
+        .map(|r| Some(r.gateway).filter(|g| !g.is_unspecified()))
+        .collect();
     let mut t = Table::new(
         vec![
             Column::new("Destination")
@@ -1146,9 +1156,8 @@ fn routes(s: &Snapshot, v6: bool) -> Section {
         rows,
     )
     .source("Windows")
-    .column_keys(0, shown.iter().map(|r| Some(address_key(&r.destination))))
-    .column_keys(1, shown.iter().map(|r| Some(address_key(&r.gateway))))
-    .column_keys(2, shown.iter().map(|r| Some(f64::from(r.index))))
+    .column_keys(0, places(&destinations))
+    .column_keys(1, places(&gateways))
     .column_keys(3, shown.iter().map(|r| Some(metric(r) as f64)));
     for (n, r) in shown.iter().enumerate() {
         if !everyones(r.destination, r.prefix) {
@@ -1211,8 +1220,10 @@ fn neighbours(s: &Snapshot) -> Section {
             rows,
         )
         .source("Windows")
-        .column_keys(0, shown.iter().map(|n| Some(address_key(&n.ip))))
-        .column_keys(3, shown.iter().map(|n| Some(f64::from(n.index))));
+        .column_keys(
+            0,
+            places(&shown.iter().map(|n| Some(n.ip)).collect::<Vec<_>>()),
+        );
         more(sec.table(t), list.len())
     };
     if left_out > 0 {

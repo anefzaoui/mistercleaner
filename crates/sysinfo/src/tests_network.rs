@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::copy;
 use crate::cpu::RegValue;
 use crate::live::Live;
-use crate::model::{Item, Page, Row, Section, icon};
+use crate::model::{Item, Page, Row, Section, Table, icon};
 use crate::network::*;
 use crate::network_page::page;
 use crate::os::Stamp;
@@ -388,34 +388,127 @@ fn route(d: &str, prefix: u8, gateway: &str, metric: u32, origin: i32) -> Route 
     }
 }
 
-/// The tables sort by number: every cell of a column of numbers, and every address and
-/// interface, has the number it sorts by.
+/// The page's tables, each with its section's title.
+fn tables(p: &Page) -> Vec<(&str, &Table)> {
+    p.sections
+        .iter()
+        .flat_map(|s| s.items.iter().map(move |i| (&*s.title, i)))
+        .filter_map(|(title, i)| match i {
+            Item::Table(t) => Some((title, t)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Rows `t` shows when sorted by column `c`, as the app sorts numbers: those without one last.
+fn by_number(t: &Table, c: usize) -> Vec<&str> {
+    let mut rows: Vec<usize> = (0..t.rows.len()).collect();
+    rows.sort_by(|&a, &b| {
+        let key = |r| t.sort_key(r, c).unwrap_or(f64::INFINITY);
+        key(a).total_cmp(&key(b))
+    });
+    rows.iter().map(|&r| &*t.rows[r][c]).collect()
+}
+
+/// The tables sort as docs/spec/system-info-tables.md says: numbers and addresses by value,
+/// words among them last, and text columns as text.
 #[test]
-fn every_number_in_a_table_has_its_sort_key() {
+fn the_tables_sort_by_value() {
+    let mut f = pc();
+    // Addresses on one network, alike in their first 64 bits; and one no longer than another.
+    let near = |n: u8| Neighbour {
+        ip: ip(&format!("2001:db8::{n:x}")),
+        mac: vec![0x00, 0x00, 0x5E, 0x00, 0x53, n],
+        index: 12,
+        state: 5,
+        router: false,
+    };
+    f.neighbours.extend([near(0x20), near(0x3), near(0x10)]);
+    f.routes.extend([
+        route("2001:db8::20", 128, "::", 256, 3),
+        route("2001:db8::3", 128, "fe80::9", 256, 3),
+        route("192.0.2.0", 25, "192.0.2.9", 5, 2),
+    ]);
+    let p = first(f);
+    crate::tests_sort::number_columns_have_their_numbers(&p);
+    let all = tables(&p);
+    let titles: Vec<&str> = all.iter().map(|(t, _)| *t).collect();
+    assert_eq!(titles, ["Routes, IPv4", "Routes, IPv6", "Neighbours"]);
+    let (v4, v6, near) = (all[0].1, all[1].1, all[2].1);
+    assert_eq!(
+        by_number(v4, 0),
+        ["0.0.0.0/0", "192.0.2.0/24", "192.0.2.0/25", "224.0.0.0/4"]
+    );
+    assert_eq!(
+        by_number(v4, 1),
+        ["192.0.2.1", "192.0.2.9", "on this link", "on this link"]
+    );
+    assert_eq!(by_number(v4, 3), ["25", "30", "281", "281"]);
+    assert_eq!(
+        by_number(v6, 0),
+        [
+            "::/0",
+            "2001:db8::/64",
+            "2001:db8::3/128",
+            "2001:db8::20/128"
+        ]
+    );
+    assert_eq!(
+        by_number(near, 0),
+        [
+            "192.0.2.1",
+            "192.0.2.99",
+            "2001:db8::3",
+            "2001:db8::10",
+            "2001:db8::20"
+        ]
+    );
+    for (title, t) in all {
+        for (c, col) in t.columns.iter().enumerate() {
+            let number = ["Destination", "Gateway", "Metric", "Address"];
+            assert_eq!(
+                t.is_numeric(c),
+                number.contains(&&*col.title),
+                "{title}: {}",
+                col.title
+            );
+        }
+    }
+}
+
+/// Sorted any way, a row keeps its own cells, their numbers, and what is hidden of it.
+#[test]
+fn a_rows_details_stay_with_it_when_sorted() {
     let p = first(pc());
-    let mut seen = 0;
-    for sec in &p.sections {
-        for item in &sec.items {
-            let Item::Table(t) = item else { continue };
-            for (c, col) in t.columns.iter().enumerate() {
-                if col.right
-                    || ["Destination", "Gateway", "Address", "Interface"]
-                        .contains(&col.title.as_str())
-                {
-                    for r in 0..t.rows.len() {
-                        assert!(
-                            t.sort_key(r, c).is_some(),
-                            "{}: {} {r}",
-                            sec.title,
-                            col.title
-                        );
-                        seen += 1;
-                    }
+    let mut sorted = p.clone();
+    for s in &mut sorted.sections {
+        for i in &mut s.items {
+            let Item::Table(t) = i else { continue };
+            let own = t.clone();
+            let order: Vec<usize> = (0..own.rows.len()).rev().collect();
+            *t = own.reordered(&order);
+            for (place, &r) in order.iter().enumerate() {
+                assert_eq!(t.rows[place], own.rows[r]);
+                for c in 0..own.columns.len() {
+                    assert_eq!(t.sort_key(place, c), own.sort_key(r, c));
+                    assert_eq!(t.is_private(place, c), own.is_private(r, c));
                 }
             }
         }
     }
-    assert!(seen > 0);
+    let copied = copy::page_text(&sorted, true);
+    for m in IDENTIFYING {
+        assert!(!copied.contains(m), "a sorted copy shows {m}:\n{copied}");
+    }
+    let lines = |t: &str| {
+        let mut l: Vec<String> = t.lines().map(str::to_string).collect();
+        l.sort();
+        l
+    };
+    assert_eq!(
+        lines(&copied).len(),
+        lines(&copy::page_text(&p, true)).len()
+    );
 }
 
 /// Windows says "manual" (0) of its own routes too: they aren't shown as set by hand.
