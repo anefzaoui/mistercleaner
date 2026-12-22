@@ -16,6 +16,10 @@ path = "src/main.rs"
 # A release build that still reads the test switches (MCL_DATA_DIR, MCL_NO_FOREGROUND), for a
 # release-built test copy; debug builds always read them.
 dev = ["mcl-ipc/dev"]
+# Crash reports of a build from source name its functions from its own debug info (its .pdb): for
+# `cargo run -p mcl-app --features native-symbols`. Never in a release (a symbol reader of several
+# MB): its reports are named with its .sym files.
+native-symbols = ["mcl-crash/native-symbols"]
 
 [dependencies]
 eframe.workspace = true

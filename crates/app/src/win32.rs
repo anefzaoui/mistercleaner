@@ -4877,6 +4877,68 @@ pub fn windows_version() -> String {
 
 // ---- Crash reports (crash.rs, mcl-crash) -------------------------------------------------------
 
+/// The app's process `pid`, held open for the crash monitor (mcl-crash's `monitor::watch`): while
+/// the handle lives, Windows gives that id to no other process, so a dump asked for by it is never
+/// of another program. Refused when the process of that id is younger than the monitor: the app
+/// started the monitor, so the app has ended and its id was given again.
+pub fn hold_app(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::AsHandle;
+    // SAFETY: this process's pseudo-handle, always open.
+    let this = unsafe {
+        std::os::windows::io::BorrowedHandle::borrow_raw(
+            windows_sys::Win32::System::Threading::GetCurrentProcess(),
+        )
+    };
+    let app = open_process(pid)?;
+    if started(app.as_handle())? > started(this)? {
+        return Err(std::io::Error::other(
+            "the process of that id is younger than the monitor",
+        ));
+    }
+    Ok(app)
+}
+
+/// The process `pid`, opened to ask when it started and to read its memory.
+fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    };
+    // SAFETY: opens a process by its id, nothing else.
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
+    if h.is_null() {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: a handle just opened, owned once.
+    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+}
+
+/// When the process open as `h` started, in Windows' file time (100 ns units).
+fn started(h: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<u64> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    const NONE: FILETIME = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut made, mut ended, mut kernel, mut user) = (NONE, NONE, NONE, NONE);
+    // SAFETY: an open handle with the right to ask; the four times outlive the call.
+    let ok = unsafe {
+        GetProcessTimes(
+            h.as_raw_handle(),
+            &mut made,
+            &mut ended,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime))
+}
+
 static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
     std::sync::OnceLock::new();
 
@@ -8187,5 +8249,50 @@ mod tests {
     fn hibernation_is_read_from_the_power_manager() {
         use mcl_sysinfo::os::OsSystem;
         assert!(OsWin.hibernation().is_some());
+    }
+
+    /// A program that waits for its input and shows nothing.
+    fn waiting_program() -> std::process::Child {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "pause"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap()
+    }
+
+    /// The monitor holds only a process that was there before it, as the app that started it was:
+    /// one that started since only has the app's id.
+    #[test]
+    fn the_monitor_holds_no_process_younger_than_itself() {
+        assert!(hold_app(std::process::id()).is_ok());
+        let mut younger = waiting_program();
+        let held = hold_app(younger.id());
+        younger.kill().unwrap();
+        younger.wait().unwrap();
+        let why = held.unwrap_err().to_string();
+        assert!(why.contains("younger"), "{why}");
+    }
+
+    /// An ended process held open keeps its id: opened by it again, it is still that process, and
+    /// so is what each further try of a dump opens.
+    #[test]
+    fn a_held_process_keeps_its_id_after_its_end() {
+        use std::os::windows::io::AsHandle;
+        let mut app = waiting_program();
+        let pid = app.id();
+        let held = open_process(pid).unwrap();
+        app.kill().unwrap();
+        app.wait().unwrap();
+        // The test's own handle too: only `held` keeps it now.
+        drop(app);
+        let again = open_process(pid).expect("the id was let go of");
+        assert_eq!(
+            started(again.as_handle()).unwrap(),
+            started(held.as_handle()).unwrap()
+        );
     }
 }

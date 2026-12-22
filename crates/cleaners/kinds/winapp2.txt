@@ -3,8 +3,8 @@
 # Only the entries somebody has read are here. The others lose something, as far as anyone knows
 # (never ticked by default, with a sentence saying so), and are not offered at all when their name
 # or a path in them has a word for a way back, such as "backup" or "quarantine", when they delete in
-# a person's own folders (Documents, Pictures, Downloads...), or when their files are conversations,
-# mail, unfinished downloads or work not saved yet.
+# a person's own folders (Documents, Pictures, Downloads...), when they delete everything a Store app
+# keeps, or when their files are conversations, mail, unfinished downloads or work not saved yet.
 
 # Read one by one: what Custom Clean's own items use, and entries that warn.
 [winapp2]
@@ -198,7 +198,7 @@ Zen Web Storage = loses: What websites keep on this PC goes: files for offline u
 360 Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 AOL Shield Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Arc Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-ArtisBrowser Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+ArtisBrowser Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 Avast Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 AVG Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Avira Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
@@ -218,27 +218,27 @@ DuckDuckGo Web Browsing Session = loses: The tabs open when the browser closed c
 Ecosia Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Epic Privacy Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 FlashPeak SlimJet Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Floorp Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Floorp Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 Genspark Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Ghost Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Google Chrome Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Helium Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-IceCat Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+IceCat Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 Iridium Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Jatter Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-LibreWolf Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+LibreWolf Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 Maxthon Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Mercury Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
 Microsoft Edge Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Midori Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
-Mozilla Firefox Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
-Mullvad Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Midori Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
+Mozilla Firefox Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
+Mullvad Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 Mypal Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
 NAVER Whale Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Norton Neo Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Norton Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Opera GX Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Opera Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Opera GX Web Browsing Session = loses: The tabs of the last time, in every workspace, can't come back, and extensions lose some settings.
+Opera Web Browsing Session = loses: The tabs of the last time, in every workspace, can't come back, and extensions lose some settings.
 Pale Moon Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
 QQBrowser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Samsung Internet Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
@@ -251,11 +251,11 @@ Thorium Web Browsing Session = loses: The tabs open when the browser closed can 
 Thunderbird Web Browsing Session = loses: The tabs open when Thunderbird closed can no longer be brought back.
 UC Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Ulaa Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Vivaldi Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Waterfox Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Vivaldi Web Browsing Session = loses: Sessions you saved go, tabs open at the last close can't come back, extensions lose settings.
+Waterfox Web Browsing Session = loses: The tabs open when the browser closed can't be brought back, nor tab groups you saved and closed.
 Wavebox Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
 Yandex Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
-Zen Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Zen Web Browsing Session = loses: Open tabs, windows, saved tab groups and Zen's workspaces can no longer be brought back.
 
 # Programs that show web pages: the only backup in them is the embedded browser's empty one.
 [winapp2]
@@ -295,3 +295,864 @@ SeaMonkey Telemetry = loses: Besides logs and crash reports, the count of tracke
 Thunderbird Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
 Waterfox Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
 Zen Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+
+# Chrome, by what each folder and file of its profile is.
+[winapp2]
+Google Chrome Autoplay Preferences = safe
+Google Chrome Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Google Chrome Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Google Chrome Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Google Chrome Default App Handlers = loses: The apps you chose for opening links go.
+Google Chrome Download History = loses: Downloads that aren't finished may have to start again.
+Google Chrome DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Google Chrome Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Google Chrome Pinned Tabs = loses: Your pinned tabs may go.
+Google Chrome Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Google Chrome Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Google Chrome Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Google Chrome Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Google Chrome Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Google Chrome Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Google Chrome Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Google Chrome Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Google Chrome Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Edge, by what each folder and file of its profile is.
+[winapp2]
+Microsoft Edge Autoplay Preferences = safe
+Microsoft Edge Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Microsoft Edge Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Microsoft Edge Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Microsoft Edge Default App Handlers = loses: The apps you chose for opening links go.
+Microsoft Edge Download History = loses: Downloads that aren't finished may have to start again.
+Microsoft Edge DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Microsoft Edge Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Microsoft Edge Pinned Tabs = loses: Your pinned tabs may go.
+Microsoft Edge Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Microsoft Edge Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Microsoft Edge Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Microsoft Edge Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Microsoft Edge Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Microsoft Edge Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Microsoft Edge Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Microsoft Edge Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Microsoft Edge Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Brave, by what each folder and file of its profile is.
+[winapp2]
+Brave Autoplay Preferences = safe
+Brave Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Brave Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Brave Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Brave Default App Handlers = loses: The apps you chose for opening links go.
+Brave Download History = loses: Downloads that aren't finished may have to start again.
+Brave DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Brave Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Brave Pinned Tabs = loses: Your pinned tabs may go.
+Brave Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Brave Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Brave Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Brave Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Brave Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Brave Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Brave Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Brave Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Brave Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Opera GX, by what each folder and file of its profile is.
+[winapp2]
+Opera GX Autoplay Preferences = safe
+Opera GX Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Opera GX Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Opera GX Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Opera GX Default App Handlers = loses: The apps you chose for opening links go.
+Opera GX Download History = loses: Downloads that aren't finished may have to start again.
+Opera GX DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Opera GX Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Opera GX Preferences Backups = loses: The browser's spare copy of its settings goes.
+Opera GX Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Opera GX Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Opera GX Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Opera GX Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Opera GX Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Opera GX Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Opera GX Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Opera GX Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Opera GX Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Opera, by what each folder and file of its profile is.
+[winapp2]
+Opera Autoplay Preferences = safe
+Opera Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Opera Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Opera Caches = loses: Besides caches, what web apps stored goes, also work not sent yet, and extensions lose settings.
+Opera Default App Handlers = loses: The apps you chose for opening links go.
+Opera Download History = loses: Downloads that aren't finished may have to start again.
+Opera DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Opera Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Opera Preferences Backups = loses: The browser's spare copy of its settings goes.
+Opera Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Opera Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Opera Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Opera Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Opera Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Opera Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Opera Telemetry = loses: Besides logs, the newest settings of extensions and tab groups shared with others may go.
+Opera Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Opera Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Vivaldi, by what each folder and file of its profile is.
+[winapp2]
+Vivaldi Autoplay Preferences = safe
+Vivaldi Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Vivaldi Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Vivaldi Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Vivaldi Default App Handlers = loses: The apps you chose for opening links go.
+Vivaldi Download History = loses: Downloads that aren't finished may have to start again.
+Vivaldi DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Vivaldi Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Vivaldi Pinned Tabs = loses: Your pinned tabs may go.
+Vivaldi Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Vivaldi Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Vivaldi Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Vivaldi Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Vivaldi Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Vivaldi Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Vivaldi Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Vivaldi Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Vivaldi Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Firefox, by what each folder and file of its profile is.
+[winapp2]
+Mozilla Firefox Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Mozilla Firefox Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Mozilla Firefox Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Mozilla Firefox Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Mozilla Firefox Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Mozilla Firefox Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Mozilla Firefox Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Mozilla Firefox Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Mozilla Firefox Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Mozilla Firefox Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Not to be offered: the only copy of something a person made, or the way back to it.
+[winapp2]
+Ableton Live = not offered: what Live brings back an unsaved song from after a crash.
+Dropbox = not offered: copies of files deleted lately, and files on their way to Dropbox.
+Google Drive = not offered: files that aren't uploaded yet, which are only in this cache.
+JDownloader = not offered: finished downloads, in the program's own folder.
+Jetbrains IntelliJ IDEA = not offered: the editor's local history, the way back to earlier versions of a file.
+Jetbrains WebStorm = not offered: the editor's local history, the way back to earlier versions of a file.
+LibreOffice = not offered: the backup copies LibreOffice makes of documents.
+Microsoft Office = not offered: templates, building blocks and dictionaries the person made, and notes not synced yet.
+Microsoft Visual Studio Backups = not offered: the copies Visual Studio makes of files being edited.
+mRemoteNG = not offered: the copies of the list of connections the person made.
+Okular = not offered: notes and marks made in documents, which older versions keep there and not in the document.
+PHPStorm = not offered: the editor's local history, the way back to earlier versions of a file.
+PostBox = not offered: a mail folder whose name ends in .log is a file with that name.
+Sublime Text Backups = not offered: the copies of files from before they were saved.
+UltraEdit = not offered: the copies UltraEdit brings back unsaved files from.
+Windows Installer = not offered: what Windows Installer needs to undo an installation that stopped halfway.
+Windows Photos = not offered: the app's database, with the albums the person made.
+Windows PowerShell = not offered: scripts that were never saved, which the script editor keeps for after a crash.
+Windows Snipping Tool = not offered: snips that were never saved.
+Zoom = not offered: the newest changes of Zoom's databases, which hold conversations.
+
+# What comes with Windows.
+[winapp2]
+.NET Platform = safe
+Microsoft DirectX Shader Cache = safe
+Microsoft Robocopy GUI = safe
+Microsoft Web Platform Installer = safe
+Windows Cryptographic Services = safe
+Windows Device Manager = safe
+Windows Registry Editor = safe
+Windows Signature Verification = safe
+.NET Framework = loses: Settings some programs keep in .NET's own storage go.
+Microsoft Copilot = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft HTML Help = loses: The favourites and window sizes of old help files go, and Help Workshop's recent files.
+Microsoft Management Console = loses: Changes you made to the look of Windows' administration tools go.
+Microsoft News = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft PlayReady = loses: Protected films and music you downloaded may need a new permit to play.
+System Driver Installation Files = loses: Drivers kept in C:\Drivers go; you may need them after installing Windows again.
+Windows AutoPlay Devices = loses: AutoPlay forgets the devices you connected.
+Windows CD Burning Queue = loses: Files you put aside for burning to a disc go.
+Windows Event Viewer = loses: Event Viewer forgets the views and saved logs you opened.
+Windows Game Statistics = loses: The scores and settings of the games that came with Windows 7 go.
+Windows Image Acquisition = loses: The scan profiles you made go.
+Windows Notifications = loses: Notifications you haven't read go, and programs may ask again to show them.
+Windows Package Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Windows Photo Viewer = loses: A picture you set as wallpaper from Windows Photo Viewer may go.
+Windows Power Efficiency Diagnostics = loses: The battery and energy reports you made go.
+Windows Printing = loses: Documents waiting to be printed are never printed.
+Windows Program Compatibility Assistant = loses: Windows forgets which programs had trouble running, and what you answered.
+Windows Recent Wallpaper Locations = loses: Settings no longer lists the wallpapers you used last.
+Windows Retail Demo = loses: The pictures and videos of Windows' shop demo go.
+Windows Search = loses: The searches you saved go, and Windows forgets what you searched for.
+Windows Settings = loses: Settings forgets what you searched for.
+Windows Shell - Folder/Dialog Box View Settings = loses: The view, the size and the order you chose for each folder go.
+Windows Shell - Theme Colors History = loses: Settings no longer lists the colours you used last.
+Windows Task Scheduler = loses: The copies of scheduled tasks from before Windows was upgraded go.
+Windows Update = loses: Windows' list of installed updates may go, and files Easy Transfer left behind.
+Windows Volume Mixer = loses: The volume you set for each program goes.
+
+# PowerToys: logs, but for what two of its tools remember.
+[winapp2]
+Microsoft PowerToys Advanced Paste = safe
+Microsoft PowerToys Always On Top = safe
+Microsoft PowerToys Awake = safe
+Microsoft PowerToys Color Picker = safe
+Microsoft PowerToys Command Not Found = safe
+Microsoft PowerToys Command Palette = safe
+Microsoft PowerToys Crop And Lock = safe
+Microsoft PowerToys Environment Variables = safe
+Microsoft PowerToys Fancy Zones = safe
+Microsoft PowerToys File Explorer Add-ons = safe
+Microsoft PowerToys Hosts File Editor = safe
+Microsoft PowerToys Image Resizer = safe
+Microsoft PowerToys Keyboard Manager = safe
+Microsoft PowerToys Light Switch = safe
+Microsoft PowerToys Mouse Utilities = safe
+Microsoft PowerToys Mouse Without Borders = safe
+Microsoft PowerToys New+ = safe
+Microsoft PowerToys Peek = safe
+Microsoft PowerToys Quick Accent = safe
+Microsoft PowerToys Registry Preview = safe
+Microsoft PowerToys Screen Ruler = safe
+Microsoft PowerToys Settings = safe
+Microsoft PowerToys Shortcut Guide = safe
+Microsoft PowerToys Text Extractor = safe
+Microsoft PowerToys Workspaces = safe
+Microsoft PowerToys ZoomIt = safe
+Microsoft PowerToys = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft PowerToys File Locksmith = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft PowerToys PowerRename = loses: PowerRename forgets the last names you searched for and replaced.
+Microsoft PowerToys Run = loses: PowerToys Run forgets what you searched for.
+
+# Office programs and PDF readers.
+[winapp2]
+Evernote = safe
+Notion = safe
+PDF24 Creator = safe
+Slim PDF Reader = safe
+Soda PDF = safe
+SumatraPDF = safe
+CutePDF Writer = loses: CutePDF forgets the last file name and title you used.
+DjVuReader = loses: DjVuReader forgets the files you opened last.
+Foxit PDF Editor = loses: The files you opened last go, and what you typed in forms is no longer suggested.
+Foxit PhantomPDF = loses: The files you opened last go, and what you typed in forms is no longer suggested.
+Foxit Reader = loses: Foxit Reader forgets the files you opened last and where you were in them.
+Infix PDF Editor = loses: Infix forgets the last file you opened and what you searched for.
+Master PDF Editor = loses: Master PDF Editor forgets recent files, and those you pinned.
+Microsoft Outlook = loses: Outlook forgets places and searches you used, and settings in its profile may go.
+Microsoft Project 2010 = loses: Project forgets the plans and templates you used last.
+Microsoft Visio = loses: Visio forgets the drawings and templates you used last.
+Nitro PDF Reader = loses: Nitro forgets the files you opened last.
+OpenOffice.org = loses: OpenOffice's settings go, with the documents you opened last.
+PDF-XChange = loses: PDF-XChange forgets the files you opened last.
+PDFCreator = loses: The list of the documents you made with PDFCreator goes.
+PDFsam = loses: Installers PDFsam keeps go; repairing it may need them again.
+
+# Adobe's programs.
+[winapp2]
+Adobe Air = safe
+Adobe Bridge = safe
+Adobe Camera Raw = safe
+Adobe Crash Reporter = safe
+Adobe Illustrator = safe
+Adobe InDesign = safe
+Adobe = loses: Besides caches and logs, plug-ins may lose the settings they saved last.
+Adobe Acrobat = loses: Recent files and toolbar choices go, and shared reviews not synced yet.
+Adobe Acrobat Distiller = loses: Distiller forgets the PDF names and folders you used last.
+Adobe Creative Cloud = loses: Adobe's programs forget folders and files you used last.
+Adobe Dreamweaver = loses: Dreamweaver forgets the files you opened last.
+Adobe Flash Player = loses: Saved games and settings of Flash games and websites go.
+Adobe Lightroom = loses: Lightroom forgets the catalogs you opened last.
+Adobe XD = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+
+# Archivers and disc images.
+[winapp2]
+7-Zip = loses: 7-Zip forgets the folders and archives you used last.
+7-Zip ZS = loses: 7-Zip forgets the folders and archives you used last.
+ALZip = loses: ALZip forgets what you unpacked, and where.
+BreeZip = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Free Opener = loses: Free Opener forgets the files you opened last.
+InnoExtractor = loses: InnoExtractor forgets the files you opened last.
+PowerISO = loses: PowerISO forgets the disc images and folders you used last.
+Universal Extractor = loses: Universal Extractor forgets the files and folders you used last.
+WinRAR = loses: WinRAR forgets the archives and folders you typed last.
+WinZip = loses: WinZip forgets the archives you opened last.
+ZipGenius = loses: ZipGenius forgets the archives you opened last.
+
+# Graphics drivers and hardware tools.
+[winapp2]
+Corsair iCue = safe
+Intel Graphics Software = safe
+Intel NPU Driver = safe
+Intel Shader Cache = safe
+Intel Update Manager = safe
+NVIDIA Broadcast = safe
+NVIDIA FrameView = safe
+NVIDIA G-Assist = safe
+NVIDIA Omniverse = safe
+NVIDIA Overlay = loses: The history of the web pages inside NVIDIA's overlay goes, and what was typed in their forms.
+NVIDIA Shader Cache = safe
+NVIDIA Update Files = safe
+Rainmeter = safe
+CrystalDiskInfo = loses: The history of your drives' health goes.
+Everything = loses: Everything forgets your bookmarks, your searches and what you opened.
+MSI Afterburner = loses: The log of temperatures and speeds you recorded goes.
+NVIDIA Graphics Drivers = loses: Reports of past graphics driver crashes go: they can show why the screen failed.
+
+# Media players, editors and screenshot tools.
+[winapp2]
+Apple Software Update = safe
+Blackmagic Design DaVinci Resolve = safe
+Clementine = safe
+FL Studio = safe
+Format Factory = safe
+Greenshot = safe
+HandBrake = safe
+ImageGlass = safe
+Krita = safe
+LightShot = safe
+Meltytech Shotcut = safe
+MKVToolNix GUI = safe
+Mp3tag = safe
+mpv = safe
+OpenShot = safe
+Plex = loses: Videos converted for phones and not fetched yet have to be converted again.
+TIDAL = safe
+Amazon Kindle for PC = loses: Kindle forgets the book you had open and when it last synced.
+Apple Devices = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Apple iCloud = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Audacity = loses: Audacity forgets the last folder you opened, and its crash reports go.
+Blender = loses: Blender forgets the files you opened last.
+Deezer Desktop = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Foobar2000 = loses: Play counts and ratings may go, and so do foobar2000's backups of its settings.
+GIMP = loses: GIMP and other programs forget the files you opened last.
+Gom Player = loses: The bookmarks you set in videos go.
+Hulu = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+InkScape = loses: Inkscape and other programs forget the files you opened last.
+Kodi = loses: Besides caches, text files you or an add-on put in Kodi's folder go.
+MuseScore = loses: You are signed out of MuseScore's website in the program.
+OBS Studio = loses: You are signed out of the websites shown in OBS, and its logs and crash reports go.
+PotPlayer = loses: PotPlayer forgets the videos you played and where you were in them.
+QuickTime Player = loses: Your favourite movies in QuickTime go, and the ones you opened last.
+ShareX = loses: The list of your captures goes, and so do ShareX's backups of its settings.
+SMPlayer = loses: SMPlayer forgets where you were in each video and what you chose for it.
+Spotify - Downloaded Songs = loses: Songs you downloaded for listening offline go.
+VLC Media Player = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Winamp Current Playlist = loses: The playlist that was playing goes.
+
+# Game launchers.
+[winapp2]
+FACEIT Client = safe
+Garena = safe
+GOG Galaxy = loses: Covers and backgrounds you chose yourself for games may go.
+Larian Launcher = safe
+Plarium Play = safe
+Riot Vanguard = safe
+Rockstar Games Launcher = safe
+Steam Packages = safe
+Battle.net = loses: You may have to sign in to Battle.net again.
+CurseForge = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+EA App Game Installers = loses: A game not started since its installation may have to be installed again.
+Epic Games Launcher = loses: You may have to sign in to the launcher again.
+Heroic Games Launcher = loses: You may be signed out of the shops in the launcher.
+Humble App = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Legacy Games Launcher = loses: You are signed out of the launcher.
+Minecraft = loses: What was said in the game's chat and the commands you typed go, with logs and crash reports.
+Nexon Launcher = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Riot Client = loses: You are signed out of Riot's launcher.
+Steam = loses: You may have to sign in to Steam's web pages again, and its list of your music goes.
+Technic Launcher = loses: The games' logs go, and with them what was said in the chat.
+Twitch = loses: You are signed out of the Twitch app.
+
+# Developer tools.
+[winapp2]
+Android SDK Tools = safe
+Android Studio = safe
+GitHub Desktop = safe
+Jetbrains Pycharm = not offered: without these the editor drops its local history, the way back to earlier versions of a file.
+Microsoft NuGet Package Cache = safe
+NetBeans IDE = safe
+Notepad++ = safe
+Oracle VirtualBox = safe
+pgAdmin = safe
+Postman = safe
+Process Hacker = safe
+Telerik Fiddler Everywhere = safe
+DB Browser for SQLite = loses: The databases you opened last go, and how you arranged the window.
+EmEditor = loses: EmEditor forgets the files, folders and fonts you used last.
+Microsoft Visual Studio Installation Packages = loses: Changing or repairing Visual Studio has to download its packages again.
+Microsoft VS Code = loses: You may be signed out in VS Code's own pages, and its views forget what they remembered.
+MySQL Workbench = loses: The history of the queries you ran goes.
+PSPad = loses: PSPad forgets the files you opened last.
+PuTTY = loses: The logs of your PuTTY sessions go.
+Python = loses: Besides pip's cache, icons meant for Macs go from Python's own folders and from its packages.
+Sysinternals DebugView = loses: DebugView forgets what you opened last.
+Sysinternals Process Explorer = loses: The folder you set for debug symbols goes.
+Sysinternals Process Monitor = loses: Process Monitor forgets the last log and source folder you used.
+Sysinternals VMMap = loses: VMMap forgets the source folder you used last.
+Vim = loses: Vim forgets commands, searches, marks and copied text.
+WinMerge = loses: WinMerge forgets the files and folders you compared last.
+
+# Chat, mail, downloads, file sync, remote control, VPNs and password managers.
+[winapp2]
+eM Client = safe
+FileZilla = safe
+Google Updater = safe
+Kakao Talk = safe
+LastPass = safe
+NordVPN = safe
+OpenVPN = safe
+Proton VPN = safe
+qBittorrent = safe
+Telegram Desktop = safe
+Windscribe VPN = safe
+Wire = safe
+AnyDesk = loses: The record of who connected to this PC goes.
+Bitwarden = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Discord = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Facebook = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Free Download Manager = loses: The list of downloads you removed goes.
+Google App = loses: You may have to sign in to the Google app again.
+Google Quick Share = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+LINE Messenger = loses: Stickers you downloaded go until LINE downloads them again.
+MEGAsync = loses: MEGAsync's backups of its settings go, and so do its logs.
+Nextcloud = loses: Nextcloud's backups of its settings go, and so do its logs.
+Pidgin = loses: Pidgin's spare copies of its settings and contacts go, and so do recently used files.
+Signal Messenger = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Syncthing = loses: Syncthing's backups of its settings go, and so do its logs.
+TeamViewer = loses: The record of who connected to this PC goes, and of the PCs you connected to.
+VoipBuster = loses: VoipBuster's logs go; they may hold the calls you made.
+WhatsApp = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+WinHTTrack = loses: WinHTTrack forgets the projects you opened last.
+
+# Thunderbird, by what each folder and file of its profile is.
+[winapp2]
+Thunderbird Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Thunderbird Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Thunderbird Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Thunderbird Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Thunderbird Caches = loses: Besides caches, certificates you added go, also those for signing and encrypting mail.
+Thunderbird Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Thunderbird Website Permissions = loses: The zoom you chose goes, and so do the senders whose pictures you allowed.
+Thunderbird Bookmark Backups = not offered: the copies of the bookmarks Thunderbird makes to restore them.
+Thunderbird Saved Usernames & Passwords = not offered: the keys that open encrypted mail, kept in the same file as the passwords.
+Thunderbird Web Browsing Session Backups = not offered: the copies Thunderbird brings back your tabs from after a crash.
+
+# LibreWolf: the same files as Firefox, in its own profile.
+[winapp2]
+LibreWolf Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+LibreWolf Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+LibreWolf Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+LibreWolf Autofill Data = loses: Addresses and cards saved for filling in forms go.
+LibreWolf Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+LibreWolf Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+LibreWolf Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+LibreWolf Website Permissions = loses: The permissions and the zoom you chose for each website go.
+LibreWolf Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+LibreWolf Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Waterfox: the same files as Firefox, in its own profile.
+[winapp2]
+Waterfox Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Waterfox Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Waterfox Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Waterfox Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Waterfox Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Waterfox Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Waterfox Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Waterfox Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Waterfox Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Waterfox Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Floorp: the same files as Firefox, in its own profile.
+[winapp2]
+Floorp Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Floorp Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Floorp Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Floorp Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Floorp Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Floorp Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Floorp Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Floorp Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Floorp Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Floorp Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Zen: the same files as Firefox, in its own profile.
+[winapp2]
+Zen Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Zen Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Zen Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Zen Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Zen Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Zen Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Zen Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Zen Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Zen Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Zen Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Pale Moon: the same files as Firefox, in its own profile.
+[winapp2]
+Pale Moon Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Pale Moon Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Pale Moon Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Pale Moon Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Pale Moon Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Pale Moon Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Pale Moon Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Pale Moon Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Pale Moon Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Pale Moon Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Chromium: the same files as Chrome, in its own profile.
+[winapp2]
+Chromium Autoplay Preferences = safe
+Chromium Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Chromium Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Chromium Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Chromium Default App Handlers = loses: The apps you chose for opening links go.
+Chromium Download History = loses: Downloads that aren't finished may have to start again.
+Chromium DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Chromium Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Chromium Pinned Tabs = loses: Your pinned tabs may go.
+Chromium Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Chromium Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Chromium Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Chromium Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Chromium Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Chromium Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Chromium Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Chromium Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Chromium Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Avast Secure Browser: the same files as Chrome, in its own profile.
+[winapp2]
+Avast Secure Browser Autoplay Preferences = safe
+Avast Secure Browser Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Avast Secure Browser Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Avast Secure Browser Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Avast Secure Browser Default App Handlers = loses: The apps you chose for opening links go.
+Avast Secure Browser Download History = loses: Downloads that aren't finished may have to start again.
+Avast Secure Browser DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Avast Secure Browser Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Avast Secure Browser Pinned Tabs = loses: Your pinned tabs may go.
+Avast Secure Browser Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Avast Secure Browser Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Avast Secure Browser Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Avast Secure Browser Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Avast Secure Browser Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Avast Secure Browser Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Avast Secure Browser Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Avast Secure Browser Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Avast Secure Browser Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# AVG Secure Browser: the same files as Chrome, in its own profile.
+[winapp2]
+AVG Secure Browser Autoplay Preferences = safe
+AVG Secure Browser Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+AVG Secure Browser Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+AVG Secure Browser Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+AVG Secure Browser Default App Handlers = loses: The apps you chose for opening links go.
+AVG Secure Browser Download History = loses: Downloads that aren't finished may have to start again.
+AVG Secure Browser DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+AVG Secure Browser Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+AVG Secure Browser Pinned Tabs = loses: Your pinned tabs may go.
+AVG Secure Browser Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+AVG Secure Browser Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+AVG Secure Browser Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+AVG Secure Browser Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+AVG Secure Browser Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+AVG Secure Browser Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+AVG Secure Browser Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+AVG Secure Browser Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+AVG Secure Browser Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# CCleaner Browser: the same files as Chrome, in its own profile.
+[winapp2]
+CCleaner Browser Autoplay Preferences = safe
+CCleaner Browser Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+CCleaner Browser Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+CCleaner Browser Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+CCleaner Browser Default App Handlers = loses: The apps you chose for opening links go.
+CCleaner Browser Download History = loses: Downloads that aren't finished may have to start again.
+CCleaner Browser DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+CCleaner Browser Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+CCleaner Browser Pinned Tabs = loses: Your pinned tabs may go.
+CCleaner Browser Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+CCleaner Browser Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+CCleaner Browser Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+CCleaner Browser Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+CCleaner Browser Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+CCleaner Browser Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+CCleaner Browser Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+CCleaner Browser Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+CCleaner Browser Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# NAVER Whale: the same files as Chrome, in its own profile.
+[winapp2]
+NAVER Whale Autoplay Preferences = safe
+NAVER Whale Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+NAVER Whale Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+NAVER Whale Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+NAVER Whale Default App Handlers = loses: The apps you chose for opening links go.
+NAVER Whale Download History = loses: Downloads that aren't finished may have to start again.
+NAVER Whale DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+NAVER Whale Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+NAVER Whale Pinned Tabs = loses: Your pinned tabs may go.
+NAVER Whale Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+NAVER Whale Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+NAVER Whale Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+NAVER Whale Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+NAVER Whale Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+NAVER Whale Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+NAVER Whale Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+NAVER Whale Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+NAVER Whale Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Samsung Internet: the same files as Chrome, in its own profile.
+[winapp2]
+Samsung Internet Autoplay Preferences = safe
+Samsung Internet Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Samsung Internet Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Samsung Internet Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Samsung Internet Default App Handlers = loses: The apps you chose for opening links go.
+Samsung Internet Download History = loses: Downloads that aren't finished may have to start again.
+Samsung Internet DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Samsung Internet Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Samsung Internet Pinned Tabs = loses: Your pinned tabs may go.
+Samsung Internet Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Samsung Internet Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Samsung Internet Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Samsung Internet Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Samsung Internet Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Samsung Internet Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Samsung Internet Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Samsung Internet Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Samsung Internet Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Coc Coc: the same files as Chrome, in its own profile.
+[winapp2]
+Coc Coc Autoplay Preferences = safe
+Coc Coc Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Coc Coc Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Coc Coc Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Coc Coc Default App Handlers = loses: The apps you chose for opening links go.
+Coc Coc Download History = loses: Downloads that aren't finished may have to start again.
+Coc Coc DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Coc Coc Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Coc Coc Pinned Tabs = loses: Your pinned tabs may go.
+Coc Coc Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Coc Coc Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Coc Coc Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Coc Coc Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Coc Coc Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Coc Coc Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Coc Coc Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Coc Coc Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Coc Coc Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Arc: the same files as Chrome, in its own profile.
+[winapp2]
+Arc Autoplay Preferences = safe
+Arc Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Arc Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Arc Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Arc Default App Handlers = loses: The apps you chose for opening links go.
+Arc Download History = loses: Downloads that aren't finished may have to start again.
+Arc DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Arc Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Arc Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Arc Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Arc Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Arc Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Arc Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Arc Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Arc Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Arc Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Arc Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Yandex: what it keeps in the same files as Chrome, and its own store of passwords and cards.
+[winapp2]
+Yandex Autoplay Preferences = safe
+Yandex Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Yandex Autofill Data & Search Engine Preferences = loses: Saved passwords, cards, addresses and form entries go, and search engines you added.
+Yandex Default App Handlers = loses: The apps you chose for opening links go.
+Yandex Download History = loses: Downloads that aren't finished may have to start again.
+Yandex Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Yandex Pinned Tabs = loses: Your pinned tabs may go.
+Yandex Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Yandex Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Yandex Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Yandex Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Yandex Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Yandex Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Yandex Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Apps PC makers put on their machines: the web pages inside them, caches and logs.
+[winapp2]
+Arduino LLC Arduino IDE = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS Dial & Control Panel = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS Expert Site Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS ExpertWidget = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS Keyboard Hotkeys = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS ProArt Creator Hub = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS Quick Launch = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS ROG GameVisual = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS TUF Aura Core = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+ASUS USB Charger Plus = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Canon PRINT = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Canon Print Assistant = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell Customer Connect = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell Digital Delivery = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell Help & Support = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell Mobile Connect = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell My Dell = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell Power Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell PremierColor = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dell Product Registration = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+HP HyperX NGENUITY = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Intel Unison = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Logitech Astro Command Center = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Air Command = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Bixby = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Cloud = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Device Care = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Display Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Find = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Flow = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Galaxy Book Settings = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Galaxy Book Smart Switch = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Galaxy Buds = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Link Sharing = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Parental Controls = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Pass = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung PENUP = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Phone = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Private Share = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Quick Share = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Recovery = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Second Screen = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Settings = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+
+# Office, drawing and picture programs.
+[winapp2]
+Affinity Designer = safe
+Autodesk Installer = safe
+Calibre = safe
+Canon Digital Photo Professional 4 = safe
+Canon Zoom Browser = safe
+Corel AfterShot Pro = safe
+HP MediaSmart Photo = safe
+Scrivener = safe
+Topaz Photo AI = safe
+ABBYY PDFTransformer = loses: ABBYY PDF Transformer forgets the languages and folders you used last.
+ACDSee Photo Studio = loses: The searches you saved go, and ACDSee forgets the folders you used last.
+Autodesk AutoCAD = loses: AutoCAD forgets the drawings you opened last, and the log of what you plotted goes.
+Autodesk Design Review = loses: Design Review forgets the files you opened last.
+Autodesk Inventor = loses: Inventor forgets the files you opened last.
+Corel PhotoImpact X3 = loses: PhotoImpact forgets the pictures you opened last.
+Corel Wordperfect = loses: WordPerfect's assistant forgets the work you did last.
+Google Earth = loses: If Google Earth crashed, the places you added last may be lost; otherwise only caches go.
+MATLAB = loses: The commands you typed go, and so do MATLAB's settings and window layout.
+SketchUp Make = loses: SketchUp forgets the models you opened last.
+Wondershare PDF Editor = loses: The editor forgets the files you opened last.
+Autodesk Revit = not offered: the log files of a database, which may not open without them.
+Corel PaintShop Pro AutoPreserve = not offered: the untouched originals of photos that were edited.
+XnView = not offered: the categories and ratings given to pictures, and their backup.
+
+# Media players, editors and recorders.
+[winapp2]
+Amazon Cloud Player = safe
+Amazon Downloader = safe
+Lightworks = safe
+ManyCam = safe
+Mixxx = safe
+Movavi = safe
+Topaz Video AI = safe
+WebTorrent = safe
+Wondershare DVD Creator = safe
+Amazon Music = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Camtasia = loses: Camtasia forgets the projects, recordings and folders you used last.
+Daemon Tools = loses: DAEMON Tools forgets the disc images in its list.
+Microsoft Movies & TV = loses: Protected films you downloaded may need a new permit to play, and your searches go.
+Stremio = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+VirtualDJ = loses: The history of the sets you played goes.
+VirtualDJ Tracklist = loses: The track lists of the sets you played go.
+Windows Media Player = loses: Playlists and history in Media Player may go, and protected media may need a new permit.
+CyberLink PowerDirector = not offered: projects saved by themselves, and titles the person made.
+Winamp Playlist Undo Plug-in = not offered: playlists that undo can still bring back.
+
+# Games, launchers and emulators.
+[winapp2]
+Dolphin Emulator = safe
+Easy Anti-Cheat = safe
+Hearthstone = safe
+LDPlayer = safe
+MEmu Android Emulator = safe
+Nox = safe
+Roblox = safe: Roblox downloads what it needs again.
+Rocket League = safe
+Rust = safe
+Amazon Games = loses: You may have to sign in to Amazon Games again.
+BlueStacks = loses: Screenshots you took in BlueStacks go, and so do app packages it downloaded.
+EA App = loses: Besides caches, what the EA app's background service keeps goes.
+Fortnite = loses: Replays you haven't saved go.
+Path of Exile = loses: What was said in the game's chat goes, with its logs.
+PCSX2 = loses: Screenshots you took in the emulator go.
+Steam Games = loses: Downloads not finished start again, and a game missing a file may have to be repaired.
+
+# Programs for mice, keyboards, printers, processors and graphics cards.
+[winapp2]
+Brother P-touch = safe
+Brother Printer Drivers = safe
+Intel Application Optimization = safe
+Intel Extreme Tuning Utility = safe
+Intel Wireless Wi-Fi Drivers = safe
+Logitech ASTRO C40 TR Configuration Software = safe
+Logitech Firmware Update Tool = safe
+Logitech Gaming Software = safe
+Logitech Harmony = safe
+Logitech Logi Tune = safe
+Logitech LogiOptions+ = safe
+Logitech MIXLINE = safe
+Logitech Presentation = safe
+Logitech SetPoint = safe
+Logitech Unifying Software = safe
+Epson = loses: The log of the faxes you sent and received goes.
+Intel Processor Diagnostic Tool = loses: The results of the processor tests you ran go.
+Logitech Capture = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Logitech G HUB = loses: You may be signed out of G HUB, and text files of its plugins go.
+Logitech G HUB - Window Size/Location = loses: G HUB forgets the size and the place of its window.
+Logitech Logi Bolt = loses: Logi Bolt's spare copy of its settings goes.
+Logitech Streamlabs Desktop = loses: Streamlabs Desktop's backups of its settings go, and so do its logs.
+NVIDIA App = loses: Performance logs you recorded go, and the history of the web pages inside the NVIDIA app.
+NVIDIA Geforce Experience = loses: Drivers it downloaded go until it downloads them again.
+
+# Chat, VPNs, file sync, developer and system tools.
+[winapp2]
+Box Drive = safe
+Box For Office = safe
+Cloudflare Warp VPN = safe
+Directory Opus = safe
+DisplayFusion = safe
+Hotspot Shield = safe
+MiKTeX = safe
+Private Internet Access VPN = safe
+Proton Mail = safe
+Proton Mail-bridge = safe
+Slack = safe
+Total Commander = safe
+Cheat Engine = loses: Cheat Engine forgets the files you opened last.
+Listary = loses: Listary forgets what you searched for and opened.
+Mailbird = loses: The history of the web pages inside Mailbird goes, and what was typed in their forms.
+Microsoft SQL Server = loses: The server's record of errors and sign-ins goes, and its tools forget recent files.
+Microsoft Teams = loses: You may be signed out of Teams, and what its pages saved on this PC goes.
+Mullvad VPN = loses: Mullvad VPN forgets the account numbers you used on this PC.
+Oracle Java = loses: Web Start programs go, and so do Java's installers and spare copies of its settings.
+uTorrent Web = loses: Spare copies uTorrent Web keeps of its own files go, and so do its logs.
+Wireshark = loses: The installer of Npcap that came with Wireshark goes.
+Malwarebytes = not offered: a security program's backups of its settings, with the record of its scans.
