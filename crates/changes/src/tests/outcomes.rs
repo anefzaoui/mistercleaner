@@ -434,3 +434,20 @@ fn a_crash_between_any_two_steps_is_settled() {
         assert_eq!(seen, *wanted, "{i}");
     }
 }
+
+/// What a crash leaves for the start to finish is the chunk that was written down, nothing after.
+#[test]
+fn a_start_deletes_nothing_of_a_later_chunk() {
+    let env = Env::new();
+    let last = CHUNK as u32 + 1;
+    let files = junk(&env, u64::from(last));
+    let engine = env.open();
+    let preview = engine.preview("Test", files).deleting_at_once();
+    // The restore point, then a move, a lock and a deletion for each file of the first chunk.
+    env.fake.crash_after(1 + 3 * CHUNK);
+    run_crashing(engine, &preview);
+    let (engine, recovery) = env.reopen();
+    assert_eq!(recovery.found, vec![(1, last, Found::Applied)]);
+    assert_eq!(status(&engine, CHUNK as u32), Status::Purged);
+    assert!(exists(&env, &held(&env, last)));
+}
