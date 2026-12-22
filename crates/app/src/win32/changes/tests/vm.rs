@@ -28,8 +28,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use mcl_changes::{
-    Action, Change, Config, Engine, ErrorKind, HELD_SECURITY, NamedValue, Outcome, RegKey, RegRoot,
-    RegTree, RegView, RestorePointRecord, RestorePointResult, RunProgress, System, UndoOptions,
+    Action, BatchKind, Change, Config, Engine, ErrorKind, HELD_SECURITY, NamedValue, Outcome,
+    RegKey, RegRoot, RegTree, RegView, RestorePointRecord, RestorePointResult, RunProgress, Side,
+    System, UndoOptions,
 };
 
 use super::super::Win32System;
@@ -442,6 +443,7 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
     let before = world.state();
     let top = super::super::program_data().unwrap();
     let config = Config {
+        side: Side::Windows,
         dir: top.join("Mister Cleaner").join("changes"),
         protected_paths: vec![top.join("Mister Cleaner")],
         protected_keys: Vec::new(),
@@ -496,7 +498,10 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
         .expect("batch runs");
     assert_eq!(report.outcome, Outcome::Complete, "{report:?}");
     let purged = engine
-        .purge(SystemTime::now() + Duration::from_secs(3600))
+        .purge(
+            BatchKind::Other,
+            SystemTime::now() + Duration::from_secs(3600),
+        )
         .expect("purge runs");
     assert!(purged.failed.is_empty(), "{:?}", purged.failed);
     assert_eq!(held_items(engine.holding_dir()), Vec::<PathBuf>::new());
