@@ -14,7 +14,7 @@
 //! | Number ("Drive 0") | `IOCTL_STORAGE_GET_DEVICE_NUMBER` | 7 |
 //! | Asleep or awake | `GetDevicePowerState` | 7 |
 //! | Model, firmware, serial, bus, removable | `StorageDeviceProperty` | 7 |
-//! | Internal | `DEVPKEY_Device_InLocalMachineContainer`, from the device tree | 7 |
+//! | Internal | `DEVPKEY_Device_InLocalMachineContainer`, and `DEVPKEY_Device_Parent` up to the tree's top | 8; 7 |
 //! | Card or disk in a reader | `IOCTL_STORAGE_CHECK_VERIFY2` | 7 |
 //! | Capacity, sectors | `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`, `StorageAccessAlignmentProperty` | 7 |
 //! | Hard disk or solid state | `StorageDeviceSeekPenaltyProperty` | 7 |
@@ -32,21 +32,30 @@
 //! | Label, serial, file system | `GetVolumeInformationW` | 7 |
 //! | Size, used, free, cluster size | `GetDiskFreeSpaceExW`, `GetDiskFreeSpaceW` | 7 |
 //! | Needs a check (dirty) | `FSCTL_IS_VOLUME_DIRTY`, administrator only | 7 |
-//! | BitLocker | `Win32_EncryptableVolume`, administrator only | 7 |
+//!
+//! BitLocker isn't here: Windows' own query for it (`Win32_EncryptableVolume`) asks every volume
+//! there is, sleeping, failed and USB ones too.
 //!
 //! # Hands off
 //!
 //! Nothing here writes, tests or wakes a drive. A question can still do harm: a USB bridge may
 //! reset when asked for the drive's own records, and lose what other programs are writing (Linux
-//! refuses such commands to every Seagate enclosure: uas-detect.h, `US_FL_NO_ATA_1X`). So:
+//! refuses such commands to every Seagate enclosure: uas-detect.h, `US_FL_NO_ATA_1X`). So
+//! (storage_guard.rs has the record and the gate):
 //! - The first question is always the plain device property. Only a drive that it calls SATA or
-//!   NVMe, and that Windows' device tree calls internal, is ever asked for its records, health
-//!   or temperature, or for what its port driver may have to fetch ([`Ask::basic`] has the rest).
-//!   USB, SD, RAID, virtual, unknown and unreadable ones aren't, and the page says so.
+//!   NVMe, that Windows calls internal, and that hangs straight on a PCI controller with no USB
+//!   or FireWire above it, is ever asked for its records, health or temperature, or for what its
+//!   port driver may have to fetch ([`Ask::basic`] has the rest). USB, SD, RAID, virtual, unknown
+//!   and unreadable ones aren't, and the page says so.
 //! - Storage Spaces' pools aren't listed: Windows' own list of them (`MSFT_PhysicalDisk`) may ask
 //!   every drive there is, USB ones too.
+//! - One question at a time for each drive and the volumes on it. A volume is asked once its
+//!   drives have answered; one whose drives aren't known yet, once all drives have, and none
+//!   failed.
 //! - A drive that fails to answer once, or not in time, isn't asked anything again while the
-//!   program runs ([`Distrust`]).
+//!   program runs, nor are its volumes. One that still owes an answer isn't either, on any later
+//!   visit. ([`Distrust`]: written down before the drive is opened.) The performance counters,
+//!   which ask every drive, stop with the first failure.
 //! - A drive Windows has put to sleep is asked only for what its driver remembers. A spinning
 //!   drive's temperature is read again only once it has worked since the last reading, so the
 //!   page never keeps one from going to sleep. (A drive that spun down on its own, without
@@ -57,21 +66,25 @@
 //!
 //! # A drive that hangs
 //!
-//! Each drive and each volume is asked on a thread of its own ([`StorageProbe::spawn`]). One
-//! that doesn't answer within [`LIMIT`] says so; the others go on, and it is never asked twice at
-//! once.
+//! Each drive has a thread of its own ([`StorageProbe::spawn`]) while it is asked. One that
+//! doesn't answer within [`LIMIT`] says so; the others go on.
+//!
+//! # The Summary page
+//!
+//! Its drive letters come from the same reader and the same record ([`Depth::Letters`]).
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use crate::os::{Encryption, WmiError, WmiRow};
 use crate::storage_decode::{
     self as decode, AtaIdentity, Descriptor, Extent, Layout, NvmeHealth, NvmeIdentity, Sectors,
     Smart, Temperature,
 };
+pub use crate::storage_guard::Distrust;
+use crate::storage_guard::{Asker, COUNTERS, LISTS, Out, trusted};
 
 /// `STORAGE_BUS_TYPE`s the page treats apart.
 pub mod bus {
@@ -221,6 +234,14 @@ pub enum Why {
     NotAsked,
     /// It failed to answer an earlier question.
     Distrusted,
+    /// An earlier visit's question to it never came back.
+    StillOut,
+    /// A volume whose drive isn't known, while one of the drives failed.
+    Unsure,
+    /// The counters ask every drive, so they stop when one failed.
+    Stopped,
+    /// The answer has more than there is room for.
+    TooLong,
     /// Windows older than the fact.
     Older(&'static str),
     /// A volume Windows hasn't opened.
@@ -245,6 +266,10 @@ impl Why {
             Why::NotGiven => "not given by this drive or its driver",
             Why::NotAsked => "not asked: only internal SATA and NVMe drives are, others may reset",
             Why::Distrusted => "not asked again: the drive failed to answer before",
+            Why::StillOut => "not asked: the drive still owes an earlier answer",
+            Why::Unsure => "not asked: a drive failed to answer, and this may be on it",
+            Why::Stopped => "not measured any more: a drive failed to answer",
+            Why::TooLong => "the answer is longer than this page reads",
             Why::Older(first) => return format!("needs {first} or later"),
             Why::NotMounted => "not opened by Windows, so left alone",
             Why::Damaged => "the drive's answer makes no sense",
@@ -253,17 +278,19 @@ impl Why {
         .into()
     }
 
-    /// What a Windows error means here.
-    pub fn of(code: u32, elevated: bool) -> Why {
+    /// What a Windows error means here. `removable`: from a drive whose card or disk comes out.
+    pub fn of(code: u32, elevated: bool, removable: bool) -> Why {
         match code {
             5 if elevated => Why::Refused,
             5 => Why::NeedsAdmin,
             // Not ready; no media in drive.
-            21 | 1112 => Why::NoMedia,
+            21 | 1112 if removable => Why::NoMedia,
             // File, path or device not found; no such device; not connected; removed.
             2 | 3 | 55 | 433 | 1167 | 1617 => Why::Gone,
             // Invalid function; not supported; invalid parameter.
             1 | 50 | 87 => Why::NotGiven,
+            // The buffer is too small; there is more.
+            122 | 234 => Why::TooLong,
             // Semaphore and operation timeouts.
             121 | 1460 => Why::TimedOut,
             n => Why::Error(n),
@@ -280,32 +307,6 @@ impl Ask {
             Ask::Number | DEVICE | Ask::Geometry | Ask::Layout | Ask::Extents | Ask::Media
         )
     }
-}
-
-/// The drives that failed to answer once, by path: never asked again. One for the whole program,
-/// so that opening the page anew doesn't ask them either.
-#[derive(Clone, Debug, Default)]
-pub struct Distrust(Arc<Mutex<BTreeSet<String>>>);
-
-impl Distrust {
-    fn set(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn add(&self, path: &str) {
-        self.set().insert(path.to_string());
-    }
-
-    fn has(&self, path: &str) -> bool {
-        self.set().contains(path)
-    }
-}
-
-/// Whether the drive may be asked for its own records: positively an internal SATA or NVMe one.
-fn trusted(device: &DiskDevice, d: &Fact<Descriptor>) -> bool {
-    device.internal == Some(true)
-        && d.as_ref()
-            .is_ok_and(|d| matches!(d.bus, bus::SATA | bus::NVME))
 }
 
 /// A fact, or why there is none.
@@ -328,6 +329,9 @@ pub struct DiskDevice {
     /// The controller's PCI Express link, now and at most: speed code and lanes.
     pub link: Option<(u32, u32)>,
     pub link_max: Option<(u32, u32)>,
+    /// The instance ids of all it hangs on, from its controller up to the device tree's root
+    /// , or as far as they could be read.
+    pub ancestors: Vec<String>,
 }
 
 /// What Windows says of a volume's device without opening the volume.
@@ -399,7 +403,9 @@ pub trait StorageProbe: Clone + Send + 'static {
     fn dirty(&self, volume: &str) -> Result<bool, u32>;
     /// The drive Windows is on (`C:\`).
     fn windows_root(&self) -> Option<String>;
-    fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError>;
+    /// Each drive's work since the last call (empty on the first), from Windows' counters; none
+    /// when it has none.
+    fn activity(&self) -> Option<Vec<Activity>>;
 }
 
 /// What a drive said when it was read.
@@ -472,19 +478,47 @@ pub struct Volume {
 pub struct Snapshot {
     pub drives: Fact<Vec<Drive>>,
     pub volumes: Fact<Vec<Volume>>,
-    /// Each volume's BitLocker state, by letter; none until it was asked for.
-    pub bitlocker: Option<Result<Vec<Encryption>, WmiError>>,
-    pub elevated: bool,
+}
+
+impl Snapshot {
+    /// The drive letters with their space, as the Summary page lists them.
+    pub fn letters(&self) -> Vec<crate::live::Volume> {
+        let mut out = Vec::new();
+        for v in self.volumes.iter().flatten() {
+            let Ok(space) = v.space else {
+                continue;
+            };
+            let info = v.info.as_ref().ok();
+            let letters = v.mounts.iter().filter(|m| is_letter(m));
+            out.extend(letters.map(|m| crate::live::Volume {
+                letter: m[..2].to_string(),
+                kind: v.kind(),
+                label: info.map(|i| i.label.clone()).unwrap_or_default(),
+                file_system: info.map(|i| i.file_system.clone()).unwrap_or_default(),
+                total: space.total,
+                free: space.free,
+            }));
+        }
+        out.sort_by(|a, b| a.letter.cmp(&b.letter));
+        out
+    }
+}
+
+/// "C:\", not a mount folder.
+fn is_letter(mount: &str) -> bool {
+    mount.len() == 3 && mount.ends_with(":\\")
 }
 
 /// How long a drive or volume may take before the page says it didn't answer.
 pub const LIMIT: Duration = Duration::from_secs(10);
-/// How often the drives and volumes are listed again and a volume's space read, and its dirty
-/// mark.
+/// How often the drives and volumes are listed again, each drive's number with them.
 const LIST_EVERY: Duration = Duration::from_secs(5);
+/// How often a volume's label, space and "needs a check" mark are read.
+const VOLUME_EVERY: Duration = Duration::from_secs(30);
+/// At most how often the counters are read (the page samples about once a second).
+const WORK_EVERY: Duration = Duration::from_millis(500);
 /// How often a removable drive is asked whether a card or disk came or went.
 const MEDIA_EVERY: Duration = Duration::from_secs(30);
-const DIRTY_EVERY: Duration = Duration::from_secs(30);
 /// How often a temperature is read again: of a drive without moving parts, and of any other
 /// (which also has to have worked since).
 const TEMPERATURE_EVERY: Duration = Duration::from_secs(5);
@@ -497,78 +531,39 @@ const MAX_VOLUMES: usize = 256;
 /// The first build of Windows 10: older ones have no such properties.
 const WINDOWS_10: u32 = 10240;
 
-/// The path a drive is asked by its number.
-pub fn drive_path(number: u32) -> String {
-    format!(r"\\.\PhysicalDrive{number}")
+/// What a sample is for, which is what its drives are asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    /// The drive letters and their space (the Summary page): of a drive only what it is, its
+    /// number and whether it is awake.
+    Letters,
+    /// The Storage page.
+    Page,
 }
 
-/// Asks one drive, and stops for good once it fails to answer.
-struct Asker<'a, P> {
-    probe: &'a P,
-    path: &'a str,
-    distrust: &'a Distrust,
-    /// See [`trusted`]. Without it only the basics are asked.
-    trusted: bool,
-    /// Why it stopped, when that was during this read.
-    ended: Cell<Option<Why>>,
-}
-
-impl<P: StorageProbe> Asker<'_, P> {
-    fn get<T>(&self, ask: Ask, read: impl FnOnce(&[u8]) -> Option<T>) -> Fact<T> {
-        if self.distrust.has(self.path) {
-            return Err(self.ended.get().unwrap_or(Why::Distrusted));
-        }
-        if !self.trusted && !ask.basic() {
-            return Err(Why::NotAsked);
-        }
-        match self.probe.ask(self.path, ask) {
-            Ok(b) => read(&b).ok_or(Why::Damaged),
-            Err(code) => {
-                let why = Why::of(code, self.probe.elevated());
-                // "I don't know that", "no media" and "not allowed" are answers. So is "no such
-                // file or path" (2, 3): there was nothing there to ask.
-                let answer = matches!(
-                    why,
-                    Why::NotGiven | Why::NoMedia | Why::NeedsAdmin | Why::Refused
-                );
-                if !answer && !matches!(code, 2 | 3) {
-                    self.distrust.add(self.path);
-                    self.ended.set(Some(why));
-                }
-                Err(why)
-            }
-        }
-    }
-}
-
-/// Reads everything a drive says of itself.
-pub fn read_drive(
-    probe: &impl StorageProbe,
-    device: &DiskDevice,
-    distrust: &Distrust,
-) -> DriveFacts {
+/// Reads what a drive says of itself, as deep as asked.
+fn read_drive<P: StorageProbe>(q: &mut Asker<P>, device: &DiskDevice, depth: Depth) -> DriveFacts {
     let path = device.path.as_str();
-    let mut q = Asker {
-        probe,
-        path,
-        distrust,
-        trusted: false,
-        ended: Cell::new(None),
-    };
     // First of all: what it is decides what else it may be asked.
-    let descriptor = q.get(DEVICE, decode::descriptor);
+    q.trusted = false;
+    let descriptor = q.get(path, DEVICE, decode::descriptor);
     q.trusted = trusted(device, &descriptor);
-    let number = q.get(Ask::Number, decode::number);
-    let quiet = if probe.awake(path) == Some(false) {
+    q.removable = descriptor.as_ref().is_ok_and(|d| d.removable);
+    let number = q.get(path, Ask::Number, decode::number);
+    let quiet = if q.asleep(path) {
         Some(Why::Asleep)
-    } else if descriptor.as_ref().is_ok_and(|d| d.removable) {
-        q.get(Ask::Media, |_| Some(()))
+    } else if q.removable && depth == Depth::Page {
+        q.get(path, Ask::Media, |_| Some(()))
             .err()
             .filter(|&w| w == Why::NoMedia)
     } else {
         None
     };
-    if let Some(why) = quiet {
+    let rest = match depth {
+        Depth::Letters => Some(Why::Reading),
+        Depth::Page => quiet,
+    };
+    if let Some(why) = rest {
         return DriveFacts {
             number,
             descriptor,
@@ -577,12 +572,12 @@ pub fn read_drive(
         };
     }
     let kind = descriptor.as_ref().map_or(0, |d| d.bus);
-    let ten = probe.build() >= WINDOWS_10;
-    let size = q.get(Ask::Geometry, decode::size);
-    let layout = q.get(Ask::Layout, decode::layout);
-    let sectors = q.get(ALIGNMENT, decode::sectors);
-    let seek_penalty = q.get(SEEK_PENALTY, decode::flag);
-    let trim = q.get(TRIM, decode::flag);
+    let ten = q.probe.build() >= WINDOWS_10;
+    let size = q.get(path, Ask::Geometry, decode::size);
+    let layout = q.get(path, Ask::Layout, decode::layout);
+    let sectors = q.get(path, ALIGNMENT, decode::sectors);
+    let seek_penalty = q.get(path, SEEK_PENALTY, decode::flag);
+    let trim = q.get(path, TRIM, decode::flag);
     // What a kind of drive can't have, or this Windows can't tell, isn't asked for.
     let (is_ata, is_nvme) = (kind == bus::SATA, kind == bus::NVME);
     let none = |applies: bool| match (q.trusted, applies) {
@@ -593,25 +588,25 @@ pub fn read_drive(
     let (mut ata, mut nvme, mut health) =
         (Err(none(is_ata)), Err(none(is_nvme)), Err(none(is_nvme)));
     if is_ata && ten {
-        ata = q.get(ATA_IDENTITY, |b| {
+        ata = q.get(path, ATA_IDENTITY, |b| {
             decode::protocol(b, 512).and_then(decode::ata_identity)
         });
     }
     if is_nvme && ten {
-        nvme = q.get(NVME_IDENTITY, |b| {
+        nvme = q.get(path, NVME_IDENTITY, |b| {
             decode::protocol(b, 4096).and_then(decode::nvme_identity)
         });
-        health = q.get(NVME_HEALTH, |b| {
+        health = q.get(path, NVME_HEALTH, |b| {
             decode::protocol(b, 512).and_then(decode::nvme_health)
         });
     }
     let smart = if is_nvme {
         Err(none(false))
     } else {
-        q.get(Ask::Forecast, decode::smart)
+        q.get(path, Ask::Forecast, decode::smart)
     };
     let temperature = if ten {
-        q.get(TEMPERATURE, decode::temperature)
+        q.get(path, TEMPERATURE, decode::temperature)
     } else {
         Err(none(true))
     };
@@ -632,119 +627,152 @@ pub fn read_drive(
     }
 }
 
-/// Reads a drive again if it woke up, or (asked only when `media`) its card or disk came or
-/// went, since `before`; none when nothing changed. One that fell asleep keeps the facts read
-/// while it was awake.
-fn read_again(
-    probe: &impl StorageProbe,
+/// Reads a drive again if Windows gave it another number, it woke up, or (asked only when
+/// `media`) its card or disk came or went, since `before`; none when nothing changed. One that
+/// fell asleep keeps the facts read while it was awake.
+fn read_again<P: StorageProbe>(
+    q: &mut Asker<P>,
     device: &DiskDevice,
-    distrust: &Distrust,
+    depth: Depth,
     before: &DriveFacts,
     media: bool,
 ) -> Option<DriveFacts> {
     let path = device.path.as_str();
-    if distrust.has(path) || probe.awake(path) == Some(false) {
+    q.removable = before.descriptor.as_ref().is_ok_and(|d| d.removable);
+    let number = q.get(path, Ask::Number, decode::number);
+    if number.is_ok() && number != before.number {
+        return Some(read_drive(q, device, depth));
+    }
+    if number == Err(Why::Distrusted) || q.ended.get().is_some() || q.asleep(path) {
         return None;
     }
-    let removable = before.descriptor.as_ref().is_ok_and(|d| d.removable);
-    let q = Asker {
-        probe,
-        path,
-        distrust,
-        trusted: false,
-        ended: Cell::new(None),
-    };
     let now = match before.quiet {
         // Awake now.
         Some(Why::Asleep) => None,
-        _ if !(removable && media) => return None,
-        _ => match q.get(Ask::Media, |_| Some(())) {
+        _ if !(q.removable && media) => return None,
+        _ => match q.get(path, Ask::Media, |_| Some(())) {
             Err(Why::NoMedia) => Some(Why::NoMedia),
             Err(_) => return None,
             Ok(()) => None,
         },
     };
-    (now != before.quiet).then(|| read_drive(probe, device, distrust))
+    (now != before.quiet).then(|| read_drive(q, device, depth))
 }
 
-fn read_temperature(
-    probe: &impl StorageProbe,
-    device: &DiskDevice,
-    distrust: &Distrust,
-    descriptor: &Fact<Descriptor>,
-) -> Fact<Temperature> {
-    let path = device.path.as_str();
-    if !distrust.has(path) && probe.awake(path) == Some(false) {
-        return Err(Why::Asleep);
+/// Windows' numbers for the drives, and their paths.
+type Numbers = BTreeMap<u32, String>;
+
+/// Which drives a volume is on, from its parts: none when that can't be told.
+fn drives_of(extents: &Fact<Vec<Extent>>, numbers: &Numbers) -> Option<BTreeSet<String>> {
+    match extents {
+        Ok(e) => e.iter().map(|x| numbers.get(&x.disk).cloned()).collect(),
+        // A volume with no drive under it: a RAM disk, a file shown as a drive.
+        Err(Why::NotGiven) => Some(BTreeSet::new()),
+        Err(_) => None,
     }
-    Asker {
-        probe,
-        path,
-        distrust,
-        trusted: trusted(device, descriptor),
-        ended: Cell::new(None),
-    }
-    .get(TEMPERATURE, decode::temperature)
 }
 
-/// Reads a volume; none for an optical drive's (the Optical Drives page has those).
-pub fn read_volume(
-    probe: &impl StorageProbe,
+/// The volume's device and its parts, which Windows' volume manager knows by itself.
+fn volume_parts<P: StorageProbe>(
+    q: &mut Asker<P>,
     id: &str,
-    windows: Option<&str>,
-    ask_dirty: bool,
-) -> Option<Volume> {
-    let why = |code| Why::of(code, probe.elevated());
-    let mounts = probe.mounts(id);
+) -> (Fact<VolumeDevice>, Fact<Vec<Extent>>) {
     let bare = id.trim_end_matches('\\');
-    let mut v = Volume {
-        id: id.into(),
-        windows: windows.is_some_and(|w| mounts.iter().any(|m| m.eq_ignore_ascii_case(w))),
-        mounts,
-        device: VolumeDevice::default(),
-        extents: Err(Why::NotGiven),
-        info: Err(Why::NotMounted),
-        space: Err(Why::NotMounted),
-        dirty: Err(Why::NotMounted),
-        asleep: false,
+    let device = q.volume(|p| p.volume_device(id));
+    let d = match device {
+        Ok(d) if !d.optical => d,
+        Ok(_) => return (device, Err(Why::NotGiven)),
+        Err(why) => return (device, Err(why)),
     };
+    q.removable |= d.removable;
+    let extents = q
+        .volume(|p| p.ask(bare, Ask::Extents))
+        .and_then(|b| decode::extents(&b).ok_or(Why::Damaged));
+    // A drive with no partitions of its own (an old card reader) knows only its number.
+    let extents = match extents {
+        Err(why @ (Why::NotGiven | Why::NoMedia)) => q
+            .volume(|p| p.ask(bare, Ask::Number))
+            .and_then(|b| decode::number(&b).ok_or(Why::Damaged))
+            .map(|disk| {
+                vec![Extent {
+                    disk,
+                    ..Extent::default()
+                }]
+            })
+            .map_err(|e| if q.ended.get().is_some() { e } else { why }),
+        e => e,
+    };
+    (device, extents)
+}
+
+/// A volume before anything is known of it but its name.
+fn blank_volume(id: &str, why: Why) -> Volume {
+    Volume {
+        id: id.into(),
+        mounts: Vec::new(),
+        device: VolumeDevice::default(),
+        extents: Err(why),
+        info: Err(why),
+        space: Err(why),
+        dirty: Err(why),
+        asleep: false,
+        windows: false,
+    }
+}
+
+/// Finds out which drives a volume is on. Its values are for its drives' own queue to read.
+fn place_volume<P: StorageProbe>(q: &mut Asker<P>, id: &str, numbers: &Numbers) -> Volume {
+    let mut v = blank_volume(id, Why::Reading);
+    let (device, extents) = volume_parts(q, id);
+    match device {
+        Ok(d) => v.device = d,
+        Err(why) => (v.info, v.space, v.dirty) = (Err(why), Err(why), Err(why)),
+    }
+    if !v.device.optical {
+        let on = drives_of(&extents, numbers);
+        if device.is_ok() && on.is_none() {
+            let why = extents.as_ref().err().copied().unwrap_or(Why::Unsure);
+            (v.info, v.space, v.dirty) = (Err(why), Err(why), Err(why));
+        }
+        q.distrust.place(id, on.filter(|_| device.is_ok()));
+    }
+    v.extents = extents;
+    v
+}
+
+/// Reads a volume that is on the drives `on` (none of them asleep), as last seen in `before`;
+/// none when it turns out to be on others.
+fn read_volume<P: StorageProbe>(
+    q: &mut Asker<P>,
+    before: &Volume,
+    on: &BTreeSet<String>,
+    numbers: &Numbers,
+) -> Option<Volume> {
+    let id = before.id.as_str();
+    let mut v = before.clone();
     let none = |mut v: Volume, why| {
         (v.info, v.space, v.dirty) = (Err(why), Err(why), Err(why));
         Some(v)
     };
-    v.device = match probe.volume_device(id) {
-        Ok(d) if d.optical => return None,
-        Ok(d) => d,
-        Err(e) => return none(v, why(e)),
-    };
-    // A drive with no partitions of its own (an old card reader) knows only its number.
-    v.extents =
-        match probe.ask(bare, Ask::Extents) {
-            Ok(b) => decode::extents(&b).ok_or(Why::Damaged),
-            Err(e) if why(e) == Why::NotGiven => probe
-                .ask(bare, Ask::Number)
-                .map_err(why)
-                .and_then(|b| match decode::number(&b) {
-                    Some(disk) => Ok(vec![Extent {
-                        disk,
-                        ..Extent::default()
-                    }]),
-                    None => Err(Why::Damaged),
-                }),
-            Err(e) => Err(why(e)),
-        };
-    let asleep = |e: &Vec<Extent>| {
-        e.iter()
-            .any(|x| probe.awake(&drive_path(x.disk)) == Some(false))
-    };
-    v.asleep = v.extents.as_ref().is_ok_and(asleep);
+    v.asleep = on.iter().any(|path| q.asleep(path));
     if v.asleep {
         return none(v, Why::Asleep);
+    }
+    let (device, extents) = volume_parts(q, id);
+    v.device = match device {
+        Ok(d) => d,
+        Err(why) => return none(v, why),
+    };
+    let moved = drives_of(&extents, numbers).is_some_and(|now| now != *on);
+    v.extents = extents;
+    if moved {
+        q.distrust.place(id, None);
+        return None;
     }
     if !v.device.mounted {
         return none(v, Why::NotMounted);
     }
-    v.info = probe.volume_info(id).map_err(why).map(|mut i| {
+    v.info = q.volume(|p| p.volume_info(id)).map(|mut i| {
         i.label = crate::board::clean(&i.label);
         i.file_system = crate::board::clean(&i.file_system);
         i
@@ -752,24 +780,20 @@ pub fn read_volume(
     v.space = match v.info {
         // Empty, or unplugged, since a moment ago: not asked again.
         Err(w @ (Why::NoMedia | Why::Gone)) => Err(w),
-        _ => probe.space(id).map_err(why),
+        _ => q.volume(|p| p.space(id)),
     };
-    v.dirty = if !ask_dirty {
-        Err(Why::Reading)
-    } else if probe.elevated() {
-        probe.dirty(id).map_err(why)
+    v.dirty = if q.probe.elevated() {
+        q.volume(|p| p.dirty(id))
     } else {
         Err(Why::NeedsAdmin)
     };
     Some(v)
 }
 
-/// One question's answers over time: the last one, and the one being waited for.
+/// One question's answer over time: the last one, and the one being waited for.
 struct Slot<T> {
     value: Option<T>,
     waiting: Option<(Receiver<T>, Duration)>,
-    /// When it was last asked.
-    asked: Option<Duration>,
     failed: bool,
 }
 
@@ -778,35 +802,29 @@ impl<T> Default for Slot<T> {
         Slot {
             value: None,
             waiting: None,
-            asked: None,
             failed: false,
         }
     }
 }
 
 impl<T: Send + 'static> Slot<T> {
-    /// Asks on a thread of its own, unless an answer is still waited for.
+    /// Asks on a thread of its own; `out` is written down until the answer is there.
     fn ask<P: StorageProbe>(
         &mut self,
         probe: &P,
         now: Duration,
+        out: Vec<Out>,
         read: impl FnOnce(&P) -> T + Send + 'static,
     ) {
-        if self.waiting.is_some() {
-            return;
-        }
         let (tx, rx) = channel();
         let own = probe.clone();
         self.waiting = Some((rx, now));
-        self.asked = Some(now);
         probe.spawn(Box::new(move || {
+            let answer = read(&own);
+            drop(out);
             // Nobody waits any more when the page was closed.
-            let _ = tx.send(read(&own));
+            let _ = tx.send(answer);
         }));
-    }
-
-    fn due(&self, now: Duration, every: Duration) -> bool {
-        self.asked.is_none_or(|t| now.saturating_sub(t) >= every)
     }
 
     /// Takes the answer if it came by `deadline`; whether one did.
@@ -815,28 +833,17 @@ impl<T: Send + 'static> Slot<T> {
             return false;
         };
         let left = deadline.saturating_duration_since(Instant::now());
-        let got = match rx.try_recv() {
-            Err(TryRecvError::Empty) => rx
-                .recv_timeout(left)
-                .map_err(|e| matches!(e, std::sync::mpsc::RecvTimeoutError::Disconnected)),
-            Err(TryRecvError::Disconnected) => Err(true),
-            Ok(v) => Ok(v),
-        };
-        match got {
+        match rx.recv_timeout(left) {
             Ok(v) => {
                 self.value = Some(v);
                 self.failed = false;
             }
+            Err(RecvTimeoutError::Timeout) => return false,
             // Its thread ended without an answer.
-            Err(true) => self.failed = true,
-            Err(false) => return false,
+            Err(RecvTimeoutError::Disconnected) => self.failed = true,
         }
         self.waiting = None;
         !self.failed
-    }
-
-    fn late(&self, now: Duration) -> bool {
-        self.trouble(now) == Some(Why::TimedOut)
     }
 
     /// Why there is no new answer: failed, or too long in coming.
@@ -847,125 +854,488 @@ impl<T: Send + 'static> Slot<T> {
             _ => None,
         }
     }
-
-    fn why(&self, now: Duration) -> Why {
-        self.trouble(now).unwrap_or(Why::Reading)
-    }
 }
 
+/// What a drive's queue brought.
+struct Answer {
+    facts: Option<DriveFacts>,
+    temperature: Option<Fact<Temperature>>,
+    volumes: Vec<(String, Option<Volume>)>,
+}
+
+/// A drive and its one queue: at most one thread asks it, or a volume on it, at a time.
 struct DriveState {
     device: DiskDevice,
-    facts: Slot<Option<DriveFacts>>,
-    /// The last facts that came.
+    queue: Slot<Answer>,
+    /// What fails when the queue doesn't come back: this drive, and any other its volumes are on.
+    keys: Vec<String>,
+    /// How deep the facts being read go, and the last ones that came.
+    asked_depth: Depth,
+    depth: Depth,
     known: Option<Arc<DriveFacts>>,
-    temperature: Slot<Fact<Temperature>>,
+    temperature: Option<Fact<Temperature>>,
+    temperature_asked: Duration,
     /// It read or wrote since its temperature was last asked.
     worked: bool,
+    checked: Duration,
     media_asked: Duration,
 }
 
 #[derive(Default)]
 struct VolumeState {
-    slot: Slot<Option<Volume>>,
+    /// Its letters and mount folders.
+    mounts: Vec<String>,
+    value: Option<Volume>,
     /// The last values read while its drives were awake.
     known: Option<Volume>,
-    dirty: Option<Fact<bool>>,
-    dirty_asked: Option<Duration>,
+    asked: Option<Duration>,
+    /// The queue of a volume that is on no drive.
+    own: Slot<Option<Volume>>,
 }
 
-/// The drives and the volumes' names Windows lists, or none of either when it couldn't.
-type Listed = (Option<Vec<DiskDevice>>, Option<Vec<String>>);
+impl VolumeState {
+    fn due(&self, now: Duration) -> bool {
+        self.asked
+            .is_none_or(|t| now.saturating_sub(t) >= VOLUME_EVERY)
+            && !self.optical()
+    }
 
-/// The page's reader, kept while the page is on screen: what is asked once, and what again.
+    /// Optical drives have a page of their own; once seen to be one it isn't asked again.
+    fn optical(&self) -> bool {
+        self.value.as_ref().is_some_and(|v| v.device.optical)
+    }
+
+    /// Takes in what was read; none when the volume turned out to be on other drives.
+    fn keep(&mut self, v: Option<Volume>) {
+        let Some(v) = v else {
+            self.asked = None;
+            return;
+        };
+        if v.space.is_ok() {
+            self.known = Some(v.clone());
+        }
+        self.value = Some(v);
+    }
+}
+
+/// The drives, and the volumes with their letters and folders; none of either when Windows
+/// didn't list them.
+type Listed = (Option<Vec<DiskDevice>>, Option<Vec<(String, Vec<String>)>>);
+
+/// The drives' and volumes' reader, kept while System Info is on screen: what is asked once, and
+/// what again.
 pub struct Reader<P> {
-    probe: P,
+    pub(crate) probe: P,
     distrust: Distrust,
+    me: u64,
     windows: Option<String>,
     list: Slot<Listed>,
+    list_asked: Option<Duration>,
     drives: BTreeMap<String, DriveState>,
     volumes: BTreeMap<String, VolumeState>,
-    bitlocker: Slot<Result<Vec<Encryption>, WmiError>>,
+    /// Finds out which drives new volumes are on, while no drive is asked anything else.
+    places: Slot<Vec<(String, Volume)>>,
+    work: Slot<Option<Vec<Activity>>>,
+    work_asked: Option<Duration>,
 }
 
 impl<P: StorageProbe> Reader<P> {
-    /// `distrust`: the program's one list of drives not to ask.
+    /// `distrust`: the program's one record of the drives.
     pub fn new(probe: P, distrust: Distrust) -> Reader<P> {
         Reader {
+            me: distrust.reader(),
             distrust,
             windows: probe.windows_root(),
             probe,
             list: Slot::default(),
+            list_asked: None,
             drives: BTreeMap::new(),
             volumes: BTreeMap::new(),
-            bitlocker: Slot::default(),
+            places: Slot::default(),
+            work: Slot::default(),
+            work_asked: None,
         }
     }
 
-    /// The page's facts now; `now` counts from any fixed moment. `activity`: the counters'
-    /// values, or none when Windows has no such counters (empty on their first reading).
-    pub fn sample(&mut self, now: Duration, activity: Option<&[Activity]>) -> Snapshot {
+    /// The facts now; `now` counts from any fixed moment.
+    pub fn sample(&mut self, now: Duration, depth: Depth) -> Snapshot {
         let deadline = Instant::now() + GRACE;
-        let listed = self.list.due(now, LIST_EVERY);
-        if listed {
-            self.list
-                .ask(&self.probe, now, |p| (p.disks(), p.volumes()));
+        if self.list.waiting.is_none()
+            && self
+                .list_asked
+                .is_none_or(|t| now.saturating_sub(t) >= LIST_EVERY)
+            && let Some(out) = self.distrust.take(vec![LISTS.into()], self.me)
+        {
+            self.list_asked = Some(now);
+            self.list.ask(&self.probe, now, vec![out], |p| {
+                let volumes = p.volumes().map(|all| {
+                    let with = |id: String| {
+                        let mounts = p.mounts(&id);
+                        (id, mounts)
+                    };
+                    all.into_iter().take(MAX_VOLUMES).map(with).collect()
+                });
+                (p.disks(), volumes)
+            });
         }
         if self.list.take(deadline) {
             self.keep_listed();
         }
-        for d in self.drives.values_mut() {
-            d.ask(&self.probe, &self.distrust, now, listed, activity);
-        }
-        let silent: Vec<u32> = self
-            .drives
-            .iter()
-            .filter(|(path, _)| self.distrust.has(path))
-            .filter_map(|(_, d)| d.known.as_ref()?.number.ok())
-            .collect();
-        for (id, v) in &mut self.volumes {
-            if v.is_on(&silent) {
-                v.leave();
-                continue;
-            }
-            v.ask(&self.probe, now, id, self.windows.clone());
-        }
-        if self.probe.elevated() && self.bitlocker.asked.is_none() {
-            self.bitlocker.ask(&self.probe, now, |p| {
-                p.wmi(crate::os::BITLOCKER.0, crate::os::BITLOCKER.1)
-                    .map(|rows| crate::os::encryptions(&rows))
-            });
-        }
-        for d in self.drives.values_mut() {
-            d.take(now, deadline);
-            // Too long in coming: its thread stops before its next question, if it ever wakes.
-            if d.facts.late(now) || d.temperature.late(now) {
-                self.distrust.add(&d.device.path);
+        // The drives first, then which volumes are on them, then the volumes: each as soon as
+        // the one before is known, in this sample when the answers come at once.
+        loop {
+            self.ask(now, depth);
+            let came = self.take(now, deadline);
+            if !came || !self.more(depth) || Instant::now() >= deadline {
+                break;
             }
         }
-        for v in self.volumes.values_mut() {
-            v.take(deadline);
-            if v.failed(now) {
-                for d in self.drives.values() {
-                    let n = d.known.as_ref().and_then(|f| f.number.ok());
-                    if n.is_some_and(|n| v.is_on(&[n])) {
-                        self.distrust.add(&d.device.path);
-                    }
-                }
-            }
-        }
-        self.bitlocker.take(deadline);
-        self.snapshot(now, activity)
+        self.snapshot(now, depth)
     }
 
-    /// Whether an answer is still waited for.
-    pub fn waiting(&self) -> bool {
+    /// Whether an answer is still waited for, or a first question still to be asked.
+    pub fn waiting(&self, depth: Depth) -> bool {
         self.list.waiting.is_some()
-            || self.bitlocker.waiting.is_some()
+            || self.places.waiting.is_some()
+            || self.work.waiting.is_some()
+            || self.drives.values().any(|d| d.queue.waiting.is_some())
+            || self.volumes.values().any(|v| v.own.waiting.is_some())
+            || self.more(depth)
+    }
+
+    /// Whether something was never asked that may be asked now.
+    fn more(&self, depth: Depth) -> bool {
+        let open = self.all_answered();
+        self.drives
+            .iter()
+            .any(|(path, d)| d.shallow(depth) && self.may_ask(path))
+            || (open && depth == Depth::Page && self.work_asked.is_none())
             || self
+                .volumes
+                .iter()
+                .any(|(id, v)| v.asked.is_none() && self.may_ask_volume(id))
+    }
+
+    fn may_ask(&self, key: &str) -> bool {
+        self.distrust.why_not(key, self.me).is_none()
+    }
+
+    /// Whether every drive is listed, has answered, and none failed, in this program's life:
+    /// only then is something asked that may turn out to be on any of them.
+    fn all_answered(&self) -> bool {
+        self.list.value.as_ref().is_some_and(|l| l.0.is_some())
+            && !self.distrust.any_failed()
+            && self
                 .drives
-                .values()
-                .any(|d| d.facts.waiting.is_some() || d.temperature.waiting.is_some())
-            || self.volumes.values().any(|v| v.slot.waiting.is_some())
+                .iter()
+                .all(|(path, d)| d.known.is_some() && self.may_ask(path))
+    }
+
+    /// Whether the volume may be asked: its drives are known, answered and are trusted still; or
+    /// all drives there are did and are.
+    fn may_ask_volume(&self, id: &str) -> bool {
+        match self.distrust.drives_of(id) {
+            Some(on) if !on.is_empty() => on.iter().all(|path| {
+                self.may_ask(path) && self.drives.get(path).is_some_and(|d| d.known.is_some())
+            }),
+            _ => self.all_answered() && self.may_ask(id),
+        }
+    }
+
+    /// Starts what is due: one thread at most for each drive.
+    fn ask(&mut self, now: Duration, depth: Depth) {
+        let page = depth == Depth::Page;
+        if page
+            && self
+                .work_asked
+                .is_none_or(|t| now.saturating_sub(t) >= WORK_EVERY)
+            && self.all_answered()
+            && let Some(out) = self.distrust.take(vec![COUNTERS.into()], self.me)
+        {
+            self.work_asked = Some(now);
+            self.work.ask(&self.probe, now, vec![out], |p| p.activity());
+        }
+        let numbers: Numbers = self
+            .drives
+            .iter()
+            .filter_map(|(path, d)| Some((d.known.as_ref()?.number.ok()?, path.clone())))
+            .collect();
+        self.ask_places(now, &numbers);
+        // Each due volume, in the queue of the first of its drives.
+        let mut due: BTreeMap<String, Vec<(Volume, BTreeSet<String>)>> = BTreeMap::new();
+        for (id, v) in &mut self.volumes {
+            if !v.due(now) {
+                continue;
+            }
+            let Some(on) = self.distrust.drives_of(id) else {
+                continue;
+            };
+            let before = v
+                .value
+                .clone()
+                .unwrap_or_else(|| blank_volume(id, Why::Reading));
+            if let Some(first) = on.first() {
+                due.entry(first.clone()).or_default().push((before, on));
+            }
+        }
+        self.ask_own(now, &numbers);
+        let answered: BTreeSet<String> = self
+            .drives
+            .iter()
+            .filter(|(_, d)| d.known.is_some())
+            .map(|(path, _)| path.clone())
+            .collect();
+        for (path, d) in &mut self.drives {
+            if d.queue.waiting.is_some() {
+                continue;
+            }
+            let Some(out) = self.distrust.take(vec![path.clone()], self.me) else {
+                continue;
+            };
+            let first = d.shallow(depth);
+            let again = !first && now.saturating_sub(d.checked) >= LIST_EVERY;
+            let media = again && page && now.saturating_sub(d.media_asked) >= MEDIA_EVERY;
+            let temperature = !first && page && d.temperature_due(now);
+            let (mut outs, mut keys, mut volumes) = (vec![out], vec![path.clone()], Vec::new());
+            // The volumes, once their drives have all answered. One that is on several is asked
+            // while none of the others is asked anything.
+            for (v, on) in due.remove(path).filter(|_| !first).into_iter().flatten() {
+                let others: Vec<String> =
+                    on.iter().filter(|p| !keys.contains(p)).cloned().collect();
+                if !others.iter().all(|p| answered.contains(p)) {
+                    continue;
+                }
+                if !others.is_empty() {
+                    let Some(out) = self.distrust.take(others.clone(), self.me) else {
+                        continue;
+                    };
+                    outs.push(out);
+                    keys.extend(others);
+                }
+                if let Some(s) = self.volumes.get_mut(&v.id) {
+                    s.asked = Some(now);
+                }
+                volumes.push((v, on));
+            }
+            if !(first || again || temperature || !volumes.is_empty()) {
+                continue;
+            }
+            if first || again {
+                d.checked = now;
+            }
+            if first || media {
+                d.media_asked = now;
+            }
+            if temperature {
+                (d.worked, d.temperature_asked) = (false, now);
+            }
+            (d.keys, d.asked_depth) = (keys.clone(), depth.max_of(d.depth, d.known.is_some()));
+            let (device, before) = (d.device.clone(), d.known.clone());
+            let (distrust, numbers, depth) =
+                (self.distrust.clone(), numbers.clone(), d.asked_depth);
+            d.queue.ask(&self.probe, now, outs, move |p| {
+                let mut q = Asker {
+                    probe: p,
+                    distrust: &distrust,
+                    keys: &keys[..1],
+                    trusted: false,
+                    removable: false,
+                    ended: Cell::new(None),
+                };
+                let mut a = Answer {
+                    facts: None,
+                    temperature: None,
+                    volumes: Vec::new(),
+                };
+                a.facts = match &before {
+                    Some(b) if !first => again
+                        .then(|| read_again(&mut q, &device, depth, b, media))
+                        .flatten(),
+                    _ => Some(read_drive(&mut q, &device, depth)),
+                };
+                // Changed: what follows is asked when that is taken in.
+                if a.facts.is_some() {
+                    a.volumes = volumes.into_iter().map(|(v, _)| (v.id, None)).collect();
+                    return a;
+                }
+                if temperature && let Some(b) = &before {
+                    a.temperature = Some(if q.asleep(&device.path) {
+                        Err(Why::Asleep)
+                    } else {
+                        q.trusted = trusted(&device, &b.descriptor);
+                        q.get(&device.path, TEMPERATURE, decode::temperature)
+                    });
+                }
+                for (v, on) in volumes {
+                    let on_keys: Vec<String> = on.iter().cloned().collect();
+                    let mut q = Asker {
+                        probe: p,
+                        distrust: &distrust,
+                        keys: &on_keys,
+                        trusted: false,
+                        removable: false,
+                        ended: Cell::new(None),
+                    };
+                    let id = v.id.clone();
+                    a.volumes.push((id, read_volume(&mut q, &v, &on, &numbers)));
+                }
+                a
+            });
+        }
+    }
+
+    /// Asks which drives new volumes are on. Any of them may turn out to be on any drive, so
+    /// this waits until every drive has answered and none is being asked, and holds them all.
+    fn ask_places(&mut self, now: Duration, numbers: &Numbers) {
+        if self.places.waiting.is_some() || !self.all_answered() {
+            return;
+        }
+        let new: Vec<String> = self
+            .volumes
+            .iter()
+            .filter(|(id, v)| v.due(now) && self.distrust.drives_of(id).is_none())
+            .map(|(id, _)| id.clone())
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        let keys: Vec<String> = self.drives.keys().chain(&new).cloned().collect();
+        let Some(out) = self.distrust.take(keys.clone(), self.me) else {
+            return;
+        };
+        for id in &new {
+            if let Some(v) = self.volumes.get_mut(id) {
+                v.asked = Some(now);
+            }
+        }
+        let (distrust, numbers) = (self.distrust.clone(), numbers.clone());
+        self.places.ask(&self.probe, now, vec![out], move |p| {
+            new.into_iter()
+                .map(|id| {
+                    let mut q = Asker {
+                        probe: p,
+                        distrust: &distrust,
+                        keys: &keys,
+                        trusted: false,
+                        removable: false,
+                        ended: Cell::new(None),
+                    };
+                    let v = place_volume(&mut q, &id, &numbers);
+                    (id, v)
+                })
+                .collect()
+        });
+    }
+
+    /// Asks the volumes that are on no drive, each on its own: what is under them isn't known,
+    /// so only while no drive failed.
+    fn ask_own(&mut self, now: Duration, numbers: &Numbers) {
+        if !self.all_answered() {
+            return;
+        }
+        for (id, v) in &mut self.volumes {
+            if !v.due(now) || v.own.waiting.is_some() {
+                continue;
+            }
+            if self.distrust.drives_of(id).is_none_or(|on| !on.is_empty()) {
+                continue;
+            }
+            let keys = vec![id.clone()];
+            let Some(out) = self.distrust.take(keys.clone(), self.me) else {
+                continue;
+            };
+            v.asked = Some(now);
+            let before = v
+                .value
+                .clone()
+                .unwrap_or_else(|| blank_volume(id, Why::Reading));
+            let (distrust, numbers) = (self.distrust.clone(), numbers.clone());
+            v.own.ask(&self.probe, now, vec![out], move |p| {
+                let mut q = Asker {
+                    probe: p,
+                    distrust: &distrust,
+                    keys: &keys,
+                    trusted: false,
+                    removable: false,
+                    ended: Cell::new(None),
+                };
+                read_volume(&mut q, &before, &BTreeSet::new(), &numbers)
+            });
+        }
+    }
+
+    /// Takes in what came by `deadline`; whether anything did. What is too late failed: its
+    /// thread stops before its next question, if it ever wakes.
+    fn take(&mut self, now: Duration, deadline: Instant) -> bool {
+        let mut came = false;
+        if self.work.take(deadline) {
+            came = true;
+            let work = self.work.value.iter().flatten().flatten();
+            for a in work.filter(|a| a.read + a.written > 0.0) {
+                for d in self.drives.values_mut() {
+                    d.worked |= d
+                        .known
+                        .as_ref()
+                        .is_some_and(|f| f.number.as_ref() == Ok(&a.disk));
+                }
+            }
+        } else if self.work.trouble(now) == Some(Why::TimedOut) {
+            self.distrust.add(&[COUNTERS.into()]);
+        }
+        if self.places.take(deadline) {
+            came = true;
+            for (id, v) in self.places.value.take().into_iter().flatten() {
+                let placed = self.distrust.drives_of(&id).is_some();
+                if let Some(s) = self.volumes.get_mut(&id) {
+                    // Its values come next.
+                    s.asked = s.asked.filter(|_| !placed);
+                    s.value = Some(v);
+                }
+            }
+        } else if self.places.trouble(now) == Some(Why::TimedOut) {
+            let all: Vec<String> = self.drives.keys().cloned().collect();
+            self.distrust.add(&all);
+        }
+        for (path, d) in &mut self.drives {
+            if d.queue.take(deadline) {
+                came = true;
+                let Some(a) = d.queue.value.take() else {
+                    continue;
+                };
+                if let Some(f) = a.facts {
+                    (d.known, d.depth) = (Some(Arc::new(f)), d.asked_depth);
+                    // Its temperature came with them.
+                    (d.temperature, d.temperature_asked) = (None, now);
+                    for (id, v) in &mut self.volumes {
+                        let on = self.distrust.drives_of(id);
+                        if on.is_some_and(|on| on.contains(path)) {
+                            v.asked = None;
+                        }
+                    }
+                }
+                if a.temperature.is_some() {
+                    d.temperature = a.temperature;
+                }
+                for (id, v) in a.volumes {
+                    if let Some(s) = self.volumes.get_mut(&id) {
+                        s.keep(v);
+                    }
+                }
+            } else if d.queue.trouble(now) == Some(Why::TimedOut) {
+                self.distrust.add(&d.keys);
+            }
+        }
+        for (id, v) in &mut self.volumes {
+            if v.own.take(deadline) {
+                came = true;
+                if let Some(got) = v.own.value.take() {
+                    v.keep(got);
+                }
+            } else if v.own.trouble(now) == Some(Why::TimedOut) {
+                self.distrust.add(std::slice::from_ref(id));
+            }
+        }
+        came
     }
 
     /// Drops the drives and volumes that went away and takes in the new ones.
@@ -980,43 +1350,42 @@ impl<P: StorageProbe> Reader<P> {
                 self.drives
                     .entry(d.path.clone())
                     .and_modify(|s| s.device = d.clone())
-                    .or_insert_with(|| DriveState {
-                        device: d.clone(),
-                        facts: Slot::default(),
-                        known: None,
-                        temperature: Slot::default(),
-                        worked: false,
-                        media_asked: Duration::ZERO,
-                    });
+                    .or_insert_with(|| DriveState::new(d.clone()));
             }
         }
         if let Some(volumes) = volumes {
-            self.volumes.retain(|id, _| volumes.contains(id));
-            for id in volumes.iter().take(MAX_VOLUMES) {
-                self.volumes.entry(id.clone()).or_default();
+            self.volumes
+                .retain(|id, _| volumes.iter().any(|(v, _)| v == id));
+            for (id, mounts) in volumes {
+                let v = self.volumes.entry(id.clone()).or_default();
+                v.mounts.clone_from(mounts);
             }
         }
     }
 
-    fn snapshot(&self, now: Duration, activity: Option<&[Activity]>) -> Snapshot {
+    fn snapshot(&self, now: Duration, depth: Depth) -> Snapshot {
         let listed = |there: Option<bool>| match (&self.list.value, there) {
             (Some(_), Some(true)) => Ok(()),
             (Some(_), _) => Err(Why::Failed),
-            (None, _) => Err(self.list.why(now)),
+            (None, _) => Err(self
+                .list
+                .trouble(now)
+                .or_else(|| self.distrust.why_not(LISTS, self.me))
+                .unwrap_or(Why::Reading)),
         };
         let value = self.list.value.as_ref();
         let mut drives: Vec<Drive> = self
             .drives
-            .values()
-            .map(|d| d.shown(now, activity))
+            .iter()
+            .map(|(path, d)| self.drive(path, d, now, depth))
             .collect();
         drives.sort_by_cached_key(|d| (d.facts.number.unwrap_or(u32::MAX), d.device.path.clone()));
         let mut volumes: Vec<Volume> = self
             .volumes
             .iter()
-            .filter_map(|(id, v)| v.shown(id, now))
+            .filter(|(_, v)| !v.optical())
+            .map(|(id, v)| self.volume(id, v, now))
             .collect();
-        // Letters first, in order; then by where the volume is.
         // An empty reader's volume: the drive was asked already.
         for v in volumes
             .iter_mut()
@@ -1036,6 +1405,7 @@ impl<P: StorageProbe> Reader<P> {
                 (v.info, v.space, v.dirty) = (Err(none), Err(none), Err(none));
             }
         }
+        // Letters first, in order; then by where the volume is.
         volumes.sort_by_cached_key(|v| {
             let first = v.extents.as_ref().ok().and_then(|e| e.first().copied());
             (
@@ -1048,234 +1418,160 @@ impl<P: StorageProbe> Reader<P> {
         Snapshot {
             drives: listed(value.map(|v| v.0.is_some())).map(|()| drives),
             volumes: listed(value.map(|v| v.1.is_some())).map(|()| volumes),
-            bitlocker: self.wmi(&self.bitlocker, now),
-            elevated: self.probe.elevated(),
         }
     }
 
-    /// A WMI answer; one that takes longer than its own limit says so.
-    fn wmi<T: Clone + Send + 'static>(
-        &self,
-        slot: &Slot<Result<T, WmiError>>,
-        now: Duration,
-    ) -> Option<Result<T, WmiError>> {
-        slot.value.clone().or(match slot.trouble(now) {
-            Some(Why::Failed) => Some(Err(WmiError::Failed(-1))),
-            Some(_) => Some(Err(WmiError::TimedOut)),
-            None => None,
-        })
+    fn drive(&self, path: &str, d: &DriveState, now: Duration, depth: Depth) -> Drive {
+        let why = d
+            .queue
+            .trouble(now)
+            .or_else(|| self.distrust.why_not(path, self.me));
+        let facts = match &d.known {
+            Some(f) if !d.shallow(depth) || why.is_none() => f.clone(),
+            // Known from the Summary page, and not asked for the rest any more.
+            Some(f) => Arc::new(DriveFacts {
+                number: f.number,
+                descriptor: f.descriptor.clone(),
+                ..DriveFacts::all(why.unwrap_or(Why::Reading))
+            }),
+            None => Arc::new(DriveFacts::all(why.unwrap_or(Why::Reading))),
+        };
+        // Values that stopped coming aren't shown as if they were now's.
+        let temperature = match (why, &d.temperature) {
+            (Some(why), _) if facts.temperature.is_ok() => Err(why),
+            (_, Some(t)) => t.clone(),
+            (_, None) => facts.temperature.clone(),
+        };
+        let activity = match (&self.work.value, facts.number) {
+            _ if self.distrust.any_failed() => Err(Why::Stopped),
+            (Some(None), _) => Err(Why::NotGiven),
+            (None, _) => Err(Why::Reading),
+            (Some(Some(a)), _) if a.is_empty() => Err(Why::Reading),
+            (Some(Some(_)), Err(why)) => Err(why),
+            (Some(Some(a)), Ok(n)) => a.iter().find(|a| a.disk == n).copied().ok_or(Why::NotGiven),
+        };
+        Drive {
+            device: d.device.clone(),
+            facts,
+            temperature,
+            activity,
+        }
+    }
+
+    /// Why the volume isn't asked: it or a drive of its failed or is still being asked, or it
+    /// may be on one that did.
+    fn why_volume(&self, id: &str) -> Option<Why> {
+        let on = self.distrust.drives_of(id).unwrap_or_default();
+        let own = self.distrust.why_not(id, self.me);
+        own.or_else(|| on.iter().find_map(|p| self.distrust.why_not(p, self.me)))
+            .or_else(|| {
+                let gone = on.iter().any(|p| !self.drives.contains_key(p));
+                gone.then_some(Why::Gone)
+            })
+            .or_else(|| {
+                let any = self.distrust.any_failed()
+                    || self.drives.keys().any(|path| !self.may_ask(path));
+                (on.is_empty() && any).then_some(Why::Unsure)
+            })
+    }
+
+    /// The volume as last read.
+    fn volume(&self, id: &str, s: &VolumeState, now: Duration) -> Volume {
+        let mut v = s
+            .value
+            .clone()
+            .unwrap_or_else(|| blank_volume(id, Why::Reading));
+        v.mounts.clone_from(&s.mounts);
+        v.windows = self
+            .windows
+            .as_ref()
+            .is_some_and(|w| v.mounts.iter().any(|m| m.eq_ignore_ascii_case(w)));
+        if v.asleep
+            && let Some(k) = &s.known
+        {
+            (v.info, v.space) = (k.info.clone(), k.space);
+        }
+        if let Some(why) = s.own.trouble(now).or_else(|| self.why_volume(id)) {
+            // What went wrong says more than that it isn't asked again.
+            fn stop<T>(f: &mut Fact<T>, why: Why) {
+                if matches!(f, Ok(_) | Err(Why::Reading)) {
+                    *f = Err(why);
+                }
+            }
+            if v.extents == Err(Why::Reading) {
+                v.extents = Err(why);
+            }
+            stop(&mut v.info, why);
+            stop(&mut v.space, why);
+            stop(&mut v.dirty, why);
+        }
+        v
+    }
+}
+
+impl Depth {
+    /// The depth to read a drive at that was read at `before` already.
+    fn max_of(self, before: Depth, known: bool) -> Depth {
+        if known && before == Depth::Page {
+            Depth::Page
+        } else {
+            self
+        }
     }
 }
 
 impl DriveState {
-    fn ask<P: StorageProbe>(
-        &mut self,
-        probe: &P,
-        distrust: &Distrust,
-        now: Duration,
-        listed: bool,
-        activity: Option<&[Activity]>,
-    ) {
-        let (device, own) = (self.device.clone(), distrust.clone());
-        match &self.known {
-            // Distrusted from an earlier visit: this only says so.
-            None if self.facts.due(now, LIST_EVERY) => {
-                self.media_asked = now;
-                self.facts
-                    .ask(probe, now, move |p| Some(read_drive(p, &device, &own)));
-                return;
-            }
-            Some(before) if listed && !distrust.has(&device.path) => {
-                let before = before.clone();
-                let media = now.saturating_sub(self.media_asked) >= MEDIA_EVERY;
-                if media {
-                    self.media_asked = now;
-                }
-                self.facts.ask(probe, now, move |p| {
-                    read_again(p, &device, &own, &before, media)
-                });
-            }
-            _ => {}
+    fn new(device: DiskDevice) -> DriveState {
+        DriveState {
+            device,
+            queue: Slot::default(),
+            keys: Vec::new(),
+            asked_depth: Depth::Letters,
+            depth: Depth::Letters,
+            known: None,
+            temperature: None,
+            temperature_asked: Duration::ZERO,
+            worked: false,
+            checked: Duration::ZERO,
+            media_asked: Duration::ZERO,
         }
-        let Some(facts) = &self.known else {
-            return;
-        };
-        let work = facts.number.ok().and_then(|n| at(activity?, n));
-        self.worked |= work.is_some_and(|a| a.read + a.written > 0.0);
+    }
+
+    /// Whether less is known of it than `depth` shows.
+    fn shallow(&self, depth: Depth) -> bool {
+        self.known.is_none() || (depth == Depth::Page && self.depth == Depth::Letters)
+    }
+
+    fn temperature_due(&self, now: Duration) -> bool {
         // Only a drive that gave one before is asked again.
-        if facts.temperature.is_err() {
-            return;
-        }
+        let Some(facts) = self.known.as_ref().filter(|f| f.temperature.is_ok()) else {
+            return false;
+        };
         let still = facts.seek_penalty == Ok(false);
         let every = if still {
             TEMPERATURE_EVERY
         } else {
             TEMPERATURE_EVERY_SPINNING
         };
-        if (still || self.worked) && self.temperature.due(now, every) {
-            self.worked = false;
-            let (device, own, facts) = (self.device.clone(), distrust.clone(), facts.clone());
-            self.temperature.ask(probe, now, move |p| {
-                read_temperature(p, &device, &own, &facts.descriptor)
-            });
-        }
-    }
-
-    fn take(&mut self, now: Duration, deadline: Instant) {
-        if self.facts.take(deadline)
-            && let Some(Some(f)) = self.facts.value.take()
-        {
-            self.known = Some(Arc::new(f));
-            // Its temperature came with them.
-            self.temperature.value = None;
-            self.temperature.asked = Some(now);
-        }
-        self.temperature.take(deadline);
-    }
-
-    fn shown(&self, now: Duration, activity: Option<&[Activity]>) -> Drive {
-        let facts = self
-            .known
-            .clone()
-            .unwrap_or_else(|| Arc::new(DriveFacts::all(self.facts.why(now))));
-        let temperature = match (&self.temperature.value, self.temperature.trouble(now)) {
-            (_, Some(why)) => Err(why),
-            (Some(t), None) => t.clone(),
-            (None, None) => facts.temperature.clone(),
-        };
-        let activity = match (activity, facts.number) {
-            (None, _) => Err(Why::NotGiven),
-            (Some([]), _) => Err(Why::Reading),
-            (Some(_), Err(why)) => Err(why),
-            (Some(a), Ok(n)) => at(a, n).copied().ok_or(Why::NotGiven),
-        };
-        Drive {
-            device: self.device.clone(),
-            facts,
-            temperature,
-            activity,
-        }
-    }
-}
-
-fn at(activity: &[Activity], disk: u32) -> Option<&Activity> {
-    activity.iter().find(|a| a.disk == disk)
-}
-
-impl VolumeState {
-    /// Whether it was last seen on one of these drives.
-    fn is_on(&self, disks: &[u32]) -> bool {
-        let last = self.slot.value.iter().flatten().chain(&self.known);
-        last.filter_map(|v| v.extents.as_ref().ok())
-            .flatten()
-            .any(|e| disks.contains(&e.disk))
-    }
-
-    /// Its drive isn't to be asked any more, so neither is it.
-    fn leave(&mut self) {
-        if let Some(Some(v)) = &mut self.slot.value {
-            let why = Why::Distrusted;
-            (v.info, v.space, v.dirty) = (Err(why), Err(why), Err(why));
-        }
-        self.dirty = None;
-        self.known = None;
-    }
-
-    /// Whether its drive failed to answer: too late, or a device's own errors (data error, not
-    /// working, I/O error, hardware error), not a file system's.
-    fn failed(&self, now: Duration) -> bool {
-        let bad = |w: Why| matches!(w, Why::TimedOut | Why::Error(23 | 31 | 483 | 1117));
-        self.slot.late(now)
-            || self.slot.value.iter().flatten().any(|v| {
-                let whys = [
-                    v.extents.as_ref().err(),
-                    v.info.as_ref().err(),
-                    v.space.as_ref().err(),
-                ];
-                whys.into_iter().flatten().any(|&w| bad(w))
-            })
-    }
-
-    fn ask<P: StorageProbe>(
-        &mut self,
-        probe: &P,
-        now: Duration,
-        id: &str,
-        windows: Option<String>,
-    ) {
-        if self.slot.waiting.is_some() || !self.slot.due(now, LIST_EVERY) {
-            return;
-        }
-        let dirty = self
-            .dirty_asked
-            .is_none_or(|t| now.saturating_sub(t) >= DIRTY_EVERY);
-        if dirty {
-            self.dirty_asked = Some(now);
-        }
-        let id = id.to_string();
-        self.slot.ask(probe, now, move |p| {
-            read_volume(p, &id, windows.as_deref(), dirty)
-        });
-    }
-
-    fn take(&mut self, deadline: Instant) {
-        if !self.slot.take(deadline) {
-            return;
-        }
-        let Some(Some(v)) = &self.slot.value else {
-            return;
-        };
-        if v.dirty != Err(Why::Reading) {
-            self.dirty = Some(v.dirty);
-        }
-        if v.space.is_ok() {
-            self.known = Some(v.clone());
-        }
-    }
-
-    /// The volume as last read; none for an optical drive's.
-    fn shown(&self, id: &str, now: Duration) -> Option<Volume> {
-        let mut v = match &self.slot.value {
-            Some(v) => v.clone()?,
-            None => {
-                let why = self.slot.why(now);
-                return Some(Volume {
-                    id: id.into(),
-                    mounts: Vec::new(),
-                    device: VolumeDevice::default(),
-                    extents: Err(why),
-                    info: Err(why),
-                    space: Err(why),
-                    dirty: Err(why),
-                    asleep: false,
-                    windows: false,
-                });
-            }
-        };
-        if v.asleep
-            && let Some(k) = &self.known
-        {
-            (v.info, v.space) = (k.info.clone(), k.space);
-        }
-        // Values that stopped coming aren't shown as if they were now's.
-        if let Some(why) = self.slot.trouble(now) {
-            v.space = Err(why);
-        }
-        if v.dirty == Err(Why::Reading)
-            && let Some(d) = self.dirty
-        {
-            v.dirty = d;
-        }
-        Some(v)
+        (still || self.worked) && now.saturating_sub(self.temperature_asked) >= every
     }
 }
 
 impl Volume {
+    /// Its kind of drive, for its icon.
+    pub fn kind(&self) -> crate::live::DriveKind {
+        if self.device.removable {
+            crate::live::DriveKind::Removable
+        } else {
+            crate::live::DriveKind::Fixed
+        }
+    }
+
     /// Its first drive letter: "C:".
     pub fn letter(&self) -> Option<&str> {
         self.mounts
             .iter()
-            .filter(|m| m.len() == 3 && m.ends_with(":\\"))
+            .filter(|m| is_letter(m))
             .map(|m| &m[..2])
             .min()
     }

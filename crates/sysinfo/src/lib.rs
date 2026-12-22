@@ -19,6 +19,7 @@ pub mod select;
 pub mod smbios;
 pub mod storage;
 pub mod storage_decode;
+mod storage_guard;
 pub mod storage_page;
 pub mod summary;
 pub mod topology;
