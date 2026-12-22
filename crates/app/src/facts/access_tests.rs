@@ -744,3 +744,49 @@ fn the_menu_opens_and_works_with_the_keys() {
         assert!(h.role(Role::Menu).is_empty());
     }
 }
+
+/// The wheel and a selection made by dragging work as before while the page has the keys, and
+/// Ctrl+C copies the selection first.
+#[test]
+fn the_wheel_and_the_dragged_selection_stay_as_they_were() {
+    let mut h = Harness::with(long(200), false);
+    h.tab_to_page();
+    let place = |h: &Harness, t: &str| {
+        let found = h.texts.iter().find(|(_, x)| x == t);
+        found.unwrap_or_else(|| panic!("{t:?} isn't drawn")).0
+    };
+    let (a, b) = (place(&h, "value 2"), place(&h, "value 4"));
+    h.drag(
+        a.left_center() + vec2(1.0, 0.0),
+        b.right_center() - vec2(1.0, 0.0),
+    );
+    let picked = h.copy();
+    assert!(picked.contains("value 3"), "{picked:?}");
+    let before = place(&h, "value 5").min.y;
+    h.frame(vec![
+        Event::PointerMoved(pos2(300.0, 300.0)),
+        Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -60.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: NONE,
+        },
+    ]);
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    let after = place(&h, "value 5").min.y;
+    assert!((before - after - 60.0).abs() < 2.0, "{before} to {after}");
+    assert_eq!(h.copy(), picked, "the selection stays");
+    // Let go: Ctrl+C copies the line the keys are on.
+    h.press(Key::Escape);
+    h.press(Key::Home);
+    h.press(Key::ArrowDown);
+    assert_eq!(h.copy(), copy::item_text(&h.page, 0, 0, true));
+    // A click moves the keys' place to the line clicked.
+    let at = place(&h, "value 7").center();
+    h.click(at);
+    h.press(Key::ArrowDown);
+    assert_eq!(h.copy(), copy::item_text(&h.page, 0, 8, true));
+}
