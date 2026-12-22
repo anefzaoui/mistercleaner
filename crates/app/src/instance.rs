@@ -195,9 +195,31 @@ impl Inbox {
         self.rx.try_recv().ok()
     }
 
+    /// The next command handed over, waited for up to `wait` (all of it when there is no channel
+    /// to hear from): for the message shown when there is no window (nowindow.rs).
+    pub fn wait(&self, wait: Duration) -> Option<mcl_ipc::Command> {
+        use std::sync::mpsc::RecvTimeoutError;
+        match self.rx.recv_timeout(wait) {
+            Ok(inc) => Some(inc.cmd),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(wait);
+                None
+            }
+        }
+    }
+
+    /// An inbox with no channel behind it, and the end commands are put in by.
+    #[cfg(test)]
+    pub fn fake() -> (std::sync::mpsc::Sender<mcl_ipc::Incoming>, Inbox) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (gate, ctx) = (None, Arc::default());
+        (tx, Inbox { rx, gate, ctx })
+    }
+
     /// No more commands from now on: the window is closing. Once this returns, the commands
     /// already handed over are all in the inbox.
-    fn close(&self) {
+    pub fn close(&self) {
         if let Some(gate) = &self.gate {
             gate.close();
         }
@@ -214,7 +236,7 @@ impl Inbox {
 /// Whether the window may take the foreground for a second launch: always, except in a test
 /// copy run with `MCL_NO_FOREGROUND=1` (read in debug builds and with the `dev` feature only),
 /// whose hand-overs must not take the focus from the person at the computer.
-fn foreground_allowed() -> bool {
+pub fn foreground_allowed() -> bool {
     let test_switch = cfg!(any(debug_assertions, feature = "dev"))
         && std::env::var_os("MCL_NO_FOREGROUND").is_some_and(|v| v == "1");
     !test_switch
@@ -223,7 +245,7 @@ fn foreground_allowed() -> bool {
 /// How long the window keeps trying to come forward for a second launch: the launch passes its
 /// right to the foreground on once its command was taken, which may be just after the window
 /// first tries.
-const FORWARD_TRIES: Duration = Duration::from_secs(1);
+pub const FORWARD_TRIES: Duration = Duration::from_secs(1);
 
 /// The main window with the commands second launches hand over: drained at each frame, before
 /// the window is drawn. Everything else is the window's own ([`crate::app::App`]).
