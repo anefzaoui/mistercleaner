@@ -1,0 +1,80 @@
+//! What becomes of a change that can't be made as asked: a file left where it is and why, a held
+//! item that couldn't be locked down, one a crash cut; and whose batch it was.
+
+use super::*;
+use crate::engine::CHUNK;
+use crate::fake::{Op, PLAIN_SDDL, SID};
+use crate::journal::{FORMAT, Found, Record};
+use crate::{
+    BatchKind, ErrorKind, Exclusions, HELD_SECURITY, Left, Outcome, RegValue, RunProgress, Status,
+    UndoError, UndoOptions,
+};
+use std::time::Duration;
+
+const DAY: Duration = Duration::from_secs(24 * 3600);
+/// Another administrator of the same computer.
+const OTHER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1002";
+
+fn clean(path: &str) -> Change {
+    Change::Clean {
+        path: p(path),
+        root: p(r"D:\Junk"),
+    }
+}
+
+/// `n` files in `D:\Junk`: `1.tmp`, `2.tmp`, …
+fn junk(env: &Env, n: u64) -> Vec<Change> {
+    env.fake.put_dir(&p(r"D:\Junk"));
+    (1..=n)
+        .map(|i| {
+            env.fake.put_file(&p(&format!(r"D:\Junk\{i}.tmp")), i);
+            clean(&format!(r"D:\Junk\{i}.tmp"))
+        })
+        .collect()
+}
+
+fn delete_v(key: &RegKey) -> Change {
+    Change::DeleteValue {
+        key: key.clone(),
+        name: "v".to_owned(),
+    }
+}
+
+fn held(env: &Env, seq: u32) -> PathBuf {
+    let holding = env.dir().join(crate::HOLDING);
+    holding.join("b1").join(seq.to_string())
+}
+
+fn denied() -> SysError {
+    SysError::new(ErrorKind::AccessDenied, "access denied").with_code(5)
+}
+
+fn status(engine: &Engine<FakeSystem>, seq: u32) -> Status {
+    engine.batch(1).expect("batch").steps[&seq].status.clone()
+}
+
+// ---- Left, and why ----
+
+/// One file in use doesn't end a clean: it stays, the others go, and an undo brings those back.
+#[test]
+fn a_file_that_cant_go_is_left_and_the_batch_goes_on() {
+    let env = Env::new();
+    let files = junk(&env, 3);
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    let in_use = SysError::new(ErrorKind::InUse, "in use").with_code(32);
+    env.fake.fail(Op::Move, 1, in_use);
+    let report = run(&mut engine, files);
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.done, vec![1, 3]);
+    assert_eq!(report.left, vec![(2, Left::InUse)]);
+    assert_eq!(report.skipped.len(), 1);
+    assert!(exists(&env, &p(r"D:\Junk\2.tmp")) && !exists(&env, &held(&env, 2)));
+    drop(engine);
+    // The journal alone says it after a restart.
+    let mut engine = env.open();
+    assert_eq!(engine.batch(1).expect("batch").left, vec![(2, Left::InUse)]);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+}

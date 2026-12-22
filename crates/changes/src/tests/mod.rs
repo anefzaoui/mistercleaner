@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use crate::fake::FakeSystem;
 use crate::{
-    BatchReport, Change, Config, Engine, Preview, Recovery, RegKey, RegRoot, SysError, System,
+    BatchReport, Change, Config, Engine, Preview, Recovery, RegKey, RegRoot, Side, SysError, System,
 };
 
 mod batch;
@@ -18,6 +18,7 @@ mod guard;
 mod holding;
 mod keys;
 mod kinds;
+mod outcomes;
 mod progress;
 
 /// A test's world: a fake system, and a real temporary folder for the engine's own files.
@@ -48,6 +49,7 @@ impl Env {
 
     fn config(&self) -> Config {
         Config {
+            side: Side::Windows,
             dir: self.dir(),
             protected_paths: vec![
                 self.tmp.path().to_owned(),
