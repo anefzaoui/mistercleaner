@@ -2875,6 +2875,12 @@ fn bitlocker_is_asked_once_a_visit_and_written_down() {
     letters(&mut r, 70);
     settle(&mut r, Duration::from_secs(75), None);
     assert_eq!(f.count("bitlocker"), 2);
+    // A page that asks no drive in between: the reader is told.
+    settle(&mut r, Duration::from_secs(1000), None);
+    assert_eq!(f.count("bitlocker"), 2);
+    r.opened();
+    settle(&mut r, Duration::from_secs(1001), None);
+    assert_eq!(f.count("bitlocker"), 3);
     // Every drive was seen awake right before.
     let asked = f.asked();
     let at = asked.iter().rposition(|a| a == "bitlocker").unwrap();
@@ -3244,6 +3250,22 @@ fn bitlocker_is_asked_after_a_late_look() {
     let s = settle(&mut r, Duration::from_secs(1), None);
     assert_eq!(bitlocker(&s, "Volume C:"), ON);
     assert_eq!((f.count("bitlocker"), f.count("counters")), (1, 1));
+}
+
+/// A question that ends when another reader looks already: each takes back its own mark only.
+#[test]
+fn bitlockers_marks_are_each_readers_own() {
+    let distrust = patient();
+    let look = || vec![LOOK.to_string()];
+    let first = distrust.take(look(), 1).unwrap();
+    assert!(distrust.look_is_over(first.since, 1));
+    let second = distrust.take(look(), 2).unwrap();
+    drop(first);
+    assert!(!distrust.asking_bitlocker(), "its question is over");
+    assert!(distrust.take(look(), 3).is_none(), "the second still looks");
+    drop(second);
+    assert!(distrust.take(look(), 3).is_some());
+    assert!(!distrust.any_failed());
 }
 
 /// Longer than the look may take: half a second, as it is without a test's patience.

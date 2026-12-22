@@ -1122,6 +1122,12 @@ impl<P: StorageProbe> Reader<P> {
         }
     }
 
+    /// The page was opened again, though nothing was sampled in between: what is asked once a
+    /// visit is asked anew.
+    pub fn opened(&mut self) {
+        self.page_since = None;
+    }
+
     /// The facts now; `now` counts from any fixed moment.
     pub fn sample(&mut self, now: Duration, depth: Depth) -> Snapshot {
         let deadline = Instant::now() + GRACE;
