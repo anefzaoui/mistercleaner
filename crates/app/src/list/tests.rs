@@ -973,6 +973,44 @@ fn a_tree_is_told_as_a_tree_with_levels_and_places_among_siblings() {
     );
 }
 
+/// The rows' places on the screen, at display scales other than 100 % too: as a reader works them
+/// out, each node's bounds through the transforms of the nodes above it, in physical pixels.
+#[test]
+fn a_rows_place_for_screen_readers_is_where_it_is_drawn_at_every_scale() {
+    for scale in [1.0, 1.25, 1.5, 2.0] {
+        let mut h = Harness::new(3);
+        h.ctx.enable_accesskit();
+        h.ctx.set_zoom_factor(scale);
+        // Two frames: the scale applies from the one after it was set.
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert_eq!(h.ctx.pixels_per_point(), scale);
+        let all = nodes(&h);
+        for v in h.painted.clone() {
+            let row = access::row_id(Harness::id(), v.id).accesskit_id();
+            let mut place = all[&row].bounds().expect("where it is");
+            let mut at = Some(row);
+            while let Some(id) = at {
+                if let Some(t) = all[&id].transform() {
+                    place = t.transform_rect_bbox(place);
+                }
+                at = all
+                    .iter()
+                    .find(|(_, n)| n.children().contains(&id))
+                    .map(|(up, _)| *up);
+            }
+            let r = v.rect * scale;
+            let drawn = [r.min.x, r.min.y, r.max.x, r.max.y].map(f64::from);
+            assert_eq!(
+                [place.x0, place.y0, place.x1, place.y1],
+                drawn,
+                "row {} at {scale}",
+                v.id
+            );
+        }
+    }
+}
+
 // ---- the selection box -------------------------------------------------------------------------
 
 impl Harness {
