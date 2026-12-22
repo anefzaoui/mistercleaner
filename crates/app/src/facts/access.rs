@@ -41,3 +41,28 @@ fn table(page: &Page, s: usize, i: usize) -> Option<&Table> {
         _ => None,
     }
 }
+
+/// What `stop`, or its part, says.
+fn words(page: &Page, stop: &Stop, part: Option<usize>, copies_hide: bool) -> Spoken {
+    let sec = &page.sections[stop.s];
+    let only = |name: String| Spoken { name, about: None };
+    match stop.at {
+        At::Head => only(sec.title.clone()),
+        At::Fact { i } => match (&sec.items[i], part) {
+            (Item::Row(r), _) => speak::row(r, copies_hide),
+            (Item::Chips(c), Some(k)) => speak::chip(&c.chips[k], copies_hide),
+            (Item::Chips(c), None) => speak::chips(c, copies_hide),
+            (Item::Table(_), _) => Spoken::default(),
+        },
+        At::Row { i, r } => match (table(page, stop.s, i), part) {
+            (Some(t), Some(c)) if r > 0 => speak::cell(t, r - 1, c, copies_hide),
+            (Some(t), None) if r > 0 => only(speak::table_row(t, r - 1)),
+            // A header: sorted, it says so instead (the shared list's words). The table has its section's name.
+            (Some(t), Some(c)) => Spoken {
+                name: t.columns[c].title.clone(),
+                about: t.columns[c].hint.clone(),
+            },
+            _ => only(sec.title.clone()),
+        },
+    }
+}
