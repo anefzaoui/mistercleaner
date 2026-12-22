@@ -139,7 +139,7 @@ gives.
 With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
 folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
 first lines say why; it runs without single instance and saves no
-settings (it uses the saved ones where it may read them, as below).
+settings (it uses the saved ones where it may read them, as above).
 
 ## One running copy
 
