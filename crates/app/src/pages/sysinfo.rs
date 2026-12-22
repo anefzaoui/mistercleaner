@@ -178,7 +178,7 @@ type MakeStorage = fn() -> Box<dyn FnMut(Depth) -> storage::Snapshot>;
 fn storage_reader() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
     #[cfg(any(test, debug_assertions, feature = "dev"))]
     if cfg!(test) || super::storage_demo::asked_for() {
-        return Box::new(|_| super::storage_demo::snapshot());
+        return Box::new(|_| super::storage_demo::shown());
     }
     let mut r = readers::StorageReader::default();
     Box::new(move |depth| r.sample(depth))

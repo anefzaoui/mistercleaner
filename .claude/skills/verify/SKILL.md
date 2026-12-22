@@ -32,7 +32,8 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   `MCL_FACTS_DEMO=mask` hides the identifying values (for a shot that is published; look at it
   all the same). Its Summary and Storage pages ask this PC's drives: with
   `MCL_FACTS_DEMO=storage` a made-up PC's are shown and no real drive is asked (both:
-  `mask,storage`). A table's sort: `MCL_LIST=sysinfo-<its section's title, in lower case with
+  `mask,storage`; `bitlocker` is the same with a volume for each thing the BitLocker row can
+  say). A table's sort: `MCL_LIST=sysinfo-<its section's title, in lower case with
   dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
