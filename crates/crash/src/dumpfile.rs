@@ -37,3 +37,41 @@ pub fn stage(dir: &Path, name: &str, by: ByHandle) -> io::Result<(File, PathBuf)
     Ok((file, path))
 }
 
+/// The dump written to `file` ([`stage`]'s, at `staged`), whole now: on the disk, then given the first
+/// free name of `<name>.dmp`, `<name>-2.dmp`... It is removed when that fails.
+pub fn place(file: File, staged: &Path, by: ByHandle) -> io::Result<PathBuf> {
+    let placed = placed(&file, staged, by);
+    if placed.is_err() {
+        // Marked again, or, where that can't be, by its path: its folder is the one the monitor holds.
+        let marked = (by.going)(&file, true);
+        drop(file);
+        if marked.is_err() {
+            let _ = std::fs::remove_file(staged);
+        }
+    }
+    placed
+}
+
+fn placed(file: &File, staged: &Path, by: ByHandle) -> io::Result<PathBuf> {
+    let name = staged
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(|n| n.split_once(".dmp"))
+        .map(|(name, _)| name)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    file.sync_all()?;
+    (by.going)(file, false)?;
+    for n in 1..=SAME_NAME {
+        let to = staged.with_file_name(numbered(name, n, "dmp"));
+        match (by.rename)(file, &to) {
+            Ok(()) => return Ok(to),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("{SAME_NAME} dumps named {name}"),
+    ))
+}
+
