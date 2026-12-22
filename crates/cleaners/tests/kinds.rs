@@ -1,15 +1,17 @@
 //! Every option of every vendored definition is sorted (safe, loses something, not offered), and
 //! what isn't offered can't be reached.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use mcl_cleaners::page::{self, PAGE_ITEMS};
 use mcl_cleaners::sources::{FILES, Source};
 use mcl_cleaners::{
-    Env, Item, ItemKind, NoRegistry, Options, Rule, Target, analyze, cleanerml, definitions, kinds,
-    winapp2,
+    Env, Exclude, FileRule, Item, ItemKind, NoRegistry, Options, Rule, Target, analyze, cleanerml,
+    definitions, kinds, winapp2,
 };
+use sha2::{Digest, Sha256};
 
 /// Every option of the vendored files as the files give them, before any sorting.
 fn vendored() -> Vec<Item> {
@@ -79,6 +81,11 @@ fn counts_per_kind() {
         );
     }
     println!("Winapp2 entries nobody has read: {}", unread().len());
+    let mut why: BTreeMap<&str, usize> = BTreeMap::new();
+    for i in defs.not_offered.iter().filter(|i| i.unread) {
+        *why.entry(kinds::of(i).why).or_default() += 1;
+    }
+    println!("of them not offered: {why:#?}");
     assert_eq!(defs.items.len() + defs.not_offered.len(), vendored().len());
 }
 
@@ -96,7 +103,12 @@ fn what_loses_something_says_what_and_never_starts_ticked() {
     let mut bad = Vec::new();
     for i in &definitions().items {
         match i.kind {
-            ItemKind::Safe => assert_eq!(i.loses(), None, "{}", i.id),
+            ItemKind::Safe => {
+                assert_eq!(i.loses(), None, "{}", i.id);
+                if !i.note().is_none_or(is_a_sentence) {
+                    bad.push(format!("{}: {:?}", i.id, i.note()));
+                }
+            }
             ItemKind::Loses => {
                 if i.starts_ticked() || !i.loses().is_some_and(is_a_sentence) {
                     bad.push(format!("{}: {:?}", i.id, i.loses()));
@@ -186,10 +198,207 @@ fn ways_back_are_not_offered() {
         "winapp2/Samsung Kies",
         "winapp2/ESET",
         "winapp2/Jetbrains IntelliJ IDEA",
+        "winapp2/Corel PaintShop Pro AutoPreserve",
+        "winapp2/Zoner Photo Studio",
+        "winapp2/WinExt Registry Fixer",
+        "winapp2/RegScrubVistaXP",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
     }
+}
+
+/// What a person made, was sent or is still downloading, whatever its entry is called.
+#[test]
+fn a_persons_own_files_are_not_offered() {
+    let defs = definitions();
+    for id in [
+        "winapp2/Trillian",
+        "winapp2/SecondLife",
+        "winapp2/Tencent QQ",
+        "winapp2/Snagit",
+        "winapp2/DivX",
+        "winapp2/Essential NetTools 3",
+        "winapp2/Miranda IM",
+        "winapp2/Miranda IM Chat Logs",
+        "winapp2/Pidgin Chat Logs",
+        "winapp2/Paltalk Messenger",
+        "winapp2/Windows Mail and Calendar",
+        "winapp2/BitTorrent Incomplete Downloads",
+        "winapp2/Tixati Incomplete Pieces",
+        "winapp2/Vuze",
+        "winapp2/LimeWire",
+        "winapp2/Shareaza",
+        "winapp2/Internet Download Manager",
+        "winapp2/GetRight",
+        "winapp2/GnuCash",
+    ] {
+        assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
+        assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
+    }
+}
+
+/// Sorted wrongly once, or worth a sentence: each with a word its sentence has to say.
+#[test]
+fn what_each_of_these_loses_is_said() {
+    let said = |id: &str| {
+        let s = kinds::lookup(id).unwrap_or_else(|| panic!("{id}"));
+        (s.kind, s.why)
+    };
+    for (id, word) in [
+        ("bleachbit/java/cache", "Web Start"),
+        ("bleachbit/smartftp/log", "record"),
+        ("bleachbit/windows_defender/logs", "record"),
+        ("page/System/Memory Dumps", "crash"),
+        ("page/Advanced/Old Windows Installation", "own files"),
+        ("winapp2/Paint.NET", "Paint.NET"),
+        ("winapp2/1Browser Web Storage", "websites"),
+        ("winapp2/Brave Web Storage", "websites"),
+        ("winapp2/Spotify", "Microsoft Store"),
+    ] {
+        let (kind, why) = said(id);
+        assert_eq!(kind, ItemKind::Loses, "{id}");
+        assert!(why.contains(word), "{id}: {why}");
+    }
+    for (id, word) in [
+        ("bleachbit/android_studio/gradle_cache", "downloads"),
+        ("winapp2/Windows Temporary Files", "mail"),
+    ] {
+        let (kind, why) = said(id);
+        assert_eq!(kind, ItemKind::Safe, "{id}");
+        assert!(why.contains(word), "{id}: {why}");
+    }
+}
+
+/// Run Cleaner has to refuse what nobody has read: every item says whether it was.
+#[test]
+fn an_item_nobody_has_read_says_so() {
+    let defs = definitions();
+    let marked: BTreeSet<String> = defs
+        .items
+        .iter()
+        .chain(&defs.not_offered)
+        .filter(|i| i.unread)
+        .map(|i| i.id.clone())
+        .collect();
+    assert_eq!(marked, unread());
+    // Before any sorting, nothing passes for read.
+    assert!(vendored().iter().all(|i| i.unread));
+}
+
+/// What a sorted item deletes, in one line: every part of its rules, so a part added to a rule
+/// doesn't compile here until it counts too.
+fn deletes(item: &Item) -> String {
+    let rule = |r: &Rule| match r {
+        Rule::Files(FileRule {
+            folder,
+            names,
+            recurse,
+            folders,
+            only,
+            filter,
+            truncate,
+            dialect,
+        }) => format!(
+            "files {folder:?} {names:?} {recurse} {folders:?} {only:?} {:?} {:?} {:?} {:?} {truncate} {dialect:?}",
+            filter.regex, filter.nregex, filter.wholeregex, filter.nwholeregex
+        ),
+        Rule::Registry { key, value } => format!("registry {key:?} {value:?}"),
+        Rule::InFile {
+            command,
+            path,
+            details,
+        } => format!("in file {command:?} {path:?} {details:?}"),
+    };
+    let rules: Vec<String> = item.rules.iter().map(rule).collect();
+    let excludes: Vec<String> = item
+        .excludes
+        .iter()
+        .map(|e: &Exclude| format!("{e:?}"))
+        .collect();
+    format!("{}\n-\n{}", rules.join("\n"), excludes.join("\n"))
+}
+
+fn fingerprint(item: &Item) -> String {
+    Sha256::digest(deletes(item).as_bytes())[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// An item is sorted for what it deleted when it was read. An update of the vendored files that
+/// changes a sorted item's rules fails here, by name, until someone reads it again.
+#[test]
+fn a_sorted_item_still_deletes_what_was_read() {
+    let read: BTreeMap<&str, &str> = include_str!("kinds-read.txt")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| l.split_once(' ').map(|(print, id)| (id, print)).unwrap())
+        .collect();
+    let now: BTreeMap<String, String> = vendored()
+        .iter()
+        .filter(|i| kinds::lookup(&i.id).is_some())
+        .map(|i| (i.id.clone(), fingerprint(i)))
+        .collect();
+    let changed: Vec<String> = now
+        .iter()
+        .filter(|(id, print)| read.get(id.as_str()) != Some(&print.as_str()))
+        .map(|(id, print)| format!("{print} {id}"))
+        .collect();
+    assert!(
+        changed.is_empty(),
+        "{} sorted items don't delete what was read any more (or are new). Read what each deletes \
+         now, correct its line in kinds/, then put its line here in tests/kinds-read.txt:\n{}",
+        changed.len(),
+        changed.join("\n")
+    );
+    let gone: Vec<&&str> = read.keys().filter(|id| !now.contains_key(**id)).collect();
+    assert!(gone.is_empty(), "no longer sorted or there: {gone:#?}");
+}
+
+/// Any part of a rule changes the fingerprint: the folder, a name, a limit, what is left out.
+#[test]
+fn a_fingerprint_sees_every_part_of_a_rule() {
+    let of =
+        |keys: &str| fingerprint(&winapp2::parse("x.ini", &format!("[A *]\n{keys}\n")).items[0]);
+    let prints: BTreeSet<String> = [
+        r"FileKey1=%AppData%\A|*.log",
+        r"FileKey1=%AppData%\B|*.log",
+        r"FileKey1=%AppData%\A|*.txt",
+        r"FileKey1=%AppData%\A|*.log|RECURSE",
+        r"FileKey1=%AppData%\A|*.log|REMOVESELF",
+        "FileKey1=%AppData%\\A|*.log\nExcludeKey1=FILE|%AppData%\\A\\|b.log",
+        "FileKey1=%AppData%\\A|*.log\nRegKey1=HKCU\\Software\\A",
+        "FileKey1=%AppData%\\A|*.log\nRegKey1=HKCU\\Software\\A|B",
+    ]
+    .iter()
+    .map(|k| of(k))
+    .collect();
+    assert_eq!(prints.len(), 8);
+    let bb = |action: &str| {
+        let xml = format!(
+            r#"<cleaner id="a"><label>A</label><option id="b"><label>B</label><description>C</description><action {action}/></option></cleaner>"#
+        );
+        fingerprint(
+            &cleanerml::parse(Source::BleachBit, "a.xml", &xml)
+                .unwrap()
+                .items[0],
+        )
+    };
+    let prints: BTreeSet<String> = [
+        r#"command="delete" search="walk.files" path="%AppData%\A""#,
+        r#"command="delete" search="walk.all" path="%AppData%\A""#,
+        r#"command="delete" search="walk.files" path="%AppData%\A" regex="a""#,
+        r#"command="delete" search="walk.files" path="%AppData%\A" nregex="a""#,
+        r#"command="delete" search="walk.files" path="%AppData%\A" type="f""#,
+        r#"command="truncate" search="walk.files" path="%AppData%\A""#,
+        r#"command="ini" search="file" path="%AppData%\A" section="a""#,
+        r#"command="ini" search="file" path="%AppData%\A" section="b""#,
+    ]
+    .iter()
+    .map(|a| bb(a))
+    .collect();
+    assert_eq!(prints.len(), 8);
 }
 
 struct Fixture {
@@ -233,6 +442,66 @@ fn write(folder: &Path, name: &str) -> PathBuf {
     let p = folder.join(name);
     std::fs::write(&p, b"x").unwrap();
     p
+}
+
+/// Temporary Files: a file made or changed in the last day stays, whichever of the two it was, and
+/// so does the folder around it. The time is given, not waited for.
+#[test]
+fn temporary_files_of_the_last_day_stay() {
+    let f = fixture();
+    let temp = f.root.join("v").join("Temp");
+    let item = definitions()
+        .get("winapp2/Windows Temporary Files")
+        .unwrap();
+    assert_eq!(item.min_age, Some(kinds::SETTLED));
+    assert_eq!(item.kind, ItemKind::Safe);
+    let made = SystemTime::now();
+    let hours = |n: u64| Duration::from_secs(n * 60 * 60);
+    let changed = |path: &Path, at: SystemTime| {
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(at).unwrap();
+    };
+    let plain = write(&temp, "plain.tmp");
+    let unpacked = write(&temp, "unpacked.txt");
+    let attachment = write(&temp.join("mail"), "letter.docx");
+    // Unpacked today with an old date; and a letter typed in after it was opened.
+    changed(&unpacked, made - hours(24 * 300));
+    changed(&attachment, made + hours(20));
+    let at = |now: SystemTime| {
+        let options = Options {
+            now: Some(now),
+            ..Options::default()
+        };
+        let mut a = analyze(&[item], &f.env, &NoRegistry, &options);
+        let report = a.items.remove(0);
+        let mut paths: Vec<PathBuf> = report
+            .targets
+            .iter()
+            .map(|t| match t {
+                Target::File { path, .. } | Target::Folder { path } => path.clone(),
+                t => panic!("{t:?}"),
+            })
+            .collect();
+        paths.sort();
+        (paths, report.skipped.recent)
+    };
+    // Made an hour ago: all stay, the two files, the letter and its folder.
+    assert_eq!(at(made + hours(1)), (vec![], 4));
+    // A day and an hour after: the letter was changed five hours ago.
+    let (listed, recent) = at(made + hours(25));
+    assert_eq!(recent, 1);
+    assert_eq!(listed, [temp.join("mail"), plain.clone(), unpacked.clone()]);
+    // Two days after, everything goes.
+    let (listed, recent) = at(made + hours(48));
+    assert_eq!((listed.len(), recent), (4, 0));
+    assert!(listed.contains(&attachment));
+    // Another item has no such limit.
+    let mut other = item.clone();
+    other.min_age = None;
+    assert_eq!(
+        analyze(&[&other], &f.env, &NoRegistry, &Options::default()).items[0].files,
+        3
+    );
 }
 
 /// Handed to Analyze directly, an item that isn't offered still lists nothing.

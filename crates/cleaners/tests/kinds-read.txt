@@ -1,0 +1,377 @@
+# What each sorted item deleted when it was read: a fingerprint of its rules, and its id.
+# tests/kinds.rs says what to do when one differs.
+db21cbf2a680c75a bleachbit/adobe_reader/cache
+e629953e794c8f00 bleachbit/amule/backup
+18d724ddd84b5b2d bleachbit/amule/known_clients
+0a1176472b3d751a bleachbit/amule/known_files
+2620eb8f2a0a0822 bleachbit/amule/logs
+af808995094970c5 bleachbit/amule/temp
+5d8f47ea54953e92 bleachbit/android_studio/gradle_cache
+b652e8db2fc53fef bleachbit/android_studio/ide_cache
+375ee5c99547e4b9 bleachbit/android_studio/logs
+fa4f13af1b0b77c0 bleachbit/brave/cache
+313a9a694467b467 bleachbit/brave/cookies
+1effe2e429c4cac2 bleachbit/brave/crash_reports
+c457babfce7be54f bleachbit/brave/form_history
+94841abab44f62e7 bleachbit/brave/history
+0ac030a6153a305c bleachbit/brave/passwords
+4885e1c9c833bf68 bleachbit/brave/search_engines
+ceb75975ebc73bf0 bleachbit/brave/session
+44848716a7f92f70 bleachbit/brave/site_data
+4935575cefa77823 bleachbit/brave/site_preferences
+a13021ad35cab280 bleachbit/brave/statistics
+f12ed297f54e5090 bleachbit/brave/sync
+ed9272c631d370e6 bleachbit/brave/vacuum
+c0160cd1f4559e1d bleachbit/chromium/cache
+d89f27fb6847754c bleachbit/chromium/cookies
+12408b867e5b9738 bleachbit/chromium/crash_reports
+c741d169037e133f bleachbit/chromium/form_history
+745b3b55b72633ab bleachbit/chromium/history
+f8a3724c481ad8f4 bleachbit/chromium/passwords
+3f1485156a353007 bleachbit/chromium/search_engines
+937c82e8e45e8723 bleachbit/chromium/session
+74ca6be9b1770fb1 bleachbit/chromium/site_data
+5bfac8e984cabddf bleachbit/chromium/site_preferences
+a2f1c93d483743e4 bleachbit/chromium/statistics
+eea8a502e037f4ec bleachbit/chromium/sync
+da42e6c57833a383 bleachbit/chromium/vacuum
+3cdfb48e075d5f40 bleachbit/claude/backup
+b4d32d871eb7b4b1 bleachbit/claude/cache
+9bae73ad6b6ab2ba bleachbit/claude/file_history
+36ce0856e514aba0 bleachbit/claude/logs
+818916438aa3d179 bleachbit/claude/memory
+729b5af25a30a95a bleachbit/claude/session
+ccac841fb3997d1d bleachbit/claude/shell_snapshots
+3ebc91d3e61c8d96 bleachbit/claude/tmp
+3c571bcfea4df557 bleachbit/discord/cache
+0bede2f11f7147c4 bleachbit/discord/cookies
+d7586809dfa0cd01 bleachbit/discord/history
+4528efb07e887691 bleachbit/discord/vacuum
+eb906769e5ed0823 bleachbit/docker/cache
+859f5233ae5c93a7 bleachbit/docker/logs
+d05fe86e8abc71a8 bleachbit/docker/session
+8de507a0e12f428f bleachbit/filezilla/mru
+c336f44866e73893 bleachbit/firefox/backup
+d9d855095a255832 bleachbit/firefox/cache
+e8242fe476ddac78 bleachbit/firefox/cookies
+ff37bc1058f9366a bleachbit/firefox/crash_reports
+68b1e71988172f50 bleachbit/firefox/forms
+12fb871df03fd5e6 bleachbit/firefox/passwords
+0669f19daf264672 bleachbit/firefox/session
+97cc17bf3a5b6416 bleachbit/firefox/site_data
+e4cd49daa0b250b6 bleachbit/firefox/site_preferences
+68fa30fc79c3d182 bleachbit/firefox/url_history
+91a1d119a5a56593 bleachbit/firefox/vacuum
+2a36fbac6de06a2b bleachbit/flash/cache
+111d35abaa421a63 bleachbit/flash/cookies
+7fb7a4881c61cc88 bleachbit/gimp/tmp
+42d13cb7ee78ecf2 bleachbit/google_chrome/ai
+adf087838d4b140c bleachbit/google_chrome/cache
+58cbbdf4b97d4810 bleachbit/google_chrome/cookies
+efb66e7e50c0a6c7 bleachbit/google_chrome/crash_reports
+eb1e0f26b7602485 bleachbit/google_chrome/form_history
+20c6135098f29534 bleachbit/google_chrome/history
+55a3c0f28494cb73 bleachbit/google_chrome/passwords
+7c096fdcc0783e68 bleachbit/google_chrome/search_engines
+0459d47506d890ff bleachbit/google_chrome/session
+5dbbfe8461a03839 bleachbit/google_chrome/site_data
+2b259d4c7527df75 bleachbit/google_chrome/site_preferences
+43800a8b9acba030 bleachbit/google_chrome/statistics
+8940c952373fd92e bleachbit/google_chrome/sync
+ecb9b05a53943e99 bleachbit/google_chrome/vacuum
+98cc23f477266835 bleachbit/google_earth/temporary_files
+f1dd05a0777f894f bleachbit/gpodder/downloaded_podcasts
+b2e36fc5839278ea bleachbit/gpodder/logs
+9c059d6623e727b3 bleachbit/gpodder/vacuum
+22bce665b192e9f0 bleachbit/helium/cache
+46c53d3ac60ffcae bleachbit/helium/cookies
+d0e1c0bd605bae97 bleachbit/helium/crash_reports
+430c1cd31b4b5aad bleachbit/helium/form_history
+446a9ac405533ba7 bleachbit/helium/history
+4c8da638876c3618 bleachbit/helium/passwords
+188834dd81afda47 bleachbit/helium/search_engines
+8cc4a95165c644dc bleachbit/helium/session
+422ee0f92cb584c3 bleachbit/helium/site_data
+dcb43e19de8616b9 bleachbit/helium/site_preferences
+df0410c646e31ae7 bleachbit/helium/statistics
+b9425fdeabf74086 bleachbit/helium/sync
+7686dbc5015c6951 bleachbit/helium/vacuum
+dcf0b16d87afaaf8 bleachbit/hexchat/logs
+3c865b840aca4393 bleachbit/hippo_opensim_viewer/cache
+528c9cf97e5df594 bleachbit/hippo_opensim_viewer/logs
+7926ac0bd7bd378c bleachbit/internet_explorer/cache
+5a396267626f188b bleachbit/internet_explorer/cookies
+1153c00175027504 bleachbit/internet_explorer/downloads
+66a4e6cf42b6d25e bleachbit/internet_explorer/forms
+370496759722aa93 bleachbit/internet_explorer/history
+edbd52c4abac955f bleachbit/internet_explorer/logs
+97556394b2cacb45 bleachbit/java/cache
+f5ddf0c7d7c38e20 bleachbit/libreoffice/history
+454a600866660d7b bleachbit/librewolf/backup
+a4a09de9aafbdd5f bleachbit/librewolf/cache
+409cf48886d21fbb bleachbit/librewolf/cookies
+431e15fc9903d27d bleachbit/librewolf/crash_reports
+63a8097e028624df bleachbit/librewolf/forms
+c1977c345dc2fbfa bleachbit/librewolf/passwords
+d12897647807fa4c bleachbit/librewolf/session
+6ed90b4cea6bcd7d bleachbit/librewolf/site_data
+d8b5407478010e85 bleachbit/librewolf/site_preferences
+aed993bb61417778 bleachbit/librewolf/url_history
+50d9ea485da843dd bleachbit/librewolf/vacuum
+85e10422bde57600 bleachbit/microsoft_edge/cache
+0d2574fc26b995b7 bleachbit/microsoft_edge/cookies
+cf587197c381d717 bleachbit/microsoft_edge/crash_reports
+386e093d7b7a0201 bleachbit/microsoft_edge/form_history
+03fddfbc95438adf bleachbit/microsoft_edge/history
+86cdad57eb56f0b8 bleachbit/microsoft_edge/passwords
+1748b60ff53787b1 bleachbit/microsoft_edge/search_engines
+b7cdd87e6ea583b8 bleachbit/microsoft_edge/session
+fe1fa10cc5ea83f4 bleachbit/microsoft_edge/site_data
+b493e2195a1625f9 bleachbit/microsoft_edge/site_preferences
+19e4346a3664f359 bleachbit/microsoft_edge/statistics
+4a782be5f9407960 bleachbit/microsoft_edge/sync
+a1c27dcb7cf45662 bleachbit/microsoft_edge/vacuum
+75b3b421b3bbf0df bleachbit/microsoft_office/debug_logs
+49f33c5e8fa55d7c bleachbit/microsoft_office/mru
+861a6b5dcfbd0946 bleachbit/midnightcommander/history
+e4042ba4cfb56d35 bleachbit/miro/cache
+c1b7bdfb1c005cbc bleachbit/miro/logs
+2bf8f190befbdd32 bleachbit/openoffice/cache
+05543f0a57776940 bleachbit/openoffice/recent_documents
+ef7f5f4894fe28df bleachbit/opera/cache
+c256f0a6a528bc7f bleachbit/opera/cookies
+05a471faceac7683 bleachbit/opera/crash_reports
+8e170299f64ba197 bleachbit/opera/form_history
+4cfd84b96e67aa4a bleachbit/opera/history
+82f0a22426deb2c4 bleachbit/opera/passwords
+f8bae0d44aed6bdb bleachbit/opera/session
+a08b9a8bdf0217aa bleachbit/opera/site_data
+672bba74a0065c98 bleachbit/opera/site_preferences
+903165339367baad bleachbit/opera/statistics
+8f5486a83c2a70d0 bleachbit/opera/vacuum
+4eb968f84b24cc0e bleachbit/paint/mru
+446c6214d6ba9c13 bleachbit/palemoon/backup
+8461c8b999e32c0c bleachbit/palemoon/cache
+fecc7409dc92ef51 bleachbit/palemoon/cookies
+bee3ec4ecf2560bd bleachbit/palemoon/crash_reports
+c169bb0d60d42a37 bleachbit/palemoon/forms
+7658de614c2dfc6b bleachbit/palemoon/passwords
+56b12597b1b5b181 bleachbit/palemoon/session
+0fbcfd66c3cc3249 bleachbit/palemoon/site_data
+7fe6fbed0d82d980 bleachbit/palemoon/site_preferences
+890cb4e76099a3b9 bleachbit/palemoon/url_history
+c36d0ad93f1c229f bleachbit/palemoon/vacuum
+bda226c913828b5d bleachbit/pidgin/cache
+60610d82712f5814 bleachbit/pidgin/logs
+a17baf8c1cae071a bleachbit/python/history
+3d4f8d10299b8530 bleachbit/realplayer/cookies
+9b6a5f572b9ced24 bleachbit/realplayer/history
+9322acfb70677aae bleachbit/realplayer/logs
+722e298df7bdee0b bleachbit/safari_windows/cache
+dca28ecdcc8c7098 bleachbit/safari_windows/cookies
+565193a4a207ce46 bleachbit/safari_windows/history
+cc2a045c3449868d bleachbit/safari_windows/vacuum
+5fc6fe06a53c8a95 bleachbit/secondlife_viewer/Cache
+9874fb8ea50dd047 bleachbit/secondlife_viewer/Logs
+10ea6309c05c39cf bleachbit/silverlight/cookies
+71a3cc68980281f7 bleachbit/silverlight/temp
+10c421d462e70fb8 bleachbit/skype/chat_logs
+fcd1decf4be44cdc bleachbit/skype/installers
+54382718af9c9d44 bleachbit/slack/cache
+cc01124147e47f87 bleachbit/slack/cookies
+f6169a0cd820068c bleachbit/slack/history
+72065133cfd9fd36 bleachbit/slack/vacuum
+296c19b051b14122 bleachbit/smartftp/cache
+3ffe8fa8f84e948a bleachbit/smartftp/log
+fd99ddafb3291959 bleachbit/smartftp/mru
+36e639aee75a6940 bleachbit/thunderbird/cache
+f0b174e91566b697 bleachbit/thunderbird/cookies
+d301f89fb4d095ce bleachbit/thunderbird/crash_reports
+b5ecd76f27f324c2 bleachbit/thunderbird/index
+bfc79c561b3565d3 bleachbit/thunderbird/passwords
+07380f6be9eb9ea0 bleachbit/thunderbird/sessionjson
+15b4bd9e15aab2c6 bleachbit/thunderbird/vacuum
+0a0be5d24d942318 bleachbit/tortoisesvn/history
+679cbb79a98d8b7a bleachbit/vim/history
+e712252def57844d bleachbit/vivaldi/cache
+d497b2fbe5899fc0 bleachbit/vivaldi/cookies
+d5ec1bf854daa9e2 bleachbit/vivaldi/crash_reports
+898c6139ea3d3479 bleachbit/vivaldi/form_history
+75fcd3b9179411ce bleachbit/vivaldi/history
+447d79c1264cada0 bleachbit/vivaldi/passwords
+e74bef368069a741 bleachbit/vivaldi/session
+f9b3aca860fe8e6d bleachbit/vivaldi/site_data
+39c73cd481f924a3 bleachbit/vivaldi/statistics
+a1fa757a06dce0af bleachbit/vivaldi/sync
+f64ed3d0c589a258 bleachbit/vivaldi/vacuum
+fa9c8b4baa99c5a6 bleachbit/vlc/memory_dump
+8394520bf955b30c bleachbit/vlc/mru
+8b8d013bebcb451b bleachbit/vscode/backup
+b42f2debc67c1d27 bleachbit/vscode/cache
+96b9b2ad4ee4eb70 bleachbit/vscode/crash_reports
+91e31a127f90bdd6 bleachbit/vscode/logs
+6d611caea8224544 bleachbit/vuze/backup
+5a5a5c1c5b673325 bleachbit/vuze/cache
+adad966b5f4352e8 bleachbit/vuze/logs
+cf842c66a4a9e3d8 bleachbit/vuze/stats
+380221f65efc3cc5 bleachbit/vuze/temp
+1fa8806e33aa5b26 bleachbit/warzone2100/logs
+b574508b8ed7be22 bleachbit/waterfox/backup
+2648089358694fce bleachbit/waterfox/cache
+c07dfb0ab9c11ba1 bleachbit/waterfox/cookies
+b0c801f4f41abff1 bleachbit/waterfox/crash_reports
+011cc5153f2ec0ee bleachbit/waterfox/forms
+b2739efc24e4b307 bleachbit/waterfox/passwords
+cdd92bd7125dd7e2 bleachbit/waterfox/session
+d8c721e393a88f1e bleachbit/waterfox/site_data
+fffafff94a684283 bleachbit/waterfox/site_preferences
+0b230dad1ef930a5 bleachbit/waterfox/url_history
+103d02fdaeb10cbc bleachbit/waterfox/vacuum
+6a1d23ba09fea1b1 bleachbit/winamp/mru
+1defe4f26fe1315e bleachbit/windows_defender/backup
+e3938f441f853d08 bleachbit/windows_defender/history
+ff27ae9322ebb11d bleachbit/windows_defender/logs
+57051998e6900edb bleachbit/windows_defender/quarantine
+9dc84528979a297e bleachbit/windows_defender/temp
+46270cc38cec6912 bleachbit/windows_explorer/mru
+4645e73f31b0de59 bleachbit/windows_explorer/recent_documents
+d4b5ace57d97f1c1 bleachbit/windows_explorer/run
+8ada0de40d5a9948 bleachbit/windows_explorer/search_history
+f6e121f0f5b57ecb bleachbit/windows_explorer/shellbags
+ee125ff87705b0d2 bleachbit/windows_explorer/thumbnails
+2f90f610f74fbbaf bleachbit/windows_media_player/cache
+85c1cdc6361b6e15 bleachbit/windows_media_player/mru
+0fe8257887f7c637 bleachbit/winrar/history
+9d29172eafcab937 bleachbit/winrar/temp
+2cc76c8f7aebd80d bleachbit/winzip/mru
+6285319fa44173ee bleachbit/wordpad/mru
+e80b770ca53ccb6c bleachbit/yahoo_messenger/cache
+8897a850cf7bf2fa bleachbit/yahoo_messenger/chat_logs
+1a53bcd19aa3c017 bleachbit/yahoo_messenger/logs
+114f181b7cd4ba13 bleachbit/zen/backup
+1f4fbf32ddc44236 bleachbit/zen/cache
+705add1daf38f11f bleachbit/zen/cookies
+ff73870c58d791c0 bleachbit/zen/crash_reports
+91d84deb322ac464 bleachbit/zen/forms
+03fbd12ebed963a4 bleachbit/zen/passwords
+c5ebe5c5f01d3cc5 bleachbit/zen/session
+3c7333bc737b512c bleachbit/zen/site_data
+8d7d2cc62599bc8d bleachbit/zen/site_preferences
+967de28405d35b18 bleachbit/zen/url_history
+5b606d27278fd023 bleachbit/zen/vacuum
+7af5201861066a64 bleachbit/zoom/cache
+ada5b4696ad35b51 bleachbit/zoom/logs
+c2a80902f56f6e01 bleachbit/zoom/recordings
+fc202833aa6875f7 cleanerml/7zip/history
+eb0b99b5ec5c22e1 cleanerml/akelpad/lastdir
+6e06165ef325f671 cleanerml/akelpad/recent
+048cf485e2ceaf74 cleanerml/akelpad/search
+ca4103c426ceaab2 cleanerml/dirmaster/dirmru
+822f56210d0219c7 cleanerml/dirmaster/filemru
+ae42c293a966cef8 cleanerml/fbcim/user_cache
+6376cc05b32a3f25 cleanerml/goldwave/mru
+f3a146f50b7133de cleanerml/handbrake/logs
+42114de5105655f4 cleanerml/handbrake/queues
+cf53170162f6ff8a cleanerml/heroes_of_the_storm/cache
+686ed2c880fb8182 cleanerml/heroes_of_the_storm/logs
+a5e2a49b62489584 cleanerml/heroes_of_the_storm/replays
+2b0db12752f52ce5 cleanerml/heroes_of_the_storm/screenshots
+fbcfdc771ffa5b27 cleanerml/infrarecorder/logs
+ecf3a0ef7fe87434 cleanerml/kchmviewer/lastdir
+d7f4df26c4605481 cleanerml/kchmviewer/mru
+abb8f33ed2603722 cleanerml/kchmviewer/profile
+308e172f864f617d cleanerml/midori/cache
+417c9b931434f897 cleanerml/midori/cookies
+38dafa4e5f4897bf cleanerml/midori/history
+5278bd11d3f7593c cleanerml/midori/tabtrash
+f007d61dced551b3 cleanerml/paintnet/lastdir
+11712b6624267b48 cleanerml/paintnet/lockdir
+a6e215679b945e02 cleanerml/paintnet/mru
+19d2c6ae6f16da48 cleanerml/pokerth/logs
+0bbe84545759b92e cleanerml/simutrans/maps
+5b9bf5a25e637d3f cleanerml/simutrans/save
+29c21f3e6d594dc5 cleanerml/simutrans/screenshot
+aba41327e873c40c cleanerml/stuffit/applog
+be37f93737d6fdb3 cleanerml/stuffit/recent
+f4d5e3a4b4a84251 cleanerml/stuffit/servlog
+0f5e01ac5d84c203 cleanerml/stuffit/temp
+c79ce2a4efd62e2a cleanerml/teracopy/last
+da64fa53fabd6f68 cleanerml/teracopy/lastdir
+9bb273277156be03 cleanerml/teracopy/log
+77238bc5ff85e64d cleanerml/textsrch/lastdir
+b5bfdaea7477e9a8 cleanerml/textsrch/startupdir
+6c789c8cc6edc8dc cleanerml/virtualdub/filespec
+e807192c2309fb04 cleanerml/virtualdub/mru
+3c7fd187fdf0cb6f winapp2/1Browser Web Storage
+fcd127dedb78ac9c winapp2/Adobe Acrobat Reader
+f8fc7c4ca6148976 winapp2/Adobe Fresco
+0915cbe53e74912d winapp2/Adobe Photoshop
+e0ccd5eac108a99f winapp2/Amazon Prime Video
+fe3e40a049490602 winapp2/Apowersoft GitMind
+889685f9eb5f29c4 winapp2/ArtisBrowser Telemetry
+8892c5add87baf5a winapp2/Ashampoo Action Click
+4ee21f7da1e145da winapp2/Ashampoo App
+d7c8bf24034f2e3b winapp2/Ashampoo Money
+fa196f39a8fb3c73 winapp2/Basilisk Telemetry
+3ee83395bbc62b4b winapp2/Be My Eyes
+df478c9fa1ed9e23 winapp2/Brave Origin Web Storage
+e96628ffc211af99 winapp2/Brave Web Storage
+223e5e343387ede5 winapp2/ConTEXT
+ee1f3ab1d86a29d8 winapp2/Essential NetTools 3
+bc879fff9338effc winapp2/Flexibits Fantastical
+76aebd22a52d677a winapp2/Floorp Telemetry
+1a2fdc0806c4021c winapp2/GetRight
+857077062d212d1d winapp2/GoldKey Acellus
+4e67198bba468bb5 winapp2/Grammarly
+305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
+957559bf9f461482 winapp2/HexChat
+122de77f3630ba55 winapp2/IceCat Telemetry
+d220e34f6bba1224 winapp2/Imo Messenger
+9793191ac7f17a48 winapp2/Inno Setup
+8571c0fe8ad2eb70 winapp2/Lenovo Vantage
+c5654eed0d56d621 winapp2/LibreWolf Telemetry
+fd6eb96e15c0fd2f winapp2/Media Player Classic
+0edf336c6f2aa7aa winapp2/Mercury Telemetry
+edfae688a42e720b winapp2/Microsoft Bing Wallpapers
+cccb85f433d1d7aa winapp2/Microsoft Mouse and Keyboard Center
+032d571bd51e23e8 winapp2/Microsoft Outlook For Windows
+bf41ede69c013484 winapp2/Microsoft PC Manager
+5aa65878f8d4e9ce winapp2/Microsoft Visual Studio
+798f9e757781185a winapp2/Midori Telemetry
+6e2d61289f8090a1 winapp2/Miranda IM
+f91421f3aeb2912d winapp2/Mozilla Firefox Telemetry
+b63972c93bf7b699 winapp2/Mullvad Telemetry
+838dce2dae220edf winapp2/Mypal Telemetry
+1d76e9dcbc0fc6dc winapp2/Newsbin Pro
+f87c373a77883f34 winapp2/Paint.NET
+42fa2f5b4db135ca winapp2/Pale Moon Telemetry
+4874fdb83890eaf8 winapp2/Paltalk Messenger
+28d9b5d9425e20b1 winapp2/Paramount Dynamic
+32a9e898d00b9c84 winapp2/RegScrubVistaXP
+57f1b93d4e717cac winapp2/Samsung Account
+f23292b2bffb1283 winapp2/Samsung Live Message
+1b400b229039389d winapp2/Samsung SmartThings
+71f5df8ddc79ad7c winapp2/SeaMonkey Telemetry
+625fbda74dbd32a8 winapp2/SecondLife
+2a285ed11cb64e58 winapp2/Spotify
+9db1bcb60df474f7 winapp2/Steam Installers
+dbb998283904ac45 winapp2/Thunderbird Telemetry
+baef5fdae4644e91 winapp2/Trillian
+a83a58c221691186 winapp2/Ubisoft Connect Installers
+0e1e135c6f5137bf winapp2/Universal Windows Platform
+5b6880922bf0eeed winapp2/VSO Downloader
+11c0cdb3b70af97b winapp2/Venis IX
+4486244e082f9925 winapp2/Waterfox Telemetry
+ba713c8b90bf660a winapp2/WinExt Registry Fixer
+816419a7445ea29f winapp2/Windows Activity History
+eb962ac4a6588863 winapp2/Windows Error Reporting
+af81b45625b0085a winapp2/Windows Event Logs
+1968d5bb15efc0d0 winapp2/Windows Font Cache
+9f00efdf6b51fa94 winapp2/Windows Logs
+3590879c186b4e6d winapp2/Windows Recent Documents
+903495742d9f6883 winapp2/Windows Recycle Bin
+c9902adddb386b21 winapp2/Windows Shell
+dab1a58b1c37d877 winapp2/Windows Subsystems
+2426472ea8b87f1b winapp2/Windows Taskbar
+83247566a0edf7a2 winapp2/Windows Temporary Files
+ef28ef61c1415b59 winapp2/Zen Telemetry
