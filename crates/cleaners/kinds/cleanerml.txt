@@ -46,7 +46,7 @@ tabtrash = loses: Tabs you closed can no longer be opened again.
 [cleanerml/paintnet]
 lastdir = loses: Paint.NET forgets the folder you used last.
 mru = loses: Paint.NET forgets the files you opened last.
-lockdir = loses: Everything Paint.NET keeps in its local folder goes, not only its locks.
+lockdir = not offered: everything Paint.NET keeps in its local folder; nobody has said what that is.
 
 [cleanerml/pokerth]
 logs = loses: The records of the games you played go.
