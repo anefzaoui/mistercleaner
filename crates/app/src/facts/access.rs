@@ -34,3 +34,10 @@ pub struct Held {
     copies_hide: bool,
     words: Spoken,
 }
+
+fn table(page: &Page, s: usize, i: usize) -> Option<&Table> {
+    match page.sections.get(s)?.items.get(i)? {
+        Item::Table(t) => Some(t),
+        _ => None,
+    }
+}
