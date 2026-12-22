@@ -531,3 +531,32 @@ fn a_failed_save_can_be_made_again() {
     let s = settings_at(&data.join("in"));
     assert_eq!(s.get().theme.as_deref(), Some("dark"));
 }
+
+/// A new start cut short (the power went) after the last rename, before the new file: not a
+/// first start. The person is told where the old settings are, and changes are saved again.
+#[test]
+fn a_new_start_cut_short_is_not_a_first_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    let main = dir.path().join("settings.json.old-1797000002.bak");
+    write_json(&main, &newer_unfit("registry"));
+    // Its backup, and an earlier new start's file.
+    let named = |n: &str| dir.path().join(format!("settings.json.old-{n}.bak"));
+    write_json(&named("1797000002.gen0"), &newer_unfit("tools"));
+    write_json(&named("1797000001"), &newer_unfit("custom"));
+    let mut s = settings_at(dir.path());
+    assert!(!s.report().first_start);
+    assert_eq!(s.report().renamed.as_ref(), Some(&main));
+    let words = s.report().notice(&p).unwrap();
+    assert!(words.contains("cut short"), "{words}");
+    assert!(words.contains(&main.display().to_string()), "{words}");
+    s.edit(|s| s.theme = Some("dark".into())).unwrap();
+    drop(s);
+    let s = settings_at(dir.path());
+    assert_eq!(s.report().notice(&p), None, "said once");
+    assert_eq!(s.get().theme.as_deref(), Some("dark"));
+    assert!(main.exists());
+    // Without any of them it is a first start.
+    let empty = tempfile::tempdir().unwrap();
+    assert!(settings_at(empty.path()).report().first_start);
+}
