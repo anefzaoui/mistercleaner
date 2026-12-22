@@ -586,3 +586,17 @@ fn the_keys_copy_all_that_the_mouse_can() {
         }
     }
 }
+
+/// The page is one stop for Tab: the switch, Copy page, the page.
+#[test]
+fn tab_stops_once_at_the_page() {
+    let mut h = Harness::with(mixed(), false);
+    let mut stops = Vec::new();
+    for _ in 0..7 {
+        h.key(Key::Tab, NONE);
+        h.frame(vec![]);
+        stops.push(h.ctx.memory(|m| m.focused()));
+    }
+    let different: HashSet<_> = stops.iter().flatten().collect();
+    assert_eq!(different.len(), 3, "{stops:?}");
+}
