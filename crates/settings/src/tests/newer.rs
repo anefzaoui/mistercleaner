@@ -560,3 +560,29 @@ fn a_change_during_a_new_start_is_kept_when_the_store_goes() {
     let s = settings_at(dir.path());
     assert_eq!(s.get().theme.as_deref(), Some("light"));
 }
+
+/// A save that failed is made again when asked, without another change; whoever waits is told.
+#[test]
+fn a_failed_save_can_be_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::write(&data, b"a file where the folder should be").unwrap();
+    let mut s = settings_at(&data.join("in"));
+    let (told, tell) = mpsc::channel();
+    s.on_outcome(move || {
+        let _ = told.send(());
+    });
+    let was_read_only = s.report().read_only;
+    assert!(!was_read_only, "{:?}", s.report());
+    s.edit(|s| s.theme = Some("dark".into())).unwrap();
+    assert!(s.flush(None));
+    tell.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(s.outcome().unwrap().is_err());
+    std::fs::remove_file(&data).unwrap();
+    s.save_again().unwrap();
+    assert!(s.flush(None));
+    assert_eq!(s.outcome(), Some(Ok(())));
+    drop(s);
+    let s = settings_at(&data.join("in"));
+    assert_eq!(s.get().theme.as_deref(), Some("dark"));
+}
