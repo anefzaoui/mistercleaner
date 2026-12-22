@@ -705,6 +705,41 @@ mod tests {
         assert_eq!(listed(&env), before);
     }
 
+    /// No setting of the account brings a folder outside its profile into a clean.
+    #[test]
+    fn a_folder_elsewhere_is_never_the_accounts() {
+        let pc = Pc::new();
+        let elsewhere = pc.at(r"Program Files\Some Tool");
+        old_file(&pc.root.join(r"Program Files\Some Tool\tool.log"), 10);
+        old_file(&pc.root.join(r"Program Files\Some Tool\data\kept.tmp"), 10);
+        let usual = all(&pc.unchecked());
+        for name in SETTINGS {
+            let (env, left_out) = pc.with(name, &elsewhere);
+            for ((var, values), (_, usual)) in all(&env).into_iter().zip(&usual) {
+                // As it was, or none.
+                assert!(
+                    values == *usual || values.is_empty(),
+                    "{name}: {var} is {values:?}"
+                );
+            }
+            let said: &[&str] = match name {
+                "APPDATA" => &[r"AppData\Roaming"],
+                "LOCALAPPDATA" => &[r"AppData\Local", r"AppData\LocalLow"],
+                "TEMP" | "TMP" => &["Temp"],
+                "Personal" => &["Documents"],
+                "My Music" => &["Music"],
+                "My Pictures" => &["Pictures"],
+                "My Video" => &["Videos"],
+                // Not asked of the account at all.
+                _ => &[],
+            };
+            assert_eq!(left_out, said, "{name}");
+        }
+        let (env, _) = pc.with("TEMP", &elsewhere);
+        let found = listed(&env);
+        assert!(!found.iter().any(|t| t.contains("Some Tool")), "{found:?}");
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]
