@@ -467,3 +467,23 @@ fn the_theme_of_the_command_line_is_kept_once_picked() {
     w.close();
     assert_eq!(saved(dir.path())["theme"], "dark");
 }
+
+/// Windows ends the session just after a change: it is on the disk when Windows' question is
+/// answered, and a change made after that when the end comes. The process may be gone then: the
+/// window isn't closed here.
+#[cfg(windows)]
+#[test]
+fn a_change_just_before_sign_out_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_timed(dir.path(), NEVER);
+    let mut w = Window::with(store, OPTIONS, false, None);
+    w.app.prefs.save_at_session_end();
+    w.click_on(theme_id(Choice::Dark));
+    assert!(!file(dir.path()).exists());
+    crate::win32::end_session_of_a_window(|| {
+        assert_eq!(saved(dir.path())["theme"], "dark");
+        w.click_on(theme_id(Choice::Light));
+        assert_eq!(saved(dir.path())["theme"], "dark");
+    });
+    assert_eq!(saved(dir.path())["theme"], "light");
+}
