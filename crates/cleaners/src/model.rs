@@ -1,5 +1,7 @@
 //! One item model for every definition source.
 
+use std::time::Duration;
+
 use crate::kinds::ItemKind;
 use crate::registry::RegKey;
 use crate::sources::Source;
@@ -21,9 +23,13 @@ pub struct Item {
     /// Safe, a loss, or not offered. An item read from a file alone goes by whether the file
     /// warns; [`crate::Definitions`] holds the vendored ones as [`crate::kinds`] sorts them.
     pub kind: ItemKind,
+    /// Nobody has read what it deletes ([`crate::kinds`]): Run Cleaner has to refuse it.
+    pub unread: bool,
     /// What to say before it is ticked: for an item that loses something, the sentence that says
-    /// what ([`Item::loses`]).
+    /// what ([`Item::loses`]); for a safe one, what is good to know ([`Item::note`]).
     pub warning: Option<String>,
+    /// Only files and folders nobody made or changed for this long.
+    pub min_age: Option<Duration>,
     /// Ticked by default, where its kind allows it ([`Item::starts_ticked`]). Every vendored
     /// definition is off by default; the Custom Clean page's own defaults ([`crate::page`])
     /// decide what starts ticked.
@@ -47,6 +53,13 @@ impl Item {
     /// What the person loses, in a sentence: Run Cleaner has to ask first. `None` for a safe item.
     pub fn loses(&self) -> Option<&str> {
         (self.kind != ItemKind::Safe)
+            .then_some(self.warning.as_deref())
+            .flatten()
+    }
+
+    /// What is good to know about a safe item, in a sentence.
+    pub fn note(&self) -> Option<&str> {
+        (self.kind == ItemKind::Safe)
             .then_some(self.warning.as_deref())
             .flatten()
     }
@@ -94,6 +107,8 @@ pub enum Rule {
     InFile {
         command: String,
         path: String,
+        /// What it edits there: the definition's other attributes, as it writes them.
+        details: String,
     },
 }
 

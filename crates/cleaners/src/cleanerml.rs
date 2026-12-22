@@ -110,7 +110,9 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
             name: child_text(option, "label").unwrap_or_else(|| option_id.to_string()),
             description: child_text(option, "description"),
             kind: ItemKind::from_warning(&warning),
+            unread: true,
             warning,
+            min_age: None,
             default_on: false,
             windows: WindowsRange::default(),
             detect: Vec::new(),
@@ -166,12 +168,18 @@ fn action_rules(
         "truncate" => true,
         // Everything else edits inside a file (or a database), keeping the rest of it.
         _ => {
+            let details: Vec<String> = action
+                .attributes()
+                .filter(|a| !matches!(a.name(), "command" | "path" | "search" | "os"))
+                .map(|a| format!("{}={}", a.name(), a.value()))
+                .collect();
             return Some(
                 paths
                     .into_iter()
                     .map(|path| Rule::InFile {
                         command: command.to_string(),
                         path,
+                        details: details.join(" "),
                     })
                     .collect(),
             );

@@ -300,6 +300,7 @@ fn run(
         protected: account.protected.clone(),
         limits: Limits::default(),
         progress: Some(progress),
+        now: None,
     };
     let analysis = mcl_cleaners::analyze(&items, &account.env, &*account.registry, &options);
     let mut findings: Vec<Finding> = selected

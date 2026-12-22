@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use regex::Regex;
 
@@ -124,6 +124,8 @@ pub struct Options {
     pub limits: Limits,
     /// Where Analyze reports how far it is, and looks whether it should stop.
     pub progress: Option<Arc<Progress>>,
+    /// The time an item's age limit ([`Item::min_age`]) counts back from; `None`: now.
+    pub now: Option<SystemTime>,
 }
 
 /// What was left out, and why: each place once per item, however many of its rules meet it
@@ -137,6 +139,8 @@ pub struct Skipped {
     pub unreadable: u64,
     /// Folders deeper than [`Limits::max_depth`].
     pub too_deep: u64,
+    /// Made or changed too recently ([`Item::min_age`]): nothing is wrong, they wait.
+    pub recent: u64,
 }
 
 /// One item's findings.
@@ -230,6 +234,7 @@ pub fn analyze(
         .map(|p| fold_path(&walk.disk.real_or_lexical(p)))
         .collect();
     walk.progress = options.progress.clone();
+    let now = options.now.unwrap_or_else(SystemTime::now);
     let mut out = Analysis::default();
     for (n, item) in items.iter().enumerate() {
         if let Some(p) = &walk.progress {
@@ -238,6 +243,10 @@ pub fn analyze(
         // A cancel or a limit reached since the last item stops it before its first rule.
         walk.over();
         walk.skipped_at.clear();
+        // A limit further back than time goes leaves everything out.
+        walk.settled = item
+            .min_age
+            .map(|age| now.checked_sub(age).unwrap_or(SystemTime::UNIX_EPOCH));
         let mut report = ItemReport {
             item: item.id.clone(),
             ..ItemReport::default()
@@ -257,7 +266,9 @@ pub fn analyze(
                     &mut walk,
                     &mut report,
                 ),
-                Rule::InFile { command, path } => report.in_file.push(format!("{command}: {path}")),
+                Rule::InFile { command, path, .. } => {
+                    report.in_file.push(format!("{command}: {path}"))
+                }
             }
         }
         out.items.push(report);
@@ -465,6 +476,8 @@ struct Walk<'a> {
     counted: HashSet<String>,
     /// Places this item already left out, so two rules meeting one count it once.
     skipped_at: HashSet<String>,
+    /// This item leaves out what was made or changed after this time.
+    settled: Option<SystemTime>,
     /// The places already asked about, each as a definition or the environment spells it in its
     /// folder's real path. The definitions' thousands of rules start from the same few folders and
     /// mostly name programs that aren't there, so without this nearly every question is one
@@ -532,10 +545,23 @@ impl Disk {
         })
     }
 
+    /// When `path` was made or last changed, whichever is later, asked of the file itself: a
+    /// folder's listing can be behind for a file a program holds open.
+    fn touched(&mut self, path: &Path) -> Option<SystemTime> {
+        self.questions += 1;
+        touched(&fs::symlink_metadata(path).ok()?)
+    }
+
     fn read_dir(&mut self, dir: &Path) -> std::io::Result<fs::ReadDir> {
         self.questions += 1;
         fs::read_dir(dir)
     }
+}
+
+/// When a file or folder was made or last changed, whichever is later: a file copied or unpacked
+/// today can carry an old change date. `None` when either can't be read.
+fn touched(meta: &fs::Metadata) -> Option<SystemTime> {
+    Some(meta.created().ok()?.max(meta.modified().ok()?))
 }
 
 struct Compiled {
@@ -810,7 +836,8 @@ impl Walk<'_> {
             };
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            let kind = entry.metadata().map(|m| kind_of(&m)).map_err(|_| ());
+            let meta = entry.metadata();
+            let kind = meta.as_ref().map(kind_of).map_err(|_| ());
             debug_assert!(path.starts_with(folder));
             match kind {
                 Err(()) => self.skip(&mut report.skipped.unreadable, &path),
@@ -827,6 +854,13 @@ impl Walk<'_> {
                     }
                     if excludes.path(&path) {
                         self.skip(&mut report.skipped.excluded, &path);
+                        continue;
+                    }
+                    // The listing's dates first: they cost nothing, and a recent one settles it.
+                    if self.is_recent(meta.ok().and_then(|m| touched(&m)))
+                        || self.is_recent_now(&path)
+                    {
+                        self.skip(&mut report.skipped.recent, &path);
                         continue;
                     }
                     let target = Target::File {
@@ -854,6 +888,21 @@ impl Walk<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Whether something touched at `at` is too recent for this item; a time that couldn't be
+    /// read counts as recent.
+    fn is_recent(&self, at: Option<SystemTime>) -> bool {
+        self.settled
+            .is_some_and(|settled| at.is_none_or(|at| at > settled))
+    }
+
+    /// [`Walk::is_recent`], asked of the file or folder itself.
+    fn is_recent_now(&mut self, path: &Path) -> bool {
+        self.settled.is_some() && {
+            let at = self.disk.touched(path);
+            self.is_recent(at)
         }
     }
 
@@ -888,6 +937,10 @@ impl Walk<'_> {
         }
         if excludes.path(path) {
             self.skip(&mut report.skipped.excluded, path);
+            return;
+        }
+        if self.is_recent_now(path) {
+            self.skip(&mut report.skipped.recent, path);
             return;
         }
         self.push(
@@ -973,6 +1026,7 @@ impl<'a> Walk<'a> {
             progress: None,
             counted: HashSet::new(),
             skipped_at: HashSet::new(),
+            settled: None,
             seen: HashMap::new(),
         }
     }

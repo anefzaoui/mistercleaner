@@ -13,7 +13,9 @@
 //! backup = not offered: the way back to earlier versions of a file.
 //! ```
 //!
-//! - `safe`: a cache, a log or a temporary file, which comes back by itself.
+//! - `safe`: a cache, a log or a temporary file, which comes back by itself. `safe: <sentence>`
+//!   adds what is good to know, and `safe after a day: <sentence>` keeps Analyze to the files
+//!   nobody made or changed in the last day ([`SETTLED`]).
 //! - `loses: <sentence>`: the person loses something. Offered, never ticked by default; the
 //!   sentence says what goes, and Run Cleaner asks first.
 //! - `not offered: <reason>`: a way back to something the person made, or a security program's.
@@ -21,12 +23,18 @@
 //!
 //! What nobody has sorted is never taken for safe: an option of a CleanerML file isn't offered
 //! (a test fails until it is sorted), and one of Winapp2's thousands of entries is a loss with a
-//! general sentence, or isn't offered when it may delete a way back ([`WAY_BACK`]).
+//! general sentence ([`Item::unread`]), or isn't offered when it may delete a way back
+//! ([`WAY_BACK`]) or a person's own files: it deletes in their Documents, Pictures and the like,
+//! or its files are conversations, mail or unfinished downloads ([`OWN`]).
+//!
+//! An item is sorted for what it deletes today: a test keeps a fingerprint of each sorted item's
+//! rules and names the ones an update changed (`tests/kinds-read.txt`).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::time::Duration;
 
-use crate::model::{Item, Rule};
+use crate::model::{FileRule, Item, Rule};
 use crate::sources::Source;
 
 /// What cleaning an item means for the person.
@@ -54,9 +62,27 @@ impl ItemKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sorted {
     pub kind: ItemKind,
-    /// What is lost, or why it isn't offered; empty for a safe one.
+    /// What is lost, or why it isn't offered; for a safe one, what is good to know, if anything.
     pub why: &'static str,
+    /// Only files nobody made or changed for this long.
+    pub min_age: Option<Duration>,
 }
+
+impl Sorted {
+    const fn new(kind: ItemKind, why: &'static str) -> Sorted {
+        Sorted {
+            kind,
+            why,
+            min_age: None,
+        }
+    }
+}
+
+/// How long a temporary file must have been left alone to be safe to delete. An attachment opened
+/// from a mail, or a file opened from an archive, is a temporary file, and the only copy of what
+/// was typed in it since; a running program or installer still needs the ones it just made. A day
+/// covers the work of one.
+pub const SETTLED: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The sorting files: name and text.
 const FILES: &[(&str, &str)] = &[
@@ -65,6 +91,9 @@ const FILES: &[(&str, &str)] = &[
     ("winapp2.txt", include_str!("../kinds/winapp2.txt")),
     ("page.txt", include_str!("../kinds/page.txt")),
 ];
+
+/// Why an option nobody has sorted isn't offered.
+pub(crate) const UNSORTED: &str = "nobody has sorted it";
 
 /// The sentence of a Winapp2 entry nobody has read.
 pub const UNREAD: &str =
@@ -96,6 +125,59 @@ pub const WAY_BACK: &[&str] = &[
     r"\auto\prev",
     "$recycle.bin",
     "trash",
+    "original",
+    "preserve",
+];
+
+/// Words that stand for conversations, mail and unfinished downloads, in lower case. An unread
+/// Winapp2 entry with one in its name, or in a folder or file name it deletes, isn't offered.
+pub const OWN: &[&str] = &[
+    // Conversations.
+    "chat log",
+    "chatlog",
+    "chat history",
+    "chat/file history",
+    r"\chats",
+    r"\logs\chat",
+    r"messenger\history",
+    r"\messages",
+    // Mail.
+    r"\mail",
+    r"\inbox",
+    r"\outbox",
+    "unistoredb",
+    ".eml",
+    ".pst",
+    ".ost",
+    ".mbox",
+    ".dbx",
+    // Downloads that aren't finished, and what a torrent program goes on from.
+    "incomplete",
+    "unfinished",
+    "partial downloads",
+    "torrents",
+    "torrent_files",
+    "dwnldata",
+    ".crdownload",
+    ".part",
+    ".!ut",
+    ".!qb",
+    ".aria2",
+];
+
+/// The folders of an account that hold what the person made, as they are named on disk.
+const OWN_FOLDERS: &[&str] = &[
+    "documents",
+    "my documents",
+    "pictures",
+    "my pictures",
+    "videos",
+    "my videos",
+    "music",
+    "my music",
+    "desktop",
+    "downloads",
+    "saved games",
 ];
 
 /// The sorting, read once: each item by id, and the lines that couldn't be read.
@@ -150,22 +232,23 @@ fn read(file: &str, text: &'static str, out: &mut Sorting) {
 
 fn sorted(what: &'static str) -> Option<Sorted> {
     if what == "safe" {
-        return Some(Sorted {
-            kind: ItemKind::Safe,
-            why: "",
-        });
+        return Some(Sorted::new(ItemKind::Safe, ""));
     }
     let (kind, why) = what.split_once(": ")?;
-    let kind = match kind {
-        "loses" => ItemKind::Loses,
-        "not offered" => ItemKind::NotOffered,
-        _ => return None,
-    };
-    Some(Sorted { kind, why })
+    match kind {
+        "safe" => Some(Sorted::new(ItemKind::Safe, why)),
+        "safe after a day" => Some(Sorted {
+            min_age: Some(SETTLED),
+            ..Sorted::new(ItemKind::Safe, why)
+        }),
+        "loses" => Some(Sorted::new(ItemKind::Loses, why)),
+        "not offered" => Some(Sorted::new(ItemKind::NotOffered, why)),
+        _ => None,
+    }
 }
 
-/// How a person sorted item `id` (a definition's, or `page/<group>/<label>` for one of the
-/// page's own items without one); none: nobody has.
+/// How item `id` (a definition's, or `page/<group>/<label>` for one of the
+/// page's own items without one) is sorted; none: nobody has.
 pub fn lookup(id: &str) -> Option<Sorted> {
     sorting().by_id.get(id).copied()
 }
@@ -180,24 +263,23 @@ pub fn problems() -> &'static [String] {
     &sorting().problems
 }
 
-/// What `item` is: as a person sorted it, else the careful answer for its source.
+/// What `item` is: as it is sorted, else the careful answer for its source.
 pub fn of(item: &Item) -> Sorted {
     lookup(&item.id).unwrap_or_else(|| {
         if item.source != Source::Winapp2 {
-            Sorted {
-                kind: ItemKind::NotOffered,
-                why: "nobody has sorted it",
-            }
+            Sorted::new(ItemKind::NotOffered, UNSORTED)
         } else if names_a_way_back(item) {
-            Sorted {
-                kind: ItemKind::NotOffered,
-                why: "it may delete a way back, and nobody has read it",
-            }
+            Sorted::new(
+                ItemKind::NotOffered,
+                "it may delete a way back, and nobody has read it",
+            )
+        } else if deletes_own_files(item) {
+            Sorted::new(
+                ItemKind::NotOffered,
+                "it may delete the person's own files, and nobody has read it",
+            )
         } else {
-            Sorted {
-                kind: ItemKind::Loses,
-                why: UNREAD,
-            }
+            Sorted::new(ItemKind::Loses, UNREAD)
         }
     })
 }
@@ -218,6 +300,52 @@ fn names_a_way_back(item: &Item) -> bool {
         })
 }
 
+/// Whether the item may delete what the person made or was sent: it deletes in their own folders,
+/// or a name in it has a word for conversations, mail or unfinished downloads.
+fn deletes_own_files(item: &Item) -> bool {
+    let has = |text: &str| {
+        let text = text.to_lowercase();
+        OWN.iter().any(|w| text.contains(w))
+    };
+    has(&item.name)
+        || item.rules.iter().any(|r| match r {
+            Rule::Files(f) => {
+                in_an_own_folder(f) || has(&f.folder) || f.names.iter().any(|n| has(n))
+            }
+            Rule::InFile { path, .. } => has(path),
+            Rule::Registry { .. } => false,
+        })
+}
+
+/// Whether a rule's folder is, or can be, in one of the person's own folders. A `Downloads`
+/// folder counts wherever it is: some programs download into their own.
+fn in_an_own_folder(rule: &FileRule) -> bool {
+    let folder = rule.folder.to_lowercase().replace('/', "\\");
+    let names: Vec<&str> = folder.split('\\').filter(|n| !n.is_empty()).collect();
+    let Some((root, below)) = names.split_first() else {
+        return false;
+    };
+    if below.contains(&"downloads") {
+        return true;
+    }
+    let account = match *root {
+        "%documents%" | "%music%" | "%pictures%" | "%video%" => return true,
+        "%userprofile%" | "%public%" => below,
+        "%systemdrive%" => match below {
+            ["users" | "documents and settings", _, below @ ..] => below,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    match account {
+        // The account's folder with everything in it.
+        [] => rule.recurse,
+        // Any folder of the account.
+        ["*", ..] => true,
+        _ => account.iter().any(|n| OWN_FOLDERS.contains(n)),
+    }
+}
+
 /// Sorts `items`: gives each its kind and, where something is lost, our sentence as its warning
 /// (in place of the definition's own). Returns the offered ones and the others apart, so that
 /// nothing that looks an item up among the offered can reach one that isn't.
@@ -227,9 +355,12 @@ pub(crate) fn sort(items: Vec<Item>) -> (Vec<Item>, Vec<Item>) {
         .map(|mut item| {
             let sorted = of(&item);
             item.kind = sorted.kind;
-            if sorted.kind == ItemKind::Loses {
-                item.warning = Some(sorted.why.to_string());
-            }
+            item.min_age = sorted.min_age;
+            item.unread = lookup(&item.id).is_none();
+            item.warning = match sorted.kind {
+                ItemKind::NotOffered => item.warning,
+                _ => (!sorted.why.is_empty()).then(|| sorted.why.to_string()),
+            };
             item
         })
         .partition(|item| item.kind != ItemKind::NotOffered)
@@ -247,12 +378,18 @@ mod tests {
         };
         read(
             "x.txt",
-            "# a comment\n[a/b]\none = safe\ntwo = loses: It goes.\nthree = loses\nfour\none = safe\n",
+            "# a comment\n[a/b]\none = safe\ntwo = loses: It goes.\nthree = loses\nfour\none = safe\n\
+             five = safe: It is large.\nsix = safe after a day: Older ones.\n",
             &mut out,
         );
         assert_eq!(out.by_id["a/b/one"].kind, ItemKind::Safe);
         assert_eq!(out.by_id["a/b/two"].why, "It goes.");
-        assert_eq!(out.by_id.len(), 2);
+        let five = out.by_id["a/b/five"];
+        assert_eq!((five.kind, five.min_age), (ItemKind::Safe, None));
+        assert_eq!(five.why, "It is large.");
+        let six = out.by_id["a/b/six"];
+        assert_eq!((six.kind, six.min_age), (ItemKind::Safe, Some(SETTLED)));
+        assert_eq!(out.by_id.len(), 4);
         assert_eq!(
             out.problems,
             [
@@ -284,5 +421,44 @@ mod tests {
             kinds,
             [Loses, NotOffered, NotOffered, NotOffered, NotOffered]
         );
+    }
+
+    /// An unread entry that deletes in the person's own folders, or conversations, mail or
+    /// unfinished downloads anywhere, isn't offered; one that only sounds like it is.
+    #[test]
+    fn an_unread_entry_that_may_delete_the_persons_files_is_not_offered() {
+        let kind = |keys: &str| {
+            let ini = format!("[A *]\n{keys}\n");
+            of(&crate::winapp2::parse("x.ini", &ini).items[0]).kind
+        };
+        for own in [
+            r"FileKey1=%UserProfile%\Documents\A|*.log",
+            r"FileKey1=%UserProfile%\Videos\A Movies|*|RECURSE",
+            r"FileKey1=%UserProfile%\Desktop|A_log.txt",
+            r"FileKey1=%UserProfile%\Saved Games\A|*",
+            r"FileKey1=%Public%\Documents\A|*",
+            r"FileKey1=%Documents%\A|*",
+            r"FileKey1=%SystemDrive%\Users\*\Pictures|*.tmp",
+            r"FileKey1=%UserProfile%|*.tmp|RECURSE",
+            r"FileKey1=%UserProfile%\*|*.a.log|RECURSE",
+            r"FileKey1=%ProgramFiles%\A\downloads|*",
+            r"FileKey1=%AppData%\A\Chat Logs|*",
+            r"FileKey1=%AppData%\A\chats|*",
+            r"FileKey1=%AppData%\A\Inbox|*",
+            r"FileKey1=%AppData%\A|*.eml",
+            r"FileKey1=%AppData%\A\incomplete|*",
+            r"FileKey1=%AppData%\A|*.crdownload",
+        ] {
+            assert_eq!(kind(own), ItemKind::NotOffered, "{own}");
+        }
+        for other in [
+            r"FileKey1=%UserProfile%\.a\cache|*",
+            r"FileKey1=%UserProfile%|.a_history",
+            r"FileKey1=%AppData%\A\Documents|recent.xml",
+            r"FileKey1=%ProgramData%\A\Logs|*",
+            r"RegKey1=HKCU\Software\A|LastChatRoom",
+        ] {
+            assert_eq!(kind(other), ItemKind::Loses, "{other}");
+        }
     }
 }
