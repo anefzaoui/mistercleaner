@@ -52,8 +52,6 @@
 3DMark
 3SwitcheD
 3delite Filesystem Dialogs Library
-4K Video Downloader
-4K YouTube to MP3
 4Sync
 4Team MOM
 4Team OST2
@@ -213,10 +211,7 @@ Add-in Express
 Adobe After Effects
 Adobe Elements Organizer
 Adobe Express Photos
-Adobe InCopy
 Adobe Media Encoder
-Adobe Photoshop Elements
-Adobe Premiere Elements
 Adobe Premiere Pro
 Advanced CSV Converter
 Advanced Registry Doctor
@@ -224,8 +219,6 @@ Advanced Uninstaller
 Advanced XLS Converter
 AdwCleaner
 Adware-Removal-Tool
-Aegisub
-Aegisub Backups
 Aero Glass
 Age of Conan
 Age of Empires
@@ -250,8 +243,6 @@ Akamai
 AlbumPlayer
 Alcea Alwin 6
 Alchemy Mindworks GIF Construction Set
-Alcohol 120%
-Alcohol 52%
 Algorius Net Viewer
 Alibaba
 Alibaba Trade Manager
@@ -287,7 +278,6 @@ And Yet It Moves
 Anfibia Deskman
 Anim8or
 Ankama Wakfu
-Anki Backups
 Annie's Millions
 Anno 1404
 AnnyStudio JPEG Lossless Rotator
@@ -373,7 +363,6 @@ Ashampoo Photo Organizer
 Ashampoo PhotoCommander
 Ashampoo Registry Cleaner
 Ashampoo SHARPEN
-Ashampoo Snap AutoSaves
 Ashampoo SoundStage
 Ashampoo Video Converter
 Ashampoo Video Deflicker
@@ -832,7 +821,6 @@ DiskBoss
 DiskMax
 DiskTrix Ultimate Defrag
 DivFix++
-DivX
 Dj MixStation
 DocX Viewer
 DoctorWeb
@@ -1179,7 +1167,6 @@ Gizmo
 Glary Utilities
 Global Delight Technologies Boom 3D
 Globus Privacy
-GnuCash
 GoPlayer
 Goalscape
 Going Under
@@ -1270,7 +1257,6 @@ Huawei Hisuite
 Hue Sync
 Hulubulu Advanced Renamer
 Huru Beach Party
-HxD Hexeditor
 HyperSnap
 I2P
 IBM Security Trusteer Rapport
@@ -1304,7 +1290,6 @@ IceCat Web Browsing Session Backups
 IceCat Website Permissions
 Icecream Screen Recorder
 Icewind Dale
-IcoFX
 IconCool Editor
 Icons from File
 IdeaSoft Scrapbooks Plus 1.0
@@ -1313,7 +1298,6 @@ ImTOO iPad Video Converter
 ImageDupeless
 ImagePrinter Pro
 ImageRanger
-ImgBurn
 Immersity
 Immunet
 Imperator Rome
@@ -1362,7 +1346,6 @@ Iridium Storage Quota Manager
 Iridium Sync Data
 Iridium Telemetry
 Iridium Web Browsing History
-IsoBuster
 JDownloader Backups
 JOSM
 JRecoverer Software
@@ -1421,7 +1404,6 @@ KeyMapper
 Keyboard Tracer
 Kinetic Jump Updater
 Kingo Root
-Kingsoft Office
 Kingston SSD Manager
 Kite Plugin
 Kiwix JS
@@ -1442,7 +1424,6 @@ LG PC Suite
 LG Software Innovations 1Click DVD Copy Pro
 LINE Messenger Plugin
 Lantern
-Last.FM
 Lavender's Botanicals
 Layers of Fear
 Leadtek WinFast
@@ -1463,7 +1444,6 @@ Lexmark
 Lexmark Inkjet
 Lexmark Photo Editor
 Lexware
-LibreCAD
 LightScribe
 Lili: Child of Geos - Complete Edition
 LimePro
@@ -1489,7 +1469,6 @@ Lupinho.Net Hardlink
 Lynx Web Browser
 Lyrik
 Lyx
-MAGIX ACID Pro
 MAGIX Installation Manager
 MAGIX Photostory
 MAGIX Video Easy TERRATEC Edition
@@ -1572,7 +1551,6 @@ MetaTrader
 MetaX
 Metadata Analyzer
 Metamorphose
-Metapad
 Metin2
 MiTeC DFM Editor
 MiTeC HexEditor
@@ -1747,7 +1725,6 @@ Nahimic Companion
 Nancy Drew: The Secret of Shadow Ranch
 Nanjing Swansoft SSCNC Simulator
 Napoleon
-Native Instruments Software
 Natural Selection 2
 NaturalReader Free 12
 Neon Abyss
@@ -1826,8 +1803,6 @@ Norton Secure Browser Telemetry
 Norton Secure Browser Web Browsing History
 Norton Secure VPN
 Norton Utilities
-Notepad++ - Backups & Unsaved Files
-Notepad++ - Session
 NowSmart Cut
 Npcap Loopback Adapter
 Nuance Dragon Natually Speaking 12
@@ -1875,7 +1850,6 @@ PC TechZone Merlin InstantFeedback
 PC Trek Advanced Password Recovery Suite
 PCMark 10
 PCWinBooster
-PDF Annotator
 PDF Editor 4
 PDF Explorer
 PDFStreamDumper
@@ -1889,8 +1863,6 @@ PUBG Lite
 Pacific Storm
 PageTech PCLReader
 Painkiller Hell & Damnation
-Paint Shop Pro
-PaintTool SAI
 Panasonic HD Writer
 Panda Antivirus
 Pandion
@@ -1924,11 +1896,9 @@ Photo! Editor
 PhotoFlare
 PhotoScissors
 PhotoZoom Pro
-PhraseExpress
 PhrozenSoft
 Phyxion.net Driver Sweeper
 Pi Network
-PicView
 PictoQuest
 PictureTrail Photo Editor
 Pictus
@@ -1941,7 +1911,6 @@ PixelFlasher Factory Images
 Planet Horse
 Planets Under Attack
 PlayFirst Games
-Plex Media Server
 PlumChoice Quick Connect
 Plus500
 Pocket Killbox
@@ -1973,10 +1942,8 @@ ProDiscover
 ProFantasy Software CC3 View
 Procaster
 ProcessLasso
-Processing
 ProgDVB
 Programmer's Notepad
-Project64
 PropertyList Editor
 Proteus
 Psi
@@ -2010,7 +1977,6 @@ QQBrowser Sync Data
 QQBrowser Telemetry
 QQBrowser Web Browsing History
 QTTabBar
-QTranslate
 Qiqqa
 Qmmp
 Qt Framework
@@ -2032,7 +1998,6 @@ RadeonPro
 Radialix 2
 RadioBOSS
 Rage
-Rainlendar 2
 Ranch Rush
 Raspberry Pi Imager
 Rayman Legends
@@ -2107,7 +2072,6 @@ Roxio
 Roxio Creator Pro
 RssBandit
 RuTracker Proxy
-SABnzbd
 SAM Broadcaster
 SBCleaner
 SBMAV Disk Cleaner
@@ -2159,7 +2123,6 @@ Sauerbraten
 ScanDefrag
 ScanSnap
 Scooter Software Beyond Compare
-Screenpresso
 Scribus
 SdfBrowser
 SeaMonkey Autocomplete History
@@ -2178,7 +2141,6 @@ Seagate SeaTools for Windows
 Second Copy
 SecuKitNXS
 SecuROM Diagnostics Tool
-SecureCRT
 SecureDownloadManager
 Security Task Manager
 SecurityXploded Directory Scanner
@@ -2283,7 +2245,6 @@ Smart Privacy Protector
 SmartDrive-Wiz
 SmartFTP
 SmartSynchronize
-Snagit
 Snapfish Picture Mover
 Sniper: Art of Victory
 Sniper: Ghost Warrior
@@ -2303,8 +2264,6 @@ Software Informer
 SoftwareOK BarcodeOK
 SolarWinds Wake-On-Lan
 Solarix
-Solid Edge
-SolidWorks
 Solus
 Solvusoft WinSweeper
 Solvusoft WinThruster
@@ -2313,7 +2272,6 @@ Solway Disk Investigator
 Solway Password Kernel
 Sonata
 SongKong
-Sonic Visualiser
 Sonique
 Sony Magic Update
 Sony Media Go
@@ -2412,7 +2370,6 @@ SyncTrayzor
 Synchronize It!
 Syncovery
 Synergy
-Synthesia
 SysTools AD Browser
 SysTools PDF Unlocker
 SysTracer
@@ -2439,7 +2396,6 @@ TV_Net
 TVersity
 Tag&Rename
 Task ForceQuit Pro
-TeXnicCenter
 TeamLink
 TeamSpeak 3 Chats
 TechSmith DubIt
@@ -2643,7 +2599,6 @@ Vindictus
 Violett
 VirtuaWin
 Virtual Clone Drive
-VirtualDub
 VirtualDubMod
 VirtualFDD
 Visual Watermark
@@ -2701,10 +2656,8 @@ Win Movie Maker
 WinAVI Video Converter
 WinAce
 WinCHM
-WinDjView
 WinGate Proxy Server
 WinHasher
-WinImage
 WinMount
 WinPcap
 WinRemote
@@ -2802,14 +2755,12 @@ Yandex NeuroEdit
 Yandex Storage Quota Manager
 Yandex Telemetry
 Yandex Web Browsing History
-YouTubeByClick
 Z-VSScopy
 ZX32 ZX Spectrum Emulator
 Zemana AntiMalware
 Zend Studio
 ZoneAlarm Internet
 ZoneIDTrimmer
-Zoner Photo Studio
 Zoosk
 Zynga Games
 aTube Catcher
@@ -2823,9 +2774,7 @@ eMule
 eSignaDesktop
 eSobi
 fopnu
-gBurner
 gSyncit
-grepWin
 herdProtect Anti-Malware Scanner
 iExpert Registry Clean Expert
 iFunbox
