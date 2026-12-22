@@ -1733,12 +1733,7 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
     }
 
     fn user(&self) -> Option<String> {
-        use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
-        let mut buf = vec![0u16; 257];
-        let mut len = buf.len() as u32;
-        // SAFETY: `buf` holds `len` characters.
-        let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
-        (ok != 0).then(|| icon::until_nul(&buf))
+        user_name()
     }
 
     fn locales(&self) -> mcl_sysinfo::os::Locales {
@@ -3001,6 +2996,16 @@ pub fn profile_dir() -> Result<std::path::PathBuf, String> {
         .ok_or("the machine's list of profiles has no folder for this account")?;
     let system = system_dir().ok_or("the system's folder wasn't given")?;
     expand_system(&raw, &system)
+}
+
+/// The name of the account this program runs as.
+fn user_name() -> Option<String> {
+    use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+    let mut buf = vec![0u16; 257];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` characters.
+    let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
+    (ok != 0).then(|| icon::until_nul(&buf))
 }
 
 /// A REG_SZ or REG_EXPAND_SZ value under HKEY_LOCAL_MACHINE as it is written, `%...%` left as they
