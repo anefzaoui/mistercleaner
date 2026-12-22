@@ -1694,6 +1694,143 @@ fn a_volume_still_being_asked_is_not_looked_for_again() {
     f.with(|w| w.hangs = None);
 }
 
+/// Drive 0 with C: and drive 1 with E:, all read; then drive 1 is unplugged, and E:, still
+/// listed, answers `code`: to the first question, or (`late`) to the one for its drives.
+fn unplugged(distrust: &Distrust, code: u32, late: bool) -> (Fake, Reader<Fake>) {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.volume("e", &[r"E:\"], &[(1, 1 << 20, GB)]);
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| {
+        w.disks.as_mut().unwrap().retain(|d| d.path != "disk1");
+        w.asked.clear();
+        if late {
+            let e = r"\\?\Volume{e}".to_string();
+            w.answers.insert((e, Ask::Extents), Err(code));
+        } else {
+            let e = w.volumes.iter_mut().find(|v| v.id.contains("{e}"));
+            e.unwrap().device_error = Some(code);
+        }
+    });
+    (f, r)
+}
+
+/// Drive 0 and C: are still read, at `t` and half a minute on, and so are the counters.
+#[track_caller]
+fn the_rest_is_read(f: &Fake, r: &mut Reader<Fake>, t: u64, case: &str) {
+    for t in [t, t + 1, t + 31] {
+        f.with(|w| w.asked.clear());
+        let s = settle(r, Duration::from_secs(t), Some(&[]));
+        let p = storage_page::page(Got::Read(&s));
+        let (d, c) = (section(&p, "Drive 0"), section(&p, "Volume C:"));
+        assert!(d.contains("Temperature: 41 °C"), "{case}, {t} s:\n{d}");
+        assert!(c.contains("Used: 512 MB"), "{case}, {t} s:\n{c}");
+        assert!(f.count("counters") > 0, "{case}, {t} s: no counters");
+    }
+    assert!(
+        f.count(r"space \\?\Volume{c}") > 0,
+        "{case}: C: not read again"
+    );
+}
+
+/// What Windows may answer for a volume whose drive was just unplugged.
+const UNPLUGGED: [u32; 7] = [433, 1167, 55, 1617, 21, 1117, 2];
+
+/// P1. A drive is unplugged and its volume is still listed: the volume isn't asked anything, and
+/// no other drive pays for it.
+#[test]
+fn an_unplugged_drive_silences_no_other() {
+    for (code, late) in UNPLUGGED.into_iter().flat_map(|c| [(c, false), (c, true)]) {
+        let case = format!("error {code}, late {late}");
+        let distrust = Distrust::default();
+        let (f, mut r) = unplugged(&distrust, code, late);
+        the_rest_is_read(&f, &mut r, 5, &case);
+        assert!(!distrust.any_failed(), "{case}");
+        let to_e = |a: &String| a.contains("{e}");
+        assert!(!f.asked().iter().any(to_e), "{case}: {:?}", f.asked());
+        let s = settle(&mut r, Duration::from_secs(37), None);
+        let e = section(&storage_page::page(Got::Read(&s)), "Volume E:");
+        assert!(e.contains("Size: the drive was unplugged"), "{case}:\n{e}");
+    }
+}
+
+/// P1. To a page opened anew every drive is new, so the volume is looked for again. "No such
+/// device" is then an answer about that volume, not a failure of the drives still there.
+#[test]
+fn a_volume_that_is_gone_silences_no_drive_on_the_next_visit() {
+    for (code, late) in [2, 433, 1167, 55, 1617]
+        .into_iter()
+        .flat_map(|c| [(c, false), (c, true)])
+    {
+        let case = format!("error {code}, late {late}");
+        let distrust = Distrust::default();
+        let (f, first) = unplugged(&distrust, code, late);
+        drop(first);
+        let mut r = Reader::new(f.clone(), distrust.clone());
+        the_rest_is_read(&f, &mut r, 0, &case);
+        assert!(!distrust.any_failed(), "{case}");
+        let s = settle(&mut r, Duration::from_secs(32), None);
+        let e = section(&storage_page::page(Got::Read(&s)), "Volume E:");
+        assert!(e.contains("Size: the drive was unplugged"), "{case}:\n{e}");
+    }
+}
+
+/// P1. The same for a volume that knows only its drive's number, and is gone when asked for it:
+/// it isn't taken for one on no drive.
+#[test]
+fn a_volume_gone_before_its_number_is_on_no_known_drive() {
+    let distrust = Distrust::default();
+    let (f, first) = unplugged(&distrust, 1, true);
+    drop(first);
+    f.with(|w| {
+        let e = r"\\?\Volume{e}".to_string();
+        w.answers.insert((e, Ask::Number), Err(433));
+    });
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    the_rest_is_read(&f, &mut r, 0, "error 433 for its number");
+    assert_eq!(distrust.drives_of(r"\\?\Volume{e}\"), None);
+    assert_eq!(f.count(r"info \\?\Volume{e}"), 0);
+}
+
+/// P1. The drive comes back under another path while a question to its volume is out: the volume
+/// is looked for again once that question is back.
+#[test]
+fn a_volume_asked_while_its_drive_came_back_is_read_later() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    let distrust = Distrust::default();
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    settle(&mut r, Duration::ZERO, None);
+    let c = r"\\?\Volume{c}".to_string();
+    f.with(|w| w.hangs = Some((c.clone(), Ask::Extents)));
+    r.sample(Duration::from_secs(30), Depth::Page);
+    f.with(|w| w.disks = Some(Vec::new()));
+    f.drive(7, nvme(500 * GB));
+    f.with(|w| {
+        let now_on = extents_bytes(&[(7, 101 << 20, GB)]);
+        w.answers.insert((c, Ask::Extents), Ok(now_on));
+    });
+    r.sample(Duration::from_secs(35), Depth::Page);
+    f.with(|w| w.hangs = None);
+    // Its thread answers in its own time.
+    let end = Instant::now() + Duration::from_secs(20);
+    while distrust.any_out() {
+        assert!(Instant::now() < end, "the question never came back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    for t in [36, 42] {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    let s = settle(&mut r, Duration::from_secs(43), None);
+    let v = section(&storage_page::page(Got::Read(&s)), "Volume C:");
+    has(&v, "On: drive 7");
+    has(&v, "Used: 512 MB");
+}
+
 /// N2. "Needs a check" opens the volume with read access, and the Summary page doesn't show it:
 /// it is asked for the Storage page alone, and as soon as that opens.
 #[test]
