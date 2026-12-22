@@ -14,9 +14,11 @@
 //! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
 //! says so. Leaving System Info and coming back reads them again.
 //!
-//! The Storage page's facts (drives, their health and partitions, volumes) come with the live
-//! values, only while it is the page on screen: its reader asks each drive on a thread of its
-//! own (mcl-sysinfo's storage.rs), so one that hangs holds nothing back.
+//! The Storage page's facts (drives, their health and partitions, volumes) and the Summary
+//! page's drive letters come with the live values, each only while its page is the one on screen
+//! ([`Showing`]), and both from one reader, which asks each drive on a thread of its own
+//! (mcl-sysinfo's storage.rs): one that hangs holds nothing back, and one that failed is left
+//! alone by both pages. No other page asks a drive or volume anything here.
 //!
 //! Each item's values (a drive's free space, memory in use, the cores' clocks and loads, an
 //! adapter's load and memory, a connection's rates) are read again about once a second by a
@@ -40,6 +42,7 @@ use mcl_sysinfo::live::Live;
 use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
 use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
+use mcl_sysinfo::storage::{Depth, Snapshot};
 use mcl_sysinfo::storage_page;
 use mcl_sysinfo::summary::{self, Basics, Cpu, Got};
 
@@ -95,8 +98,45 @@ struct LiveShared {
     running: AtomicBool,
     /// How many times the reader panicked.
     failures: AtomicU32,
-    /// The Storage page is on screen: its facts are sampled too.
-    storage: AtomicBool,
+    /// The page on screen, which says what else is sampled.
+    showing: Mutex<Showing>,
+}
+
+/// What is sampled beside the values every page may show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Showing {
+    /// Nothing: no drive is asked anything.
+    #[default]
+    Other,
+    /// The Summary page: the drive letters and their space.
+    Letters,
+    /// The Storage page: its facts.
+    Storage,
+}
+
+impl Showing {
+    fn page(id: &str) -> Showing {
+        match id {
+            "summary" => Showing::Letters,
+            "storage" => Showing::Storage,
+            _ => Showing::Other,
+        }
+    }
+
+    /// How deep the drives are read for it.
+    fn drives(self) -> Option<Depth> {
+        match self {
+            Showing::Other => None,
+            Showing::Letters => Some(Depth::Letters),
+            Showing::Storage => Some(Depth::Page),
+        }
+    }
+}
+
+impl LiveShared {
+    fn showing(&self) -> Showing {
+        *self.showing.lock().unwrap_or_else(|e| e.into_inner())
+    }
 }
 
 impl Default for LiveShared {
@@ -106,7 +146,7 @@ impl Default for LiveShared {
             seen: Mutex::new(Instant::now()),
             running: AtomicBool::new(false),
             failures: AtomicU32::new(0),
-            storage: AtomicBool::new(false),
+            showing: Mutex::default(),
         }
     }
 }
@@ -123,18 +163,18 @@ impl Drop for Running {
 /// Makes the live values' reader, on the thread that uses it (its handles stay there).
 type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
 
-/// Makes the Storage page's reader, when its page opens.
-type MakeStorage = fn() -> Box<dyn FnMut() -> mcl_sysinfo::storage::Snapshot>;
+/// Makes the drives' reader, when a page that shows them opens.
+type MakeStorage = fn() -> Box<dyn FnMut(Depth) -> Snapshot>;
 
 /// This PC's drives; or, for a screenshot, a made-up PC's, and then no real drive is asked
 /// anything.
-fn storage_reader() -> Box<dyn FnMut() -> mcl_sysinfo::storage::Snapshot> {
+fn storage_reader() -> Box<dyn FnMut(Depth) -> Snapshot> {
     #[cfg(any(debug_assertions, feature = "dev"))]
     if super::storage_demo::asked_for() {
-        return Box::new(super::storage_demo::snapshot);
+        return Box::new(|_| super::storage_demo::snapshot());
     }
     let mut r = readers::StorageReader::default();
-    Box::new(move || r.sample())
+    Box::new(move |depth| r.sample(depth))
 }
 
 /// This PC's reader.
@@ -238,8 +278,10 @@ fn sample_while_seen(
     ctx: &egui::Context,
 ) {
     let mut sample = make();
-    // Kept while its page is on screen; a new visit reads everything again.
-    let mut storage = None;
+    // Kept while System Info is on screen: a page left and opened again asks nothing twice.
+    let mut drives = None;
+    // The letters as last read, for the samples that ask no drive.
+    let mut letters = Vec::new();
     loop {
         let idle = shared
             .seen
@@ -249,24 +291,24 @@ fn sample_while_seen(
         if idle > STOP_AFTER {
             return;
         }
+        let showing = shared.showing();
         let mut now = sample();
-        now.storage = if shared.storage.load(Ordering::Acquire) {
-            let sample = storage.get_or_insert_with(make_storage);
-            Some(Arc::new(sample()))
-        } else {
-            storage = None;
-            None
-        };
+        if let Some(depth) = showing.drives() {
+            let read = drives.get_or_insert_with(make_storage)(depth);
+            letters = read.letters();
+            now.storage = (showing == Showing::Storage).then(|| Arc::new(read));
+        }
+        now.volumes.clone_from(&letters);
         {
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
             l.0 += 1;
             l.1 = Some(now);
         }
         ctx.request_repaint();
-        // Until the next sample, or the Storage page opens (it shouldn't wait a second).
+        // Until the next sample, or another page with drives opens (it shouldn't wait a second).
         let next = Instant::now() + SAMPLE_EVERY;
         while Instant::now() < next
-            && (storage.is_some() || !shared.storage.load(Ordering::Acquire))
+            && (shared.showing() == showing || shared.showing() == Showing::Other)
         {
             std::thread::sleep(SAMPLE_EVERY / 10);
         }
@@ -442,10 +484,9 @@ mod readers {
     static DISTRUST: std::sync::OnceLock<mcl_sysinfo::storage::Distrust> =
         std::sync::OnceLock::new();
 
-    /// The Storage page's reader and the drives' counters, which keep what the rates need.
+    /// The drives' reader, which keeps what was read and the time.
     pub struct StorageReader {
         reader: mcl_sysinfo::storage::Reader<crate::win32::storage::StorageWin>,
-        counters: crate::win32::storage::Counters,
         since: Instant,
     }
 
@@ -453,20 +494,19 @@ mod readers {
         fn default() -> Self {
             StorageReader {
                 reader: mcl_sysinfo::storage::Reader::new(
-                    crate::win32::storage::StorageWin,
-                    // The program's one list: a drive that failed stays unasked on every visit.
+                    crate::win32::storage::StorageWin::default(),
+                    // The program's one record: a drive that failed, or still owes an answer,
+                    // stays unasked on every visit.
                     DISTRUST.get_or_init(Default::default).clone(),
                 ),
-                counters: Default::default(),
                 since: Instant::now(),
             }
         }
     }
 
     impl StorageReader {
-        pub fn sample(&mut self) -> mcl_sysinfo::storage::Snapshot {
-            let work = self.counters.sample();
-            self.reader.sample(self.since.elapsed(), work.as_deref())
+        pub fn sample(&mut self, depth: Depth) -> Snapshot {
+            self.reader.sample(self.since.elapsed(), depth)
         }
     }
 }
@@ -500,7 +540,7 @@ mod readers {
     pub struct StorageReader;
 
     impl StorageReader {
-        pub fn sample(&mut self) -> mcl_sysinfo::storage::Snapshot {
+        pub fn sample(&mut self, _: Depth) -> Snapshot {
             panic!("System Info reads Windows only")
         }
     }
@@ -584,8 +624,12 @@ impl State {
             self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
-        let storage = id == "storage";
-        self.live.shared.storage.store(storage, Ordering::Release);
+        *self
+            .live
+            .shared
+            .showing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Showing::page(id);
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -661,7 +705,7 @@ impl State {
 }
 
 /// The Storage page's facts in the live sample: the samples before the page opened have none.
-fn storage_of(live: Option<&Live>) -> Got<'_, mcl_sysinfo::storage::Snapshot> {
+fn storage_of(live: Option<&Live>) -> Got<'_, Snapshot> {
     match live {
         Some(l) if l.failed => Got::Failed,
         Some(l) => l.storage.as_deref().map_or(Got::Reading, Got::Read),
@@ -680,12 +724,12 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     let mut reader = crate::win32::LiveReader::new();
     let _ = reader.sample();
     let mut drives = readers::StorageReader::default();
-    let _ = drives.sample();
+    let _ = drives.sample(Depth::Page);
     std::thread::sleep(SAMPLE_EVERY);
     let live = reader.sample();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
-    let storage = drives.sample();
+    let storage = drives.sample(Depth::Page);
     let pages = [
         os::page(
             Got::Read(&quick),
@@ -799,8 +843,8 @@ mod tests {
     }
 
     /// No test here asks this PC's drives anything.
-    fn made_up_drives() -> Box<dyn FnMut() -> mcl_sysinfo::storage::Snapshot> {
-        Box::new(crate::pages::storage_demo::snapshot)
+    fn made_up_drives() -> Box<dyn FnMut(Depth) -> Snapshot> {
+        Box::new(|_| crate::pages::storage_demo::snapshot())
     }
 
     fn quiet() -> Box<dyn FnMut() -> Live> {
@@ -967,6 +1011,54 @@ mod tests {
             ..Live::default()
         };
         assert!(matches!(storage_of(Some(&failed)), Got::Failed));
+    }
+
+    /// The drives are read for the two pages that show them, as deep as each shows, and for no
+    /// other page; the letters last read stay.
+    #[test]
+    fn only_the_pages_with_drives_ask_them() {
+        static ASKED: Mutex<Vec<Depth>> = Mutex::new(Vec::new());
+        fn counted() -> Box<dyn FnMut(Depth) -> Snapshot> {
+            Box::new(|depth| {
+                ASKED.lock().unwrap().push(depth);
+                crate::pages::storage_demo::snapshot()
+            })
+        }
+        let mut st = State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+                storage: counted,
+            },
+            ..State::default()
+        };
+        let ctx = egui::Context::default();
+        st.page(&ctx, "cpu");
+        wait("a sample", || st.live.latest().0 >= 1);
+        assert!(ASKED.lock().unwrap().is_empty(), "asked for the CPU page");
+        assert!(st.live.latest().1.unwrap().volumes.is_empty());
+        st.page(&ctx, "summary");
+        wait("the letters", || {
+            st.live.latest().1.is_some_and(|l| !l.volumes.is_empty())
+        });
+        assert_eq!(ASKED.lock().unwrap().first(), Some(&Depth::Letters));
+        st.page(&ctx, "storage");
+        wait("the facts", || {
+            st.live.latest().1.is_some_and(|l| l.storage.is_some())
+        });
+        assert_eq!(ASKED.lock().unwrap().last(), Some(&Depth::Page));
+        st.page(&ctx, "network");
+        wait("a sample without them", || {
+            st.live.latest().1.is_some_and(|l| l.storage.is_none())
+        });
+        let (n, live) = st.live.latest();
+        assert!(!live.unwrap().volumes.is_empty(), "the letters stay");
+        let asked = ASKED.lock().unwrap().len();
+        wait("another sample", || st.live.latest().0 > n);
+        assert_eq!(ASKED.lock().unwrap().len(), asked, "asked for another page");
+        unseen(&st.live);
     }
 
     /// Facts are read once a visit: asking again doesn't read again; a new visit does; a read
