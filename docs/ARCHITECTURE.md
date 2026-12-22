@@ -494,6 +494,16 @@ leave them alone, and a folder that holds something excluded isn't listed. If th
 entry any more, by number and text, the entry counts as unread and isn't offered. Its sentence ends
 with what stays.
 
+What one entry leaves out, no other offered item may list either: a test puts every such file, key
+and value on a made-up account and analyzes all offered items at once. A rule that would take only
+a part of a database, whose rest stays, is left out as well.
+
+**The logs of a registry hive need no line.** `*.log*` means logs, and also takes
+`settings.dat.LOG1`, the newest changes of a Store app's settings. `sort` gives every item, read or
+not, whose rule's names take such files (`kinds::HIVE_LOGS`) and not the hive itself, an exclusion
+of them in that rule's folder. A rule that takes the whole folder is left as it is: the hive's set
+(below) decides there.
+
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
 `Item::close_first` names the programs BleachBit's files say to close first (`<running>`), for Run
@@ -615,6 +625,21 @@ the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go l
 5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
    logs go like other files.
 
+**A registry hive** is a file such as `settings.dat`, `NTUSER.DAT` or `Amcache.hve`, with files
+beside it that have its name and more after it: `.LOG`, `.LOG1` and `.LOG2`, and
+`{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files hold changes that
+aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
+
+1. The hive is listed: it and every file of its own beside it, listed or not, are the set. The hive
+   goes first, then the others: left without a hive, they hold changes to nothing. Going back is
+   this order backwards, the hive last, so it is never loaded without its changes. An exclude, the
+   age limit or a refusal that keeps one of them keeps the set.
+2. Only the others are listed and the hive is there: they all stay, empty or not.
+3. The hive is gone, by the answer "not found" for its own name as in 4 for SQLite: each listed one
+   goes like any other file.
+4. The hive is opened first, without sharing, and held until it moves. Windows holds a loaded hive
+   open, so that fails while its account or app uses it, and leaves the set.
+
 What has to come out, each a test with files made for it ("held" is opened by the test without
 sharing, "denied" can't be opened for another reason; "gone" is moved to the holding area, and
 every case with "gone" is undone in the test, after which all is as before):
@@ -659,6 +684,11 @@ every case with "gone" is undone in the test, after which all is as before):
 | LevelDB folder gone, then a new `000001.log` made | undo | only the new one there, the set still held |
 | LevelDB folder gone | undo, stopped before `CURRENT` is back | `LOCK` there and held till then |
 | `000003.log` in a folder with no `CURRENT` or `MANIFEST-*` | `*.log` | gone |
+| `settings.dat`, `settings.dat.LOG1`, its `.TM.blf` and `.regtrans-ms` | the whole folder | all gone |
+| `settings.dat`, `settings.dat.LOG1` | the whole folder, `settings.dat` held | both there |
+| `settings.dat`, `settings.dat.LOG1` | `settings.dat` | both gone |
+| `settings.dat`, `settings.dat.LOG1` of 0 bytes, `app.log1` | `*.log*` | only `app.log1` gone |
+| `settings.dat.LOG1`, no `settings.dat` | `*.log*` | gone |
 
 **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every rule
 and not only for one with file names (`FancyZones|*.log|REMOVESELF`: settings stay beside the logs).
