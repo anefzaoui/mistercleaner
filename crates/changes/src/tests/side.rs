@@ -62,3 +62,10 @@ fn a_raised_process_never_opens_the_persons_journal() {
     // The administrators' own is another matter.
     env.open();
 }
+
+#[test]
+fn a_folder_other_people_can_write_isnt_used() {
+    let env = Env::new();
+    env.fake.make_insecure(&env.dir());
+    assert!(matches!(open(&env), Err(EngineError::Insecure(_))));
+}
