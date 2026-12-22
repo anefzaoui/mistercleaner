@@ -324,6 +324,7 @@ impl Distrust {
             distrust: self.clone(),
             keys,
             since,
+            me,
         })
     }
 
@@ -464,6 +465,8 @@ pub(crate) struct Out {
     distrust: Distrust,
     keys: Vec<String>,
     pub since: Instant,
+    /// The reader that asks.
+    me: u64,
 }
 
 impl Drop for Out {
@@ -473,12 +476,16 @@ impl Drop for Out {
         for mut k in std::mem::take(&mut self.keys) {
             let mut since = self.since;
             if k == LOOK {
-                if r.out.remove(LOOK).is_some() {
+                if r.out.get(LOOK) == Some(&(since, self.me)) {
+                    r.out.remove(LOOK);
                     continue;
                 }
-                // It became the question, whose time is its own.
+                // It became the question, whose time is its own. Another reader may look by now.
                 k = BITLOCKER.into();
-                since = r.out.get(&k).map_or(since, |o| o.0);
+                match r.out.get(&k) {
+                    Some(o) if o.1 == self.me => since = o.0,
+                    _ => continue,
+                }
             }
             r.out.remove(&k);
             let late = since.elapsed() >= self.distrust.limit;
