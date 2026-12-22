@@ -34,3 +34,15 @@ fn live() -> Live {
         ..Live::default()
     }
 }
+
+fn module(slot: &str, serial: &str) -> Module {
+    Module {
+        slot: text(slot),
+        size: Some(16 << 30),
+        kind: Some("DDR5"),
+        speed: Some(5600),
+        serial: id(serial),
+        asset_tag: id("module-tag"),
+        ..Module::default()
+    }
+}
