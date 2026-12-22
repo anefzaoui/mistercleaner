@@ -767,13 +767,13 @@ fn a_registry_exclusion_inside_a_key_keeps_the_key() {
 fn a_folder_around_something_excluded_is_not_listed() {
     let f = Fixture::new();
     let item = winapp2_item(
-        "[A *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\A|*.log;*.png|REMOVESELF\nFileKey2=%LocalAppData%\\A\\Saved|*|RECURSE\nExcludeKey1=PATH|%LocalAppData%\\A\\Saved\\Shots\\|*.png;*.sav\n",
+        "[A *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\A|*.log;*.png|REMOVESELF\nFileKey2=%LocalAppData%\\A\\Saved|*|RECURSE\nExcludeKey1=PATH|%LocalAppData%\\A\\Saved\\Shots\\|*.png;*.save\n",
     );
     let log = f.file(r"Local\A\a.log", 1);
     let deep = f.file(r"Local\A\Saved\Shots\Day\b.log", 2);
     let other = f.file(r"Local\A\Other\c.log", 3);
     f.file(r"Local\A\Saved\Shots\Day\mine.png", 4);
-    f.file(r"Local\A\Saved\Shots\More\mine.sav", 5);
+    f.file(r"Local\A\Saved\Shots\More\mine.save", 5);
     let a = analyze(&[&item], &f.env, &NoRegistry, &Options::default());
     let plan = a.plan(&NoRegistry).unwrap().targets;
     let mut expected = vec![(log, 1), (deep, 2), (other, 3)];
