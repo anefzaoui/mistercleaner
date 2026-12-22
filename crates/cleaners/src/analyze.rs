@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 
 use crate::env::Env;
+use crate::kinds::ItemKind;
 use crate::model::{Detect, EntryKind, Exclude, FileRule, FolderPolicy, Item, Rule};
 use crate::pattern::{self, Dialect, Glob, PathPattern};
 use crate::registry::{RegKey, RegistryView};
@@ -250,7 +251,7 @@ pub fn analyze(
         };
         let excludes = Excludes::new(item, env, &mut report);
         for rule in &item.rules {
-            if walk.stopped.is_some() {
+            if walk.stopped.is_some() || item.kind == ItemKind::NotOffered {
                 break;
             }
             match rule {
