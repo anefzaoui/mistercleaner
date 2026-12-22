@@ -17,6 +17,7 @@ use super::{Parts, Rules, Win32System};
 mod cancel;
 mod engine;
 mod helper;
+mod start;
 mod vm;
 
 // ---- Helpers ----

@@ -31,6 +31,7 @@ use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::SystemTime;
 
+use self::start::Started;
 use super::own::Program;
 use mcl_changes::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use mcl_changes::{
@@ -39,6 +40,7 @@ use mcl_changes::{
 };
 
 mod cancel;
+mod start;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
@@ -2651,17 +2653,9 @@ fn ended(process: &OwnedHandle, time: std::time::Duration) -> bool {
     }
 }
 
-/// A helper started.
-struct Started {
-    process: OwnedHandle,
-    /// Its standard input.
-    input: std::fs::File,
-    /// What it says.
-    said: Box<dyn std::io::Read + Send>,
-}
-
 /// The helper started: `program` (this one, as [`super::own`] starts it) with
-/// `--restore-point <description>` as two arguments of its own (no shell).
+/// `--restore-point <description>` ([`start`]: closed to normal programs when this one is
+/// elevated).
 fn start_helper(program: &Program, description: &str) -> SysResult<Started> {
     let exe = program.to_start().map_err(|why| {
         SysError::new(
@@ -2669,33 +2663,9 @@ fn start_helper(program: &Program, description: &str) -> SysResult<Started> {
             format!("the restore point helper can't be started: {why}"),
         )
     })?;
-    let mut command = std::process::Command::new(exe);
-    command.arg(RESTORE_POINT_ARG).arg(description);
-    piped(command)
-}
-
-/// `command` started as a helper: no window, no console, its input and output the app's.
-fn piped(mut command: std::process::Command) -> SysResult<Started> {
-    use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
-    let mut child = command
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .map_err(|e| io_error(&e, "the restore point helper couldn't be run"))?;
-    let (Some(input), Some(said)) = (child.stdin.take(), child.stdout.take()) else {
-        return Err(SysError::new(
-            ErrorKind::Other,
-            "the restore point helper has no input or output",
-        ));
-    };
-    Ok(Started {
-        process: child.into(),
-        input: std::fs::File::from(OwnedHandle::from(input)),
-        said: Box::new(said),
-    })
+    let elevated = super::is_elevated() == Some(true);
+    start::start(&exe, &[RESTORE_POINT_ARG, description], elevated)
+        .map_err(|e| io_error(&e, "the restore point helper couldn't be run"))
 }
 
 /// The helper `started`, its lines read as soon as they are written and parsed strictly. Let go

@@ -19,9 +19,8 @@ use mcl_sysinfo::os::WmiError;
 
 use super::super::super::tests::Scratch;
 use super::super::cancel::{Limits, Orders, Windows, cancel_line, end_after, help};
-use super::super::{
-    Helper, Point, RESTORE_POINT_NO_TURN, RESTORE_POINT_SKIPPED, Started, Waits, asked_for, piped,
-};
+use super::super::start::{Started, piped};
+use super::super::{Helper, Point, RESTORE_POINT_NO_TURN, RESTORE_POINT_SKIPPED, Waits, asked_for};
 use super::{scratch, unique};
 
 const TEXT: &str = "Mister Cleaner: Test";
@@ -240,7 +239,7 @@ impl Computer {
         command
             .args([name, "--exact", "--ignored", "--nocapture"])
             .env(FOLDER, &self.folder);
-        let mut started = piped(command)?;
+        let mut started = piped(command).unwrap();
         let handle = started.process.try_clone().unwrap();
         self.helpers.lock().unwrap().push(handle);
         started.said = Box::new(AfterReady(BufReader::new(started.said), false));
