@@ -707,6 +707,47 @@ fn a_sleeping_drive_is_not_woken() {
     }
 }
 
+/// A USB enclosure's bridge may reset, and lose what is being written, when it is asked what it
+/// passes on to the drive: it is asked only what Windows itself reads of every drive, ever.
+#[test]
+fn a_drive_behind_a_bridge_is_asked_only_the_basics() {
+    // USB, FireWire, an SD card, a bus nobody knows, and a drive whose bus can't be read.
+    for bus in [Some(7), Some(4), Some(12), Some(99), None] {
+        let f = Fake::new();
+        let mut a = spinner(1000 * GB);
+        a.remove(0);
+        if let Some(bus) = bus {
+            let d = descriptor_bytes(bus, false, ["ACME", "BOX", "1", "S"]);
+            a.push((DEVICE, d));
+        }
+        f.drive(0, a);
+        let work = [Activity {
+            written: 4096.0,
+            ..Activity::default()
+        }];
+        let mut r = Reader::new(f.clone());
+        settle(&mut r, Duration::ZERO, Some(&work));
+        for t in [100, 200, 300] {
+            settle(&mut r, Duration::from_secs(t), Some(&work));
+        }
+        let basics =
+            [Ask::Number, DEVICE, Ask::Geometry, Ask::Layout].map(|a| format!("{a:?} disk0"));
+        for a in f.asked() {
+            assert!(basics.contains(&a), "bus {bus:?} was asked {a}");
+        }
+        let s = settle(&mut r, Duration::from_secs(301), Some(&work));
+        let p = storage_page::page(Got::Read(&s));
+        let d = section(&p, "Drive 0");
+        for row in ["Health", "Temperature", "Powered on for", "Rotation"] {
+            has(
+                &d,
+                &format!("{row}: not asked: some USB enclosures reset when asked"),
+            );
+        }
+        has(&d, "Capacity: 1000 GB");
+    }
+}
+
 /// A hard disk's temperature is read again only once it worked: asking an idle one would keep
 /// it from going to sleep. A solid-state drive's is read every few seconds.
 #[test]
