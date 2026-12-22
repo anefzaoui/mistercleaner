@@ -11,6 +11,8 @@ extend-exclude = [
   "crates/cleaners/data/",
   # Names of Winapp2's entries, copied from there: the ones nobody has read yet.
   "crates/cleaners/tests/winapp2-unread.txt",
+  # The sorted items' names, copied from the vendored files, with a fingerprint each.
+  "crates/cleaners/tests/kinds-read.txt",
 ]
 
 [default]
@@ -39,6 +41,10 @@ extend-ignore-re = [
   # A stem matched on purpose, for restore, restoring and Restorator alike
   # (crates/cleaners/src/kinds.rs, `WAY_BACK`).
   '"restor"',
+  # File name extensions and a folder's name matched on purpose: mail and unfinished downloads
+  # (crates/cleaners/src/kinds.rs, `OWN`).
+  '"\.!?[a-z0-9]{2,10}"',
+  '"dwnldata"',
 ]
 
 [default.extend-identifiers]
