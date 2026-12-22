@@ -72,6 +72,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The scanner that the tests of history_scan.py --branch run (they skip without a toolbox).
+      - uses: ./.github/actions/rulebook-toolbox
       # bash, as a self-hosted Windows runner's default shell is PowerShell. Python found as in
       # .github/actions/affected: each candidate run, none a failure (tools/ci/tests checks every
       # copy of these lines).

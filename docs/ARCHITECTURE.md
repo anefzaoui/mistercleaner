@@ -9,7 +9,7 @@ are libraries:
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
 | `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
-| `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
+| `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
 | `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem` and `NetSystem` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
@@ -431,8 +431,9 @@ The app's own files:
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen, when the live samples ask no drive (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
+| `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 
-Outside `win32.rs` (with `win32/changes.rs`, part of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
+Outside `win32.rs` (with `win32/changes.rs` and `win32/own.rs`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
 (the crash monitor's end-to-end test): it may use `unsafe` in the functions that do it, each
 marked `#[allow(unsafe_code)]` with a comment saying why.
@@ -454,6 +455,32 @@ the application, the item, its file rules (a folder pattern, name masks, recursi
 folders go once empty), its registry keys and values, the Windows versions, whether it starts
 ticked, how its application is detected, and its source. Edits inside a file (a browser's
 history database, a JSON setting) are named, not measured: each needs its own handler later.
+Each item has a kind (`kinds.rs`, #149), sorted by reading what it deletes, in
+`crates/cleaners/kinds/*.txt`, beside the vendored files:
+
+| Kind | What it is | What Custom Clean does |
+|---|---|---|
+| safe | a cache, a log or a temporary file: it comes back by itself | offers it; the page may tick it by default. A line can add what is good to know (`Item::note`), and keep Analyze to files left alone for a day (`Item::min_age`, Windows' temporary files: one opened from a mail can be the only copy of what was typed in it) |
+| loses something | history, sign-ins, sessions, settings, recordings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
+| not offered | a way back to what the person made (bookmark backups, file history, unsaved documents), a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
+
+What nobody has sorted is never taken for safe. A CleanerML option isn't offered until it is
+sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
+such an entry is a loss with a general sentence, or not offered when
+
+- its name or a path in it has a word for a way back ("backup", "quarantine", "undo"), or
+- it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
+  Saved Games), its name or a path in it has a word for conversations, mail, unfinished downloads
+  or work not saved yet (open sessions, drafts, a database's `-wal` file), or it deletes the logs of
+  a program for conversations or mail.
+
+`unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
+
+`tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
+one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
+keeps a fingerprint of each sorted item's rules, and an update that changes them fails the same
+tests, by name, until the item is read again.
+
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
 Mister Cleaner's own code (Recycle Bin, clipboard, DNS cache and the others).
 

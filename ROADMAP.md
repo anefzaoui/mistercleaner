@@ -19,10 +19,12 @@ changelog says.
   - ✅ System Info, with this PC's facts
   - ✅ The bottom bar shows the running version beside Check for updates ([#113](https://github.com/anefzaoui/mistercleaner/issues/113))
   - ✅ Check for updates in the bottom bar is a real link: by mouse, keyboard or screen reader it starts the update check, and the bar says how it goes ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
+    - ✅ Its review follow-ups: a request to this computer never goes through the proxy, tests for the window waking on the answer and for the focus mark, and the development switch asks only servers on this computer ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
   - 🔄 One list behind every list, tree and table, its behaviour from Mister Download Manager's ([#112](https://github.com/anefzaoui/mistercleaner/issues/112))
     - ✅ Scrolling as Windows does it (the wheel, the scroll bar's thumb, track and arrows), selection apart from ticking, the keys, keyboard focus, a context menu and Copy: Custom Clean's lists and results, Registry's checks and results, the Tools lists
     - ✅ The selection box with scrolling past the edges, a cut name's tip, the page's Ctrl+A, the lists for screen readers, and the tree's selection kept on its rows when the list changes
+    - ✅ Review follow-ups: the rows' places for screen readers right at every display scale, and a selection box let go while it scrolls picks only the rows it reached ([#130](https://github.com/anefzaoui/mistercleaner/issues/130))
     - ✅ Sorting by a column's header: ascending, descending, unsorted; numbers by value, text as Windows sorts it in the user's language (case aside, numbers inside names by value), rows without a value last; on Custom Clean's results, Registry's results and the Tools lists ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - ✅ System Info's tables sort by the same headers and the same sort: sizes, speeds, dates and places by value, missing facts last, the selection and Copy following the rows, live values keeping the sort; their headers and rows for screen readers ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - 📋 System Info's tables on the list's row selection and scrolling
@@ -60,6 +62,7 @@ changelog says.
     - ✅ A dump that failed because the app loaded or unloaded a DLL while it was written is tried again, a few times at most, each failed try logged; the test that lost one now and then says why when it fails ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ The report window's Open folder and Report on GitHub: a failure of the desktop's shell is turned into plain text inside its COM scope, so it can no longer crash the app ([#108](https://github.com/anefzaoui/mistercleaner/issues/108))
       - ✅ Its test fails when the fix is taken out: the error's type is pinned, and one with a COM error object is tried ([#115](https://github.com/anefzaoui/mistercleaner/issues/115))
+    - ✅ The app's helpers are started more safely ([#124](https://github.com/anefzaoui/mistercleaner/issues/124))
     - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
@@ -73,6 +76,7 @@ changelog says.
     - ✅ Its second round of follow-ups: every failed run on main reaches the issue, Python found by running it, more reads found (a file not there yet, more format! forms, the modules of a file outside its crate), patches in .cargo/config.toml ([#70](https://github.com/anefzaoui/mistercleaner/issues/70))
     - ✅ CI's checks run the AI Rulebook's toolbox at its version of 2026-12-21 (v4) ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
     - ✅ The weekly secret scan of the history passes again: the made-up paths in old commits accepted one by one, anything else still fails ([#144](https://github.com/anefzaoui/mistercleaner/issues/144))
+    - ✅ A pull request's check reads each of its commits for secrets and paths into user folders, also what a later one takes out ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
@@ -114,6 +118,8 @@ Phase E, the classic cleaner's features done properly:
     - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
+  - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (backups of what a person made, quarantines); all of BleachBit's are sorted by reading them, 268 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
+    - 📋 Winapp2's other 3,800 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, files in Documents, Pictures and the like, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze

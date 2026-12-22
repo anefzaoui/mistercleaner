@@ -4,7 +4,9 @@
 //! The files in `data/` are kept exactly as upstream has them, each folder with its licence
 //! beside it. To move a source to a newer commit: copy its files again (only the ones with
 //! Windows items: the `every_vendored_file_has_windows_items` test says which), change its
-//! `commit` here and its row in ATTRIBUTION.md, and read the counts the tests print.
+//! `commit` here and its row in ATTRIBUTION.md, sort the options it brings (`kinds/`: the tests
+//! name them, and those already sorted whose actions changed: read these again), and read the
+//! counts the tests print.
 
 /// A definition source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

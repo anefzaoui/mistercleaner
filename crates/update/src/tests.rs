@@ -275,9 +275,14 @@ impl Fake {
     }
 }
 
-/// Loopback only: past any system proxy.
+/// As the app makes it: loopback is reached past any system proxy.
 fn net() -> Net {
-    Net::build(false).unwrap()
+    Net::new().unwrap()
+}
+
+/// With `server` as the proxy: it logs what it is asked to pass on, by whole address.
+fn net_through(server: &Server) -> Net {
+    Net::build(Some(reqwest::Proxy::all(&server.base).unwrap())).unwrap()
 }
 
 /// The check, as a plain zip copy of 0.1.0 makes it; the release it found.
@@ -589,7 +594,8 @@ async fn when_the_pages_fail_too_the_rate_limit_is_the_error() {
     );
     let err = check(&net(), &server.sources(), "0.1.0", Install::PlainZip).await;
     assert!(matches!(&err, Err(Error::RateLimited(_))), "{err:?}");
-    let err = crate::github::latest_tag(&net().hops, &server.sources().web, REPO).await;
+    let err =
+        crate::github::latest_tag(net().hops.to(&server.base), &server.sources().web, REPO).await;
     assert!(
         matches!(&err, Err(Error::BadRelease(m)) if m.contains("leads to")),
         "{err:?}"
@@ -664,4 +670,102 @@ fn the_release_key_is_the_placeholder_or_a_key_that_signs() {
         assert!(!crate::signed_by_mcl(b"", b""));
     }
     assert!(!crate::signed_by_mcl(sums, &sig));
+}
+
+/// A person's proxy gets every request but those to this computer, which never leave it.
+#[tokio::test]
+async fn only_loopback_goes_past_the_proxy() {
+    let key = TestKey::ed25519();
+    let mut fake = Fake::new(&key);
+    // The way that asks all three addresses: the API's refusal, then the pages.
+    fake.rate_limited = true;
+    let server = fake.serve();
+    let proxy = Server::start();
+    let net = net_through(&proxy);
+    let found = check(&net, &server.sources(), "0.1.0", Install::PlainZip).await;
+    assert_eq!(proxy.paths(), [""; 0], "loopback asked of the proxy");
+    assert!(matches!(&found, Ok(Found::Newer(r)) if r.version == VERSION && !r.notes.is_empty()));
+
+    // By its name too, also with the dot that ends a full name.
+    server.route(&api_path(), Reply::ok(format!(r#"{{"tag_name":"{TAG}"}}"#)));
+    for name in ["localhost", "localhost."] {
+        let mut by_name = server.sources();
+        by_name.feed = by_name.feed.replace("127.0.0.1", name);
+        let found = check(&net, &by_name, "0.1.0", Install::PlainZip).await;
+        assert_eq!(proxy.paths(), [""; 0], "{name} asked of the proxy");
+        assert!(matches!(&found, Ok(Found::Newer(_))), "{name}: {found:?}");
+    }
+
+    // Any other address: the proxy's to reach (it answers itself here, nothing leaves).
+    let feed = "http://example.invalid/latest";
+    proxy.route(feed, Reply::ok(format!(r#"{{"tag_name":"{TAG}"}}"#)));
+    let away = Sources {
+        feed: feed.to_owned(),
+        ..server.sources()
+    };
+    let found = check(&net, &away, "0.1.0", Install::PlainZip).await;
+    assert_eq!(proxy.paths(), [feed]);
+    assert!(matches!(&found, Ok(Found::Newer(_))), "{found:?}");
+}
+
+#[test]
+fn this_computer_is_told_by_the_address() {
+    let here = |url: &str| crate::on_this_computer(&reqwest::Url::parse(url).unwrap());
+    for url in [
+        "http://127.0.0.1:8123/latest.json",
+        "https://127.8.9.10/",
+        // As browsers and Windows read it: 127.0.0.1.
+        "http://127.1/",
+        "http://[::1]:8123/",
+        "http://[::ffff:127.0.0.1]/",
+        "http://LocalHost:8123/",
+        "http://localhost.:8123/",
+    ] {
+        assert!(here(url), "{url}");
+    }
+    for url in [
+        "https://api.github.com/",
+        "http://127.0.0.1.example.com/",
+        "http://127.0.0.1:80@example.com/",
+        "http://localhost.example.com/",
+        // Left to the usual way: only `localhost` itself is taken without a lookup.
+        "http://app.localhost/",
+        "http://localhost../",
+        "http://10.0.0.1/",
+        "http://0.0.0.0/",
+        "http://[::2]/",
+    ] {
+        assert!(!here(url), "{url}");
+    }
+}
+
+/// A redirect keeps the way the request went out by, so one between this computer and the
+/// network is refused: it would send loopback to the proxy, or another address past it.
+#[tokio::test]
+async fn a_redirect_between_this_computer_and_the_network_is_refused() {
+    let server = Server::start();
+    let proxy = Server::start();
+    let net = net_through(&proxy);
+    let feed = "http://example.invalid/latest";
+    let sources = |feed: String| Sources {
+        feed,
+        ..server.sources()
+    };
+    server.route("/out", Reply::redirect(feed));
+    let out = sources(format!("{}/out", server.base));
+    let found = check(&net, &out, "0.1.0", Install::PlainZip).await;
+    assert!(
+        matches!(&found, Err(Error::Http(e)) if e.is_redirect()),
+        "{found:?}"
+    );
+    assert_eq!(proxy.paths(), [""; 0]);
+
+    proxy.route(feed, Reply::redirect(&format!("{}/in", server.base)));
+    let found = check(&net, &sources(feed.to_owned()), "0.1.0", Install::PlainZip).await;
+    assert!(
+        matches!(&found, Err(Error::Http(e)) if e.is_redirect()),
+        "{found:?}"
+    );
+    assert_eq!(proxy.paths(), [feed], "only the first request");
+    assert_eq!(server.paths(), ["/out"], "never asked for the second");
 }
