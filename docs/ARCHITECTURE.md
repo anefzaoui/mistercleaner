@@ -531,14 +531,37 @@ Values from the map are always literal; only the definition's own text has wildc
 Analyze lists what the selected items would clean (files and sizes, folders, registry values)
 and changes nothing. It never follows a reparse point (junction, symbolic link, mount point),
 never leaves the folders an item declares (it only goes down from them and refuses `.` and `..`,
-and names ending in a dot or a space), never lists anything in or above a protected folder
-(Mister Cleaner's own), and stops at its limits (entries looked at, targets, depth, time), saying
+and names ending in a dot or a space), never lists anything in or above Mister Cleaner's own folders
+(below), and stops at its limits (entries looked at, targets, depth, time), saying
 which. Every path it builds is the folder's real one (long names, never a short 8.3 name or a
-`\\?\` form), and protected folders and exclusions are made real the same way, so another spelling
+`\\?\` form), and exclusions are made real the same way, so another spelling
 can't slip past them. The registry is asked through a `RegistryView` the caller passes. A whole
 key is never a target when one of the item's exclusions lies inside it, nor when it is too broad
 (fewer than two names under its root, or a root Windows and other programs share); Analyze says
 so instead.
+
+**Mister Cleaner's own folders** (`mcl-cleaners`' `own.rs`, #48) are left out by the engine, not
+by the definitions. `analyze` takes them as an argument of their own, `OwnFolders`, which can't be
+made without the program's folder and has no default; a folder that isn't a full path, or that
+passes through a link leading nowhere, refuses the whole analysis (`NotProtected`) rather than
+leaving it unprotected. The app hands over (`account.rs` `own_folders`) its program's folder, the
+data folder, `%ProgramData%\Mister Cleaner` (the change engine's), the places used when the data
+folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
+hold:
+
+- each own folder counts as it was given and by its real path; one that isn't there yet, by the
+  real path of the nearest folder above it;
+- a drive letter that stands for a folder of another drive (`subst`) is treated as a link;
+- a folder or file whose name ends in a dot or a space (made through `\\?\`) is left out: Windows
+  would open another one in its place;
+- a hard link has nothing in its path to show it. Before the first file is listed, Analyze looks at
+  the own folders' files for ones with more than one name. Normally there are none, and nothing more
+  is asked; else each file about to be listed is compared by its identity (volume and file id),
+  read by the app (`HardLinks`). When the own files can't all be read, or are more than 5,000
+  entries, every file with several names is left out;
+- a registry value whose name or text names a place in an own folder is left out, and so is a whole
+  key whose default value does. A key that only lists such a value among others (Explorer's list of
+  the programs that ran) is still cleaned.
 
 The definitions' thousands of file rules start from the same few folders and mostly name programs
 that aren't there. So within one analysis (or one search for the installed applications), Analyze
@@ -555,8 +578,10 @@ each rule. The folders can change meanwhile:
 
 The list is no staler than before for the change engine, which checks every target again (below).
 
-The hand-over to the change engine is `Analysis::plan()`: a list of `Target`s, each once, in
-the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
+The hand-over to the change engine is `Analysis::plan()`, asked for when cleaning starts: it checks
+every target against Mister Cleaner's own folders again, as they are then, and gives the ones still
+sure (`targets`), the ones that no longer are (`left_out`), and the own folders for the change
+engine to protect too (`own`). The targets come each once, in the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
 (each removed only if empty by then), then registry values, then keys (with everything under
 them). The change engine backs each one up before it applies it.
 
