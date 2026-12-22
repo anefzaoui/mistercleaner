@@ -78,7 +78,7 @@ impl loopback::Handler for Handler {
     }
 
     fn on_minidump_created(&self, result: Result<(std::fs::File, PathBuf), String>) -> LoopAction {
-        let notes = self.notes();
+        let mut notes = self.notes();
         let kind = notes.dump_kind();
         if let Ok(mut n) = self.notes.lock() {
             n.dump_done();
@@ -91,6 +91,7 @@ impl loopback::Handler for Handler {
             }
             Err(error) => {
                 tracing::error!("crash monitor: the dump failed: {error}");
+                notes.no_dump = Some(error.clone());
                 self.send(Event::DumpFailed { kind, notes, error });
             }
         }

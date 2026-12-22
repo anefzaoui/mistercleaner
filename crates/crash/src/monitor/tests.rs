@@ -290,11 +290,95 @@ fn an_app_that_isnt_held_is_reported_without_a_dump() {
     let (watch, _app_end, app) = watching(&m, None, Duration::from_secs(60));
     dump(&app, child.id());
     let outcome = watch.join().unwrap();
-    assert!(
-        matches!(outcome, Outcome::Dump { dump: None, .. }),
-        "{outcome:?}"
-    );
+    let Outcome::Dump {
+        dump: None,
+        kind,
+        notes,
+        ..
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
     assert!(reports(&m.data).is_empty(), "a dump's file was made");
+    let made = report::make(None, kind, *notes, &m.data, &[]);
+    assert!(
+        made.text
+            .contains("\nNo snapshot: the app's process isn't held open\n"),
+        "{}",
+        made.text
+    );
+}
+
+/// A dump that fails leaves no file behind, and its report says why; a later report of the same
+/// run, whose dump was written, doesn't.
+#[test]
+fn a_failed_dump_leaves_no_file_and_its_report_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = MonitorArgs {
+        parent: child.id(),
+        ..args(dir.path())
+    };
+    let (watch, _app_end, app) = watching(&m, child.held(), Duration::from_secs(60));
+    app.request_dump(&crash_handler::CrashContext {
+        // The first page is never anyone's memory.
+        exception_pointers: std::ptr::without_provenance(0x10),
+        process_id: child.id(),
+        thread_id: 0,
+        exception_code: 0,
+    })
+    .unwrap();
+    let outcome = watch.join().unwrap();
+    let Outcome::Dump {
+        dump: None,
+        kind,
+        notes,
+        events,
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    let left = reports(&m.data);
+    assert!(left.is_empty(), "a failed dump's file stays: {left:?}");
+    let made = report::make(None, kind, *notes, &m.data, &[]);
+    assert!(made.text.contains("\nNo snapshot: "), "{}", made.text);
+    assert!(made.text.contains("can't be read"), "{}", made.text);
+    dump(&app, child.id());
+    match events.recv_timeout(Duration::from_secs(30)) {
+        Ok(Event::Dump { notes, .. }) => assert_eq!(notes.no_dump, None),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// With no file to write a dump in (its folder gone), the report is still asked for, and says so.
+#[test]
+fn a_dump_without_a_file_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let (key, pid, held) = (loopback::new_key().unwrap(), child.id(), child.held());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (told, port) = std::sync::mpsc::channel();
+    // A file where the crashes folder should be.
+    std::fs::write(crashes_dir(dir.path()), b"").unwrap();
+    let data = dir.path().to_path_buf();
+    let served = std::thread::spawn(move || {
+        serve(key, &data, pid, held, tx, move |p| {
+            told.send(p).map_err(std::io::Error::other)
+        })
+    });
+    let app = connect(port.recv_timeout(Duration::from_secs(10)).unwrap(), &key);
+    dump(&app, pid);
+    match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Event::DumpFailed { notes, .. }) => {
+            let why = notes.no_dump.unwrap();
+            assert!(why.starts_with("no file for the dump: "), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    app.send_message(crate::protocol::kind::CLEAN, b"null")
+        .unwrap();
+    drop(app);
+    served.join().unwrap().unwrap();
 }
 
 /// The app is held once its key is read, when nothing is left in its pipe: what `hold` asks of the

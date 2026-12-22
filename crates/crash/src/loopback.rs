@@ -607,11 +607,18 @@ fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
     let (file, path) = match handler.create_minidump_file() {
         Ok(f) => f,
         Err(e) => {
-            tracing::error!("crash monitor: no file for the dump: {e}");
-            return LoopAction::Continue;
+            return handler.on_minidump_created(Err(format!("no file for the dump: {e}")));
         }
     };
-    handler.on_minidump_created(write_dump(&req, app, stream, file).map(|file| (file, path)))
+    let written = write_dump(&req, app, stream, file);
+    if written.is_err() {
+        // What a failed dump leaves (an empty file, most often) is of no use to anyone. The file is
+        // closed by now; its folder is the one the monitor holds, so its path still leads to it.
+        if let Err(e) = std::fs::remove_file(&path) {
+            tracing::warn!("crash monitor: the failed dump's file stays: {e}");
+        }
+    }
+    handler.on_minidump_created(written.map(|file| (file, path)))
 }
 
 /// Whether a dump failed only because the app changed while it was read: worth another try.

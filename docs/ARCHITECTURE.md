@@ -168,7 +168,8 @@ An app gone without its clean mark leaves a report too (kind `exit`, no dump), u
 was ending the session. The monitor holds the app's process open once it has read the
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
-ends; a dump is tried again only while the app's connection is open. The
+ends; a dump is tried again only while the app's connection is open, and a report whose dump
+failed says why ("No snapshot"), with no file left of it. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends. A report (`report.rs`, in
