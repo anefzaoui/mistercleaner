@@ -341,10 +341,28 @@ fa196f39a8fb3c73 winapp2/Basilisk Telemetry
 2b61af44210a137e winapp2/Basilisk Web Browsing Session
 486e8e2220307fdf winapp2/Basilisk Web Storage
 3ee83395bbc62b4b winapp2/Be My Eyes
+04c055499bdd2f24 winapp2/Brave Autofill Data & Search Engine Preferences
+cb59517f54daae6f winapp2/Brave Autoplay Preferences
+a3bc3c49c14f1783 winapp2/Brave Bookmark Backups
+48b9cb3a81c2f2b7 winapp2/Brave Bookmark Favicons
+4d32c6efd17bcd96 winapp2/Brave Caches
+0e0711227aec6161 winapp2/Brave DRM Data
+33b58c73b8a3b13a winapp2/Brave Default App Handlers
+1d31670346dd7c38 winapp2/Brave Download History
+36d8a4356e397520 winapp2/Brave Extension Cookies
 5f219fefdfaf3a4f winapp2/Brave Origin Web Browsing Cookies
 0da214e273350322 winapp2/Brave Origin Web Browsing Session
 df478c9fa1ed9e23 winapp2/Brave Origin Web Storage
+a4f26896b7312d2b winapp2/Brave Pinned Tabs
+d891d5b614738a2c winapp2/Brave Privacy Sandbox
+b143da783d528658 winapp2/Brave Progressive Web Apps
+1218a747e815b02e winapp2/Brave Saved Usernames & Passwords
+46e6a177581270a1 winapp2/Brave Security & Threat Detection
+9e0dcfbd2c06d54b winapp2/Brave Shopping Insights
+9ba6749f650917f3 winapp2/Brave Sync Data
+bd706f187922e70f winapp2/Brave Telemetry
 7b0a986c149c3a40 winapp2/Brave Web Browsing Cookies
+aa502cf52cbe3fcd winapp2/Brave Web Browsing History
 53ae7d692013bb74 winapp2/Brave Web Browsing Session
 e96628ffc211af99 winapp2/Brave Web Storage
 4e171a27b5e49a4c winapp2/BriskBard Web Browsing Cookies

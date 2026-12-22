@@ -627,15 +627,6 @@ Borland Delphi 7
 Borland Developer Studio 2006
 Box Drive
 Box For Office
-Brave Autofill Data & Search Engine Preferences
-Brave Autoplay Preferences
-Brave Bookmark Backups
-Brave Bookmark Favicons
-Brave Caches
-Brave DRM Data
-Brave Default App Handlers
-Brave Download History
-Brave Extension Cookies
 Brave Origin Autofill Data & Search Engine Preferences
 Brave Origin Autoplay Preferences
 Brave Origin Bookmark Backups
@@ -655,16 +646,7 @@ Brave Origin Storage Quota Manager
 Brave Origin Sync Data
 Brave Origin Telemetry
 Brave Origin Web Browsing History
-Brave Pinned Tabs
-Brave Privacy Sandbox
-Brave Progressive Web Apps
-Brave Saved Usernames & Passwords
-Brave Security & Threat Detection
-Brave Shopping Insights
 Brave Storage Quota Manager
-Brave Sync Data
-Brave Telemetry
-Brave Web Browsing History
 Bree AI
 BreeZip
 Breevy
