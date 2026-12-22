@@ -170,3 +170,31 @@ fn what_the_preview_refuses_is_counted_by_the_same_reasons() {
         ]
     );
 }
+
+/// Something in the way in the holding area itself: the next file would fail the same way.
+#[test]
+fn a_holding_area_that_takes_nothing_stops_the_clean() {
+    for (error, what) in [
+        (
+            SysError::new(ErrorKind::AlreadyExists, "exists").with_code(183),
+            "a name taken",
+        ),
+        (
+            SysError::new(ErrorKind::Other, "disk full").with_code(112),
+            "a full drive",
+        ),
+    ] {
+        let env = Env::new();
+        let files = junk(&env, 3);
+        let mut engine = env.open();
+        env.fake.fail(Op::Move, 1, error);
+        let report = run(&mut engine, files);
+        assert!(
+            matches!(report.outcome, Outcome::Halted { at: 2, .. }),
+            "{what}: {:?}",
+            report.outcome
+        );
+        assert_eq!(report.done, vec![1], "{what}");
+        assert!(exists(&env, &p(r"D:\Junk\3.tmp")), "{what}");
+    }
+}
