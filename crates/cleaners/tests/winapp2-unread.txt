@@ -736,25 +736,7 @@ Cloudflare Warp VPN
 Clover
 Cobian Backup
 CobraTek PC Info
-Coc Coc Autofill Data & Search Engine Preferences
-Coc Coc Autoplay Preferences
-Coc Coc Bookmark Backups
-Coc Coc Bookmark Favicons
-Coc Coc Caches
-Coc Coc DRM Data
-Coc Coc Default App Handlers
-Coc Coc Download History
-Coc Coc Extension Cookies
-Coc Coc Pinned Tabs
-Coc Coc Privacy Sandbox
-Coc Coc Progressive Web Apps
-Coc Coc Saved Usernames & Passwords
-Coc Coc Security & Threat Detection
-Coc Coc Shopping Insights
 Coc Coc Storage Quota Manager
-Coc Coc Sync Data
-Coc Coc Telemetry
-Coc Coc Web Browsing History
 Cocosenor System Tuner
 CodeGear RAD Studio 2009
 CodeMeter

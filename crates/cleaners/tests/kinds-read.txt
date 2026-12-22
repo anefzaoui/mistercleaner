@@ -486,7 +486,25 @@ dc44c66910fd341e winapp2/Chromium Telemetry
 e25d23bf143313c7 winapp2/Chromium Web Browsing Session
 27aa0bc4e1d5dbb2 winapp2/Chromium Web Storage
 9590c568a086e8c0 winapp2/Clementine
+805e7e68e7b3e1ca winapp2/Coc Coc Autofill Data & Search Engine Preferences
+f940753f6d999a30 winapp2/Coc Coc Autoplay Preferences
+328787090a6e985f winapp2/Coc Coc Bookmark Backups
+d5a8da7024c301d7 winapp2/Coc Coc Bookmark Favicons
+8dfc4a7893bbd5b6 winapp2/Coc Coc Caches
+0621c277d69be742 winapp2/Coc Coc DRM Data
+4b3e0f79fd161b60 winapp2/Coc Coc Default App Handlers
+4c7416f46f94fb59 winapp2/Coc Coc Download History
+edbaa45c715853fa winapp2/Coc Coc Extension Cookies
+85cde848b4de1fa9 winapp2/Coc Coc Pinned Tabs
+a8ee662e5c62e609 winapp2/Coc Coc Privacy Sandbox
+0aac631a29f9f826 winapp2/Coc Coc Progressive Web Apps
+5325db766bef44c3 winapp2/Coc Coc Saved Usernames & Passwords
+3c0f430a4045a9a8 winapp2/Coc Coc Security & Threat Detection
+61b4e748487c9660 winapp2/Coc Coc Shopping Insights
+0901aa101a0d5fb2 winapp2/Coc Coc Sync Data
+474a150c3bf8a1b2 winapp2/Coc Coc Telemetry
 b99d79530ad89197 winapp2/Coc Coc Web Browsing Cookies
+4c2dbe9111805031 winapp2/Coc Coc Web Browsing History
 65aad86810f3b47d winapp2/Coc Coc Web Browsing Session
 e1a57f7705d83e0b winapp2/Coc Coc Web Storage
 890fec481550efac winapp2/Comet Web Browsing Cookies
