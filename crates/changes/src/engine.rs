@@ -187,12 +187,25 @@ impl From<&Refusal> for Left {
     }
 }
 
-/// Windows' "the disk is full" (`ERROR_DISK_FULL`).
-const DISK_FULL: i64 = 112;
+/// Windows' ways to say that the drive, or the account's share of it, is full:
+/// `ERROR_HANDLE_DISK_FULL`, `ERROR_DISK_FULL`, `ERROR_DISK_QUOTA_EXCEEDED`.
+const FULL: [i64; 3] = [39, 112, 1295];
+
+/// A held item that isn't deleted, and why a person has to look at it: only the very file or
+/// folder that was confirmed goes, a folder only while it is empty. None for an error that a later
+/// try may not have.
+fn to_look_at(e: &SysError) -> Option<Found> {
+    let why = match e.kind {
+        ErrorKind::Changed => "something else is in its place in the holding area",
+        ErrorKind::AlreadyExists => "something was put in the folder while it was held",
+        _ => return None,
+    };
+    Some(Found::Unknown(why.to_owned()))
+}
 
 /// Whether the holding area takes nothing more: the next file would fail the same way.
 fn stuck(e: &SysError) -> bool {
-    e.kind == ErrorKind::AlreadyExists || e.code == Some(DISK_FULL)
+    e.kind == ErrorKind::AlreadyExists || e.code.is_some_and(|c| FULL.contains(&c))
 }
 
 impl fmt::Display for Refusal {
@@ -1558,9 +1571,16 @@ impl<S: System> Engine<S> {
                     });
                     report.deleted.push(*seq);
                 }
-                // Left as purging: the next start or purge tries again.
+                // Left as purging, for the next start or purge to try again, or for a person.
                 Err(e) => {
                     tracing::warn!(batch, seq, error = %e.log_form(), "held item not deleted");
+                    let time = self.now();
+                    after.extend(to_look_at(&e).map(|found| Record::Recovered {
+                        batch,
+                        seq: *seq,
+                        time,
+                        found,
+                    }));
                 }
             }
         }
@@ -1962,12 +1982,11 @@ impl<S: System> Engine<S> {
             let found = match status {
                 Status::Purging => match self.delete_holding((batch, seq), &step) {
                     Ok(_) => Found::Purged,
-                    // Only the very file that was confirmed: a person looks at this one.
-                    Err(e) if e.kind == ErrorKind::Changed => Found::Unknown(
-                        "something else is in its place in the holding area".to_owned(),
-                    ),
-                    // Left as purging: the next purge tries again. Never undoable again.
-                    Err(_) => continue,
+                    Err(e) => match to_look_at(&e) {
+                        Some(found) => found,
+                        // Left as purging: the next purge tries again. Never undoable again.
+                        None => continue,
+                    },
                 },
                 Status::Undoing if self.moved((batch, seq), &step).is_some() => Found::NotUndone,
                 _ if self.moved((batch, seq), &step).is_some() => Found::Applied,
@@ -1987,25 +2006,25 @@ impl<S: System> Engine<S> {
                     (Ok(Seen::Neither(why)), _) => Found::Unknown(why),
                 },
             };
-            let time = self.now();
-            self.append(Record::Recovered {
+            // Held after all, and the crash may have come before its lockdown: locked before it is
+            // written down as settled, since no later start looks at a settled one again.
+            let mut records = Vec::new();
+            if matches!(found, Found::Applied | Found::NotUndone) {
+                records.extend(self.lock_again((batch, seq), &step));
+            }
+            records.push(Record::Recovered {
                 batch,
                 seq,
-                time,
+                time: self.now(),
                 found: found.clone(),
-            })?;
+            });
+            self.append_all(records)?;
             tracing::warn!(
                 batch,
                 seq,
                 found = found.label(),
                 "change settled after a crash"
             );
-            // Held after all, and the crash may have come before its lockdown.
-            if matches!(found, Found::Applied | Found::NotUndone)
-                && let Some(lock) = self.lock_again((batch, seq), &step)
-            {
-                self.append(lock)?;
-            }
             recovery.found.push((batch, seq, found));
         }
         // What an earlier run couldn't lock down.
@@ -2300,11 +2319,13 @@ impl<S: System> Engine<S> {
             | Change::RemoveEmptyFolder { path, .. } => {
                 let from = self.held_or_err(at, step)?;
                 // The holding item is the file the change moved (a rename keeps its identity),
-                // with its own security back first. One with other names kept it, and they may
-                // have been given another since.
+                // with its own security back first. One with other names may never have been locked,
+                // and they may have been given another since: only when it is locked now.
                 let id = expect_id(step.id)?;
                 let shared = self.moved(at, step).is_some_and(|now| now.links > 1);
-                if let (Some(sddl), false) = (&step.security, shared || self.places.is_some()) {
+                let locked =
+                    self.places.is_none() && (!shared || self.sys.has_held_security(&from, id)?);
+                if let (Some(sddl), true) = (&step.security, locked) {
                     self.sys.set_file_security(&from, id, sddl)?;
                 }
                 self.sys
@@ -2404,7 +2425,8 @@ impl<S: System> Engine<S> {
         let mut standing = TargetIndex::default();
         for b in self.batches.values() {
             for s in b.steps.values() {
-                if self.stands(b.id, s.seq) {
+                // Another account's entry only has the same name as this one's.
+                if self.stands(b.id, s.seq) && !self.foreign(b, &s.step, false) {
                     standing.insert(&s.step.change.target(&self.hives), (b.id, s.seq));
                 }
             }
@@ -2565,7 +2587,18 @@ impl<S: System> Engine<S> {
                     }
                     Err(e) => {
                         unsettled.push(*batch);
-                        report.failed.push((*batch, *seq, e.to_string()));
+                        let Some(found) = to_look_at(&e) else {
+                            report.failed.push((*batch, *seq, e.to_string()));
+                            continue;
+                        };
+                        let time = self.now();
+                        after.push(Record::Recovered {
+                            batch: *batch,
+                            seq: *seq,
+                            time,
+                            found,
+                        });
+                        report.kept.push((*batch, *seq));
                     }
                 }
             }
@@ -2691,6 +2724,10 @@ impl<S: System> Engine<S> {
                 }
                 match &step.change {
                     Change::Truncate { .. } => delete_copy(&mut self.sys, &path)?,
+                    // Itself only: what was made in it since is nobody's to delete unseen.
+                    Change::RemoveEmptyFolder { .. } => {
+                        self.sys.delete_empty_folder(&path, expect_id(step.id)?)?;
+                    }
                     // The file or folder the change moved there, by the identity it was held
                     // with: nothing that took its place since.
                     _ => self.sys.delete_tree(&path, expect_id(step.id)?)?,
