@@ -165,8 +165,13 @@ standard input, the monitor says its port over its standard output (both pipes o
 hold), and each connection proves both sides with that key before anything else is said. The
 standard input also tells the monitor the app has ended: Windows closes it however the app ends.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
-was ending the session. A report (`report.rs`, in `<data>\crashes\` beside its `.dmp`, both new
-files, never written through a junction or a link) has a stable signature (the first of Mister
+was ending the session. The monitor holds the app's process open from its own start
+(`win32.rs` `hold_app`: only a process older than the monitor), so its id names no other process
+until the monitor ends; a dump is tried again only while the app's connection is open. The
+`crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
+`mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
+administrator keeps it, and held until the monitor ends. A report (`report.rs`, in
+`<data>\crashes\` beside its `.dmp`, both new files) has a stable signature (the first of Mister
 Cleaner's own functions on the stack that matters), a freeze's verdict (running, waiting,
 starved, over before the snapshot), the stacks named from a release's `.sym` files or the
 program's own PDB (`analyze.rs`), the log's last lines, and every account's folder hidden as in

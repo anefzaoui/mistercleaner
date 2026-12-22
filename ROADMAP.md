@@ -65,6 +65,7 @@ changelog says.
       - ✅ Its test fails when the fix is taken out: the error's type is pinned, and one with a COM error object is tried ([#115](https://github.com/anefzaoui/mistercleaner/issues/115))
     - ✅ The app's helpers are started more safely ([#124](https://github.com/anefzaoui/mistercleaner/issues/124))
     - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
+    - ✅ The crash monitor keeps to its own folders and its own app: the crashes and log folders are held as the data folder is, with one rule for links; every dump is of the app itself, tried again only while the app is there; one time limit for a whole hello; the app is built without the native symbol reader ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
