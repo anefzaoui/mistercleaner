@@ -136,10 +136,8 @@ fn leave_note(data: &std::path::Path, set_aside: &[mcl_ipc::SetAside]) -> std::i
     mcl_ipc::private_write(&data.join(NOTE), set_aside_note(set_aside).as_bytes())
 }
 
-/// The note a set-aside left in the data folder for the window, if one waits.
-///
-/// TODO(#16): the window shows it (a bar above the section, as Options' messages will be) once
-/// settings land, then removes the file; until then it waits there, and the log said it.
+/// The note a set-aside left in the data folder for the window, if one waits: shown in the bar
+/// above the section (notice.rs) at each start until the person closes it ([`note_shown`]).
 pub fn note_to_show() -> Option<String> {
     note_in(&mcl_ipc::data_dir()?)
 }
@@ -147,6 +145,26 @@ pub fn note_to_show() -> Option<String> {
 /// [`note_to_show`] in the data folder `data`.
 fn note_in(data: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(data.join(NOTE)).ok()
+}
+
+/// The person closed the note: it is removed, off the window's thread.
+pub fn note_shown() {
+    let Some(data) = mcl_ipc::data_dir() else {
+        return;
+    };
+    let removed = std::thread::Builder::new()
+        .name("note shown".into())
+        .spawn(move || remove_note(&data));
+    if let Err(e) = removed {
+        tracing::warn!("the data folder's note stays, and is shown again: no thread ({e})");
+    }
+}
+
+/// [`note_shown`] in the data folder `data`.
+fn remove_note(data: &std::path::Path) {
+    if let Err(e) = std::fs::remove_file(data.join(NOTE)) {
+        tracing::warn!("the data folder's note stays, and is shown again ({e})");
+    }
 }
 
 /// The log started in `data`'s `logs` folder, both made and checked as the data folder is.
@@ -266,6 +284,9 @@ mod tests {
             note.contains("Nothing was taken from the old one"),
             "{note}"
         );
+        // Closed in the window: not shown at the next start.
+        remove_note(tmp.path());
+        assert_eq!(note_in(tmp.path()), None);
     }
 
     /// A data folder made in place of one set aside says so, not that there was none; one made
