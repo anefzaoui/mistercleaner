@@ -183,6 +183,14 @@ fn a_holding_area_that_takes_nothing_stops_the_clean() {
             SysError::new(ErrorKind::Other, "disk full").with_code(112),
             "a full drive",
         ),
+        (
+            SysError::new(ErrorKind::Other, "disk full").with_code(39),
+            "a full drive, said the other way",
+        ),
+        (
+            SysError::new(ErrorKind::Other, "quota").with_code(1295),
+            "the account's share of the drive used up",
+        ),
     ] {
         let env = Env::new();
         let files = junk(&env, 3);
@@ -337,6 +345,62 @@ fn what_is_deleted_at_once_is_gone_when_the_batch_ends() {
     assert_eq!(undo.failed, vec![(1, 1, UndoError::Purged)]);
     assert_eq!(undo.undone, vec![(1, 3)]);
     assert_eq!(env.fake.export(&key), before);
+}
+
+/// A program that still has an emptied folder open makes a file in it once it is held: nobody was
+/// shown that file, so neither a deletion at once, nor a purge, nor a start takes it along. The
+/// folder is one for a person to look at, and comes back with the file.
+#[test]
+fn a_file_made_in_a_held_folder_is_never_deleted_with_it() {
+    let folder = p(r"D:\Junk\empty");
+    let new = p(r"D:\Junk\empty\new.txt");
+    for way in ["at once", "purge", "start"] {
+        let env = Env::new();
+        env.fake.put_dir(&folder);
+        let made = held(&env, 1).join("new.txt");
+        let (at, inside) = (made.clone(), made.clone());
+        let mut engine = env.open();
+        let mut preview = engine
+            .preview("Test", vec![Change::remove_empty_folder(folder.clone())])
+            .made_by(BatchKind::Clean);
+        if way != "purge" {
+            preview = preview.deleting_at_once();
+        }
+        match way {
+            "at once" => {
+                // Whichever call the deletion is.
+                env.fake
+                    .before_op(Op::DeleteFolder, 0, move |f| f.put_file(&at, 1));
+                env.fake
+                    .before_op(Op::DeleteTree, 0, move |f| f.put_file(&inside, 1));
+                let report = engine.run(&preview, &mut yes).expect("batch runs");
+                assert_eq!((report.done, report.deleted), (vec![1], vec![]));
+            }
+            "purge" => {
+                engine.run(&preview, &mut yes).expect("batch runs");
+                env.fake.put_file(&made, 1);
+                env.fake.advance(DAY);
+                let purge = engine
+                    .purge(BatchKind::Clean, env.fake.now())
+                    .expect("purge");
+                assert_eq!((purge.purged, purge.kept), (vec![], vec![(1, 1)]));
+            }
+            _ => {
+                env.fake.before_op(Op::DeleteFolder, 0, |_| panic!("crash"));
+                env.fake.before_op(Op::DeleteTree, 0, |_| panic!("crash"));
+                run_crashing(engine, &preview);
+                env.fake.put_file(&made, 1);
+                let (reopened, recovery) = env.reopen();
+                assert!(matches!(recovery.found[..], [(1, 1, Found::Unknown(_))]));
+                engine = reopened;
+            }
+        }
+        assert!(exists(&env, &made), "{way}");
+        assert!(matches!(status(&engine, 1), Status::Unknown(_)), "{way}");
+        let undo = engine.undo_batch(1, UndoOptions { force: true });
+        assert!(undo.failed.is_empty(), "{way}: {:?}", undo.failed);
+        assert!(exists(&env, &new), "{way}");
+    }
 }
 
 /// A crash never leaves it unclear. Before the deletion was written down, the file is held and can
@@ -575,6 +639,26 @@ fn what_couldnt_be_deleted_at_once_is_said() {
     assert_eq!(purge.purged, vec![(1, 1)]);
 }
 
+/// Another account's later change of its own entry of that name is no reason to wait for it.
+#[test]
+fn another_accounts_change_doesnt_block_an_undo() {
+    let env = Env::new();
+    let key = hkcu(r"Software\Recent");
+    let of = |sid: &str| RegKey::new(RegRoot::Users, &format!(r"{sid}\Software\Recent"));
+    for account in [SID, OTHER] {
+        env.fake.run_as(account);
+        env.fake.put_value(&of(account), "v", RegValue::sz(account));
+        let mut engine = env.open();
+        let report = run(&mut engine, vec![delete_v(&key)]);
+        assert_eq!(report.done, vec![1]);
+    }
+    env.fake.run_as(SID);
+    let undo = env.open().undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.value(&of(SID), "v"), Some(RegValue::sz(SID)));
+    assert_eq!(env.fake.value(&of(OTHER), "v"), None);
+}
+
 // ---- After a crash ----
 
 /// A program makes its cache file again at once. After a crash the held one is still known by
@@ -749,6 +833,63 @@ fn an_undo_cut_by_a_crash_leaves_the_held_file_locked_down() {
         env.fake.security(&held(&env, 1)).as_deref(),
         Some(HELD_SECURITY)
     );
+}
+
+/// A second crash, as the start settles the first: the lock comes before the line that says the
+/// change was made, so no start in between can leave a held file open and unsaid.
+#[test]
+fn a_crash_while_settling_a_crash_still_locks_the_held_file() {
+    type Cut = fn(&FakeSystem);
+    let cuts: [(&str, Cut); 2] = [
+        ("before the lock", |f| f.crash_before(Op::SetSecurity)),
+        ("after the lock", |f| f.crash_after(0)),
+    ];
+    for undoing in [false, true] {
+        for (what, cut) in cuts {
+            let env = Env::new();
+            let files = junk(&env, 1);
+            let mut engine = env.open();
+            let preview = engine.preview("Test", files);
+            if undoing {
+                engine.run(&preview, &mut yes).expect("batch runs");
+                env.fake.crash_before(Op::Move);
+                let undo = AssertUnwindSafe(|| engine.undo_batch(1, UndoOptions::default()));
+                assert!(catch_unwind(undo).is_err());
+                drop(engine);
+            } else {
+                env.fake.crash_after(1);
+                run_crashing(engine, &preview);
+            }
+            cut(&env.fake);
+            let start = AssertUnwindSafe(|| drop(env.reopen()));
+            assert!(catch_unwind(start).is_err(), "{what} {undoing}");
+            let (_engine, recovery) = env.reopen();
+            assert_eq!(recovery.found.len(), 1, "{what} {undoing}: still to settle");
+            assert_eq!(
+                env.fake.security(&held(&env, 1)).as_deref(),
+                Some(HELD_SECURITY),
+                "{what} {undoing}"
+            );
+        }
+    }
+}
+
+/// A file locked with one name can get another through a handle opened before: its own rights
+/// come back with it all the same.
+#[test]
+fn a_held_file_that_got_another_name_gets_its_rights_back() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let mut engine = env.open();
+    run(&mut engine, files);
+    let other = p(r"D:\Mine\same.txt");
+    env.fake.put_dir(&p(r"D:\Mine"));
+    env.fake.hard_link(&held(&env, 1), &other);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    for name in [p(r"D:\Junk\1.tmp"), other] {
+        assert_eq!(env.fake.security(&name).as_deref(), Some(PLAIN_SDDL));
+    }
 }
 
 /// Two names of one file share its rights: locking the held name would keep the owner from the
