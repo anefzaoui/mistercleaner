@@ -547,3 +547,16 @@ fn a_new_start_that_fails_puts_everything_back() {
         names_in(dir.path())
     );
 }
+
+/// A change made while the new file is being written, and the window closed at once: kept.
+#[test]
+fn a_change_during_a_new_start_is_kept_when_the_store_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    write_json(&dir.path().join(Settings::FILE), &newer_unfit("registry"));
+    let mut s = settings_at(dir.path());
+    s.start_fresh().unwrap();
+    s.get_mut().theme = Some("light".into());
+    drop(s);
+    let s = settings_at(dir.path());
+    assert_eq!(s.get().theme.as_deref(), Some("light"));
+}
