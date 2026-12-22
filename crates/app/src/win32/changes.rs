@@ -3266,6 +3266,14 @@ impl System for Win32System {
         set_file_sddl(&h, sddl)
     }
 
+    fn has_held_security(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        let held = super::Descriptor::of(mcl_changes::HELD_SECURITY)
+            .map_err(|e| io_error(&e, "the holding area's rule couldn't be read"))?;
+        // SAFETY: the descriptor just made, alive for the call.
+        let held = unsafe { sddl_of(held.0) }?;
+        Ok(self.file_security(path, expected)? == held)
+    }
+
     fn move_path(
         &mut self,
         from: &Path,
@@ -3302,6 +3310,24 @@ impl System for Win32System {
             delete_in(&h)?;
         }
         mark_deleted(&h)
+    }
+
+    fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        use windows_sys::Win32::Foundation::ERROR_DIR_NOT_EMPTY;
+        let parts = Parts::of(path)?;
+        let (h, kind) = open_doomed(|how| reach(&parts, how))?;
+        verify(&h, &parts, expected, false)?;
+        if kind != Kind::Folder {
+            return Err(invalid("not a folder"));
+        }
+        // Windows itself refuses while anything is in it.
+        mark_deleted(&h).map_err(|e| match e.code {
+            Some(code) if code == i64::from(ERROR_DIR_NOT_EMPTY) => SysError {
+                kind: ErrorKind::AlreadyExists,
+                ..e
+            },
+            _ => e,
+        })
     }
 
     fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
