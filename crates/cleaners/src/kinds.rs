@@ -18,8 +18,10 @@
 //!   nobody made or changed in the last day ([`SETTLED`]).
 //! - `loses: <sentence>`: the person loses something. Offered, never ticked by default; the
 //!   sentence says what goes, and Run Cleaner asks first.
-//! - `not offered: <reason>`: a way back to something the person made, or a security program's.
-//!   Never shown, never analyzed; the reason is for whoever reads the file.
+//! - `not offered: <reason>`: something the person made (saved games, recordings, replays,
+//!   exports, projects, notes, playlists, bookmarks), a way back to it, or a security program's.
+//!   A sentence saying it goes doesn't make it cleaning. Never shown, never analyzed; the reason
+//!   is for whoever reads the file.
 //!
 //! What nobody has sorted is never taken for safe: an option of a CleanerML file isn't offered
 //! (a test fails until it is sorted), and one of Winapp2's thousands of entries is a loss with a

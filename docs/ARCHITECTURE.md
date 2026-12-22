@@ -467,8 +467,8 @@ Each item has a kind (`kinds.rs`, #149), sorted by reading what it deletes, in
 | Kind | What it is | What Custom Clean does |
 |---|---|---|
 | safe | a cache, a log or a temporary file: it comes back by itself | offers it; the page may tick it by default. A line can add what is good to know (`Item::note`), and keep Analyze to files left alone for a day (`Item::min_age`, Windows' temporary files: one opened from a mail can be the only copy of what was typed in it) |
-| loses something | history, sign-ins, sessions, settings, recordings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
-| not offered | a way back to what the person made (bookmark backups, file history, unsaved documents), a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
+| loses something | history, sign-ins, sessions, settings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
+| not offered | what the person made (saved games, recordings, replays, exports, projects, notes, playlists, bookmarks), whatever a sentence could say about losing it; a way back to it (bookmark backups, file history, unsaved documents); a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
 
 What nobody has sorted is never taken for safe. A CleanerML option isn't offered until it is
 sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
