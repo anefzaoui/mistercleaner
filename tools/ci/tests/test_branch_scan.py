@@ -187,13 +187,14 @@ class BranchScan(unittest.TestCase):
     # Files a scan can lose.
 
     def test_a_renamed_file(self):
-        self.on_main({"old.rs": f"{PATH}\ntwo\nthree\nfour\n"})
+        rest = "".join(f"a line of the file, number {n}\n" for n in range(20))
+        self.on_main({"old.rs": f"{PATH}\n{rest}"})
         self.git("merge", "-q", "--ff-only", "main")
         self.git("mv", "old.rs", "new.rs")
         self.git("commit", "-q", "-m", "a step")
         self.passes("0 added line(s)")
-        planted = self.commit({"new.rs": None, "newer.rs": f"{PATH}\ntwo\nthree\nfour\n{SECRET}\n"})
-        self.finds(f"{planted[:12]}:newer.rs:5: GitHub token")
+        planted = self.commit({"new.rs": None, "newer.rs": f"{PATH}\n{rest}{SECRET}\n"})
+        self.finds(f"{planted[:12]}:newer.rs:22: GitHub token")
 
     def test_file_names_that_are_not_ascii_or_hold_a_space(self):
         planted = self.commit({"d\u00e9j\u00e0/\u6587.rs": f"{PATH}\n", "a b.rs": f"{PATH}\n"})
@@ -210,7 +211,7 @@ class BranchScan(unittest.TestCase):
         tree = self.git("mktree", input=f"100644 blob {blob}\t\"a\\\"b.rs\"\n")
         commit = self.git("commit-tree", "-p", "main", "-m", "a step", tree)
         self.git("update-ref", "refs/heads/topic", commit)
-        self.breaks("read 0 of 1 added line(s)")
+        self.breaks("read nothing of 1 added line(s)")
 
     def test_a_branch_that_only_deletes_passes(self):
         self.commit({"a.rs": None})
@@ -231,6 +232,11 @@ class BranchScan(unittest.TestCase):
         self.finds(f"{planted[:12]}:a b.rs:1: {KIND}")
         self.on_main({LIST: self.row(planted)})
         self.passes("1 finding(s): 1 accepted, 0 not")
+
+    def test_a_base_without_a_list_accepts_nothing(self):
+        planted = self.commit({"b.rs": f"{PATH}\n"})
+        self.on_main({LIST: None})
+        self.finds(f"{planted[:12]}:b.rs:1: {KIND}")
 
     def test_the_bases_other_rows_are_not_reported(self):
         self.on_main({LIST: self.row("0123456789" * 4)})
