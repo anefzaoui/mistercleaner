@@ -350,3 +350,17 @@ fn try_again_saves_the_change_that_failed() {
     assert!(!drawn.contains(NOT_KEPT), "{drawn}");
     assert_eq!(saved(&dir)["theme"], "dark");
 }
+
+/// A save that failed is tried once more as the window closes.
+#[test]
+fn a_failed_save_is_tried_again_at_the_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    w.click_on(theme_id(Choice::Dark));
+    w.until("said", |d| d.contains("couldn't be saved"));
+    std::fs::remove_file(&dir).unwrap();
+    w.close();
+    assert_eq!(saved(&dir)["theme"], "dark");
+}
