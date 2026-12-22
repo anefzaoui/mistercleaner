@@ -235,3 +235,45 @@ fn an_unknown_theme_or_section_is_left_in_the_file() {
     w.close();
     assert_eq!(saved(dir.path())["theme"], "contrast");
 }
+
+/// A newer version's settings: the window says so, the control shows that nothing is kept, and
+/// the way out keeps the old file and the choices in use.
+#[test]
+fn a_file_read_in_part_is_said_and_has_a_way_out() {
+    for by_keyboard in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let newer = br#"{ "version": 2, "theme": "dark", "language": ["de"] }"#;
+        std::fs::write(file(dir.path()), newer).unwrap();
+        let mut w = Window::open(dir.path(), OPTIONS);
+        assert_eq!(w.app.state.theme, Choice::Dark, "what can be read is used");
+        let drawn = w.drawn();
+        assert!(drawn.contains("newer version of Mister Cleaner"), "{drawn}");
+        assert!(drawn.contains("the old files are kept"), "{drawn}");
+        assert!(drawn.contains(NOT_KEPT), "{drawn}");
+        // A choice made meanwhile is used, and nothing is written.
+        w.click_on(theme_id(Choice::Light));
+        assert_eq!(std::fs::read(file(dir.path())).unwrap(), newer);
+
+        let way_out = button_id(Act::StartFresh.label());
+        if by_keyboard {
+            w.tab_to_and_press(way_out, Key::Enter);
+        } else {
+            w.click_on(way_out);
+        }
+        let drawn = w.until("started anew", |d| d.contains("started new settings"));
+        assert!(!drawn.contains(NOT_KEPT), "{drawn}");
+        assert!(!drawn.contains("newer version"), "{drawn}");
+        w.close();
+        assert_eq!(saved(dir.path())["theme"], "light");
+        let old: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".old-"))
+            .map(|e| std::fs::read(e.path()).unwrap())
+            .collect();
+        assert_eq!(old, [newer.to_vec()], "the old file is kept");
+        let mut w = Window::open(dir.path(), OPTIONS);
+        let drawn = w.drawn();
+        assert!(!drawn.contains("Close"), "no notice any more: {drawn}");
+    }
+}
