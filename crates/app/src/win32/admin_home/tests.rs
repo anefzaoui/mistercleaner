@@ -270,11 +270,13 @@ fn vm_the_accounts_programs_get_neither_in_nor_in_its_place() {
         ..old.clone()
     };
     Record::real().write(&names).unwrap();
-    let second = take().unwrap();
-    eprintln!("left: {:?}", second.refused());
-    assert_eq!(second.refused().unwrap().0, theirs);
-    let second = second.dir().to_owned();
+    let held = take().unwrap();
+    eprintln!("left: {:?}", held.refused());
+    assert_eq!(held.refused().unwrap().0, theirs);
+    let second = held.dir().to_owned();
     assert_ne!(second, theirs);
+    // Let go of, or it can't be removed below.
+    drop(held);
 
     // One whose rule was loosened since.
     set_rule(

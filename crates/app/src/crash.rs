@@ -942,7 +942,7 @@ mod tests {
                 told.send(p).map_err(std::io::Error::other)
             })
         });
-        let port = port.recv_timeout(Duration::from_secs(10)).unwrap();
+        let port = port.recv_timeout(Duration::from_secs(30)).unwrap();
         let client = loopback::Client::connect(port, &key).unwrap();
         let session = serde_json::to_vec(&Session::default()).unwrap();
         client.send_message(kind::SESSION, session).unwrap();

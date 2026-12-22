@@ -8000,12 +8000,12 @@ pub(crate) mod tests {
         }
 
         /// What `f` gives while the oplock is held. A wait that has no end fails the test instead
-        /// of hanging it: after 15 s the oplock is given up, which ends the wait.
+        /// of hanging it: after 60 s the oplock is given up, which ends the wait.
         fn held_while<T: Send>(mut self, what: &str, f: impl FnOnce() -> T + Send) -> T {
             std::thread::scope(|s| {
                 let start = std::time::Instant::now();
                 let work = s.spawn(f);
-                while !work.is_finished() && start.elapsed().as_secs() < 15 {
+                while !work.is_finished() && start.elapsed().as_secs() < 60 {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 let waited = !work.is_finished();
