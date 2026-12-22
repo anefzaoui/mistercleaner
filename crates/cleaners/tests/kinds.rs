@@ -228,6 +228,9 @@ fn ways_back_are_not_offered() {
         "winapp2/Trend Micro HijackThis Backups",
         "winapp2/Revo Uninstaller Backups",
         "winapp2/Technic Launcher Backups",
+        // Old versions of synced files are kept below the folder its logs are deleted from.
+        "winapp2/GoodSync",
+        "winapp2/Vortex",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -291,6 +294,12 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/BlueStacks",
         "winapp2/PCSX2",
         "winapp2/MonoSnap",
+        "cleanerml/heroes_of_the_storm/screenshots",
+        "cleanerml/simutrans/screenshot",
+        "cleanerml/simutrans/maps",
+        // Folders of a whole drive, found by a name a person may have given their own.
+        "winapp2/Python",
+        "winapp2/System Driver Installation Files",
         "winapp2/Mullvad VPN",
         "winapp2/Microsoft SQL Server",
         // Its passwords, and the keys of its mail program.
@@ -394,7 +403,12 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Star Citizen", "sign in"),
         ("winapp2/EVE Online", "chat"),
         ("winapp2/World of Warcraft", "chat"),
-        ("winapp2/Vortex", "Halo"),
+        ("winapp2/FreeFileSync", "syncs"),
+        ("winapp2/SyncBackFree", "syncs"),
+        ("winapp2/Syncovery", "syncs"),
+        ("winapp2/FastCopy", "copies"),
+        ("winapp2/Microsoft Robocopy GUI", "copies"),
+        ("winapp2/IObit Malware Fighter", "scans"),
         ("winapp2/4K Video Downloader", "downloaded"),
         ("winapp2/Honeyview", "bookmarks"),
         ("winapp2/Chocolatey", "zip"),
