@@ -128,7 +128,7 @@ fn the_rule_is_there_from_the_start_and_refuses_an_unelevated_thread() {
     let owners = if elevated {
         vec![WRITE_DAC, WRITE_OWNER]
     } else {
-        eprintln!("not elevated: the owner isn't checked");
+        not_checked("the rule's owner");
         Vec::new()
     };
     let rights = [
@@ -155,6 +155,16 @@ fn the_rule_is_there_from_the_start_and_refuses_an_unelevated_thread() {
     talks(started);
 }
 
+/// What only an elevated run checks wasn't here: said past the test harness, which shows to no one
+/// what a test that passed printed; and a failure in CI, which is to run elevated.
+fn not_checked(what: &str) {
+    let _ = std::io::stderr().write_all(format!("NOT CHECKED, not elevated: {what}\n").as_bytes());
+    assert!(
+        std::env::var_os("CI").is_none(),
+        "not checked in CI: {what}"
+    );
+}
+
 /// Who gets the rule: an elevated app's helper. One that isn't elevated starts its helper as ever,
 /// with the rule Windows gives any process.
 #[test]
@@ -179,7 +189,7 @@ fn only_an_elevated_app_sets_the_rule() {
     } else {
         // Making the administrators the owner is refused: the rule was asked for.
         assert!(start(&exe, &its_args(), true).is_err());
-        eprintln!("not elevated: an elevated app's start wasn't run");
+        not_checked("an elevated app's start");
     }
 }
 
