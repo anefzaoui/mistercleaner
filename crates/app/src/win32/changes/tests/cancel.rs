@@ -244,6 +244,53 @@ fn a_cancelled_point_that_cost_an_older_one_stays() {
     );
 }
 
+/// A slow read of the list isn't time gone by: its answer may date from its start. Only a look
+/// begun the settling time after the first one that showed the point ended counts, whichever of
+/// them is slow; else an older point deleted meanwhile is missed.
+#[test]
+fn a_slow_look_does_not_use_up_the_settling_time() {
+    let settle = Duration::from_secs(1);
+    // The look `slow` takes longer than the settling time; the third one answers `third`.
+    let run = |slow: usize, third: &[Point]| {
+        let own = (8, TEXT.to_owned());
+        let mut looks = 0;
+        let mut removed = Vec::new();
+        let answer = remove_when_made(
+            8,
+            TEXT,
+            &Older {
+                before: vec![6, 7],
+                seen: Some(vec![6, 7]),
+            },
+            || {
+                looks += 1;
+                if looks == slow {
+                    std::thread::sleep(settle + Duration::from_millis(200));
+                }
+                let mut points = if looks < 3 { older() } else { third.to_vec() };
+                points.push(own.clone());
+                Ok(points)
+            },
+            |n| {
+                removed.push(n);
+                0
+            },
+            Looks { wait: LONG, settle },
+            || {},
+        );
+        (answer, removed, looks)
+    };
+    let left = Helper::Left {
+        sequence: 8,
+        status: 0,
+    };
+    // The oldest is gone at the third look: ours stays.
+    assert_eq!(run(2, &older()[1..]), (left, Vec::new(), 3));
+    assert_eq!(run(1, &older()[1..]), (left, Vec::new(), 3));
+    // All still there at a look begun after the settling time: removed at that one.
+    assert_eq!(run(2, &older()), (Helper::Removed(8), vec![8], 3));
+}
+
 /// One point that can't be read makes the whole list an error: left out, it would pass for new.
 #[test]
 fn a_list_with_an_unreadable_point_is_an_error() {
