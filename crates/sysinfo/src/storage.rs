@@ -988,7 +988,7 @@ type Listed = (Option<Vec<DiskDevice>>, Option<Vec<(String, Vec<String>)>>);
 /// what again.
 pub struct Reader<P> {
     pub(crate) probe: P,
-    distrust: Distrust,
+    pub(crate) distrust: Distrust,
     me: u64,
     windows: Option<String>,
     list: Slot<Listed>,

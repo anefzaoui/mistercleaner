@@ -340,9 +340,41 @@ fn spinner(size: u64) -> Vec<(Ask, Vec<u8>)> {
 
 const GB: u64 = 1 << 30;
 
+/// How long a test waits for what has to come: only a hang takes this long, however busy the
+/// machine is.
+const HANG: Duration = Duration::from_secs(60);
+
+/// Waits for what other threads do.
+#[track_caller]
+fn until(what: &str, ok: impl Fn() -> bool) {
+    let end = Instant::now() + HANG;
+    while !ok() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Samples at `now` until `ok`: for a question that hangs, so that not every answer comes.
+#[track_caller]
+fn sample_until(
+    r: &mut Reader<Fake>,
+    now: Duration,
+    what: &str,
+    ok: impl Fn(&Snapshot) -> bool,
+) -> Snapshot {
+    let end = Instant::now() + HANG;
+    loop {
+        let s = r.sample(now, Depth::Page);
+        if ok(&s) {
+            return s;
+        }
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+    }
+}
+
 /// Samples at `now` until every answer came.
 fn settle(r: &mut Reader<Fake>, now: Duration, a: Option<&[Activity]>) -> Snapshot {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + HANG;
     r.probe.with(|w| w.work = a.map(<[_]>::to_vec));
     loop {
         let s = r.sample(now, Depth::Page);
@@ -975,11 +1007,14 @@ fn a_drive_that_hangs_holds_nothing_back() {
     let hung = ("disk1".to_string(), Ask::Geometry);
     f.with(|w| w.hangs = Some(hung.clone()));
     let mut r = Reader::new(f.clone(), Distrust::default());
-    let mut last = r.sample(Duration::ZERO, Depth::Page);
+    let page_of = |s: &Snapshot| text(&storage_page::page(Got::Read(s)));
+    let mut last = sample_until(&mut r, Duration::ZERO, "drive 0", |s| {
+        page_of(s).contains("Drive 0: ACME NV1 1TB") && f.count("Geometry disk1") == 1
+    });
     for t in 1..=12 {
         last = r.sample(Duration::from_secs(t), Depth::Page);
     }
-    let t = text(&storage_page::page(Got::Read(&last)));
+    let t = page_of(&last);
     has(&t, "Drive 0: ACME NV1 1TB");
     has(&t, "Windows' name 1: didn't answer in time");
     assert_eq!(f.count("Geometry disk1"), 1);
@@ -1221,7 +1256,10 @@ fn no_volume_is_asked_before_the_drives_answer() {
     f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
     f.with(|w| w.hangs = Some(("disk0".into(), Ask::Layout)));
     let mut r = Reader::new(f.clone(), Distrust::default());
-    for t in 0..12 {
+    sample_until(&mut r, Duration::ZERO, "the question that hangs", |_| {
+        f.count("Layout disk0") == 1
+    });
+    for t in 1..12 {
         r.sample(Duration::from_secs(t), Depth::Page);
     }
     f.with(|w| w.hangs = None);
@@ -1239,9 +1277,10 @@ fn a_question_still_out_is_remembered_by_the_next_visit() {
     let distrust = Distrust::default();
     for _ in 0..5 {
         let mut r = Reader::new(f.clone(), distrust.clone());
-        for t in 0..2 {
-            r.sample(Duration::from_secs(t), Depth::Page);
-        }
+        sample_until(&mut r, Duration::ZERO, "the question that hangs", |s| {
+            s.drives.is_ok() && f.count("Geometry disk1") == 1
+        });
+        r.sample(Duration::from_secs(1), Depth::Page);
     }
     let to = |d: &str| {
         f.asked()
@@ -1420,21 +1459,26 @@ fn a_late_answer_to_a_closed_page_is_a_failure() {
             continue;
         }
         let mut r = Reader::new(f.clone(), distrust.clone());
-        r.sample(Duration::ZERO, Depth::Page);
+        sample_until(&mut r, Duration::ZERO, "the question that hangs", |_| {
+            f.count("Geometry disk1") == 1
+        });
         drop(r);
         let mut r = Reader::new(f.clone(), distrust);
-        let s = r.sample(Duration::ZERO, Depth::Page);
-        has(
-            &text(&storage_page::page(Got::Read(&s))),
-            "not asked: the drive still owes an earlier answer",
+        sample_until(
+            &mut r,
+            Duration::ZERO,
+            "the drive that owes an answer",
+            |s| {
+                text(&storage_page::page(Got::Read(s)))
+                    .contains("not asked: the drive still owes an earlier answer")
+            },
         );
         f.with(|w| w.hangs = None);
         // The old page's thread goes on to the end of its read.
-        let end = Instant::now() + Duration::from_secs(10);
-        while f.count(&format!("{TEMPERATURE:?}")) == 0 {
-            assert!(Instant::now() < end);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        until("the end of its read", || {
+            f.count(&format!("{TEMPERATURE:?}")) > 0
+        });
+        let end = Instant::now() + HANG;
         let mut n = 0;
         let s = loop {
             let s = settle(&mut r, Duration::from_secs(n), None);
@@ -1659,8 +1703,12 @@ fn a_volume_whose_drive_came_back_under_another_path_is_read_again() {
             let now_on = extents_bytes(&[(7, 101 << 20, GB)]);
             w.answers.insert((c, Ask::Extents), Ok(now_on));
         });
-        settle(&mut r, Duration::from_secs(10), None);
-        let s = settle(&mut r, Duration::from_secs(11), None);
+        // With the next list at the latest: when a question to the old drive is still out as the
+        // first one comes, the volume isn't looked for yet.
+        for t in [10, 16] {
+            settle(&mut r, Duration::from_secs(t), None);
+        }
+        let s = settle(&mut r, Duration::from_secs(17), None);
         let v = section(&storage_page::page(Got::Read(&s)), "Volume C:");
         if failed {
             has(&v, "Size: not asked again: the drive failed");
@@ -1682,8 +1730,11 @@ fn a_volume_still_being_asked_is_not_looked_for_again() {
     let mut r = Reader::new(f.clone(), Distrust::default());
     settle(&mut r, Duration::ZERO, None);
     let c = r"\\?\Volume{c}".to_string();
+    let extents = f.count("Extents");
     f.with(|w| w.hangs = Some((c, Ask::Extents)));
-    r.sample(Duration::from_secs(30), Depth::Page);
+    sample_until(&mut r, Duration::from_secs(30), "the question", |_| {
+        f.count("Extents") > extents
+    });
     let asked = to_volumes(&f).len();
     f.with(|w| w.disks = Some(Vec::new()));
     f.drive(7, nvme(500 * GB));
@@ -1806,22 +1857,24 @@ fn a_volume_asked_while_its_drive_came_back_is_read_later() {
     let mut r = Reader::new(f.clone(), distrust.clone());
     settle(&mut r, Duration::ZERO, None);
     let c = r"\\?\Volume{c}".to_string();
+    let extents = f.count("Extents");
     f.with(|w| w.hangs = Some((c.clone(), Ask::Extents)));
-    r.sample(Duration::from_secs(30), Depth::Page);
+    sample_until(&mut r, Duration::from_secs(30), "the question", |_| {
+        f.count("Extents") > extents
+    });
     f.with(|w| w.disks = Some(Vec::new()));
     f.drive(7, nvme(500 * GB));
     f.with(|w| {
         let now_on = extents_bytes(&[(7, 101 << 20, GB)]);
         w.answers.insert((c, Ask::Extents), Ok(now_on));
     });
-    r.sample(Duration::from_secs(35), Depth::Page);
+    sample_until(&mut r, Duration::from_secs(35), "the new list", |s| {
+        let new = |d: &Drive| d.device.path == "disk7";
+        s.drives.as_ref().is_ok_and(|d| d.iter().any(new))
+    });
     f.with(|w| w.hangs = None);
     // Its thread answers in its own time.
-    let end = Instant::now() + Duration::from_secs(20);
-    while distrust.any_out() {
-        assert!(Instant::now() < end, "the question never came back");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    until("the question's answer", || !distrust.any_out());
     for t in [36, 42] {
         settle(&mut r, Duration::from_secs(t), None);
     }
@@ -1872,15 +1925,19 @@ fn a_slow_list_is_no_failure() {
         w.answers.insert((ram, Ask::Extents), Err(1));
     });
     let limit = Duration::from_secs(1);
-    let distrust = Distrust::with_limit(limit);
+    let distrust = Distrust::default();
     let mut first = Reader::new(f.clone(), distrust.clone());
-    first.sample(Duration::ZERO, Depth::Page);
+    sample_until(&mut first, Duration::ZERO, "the list", |_| {
+        f.0.lock().unwrap().listed == 1
+    });
     let mut r = Reader::new(f.clone(), distrust.clone());
     let says = |s: &Snapshot, why: &str| {
         let t = text(&storage_page::page(Got::Read(s)));
         has(&t, &format!("Drives: {why}"));
     };
     says(&r.sample(Duration::ZERO, Depth::Page), "reading...");
+    // Too late from here on, by a limit short enough to wait for.
+    (first.distrust, r.distrust) = (distrust.with(limit), distrust.with(limit));
     std::thread::sleep(limit);
     says(
         &first.sample(LIMIT, Depth::Page),
@@ -1892,8 +1949,10 @@ fn a_slow_list_is_no_failure() {
     );
     assert_eq!(f.0.lock().unwrap().listed, 1, "asked while still out");
     drop(first);
+    // From here on the drives answer, on a busy machine perhaps later than that short limit.
+    r.distrust = distrust.with(LIMIT);
     f.with(|w| w.list_hangs = false);
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + HANG;
     let mut t = 11;
     let s = loop {
         let s = settle(&mut r, Duration::from_secs(t), None);
@@ -1935,8 +1994,9 @@ fn a_late_list_is_followed_by_a_pause() {
     settle(&mut r, Duration::ZERO, None);
     let listed = || f.0.lock().unwrap().listed;
     f.with(|w| w.list_hangs = true);
-    r.sample(Duration::from_secs(5), Depth::Page);
-    assert_eq!(listed(), 2);
+    sample_until(&mut r, Duration::from_secs(5), "the second list", |_| {
+        listed() == 2
+    });
     f.with(|w| w.list_hangs = false);
     for t in 17..22 {
         settle(&mut r, Duration::from_secs(t), None);
@@ -2035,8 +2095,13 @@ fn the_counters_wait_while_a_question_is_out() {
     let mut r = Reader::new(f.clone(), Distrust::default());
     settle(&mut r, Duration::ZERO, None);
     assert_eq!(f.count("counters"), 1);
+    let temperature = format!("{TEMPERATURE:?} disk0");
+    let asked = f.count(&temperature);
     f.with(|w| w.hangs = Some(("disk0".into(), TEMPERATURE)));
-    for t in 5..9 {
+    sample_until(&mut r, Duration::from_secs(5), "the question", |_| {
+        f.count(&temperature) > asked
+    });
+    for t in 6..9 {
         r.sample(Duration::from_secs(t), Depth::Page);
     }
     assert_eq!(f.count("counters"), 1, "read while a question was out");
@@ -2053,7 +2118,9 @@ fn no_drive_is_asked_while_the_counters_are_read() {
     let mut r = Reader::new(f.clone(), Distrust::default());
     settle(&mut r, Duration::ZERO, None);
     f.with(|w| w.counters_hang = true);
-    r.sample(Duration::from_secs(1), Depth::Page);
+    sample_until(&mut r, Duration::from_secs(1), "the counters", |_| {
+        f.count("counters") == 2
+    });
     let asked = f.sent(0).len();
     for t in [5, 6] {
         r.sample(Duration::from_secs(t), Depth::Page);
@@ -2151,8 +2218,12 @@ fn a_question_that_hangs_is_in_the_log() {
     f.drive(0, nvme(500 * GB));
     f.with(|w| w.hangs = Some(("disk0".into(), Ask::Layout)));
     let limit = Duration::from_secs(1);
-    let mut r = Reader::new(f.clone(), Distrust::with_limit(limit));
-    r.sample(Duration::ZERO, Depth::Page);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    sample_until(&mut r, Duration::ZERO, "the question that hangs", |_| {
+        f.count("Layout disk0") == 1
+    });
+    // Too late from here on, by a limit short enough to wait for.
+    r.distrust = r.distrust.with(limit);
     std::thread::sleep(limit);
     for t in 1..4 {
         r.sample(Duration::from_secs(t), Depth::Page);
