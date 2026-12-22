@@ -527,3 +527,27 @@ Microsoft PowerToys = loses: You may be signed out of the web pages inside this 
 Microsoft PowerToys File Locksmith = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Microsoft PowerToys PowerRename = loses: PowerRename forgets the last names you searched for and replaced.
 Microsoft PowerToys Run = loses: PowerToys Run forgets what you searched for.
+
+# Office programs and PDF readers.
+[winapp2]
+Evernote = safe
+Notion = safe
+PDF24 Creator = safe
+Slim PDF Reader = safe
+Soda PDF = safe
+SumatraPDF = safe
+CutePDF Writer = loses: CutePDF forgets the last file name and title you used.
+DjVuReader = loses: DjVuReader forgets the files you opened last.
+Foxit PDF Editor = loses: The files you opened last go, and what you typed in forms is no longer suggested.
+Foxit PhantomPDF = loses: The files you opened last go, and what you typed in forms is no longer suggested.
+Foxit Reader = loses: Foxit Reader forgets the files you opened last and where you were in them.
+Infix PDF Editor = loses: Infix forgets the last file you opened and what you searched for.
+Master PDF Editor = loses: Master PDF Editor forgets recent files, and those you pinned.
+Microsoft Outlook = loses: Outlook forgets places and searches you used, and settings in its profile may go.
+Microsoft Project 2010 = loses: Project forgets the plans and templates you used last.
+Microsoft Visio = loses: Visio forgets the drawings and templates you used last.
+Nitro PDF Reader = loses: Nitro forgets the files you opened last.
+OpenOffice.org = loses: OpenOffice's settings go, with the documents you opened last.
+PDF-XChange = loses: PDF-XChange forgets the files you opened last.
+PDFCreator = loses: The list of the documents you made with PDFCreator goes.
+PDFsam = loses: Installers PDFsam keeps go; repairing it may need them again.

@@ -979,7 +979,6 @@ CursorFX
 CustomFolder
 CuteFTP
 CuteHTML 2.3
-CutePDF Writer
 Cyber Privacy Suite
 CyberLink
 CyberLink AudioDirector
@@ -1103,7 +1102,6 @@ DisplayFusion
 DivFix++
 DivX
 Dj MixStation
-DjVuReader
 DocX Viewer
 DoctorWeb
 DocuCom PDF
@@ -1278,7 +1276,6 @@ EuroSYSTEMS SmartCut Pro
 Eusing Cleaner
 Eusing Free Registry Cleaner
 Eusing Launcher
-Evernote
 Everyday Genius: SquareLogic
 Everything
 Evince Document Viewer
@@ -1390,9 +1387,6 @@ Fotoboeken
 Fotoworks XL
 Found: Free to Play
 Fox Digital Copy
-Foxit PDF Editor
-Foxit PhantomPDF
-Foxit Reader
 Fractal: Make Blooms Not War
 Franzis CutOut
 Fre:ac
@@ -1664,7 +1658,6 @@ Immersity
 Immunet
 Imperator Rome
 Infinity Engine
-Infix PDF Editor
 Infonautics File Date Corrector
 InfraRecorder
 Ingit MapGPS
@@ -1935,7 +1928,6 @@ ManyCam
 Marine Sharpshooter 3
 Mass Effect
 MassTube
-Master PDF Editor
 Mavis Beacon
 Max Recorder
 Maxprog iCash
@@ -2030,13 +2022,11 @@ Microsoft NuGet Package Cache
 Microsoft Office Unsaved Files
 Microsoft OneDrive
 Microsoft Orca
-Microsoft Outlook
 Microsoft Paint 3D
 Microsoft People
 Microsoft Phone Link
 Microsoft Power Automate
 Microsoft Print 3D
-Microsoft Project 2010
 Microsoft SQL Server
 Microsoft Small Basic
 Microsoft Solitaire Collection
@@ -2050,7 +2040,6 @@ Microsoft Tips
 Microsoft To Do
 Microsoft Ultimate Word Games
 Microsoft VS Code
-Microsoft Visio
 Microsoft Visual Studio Installation Packages
 Microsoft Whiteboard
 Microsoft Works Suite 2006
@@ -2248,7 +2237,6 @@ Nikon ViewNX 2 Pic Viewer
 NirSoft AddrView
 NirSoft RegScanner
 NirSoft RegistryChangesView
-Nitro PDF Reader
 Nitrous Backups
 No-IP DUC
 NoBot
@@ -2304,7 +2292,6 @@ Norton Utilities
 Notepad++
 Notepad++ - Backups & Unsaved Files
 Notepad++ - Session
-Notion
 NowSmart Cut
 Nox
 Npcap Loopback Adapter
@@ -2340,7 +2327,6 @@ Open-Shell
 OpenCloner Blue-Cloner
 OpenDNS Updater
 OpenFire
-OpenOffice.org
 OpenRA
 OpenRGB
 OpenShot
@@ -2369,12 +2355,8 @@ PDF Annotator
 PDF Architect
 PDF Editor 4
 PDF Explorer
-PDF-XChange
-PDF24 Creator
-PDFCreator
 PDFStreamDumper
 PDFill PDF Tools
-PDFsam
 PE Module Explorer
 PKZip
 PPTX Repair Kit
@@ -2867,7 +2849,6 @@ Sleipnir Telemetry
 Sleipnir Web Browsing History
 Sleipnir Web Browsing Session Backups
 Slender: The Arrival
-Slim PDF Reader
 Smart Explorer
 Smart Install Maker
 Smart PDF Creator Pro
@@ -2883,7 +2864,6 @@ Snuggle Truck
 Sobees
 Sobolsoft Remove Metadata In Multiple Files Software
 SocialFolders
-Soda PDF
 Soda Player
 Soft Organizer
 SoftCDN YouTube Downloader
@@ -2984,7 +2964,6 @@ StudioLine Photo Basic
 SubiT
 Sublime Text Session
 Success Story
-SumatraPDF
 Sundered
 SuniSoft Registry Clean Expert
 SuperEasy Software Driver Updater
