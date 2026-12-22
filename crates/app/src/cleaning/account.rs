@@ -933,6 +933,23 @@ mod tests {
         );
     }
 
+    /// A link in a test profile that leads out of it isn't followed: the folder is left out, as an
+    /// account's own is.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_out_of_a_test_profile_is_left_out() {
+        use crate::win32::tests::junction;
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        let local = root.join(r"Users\tester\AppData\Local");
+        std::fs::create_dir_all(&local).unwrap();
+        junction(&local.join("Temp"), elsewhere.path());
+        let account = Account::of_test_profile(&root, protect(&root.join("Mister Cleaner")));
+        assert_eq!(account.left_out, ["Temp"]);
+        assert!(account.env.get("Temp").unwrap_or_default().is_empty());
+    }
+
     /// With a test profile, no definition leads to a folder outside it: the machine's folders are
     /// made up too, whatever Windows says of the real ones, and the registry is its list.
     #[test]
