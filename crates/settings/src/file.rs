@@ -438,3 +438,47 @@ pub(crate) fn write(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<bool>
     disk.last = Some(bytes.to_vec());
     Ok(true)
 }
+
+/// Write `bytes` as a new file at `p` in place of one that is never saved over
+/// ([`LoadReport::read_only`]): the old file and its backups are renamed first, to
+/// `<name>.old-<unix time>[.gen<n>].bak`, and saves work from then on. The names they have now. All
+/// or nothing: when one can't be renamed, or the new file can't be written, what was renamed gets
+/// its name back and nothing is saved over, as before.
+pub(crate) fn start_fresh(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<Vec<PathBuf>> {
+    let stamp = now_stamp();
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    // The file last: until it is renamed, a run cut short here still finds it.
+    let backups = generations(p).into_iter().enumerate().rev();
+    let files = backups
+        .map(|(n, g)| (g, Some(n)))
+        .chain([(p.to_path_buf(), None)]);
+    let mut done = Ok(());
+    for (from, generation) in files {
+        let to = free_name(p, "old", stamp, generation);
+        done = match craft_atomic::retry_rename(READ_RETRY, || std::fs::rename(&from, &to)) {
+            Ok(()) => {
+                moved.push((from, to));
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        };
+        if done.is_err() {
+            break;
+        }
+    }
+    if done.is_ok() {
+        (disk.read_only, disk.last, disk.first_gen) = (false, None, None);
+        done = write(p, bytes, disk).map(drop);
+    }
+    if let Err(e) = done {
+        disk.read_only = true;
+        for (from, to) in moved.iter().rev() {
+            if let Err(e) = std::fs::rename(to, from) {
+                tracing::warn!("settings: {} keeps its new name ({e})", to.display());
+            }
+        }
+        return Err(e);
+    }
+    Ok(moved.into_iter().rev().map(|(_, to)| to).collect())
+}
