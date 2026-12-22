@@ -10,7 +10,8 @@ folder).
 - **Size.** 6 px above and below its content, which is the text (Tahoma 11 px, a line every 14 px)
   or its two buttons' height, 48 px, if that is more. At most five lines, 82 px in all: what the
   default window has over the reference screen, so no page is cut off. A longer text ends by saying
-  that the log has the rest.
+  that the log has the rest. What the first button does is said on a line of its own under the
+  text, and is never cut off.
 - **Buttons.** At the right, 156 x 22 px, 4 px apart: what can be done about it in the action
   colour, if anything, then Close.
 - **Colours.** The accent's light tint (`tint`), the theme's text, a 1 px line below in the border
