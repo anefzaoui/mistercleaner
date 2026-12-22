@@ -6419,6 +6419,52 @@ pub mod icon {
             looks_like_an_icon(&stock_large_icon(SIID_RECYCLER).unwrap(), 32);
         }
 
+        /// The shell's first icons in a process, asked for on eight threads at once: each thread
+        /// gets its icon (#154). In a process of its own (this test started again), since only
+        /// the first request of a process makes the shell's lists.
+        #[test]
+        fn the_first_icons_asked_for_at_once_all_come() {
+            use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+            const CHILD: &str = "MCL_TEST_FIRST_ICONS";
+            const ME: &str = "win32::icon::tests::the_first_icons_asked_for_at_once_all_come";
+            if std::env::var_os(CHILD).is_none() {
+                let out = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([ME, "--exact", "--nocapture"])
+                    .env(CHILD, "1")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(
+                    out.status.success() && said.contains("8 of 8 icons"),
+                    "{said}{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                return;
+            }
+            let together = std::sync::Barrier::new(8);
+            let got: Vec<(usize, bool)> = std::thread::scope(|s| {
+                let asked: Vec<_> = (0..8)
+                    .map(|i| {
+                        let together = &together;
+                        s.spawn(move || {
+                            together.wait();
+                            let icon = match i % 2 {
+                                0 => stock_large_icon(SIID_RECYCLER),
+                                _ => shell_large_icon(&notepad()),
+                            };
+                            (i, icon.is_some())
+                        })
+                    })
+                    .collect();
+                asked.into_iter().map(|t| t.join().unwrap()).collect()
+            });
+            let came = got.iter().filter(|(_, ok)| *ok).count();
+            println!("{came} of 8 icons: {got:?} (even: the Recycle Bin's, odd: notepad's)");
+            assert_eq!(came, 8);
+        }
+
         #[test]
         fn the_stock_numbers_appicons_uses_are_windows_own() {
             use crate::appicons::Stock;
