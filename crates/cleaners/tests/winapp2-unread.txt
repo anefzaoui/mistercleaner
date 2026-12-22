@@ -212,7 +212,6 @@ Ability Office PhotoPaint
 Ability Office Presentation
 Ability Office Spreadsheet
 Ability Office Write
-Ableton Live
 AbsoluteFTP
 Abvent Artlantis
 Abyssmedia Quick Batch File Compiler
@@ -1140,7 +1139,6 @@ DriverGenius
 DriverMax
 DriverPack Solution
 DriverRadarPro
-Dropbox
 DuckDuckGo Autofill Data & Search Engine Preferences
 DuckDuckGo Autoplay Preferences
 DuckDuckGo Bookmark Backups
@@ -1520,7 +1518,6 @@ Goodix Fingerprint Driver
 Google App
 Google Apps Sync
 Google Chrome Storage Quota Manager
-Google Drive
 Google Earth
 Google Quick Share
 Google Updater
@@ -1727,7 +1724,6 @@ Iridium Telemetry
 Iridium Web Browsing History
 IsoBuster
 It Takes Two
-JDownloader
 JDownloader Backups
 JOSM
 JRecoverer Software
@@ -1763,7 +1759,6 @@ Jet Downloader
 JetBrains dotPeek v1.1
 Jetbrains IntelliJ IDEA
 Jetbrains Pycharm
-Jetbrains WebStorm
 Jetico Personal Firewall
 Jitsi
 Jitsi Chat/File History
@@ -1843,7 +1838,6 @@ Lexmark Inkjet
 Lexmark Photo Editor
 Lexware
 LibreCAD
-LibreOffice
 LibreWolf Autocomplete History
 LibreWolf Autofill Data
 LibreWolf Bookmark Backups
@@ -2040,7 +2034,6 @@ Microsoft Mobile Plans
 Microsoft Movies & TV
 Microsoft News
 Microsoft NuGet Package Cache
-Microsoft Office
 Microsoft Office Unsaved Files
 Microsoft OneDrive
 Microsoft Orca
@@ -2097,7 +2090,6 @@ Microsoft To Do
 Microsoft Ultimate Word Games
 Microsoft VS Code
 Microsoft Visio
-Microsoft Visual Studio Backups
 Microsoft Visual Studio Installation Packages
 Microsoft Web Platform Installer
 Microsoft Whiteboard
@@ -2374,7 +2366,6 @@ OcenAudio
 Oculus
 Off-Road Drive
 Office Password Recovery
-Okular
 OmniTracker
 One More Multiverse
 OneSafe PC Cleaner
@@ -2425,7 +2416,6 @@ PDFStreamDumper
 PDFill PDF Tools
 PDFsam
 PE Module Explorer
-PHPStorm
 PKZip
 PPTX Repair Kit
 PS3 Media Server
@@ -2523,7 +2513,6 @@ Porcunipine
 PortForward.com PortChecker
 PortScan & Stuff
 Portfolio Performance
-PostBox
 Postman
 PotPlayer
 PowerENGAGE
@@ -3033,7 +3022,6 @@ Stremio
 Stronghold Crusader
 StudioLine Photo Basic
 SubiT
-Sublime Text Backups
 Sublime Text Session
 Success Story
 SumatraPDF
@@ -3301,7 +3289,6 @@ Ulaa Telemetry
 Ulaa Web Browsing History
 UltraCompare
 UltraDefrag
-UltraEdit
 UltraISO
 Ultratron
 UnHackMe
@@ -3473,7 +3460,6 @@ Windows Game Statistics
 Windows Get Help
 Windows Grep
 Windows Image Acquisition
-Windows Installer
 Windows Language Libraries
 Windows Lock Screen
 Windows Mail
@@ -3486,9 +3472,7 @@ Windows Package Manager
 Windows Password Reset Audit
 Windows Photo Gallery
 Windows Photo Viewer
-Windows Photos
 Windows Power Efficiency Diagnostics
-Windows PowerShell
 Windows Printing
 Windows Program Compatibility Assistant
 Windows Recent Wallpaper Locations
@@ -3501,7 +3485,6 @@ Windows Settings
 Windows Shell - Folder/Dialog Box View Settings
 Windows Shell - Theme Colors History
 Windows Signature Verification
-Windows Snipping Tool
 Windows Start Menu
 Windows System Assessment Tool
 Windows Task Scheduler
@@ -3613,7 +3596,6 @@ ZipGenius
 ZoneAlarm Internet
 ZoneIDTrimmer
 Zoner Photo Studio
-Zoom
 Zoosk
 Zynga Games
 aTube Catcher
@@ -3661,7 +3643,6 @@ jv16 PowerTools
 jv16 PowerTools Backups
 jv16 RegCleaner
 mIRC Chat Logs
-mRemoteNG
 mpv
 nLite
 nProtect Online Security

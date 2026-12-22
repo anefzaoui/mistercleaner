@@ -434,3 +434,25 @@ Mozilla Firefox Saved Usernames & Passwords = loses: Every password saved in the
 Mozilla Firefox Website Permissions = loses: The permissions and the zoom you chose for each website go.
 Mozilla Firefox Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
 Mozilla Firefox Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Not to be offered: the only copy of something a person made, or the way back to it.
+[winapp2]
+Ableton Live = not offered: what Live brings back an unsaved song from after a crash.
+Dropbox = not offered: copies of files deleted lately, and files on their way to Dropbox.
+Google Drive = not offered: files that aren't uploaded yet, which are only in this cache.
+JDownloader = not offered: finished downloads, in the program's own folder.
+Jetbrains WebStorm = not offered: the editor's local history, the way back to earlier versions of a file.
+LibreOffice = not offered: the backup copies LibreOffice makes of documents.
+Microsoft Office = not offered: templates, building blocks and dictionaries the person made, and notes not synced yet.
+Microsoft Visual Studio Backups = not offered: the copies Visual Studio makes of files being edited.
+mRemoteNG = not offered: the copies of the list of connections the person made.
+Okular = not offered: notes and marks made in documents, which older versions keep there and not in the document.
+PHPStorm = not offered: the editor's local history, the way back to earlier versions of a file.
+PostBox = not offered: a mail folder whose name ends in .log is a file with that name.
+Sublime Text Backups = not offered: the copies of files from before they were saved.
+UltraEdit = not offered: the copies UltraEdit brings back unsaved files from.
+Windows Installer = not offered: what Windows Installer needs to undo an installation that stopped halfway.
+Windows Photos = not offered: the app's database, with the albums the person made.
+Windows PowerShell = not offered: scripts that were never saved, which the script editor keeps for after a crash.
+Windows Snipping Tool = not offered: snips that were never saved.
+Zoom = not offered: the newest changes of Zoom's databases, which hold conversations.
