@@ -132,8 +132,8 @@ brings the window forward, a plain launch brings it forward, `/exit` closes it. 
 run with `MCL_NO_FOREGROUND=1` never take the foreground.
 
 When the window can't be made (OpenGL older than 2.0, another error of eframe's, or a panic before
-the window is up), the crash monitor is let go without a report and a plain Windows message says
-what happened and what to do (`nowindow.rs`). Until it is closed this copy keeps the lock and its
+the window is up), the crash monitor is told there is nothing to report and a plain Windows message
+says what happened and what to do (`nowindow.rs`). Until it is closed this copy keeps the lock and its
 channel: another launch brings the message forward, `/exit` closes it. The program then ends with
 exit code 1. A test copy (`MCL_NO_FOREGROUND=1`) only logs the message.
 
