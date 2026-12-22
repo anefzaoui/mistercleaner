@@ -302,6 +302,8 @@ da64fa53fabd6f68 cleanerml/teracopy/lastdir
 b5bfdaea7477e9a8 cleanerml/textsrch/startupdir
 6c789c8cc6edc8dc cleanerml/virtualdub/filespec
 e807192c2309fb04 cleanerml/virtualdub/mru
+a1ac88641ef2a2f3 winapp2/.NET Framework
+80034153f0e35af1 winapp2/.NET Platform
 28f0a97834ac3d8b winapp2/1Browser Web Browsing Cookies
 fe5bdf0c86253f1d winapp2/1Browser Web Browsing Session
 3c7fd187fdf0cb6f winapp2/1Browser Web Storage
@@ -483,6 +485,8 @@ fd6eb96e15c0fd2f winapp2/Media Player Classic
 705744972eb4bb50 winapp2/Mercury Web Browsing Session
 a3edc34627f46b79 winapp2/Mercury Web Storage
 edfae688a42e720b winapp2/Microsoft Bing Wallpapers
+a8a991e6cd12e4e7 winapp2/Microsoft Copilot
+f52b8027c90d53cc winapp2/Microsoft DirectX Shader Cache
 5f9800e47e325c90 winapp2/Microsoft Edge Autofill Data & Search Engine Preferences
 89b2c76b92aa4a58 winapp2/Microsoft Edge Autoplay Preferences
 5db1cf8475c09764 winapp2/Microsoft Edge Bookmark Backups
@@ -504,13 +508,19 @@ b16ef6503aa80216 winapp2/Microsoft Edge Telemetry
 795fa90f808835ed winapp2/Microsoft Edge Web Browsing History
 b8cf7eeb456bc6bb winapp2/Microsoft Edge Web Browsing Session
 26fca9326ce528a3 winapp2/Microsoft Edge Web Storage
+02f8af23a71454dd winapp2/Microsoft HTML Help
+b7cda903fb92fa09 winapp2/Microsoft Management Console
 cccb85f433d1d7aa winapp2/Microsoft Mouse and Keyboard Center
+192d64be162c53a6 winapp2/Microsoft News
 68b35aed0123eef2 winapp2/Microsoft Office
 7b73611d7e2794f1 winapp2/Microsoft OneNote
 032d571bd51e23e8 winapp2/Microsoft Outlook For Windows
 bf41ede69c013484 winapp2/Microsoft PC Manager
+83d867b91b6472c9 winapp2/Microsoft PlayReady
+368861d787618490 winapp2/Microsoft Robocopy GUI
 5aa65878f8d4e9ce winapp2/Microsoft Visual Studio
 db1c0f4dfd397547 winapp2/Microsoft Visual Studio Backups
+6d74c7d221f59967 winapp2/Microsoft Web Platform Installer
 798f9e757781185a winapp2/Midori Telemetry
 16906e2c6be3dd67 winapp2/Midori Web Browsing Cookies
 8fb8c83768966f44 winapp2/Midori Web Browsing Session
@@ -633,6 +643,7 @@ a74b1496dde4b07f winapp2/SuperMP3Download
 7aeb604af0116d8b winapp2/Supermium Web Browsing Cookies
 48b10693bdf2bae9 winapp2/Supermium Web Browsing Session
 617820009775e3a5 winapp2/Supermium Web Storage
+e489e0ddc42db233 winapp2/System Driver Installation Files
 adb27ab207905d4e winapp2/Thorium Web Browsing Cookies
 1485415b75a22a15 winapp2/Thorium Web Browsing Session
 280c060bee73c783 winapp2/Thorium Web Storage
@@ -682,21 +693,45 @@ eca431055d6a4fd7 winapp2/Wavebox Web Browsing Cookies
 1609e8165baea421 winapp2/Wavebox Web Storage
 ba713c8b90bf660a winapp2/WinExt Registry Fixer
 816419a7445ea29f winapp2/Windows Activity History
+e9cf3030354f03f5 winapp2/Windows AutoPlay Devices
+20d65fd9fb94ce1a winapp2/Windows CD Burning Queue
+ce5a8b23f0b7ada6 winapp2/Windows Cryptographic Services
+c7d0aab55c1a8fb7 winapp2/Windows Device Manager
 eb962ac4a6588863 winapp2/Windows Error Reporting
 af81b45625b0085a winapp2/Windows Event Logs
+92d037870289ff1b winapp2/Windows Event Viewer
 1968d5bb15efc0d0 winapp2/Windows Font Cache
+e0390ea6ffd57923 winapp2/Windows Game Statistics
+79e9c22ce49b2ba1 winapp2/Windows Image Acquisition
 a559621ccc6d7bc1 winapp2/Windows Installer
 9f00efdf6b51fa94 winapp2/Windows Logs
 fb66fe18249fa078 winapp2/Windows Notepad
+00bafd3a991ced58 winapp2/Windows Notifications
+782d1d3e830bf813 winapp2/Windows Package Manager
+82753ad204530e5d winapp2/Windows Photo Viewer
 7073855206b4b6ae winapp2/Windows Photos
+1527a49ad4486199 winapp2/Windows Power Efficiency Diagnostics
 7580e1918eee0ac6 winapp2/Windows PowerShell
+59dc1f9dbbe15689 winapp2/Windows Printing
+ac5c8ae4c9d96782 winapp2/Windows Program Compatibility Assistant
 3590879c186b4e6d winapp2/Windows Recent Documents
+1075d4ee8ed5f165 winapp2/Windows Recent Wallpaper Locations
 903495742d9f6883 winapp2/Windows Recycle Bin
+aff3ee4ca22bbf90 winapp2/Windows Registry Editor
+9daf73744f4e78e4 winapp2/Windows Retail Demo
+93c4f2e1a65e8637 winapp2/Windows Search
+a70e035f1b5a9561 winapp2/Windows Settings
 c9902adddb386b21 winapp2/Windows Shell
+2f710488267a87f2 winapp2/Windows Shell - Folder/Dialog Box View Settings
+908cc0a5d667ebd7 winapp2/Windows Shell - Theme Colors History
+0382ba00529b10db winapp2/Windows Signature Verification
 e0e62dc386d9fcfd winapp2/Windows Snipping Tool
 dab1a58b1c37d877 winapp2/Windows Subsystems
+859aa48dbb273a71 winapp2/Windows Task Scheduler
 2426472ea8b87f1b winapp2/Windows Taskbar
 83247566a0edf7a2 winapp2/Windows Temporary Files
+52db9a3358a7977b winapp2/Windows Update
+a401a1d016ab6f2a winapp2/Windows Volume Mixer
 136f0d48d9d444a6 winapp2/Yandex Web Browsing Cookies
 745fd3d9b3bab065 winapp2/Yandex Web Browsing Session
 14c633082375412b winapp2/Yandex Web Storage

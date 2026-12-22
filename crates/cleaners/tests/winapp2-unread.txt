@@ -1,6 +1,4 @@
 # The Winapp2 entries nobody has read yet, one a line (tests/kinds.rs).
-.NET Framework
-.NET Platform
 .NET Reflector
 .Thumbnails
 //N.P.P.D. RUSH// - The Milk of Ultra Violet
@@ -2011,28 +2009,23 @@ Microsoft Azure VPN Client
 Microsoft Bing Dynamic
 Microsoft Clipchamp
 Microsoft Company Portal
-Microsoft Copilot
 Microsoft Dependency Walker
 Microsoft Deployment Toolkit
 Microsoft Diagnostics and Recovery Toolkit
 Microsoft DirectX
-Microsoft DirectX Shader Cache
 Microsoft Edge PDF Restore Data
 Microsoft Edge Storage Quota Manager
 Microsoft Expression Encoder
 Microsoft Expression Web
 Microsoft Flight Simulator X
 Microsoft Garage Mouse Without Borders
-Microsoft HTML Help
 Microsoft Journal
-Microsoft Management Console
 Microsoft Message Analyzer
 Microsoft Messaging
 Microsoft Mixed Reality Link
 Microsoft Mixed Reality Portal
 Microsoft Mobile Plans
 Microsoft Movies & TV
-Microsoft News
 Microsoft NuGet Package Cache
 Microsoft Office Unsaved Files
 Microsoft OneDrive
@@ -2041,7 +2034,6 @@ Microsoft Outlook
 Microsoft Paint 3D
 Microsoft People
 Microsoft Phone Link
-Microsoft PlayReady
 Microsoft Power Automate
 Microsoft PowerToys
 Microsoft PowerToys Advanced Paste
@@ -2075,7 +2067,6 @@ Microsoft PowerToys Workspaces
 Microsoft PowerToys ZoomIt
 Microsoft Print 3D
 Microsoft Project 2010
-Microsoft Robocopy GUI
 Microsoft SQL Server
 Microsoft Small Basic
 Microsoft Solitaire Collection
@@ -2091,7 +2082,6 @@ Microsoft Ultimate Word Games
 Microsoft VS Code
 Microsoft Visio
 Microsoft Visual Studio Installation Packages
-Microsoft Web Platform Installer
 Microsoft Whiteboard
 Microsoft Works Suite 2006
 Microsoft XML Notepad
@@ -3074,7 +3064,6 @@ Sysinternals Process Explorer
 Sysinternals Process Monitor
 Sysinternals VMMap
 Sysinternals ZoomIt
-System Driver Installation Files
 System Explorer
 System Mechanic
 System Tray Cleaner
@@ -3445,21 +3434,14 @@ Winamp
 Winamp Current Playlist
 Winamp Playlist Undo Plug-in
 Windows 7 Manager
-Windows AutoPlay Devices
-Windows CD Burning Queue
 Windows Calculator
 Windows Camera
 Windows Clock
 Windows Credential Manager Saved Credentials
-Windows Cryptographic Services
-Windows Device Manager
-Windows Event Viewer
 Windows Feedback Hub
 Windows File Manager
-Windows Game Statistics
 Windows Get Help
 Windows Grep
-Windows Image Acquisition
 Windows Language Libraries
 Windows Lock Screen
 Windows Mail
@@ -3467,30 +3449,13 @@ Windows Mail and Calendar
 Windows Media Extensions
 Windows Media Player
 Windows Metafile Viewer
-Windows Notifications
-Windows Package Manager
 Windows Password Reset Audit
 Windows Photo Gallery
-Windows Photo Viewer
-Windows Power Efficiency Diagnostics
-Windows Printing
-Windows Program Compatibility Assistant
-Windows Recent Wallpaper Locations
-Windows Registry Editor
 Windows Remote Desktop Saved Connections
-Windows Retail Demo
 Windows Scan
-Windows Search
-Windows Settings
-Windows Shell - Folder/Dialog Box View Settings
-Windows Shell - Theme Colors History
-Windows Signature Verification
 Windows Start Menu
 Windows System Assessment Tool
-Windows Task Scheduler
-Windows Update
 Windows Voice Recorder
-Windows Volume Mixer
 Windows Widgets
 Windscribe VPN
 Winemaker Extraordinaire
