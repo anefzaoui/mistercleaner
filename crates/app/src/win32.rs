@@ -2022,15 +2022,15 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         (ok != 0).then_some(status.dwCurrentState == SERVICE_RUNNING)
     }
 
-    fn hibernation(&self) -> Option<(bool, bool)> {
+    fn hibernation(&self) -> Option<mcl_sysinfo::os_more::Hibernation> {
         use windows_sys::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
         // SAFETY: plain data, zero is valid.
         let mut caps: SYSTEM_POWER_CAPABILITIES = unsafe { std::mem::zeroed() };
         // SAFETY: room for the power manager's capabilities.
         let ok = unsafe { GetPwrCapabilities(&mut caps) };
         // Copied out before use (the structure is packed on some targets).
-        let (s4, file) = (caps.SystemS4, caps.HiberFilePresent);
-        ok.then_some((s4, file))
+        let (s4, file, kind) = (caps.SystemS4, caps.HiberFilePresent, caps.HiberFileType);
+        ok.then(|| mcl_sysinfo::os_more::Hibernation::of(s4, file, kind))
     }
 
     fn update_times(&self) -> Result<mcl_sysinfo::os_more::UpdateTimes, mcl_sysinfo::os::WmiError> {

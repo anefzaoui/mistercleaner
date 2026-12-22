@@ -27,8 +27,8 @@ struct Fake {
     updates_asked: std::cell::Cell<u32>,
     /// Whether the firewall's service runs.
     firewall_service: Option<bool>,
-    /// The power manager's hibernation: possible, and on.
-    hibernation: Option<(bool, bool)>,
+    /// The power manager's hibernation.
+    hibernation: Option<os_more::Hibernation>,
     /// The session's keyboard layouts, when not the usual two.
     keyboards: Option<Vec<String>>,
     keys: HashMap<String, Vec<String>>,
@@ -186,7 +186,7 @@ impl OsSystem for Fake {
         assert_eq!(name, "mpssvc", "only the firewall's service is asked about");
         self.firewall_service
     }
-    fn hibernation(&self) -> Option<(bool, bool)> {
+    fn hibernation(&self) -> Option<os_more::Hibernation> {
         self.hibernation
     }
     fn wmi(&self, namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
@@ -1438,9 +1438,10 @@ fn a_stopped_firewall_service_is_not_shown_as_on() {
 /// Hibernation as the power manager has it; the registry only when it can't say.
 #[test]
 fn hibernation_is_what_the_power_manager_says() {
-    let at = |h: Option<(bool, bool)>, reg: Option<u32>| {
+    // As the power manager answers: hibernation possible, its file there, the file's type.
+    let at = |h: Option<(bool, bool, u8)>, reg: Option<u32>| {
         let mut f = win11();
-        f.hibernation = h;
+        f.hibernation = h.map(|(s4, file, kind)| os_more::Hibernation::of(s4, file, kind));
         if let Some(d) = reg {
             f.d(
                 r"SYSTEM\CurrentControlSet\Control\Power",
@@ -1451,11 +1452,20 @@ fn hibernation_is_what_the_power_manager_says() {
         value(&page_of(&f), "Power and recovery", "Hibernation")
     };
     assert_eq!(
-        at(Some((false, false)), Some(1)),
+        at(Some((false, false, 0)), Some(1)),
         "not available on this PC"
     );
-    assert_eq!(at(Some((true, false)), Some(1)), "off");
-    assert_eq!(at(Some((true, true)), None), "on");
+    assert_eq!(at(Some((true, false, 2)), Some(1)), "off");
+    assert_eq!(at(Some((true, true, 2)), None), "on");
+    // Before Windows 10 the type is a spare byte, 0.
+    assert_eq!(at(Some((true, true, 0)), None), "on");
+    // A reduced file holds what Fast Startup saves, never a hibernation (#121), whatever the
+    // registry's setting and the "possible" beside it say.
+    let reduced = "off; only Fast Startup's reduced file is there";
+    assert_eq!(at(Some((true, true, 1)), Some(1)), reduced);
+    assert_eq!(at(Some((false, true, 1)), Some(1)), reduced);
+    // A type without its file: nothing is there.
+    assert_eq!(at(Some((true, false, 1)), Some(1)), "off");
     assert_eq!(at(None, Some(0)), "off");
     assert_eq!(at(None, None), "on (Windows' default; not set)");
 }

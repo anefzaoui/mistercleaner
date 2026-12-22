@@ -121,8 +121,8 @@ pub struct More {
     /// The Windows Subsystem for Android's package version.
     pub wsa: Option<String>,
     pub hibernation: Option<bool>,
-    /// What the power manager says: hibernation possible here, and on (its file there).
-    pub hibernation_now: Option<(bool, bool)>,
+    /// What the power manager says.
+    pub hibernation_now: Option<Hibernation>,
     pub power_plan: Option<String>,
     pub crash: CrashDump,
     /// The drives System Restore protects (`C:`), and whether a policy turns it off.
@@ -195,6 +195,43 @@ pub fn package_version(name: &str, family: &str) -> Option<String> {
 const WSA: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid";
 /// Its package family: `Repository\Families\<family>`'s subkeys are its installed packages.
 const WSA_FAMILY: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid_8wekyb3d8bbwe";
+
+/// Hibernation as the power manager has it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hibernation {
+    /// This PC can't hibernate.
+    NotAvailable,
+    Off,
+    /// Only a reduced hibernation file is there (`powercfg /h /type reduced`): Fast Startup uses
+    /// it, and Windows can't hibernate with it.
+    FastStartupOnly,
+    On,
+}
+
+impl Hibernation {
+    /// From the power manager's answer (`SYSTEM_POWER_CAPABILITIES`): hibernation possible
+    /// (`SystemS4`), its file there (`HiberFilePresent`), and the file's type (`HiberFileType`).
+    pub fn of(possible: bool, file: bool, file_type: u8) -> Hibernation {
+        /// winnt.h's `HIBERFILE_TYPE_REDUCED` (none is 0, full 2). A spare byte before Windows 10.
+        const REDUCED: u8 = 1;
+        match (possible, file) {
+            (_, true) if file_type == REDUCED => Hibernation::FastStartupOnly,
+            (false, _) => Hibernation::NotAvailable,
+            (true, true) => Hibernation::On,
+            (true, false) => Hibernation::Off,
+        }
+    }
+
+    /// As its row says it.
+    fn text(self) -> &'static str {
+        match self {
+            Hibernation::NotAvailable => "not available on this PC",
+            Hibernation::Off => "off",
+            Hibernation::FastStartupOnly => "off; only Fast Startup's reduced file is there",
+            Hibernation::On => "on",
+        }
+    }
+}
 
 /// Reads every quick fact of [`More`].
 pub fn read(sys: &impl OsSystem) -> More {
@@ -1116,11 +1153,10 @@ pub fn platform_rows(m: &More, slow: Got<'_, OsSlow>, version: (u32, u32, u32)) 
 pub fn power_section(m: &More) -> Section {
     let mut s = Section::new("Power and recovery")
         .row(
-            // The power manager's answer is what is: the hibernation file there or not. The
-            // registry's setting only stands in for it.
+            // The power manager's answer is what is: the hibernation file there or not, and
+            // which kind. The registry's setting only stands in for it.
             match (m.hibernation_now, m.hibernation) {
-                (Some((false, _)), _) => Row::new("Hibernation", "not available on this PC"),
-                (Some((true, on)), _) => Row::new("Hibernation", if on { "on" } else { "off" }),
+                (Some(h), _) => Row::new("Hibernation", h.text()),
                 (None, Some(on)) => Row::new("Hibernation", if on { "on" } else { "off" }),
                 (None, None) => Row::new("Hibernation", "on (Windows' default; not set)"),
             }
