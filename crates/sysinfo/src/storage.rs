@@ -1214,6 +1214,7 @@ impl<P: StorageProbe> Reader<P> {
                     keys: &keys[..1],
                     trusted: false,
                     removable: false,
+                    placing: false,
                     ended: Cell::new(None),
                 };
                 let mut a = Answer {
@@ -1248,6 +1249,7 @@ impl<P: StorageProbe> Reader<P> {
                         keys: &on_keys,
                         trusted: false,
                         removable: false,
+                        placing: false,
                         ended: Cell::new(None),
                     };
                     let id = v.id.clone();
@@ -1316,6 +1318,7 @@ impl<P: StorageProbe> Reader<P> {
                         keys: &keys,
                         trusted: false,
                         removable: false,
+                        placing: true,
                         ended: Cell::new(None),
                     };
                     let v = place_volume(&mut q, &id, &numbers);
@@ -1355,6 +1358,7 @@ impl<P: StorageProbe> Reader<P> {
                     keys: &keys,
                     trusted: false,
                     removable: false,
+                    placing: false,
                     ended: Cell::new(None),
                 };
                 read_volume(&mut q, &before, &BTreeSet::new(), &numbers, depth)

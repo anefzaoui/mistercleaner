@@ -358,6 +358,9 @@ pub(crate) struct Asker<'a, P> {
     pub trusted: bool,
     /// Its card or disk comes out, so "not ready" is an answer.
     pub removable: bool,
+    /// It asks which drives a volume is on, so `keys` are all the drives there are: that the
+    /// volume is gone says nothing about them.
+    pub placing: bool,
     /// Why it stopped, when that was during this read.
     pub ended: Cell<Option<Why>>,
 }
@@ -447,7 +450,9 @@ impl<P: StorageProbe> Asker<'_, P> {
             _ => drive || matches!(code, 21 | 1112 | 23 | 31 | 483 | 1117),
         };
         if failure {
-            self.distrust.add(self.keys);
+            if !(self.placing && why == Why::Gone) {
+                self.distrust.add(self.keys);
+            }
             self.ended.set(Some(why));
         }
         why
