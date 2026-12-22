@@ -45,6 +45,10 @@ struct World {
     slow: bool,
     out: Vec<(u32, String)>,
     together: Vec<String>,
+    /// How often the drives were listed; while `list_hangs`, that never comes back.
+    listed: usize,
+    list_hangs: bool,
+    log: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -67,6 +71,9 @@ impl Fake {
             slow: false,
             out: Vec::new(),
             together: Vec::new(),
+            listed: 0,
+            list_hangs: false,
+            log: Vec::new(),
         })))
     }
 
@@ -193,6 +200,10 @@ impl StorageProbe for Fake {
         self.0.lock().unwrap().elevated
     }
     fn disks(&self) -> Option<Vec<DiskDevice>> {
+        self.with(|w| w.listed += 1);
+        while self.0.lock().unwrap().list_hangs {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.0.lock().unwrap().disks.clone()
     }
     fn ask(&self, path: &str, ask: Ask) -> Result<Vec<u8>, u32> {
@@ -251,7 +262,14 @@ impl StorageProbe for Fake {
     fn activity(&self) -> Option<Vec<Activity>> {
         let mut w = self.0.lock().unwrap();
         w.asked.push("counters".into());
+        if let Some((_, other)) = w.out.first() {
+            let both = format!("counters beside {other}");
+            w.together.push(both);
+        }
         w.work.clone()
+    }
+    fn log(&self, line: &str) {
+        self.with(|w| w.log.push(line.into()));
     }
 }
 
@@ -985,7 +1003,7 @@ fn an_older_windows_names_the_one_it_needs() {
     let f = Fake::new();
     f.drive(0, spinner(1000 * GB));
     f.drive(1, nvme(500 * GB));
-    f.with(|w| w.build = 7601);
+    f.with(|w| w.build = 9600);
     let p = page(&f);
     let d = section(&p, "Drive 0");
     has(&d, "Rotation: needs Windows 10 or later");
@@ -1593,4 +1611,375 @@ fn a_volume_over_two_drives_holds_both() {
     assert_eq!(f.sent(1), [""; 0]);
     let to_e = |a: &String| a.contains("{e}");
     assert!(!to_volumes(&f).iter().any(to_e), "{:?}", f.asked());
+}
+
+/// Samples for the Summary page until every answer came.
+fn letters(r: &mut Reader<Fake>, t: u64) -> Vec<crate::live::Volume> {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = r.sample(Duration::from_secs(t), Depth::Letters);
+        if !r.waiting(Depth::Letters) {
+            return s.letters();
+        }
+        assert!(Instant::now() < end, "answers never came");
+    }
+}
+
+/// N1. A drive that comes back under another path (a USB one that reset) brings its volumes
+/// along: they are looked for again, and read. Those of a drive that failed aren't.
+#[test]
+fn a_volume_whose_drive_came_back_under_another_path_is_read_again() {
+    for (failed, gap) in [(false, false), (false, true), (true, false), (true, true)] {
+        let f = Fake::new();
+        f.drive(0, nvme(500 * GB));
+        f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+        let distrust = Distrust::default();
+        let mut r = Reader::new(f.clone(), distrust.clone());
+        settle(&mut r, Duration::ZERO, None);
+        if failed {
+            distrust.add(&["disk0".into()]);
+        }
+        f.with(|w| {
+            w.disks = Some(Vec::new());
+            w.asked.clear();
+        });
+        if gap {
+            // Listed in between, with the volume still there.
+            settle(&mut r, Duration::from_secs(5), None);
+        }
+        f.drive(7, nvme(500 * GB));
+        f.with(|w| {
+            let c = r"\\?\Volume{c}".to_string();
+            let now_on = extents_bytes(&[(7, 101 << 20, GB)]);
+            w.answers.insert((c, Ask::Extents), Ok(now_on));
+        });
+        settle(&mut r, Duration::from_secs(10), None);
+        let s = settle(&mut r, Duration::from_secs(11), None);
+        let v = section(&storage_page::page(Got::Read(&s)), "Volume C:");
+        if failed {
+            has(&v, "Size: not asked again: the drive failed");
+            assert_eq!(f.count("space"), 0);
+        } else {
+            has(&v, "On: drive 7");
+            has(&v, "Used: 512 MB");
+        }
+    }
+}
+
+/// N1. A question to a volume of the drive that went away is still out: its place is kept, so
+/// that no second one is sent to it.
+#[test]
+fn a_volume_still_being_asked_is_not_looked_for_again() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    let c = r"\\?\Volume{c}".to_string();
+    f.with(|w| w.hangs = Some((c, Ask::Extents)));
+    r.sample(Duration::from_secs(30), Depth::Page);
+    let asked = to_volumes(&f).len();
+    f.with(|w| w.disks = Some(Vec::new()));
+    f.drive(7, nvme(500 * GB));
+    for t in [35, 36, 40, 41] {
+        r.sample(Duration::from_secs(t), Depth::Page);
+    }
+    assert_eq!(to_volumes(&f).len(), asked, "{:?}", to_volumes(&f));
+    f.with(|w| w.hangs = None);
+}
+
+/// N2. "Needs a check" opens the volume with read access, and the Summary page doesn't show it:
+/// it is asked for the Storage page alone, and as soon as that opens.
+#[test]
+fn the_dirty_mark_is_asked_for_the_storage_page_alone() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    // One on no drive, too.
+    f.volume("ram", &[r"R:\"], &[(9, 0, GB)]);
+    f.with(|w| {
+        w.elevated = true;
+        let ram = r"\\?\Volume{ram}".to_string();
+        w.answers.insert((ram, Ask::Extents), Err(1));
+    });
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in [0, 31] {
+        assert_eq!(letters(&mut r, t).len(), 2);
+    }
+    assert_eq!(f.count("space"), 4);
+    assert_eq!(f.count("dirty"), 0, "asked for the Summary page");
+    let s = settle(&mut r, Duration::from_secs(32), None);
+    let p = storage_page::page(Got::Read(&s));
+    for v in ["Volume C:", "Volume R:"] {
+        has(&section(&p, v), "Needs a check: no");
+    }
+    assert_eq!(f.count("dirty"), 2);
+}
+
+/// N3. A list that was slow but came is asked for again, and nothing counts as failed. One that
+/// is still out isn't asked for twice, and no drive is blamed for it.
+#[test]
+fn a_slow_list_is_no_failure() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("ram", &[r"R:\"], &[(9, 0, GB)]);
+    f.with(|w| {
+        w.list_hangs = true;
+        let ram = r"\\?\Volume{ram}".to_string();
+        w.answers.insert((ram, Ask::Extents), Err(1));
+    });
+    let limit = Duration::from_secs(1);
+    let distrust = Distrust::with_limit(limit);
+    let mut first = Reader::new(f.clone(), distrust.clone());
+    first.sample(Duration::ZERO, Depth::Page);
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    let says = |s: &Snapshot, why: &str| {
+        let t = text(&storage_page::page(Got::Read(s)));
+        has(&t, &format!("Drives: {why}"));
+    };
+    says(&r.sample(Duration::ZERO, Depth::Page), "reading...");
+    std::thread::sleep(limit);
+    says(&first.sample(LIMIT, Depth::Page), "didn't answer in time");
+    says(&r.sample(LIMIT, Depth::Page), "didn't answer in time");
+    assert_eq!(f.0.lock().unwrap().listed, 1, "asked while still out");
+    drop(first);
+    f.with(|w| w.list_hangs = false);
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut t = 11;
+    let s = loop {
+        let s = settle(&mut r, Duration::from_secs(t), None);
+        if s.drives.as_ref().is_ok_and(|d| !d.is_empty()) {
+            break s;
+        }
+        assert!(Instant::now() < end, "never listed again");
+        std::thread::sleep(Duration::from_millis(5));
+        t += 1;
+    };
+    let p = storage_page::page(Got::Read(&s));
+    has(&section(&p, "Drive 0"), "Temperature: 41 °C");
+    has(&section(&p, "Volume R:"), "Used: 512 MB");
+    assert!(f.count("counters") > 0);
+}
+
+/// N4. A letter whose drive doesn't answer, or sleeps, stays on the Summary page and says why.
+#[test]
+fn a_letter_without_an_answer_stays_and_says_why() {
+    let f = Fake::new();
+    for n in 0..4 {
+        f.drive(n, spinner(1000 * GB));
+    }
+    for (n, l) in ["C", "D", "E", "F"].iter().enumerate() {
+        f.volume(l, &[&format!(r"{l}:\")], &[(n as u32, 1 << 20, GB)]);
+    }
+    f.with(|w| {
+        w.asleep.insert("disk1".into());
+    });
+    let distrust = Distrust::default();
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    let missing = |v: Vec<crate::live::Volume>| -> Vec<_> {
+        v.into_iter().map(|v| (v.letter, v.missing)).collect()
+    };
+    let at = |l: &str, why| (format!("{l}:"), why);
+    let (asleep, failed) = (Some(Why::Asleep), Some(Why::Distrusted));
+    assert_eq!(
+        missing(letters(&mut r, 0)),
+        [at("C", None), at("D", asleep), at("E", None), at("F", None)]
+    );
+    distrust.add(&["disk2".into()]);
+    assert_eq!(
+        missing(letters(&mut r, 1)),
+        [
+            at("C", None),
+            at("D", asleep),
+            at("E", failed),
+            at("F", None)
+        ]
+    );
+    // From the start: nothing is known of any volume.
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.with(|w| {
+        w.answers.insert(("disk0".into(), DEVICE), Err(1117));
+    });
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    assert_eq!(missing(letters(&mut r, 0)), [at("C", Some(Why::Unsure))]);
+    // An empty reader's letter isn't one to show, nor a volume Windows hasn't opened.
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.with(|w| w.volumes[0].device.mounted = false);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    assert_eq!(missing(letters(&mut r, 0)), []);
+}
+
+/// N4. As the Summary page draws them: the letter, its icon, and the reason in place of numbers.
+#[test]
+fn the_summary_page_says_why_a_letter_has_no_space() {
+    let f = Fake::new();
+    f.drive(0, spinner(1000 * GB));
+    f.volume("z", &[r"Z:\"], &[(0, 1 << 20, GB)]);
+    f.with(|w| {
+        w.asleep.insert("disk0".into());
+    });
+    let now = crate::live::Live {
+        volumes: letters(&mut Reader::new(f, Distrust::default()), 0),
+        ..Default::default()
+    };
+    let b = crate::summary::Basics::default();
+    let p = crate::summary::page(&b, crate::summary::Cpu::Reading, Some(&now));
+    let row = p
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .find_map(|i| match i {
+            Item::Row(r) if r.label == "Z:" => Some(r),
+            _ => None,
+        });
+    let row = row.expect("the letter's row");
+    assert_eq!(row.value, Why::Asleep.text());
+    assert!(row.missing && row.icon.is_some() && row.bar.is_none());
+}
+
+/// N8. The counters ask every drive, so they wait until no question is out.
+#[test]
+fn the_counters_wait_while_a_question_is_out() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    assert_eq!(f.count("counters"), 1);
+    f.with(|w| w.hangs = Some(("disk0".into(), TEMPERATURE)));
+    for t in 5..9 {
+        r.sample(Duration::from_secs(t), Depth::Page);
+    }
+    assert_eq!(f.count("counters"), 1, "read while a question was out");
+    f.with(|w| w.hangs = None);
+    settle(&mut r, Duration::from_secs(9), None);
+    assert_eq!(f.count("counters"), 2);
+}
+
+/// A drive's number, and whether it is awake, are asked again every 30 s, or when what Windows
+/// lists changed.
+#[test]
+fn a_drive_is_checked_every_thirty_seconds_or_when_the_list_changed() {
+    let f = Fake::new();
+    f.drive(0, spinner(1000 * GB));
+    let checks = || (f.count("Number disk0"), f.count("awake disk0"));
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in 0..30 {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!(checks(), (1, 1));
+    for t in 30..36 {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!(checks(), (2, 2));
+    // Another drive.
+    f.drive(1, spinner(1000 * GB));
+    for t in 36..46 {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!(checks(), (3, 3));
+    // Another volume, of that drive: its own read asks "awake" of its drive alone.
+    f.volume("e", &[r"E:\"], &[(1, 1 << 20, GB)]);
+    for t in 46..56 {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!(checks(), (4, 4));
+    // The link's speed changes with the drive's work: that is no other drive.
+    f.with(|w| w.disks.as_mut().unwrap()[0].link = Some((1, 1)));
+    for t in 56..76 {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!(checks(), (4, 4));
+}
+
+/// The log has a line for each question, with which drive or volume as a number, the question,
+/// its answer and how long it took; nothing in it names the drive, its volumes or their owner.
+#[test]
+fn every_question_has_its_line_in_the_log() {
+    let f = Fake::new();
+    f.drive(3, nvme(500 * GB));
+    f.volume("c", &[r"C:\", r"D:\FOLDERSECRET\"], &[(3, 101 << 20, GB)]);
+    f.with(|w| {
+        w.elevated = true;
+        w.answers.insert(("disk3".into(), TRIM), Err(1));
+    });
+    let distrust = Distrust::default();
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| w.asleep = HashSet::from(["disk3".to_string()]));
+    settle(&mut r, Duration::from_secs(30), None);
+    let log = f.0.lock().unwrap().log.clone();
+    let all = log.join("\n");
+    // As many as were asked, and one for each list.
+    let lists = f.0.lock().unwrap().listed;
+    assert_eq!(log.len(), f.asked().len() + lists, "{all}");
+    for want in [
+        "the drives and volumes, listed: ok, ",
+        "drive 1, what it is: ok, ",
+        "drive 1, its number: ok, ",
+        "drive 1 (disk 3), awake: yes, ",
+        "drive 1 (disk 3), awake: no, ",
+        "drive 1 (disk 3), TRIM: error 1, ",
+        "drive 1 (disk 3), NVMe health log: ok, ",
+        "volume 1, its device: ok, ",
+        "volume 1, its drives: ok, ",
+        "volume 1 (disk 3), label and file system: ok, ",
+        "volume 1 (disk 3), space: ok, ",
+        "volume 1 (disk 3), needs a check: ok, ",
+        "every drive, performance counters: ok, ",
+    ] {
+        has(&all, want);
+    }
+    assert!(log.iter().all(|l| l.ends_with(" ms")), "{all}");
+    for never in ["SECRET", "LABEL", "Volume{", "ACME", "disk3", r":\", "5EC2"] {
+        assert!(!all.contains(never), "{never} in:\n{all}");
+    }
+}
+
+/// A question that doesn't come back has a line as well, once; and one more if it does.
+#[test]
+fn a_question_that_hangs_is_in_the_log() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.with(|w| w.hangs = Some(("disk0".into(), Ask::Layout)));
+    let limit = Duration::from_secs(1);
+    let mut r = Reader::new(f.clone(), Distrust::with_limit(limit));
+    r.sample(Duration::ZERO, Depth::Page);
+    std::thread::sleep(limit);
+    for t in 1..4 {
+        r.sample(Duration::from_secs(t), Depth::Page);
+    }
+    let lines = || {
+        let mut log = f.0.lock().unwrap().log.clone();
+        log.retain(|l| l.contains("partitions"));
+        log
+    };
+    let log = lines();
+    assert_eq!(log.len(), 1, "{log:?}");
+    has(&log[0], "drive 1 (disk 0), partitions: no answer yet, ");
+    f.with(|w| w.hangs = None);
+    settle(&mut r, Duration::from_secs(5), None);
+    let log = lines();
+    assert_eq!(log.len(), 2, "{log:?}");
+    has(&log[1], "drive 1 (disk 0), partitions: ok, ");
+}
+
+/// Windows 7 can't say that a drive is inside the PC, so none is asked for its records there.
+#[test]
+fn windows_7_asks_no_drive_for_its_records() {
+    let f = Fake::new();
+    f.drive(0, spinner(1000 * GB));
+    f.with(|w| {
+        w.build = 7601;
+        w.disks.as_mut().unwrap()[0].internal = None;
+    });
+    let d = section(&page(&f), "Drive 0");
+    has(&d, "Capacity: 1000 GB");
+    has(&d, "Health: not asked");
+    has(&d, "Temperature: not asked");
+    assert_eq!(f.count("Forecast"), 0);
 }
