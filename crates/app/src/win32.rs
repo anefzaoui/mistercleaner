@@ -2356,54 +2356,109 @@ mod wmi {
     pub const LIMIT: std::time::Duration =
         std::time::Duration::from_secs(2 * 60 + 30 + WAIT.as_secs());
 
-    /// The threads left behind in a call to Windows that didn't come back, and the most there may
-    /// be. A call can't be ended from outside (a thread killed inside COM would leave its locks
-    /// held for the whole process), so whoever asked goes on without it.
-    pub struct Behind {
-        pub count: std::sync::atomic::AtomicUsize,
-        pub most: usize,
+    /// The places for calls to Windows, each on a thread of its own: at most `most` threads at
+    /// once, those left behind in a call that didn't come back among them. A call can't be ended
+    /// from outside (a thread killed inside COM would leave its locks held for the whole
+    /// process), so whoever asked goes on without it, and its place stays taken until it is back.
+    pub struct Places {
+        most: usize,
+        now: std::sync::Mutex<Taken>,
+        freed: std::sync::Condvar,
     }
 
-    /// WMI's: once this many are stuck, WMI isn't asked again until one comes back.
-    static BEHIND: Behind = Behind {
-        count: std::sync::atomic::AtomicUsize::new(0),
-        most: 4,
-    };
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Taken {
+        /// Every thread there is.
+        pub all: usize,
+        /// Those nobody waits for any more.
+        pub behind: usize,
+    }
+
+    impl Places {
+        pub const fn new(most: usize) -> Places {
+            Places {
+                most,
+                now: std::sync::Mutex::new(Taken { all: 0, behind: 0 }),
+                freed: std::sync::Condvar::new(),
+            }
+        }
+
+        fn lock(&self) -> std::sync::MutexGuard<'_, Taken> {
+            self.now.lock().unwrap_or_else(|e| e.into_inner())
+        }
+
+        #[cfg(test)]
+        pub fn taken(&self) -> Taken {
+            *self.lock()
+        }
+    }
+
+    /// WMI's.
+    static PLACES: Places = Places::new(4);
+
+    /// A place taken, given back when dropped (by the thread at its end, even by a panic).
+    struct Place {
+        places: &'static Places,
+        fate: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    }
+
+    /// A [`Place`]'s fate, changed only while its places are locked.
+    const RUNNING: u8 = 0;
+    const LEFT: u8 = 1;
+    const OVER: u8 = 2;
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            use std::sync::atomic::Ordering::SeqCst;
+            let mut now = self.places.lock();
+            now.all -= 1;
+            if self.fate.swap(OVER, SeqCst) == LEFT {
+                now.behind -= 1;
+            }
+            drop(now);
+            self.places.freed.notify_all();
+        }
+    }
 
     /// `f` on a thread of its own, waited for up to `limit` and as long as `stop` says no (looked
     /// at ten times a second). Given up on, it is [`WmiError::TimedOut`] and the thread is left
     /// behind: it owns everything it uses, COM included, ends COM itself when the call comes back,
-    /// and its answer goes nowhere. When `behind` is full, `f` isn't run: also `TimedOut`.
+    /// and its answer goes nowhere. The place is taken before the thread starts: with none free
+    /// one is waited for, within the same limit; with every one held by a call left behind, `f`
+    /// isn't run and the answer is `TimedOut` at once.
     pub fn within<T: Send + 'static>(
-        behind: &'static Behind,
+        places: &'static Places,
         limit: std::time::Duration,
         stop: &dyn Fn() -> bool,
         f: impl FnOnce() -> Result<T, WmiError> + Send + 'static,
     ) -> Result<T, WmiError> {
         use std::sync::atomic::{AtomicU8, Ordering::SeqCst};
         use std::sync::mpsc::RecvTimeoutError;
-        const RUNNING: u8 = 0;
-        const LEFT: u8 = 1;
-        const OVER: u8 = 2;
-        /// Marks the thread's work over when dropped, even by a panic.
-        struct Over(std::sync::Arc<AtomicU8>, &'static Behind);
-        impl Drop for Over {
-            fn drop(&mut self) {
-                if self.0.swap(OVER, SeqCst) == LEFT {
-                    self.1.count.fetch_sub(1, SeqCst);
-                }
+        const LOOK: std::time::Duration = std::time::Duration::from_millis(100);
+        let started = std::time::Instant::now();
+        let fate = std::sync::Arc::new(AtomicU8::new(RUNNING));
+        let mut now = places.lock();
+        while now.all >= places.most {
+            if now.behind >= places.most || started.elapsed() >= limit || stop() {
+                return Err(WmiError::TimedOut);
             }
+            now = places
+                .freed
+                .wait_timeout(now, LOOK)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
-        if behind.count.load(SeqCst) >= behind.most {
-            return Err(WmiError::TimedOut);
-        }
-        let state = std::sync::Arc::new(AtomicU8::new(RUNNING));
-        let over = Over(state.clone(), behind);
+        now.all += 1;
+        drop(now);
+        let place = Place {
+            places,
+            fate: fate.clone(),
+        };
         let (send, answer) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("wmi".into())
             .spawn(move || {
-                let _over = over;
+                let _place = place;
                 super::quiet_thread_errors();
                 let _ = send.send(f());
             })
@@ -2411,31 +2466,27 @@ mod wmi {
             .map_err(|_| WmiError::Failed(0x8007_000E_u32 as i32))?;
         // E_UNEXPECTED: it ended without an answer.
         let ended = || WmiError::Failed(0x8000_FFFF_u32 as i32);
-        let started = std::time::Instant::now();
         loop {
-            match answer.recv_timeout(std::time::Duration::from_millis(100)) {
+            match answer.recv_timeout(LOOK) {
                 Ok(got) => return got,
                 Err(RecvTimeoutError::Disconnected) => return Err(ended()),
                 Err(RecvTimeoutError::Timeout) if started.elapsed() < limit && !stop() => {}
                 Err(RecvTimeoutError::Timeout) => {
-                    // Counted before it is marked, so the thread coming back now never takes
-                    // away what wasn't added yet.
-                    behind.count.fetch_add(1, SeqCst);
-                    if state
-                        .compare_exchange(RUNNING, LEFT, SeqCst, SeqCst)
-                        .is_ok()
-                    {
+                    let mut now = places.lock();
+                    if fate.load(SeqCst) == RUNNING {
+                        fate.store(LEFT, SeqCst);
+                        now.behind += 1;
                         return Err(WmiError::TimedOut);
                     }
+                    drop(now);
                     // It came back at the last moment: its answer is there.
-                    behind.count.fetch_sub(1, SeqCst);
                     return answer.recv().unwrap_or_else(|_| Err(ended()));
                 }
             }
         }
     }
 
-    /// Runs `f` on a thread of its own ([`within`] [`LIMIT`], WMI's own count) with COM started on
+    /// Runs `f` on a thread of its own ([`within`] [`LIMIT`], in one of WMI's places) with COM started on
     /// it (a single-threaded apartment, as [`super::with_com`] starts it): the caller's thread and
     /// its COM, whatever kind it is, aren't touched. Everything COM made (interfaces, BSTRs,
     /// VARIANTs, and `windows::core::Error`s, which hold the call's error object) is dropped
@@ -2447,7 +2498,7 @@ mod wmi {
         stop: &dyn Fn() -> bool,
         f: impl FnOnce() -> Result<T, WmiError> + Send + 'static,
     ) -> Result<T, WmiError> {
-        within(&BEHIND, LIMIT, stop, || {
+        within(&PLACES, LIMIT, stop, || {
             let _com = Com::start()?;
             f()
         })
@@ -2480,11 +2531,31 @@ mod wmi {
     /// A WQL query's objects, each with its properties (the system ones too, such as
     /// `__PATH`).
     pub fn query(namespace: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
-        query_unless(namespace, query, &|| false)
+        if refused(query) {
+            return Err(WmiError::Denied);
+        }
+        let (namespace, query) = (namespace.to_owned(), query.to_owned());
+        on_com(&|| false, move || {
+            rows(&connect(&namespace)?, &query, Cut::Kept)
+        })
     }
 
-    /// [`query`], given up on as soon as `stop` says so (then [`WmiError::TimedOut`]).
-    pub fn query_unless(
+    /// What becomes of an answer WMI cuts short: an object whose properties can't all be read,
+    /// more objects than are taken.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Cut {
+        /// What was read is the answer: good enough to show.
+        Kept,
+        /// An error: for a list something is decided by.
+        Refused,
+    }
+
+    /// WBEM_E_FAILED: what a cut answer is refused with, WMI having given no reason.
+    pub const CUT: WmiError = WmiError::Failed(0x8004_1001_u32 as i32);
+
+    /// [`query`], whole or an error ([`Cut::Refused`]), given up on as soon as `stop` says so
+    /// (then [`WmiError::TimedOut`]).
+    pub fn query_whole(
         namespace: &str,
         query: &str,
         stop: &dyn Fn() -> bool,
@@ -2493,11 +2564,13 @@ mod wmi {
             return Err(WmiError::Denied);
         }
         let (namespace, query) = (namespace.to_owned(), query.to_owned());
-        on_com(stop, move || rows(&connect(&namespace)?, &query))
+        on_com(stop, move || {
+            rows(&connect(&namespace)?, &query, Cut::Refused)
+        })
     }
 
     /// A query's objects, asked of a namespace's services, on a thread COM is started on.
-    pub fn rows(services: &IWbemServices, query: &str) -> Result<Vec<WmiRow>, WmiError> {
+    pub fn rows(services: &IWbemServices, query: &str, cut: Cut) -> Result<Vec<WmiRow>, WmiError> {
         let flags =
             WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0);
         // SAFETY: a COM call with BSTRs that outlive it.
@@ -2506,7 +2579,13 @@ mod wmi {
                 .map_err(fail)?;
         let deadline = std::time::Instant::now() + WAIT;
         let mut rows = Vec::new();
-        while rows.len() < MAX_ROWS {
+        loop {
+            if rows.len() >= MAX_ROWS {
+                match cut {
+                    Cut::Kept => break,
+                    Cut::Refused => return Err(CUT),
+                }
+            }
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 return Err(WmiError::TimedOut);
@@ -2520,8 +2599,18 @@ mod wmi {
             }
             hr.ok().map_err(fail)?;
             match (got, one[0].take()) {
-                (1, Some(obj)) => rows.push(row(&obj)),
-                // No more objects (S_FALSE).
+                (1, Some(obj)) => {
+                    let mut one = WmiRow::new();
+                    let read = read_row(&obj, &mut one);
+                    if cut == Cut::Refused {
+                        read?;
+                    }
+                    rows.push(one);
+                }
+                // No more objects (S_FALSE), or a success that gave none.
+                _ if cut == Cut::Refused && hr.0 != windows::Win32::Foundation::S_FALSE.0 => {
+                    return Err(CUT);
+                }
                 _ => break,
             }
         }
@@ -2614,15 +2703,22 @@ mod wmi {
         })
     }
 
-    /// Every property of an object, by name.
+    /// Every property of an object, by name; those read before an error, when there is one.
     fn row(obj: &IWbemClassObject) -> WmiRow {
         let mut row = WmiRow::new();
+        let _ = read_row(obj, &mut row);
+        row
+    }
+
+    /// Every property of an object into `row`; the error that cut it short, when one did.
+    fn read_row(obj: &IWbemClassObject, row: &mut WmiRow) -> Result<(), WmiError> {
         // SAFETY: COM calls on a live object; each VARIANT is read by its tag, then cleared.
         unsafe {
-            if obj.BeginEnumeration(0).is_err() {
-                return row;
-            }
-            while row.len() < MAX_PROPS {
+            obj.BeginEnumeration(0).map_err(fail)?;
+            let read = loop {
+                if row.len() >= MAX_PROPS {
+                    break Err(CUT);
+                }
                 let mut name = BSTR::new();
                 let mut v = VARIANT::default();
                 let r = obj.Next(
@@ -2635,15 +2731,15 @@ mod wmi {
                 // WBEM_S_NO_MORE_DATA leaves the name empty.
                 if r.is_err() || name.is_empty() {
                     let _ = VariantClear(&mut v);
-                    break;
+                    break r.map_err(fail);
                 }
                 let value = value(&v);
                 let _ = VariantClear(&mut v);
                 row.insert(name.to_string(), value);
-            }
+            };
             let _ = obj.EndEnumeration();
+            read
         }
-        row
     }
 
     fn capped(s: String) -> String {
@@ -8104,6 +8200,54 @@ mod tests {
         }
     }
 
+    /// Many callers at once share the places: never more threads than places, and each gets its
+    /// answer in turn. With every place held by a call that hangs, none of them starts a thread.
+    #[test]
+    fn many_wmi_callers_at_once_never_have_more_threads_than_places() {
+        use mcl_sysinfo::os::WmiError;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::time::{Duration, Instant};
+        static PLACES: wmi::Places = wmi::Places::new(3);
+        static NOW: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        static RUN: AtomicUsize = AtomicUsize::new(0);
+        let at_once = |limit: Duration, call: fn() -> Result<u8, WmiError>| {
+            let start = std::sync::Arc::new(std::sync::Barrier::new(12));
+            let callers: Vec<_> = (0..12)
+                .map(|_| {
+                    let start = start.clone();
+                    std::thread::spawn(move || {
+                        start.wait();
+                        wmi::within(&PLACES, limit, &|| false, call)
+                    })
+                })
+                .collect();
+            callers
+                .into_iter()
+                .map(|c| c.join().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let got = at_once(wmi::LIMIT, || {
+            MOST.fetch_max(NOW.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+            NOW.fetch_sub(1, SeqCst);
+            Ok(7)
+        });
+        assert_eq!(got, vec![Ok(7); 12]);
+        assert!(MOST.load(SeqCst) <= 3, "{MOST:?} at once");
+        // Calls that hang (they come back by themselves once the test has looked).
+        let started = Instant::now();
+        let got = at_once(Duration::from_millis(200), || {
+            RUN.fetch_add(1, SeqCst);
+            std::thread::sleep(Duration::from_secs(3));
+            Ok(7)
+        });
+        assert_eq!(got, vec![Err(WmiError::TimedOut); 12]);
+        assert_eq!(RUN.load(SeqCst), 3);
+        assert_eq!((PLACES.taken().all, PLACES.taken().behind), (3, 3));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
     /// A WMI call that hangs is given up on after its limit, or when told to stop; its thread is
     /// left behind and counted until the call comes back. With as many stuck as may be, nothing
     /// more is started: repeated failures don't pile up threads.
@@ -8113,10 +8257,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
         use std::sync::mpsc::channel;
         use std::time::{Duration, Instant};
-        static BEHIND: wmi::Behind = wmi::Behind {
-            count: AtomicUsize::new(0),
-            most: 2,
-        };
+        static BEHIND: wmi::Places = wmi::Places::new(2);
         static RUN: AtomicUsize = AtomicUsize::new(0);
         let soon = Duration::from_secs(5);
         // Comes back when released; on its own after a while, so a call without a limit fails the
@@ -8140,7 +8281,7 @@ mod tests {
         let got = wmi::within(&BEHIND, wmi::LIMIT, &|| true, call);
         assert_eq!(got, Err(WmiError::TimedOut));
         assert!(started.elapsed() < soon, "{:?}", started.elapsed());
-        assert_eq!(BEHIND.count.load(SeqCst), 2);
+        assert_eq!(BEHIND.taken().behind, 2);
         // Full: many more calls start no thread and answer at once.
         for _ in 0..50 {
             let got = wmi::within(&BEHIND, wmi::LIMIT, &|| false, || {
@@ -8153,7 +8294,7 @@ mod tests {
         assert!(started.elapsed() < soon, "{:?}", started.elapsed());
         // The calls come back: their threads end, and WMI is asked again.
         drop((first, second));
-        while BEHIND.count.load(SeqCst) > 0 {
+        while BEHIND.taken().behind > 0 {
             assert!(started.elapsed() < 2 * soon, "still counted");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -8167,7 +8308,7 @@ mod tests {
             || -> Result<u8, WmiError> { std::panic::resume_unwind(Box::new(())) },
         );
         assert_eq!(got, Err(WmiError::Failed(0x8000_FFFF_u32 as i32)));
-        assert_eq!(BEHIND.count.load(SeqCst), 0);
+        assert_eq!(BEHIND.taken().behind, 0);
     }
 
     /// Registry values become what they hold, by their type; a value too short for its type
