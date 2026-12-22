@@ -10,7 +10,7 @@ use crate::theme;
 
 mod custom;
 mod health;
-mod options;
+pub(crate) mod options;
 mod registry;
 #[cfg(any(test, debug_assertions, feature = "dev"))]
 mod storage_demo;
@@ -55,8 +55,11 @@ pub struct PageState {
     pub tools_lists: std::collections::HashMap<&'static str, ListState>,
     /// The issues list's select-all box.
     pub registry_all: bool,
-    /// The theme the user picked (Options > Settings), until the settings store keeps it.
+    /// The theme in use; the one just picked in Options > Settings, for prefs.rs to keep (the one
+    /// in use too: a run's own theme, picked, becomes the person's); and whether picks are kept.
     pub theme: theme::Choice,
+    pub picked: Option<theme::Choice>,
+    pub kept: crate::prefs::Kept,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
 }
@@ -75,6 +78,8 @@ impl Default for PageState {
             tools_lists: std::collections::HashMap::new(),
             registry_all: true,
             theme: theme::Choice::default(),
+            picked: None,
+            kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
         }
     }
@@ -94,8 +99,9 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
             if s == Section::Tools {
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
-            } else {
-                options::options_page(ui, body, pg, &mut st.theme);
+            } else if let Some(c) = options::options_page(ui, body, pg, st.theme, st.kept) {
+                st.theme = c;
+                st.picked = Some(c);
             }
             return picked;
         }

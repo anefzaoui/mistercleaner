@@ -281,8 +281,8 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// window as Windows' app mode again and asks for no new frame, the title bar is set back to the
 /// app's theme. A real change of Windows' theme then reaches the app as a new frame (app.rs).
 ///
-/// It also hears the session's end for the crash monitor ([`on_session_end`]): Windows asks
-/// (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
+/// It also hears the session's end for the settings and the crash monitor ([`on_session_end`]):
+/// Windows asks (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
 /// (`WM_ENDSESSION` with no). winit answers neither itself; the answer stays winit's.
 unsafe extern "system" fn keep_title_bar(
     w: windows_sys::Win32::Foundation::HWND,
@@ -296,7 +296,8 @@ unsafe extern "system" fn keep_title_bar(
     };
     match msg {
         WM_QUERYENDSESSION => session_ending(true),
-        WM_ENDSESSION if wp == 0 => session_ending(false),
+        // Called off, or going through (once more: something may have changed since the question).
+        WM_ENDSESSION => session_ending(wp != 0),
         _ => {}
     }
     let prev = WINDOW_PROC.load(Ordering::Relaxed);
@@ -316,18 +317,65 @@ unsafe extern "system" fn keep_title_bar(
 }
 
 /// Who hears that Windows is ending the session (`true`) or called it off (`false`).
-static SESSION_END: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+static SESSION_END: std::sync::Mutex<Vec<fn(bool)>> = std::sync::Mutex::new(Vec::new());
 
 /// Tell `told` when Windows is about to end the session (log off, restart, shut down: `true`)
 /// and when that was called off (`false`), from the main window's procedure. The crash monitor
-/// then takes the app's end for the session's, not for an unexplained exit.
+/// then takes the app's end for the session's, not for an unexplained exit; the settings save what
+/// waits. In the order they asked to be told. `true` comes twice, before the end and at it.
 pub fn on_session_end(told: fn(bool)) {
-    let _ = SESSION_END.set(told);
+    let mut all = SESSION_END.lock().unwrap_or_else(|e| e.into_inner());
+    if !all.iter().any(|t| std::ptr::fn_addr_eq(*t, told)) {
+        all.push(told);
+    }
 }
 
 fn session_ending(ending: bool) {
-    if let Some(told) = SESSION_END.get() {
+    // Not held while they run: one may take a moment.
+    let all = SESSION_END
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    for told in all {
         told(ending);
+    }
+}
+
+/// Tests: a message-only window (never on a screen) with the main window's procedure, sent
+/// Windows' question before the session ends, then what follows it.
+#[cfg(test)]
+pub fn end_session_of_a_window(between: impl FnOnce()) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GWLP_WNDPROC, HWND_MESSAGE, SendMessageW,
+        SetWindowLongPtrW, WM_ENDSESSION, WM_QUERYENDSESSION,
+    };
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let none = std::ptr::null_mut();
+    // SAFETY: the class is a NUL-terminated system class; the window is this thread's, gets this
+    // module's own procedure, is sent two plain messages and is destroyed here.
+    unsafe {
+        let name = class.as_ptr();
+        let w = CreateWindowExW(
+            0,
+            name,
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            none,
+            none,
+            std::ptr::null(),
+        );
+        assert!(!w.is_null(), "no window");
+        let new: KeepTitleBar = keep_title_bar;
+        SetWindowLongPtrW(w, GWLP_WNDPROC, new as usize as _);
+        assert_ne!(SendMessageW(w, WM_QUERYENDSESSION, 0, 0), 0, "refused");
+        between();
+        SendMessageW(w, WM_ENDSESSION, 1, 0);
+        DestroyWindow(w);
     }
 }
 

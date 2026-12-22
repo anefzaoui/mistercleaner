@@ -20,6 +20,8 @@ and the raw measurements are private and stay outside this repository.
 
 - [Bottom bar](bottom-bar.md): the update link, and the running version beside it, a deliberate
   difference from the reference.
+- [Notice bar](notice-bar.md): what Mister Cleaner has to say about its own data, above the
+  page; our own.
 - [Custom Clean](custom-clean.md): its list, and its rows' own icons, a deliberate difference
   from the reference.
 - [System Info's tables](system-info-tables.md): how they sort, our own design.

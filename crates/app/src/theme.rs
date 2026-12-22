@@ -59,16 +59,16 @@ impl Choice {
     }
 }
 
-/// The theme a run starts with: `--theme <id>` on the command line (`args` without the program),
-/// else `MCL_THEME`, else following Windows. An unknown id is ignored.
-pub fn start_choice(args: &[String], env: Option<&str>) -> Choice {
+/// The theme a run is started with, if any: `--theme <id>` on the command line (`args` without the
+/// program), else `MCL_THEME`. An unknown id is ignored. Without one, the theme is the one picked
+/// in Options (prefs.rs), else Windows'.
+pub fn start_choice(args: &[String], env: Option<&str>) -> Option<Choice> {
     let arg = args
         .iter()
         .position(|a| a == "--theme")
         .and_then(|i| args.get(i + 1))
         .and_then(|v| Choice::from_id(v));
     arg.or_else(|| env.and_then(Choice::from_id))
-        .unwrap_or_default()
 }
 
 /// Whether the window's title bar must be set (again) to the theme in use (`dark`): when the theme
@@ -404,16 +404,25 @@ mod tests {
 
     #[test]
     fn the_start_theme_comes_from_the_command_line_then_the_environment() {
-        assert_eq!(start_choice(&args(""), None), Choice::System);
-        assert_eq!(start_choice(&args("--theme dark"), None), Choice::Dark);
+        assert_eq!(start_choice(&args(""), None), None);
+        assert_eq!(
+            start_choice(&args("--theme dark"), None),
+            Some(Choice::Dark)
+        );
         assert_eq!(
             start_choice(&args("--section custom --theme LIGHT"), Some("dark")),
-            Choice::Light
+            Some(Choice::Light)
         );
-        assert_eq!(start_choice(&args(""), Some("dark")), Choice::Dark);
-        assert_eq!(start_choice(&args("--theme"), Some("light")), Choice::Light);
-        assert_eq!(start_choice(&args("--theme blue"), None), Choice::System);
-        assert_eq!(start_choice(&args(""), Some("system")), Choice::System);
+        assert_eq!(start_choice(&args(""), Some("dark")), Some(Choice::Dark));
+        assert_eq!(
+            start_choice(&args("--theme"), Some("light")),
+            Some(Choice::Light)
+        );
+        assert_eq!(start_choice(&args("--theme blue"), None), None);
+        assert_eq!(
+            start_choice(&args(""), Some("system")),
+            Some(Choice::System)
+        );
     }
 
     #[test]
