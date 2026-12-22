@@ -385,6 +385,11 @@ impl<T: Document> Store<T> {
         self.saver.flush(deadline)
     }
 
+    /// What can hurry the last changes to the disk from anywhere, for the end of the session.
+    pub fn last_call(&self) -> LastCall {
+        LastCall(self.saver.shared())
+    }
+
     /// How many times the file was written since start (a change undone before it was written,
     /// or content the file already holds, isn't written).
     pub fn writes(&self) -> u64 {
@@ -401,6 +406,19 @@ impl<T: Document> Drop for Store<T> {
         }
         let _ = self.commit();
         self.saver.stop(deadline);
+    }
+}
+
+/// The settings' last chance when the program is about to be ended from outside (Windows ends the
+/// session): see [`LastCall::save`]. It holds no value, only what was handed over.
+#[derive(Clone)]
+pub struct LastCall(std::sync::Arc<saver::Shared>);
+
+impl LastCall {
+    /// Write now what was handed over and isn't written, what a failed save left included, and
+    /// wait for it for `limit` at most. True when nothing is left to write.
+    pub fn save(&self, limit: Duration) -> bool {
+        self.0.last_call(Instant::now() + limit)
     }
 }
 

@@ -17,9 +17,50 @@ pub(crate) struct Saver {
     path: PathBuf,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     state: Mutex<State>,
     cv: Condvar,
+}
+
+impl Shared {
+    fn flush(&self, deadline: Option<Instant>) -> bool {
+        let mut s = lock(&self.state);
+        s.hurry = true;
+        self.cv.notify_all();
+        while s.busy() {
+            s = match deadline {
+                None => self.cv.wait(s).unwrap_or_else(|e| e.into_inner()),
+                Some(d) => {
+                    let left = d.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        s.hurry = false;
+                        return false;
+                    }
+                    self.cv
+                        .wait_timeout(s, left)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+            };
+        }
+        s.hurry = false;
+        true
+    }
+
+    /// [`Shared::flush`], with what the last write couldn't save handed over again. True when
+    /// nothing is left to write.
+    pub(crate) fn last_call(&self, deadline: Instant) -> bool {
+        let mut s = lock(&self.state);
+        if s.waiting.is_none()
+            && let Some(bytes) = s.failed.take()
+        {
+            s.waiting = Some(bytes);
+            s.first_change = Some(Instant::now());
+            s.last_change = s.first_change;
+        }
+        drop(s);
+        self.flush(Some(deadline)) && lock(&self.state).failed.is_none()
+    }
 }
 
 #[derive(Default)]
@@ -36,6 +77,8 @@ struct State {
     stop: bool,
     /// The last write's outcome, not yet taken.
     outcome: Option<Result<(), String>>,
+    /// What the last write couldn't save.
+    failed: Option<Vec<u8>>,
     /// How many times the file was written.
     writes: u64,
     /// The new file to start with in place of one never saved over ([`file::start_fresh`]).
@@ -147,28 +190,11 @@ impl Saver {
 
     /// Write what is waiting now and wait for it, until `deadline`. True when all was written.
     pub(crate) fn flush(&self, deadline: Option<Instant>) -> bool {
-        let mut s = lock(&self.shared.state);
-        s.hurry = true;
-        self.shared.cv.notify_all();
-        while s.busy() {
-            s = match deadline {
-                None => self.shared.cv.wait(s).unwrap_or_else(|e| e.into_inner()),
-                Some(d) => {
-                    let left = d.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        s.hurry = false;
-                        return false;
-                    }
-                    self.shared
-                        .cv
-                        .wait_timeout(s, left)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0
-                }
-            };
-        }
-        s.hurry = false;
-        true
+        self.shared.flush(deadline)
+    }
+
+    pub(crate) fn shared(&self) -> Arc<Shared> {
+        self.shared.clone()
     }
 
     /// Wait until `deadline` for everything handed over to be written and counted. Unlike
@@ -241,6 +267,7 @@ fn run(shared: &Shared, p: &std::path::Path, mut disk: Disk, timing: Timing) {
         }
         s = lock(&shared.state);
         s.writes += u64::from(matches!(r, Ok(true)));
+        s.failed = r.is_err().then_some(bytes);
         s.outcome = Some(r.map(drop).map_err(|e| e.to_string()));
         s = said(shared, s);
     }
