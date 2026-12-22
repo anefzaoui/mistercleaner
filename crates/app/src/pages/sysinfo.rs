@@ -218,7 +218,12 @@ impl Default for Sampler {
 impl Sampler {
     /// System Info is on screen: keeps the thread going (starts it if it stopped).
     fn seen(&self, ctx: &egui::Context) {
-        *self.shared.seen.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        {
+            // Never earlier than it is: a test puts it ahead, so that no pause of the machine's
+            // ends the thread it waits for.
+            let mut seen = self.shared.seen.lock().unwrap_or_else(|e| e.into_inner());
+            *seen = (*seen).max(Instant::now());
+        }
         // Drawn again within a second even when nothing else asks, so a thread that stopped
         // just before is started again.
         ctx.request_repaint_after(SAMPLE_EVERY);
@@ -974,7 +979,7 @@ mod tests {
     }
 
     /// As if System Info was drawn on and on, so that the live thread doesn't end while a test
-    /// waits for it. Said again after each draw, which writes down the moment it was made.
+    /// waits for it. Said before the first draw, which starts the thread; no draw takes it back.
     fn stays_seen(s: &Sampler) {
         *s.shared.seen.lock().unwrap() = Instant::now() + HANG * 10;
     }
@@ -1026,8 +1031,8 @@ mod tests {
             storage: made_up_drives,
         };
         let ctx = egui::Context::default();
-        s.seen(&ctx);
         stays_seen(&s);
+        s.seen(&ctx);
         wait("the failure", || {
             s.shared.failures.load(Ordering::SeqCst) == 1
                 && !s.shared.running.load(Ordering::SeqCst)
@@ -1038,7 +1043,6 @@ mod tests {
         );
         assert_eq!(s.latest().0, 0);
         s.seen(&ctx);
-        stays_seen(&s);
         wait("a sample from the new thread", || s.latest().0 >= 1);
         assert_eq!(s.latest().1.and_then(|l| l.uptime_s), Some(7));
         unseen(&s);
@@ -1064,9 +1068,9 @@ mod tests {
     fn draw_until_sampled(st: &mut State, ctx: &egui::Context, id: &str, network: bool) {
         let end = Instant::now() + HANG;
         let from = st.live.latest().0;
+        stays_seen(&st.live);
         loop {
             st.page(ctx, id);
-            stays_seen(&st.live);
             let (n, l) = st.live.latest();
             // The one under way when the page changed may still be the last page's.
             if n > from + 1 && l.is_some_and(|l| l.network.is_some() == network) {
@@ -1192,9 +1196,9 @@ mod tests {
             storage: made_up_drives,
         };
         let ctx = egui::Context::default();
+        stays_seen(&s);
         for n in 1..=MAX_FAILURES {
             s.seen(&ctx);
-            stays_seen(&s);
             wait("a failure", || {
                 s.shared.failures.load(Ordering::SeqCst) == n
                     && !s.shared.running.load(Ordering::SeqCst)
@@ -1308,16 +1312,15 @@ mod tests {
             ..State::default()
         };
         let ctx = egui::Context::default();
+        stays_seen(&st.live);
         let busy = BUSY.lock().unwrap();
         let first = mcl_sysinfo::copy::page_text(&st.page(&ctx, "storage"), false);
         drop(busy);
-        stays_seen(&st.live);
         assert!(first.contains("Drives: reading..."), "{first}");
         wait("the drives", || {
             st.live.latest().1.is_some_and(|l| l.storage.is_some())
         });
         st.page(&ctx, "summary");
-        stays_seen(&st.live);
         wait("a sample without them", || {
             st.live.latest().1.is_some_and(|l| l.storage.is_none())
         });
@@ -1360,11 +1363,11 @@ mod tests {
         let ctx = egui::Context::default();
         // Draws page `id` again and again, as a window does (the live thread ends once System
         // Info isn't drawn), until a sample after number `from` is as wanted.
+        stays_seen(&st.live);
         let mut draw = |id: &str, from: u64, ok: fn(&Live) -> bool| {
             let end = Instant::now() + HANG;
             loop {
                 st.page(&ctx, id);
-                stays_seen(&st.live);
                 let (n, l) = st.live.latest();
                 if let Some(l) = l.filter(|l| n > from && ok(l)) {
                     return (n, l);
