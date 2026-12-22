@@ -619,6 +619,10 @@ pub fn real_path(path: &Path) -> Option<PathBuf> {
 #[derive(Default)]
 pub(crate) struct Disk {
     pub(crate) questions: u64,
+    /// A folder that refuses to be opened: an access rule can't make one for every account, as a
+    /// program with the backup privilege on reads past it.
+    #[cfg(test)]
+    pub(crate) refuses: Option<PathBuf>,
 }
 
 impl Disk {
@@ -643,7 +647,18 @@ impl Disk {
 
     pub(crate) fn read_dir(&mut self, dir: &Path) -> std::io::Result<fs::ReadDir> {
         self.questions += 1;
+        #[cfg(test)]
+        self.refused(dir)?;
         fs::read_dir(dir)
+    }
+
+    /// The error of opening the folder a test had refuse ([`Disk::refuses`]).
+    #[cfg(test)]
+    pub(crate) fn refused(&self, path: &Path) -> std::io::Result<()> {
+        match self.refuses.as_deref() == Some(path) {
+            true => Err(std::io::ErrorKind::PermissionDenied.into()),
+            false => Ok(()),
+        }
     }
 }
 

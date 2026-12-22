@@ -3,6 +3,7 @@
 #![cfg(windows)]
 
 use std::fs;
+use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -118,7 +119,13 @@ fn item(keys: &str) -> Item {
 }
 
 /// `folder` denied to everyone, attributes included, for as long as this lives.
-struct Denied(PathBuf);
+struct Denied {
+    folder: PathBuf,
+    /// Whether this process is refused. With the backup privilege on, Windows lets it read past any
+    /// access rule: an elevated program has the privilege, and Git's bash turns it on for all it
+    /// starts (CI's test step).
+    refused: bool,
+}
 
 impl Denied {
     fn on(folder: &Path) -> Denied {
@@ -126,14 +133,20 @@ impl Denied {
             "icacls \"{}\" /deny *S-1-1-0:(F)",
             folder.display()
         ));
-        let denied = Denied(folder.to_path_buf());
-        for e in [
-            fs::canonicalize(folder).unwrap_err(),
-            fs::read_dir(folder).unwrap_err(),
-        ] {
-            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+        let opened = [
+            fs::canonicalize(folder).map(drop),
+            fs::read_dir(folder).map(drop),
+        ];
+        let refused = opened.iter().all(|o| {
+            let kind = o.as_ref().err().map(std::io::Error::kind);
+            kind == Some(std::io::ErrorKind::PermissionDenied)
+        });
+        // One or the other, for both ways to open it.
+        assert!(refused || opened.iter().all(Result::is_ok), "{opened:?}");
+        Denied {
+            folder: folder.to_path_buf(),
+            refused,
         }
-        denied
     }
 }
 
@@ -141,7 +154,7 @@ impl Drop for Denied {
     fn drop(&mut self) {
         cmd(&format!(
             "icacls \"{}\" /remove:d *S-1-1-0",
-            self.0.display()
+            self.folder.display()
         ));
     }
 }
@@ -329,24 +342,39 @@ fn a_hard_link_to_one_of_our_files_is_left_out() {
 }
 
 /// `%ProgramData%\Mister Cleaner` is open to administrators only, once the change engine has made
-/// it: every other copy still analyzes, and still leaves it out.
+/// it: every other copy still analyzes, and still leaves it out. A process that no rule refuses
+/// knows it by its real path instead, and can look at its files; it says so in the tests' output.
+/// (Refused whatever the rights: `own.rs`' `a_folder_that_refuses_to_be_opened_is_still_ours`.)
 #[test]
 fn an_own_folder_this_account_cannot_open_is_known_by_its_name() {
     let f = Fixture::new();
     let theirs = f.file(r"Roaming\App\a.log", 1);
     let logs = item(r"FileKey1=%AppData%|*|RECURSE");
-    let _denied = Denied::on(&f.at(DATA));
-    for own in [f.at(DATA), f.at(DATA).join("later")] {
-        let a = analyze(&f, &[&logs], &NoRegistry, &[f.at(PROGRAM), own]).unwrap();
+    let denied = Denied::on(&f.at(DATA));
+    let a = analyze(&f, &[&logs], &NoRegistry, &f.own()).unwrap();
+    assert_eq!(listed(&a), std::slice::from_ref(&theirs));
+    if denied.refused {
+        let later = [f.at(PROGRAM), f.at(DATA).join("later")];
+        let a = analyze(&f, &[&logs], &NoRegistry, &later).unwrap();
         assert_eq!(listed(&a), std::slice::from_ref(&theirs));
     }
 
     // Its files can't be looked at: a file with several names may be one of them.
-    f.file(r"Roaming\App\two.log", 1);
-    f.hard_link(r"Roaming\App\two.log", r"Roaming\App\two-again.log");
+    let two = f.file(r"Roaming\App\two.log", 1);
+    let again = f.hard_link(r"Roaming\App\two.log", r"Roaming\App\two-again.log");
     let a = analyze(&f, &[&logs], &NoRegistry, &f.own()).unwrap();
-    assert_eq!(listed(&a), [theirs]);
-    assert_eq!(a.items[0].skipped.protected, 3);
+    if denied.refused {
+        assert_eq!(listed(&a), [theirs]);
+        assert_eq!(a.items[0].skipped.protected, 3);
+    } else {
+        assert_eq!(listed(&a), [theirs, again, two]);
+        assert_eq!(a.items[0].skipped.protected, 1);
+        // Straight to the error output: the test harness keeps what `eprintln!` writes.
+        let _ = std::io::stderr().write_all(
+            b"note: no access rule refuses this process (backup privilege): the denied own folder \
+              was tested as one that opens\n",
+        );
+    }
 }
 
 /// Our files are looked at up to a number; beyond it, a file with several names may be one of the
