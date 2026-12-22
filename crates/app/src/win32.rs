@@ -9492,6 +9492,84 @@ pub(crate) mod tests {
         }
     }
 
+    /// Where a dump's writer stops, and in which folder: `<where>;<folder>`.
+    const STOP: &str = "MCL_TEST_DUMP_STOPS";
+
+    /// The writer of [`a_writer_ended_in_the_middle_leaves_no_dump`], a process of its own: it says
+    /// where it is, and waits there to be ended.
+    #[test]
+    #[ignore = "the program another test starts and ends"]
+    fn a_dumps_writer_that_stops() {
+        use mcl_crash::dumpfile::{self, ByHandle};
+        use std::io::Write;
+        fn stop() -> ! {
+            println!("stopped here");
+            loop {
+                std::thread::park();
+            }
+        }
+        let Ok(told) = std::env::var(STOP) else {
+            return;
+        };
+        let (at, dir) = told.split_once(';').unwrap();
+        let (mut file, staged) = dumpfile::stage(dir.as_ref(), DUMP, DUMP_FILE).unwrap();
+        if at == "empty" {
+            stop();
+        }
+        file.write_all(&[7; 100_000]).unwrap();
+        if at == "half" {
+            stop();
+        }
+        file.write_all(&[7; 100_000]).unwrap();
+        if at == "whole" {
+            stop();
+        }
+        // The last moment: no longer marked to go, not renamed yet.
+        let by = ByHandle {
+            rename: |_, _| stop(),
+            ..DUMP_FILE
+        };
+        let _ = dumpfile::place(file, &staged, by);
+    }
+
+    /// A monitor ended while it writes a dump, early, late or at the very last moment, leaves no
+    /// `.dmp`: Windows removes what it wrote, and the next monitor what little that misses.
+    #[test]
+    fn a_writer_ended_in_the_middle_leaves_no_dump() {
+        use std::io::BufRead;
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        for at in ["empty", "half", "whole", "last"] {
+            let tmp = scratch();
+            let dir = tmp.path();
+            let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "win32::tests::a_dumps_writer_that_stops"])
+                .args(["--ignored", "--nocapture"])
+                .env(STOP, format!("{at};{}", dir.display()))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap();
+            let said = std::io::BufReader::new(writer.stdout.take().unwrap());
+            let stopped = said
+                .lines()
+                .map_while(Result::ok)
+                .any(|l| l.contains("stopped here"));
+            let there = names_in(dir);
+            writer.kill().unwrap();
+            writer.wait().unwrap();
+            assert!(stopped, "{at}: the writer ended by itself");
+            let part = format!("{DUMP}.dmp.part");
+            assert_eq!(there, [part.as_str()], "{at}");
+            let left = names_in(dir);
+            let expected: &[String] = if at == "last" { &[part] } else { &[] };
+            assert_eq!(left, expected, "{at}");
+            mcl_crash::dumpfile::sweep(dir);
+            assert!(names_in(dir).is_empty(), "{at}: {:?}", names_in(dir));
+        }
+    }
+
     /// The monitor holds the process of the app's id only while the app has its end of the pipe open:
     /// closed, the app has ended, and the id may be another program's. When that process started, by
     /// the clock, says nothing (one younger than the monitor is held: a clock can be set back).
