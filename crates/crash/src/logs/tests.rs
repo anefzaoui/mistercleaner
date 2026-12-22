@@ -18,6 +18,29 @@ fn it_rolls_over_and_the_tail_spans_the_files() {
     assert_eq!(t.last().unwrap(), "last");
 }
 
+/// A link in the log's place isn't followed: what it leads to (a file only an administrator may
+/// read, for a monitor that runs as one) never gets into a report. Making a symbolic link takes a
+/// privilege or Developer Mode; where it can't be made, the test says so and checks nothing (CI's
+/// runners can).
+#[cfg(windows)]
+#[test]
+fn a_link_in_the_logs_place_isnt_followed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let secret = tmp.path().join("secret.txt");
+    std::fs::write(&secret, "not for a report\n").unwrap();
+    let logs = dir(tmp.path());
+    std::fs::create_dir(&logs).unwrap();
+    for log in [current(&logs, APP), rolled(&logs, APP, 1)] {
+        if let Err(e) = std::os::windows::fs::symlink_file(&secret, &log) {
+            eprintln!("not checked, symbolic links can't be made here: {e}");
+            return;
+        }
+        // Followed, it gives the other file's text.
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "not for a report\n");
+    }
+    assert!(tail(tmp.path(), 20).is_empty());
+}
+
 /// Written past the size again and again: no file grows past [`MAX_BYTES`], [`KEEP`] older
 /// files are kept and no more, newest first, and no line is lost or doubled across them.
 #[test]
