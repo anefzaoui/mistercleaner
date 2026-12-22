@@ -38,6 +38,21 @@ struct State {
     outcome: Option<Result<(), String>>,
     /// How many times the file was written.
     writes: u64,
+    /// The new file to start with in place of one never saved over ([`file::start_fresh`]).
+    fresh: Option<Vec<u8>>,
+    /// How that went, not yet taken: the names the old files have now.
+    fresh_outcome: Option<Result<Vec<PathBuf>, String>>,
+    /// Called after each outcome ([`Saver::on_outcome`]).
+    wake: Option<Wake>,
+}
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+impl State {
+    /// Whether something handed over isn't done yet.
+    fn busy(&self) -> bool {
+        self.waiting.is_some() || self.fresh.is_some() || self.writing
+    }
 }
 
 fn lock(m: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -97,6 +112,31 @@ impl Saver {
         self.shared.cv.notify_all();
     }
 
+    /// Set the old file and its backups aside and write `bytes` as the new one, at once
+    /// ([`file::start_fresh`]).
+    pub(crate) fn start_fresh(&self, bytes: Vec<u8>) {
+        if let Some(disk) = &self.inline {
+            let mut disk = disk.lock().unwrap_or_else(|e| e.into_inner());
+            let r = file::start_fresh(&self.path, &bytes, &mut disk);
+            let mut s = lock(&self.shared.state);
+            s.writes += u64::from(r.is_ok());
+            s.fresh_outcome = Some(r.map_err(|e| e.to_string()));
+            return;
+        }
+        lock(&self.shared.state).fresh = Some(bytes);
+        self.shared.cv.notify_all();
+    }
+
+    pub(crate) fn fresh_outcome(&self) -> Option<Result<Vec<PathBuf>, String>> {
+        lock(&self.shared.state).fresh_outcome.take()
+    }
+
+    /// Call `wake` after each outcome, on the writer thread (a window with nothing to draw
+    /// doesn't look for one by itself).
+    pub(crate) fn on_outcome(&self, wake: Wake) {
+        lock(&self.shared.state).wake = Some(wake);
+    }
+
     pub(crate) fn outcome(&self) -> Option<Result<(), String>> {
         lock(&self.shared.state).outcome.take()
     }
@@ -110,7 +150,7 @@ impl Saver {
         let mut s = lock(&self.shared.state);
         s.hurry = true;
         self.shared.cv.notify_all();
-        while s.waiting.is_some() || s.writing {
+        while s.busy() {
             s = match deadline {
                 None => self.shared.cv.wait(s).unwrap_or_else(|e| e.into_inner()),
                 Some(d) => {
@@ -136,7 +176,7 @@ impl Saver {
     #[cfg(test)]
     pub(crate) fn wait_until_idle(&self, deadline: Instant) -> bool {
         let left = deadline.saturating_duration_since(Instant::now());
-        let busy = |s: &mut State| s.waiting.is_some() || s.writing;
+        let busy = |s: &mut State| s.busy();
         let (state, waited) = self
             .shared
             .cv
@@ -158,6 +198,19 @@ impl Saver {
 fn run(shared: &Shared, p: &std::path::Path, mut disk: Disk, timing: Timing) {
     let mut s = lock(&shared.state);
     loop {
+        if let Some(bytes) = s.fresh.take() {
+            s.writing = true;
+            drop(s);
+            let r = file::start_fresh(p, &bytes, &mut disk);
+            if let Err(e) = &r {
+                tracing::warn!("settings: {} not started anew ({e})", p.display());
+            }
+            s = lock(&shared.state);
+            s.writes += u64::from(r.is_ok());
+            s.fresh_outcome = Some(r.map_err(|e| e.to_string()));
+            s = said(shared, s);
+            continue;
+        }
         let Some(first) = s.first_change.filter(|_| s.waiting.is_some()) else {
             if s.stop {
                 return;
@@ -187,9 +240,20 @@ fn run(shared: &Shared, p: &std::path::Path, mut disk: Disk, timing: Timing) {
             tracing::warn!("settings: {} not saved ({e})", p.display());
         }
         s = lock(&shared.state);
-        s.writing = false;
         s.writes += u64::from(matches!(r, Ok(true)));
         s.outcome = Some(r.map(drop).map_err(|e| e.to_string()));
-        shared.cv.notify_all();
+        s = said(shared, s);
     }
+}
+
+/// An outcome is there: whoever waits for it is told, and the window woken (without the lock).
+fn said<'a>(shared: &'a Shared, mut s: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+    s.writing = false;
+    shared.cv.notify_all();
+    let Some(wake) = s.wake.clone() else {
+        return s;
+    };
+    drop(s);
+    wake();
+    lock(&shared.state)
 }
