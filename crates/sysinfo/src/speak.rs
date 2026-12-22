@@ -20,3 +20,12 @@ fn spoken(name: String, about: Vec<String>) -> Spoken {
         about: (!about.is_empty()).then(|| about.join(" ")),
     }
 }
+
+/// "Label: value"; one alone without the other.
+fn pair(label: &str, value: &str) -> String {
+    match (label.trim(), value.trim()) {
+        (l, "") => l.to_string(),
+        ("", v) => v.to_string(),
+        (l, v) => format!("{l}: {v}"),
+    }
+}
