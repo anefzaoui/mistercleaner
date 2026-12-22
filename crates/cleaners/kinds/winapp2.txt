@@ -1538,3 +1538,28 @@ Tencent QQ = not offered: the chats and files QQ keeps in the person's documents
 Tencent WeChat Work = not offered: screenshots the person took.
 Total Uninstall Backups = not offered: backups, and the records Total Uninstall removes programs with.
 Trend Micro HijackThis Backups = not offered: the backups that undo what HijackThis removed.
+
+# Store apps and programs with web pages inside: those pages, caches and logs.
+[winapp2]
+Adobe Express Photos = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Anthropic Claude = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Dolby Access = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+GIGABYTE ControlCenter = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+HP Jumpstart = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Hue Sync = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+inZOI = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Azure VPN Client = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Company Portal = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Journal = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Messaging = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Solitaire Collection = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Surface = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Ultimate Word Games = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Ookla Speed Test = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+rocksdanister Lively Wallpaper = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Quick Search = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Smart Switch = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Studio = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Update = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+TuneIn Radio = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Twinkle Tray = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.

@@ -204,7 +204,6 @@ Adaware Web Companion
 Add-in Express
 Adobe After Effects
 Adobe Elements Organizer
-Adobe Express Photos
 Adobe Media Encoder
 Adobe Premiere Pro
 Advanced CSV Converter
@@ -276,7 +275,6 @@ Anno 1404
 AnnyStudio JPEG Lossless Rotator
 Anonymizer Universal
 Ant Video Downloader
-Anthropic Claude
 Antichamber
 AnvSoft AVCLabs Photo Enhancer AI
 AnvSoft AVCLabs PhotoPro AI
@@ -802,7 +800,6 @@ DocX Viewer
 DoctorWeb
 DocuCom PDF
 Document Trace Remover
-Dolby Access
 Dollar Dash
 Dome Keeper
 Donkey Kong Country
@@ -1055,7 +1052,6 @@ G-Data
 GEAR DIFx
 GFI LanGuard
 GG
-GIGABYTE ControlCenter
 GIGABYTE EasyTune6
 GMote
 GNU
@@ -1157,7 +1153,6 @@ HP Display Center
 HP Drive Key Boot Utility
 HP Guide
 HP Installation Files
-HP Jumpstart
 HP Smart
 HP Support Assistant
 HP Update
@@ -1212,7 +1207,6 @@ HostsMan HostsServer
 Hover Desk
 Huawei
 Huawei Hisuite
-Hue Sync
 Hulubulu Advanced Renamer
 Huru Beach Party
 HyperSnap
@@ -1513,10 +1507,8 @@ MiTeC XMLViewer
 Microangelo
 Microsoft 3D Viewer
 Microsoft App-V
-Microsoft Azure VPN Client
 Microsoft Bing Dynamic
 Microsoft Clipchamp
-Microsoft Company Portal
 Microsoft Dependency Walker
 Microsoft Deployment Toolkit
 Microsoft Diagnostics and Recovery Toolkit
@@ -1525,9 +1517,7 @@ Microsoft Edge Storage Quota Manager
 Microsoft Expression Encoder
 Microsoft Expression Web
 Microsoft Flight Simulator X
-Microsoft Journal
 Microsoft Message Analyzer
-Microsoft Messaging
 Microsoft Mixed Reality Link
 Microsoft Mixed Reality Portal
 Microsoft Mobile Plans
@@ -1539,14 +1529,11 @@ Microsoft Phone Link
 Microsoft Power Automate
 Microsoft Print 3D
 Microsoft Small Basic
-Microsoft Solitaire Collection
 Microsoft Sticky Notes
 Microsoft Store
-Microsoft Surface
 Microsoft Sway
 Microsoft Tips
 Microsoft To Do
-Microsoft Ultimate Word Games
 Microsoft Whiteboard
 Microsoft Works Suite 2006
 Microsoft XML Notepad
@@ -1759,7 +1746,6 @@ OmniTracker
 One More Multiverse
 OneSafe PC Cleaner
 Ontrack EasyRecovery
-Ookla Speed Test
 OpalCalc
 Open Blu-ray to DVD
 Open Blu-ray/DVD Ripper
@@ -2025,14 +2011,10 @@ Samsung Magician
 Samsung Notes
 Samsung Odyssey 3D Hub
 Samsung Printer Experience
-Samsung Quick Search
 Samsung Screen Recorder
 Samsung Search
-Samsung Smart Switch
 Samsung Software Upgrade Assistant
-Samsung Studio
 Samsung Studio Plus
-Samsung Update
 Samsung Whiteboard
 Samsung teamPL
 Sanctum
@@ -2388,12 +2370,10 @@ Trine
 Triolan DDD++
 TrojanHunter
 Tropico
-TuneIn Radio
 Turbo VPN
 Turnip Boy Commits Tax Evasion
 TweakNow PowerPack Backups
 Tweaking.com Windows Repair
-Twinkle Tray
 Twitter
 Two Worlds Epic Edition
 Tzip
@@ -2679,7 +2659,6 @@ iZotope RX 2
 idoo Video Editor
 inFlow Inventory
 inSSIDer Home
-inZOI
 jAnrufmonitor
 jv16 PowerTools
 jv16 RegCleaner
@@ -2690,7 +2669,6 @@ phase-6
 priPrinter
 qutIM
 qutIM Chat History
-rocksdanister Lively Wallpaper
 rtmpGUI
 uTorrent
 wherewhere App Installer (Mobile)

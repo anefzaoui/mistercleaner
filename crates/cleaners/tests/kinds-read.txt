@@ -372,6 +372,7 @@ e5baf2caa0c7215c winapp2/Adobe Crash Reporter
 b1047fa03fb83355 winapp2/Adobe Creative Cloud
 8a0c257a6ffea16b winapp2/Adobe Dreamweaver
 cff64c9ab7c0ad08 winapp2/Adobe Experience Platform SDK
+b359e45eee7dc899 winapp2/Adobe Express Photos
 3dc3eb8dbeaee764 winapp2/Adobe Flash Player
 f8fc7c4ca6148976 winapp2/Adobe Fresco
 29ac506a24e42c12 winapp2/Adobe Illustrator
@@ -401,6 +402,7 @@ ee12e06c2d3a7005 winapp2/Android SDK Tools
 83c2fb76f8a47411 winapp2/Android Studio
 91ecea0d062859c6 winapp2/Ankama Dofus
 11c10ee8b68f6848 winapp2/Anki Backups
+e0e5dfad3c97deb8 winapp2/Anthropic Claude
 56b5dba1286877db winapp2/Any.do
 d7e4625849095ac1 winapp2/AnyBurn
 1ae585f9a5b44884 winapp2/AnyDesk
@@ -703,6 +705,7 @@ d1e4cf297f528c14 winapp2/Dishonored
 5e7b049facdf18b6 winapp2/DisplayFusion
 adfdaa45a92c34df winapp2/DivX
 4cf5f9d8605f1795 winapp2/DjVuReader
+112c0b96dc8f3970 winapp2/Dolby Access
 f9c804eb3b6be5c3 winapp2/Dolphin Emulator
 ecf552488a5fda80 winapp2/Don't Starve
 e02379a30d918300 winapp2/Download Accelerator Plus
@@ -782,6 +785,7 @@ edce00f57ee0a4c2 winapp2/Free Opener
 e927f6325a1706c4 winapp2/Freemake Video Converter
 4445b4a4153022fc winapp2/Freeplane
 2943c18c5609eb2b winapp2/GIGABYTE
+4435109708ec9711 winapp2/GIGABYTE ControlCenter
 4c9a145dbee0ad80 winapp2/GIMP
 8437902c961e441c winapp2/GOG Galaxy
 b8520dee8da051e5 winapp2/Gajim
@@ -835,6 +839,7 @@ d8d473bfe70c0355 winapp2/Greenshot
 54eb6253a1b167db winapp2/Guild Wars
 bcc59061aa0cd110 winapp2/Gwent - The Witcher Card Game
 4cba49247cd1a0ca winapp2/HP HyperX NGENUITY
+6a29b065a48569f9 winapp2/HP Jumpstart
 06f9ebed82f2929b winapp2/HP MediaSmart Photo
 305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
 cfb65fc7a012c14e winapp2/HandBrake
@@ -851,6 +856,7 @@ b9bd099f9b3a5f8e winapp2/HitmanPro
 923868f2d68f2e83 winapp2/HostsMan Backups
 6c672d4067dbc181 winapp2/Hotline Miami
 f3fb6b010ee7570f winapp2/Hotspot Shield
+35c94a27ab739e66 winapp2/Hue Sync
 d50ac7770d657a8f winapp2/Hulu
 30e301ca32782e06 winapp2/Humble App
 1a9908c8db6dbbc7 winapp2/HxD Hexeditor
@@ -976,7 +982,9 @@ a3edc34627f46b79 winapp2/Mercury Web Storage
 b31610cf779956ce winapp2/Metapad
 4cbb744b9e214609 winapp2/MiKTeX
 947f23b0802b989f winapp2/Micron Storage Executive
+0cdad521e9adcc61 winapp2/Microsoft Azure VPN Client
 edfae688a42e720b winapp2/Microsoft Bing Wallpapers
+ac0a06c6c529e155 winapp2/Microsoft Company Portal
 a8a991e6cd12e4e7 winapp2/Microsoft Copilot
 2245b3beea098a1c winapp2/Microsoft DirectX
 f52b8027c90d53cc winapp2/Microsoft DirectX Shader Cache
@@ -1003,7 +1011,9 @@ b8cf7eeb456bc6bb winapp2/Microsoft Edge Web Browsing Session
 26fca9326ce528a3 winapp2/Microsoft Edge Web Storage
 8b977a8acf3699e1 winapp2/Microsoft Garage Mouse Without Borders
 02f8af23a71454dd winapp2/Microsoft HTML Help
+573d4c214daf0b6b winapp2/Microsoft Journal
 b7cda903fb92fa09 winapp2/Microsoft Management Console
+9fb51d3869cff049 winapp2/Microsoft Messaging
 cccb85f433d1d7aa winapp2/Microsoft Mouse and Keyboard Center
 57bbaeee35bd3040 winapp2/Microsoft Movies & TV
 192d64be162c53a6 winapp2/Microsoft News
@@ -1048,8 +1058,11 @@ b8f8e7208a0dcb12 winapp2/Microsoft PowerToys ZoomIt
 e52bec4497319078 winapp2/Microsoft Project 2010
 368861d787618490 winapp2/Microsoft Robocopy GUI
 205b81e3a6ead571 winapp2/Microsoft SQL Server
+bf727bc88ce83ea3 winapp2/Microsoft Solitaire Collection
 2070ab61f73e56fb winapp2/Microsoft Support and Recovery Assistant
+9bc7ac6c0cd703f1 winapp2/Microsoft Surface
 79f5a73e32782e0e winapp2/Microsoft Teams
+fdb6b95520c48287 winapp2/Microsoft Ultimate Word Games
 4fb32a04da00efcc winapp2/Microsoft VS Code
 780cec19dfd9ec8e winapp2/Microsoft Visio
 5aa65878f8d4e9ce winapp2/Microsoft Visual Studio
@@ -1162,6 +1175,7 @@ a027602afa2387e9 winapp2/O&O Defrag
 82bc651b3a46bc8d winapp2/OBS Studio
 bef0e88927bcffc7 winapp2/Oculus
 cf51ee546d517f74 winapp2/Okular
+516345270de444b6 winapp2/Ookla Speed Test
 d22ea2f5697c2522 winapp2/OpenOffice.org
 39a0806f897ac84d winapp2/OpenRA
 166f769e3c9165dc winapp2/OpenRGB
@@ -1341,11 +1355,15 @@ c942999f7a069736 winapp2/Samsung Parental Controls
 cb94582f44a3ef2a winapp2/Samsung Pass
 22b01a01d99d678d winapp2/Samsung Phone
 5223615feb258a1c winapp2/Samsung Private Share
+1fd27b9a467f41b4 winapp2/Samsung Quick Search
 cef1eb6441445de9 winapp2/Samsung Quick Share
 bb149c3d4fc563e9 winapp2/Samsung Recovery
 080d8348da143d98 winapp2/Samsung Second Screen
 f63656d188ebeb01 winapp2/Samsung Settings
+9be5fd2cbbe05979 winapp2/Samsung Smart Switch
 1b400b229039389d winapp2/Samsung SmartThings
+e7ec1faea9e2ec4a winapp2/Samsung Studio
+7192f97f890dfbc0 winapp2/Samsung Update
 aaa8fbcc4d58bdb3 winapp2/Scooter Software Beyond Compare
 6b97e191c7329c84 winapp2/Screenpresso
 aa9e700d807613e5 winapp2/Scrivener
@@ -1484,7 +1502,9 @@ fdeb57150cd92240 winapp2/Tixati
 b0dd066b576e4a9e winapp2/Treesize
 dcdf5fbf622d908e winapp2/Trend Micro HijackThis Backups
 baef5fdae4644e91 winapp2/Trillian
+001b7c2f071092b7 winapp2/TuneIn Radio
 591a1a3038b6b5de winapp2/TunnelBear VPN
+e8c662ef1f9b06f7 winapp2/Twinkle Tray
 52c7f0b9a68a7b0b winapp2/Twitch
 7f259dc0f75fbe49 winapp2/UC Web Browsing Cookies
 6873a35f2a804204 winapp2/UC Web Browsing Session
@@ -1662,6 +1682,7 @@ bb525a337618aead winapp2/Zoner Photo Studio
 11423ff66411af29 winapp2/eMule
 f26664881b51cecd winapp2/gBurner
 66be0a8f4a6f59e1 winapp2/grepWin
+7849044e3475b52d winapp2/inZOI
 640b387eaa03be84 winapp2/jEdit
 52ed6fe24beea198 winapp2/jv16 PowerTools Backups
 d7361a4b1eed19fb winapp2/mRemoteNG
@@ -1671,4 +1692,5 @@ d7361a4b1eed19fb winapp2/mRemoteNG
 541e7e266ddbcbee winapp2/pgAdmin
 144270d36981b943 winapp2/privacy.sexy
 45fb32e548dd272d winapp2/qBittorrent
+dc48209305d254be winapp2/rocksdanister Lively Wallpaper
 0d3d4d6eb900b8a6 winapp2/uTorrent Web
