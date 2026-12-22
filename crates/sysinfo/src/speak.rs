@@ -29,3 +29,7 @@ fn pair(label: &str, value: &str) -> String {
         (l, v) => format!("{l}: {v}"),
     }
 }
+
+fn percent(share: f32) -> i32 {
+    (share.clamp(0.0, 1.0) * 100.0).round() as i32
+}
