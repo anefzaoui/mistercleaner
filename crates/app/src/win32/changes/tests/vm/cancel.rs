@@ -262,15 +262,25 @@ fn vm_a_batch_cancelled_at_its_restore_point_changes_nothing() {
 /// A process stopped in its tracks until dropped.
 struct Suspended(std::os::windows::io::OwnedHandle);
 
-#[link(name = "ntdll", kind = "raw-dylib")]
-unsafe extern "system" {
-    fn NtSuspendProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
-    fn NtResumeProcess(process: windows_sys::Win32::Foundation::HANDLE) -> i32;
+/// `NtSuspendProcess` or `NtResumeProcess`: looked up, not imported, as Microsoft doesn't say which
+/// Windows had them first.
+fn nt(name: &std::ffi::CStr, process: &std::os::windows::io::OwnedHandle) -> i32 {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    let ntdll: Vec<u16> = "ntdll.dll\0".encode_utf16().collect();
+    // SAFETY: NUL-terminated names; ntdll.dll is in every process for its whole life.
+    let f = unsafe { GetProcAddress(GetModuleHandleW(ntdll.as_ptr()), name.as_ptr().cast()) };
+    let f = f.unwrap_or_else(|| panic!("no {name:?} in this Windows"));
+    // SAFETY: both functions take one process handle and answer a status.
+    let f: unsafe extern "system" fn(HANDLE) -> i32 = unsafe { std::mem::transmute(f) };
+    // SAFETY: a live handle with the right to do so (`Suspended::new`).
+    unsafe { f(process.as_raw_handle()) }
 }
 
 impl Suspended {
     fn new(pid: u32) -> Suspended {
-        use std::os::windows::io::{AsRawHandle, FromRawHandle};
+        use std::os::windows::io::FromRawHandle;
         use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SUSPEND_RESUME};
         // SAFETY: plain values; the handle returned is owned from here on.
         let handle = unsafe {
@@ -278,17 +288,14 @@ impl Suspended {
             assert!(!h.is_null(), "{}", std::io::Error::last_os_error());
             std::os::windows::io::OwnedHandle::from_raw_handle(h)
         };
-        // SAFETY: a live handle with the right to do so.
-        assert_eq!(unsafe { NtSuspendProcess(handle.as_raw_handle()) }, 0);
+        assert_eq!(nt(c"NtSuspendProcess", &handle), 0);
         Suspended(handle)
     }
 }
 
 impl Drop for Suspended {
     fn drop(&mut self) {
-        use std::os::windows::io::AsRawHandle;
-        // SAFETY: a live handle with the right to do so.
-        unsafe { NtResumeProcess(self.0.as_raw_handle()) };
+        nt(c"NtResumeProcess", &self.0);
     }
 }
 
