@@ -26,8 +26,8 @@ queues = loses: Videos waiting to be converted leave HandBrake's queue; you must
 [cleanerml/heroes_of_the_storm]
 cache = loses: Besides the cache, the cookies of the game's own browser go: it may ask you to sign in.
 logs = safe
-screenshots = loses: The pictures you took in the game go.
 replays = loses: The recordings of the matches you played go.
+screenshots = not offered: screenshots the person took.
 
 [cleanerml/infrarecorder]
 logs = safe
@@ -52,9 +52,9 @@ lockdir = loses: Everything Paint.NET keeps in its local folder goes, not only i
 logs = loses: The records of the games you played go.
 
 [cleanerml/simutrans]
-screenshot = loses: The pictures you took in the game go.
 save = loses: Your saved games go.
-maps = loses: The height maps you made or added go.
+screenshot = not offered: screenshots the person took.
+maps = not offered: the height maps the person made or added.
 
 [cleanerml/stuffit]
 temp = safe
