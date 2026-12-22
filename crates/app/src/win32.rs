@@ -4292,10 +4292,20 @@ fn rename_in_place(
     h: &std::os::windows::io::OwnedHandle,
     name: &std::ffi::OsStr,
 ) -> std::io::Result<()> {
+    rename_in_place_with(h, name, |volume| final_path_as(h, volume))
+}
+
+/// [`rename_in_place`], the entry's path given by `path_as` for each way to name its volume.
+fn rename_in_place_with(
+    h: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+    path_as: impl Fn(u32) -> std::io::Result<Vec<u16>>,
+) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
+        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle, VOLUME_NAME_DOS,
+        VOLUME_NAME_GUID,
     };
     let wide: Vec<u16> = name.encode_wide().collect();
     if wide.is_empty()
@@ -4308,7 +4318,8 @@ fn rename_in_place(
             "a name alone, without a folder",
         ));
     }
-    let here = final_path_as(h, windows_sys::Win32::Storage::FileSystem::VOLUME_NAME_DOS)?;
+    // A volume without a drive letter or a folder of its own is named by its GUID.
+    let here = path_as(VOLUME_NAME_DOS).or_else(|_| path_as(VOLUME_NAME_GUID))?;
     let folder = here
         .iter()
         .rposition(|&c| c == u16::from(b'\\'))
