@@ -682,3 +682,20 @@ fn a_reader_reaches_what_is_out_of_view() {
     assert_eq!(h.said(), "Fact 3: value 3");
     assert!(h.view_has_keys() && !drawn(&h));
 }
+
+/// A table's headers sort for a reader also while they are scrolled out of view.
+#[test]
+fn a_header_out_of_view_still_sorts() {
+    let rows = (0..10).map(|n| vec![format!("row {n}")]).collect();
+    let mut p = long(100);
+    let table = Table::new(vec![Column::new("Name")], rows);
+    p.sections.insert(0, Section::new("Some").table(table));
+    let mut h = Harness::new(p);
+    h.tab_to_page();
+    h.press(Key::End);
+    let (id, head) = h.named(Role::ColumnHeader, "Name");
+    assert!(head.bounds().expect("bounds").y1 < 0.0, "it is out of view");
+    h.ask(Action::Click, id);
+    let (_, head) = h.named(Role::ColumnHeader, "Name");
+    assert_eq!(head.sort_direction(), Some(SortDirection::Ascending));
+}
