@@ -1,0 +1,14 @@
+//! The places on a page the keys stop at (#130): each section's heading, each fact and each
+//! table row, and inside them each chip and each cell. They are the same places a screen reader
+//! is told of (facts/access.rs), so both know a place by the same id: by what it is, not by
+//! where it is, so it stays with its fact when others come and go, and with its row through a
+//! sort.
+
+use std::collections::HashMap;
+
+use egui::{Id, Rect, pos2};
+use mcl_sysinfo::order::Orders;
+use mcl_sysinfo::{Item, Page};
+
+use super::{HotKind, Layout, fold_key};
+use crate::list;
