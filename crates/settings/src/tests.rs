@@ -103,6 +103,8 @@ fn a_first_start_has_the_defaults_and_writes_nothing_until_a_change() {
             set_aside: Vec::new(),
             read_only: false,
             first_start: true,
+            marked_read_only: false,
+            renamed: None,
         }
     );
     drop(s);

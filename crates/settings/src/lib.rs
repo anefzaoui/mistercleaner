@@ -168,6 +168,12 @@ pub struct LoadReport {
     pub read_only: bool,
     /// Neither the file nor any backup or damaged copy was there: a first start.
     pub first_start: bool,
+    /// The file is this version's and whole, but Windows has it marked read-only (then
+    /// [`LoadReport::read_only`] too).
+    pub marked_read_only: bool,
+    /// The file is missing, and this is what a new start ([`Store::start_fresh`]) renamed it to:
+    /// that start was cut short, or couldn't be undone.
+    pub renamed: Option<PathBuf>,
 }
 
 impl LoadReport {
@@ -196,6 +202,12 @@ impl LoadReport {
         }
         match &self.source {
             Source::Partly { path, why } => said.push(why.notice(path)),
+            _ if self.marked_read_only => said.push(format!(
+                "The settings file {} is marked read-only in Windows, so changes to the settings \
+                 aren't kept for now. To keep them, clear Read-only in the file's properties, then \
+                 start Mister Cleaner again.",
+                path.display()
+            )),
             _ if self.read_only => said.push(format!(
                 "The settings in {}, or an earlier copy of them, couldn't be read: another \
                  program may have the file open. {used} and the files stay as they are, but \
@@ -204,6 +216,17 @@ impl LoadReport {
                 path.display()
             )),
             _ => {}
+        }
+        if let Some(old) = &self.renamed {
+            let used = match self.source {
+                Source::Partly { .. } => String::new(),
+                _ => format!(" {used}."),
+            };
+            said.push(format!(
+                "Mister Cleaner's settings file is missing: starting with new settings may have \
+                 been cut short.{used} The old settings are kept as {}.",
+                old.display()
+            ));
         }
         (!said.is_empty()).then(|| said.join(" "))
     }

@@ -95,6 +95,31 @@ fn free_name(p: &Path, word: &str, stamp: u64, generation: Option<usize>) -> Pat
     candidate
 }
 
+/// The newest file a new start renamed ([`start_fresh`]), the settings file itself before its
+/// backups: what is left of the settings when `p` is missing because the start was cut short, or
+/// couldn't be undone.
+pub(crate) fn newest_old(p: &Path) -> Option<PathBuf> {
+    let (dir, name) = (p.parent()?, p.file_name()?.to_str()?);
+    let old = |e: std::fs::DirEntry| {
+        let found = e.file_name();
+        let rest = found.to_str()?.strip_prefix(name)?.strip_prefix(".old-")?;
+        let rest = rest.strip_suffix(".bak")?;
+        let digits = rest.find(|c: char| !c.is_ascii_digit());
+        let stamp: u64 = rest[..digits.unwrap_or(rest.len())].parse().ok()?;
+        // Of one start: the file, then the newest backup.
+        let order = std::cmp::Reverse(rest.to_owned());
+        Some(((stamp, !rest.contains(".gen"), order), e.path()))
+    };
+    let all = std::fs::read_dir(dir).ok()?.flatten().filter_map(old);
+    all.max().map(|(_, path)| path)
+}
+
+/// Whether Windows has `p` marked read-only: nothing can be saved over it. (Elsewhere a rename
+/// replaces such a file.)
+fn marked_read_only(p: &Path) -> bool {
+    cfg!(windows) && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().readonly())
+}
+
 /// Seconds since 1970: what a copy set aside is named after.
 fn now_stamp() -> u64 {
     std::time::SystemTime::now()
@@ -219,11 +244,15 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         !matches!(std::fs::symlink_metadata(q),
             Err(e) if e.kind() == io::ErrorKind::NotFound)
     };
-    let first_start = !there(p) && !generations(p).iter().any(|g| there(g));
+    let missing = !there(p);
+    let renamed = if missing { newest_old(p) } else { None };
+    let first_start = missing && renamed.is_none() && !generations(p).iter().any(|g| there(g));
     let mut report = LoadReport {
         source: Source::Defaults,
         set_aside: Vec::new(),
         read_only: false,
+        marked_read_only: false,
+        renamed,
         first_start,
     };
     let mut remembered = None;
@@ -232,6 +261,8 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         Ok(bytes) => match read::<T>(&bytes) {
             Read::Fits(value) => {
                 remembered = Some(bytes);
+                report.marked_read_only = marked_read_only(p);
+                report.read_only = report.marked_read_only;
                 Some((value, Source::File))
             }
             Read::Unfit(object, why) => Some(partly(object, p, why)),
