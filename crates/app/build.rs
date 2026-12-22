@@ -8,4 +8,9 @@ fn main() {
     // window sets its own icon at start.
     #[cfg(windows)]
     mcl_version::winres::embed("assets/icons/app/mcl.ico", "Mister Cleaner");
+    // The linker's own manifest (run as the user started it), in the program itself, so Windows
+    // never looks for one beside it (#124). The tests' program too: they check it.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+    }
 }

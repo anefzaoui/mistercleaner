@@ -1,0 +1,297 @@
+# What each option of Winapp2's entries is, sorted by reading what it deletes.
+# How to read and change this file: src/kinds.rs.
+# Only the entries somebody has read are here. The others lose something, as far as anyone knows
+# (never ticked by default, with a sentence saying so), and are not offered at all when their name
+# or a path in them has a word for a way back, such as "backup" or "quarantine", when they delete in
+# a person's own folders (Documents, Pictures, Downloads...), or when their files are conversations,
+# mail, unfinished downloads or work not saved yet.
+
+# Read one by one: what Custom Clean's own items use, and entries that warn.
+[winapp2]
+Windows Temporary Files = safe after a day: Files of the last day stay; older ones go, also those opened from a mail or an archive.
+Windows Font Cache = safe
+Windows Logs = loses: Besides logs, downloads Windows and programs are making in the background are lost.
+Windows Error Reporting = loses: Reports of past crashes go, and so do settings made for keeping crash dumps.
+Windows Event Logs = loses: Windows' record of past events goes: it can no longer show why something went wrong.
+# Only the lists of Windows' own service accounts, which no person sees.
+Windows Recent Documents = safe
+Windows Taskbar = loses: The recent files in jump lists go, and so do those you pinned there.
+Windows Recycle Bin = loses: The files in the Recycle Bin can no longer be restored.
+Windows Activity History = loses: Windows' timeline of what you did on this PC goes.
+Microsoft Mouse and Keyboard Center = loses: The buttons and keys you set for each program go.
+Paramount Dynamic = loses: The theme's picture feed goes until you download it again.
+Steam Installers = loses: A game not started since its installation may have to be installed again.
+Ubisoft Connect Installers = loses: A game not started since its installation may have to be installed again.
+
+# Read one by one: a way-back word stands in a path, but no way back goes.
+[winapp2]
+Adobe Acrobat Reader = loses: Recent files, open windows and toolbar choices go, and shared reviews not synced yet.
+ConTEXT = loses: ConTEXT forgets the files you opened last and what you searched for.
+HexChat = loses: Your saved conversations go.
+Inno Setup = loses: Inno Setup forgets the scripts you opened last.
+Media Player Classic = loses: Recent files, your place in DVDs and the folders you chose go.
+Microsoft Visual Studio = safe
+Spotify = loses: With Spotify from Microsoft Store, songs you downloaded for listening offline go.
+Universal Windows Platform = loses: Cookies, site data and tabs of Internet Explorer and store apps go.
+Venis IX = loses: Venis IX forgets the files you opened last.
+Windows Shell = loses: The programs you chose to open each kind of file with go, and so do cached icons.
+Windows Subsystems = loses: Windows' record of how much each program used the network and the processor goes.
+
+# Read one by one: not to be offered, and no word or folder in them says so.
+[winapp2]
+WinExt Registry Fixer = not offered: the registry as it was before each repair, the way back from it.
+RegScrubVistaXP = not offered: the registry entries it removed, the way back from it.
+Windows Notepad = not offered: the text of tabs that were never saved.
+Microsoft OneNote = not offered: notes the Store app hasn't synced yet.
+IceChat = not offered: saved conversations.
+JAJC = not offered: saved conversations.
+Gajim = not offered: saved conversations.
+AirDC++ = not offered: saved conversations.
+Mumble = not offered: the console's text, which can hold conversations.
+neXBC = not offered: messages, and the records of games hosted and joined.
+SuperMP3Download = not offered: downloads that aren't finished.
+Miranda IM = not offered: the whole profile, with its contacts and conversations.
+Paltalk Messenger = not offered: everything the program keeps, with its conversations.
+Samsung Live Message = not offered: everything the app keeps, with the messages made in it.
+Imo Messenger = not offered: pictures from conversations.
+Newsbin Pro = not offered: the list of downloads, with those that aren't finished.
+GetRight = not offered: the list of downloads, with those that aren't finished.
+VSO Downloader = not offered: the list of downloads, with those that aren't finished.
+Essential NetTools 3 = not offered: reports the person saved, in their Documents.
+
+# Read one by one: entries nobody had read.
+[winapp2]
+Trillian = loses: Your saved conversations go, and the copy of your contact list.
+SecondLife = loses: Your saved conversations go, and the list of pages you opened.
+Crypt of the NecroDancer = loses: Replays the game recorded go.
+MonoSnap = loses: Your last and recent screenshots kept by Monosnap go.
+Paint.NET = loses: Everything Paint.NET keeps in its local folder goes, not only its cache.
+1Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Brave Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Brave Origin Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+
+# Browsers' cookies, open tabs and web storage: read together, the same files in each profile.
+[winapp2]
+1Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+360 Secure Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+AOL Shield Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Arc Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+ArtisBrowser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Avast Secure Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+AVG Secure Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Avira Secure Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Basilisk Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Brave Origin Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Brave Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+BriskBard Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+BrowserOS Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+CCleaner Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Cent Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Chromium Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Coc Coc Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Comet Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Comodo Dragon Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Cromite Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+DuckDuckGo Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Ecosia Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Epic Privacy Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+FlashPeak SlimJet Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Floorp Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Genspark Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Ghost Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Google Chrome Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Helium Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+IceCat Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Iridium Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Jatter Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+LibreWolf Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Maxthon Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Mercury Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Microsoft Edge Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Midori Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Mozilla Firefox Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Mullvad Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Mypal Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+NAVER Whale Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Norton Neo Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Norton Secure Browser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Opera GX Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Opera Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Pale Moon Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+QQBrowser Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Samsung Internet Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+SeaMonkey Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Shift Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Sigma Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Sleipnir Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Supermium Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Thorium Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Thunderbird Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+UC Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Ulaa Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Vivaldi Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Waterfox Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Wavebox Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Yandex Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+Zen Web Browsing Cookies = loses: You are signed out of websites, and they forget what they remembered about you.
+360 Secure Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+AOL Shield Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Arc Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+ArtisBrowser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Avast Secure Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+AVG Secure Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Avira Secure Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Basilisk Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+BriskBard Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+BrowserOS Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+CCleaner Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Cent Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Chromium Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Coc Coc Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Comet Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Comodo Dragon Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Cromite Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+DuckDuckGo Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Ecosia Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Epic Privacy Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+FlashPeak SlimJet Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Floorp Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Genspark Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Ghost Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Google Chrome Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Helium Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+IceCat Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Iridium Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Jatter Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+LibreWolf Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Lunascape Phoebe Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Maxthon Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Mercury Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Microsoft Edge Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Midori Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Mozilla Firefox Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Mullvad Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Mypal Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+NAVER Whale Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Norton Neo Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Norton Secure Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Opera GX Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Opera Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Pale Moon Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+QQBrowser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Samsung Internet Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+SeaMonkey Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Shift Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Sigma Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Sleipnir Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Supermium Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Thorium Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Thunderbird Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+UC Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Ulaa Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Vivaldi Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Waterfox Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Wavebox Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Yandex Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+Zen Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
+1Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+360 Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+AOL Shield Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Arc Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+ArtisBrowser Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Avast Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+AVG Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Avira Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Basilisk Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Brave Origin Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Brave Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+BriskBard Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+BrowserOS Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+CCleaner Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Cent Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Chromium Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Coc Coc Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Comet Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Comodo Dragon Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Cromite Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+DuckDuckGo Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Ecosia Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Epic Privacy Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+FlashPeak SlimJet Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Floorp Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Genspark Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Ghost Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Google Chrome Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Helium Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+IceCat Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Iridium Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Jatter Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+LibreWolf Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Maxthon Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Mercury Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Microsoft Edge Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Midori Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Mozilla Firefox Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Mullvad Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Mypal Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+NAVER Whale Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Norton Neo Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Norton Secure Browser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Opera GX Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Opera Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Pale Moon Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+QQBrowser Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Samsung Internet Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+SeaMonkey Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Shift Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Sigma Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Sleipnir Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Supermium Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Thorium Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Thunderbird Web Browsing Session = loses: The tabs open when Thunderbird closed can no longer be brought back.
+UC Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Ulaa Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Vivaldi Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Waterfox Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+Wavebox Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Yandex Web Browsing Session = loses: The tabs open when the browser closed can no longer be brought back, and extensions lose some settings.
+Zen Web Browsing Session = loses: The tabs and windows open when the browser closed can no longer be brought back.
+
+# Programs that show web pages: the only backup in them is the embedded browser's empty one.
+[winapp2]
+Adobe Fresco = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Adobe Photoshop = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Amazon Prime Video = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Apowersoft GitMind = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Ashampoo Action Click = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Ashampoo App = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Ashampoo Money = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Be My Eyes = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Flexibits Fantastical = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+GoldKey Acellus = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Grammarly = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+HP OMEN Gaming Hub = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Lenovo Vantage = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Bing Wallpapers = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft Outlook For Windows = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft PC Manager = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung Account = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+Samsung SmartThings = loses: You are signed out of the web pages inside this program, and what they saved on this PC goes.
+
+# Firefox and its relatives: crash reports, telemetry and logs.
+[winapp2]
+ArtisBrowser Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Basilisk Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Floorp Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+IceCat Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+LibreWolf Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mercury Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Midori Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mozilla Firefox Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mullvad Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Mypal Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Pale Moon Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+SeaMonkey Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Thunderbird Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Waterfox Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.
+Zen Telemetry = loses: Besides logs and crash reports, the count of trackers the browser blocked goes.

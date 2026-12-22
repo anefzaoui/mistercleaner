@@ -6,6 +6,7 @@
 //! (a registry key), `DetectFile`/`DetectFileN` (a path), `DetectOS=min|max`, `SpecialDetect`,
 //! `LangSecRef` (the heading by number) or `Section` (a heading by name), `Warning`, `Default`.
 
+use crate::kinds::ItemKind;
 use crate::model::{
     Detect, Exclude, FileRule, FolderPolicy, Item, RegexFilter, Rule, WinVer, WindowsRange,
 };
@@ -98,7 +99,10 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
         application: String::new(),
         name: e.name.clone(),
         description: None,
+        kind: ItemKind::Safe,
+        unread: true,
         warning: None,
+        min_age: None,
         default_on: false,
         windows: WindowsRange::default(),
         detect: Vec::new(),
@@ -174,6 +178,7 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
             _ => {}
         }
     }
+    item.kind = ItemKind::from_warning(&item.warning);
     item.application = section.unwrap_or_else(|| lang.unwrap_or("Applications").to_string());
     (!item.rules.is_empty()).then_some(item)
 }
