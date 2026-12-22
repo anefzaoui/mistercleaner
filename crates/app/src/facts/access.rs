@@ -164,3 +164,39 @@ pub struct Tree<'a> {
     /// The thing that has the focus, while the page has the keys.
     pub held: Option<&'a Held>,
 }
+
+/// Makes the page's nodes, before its widgets add theirs (a table's headers): a node's children
+/// are read in the order they were made.
+pub fn expose(ui: &Ui, t: &Tree, open: &dyn Fn(usize) -> bool) {
+    let mut make = Make {
+        ctx: ui.ctx(),
+        t,
+        origin: t.area.min.to_vec2() - egui::vec2(0.0, t.scroll.round()),
+        active: None,
+    };
+    make.ctx.accesskit_node_builder(t.view, |b| {
+        b.set_role(Role::Group);
+        b.set_label(t.page.title.as_str());
+    });
+    let mut rest = t.stops;
+    while let Some(stop) = rest.first() {
+        // The facts up to the next table or section are one list; a table's rows are together.
+        let of = |s: &&Stop| match (stop.at, s.at) {
+            (At::Fact { .. }, At::Fact { .. }) => true,
+            (At::Row { i, .. }, At::Row { i: j, .. }) => i == j && s.s == stop.s,
+            _ => false,
+        };
+        let n = rest.iter().take_while(of).count().max(1);
+        let (these, after) = rest.split_at(n);
+        match stop.at {
+            At::Head => make.heading(stop, open(stop.s)),
+            At::Fact { .. } => make.facts(these),
+            At::Row { i, .. } => make.table(these, i),
+        }
+        rest = after;
+    }
+    if let Some(id) = make.active {
+        make.ctx
+            .accesskit_node_builder(t.view, |b| b.set_active_descendant(id.accesskit_id()));
+    }
+}
