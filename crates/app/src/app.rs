@@ -84,10 +84,10 @@ impl App {
         app
     }
 
-    /// Keep the theme and the section in `prefs` from now on: what the person changes, not what
-    /// this run started with.
+    /// Keep the theme and the section in `prefs` from now on: what the person picks and where they
+    /// go, not what this run started with.
     pub fn keep_in(&mut self, mut prefs: crate::prefs::Prefs) {
-        prefs.begin(self.state.theme, self.section_id());
+        prefs.begin(self.section_id());
         self.prefs = prefs;
     }
 
@@ -320,7 +320,8 @@ impl App {
         if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
             self.page[s as usize] = new;
         }
-        self.prefs.keep(self.state.theme, &self.section_id());
+        self.prefs
+            .keep(self.state.picked.take(), &self.section_id());
         // After the page: Tab reaches the bar last, as it is read.
         bottom_bar::show(ui, bottom, theme::get(), &self.version, &mut self.updates);
         if let Some(offer) = &mut self.crash_report {

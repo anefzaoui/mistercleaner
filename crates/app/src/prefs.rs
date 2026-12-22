@@ -6,7 +6,10 @@
 //! What a run was started with (`--section`, `--theme`, `MCL_THEME`) is that run's, never saved:
 //! only what the person picks is.
 
-use mcl_settings::{Settings, Store};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use mcl_settings::{LastCall, Settings, Store};
 
 use crate::instance::Instance;
 use crate::nav;
@@ -17,9 +20,33 @@ use crate::theme::Choice;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
     Yes,
-    /// Not in this run, or not until a save works again.
+    /// Not in this run.
     No,
+    /// The last save failed; it is tried again.
+    NotYet,
 }
+
+/// How long the end of the session waits for the settings, each time Windows tells of it: it gives
+/// a window about five seconds in all, and a disk that takes longer is not waited for.
+const AT_SESSION_END: Duration = Duration::from_secs(1);
+
+/// The running copy's settings, for [`session_ends`].
+static LAST_CALL: Mutex<Option<LastCall>> = Mutex::new(None);
+
+/// Windows ends the session (`true`; win32.rs): what waits to be saved is saved now, since Windows
+/// ends the process without closing the window first.
+fn session_ends(ending: bool) {
+    let last = LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if ending
+        && let Some(last) = last
+        && !last.save(AT_SESSION_END)
+    {
+        tracing::warn!("the last changes to the settings weren't saved before the session's end");
+    }
+}
+
+/// What "Start with new settings" does, under a notice that has it.
+const WAY_OUT: &str = "Or start with new settings: the old files are kept, under other names.";
 
 #[derive(Default)]
 pub struct Prefs {
@@ -27,8 +54,8 @@ pub struct Prefs {
     store: Option<Store<Settings>>,
     /// The bar above the page.
     pub bar: Bar,
-    /// The theme and the section as last seen: a change of either is the person's.
-    seen: Option<(Choice, String)>,
+    /// The section as last seen: a change of it is the person's.
+    seen: Option<String>,
     /// The last save failed, and no later one worked.
     unsaved: bool,
     /// Without a store, whether that is said (not in tests).
@@ -51,14 +78,12 @@ impl Prefs {
     /// The settings `store` holds (tests hand over one on a folder of theirs).
     pub fn with(store: Store<Settings>) -> Prefs {
         let mut prefs = Prefs::default();
-        if let Some(mut text) = store.report().notice(store.path()) {
+        if let Some(text) = store.report().notice(store.path()) {
             let act = store.report().read_only.then_some(Act::StartFresh);
-            if act.is_some() {
-                text += " Or start with new settings: the old files are kept, under other names.";
-            }
             prefs.bar.put(Notice {
                 about: About::Found,
                 text,
+                hint: act.map(|_| WAY_OUT),
                 act,
             });
         }
@@ -77,6 +102,7 @@ impl Prefs {
                    of it is running. The settings are the defaults, and changes to them aren't kept \
                    in this run. The log says why."
                 .to_owned(),
+            hint: None,
             act: None,
         });
         prefs
@@ -87,9 +113,26 @@ impl Prefs {
         Choice::from_id(self.store.as_ref()?.get().theme.as_deref()?)
     }
 
-    /// The section last gone to in an earlier run, if this version has it.
-    pub fn section(&self) -> Option<(nav::Section, Option<String>)> {
-        nav::target(self.store.as_ref()?.get().last_section.as_deref()?)
+    /// The section last gone to in an earlier run, if this version has it and may open it by
+    /// itself ([`nav::reopened`]). None after a crash or a freeze (`crashed`), and it is forgotten:
+    /// the section may be what did it, and would at every start.
+    pub fn section(&mut self, crashed: bool) -> Option<(nav::Section, Option<String>)> {
+        let store = self.store.as_mut()?;
+        if crashed {
+            if store.get().last_section.is_some() {
+                store.get_mut().last_section = None;
+            }
+            return None;
+        }
+        nav::reopened(store.get().last_section.as_deref()?)
+    }
+
+    /// What waits to be saved is saved when Windows ends the session ([`session_ends`]).
+    pub fn save_at_session_end(&self) {
+        let last = self.store.as_ref().map(Store::last_call);
+        *LAST_CALL.lock().unwrap_or_else(|e| e.into_inner()) = last;
+        #[cfg(windows)]
+        crate::win32::on_session_end(session_ends);
     }
 
     /// The window exists: it is woken when a save ends, to show one that failed.
@@ -100,35 +143,37 @@ impl Prefs {
         }
     }
 
-    /// What the window opens with: nothing the person picked.
-    pub fn begin(&mut self, theme: Choice, section: String) {
-        self.seen = Some((theme, section));
+    /// The section the window opens with: not one the person went to in this run.
+    pub fn begin(&mut self, section: String) {
+        self.seen = Some(section);
     }
 
     /// Whether changes are kept.
     pub fn kept(&self) -> Kept {
         let read_only = self.store.as_ref().map(|s| s.report().read_only);
-        if self.unsaved || read_only.unwrap_or(self.without) {
+        if read_only.unwrap_or(self.without) {
             Kept::No
+        } else if self.unsaved {
+            Kept::NotYet
         } else {
             Kept::Yes
         }
     }
 
-    /// Once per frame: hand over what the person changed, and take how the last save went.
-    pub fn keep(&mut self, theme: Choice, section: &str) {
+    /// Once per frame: hand over the theme just `picked` and the section gone to, and take how the
+    /// last save went.
+    pub fn keep(&mut self, picked: Option<Choice>, section: &str) {
         let Some(store) = &mut self.store else {
             return;
         };
-        if let Some((seen_theme, seen_section)) = &mut self.seen {
-            if *seen_theme != theme {
-                *seen_theme = theme;
-                store.get_mut().theme = Some(theme.id().to_owned());
-            }
-            if seen_section != section {
-                *seen_section = section.to_owned();
-                store.get_mut().last_section = Some(section.to_owned());
-            }
+        if let Some(theme) = picked {
+            store.get_mut().theme = Some(theme.id().to_owned());
+        }
+        if let Some(seen) = &mut self.seen
+            && seen != section
+        {
+            *seen = section.to_owned();
+            store.get_mut().last_section = Some(section.to_owned());
         }
         match store.fresh_outcome() {
             Some(Ok(old)) => {
@@ -142,15 +187,17 @@ impl Prefs {
                         "Mister Cleaner started new settings with the choices in use now, and \
                          keeps your changes again.{old}"
                     ),
+                    hint: None,
                     act: None,
                 });
             }
             Some(Err(why)) => self.bar.put(Notice {
                 about: About::Found,
                 text: format!(
-                    "Mister Cleaner couldn't start new settings. The old ones are as they were, and \
-                     changes aren't kept for now. The reason: {why}"
+                    "Mister Cleaner couldn't start new settings. The old ones are all still there, \
+                     and changes aren't kept for now. The reason: {why}"
                 ),
+                hint: None,
                 act: Some(Act::StartFresh),
             }),
             None => {}
@@ -179,6 +226,7 @@ impl Prefs {
                     "Your last change to the settings is in use but couldn't be saved. Mister \
                      Cleaner tries again at your next change and when it closes. The reason: {why}"
                 ),
+                hint: None,
                 act: Some(Act::SaveAgain),
             });
         }

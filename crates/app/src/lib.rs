@@ -267,10 +267,12 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         prefs.bar.put(notice::Notice {
             about: notice::About::DataFolder,
             text,
+            hint: None,
             act: None,
         });
     }
     prefs.demo();
+    prefs.save_at_session_end();
     // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
     // Options: the theme this run starts with.
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -285,10 +287,9 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     }
     let report = data.as_deref().and_then(report_to_offer);
     let inbox = instance.serve();
-    // Asked for on the command line, else where the person last went.
-    let start = start_section()
-        .or_else(|| instance.start())
-        .or_else(|| prefs.section());
+    // Asked for on the command line, else where the person last went (not after a crash).
+    let last = prefs.section(report.is_some());
+    let start = start_section().or_else(|| instance.start()).or(last);
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()

@@ -396,9 +396,9 @@ mod tests {
             alone: Some("x can't be opened".into()),
             cmd: None,
         };
-        let prefs = crate::prefs::Prefs::open(&alone);
+        let mut prefs = crate::prefs::Prefs::open(&alone);
         assert_eq!(prefs.kept(), crate::prefs::Kept::No);
-        assert_eq!((prefs.theme(), prefs.section()), (None, None));
+        assert_eq!((prefs.theme(), prefs.section(false)), (None, None));
         assert!(prefs.bar.waiting()[0].text.contains("aren't kept"));
     }
 
