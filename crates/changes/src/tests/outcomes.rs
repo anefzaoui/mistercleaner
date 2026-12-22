@@ -659,3 +659,34 @@ fn a_file_that_cant_be_locked_down_goes_back() {
     );
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// Neither locked down nor back: it is held all the same, said not to be locked, and every start
+/// tries again.
+#[test]
+fn a_held_file_left_open_is_locked_down_at_a_later_start() {
+    let env = Env::new();
+    let files = junk(&env, 2);
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    env.fake.fail(Op::SetSecurity, 0, denied());
+    env.fake.fail(Op::Move, 1, denied());
+    let report = run(&mut engine, files);
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.done, vec![1, 2]);
+    let open = |e: &Engine<FakeSystem>| e.batch(1).expect("batch").steps[&1].unlocked;
+    let rights = || env.fake.security(&held(&env, 1));
+    assert!(open(&engine) && !engine.batch(1).expect("batch").steps[&2].unlocked);
+    drop(engine);
+    // Still refused at this start.
+    env.fake.fail(Op::SetSecurity, 0, denied());
+    let engine = env.open();
+    assert!(open(&engine));
+    assert_eq!(rights().as_deref(), Some(PLAIN_SDDL));
+    drop(engine);
+    let mut engine = env.open();
+    assert!(!open(&engine));
+    assert_eq!(rights().as_deref(), Some(HELD_SECURITY));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+}
