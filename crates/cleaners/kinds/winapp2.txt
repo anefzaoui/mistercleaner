@@ -11,6 +11,8 @@
 Windows Temporary Files = safe after a day: Files of the last day stay; older ones go, also those opened from a mail or an archive.
 Windows Font Cache = safe
 Windows Logs = loses: Besides logs, downloads Windows and programs are making in the background are lost.
+  without FileKey36=%WinDir%\System32\catroot2|*.chk;*.jrs;*.log;*.txt
+  without FileKey37=%WinDir%\System32\config\systemprofile\AppData\Local\DataSharing\Storage|*.log
 Windows Error Reporting = loses: Reports of past crashes go, and so do settings made for keeping crash dumps.
 Windows Event Logs = loses: Windows' record of past events goes: it can no longer show why something went wrong.
 # Only the lists of Windows' own service accounts, which no person sees.
@@ -319,6 +321,7 @@ Microsoft Edge Autoplay Preferences = safe
 Microsoft Edge Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
 Microsoft Edge Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
 Microsoft Edge Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+  without FileKey9=%LocalAppData%\Microsoft\Edge*\User Data\*\EdgePushStorageWithWinRt|*.log
 Microsoft Edge Default App Handlers = loses: The apps you chose for opening links go.
 Microsoft Edge Download History = loses: Downloads that aren't finished may have to start again.
 Microsoft Edge DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
@@ -1060,6 +1063,7 @@ Amazon Music = loses: You may be signed out of the web pages inside this program
 Camtasia = loses: Camtasia forgets the projects, recordings and folders you used last.
 Daemon Tools = loses: DAEMON Tools forgets the disc images in its list.
 Microsoft Movies & TV = loses: Protected films you downloaded may need a new permit to play, and your searches go.
+  without FileKey3=%LocalAppData%\Packages\Microsoft.ZuneVideo_8wekyb3d8bbwe\LocalState\Database\anonymous|*.log
 Stremio = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 VirtualDJ = loses: The history of the sets you played goes.
 VirtualDJ Tracklist = loses: The track lists of the sets you played go.
@@ -1748,9 +1752,11 @@ XWidget = not offered: backups of the person's widgets.
 
 # One rule or a few left out: what only they reach is the person's, or nobody has said what it is.
 [winapp2]
-Google Earth = safe: The places you added last stay.
+Google Earth = safe: The places you added last and the map cache stay.
+  without FileKey1=%LocalLowAppData%\Google\GoogleEarth\unified_cache_leveldb_*|*|REMOVESELF
   without FileKey3=%UserProfile%\AppData\LocalLow\Google\GoogleEarth|*.log;*.tmp|RECURSE
-Adobe Acrobat = loses: Recent files, toolbars, saved views and sign-ins go. Files being combined and shared reviews stay.
+  without FileKey4=%UserProfile%\AppData\LocalLow\Google\GoogleEarth\Cache|*|RECURSE
+Adobe Acrobat = loses: Recent files, toolbars, sign-ins and PDF conversion settings go. Combined files and shared reviews stay.
   without FileKey17=%UserProfile%\AppData\LocalLow\Adobe\Acrobat\DC|*-journal;Exchange-ProMessages
   without FileKey21=%UserProfile%\AppData\LocalLow\Adobe\Acrobat\DC\Acrobat\Eureka\AcroCoreSync\Adobe\CoreSync\EntitySync|*.db-shm;*.db-wal
   without RegKey20=HKCU\Software\Adobe\Adobe Acrobat\DC\CompoundDocs\cStoredBinder
@@ -1772,7 +1778,7 @@ Kodi = loses: Pictures and add-on packages go until Kodi downloads them again. T
   without FileKey1=%AppData%\kodi*|*.dmp;*.log;*.txt
 Paint.NET = loses: Paint.NET forgets the folder you used last. What it keeps in its own folder stays.
   without FileKey2=%LocalAppData%\Paint.NET|*|RECURSE
-World of Warcraft = loses: What was said in the game's chat goes with its logs. Copies you made of game files stay.
+World of Warcraft = loses: What was said in the game's chat and the records of fights go. Copies you made of game files stay.
   without FileKey1=%ProgramFiles%\World of Warcraft|*.bak;*.old|RECURSE
   without FileKey6=%Public%\games\World of Warcraft|*.bak;*.old|RECURSE
   without FileKey10=%SystemDrive%\World of Warcraft|*.bak;*.old|RECURSE
@@ -1830,7 +1836,7 @@ DivX = loses: DivX forgets the films and folders you opened last. Films in your 
   without FileKey5=%UserProfile%\Videos\DivX Movies|*|RECURSE
 Gom Player = loses: GOM Player forgets the playlist folder you used last. Bookmarks stay.
   without FileKey1=%AppData%\GRETECH\GomPlayer|*.bmk
-Honeyview = loses: Honeyview forgets the folders you used last. Bookmarks stay.
+Honeyview = loses: Honeyview forgets the folders you used last and your external program. Bookmarks stay.
   without RegKey4=HKCU\Software\Honeyview\BMPath0
   without RegKey5=HKCU\Software\Honeyview\BMPath1
   without RegKey6=HKCU\Software\Honeyview\BMPath2
@@ -1867,9 +1873,10 @@ QuickTime Player = loses: QuickTime forgets the movies you opened last. Favourit
 Snagit = loses: Snagit forgets your recent captures and the folders you used. The captures themselves stay.
   without FileKey14=%UserProfile%\Documents\Snagit|*.snagx
   without FileKey15=%UserProfile%\Documents\Snagit\.metadata|*|RECURSE
-Windows Media Player = loses: Recent folders and history go, and protected media may need a new permit. Playlists stay.
+Windows Media Player = loses: Recent folders and history go, and protected media may need a new permit. Playlists and pictures stay.
   without FileKey6=%LocalAppData%\Packages\Microsoft.ZuneMusic_8wekyb3d8bbwe\LocalState|*.db*;*.tmp;AppState.json*
   without FileKey7=%LocalAppData%\Packages\Microsoft.ZuneMusic_8wekyb3d8bbwe\LocalState\Database\*|*.log
+  without FileKey10=%LocalAppData%\Packages\Microsoft.ZuneMusic_8wekyb3d8bbwe\LocalState\ImageStore|*|RECURSE
 
 # Rules left out: documents, backups and unsaved text.
 [winapp2]

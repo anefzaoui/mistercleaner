@@ -39,6 +39,9 @@
 //! - When that line isn't in the entry any more (its number or its text changed), the entry counts
 //!   as unread and isn't offered: never with another rule left out in its place.
 //!
+//! No line is needed for the logs of a registry hive ([`HIVE_LOGS`]): no rule that would take
+//! them without their hive gets them.
+//!
 //! What nobody has sorted is never taken for safe: an option of a CleanerML file isn't offered
 //! (a test fails until it is sorted), and one of Winapp2's thousands of entries is a loss with a
 //! general sentence ([`Item::unread`]), or isn't offered when it may delete a way back
@@ -544,10 +547,68 @@ fn leave_out(item: &mut Item, lines: &[&str]) -> bool {
     true
 }
 
+/// The files Windows keeps beside a registry hive (`settings.dat`): its newest changes, which aren't
+/// in the hive yet. By the names a hive has: `.dat` or `.hve`, or one of Windows' own without an
+/// ending.
+pub const HIVE_LOGS: &[&str] = &[
+    "*.dat.LOG*",
+    "*.hve.LOG*",
+    "SYSTEM.LOG?",
+    "SOFTWARE.LOG?",
+    "SAM.LOG?",
+    "SECURITY.LOG?",
+    "DEFAULT.LOG?",
+    "COMPONENTS.LOG?",
+    "DRIVERS.LOG?",
+    "BBI.LOG?",
+    "ELAM.LOG?",
+    "*.TM.blf",
+    "*.regtrans-ms",
+];
+
+/// Whether `rule`'s names take a hive's logs and not the hive: `*.log*` is meant for logs, and
+/// takes `settings.dat.LOG1` too.
+fn cuts_a_hive(rule: &FileRule) -> bool {
+    let masks: Vec<Glob> = rule
+        .names
+        .iter()
+        .map(|n| Glob::parse(n, rule.dialect))
+        .collect();
+    let takes = |name: &str| masks.is_empty() || masks.iter().any(|m| m.matches(name));
+    [
+        "settings.dat.LOG1",
+        "settings.dat.LOG2",
+        "settings.dat{0a}.TM.blf",
+        "settings.dat{0a}.TMContainer1.regtrans-ms",
+    ]
+    .iter()
+    .any(|log| takes(log))
+        && !takes("settings.dat")
+}
+
+/// Has `item` leave the logs of hives where one of its rules would take them alone: without them
+/// the hive is half a database.
+fn keep_hives_whole(item: &mut Item) {
+    let names: Vec<String> = HIVE_LOGS.iter().map(|n| n.to_string()).collect();
+    for rule in &item.rules {
+        if let Rule::Files(f) = rule
+            && cuts_a_hive(f)
+        {
+            let (folder, names) = (f.folder.clone(), names.clone());
+            item.excludes.push(if f.recurse {
+                Exclude::Tree { folder, names }
+            } else {
+                Exclude::Files { folder, names }
+            });
+        }
+    }
+}
+
 /// Sorts `items`: gives each its kind and, where something is lost, our sentence as its warning
 /// (in place of the definition's own). Returns the offered ones and the others apart, so that
 /// nothing that looks an item up among the offered can reach one that isn't. The rules to leave out
-/// of an item go here, once: whoever gets the item gets it without them.
+/// of an item go here, once: whoever gets the item gets it without them. So do the logs of
+/// registry hives ([`HIVE_LOGS`]), for every item, read or not.
 pub(crate) fn sort(items: Vec<Item>) -> (Vec<Item>, Vec<Item>) {
     items
         .into_iter()
@@ -561,6 +622,7 @@ pub(crate) fn sort(items: Vec<Item>) -> (Vec<Item>, Vec<Item>) {
                 item.kind = ItemKind::NotOffered;
                 item.unread = true;
             }
+            keep_hives_whole(&mut item);
             item.warning = match item.kind {
                 ItemKind::NotOffered => item.warning,
                 _ => (!sorted.why.is_empty()).then(|| sorted.why.to_string()),
@@ -756,6 +818,72 @@ mod tests {
     fn entry(name: &str, lines: &[&str]) -> Item {
         let ini = format!("[{name} *]\n{}\n", lines.join("\n"));
         crate::winapp2::parse("x.ini", &ini).items.remove(0)
+    }
+
+    #[test]
+    fn masks_that_take_a_hives_logs_without_the_hive_leave_them() {
+        let left = |rule: &str| {
+            let mut item = entry("A", &[rule]);
+            keep_hives_whole(&mut item);
+            item.excludes
+        };
+        for cut in [
+            r"FileKey1=%AppData%\A|*.log*",
+            r"FileKey1=%AppData%\A|a.txt;*.LOG?",
+            r"FileKey1=%AppData%\A|*.log2",
+            r"FileKey1=%AppData%\A|*.TM.blf",
+            r"FileKey1=%AppData%\A|*.regtrans-ms",
+        ] {
+            let left = left(cut);
+            let [Exclude::Files { folder, names }] = &left[..] else {
+                panic!("{cut}: {left:?}");
+            };
+            assert_eq!(folder, r"%AppData%\A", "{cut}");
+            assert!(names.iter().eq(HIVE_LOGS), "{cut}");
+        }
+        assert!(matches!(
+            left(r"FileKey1=%AppData%\A|*.log*|RECURSE")[..],
+            [Exclude::Tree { .. }]
+        ));
+        for whole in [
+            r"FileKey1=%AppData%\A|*",
+            r"FileKey1=%AppData%\A|*.log",
+            r"FileKey1=%AppData%\A|settings.dat*",
+            r"FileKey1=%AppData%\A|*.dat;*.log*",
+            r"RegKey1=HKCU\Software\A",
+        ] {
+            assert_eq!(left(whole).len(), 0, "{whole}");
+        }
+    }
+
+    #[test]
+    fn a_hives_logs_are_told_by_their_names() {
+        let is_one = |name: &str| {
+            HIVE_LOGS
+                .iter()
+                .any(|m| Glob::parse(m, crate::pattern::Dialect::Winapp2).matches(name))
+        };
+        for log in [
+            "settings.dat.LOG1",
+            "User.dat.LOG2",
+            "NTUSER.DAT.LOG",
+            "ntuser.dat.log1",
+            "Amcache.hve.LOG1",
+            "SOFTWARE.LOG2",
+            "NTUSER.DAT{0a}.TM.blf",
+            "NTUSER.DAT{0a}.TMContainer00000000000000000001.regtrans-ms",
+        ] {
+            assert!(is_one(log), "{log}");
+        }
+        for other in [
+            "settings.dat",
+            "app.log",
+            "app.log1",
+            "data.log",
+            "SOFTWARE.log.txt",
+        ] {
+            assert!(!is_one(other), "{other}");
+        }
     }
 
     #[test]
