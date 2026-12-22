@@ -100,3 +100,12 @@ pub fn hold(
         },
     }
 }
+
+/// What a reader asked for this frame: to go somewhere (and take the keys there), to show a
+/// place, or to act there.
+#[derive(Default)]
+pub struct Asks {
+    pub go: Option<Place>,
+    pub show: Option<Rect>,
+    pub act: Option<Do>,
+}
