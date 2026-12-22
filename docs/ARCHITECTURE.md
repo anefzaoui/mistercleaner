@@ -454,20 +454,30 @@ the application, the item, its file rules (a folder pattern, name masks, recursi
 folders go once empty), its registry keys and values, the Windows versions, whether it starts
 ticked, how its application is detected, and its source. Edits inside a file (a browser's
 history database, a JSON setting) are named, not measured: each needs its own handler later.
-Each item has a kind (`kinds.rs`, #149), sorted by a person who read what it deletes, in
+Each item has a kind (`kinds.rs`, #149), sorted by reading what it deletes, in
 `crates/cleaners/kinds/*.txt`, beside the vendored files:
 
 | Kind | What it is | What Custom Clean does |
 |---|---|---|
-| safe | a cache, a log or a temporary file: it comes back by itself | offers it; the page may tick it by default |
+| safe | a cache, a log or a temporary file: it comes back by itself | offers it; the page may tick it by default. A line can add what is good to know (`Item::note`), and keep Analyze to files left alone for a day (`Item::min_age`, Windows' temporary files: one opened from a mail can be the only copy of what was typed in it) |
 | loses something | history, sign-ins, sessions, settings, recordings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
 | not offered | a way back to what the person made (bookmark backups, file history, unsaved documents), a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
 
 What nobody has sorted is never taken for safe. A CleanerML option isn't offered until it is
-sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`): such an entry is
-a loss with a general sentence, or not offered when its name or a path in it has a word for a way
-back ("backup", "quarantine", "undo"). `tests/kinds.rs` fails when a definition brings an option
-that is in neither list, or a list names one that is gone.
+sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
+such an entry is a loss with a general sentence, or not offered when
+
+- its name or a path in it has a word for a way back ("backup", "quarantine", "undo"), or
+- it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
+  Saved Games), or its name or a path in it has a word for conversations, mail or unfinished
+  downloads.
+
+`unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
+
+`tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
+one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
+keeps a fingerprint of each sorted item's rules, and an update that changes them fails the same
+tests, by name, until the item is read again.
 
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need
 Mister Cleaner's own code (Recycle Bin, clipboard, DNS cache and the others).
