@@ -167,3 +167,9 @@ fn secrets(p: &Page) -> Vec<String> {
     }
     out
 }
+
+/// A text as it reads inside the tree's `Debug` output.
+fn quoted(s: &str) -> String {
+    let q = format!("{s:?}");
+    q[1..q.len() - 1].to_string()
+}
