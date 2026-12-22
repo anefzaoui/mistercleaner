@@ -48,6 +48,8 @@ struct World {
     /// How often the drives were listed; while `list_hangs`, that never comes back.
     listed: usize,
     list_hangs: bool,
+    /// While this holds the counters don't come back.
+    counters_hang: bool,
     log: Vec<String>,
 }
 
@@ -73,6 +75,7 @@ impl Fake {
             together: Vec::new(),
             listed: 0,
             list_hangs: false,
+            counters_hang: false,
             log: Vec::new(),
         })))
     }
@@ -266,7 +269,11 @@ impl StorageProbe for Fake {
             let both = format!("counters beside {other}");
             w.together.push(both);
         }
-        w.work.clone()
+        drop(w);
+        while self.0.lock().unwrap().counters_hang {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.0.lock().unwrap().work.clone()
     }
     fn log(&self, line: &str) {
         self.with(|w| w.log.push(line.into()));
@@ -1763,6 +1770,21 @@ fn a_slow_list_is_no_failure() {
     assert!(f.count("counters") > 0);
 }
 
+/// N3. While a later list is late the drives known so far are asked on: none of them failed.
+#[test]
+fn a_late_list_stops_no_drive() {
+    let limit = Duration::from_millis(1);
+    let distrust = Distrust::with_limit(limit);
+    let out = distrust.take(vec!["lists".into()], 0).unwrap();
+    std::thread::sleep(limit * 5);
+    assert_eq!(distrust.why_no_lists(), Why::TimedOut);
+    assert!(!distrust.any_failed(), "while it is still out");
+    assert!(distrust.take(vec!["lists".into()], 0).is_none());
+    drop(out);
+    assert!(!distrust.any_failed(), "and once it is back");
+    assert!(distrust.take(vec!["lists".into()], 0).is_some());
+}
+
 /// N4. A letter whose drive doesn't answer, or sleeps, stays on the Summary page and says why.
 #[test]
 fn a_letter_without_an_answer_stays_and_says_why() {
@@ -1860,6 +1882,25 @@ fn the_counters_wait_while_a_question_is_out() {
     f.with(|w| w.hangs = None);
     settle(&mut r, Duration::from_secs(9), None);
     assert_eq!(f.count("counters"), 2);
+}
+
+/// N8. Nor is a drive asked anything while the counters are being read.
+#[test]
+fn no_drive_is_asked_while_the_counters_are_read() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| w.counters_hang = true);
+    r.sample(Duration::from_secs(1), Depth::Page);
+    let asked = f.sent(0).len();
+    for t in [5, 6] {
+        r.sample(Duration::from_secs(t), Depth::Page);
+    }
+    assert_eq!(f.sent(0).len(), asked, "{:?}", f.sent(0));
+    f.with(|w| w.counters_hang = false);
+    settle(&mut r, Duration::from_secs(7), None);
+    assert_eq!(f.sent(0).len(), asked + 1, "its temperature");
 }
 
 /// A drive's number, and whether it is awake, are asked again every 30 s, or when what Windows
