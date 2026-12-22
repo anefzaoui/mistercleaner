@@ -207,7 +207,8 @@ pub(crate) fn encode<T: Document>(value: &T) -> io::Result<Vec<u8>> {
 /// Read the file at `p`: the file itself, else its newest backup that reads, else the defaults.
 /// A damaged copy is set aside; a file that is there but can't be read, or is damaged and can't be
 /// set aside, is marked read-only. So is one that doesn't fit ([`Read::Unfit`]), the file or the
-/// backup used in its place: it and the backups after it stay as they are.
+/// backup used in its place: it and the backups after it stay as they are. And so is a run that
+/// needed a backup and found one it couldn't read: a later save would write over it.
 pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
     let there = |q: &Path| {
         !matches!(std::fs::symlink_metadata(q),
@@ -238,11 +239,11 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
                     // The only copy, still in its place: not saved over.
                     report.read_only = true;
                 }
-                generation_or_aside::<T>(p, stamp, &mut report.set_aside)
+                generation_or_aside::<T>(p, stamp, &mut report)
             }
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            generation_or_aside::<T>(p, stamp, &mut report.set_aside)
+            generation_or_aside::<T>(p, stamp, &mut report)
         }
         // There but unreadable (no access, a lock, a folder): work from a backup, and never
         // save over the real file.
@@ -307,15 +308,22 @@ fn keep_aside(file: &Path, to: &Path) -> bool {
 /// file itself is: the saves that follow rotate the backups, and would write over what may be the
 /// only other copy of it. One that doesn't fit is set aside too when a newer backup does. When it
 /// is itself the newest, nothing is saved in this run, and it and the older ones stay as they are.
+/// Nor is anything saved when one is there but can't be read, even after a few tries.
 fn generation_or_aside<T: Document>(
     p: &Path,
     stamp: u64,
-    set_aside: &mut Vec<PathBuf>,
+    report: &mut LoadReport,
 ) -> Option<(T, Source)> {
     let mut newest = None;
     for (n, g) in generations(p).iter().enumerate() {
-        let Ok(bytes) = std::fs::read(g) else {
-            continue;
+        let bytes = match read_retrying(g, READ_RETRY) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                tracing::warn!("settings: {} can't be read ({e})", g.display());
+                report.read_only = true;
+                continue;
+            }
         };
         match read::<T>(&bytes) {
             Read::Fits(value) => {
@@ -329,7 +337,7 @@ fn generation_or_aside<T: Document>(
             Read::Unfit(..) | Read::Damaged => {
                 let to = aside_path(p, stamp, Some(n));
                 if keep_aside(g, &to) {
-                    set_aside.push(to);
+                    report.set_aside.push(to);
                 }
             }
         }
@@ -341,7 +349,7 @@ fn generation_or_aside<T: Document>(
 fn newest_generation<T: Document>(p: &Path) -> Option<(T, Source)> {
     generations(p)
         .iter()
-        .find_map(|g| match read::<T>(&std::fs::read(g).ok()?) {
+        .find_map(|g| match read::<T>(&read_retrying(g, READ_RETRY).ok()?) {
             Read::Fits(value) => Some((value, Source::Backup(g.clone()))),
             Read::Unfit(object, why) => Some(partly(object, g, why)),
             Read::Damaged => None,
