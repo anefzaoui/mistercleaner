@@ -1085,3 +1085,22 @@ VirtualDJ Tracklist = loses: The track lists of the sets you played go.
 Windows Media Player = loses: Playlists and history in Media Player may go, and protected media may need a new permit.
 CyberLink PowerDirector = not offered: projects saved by themselves, and titles the person made.
 Winamp Playlist Undo Plug-in = not offered: playlists that undo can still bring back.
+
+# Games, launchers and emulators.
+[winapp2]
+Dolphin Emulator = safe
+Easy Anti-Cheat = safe
+Hearthstone = safe
+LDPlayer = safe
+MEmu Android Emulator = safe
+Nox = safe
+Roblox = safe: Roblox downloads what it needs again.
+Rocket League = safe
+Rust = safe
+Amazon Games = loses: You may have to sign in to Amazon Games again.
+BlueStacks = loses: Screenshots you took in BlueStacks go, and so do app packages it downloaded.
+EA App = loses: Besides caches, what the EA app's background service keeps goes.
+Fortnite = loses: Replays you haven't saved go.
+Path of Exile = loses: What was said in the game's chat goes, with its logs.
+PCSX2 = loses: Screenshots you took in the emulator go.
+Steam Games = loses: Downloads not finished start again, and a game missing a file may have to be repaired.

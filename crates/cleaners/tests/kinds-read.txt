@@ -370,6 +370,7 @@ e9c24e9d45db74b4 winapp2/Affinity Designer
 9ce4105715dce315 winapp2/AirDC++
 d438f71d92833ec8 winapp2/Amazon Cloud Player
 9d3629755aef375e winapp2/Amazon Downloader
+07095bc2bcefe7d5 winapp2/Amazon Games
 a451636294fe26c9 winapp2/Amazon Kindle for PC
 e4f0e6355f2d921b winapp2/Amazon Music
 e0ccd5eac108a99f winapp2/Amazon Prime Video
@@ -447,6 +448,7 @@ fa196f39a8fb3c73 winapp2/Basilisk Telemetry
 9ce83b0f81b7e156 winapp2/Bitwarden
 dc39fc8bf165bcb3 winapp2/Blackmagic Design DaVinci Resolve
 d851589fb4c30d17 winapp2/Blender
+d64d18a34c27c672 winapp2/BlueStacks
 04c055499bdd2f24 winapp2/Brave Autofill Data & Search Engine Preferences
 cb59517f54daae6f winapp2/Brave Autoplay Preferences
 a3bc3c49c14f1783 winapp2/Brave Bookmark Backups
@@ -584,11 +586,14 @@ c0856bbfda975f3a winapp2/Dell Customer Connect
 01324f7e79c61f1f winapp2/Dell Product Registration
 a3a6b193d4de1e0d winapp2/Discord
 4cf5f9d8605f1795 winapp2/DjVuReader
+f9c804eb3b6be5c3 winapp2/Dolphin Emulator
 fab32949ba850ae8 winapp2/Dropbox
 b57dcc5ccf9afd69 winapp2/DuckDuckGo Web Browsing Cookies
 44ae0164a9451a6f winapp2/DuckDuckGo Web Browsing Session
 f99c9935f901e3b1 winapp2/DuckDuckGo Web Storage
+a2bc7a9fdab018c6 winapp2/EA App
 9c381935bec45b48 winapp2/EA App Game Installers
+61ced60c488b4a24 winapp2/Easy Anti-Cheat
 da3ba662d11f4e75 winapp2/Ecosia Browser Web Browsing Cookies
 c2975d5e5e06fc0a winapp2/Ecosia Browser Web Browsing Session
 1123f5082a352fea winapp2/Ecosia Browser Web Storage
@@ -624,6 +629,7 @@ df5887c1ecdca219 winapp2/Floorp Web Browsing Session
 6522096ea74fcbc5 winapp2/Floorp Website Permissions
 9239cd13ea60cb26 winapp2/Foobar2000
 d2191789f7cf8ccd winapp2/Format Factory
+d410337fdf1a8e2f winapp2/Fortnite
 c532651b4b80747f winapp2/Foxit PDF Editor
 01163a5f20d11e53 winapp2/Foxit PhantomPDF
 4af5ed29e596071b winapp2/Foxit Reader
@@ -675,6 +681,7 @@ d8d473bfe70c0355 winapp2/Greenshot
 06f9ebed82f2929b winapp2/HP MediaSmart Photo
 305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
 cfb65fc7a012c14e winapp2/HandBrake
+2ad1f145427a8f3c winapp2/Hearthstone
 a51d66bb49c9ebaa winapp2/Helium Web Browsing Cookies
 d6f89c8bd7f8224e winapp2/Helium Web Browsing Session
 19cf521ae985952a winapp2/Helium Web Storage
@@ -712,6 +719,7 @@ e36caf99770d210c winapp2/Jetbrains IntelliJ IDEA
 d892fdc0c0130b02 winapp2/Kakao Talk
 a328cb24b590837f winapp2/Kodi
 b8cd3412ecc3a950 winapp2/Krita
+e5ce6939d2778c56 winapp2/LDPlayer
 13194f3d2722955c winapp2/LINE Messenger
 b61eaa719dd97b96 winapp2/Larian Launcher
 ec2ed7326c64c186 winapp2/LastPass
@@ -738,6 +746,7 @@ db745307c170cf4d winapp2/Lightworks
 7c82adc61608a340 winapp2/Lunascape Phoebe Web Storage
 e3c5b6f1c714e74e winapp2/MATLAB
 ae3c6dee3cff12c6 winapp2/MEGAsync
+8c1bd0347e6393d2 winapp2/MEmu Android Emulator
 f38ffb326f8761e6 winapp2/MKVToolNix GUI
 e71f6272aeabc4d1 winapp2/MSI Afterburner
 af94f4aa94cb5e6c winapp2/ManyCam
@@ -903,6 +912,7 @@ b39d42d8828fd7f8 winapp2/Norton Secure Browser Web Browsing Session
 50f7672edd6dc620 winapp2/Norton Secure Browser Web Storage
 a762592f07bda51f winapp2/Notepad++
 b58e580f8427f65d winapp2/Notion
+37e8fba7ed3363b7 winapp2/Nox
 82bc651b3a46bc8d winapp2/OBS Studio
 cf51ee546d517f74 winapp2/Okular
 d22ea2f5697c2522 winapp2/OpenOffice.org
@@ -951,6 +961,7 @@ d07b2f86e4f82fe2 winapp2/Opera Web Browsing Cookies
 f83617e5c31f552a winapp2/Opera Web Browsing Session
 8a7b2bd535a3ead4 winapp2/Opera Web Storage
 9ffd3f9a128358ac winapp2/Oracle VirtualBox
+cfebd41e613e03b8 winapp2/PCSX2
 dd10a1d051bae016 winapp2/PDF-XChange
 c9772e3c80706ec3 winapp2/PDF24 Creator
 0843eff28c0b3521 winapp2/PDFCreator
@@ -974,6 +985,7 @@ b5e805973db1ac81 winapp2/Pale Moon Web Browsing Cookies
 9d8ff5ea3139b6a5 winapp2/Pale Moon Website Permissions
 4874fdb83890eaf8 winapp2/Paltalk Messenger
 28d9b5d9425e20b1 winapp2/Paramount Dynamic
+289bd64945c4859c winapp2/Path of Exile
 6aa2a117dc76b5d9 winapp2/Pidgin
 34b32f957c5537d8 winapp2/Plarium Play
 6686d80cb3a9d73d winapp2/Plex
@@ -993,7 +1005,10 @@ fc5278ff0474aba4 winapp2/QQBrowser Web Browsing Session
 32a9e898d00b9c84 winapp2/RegScrubVistaXP
 7969091ce4bfc26b winapp2/Riot Client
 f124a87f442779ba winapp2/Riot Vanguard
+527c26a61f7e2bd5 winapp2/Roblox
+6fe3faf5061f7f72 winapp2/Rocket League
 62b8a7e6244c988b winapp2/Rockstar Games Launcher
+e0058ec74adf1819 winapp2/Rust
 1e1e23e174e77cfe winapp2/SMPlayer
 57f1b93d4e717cac winapp2/Samsung Account
 cc861bc6c5402e88 winapp2/Samsung Air Command
@@ -1062,6 +1077,7 @@ c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
 2a285ed11cb64e58 winapp2/Spotify
 1b2d989c1ddc7968 winapp2/Spotify - Downloaded Songs
 c470600a0d8132f9 winapp2/Steam
+dd43995c65496405 winapp2/Steam Games
 9db1bcb60df474f7 winapp2/Steam Installers
 1d586e71dc5d3e3b winapp2/Steam Packages
 454815c66a6206c7 winapp2/Stremio

@@ -281,7 +281,6 @@ AloneWolf TestYourSelf
 AloneWolf Text Replacer
 Alternate File Shredder
 Amazing World
-Amazon Games
 America's Army 2
 Amnesia: The Dark Descent
 AmoyShare AnyEraser
@@ -506,7 +505,6 @@ BleachBit
 Blood Bowl: Legendary Edition
 Bloodstained: Ritual of the Night
 Blue Prince
-BlueStacks
 Blueberry Software Camigo
 Blueberry Software FlashBack Express
 Blueberry Software FlashbackSDK
@@ -923,7 +921,6 @@ DocuCom PDF
 Document Trace Remover
 Dolby Access
 Dollar Dash
-Dolphin Emulator
 Dome Keeper
 Don't Starve
 Donkey Kong Country
@@ -984,7 +981,6 @@ Dying Light
 Dyn Updater
 Dynalist Obsidian
 Dynamo
-EA App
 EA Games Battlefield 2042
 EA Games Battlefield 2042 Screenshots
 EA Games Battlefield 5
@@ -1004,7 +1000,6 @@ EaseUS MobiSaver
 EaseUS Partition Master
 EaseUS ToDo Backup
 East-Tec Eraser
-Easy Anti-Cheat
 Easy CD-DA Extractor
 Easy Duplicate Finder
 EasyGPS
@@ -1176,7 +1171,6 @@ ForgetBox
 Form Pilot Office
 Fort Firewall
 Forte Agent
-Fortnite
 Forward Observer
 Fotoboeken
 Fotoworks XL
@@ -1337,7 +1331,6 @@ Happy Cloud
 Hard Disk Sentinel
 Hard Drive Inspector
 Hauppauge WinTV
-Hearthstone
 Hearts of Iron IV
 Heatsoft Handy File Tool
 Hedgewars
@@ -1559,7 +1552,6 @@ KoolPlaya
 L0pht AntiSniff
 L0phtCrack
 LBRY
-LDPlayer
 LEGO Universe
 LG ODD Auto Firmware Update
 LG PC Suite
@@ -1639,7 +1631,6 @@ MAGIX Video Pro
 MAL Updater
 MAXQDA Reader
 MBBSoftware Audio Control
-MEmu Android Emulator
 MKJogo MKLOL
 MKS_Vir Skaner Online
 MMOUI Minion
@@ -1993,7 +1984,6 @@ Norton Utilities
 Notepad++ - Backups & Unsaved Files
 Notepad++ - Session
 NowSmart Cut
-Nox
 Npcap Loopback Adapter
 Nuance Dragon Natually Speaking 12
 Nuclear Dawn Cache
@@ -2045,7 +2035,6 @@ PC Optimizer Pro
 PC TechZone Merlin InstantFeedback
 PC Trek Advanced Password Recovery Suite
 PCMark 10
-PCSX2
 PCWinBooster
 PDF Annotator
 PDF Architect
@@ -2079,7 +2068,6 @@ Passware Encryption Analyzer
 Passware Search Index Examiner
 Patch My PC
 Patch Quest
-Path of Exile
 PeaZip
 Peerblock
 Pegasus Mail
@@ -2283,12 +2271,10 @@ Riverbed AirPcap
 Rkill
 RoGlass
 Roadkil's Unstoppable Copier
-Roblox
 RoboBasket3
 Roccat Swarm
 Rochard
 Rock of Ages
-Rocket League
 Roland Cloud Manager
 RollBack Rx
 Romain Petges Attribute Changer
@@ -2297,7 +2283,6 @@ Roxio
 Roxio Creator Pro
 RssBandit
 RuTracker Proxy
-Rust
 SABnzbd
 SAM Broadcaster
 SBCleaner
@@ -2568,7 +2553,6 @@ Stardock Start11
 Start Menu Reviver
 Startup Panic
 Staxel
-Steam Games
 SteamWorld Dig
 SteamWorld Dig 2
 Steed
