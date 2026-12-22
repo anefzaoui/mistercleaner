@@ -81,3 +81,12 @@ pub fn chips(c: &Chips, copies_hide: bool) -> Spoken {
     }
     spoken(pair(&c.label, &texts.join(", ")), about)
 }
+
+/// One chip.
+pub fn chip(c: &Chip, copies_hide: bool) -> Spoken {
+    let mut about: Vec<String> = c.hint.iter().cloned().collect();
+    if c.private && copies_hide {
+        about.push(LEFT_OUT.to_string());
+    }
+    spoken(c.copy_text(), about)
+}
