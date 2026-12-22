@@ -2034,15 +2034,15 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
         (ok != 0).then_some(status.dwCurrentState == SERVICE_RUNNING)
     }
 
-    fn hibernation(&self) -> Option<(bool, bool)> {
+    fn hibernation(&self) -> Option<mcl_sysinfo::os_more::Hibernation> {
         use windows_sys::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
         // SAFETY: plain data, zero is valid.
         let mut caps: SYSTEM_POWER_CAPABILITIES = unsafe { std::mem::zeroed() };
         // SAFETY: room for the power manager's capabilities.
         let ok = unsafe { GetPwrCapabilities(&mut caps) };
         // Copied out before use (the structure is packed on some targets).
-        let (s4, file) = (caps.SystemS4, caps.HiberFilePresent);
-        ok.then_some((s4, file))
+        let (s4, file, kind) = (caps.SystemS4, caps.HiberFilePresent, caps.HiberFileType);
+        ok.then(|| mcl_sysinfo::os_more::Hibernation::of(s4, file, kind))
     }
 
     fn update_times(&self) -> Result<mcl_sysinfo::os_more::UpdateTimes, mcl_sysinfo::os::WmiError> {
@@ -6632,8 +6632,9 @@ mod tests {
                 }
                 .map(drop)
             });
-            // COM has ended on this thread: the error is read and dropped here.
-            let e = got.expect_err("an unregistered class");
+            // COM has ended on this thread: the error is read and dropped here. Its type is
+            // named: `windows::core::Error`, which can hold a COM object, doesn't compile here.
+            let e: std::io::Error = got.expect_err("an unregistered class");
             let text = e.to_string();
             drop(e);
             text
@@ -6643,6 +6644,41 @@ mod tests {
         // REGDB_E_CLASSNOTREG, with Windows' text for it.
         assert!(failed.ends_with("(0x80040154)"), "{failed}");
         assert!(failed.len() > "(0x80040154)".len(), "no text: {failed}");
+    }
+
+    /// The same for an error that carries an error object, as the desktop's shell's did when the
+    /// app crashed (#108): its words come out of the scope, the object doesn't. Not in the
+    /// Windows 7 build, whose errors never carry one (`windows_slim_errors`, .cargo/config.toml).
+    #[cfg(not(target_vendor = "win7"))]
+    #[test]
+    fn a_com_error_leaves_its_error_object_in_its_scope() {
+        use windows::Win32::Foundation::E_FAIL;
+        use windows::Win32::System::Com::{IErrorInfo, SetErrorInfo};
+        use windows::Win32::System::Ole::CreateErrorInfo;
+        use windows::core::{Error, Interface, w};
+        let failed = std::thread::spawn(|| {
+            let mut carried = false;
+            let got = with_com(|| {
+                // What a COM object does before it returns a failure. Not `Error::new`: it calls
+                // WinRT, which this program imports nothing of.
+                // SAFETY: COM calls with their documented arguments, on this thread's own error.
+                unsafe {
+                    let info = CreateErrorInfo()?;
+                    info.SetDescription(w!("mcl test: refused"))?;
+                    SetErrorInfo(0, &info.cast::<IErrorInfo>()?)?;
+                }
+                let e = Error::from(E_FAIL);
+                carried = !e.as_ptr().is_null();
+                Err::<(), _>(e)
+            });
+            // COM has ended on this thread. The type named: see the test above.
+            let e: std::io::Error = got.expect_err("the failure made above");
+            (carried, e.to_string())
+        })
+        .join()
+        .expect("the thread didn't crash");
+        let want = (true, "mcl test: refused (0x80004005)".to_owned());
+        assert_eq!(failed, want, "(it carried an object, its text)");
     }
 
     /// Windows' own version key: there on every Windows, read for its presence only.
