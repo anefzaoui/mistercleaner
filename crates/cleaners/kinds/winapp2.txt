@@ -358,3 +358,24 @@ Brave Sync Data = loses: Saved tab groups and the reading list go if your accoun
 Brave Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Brave Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Brave Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Opera GX, by what each folder and file of its profile is.
+[winapp2]
+Opera GX Autoplay Preferences = safe
+Opera GX Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Opera GX Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Opera GX Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Opera GX Default App Handlers = loses: The apps you chose for opening links go.
+Opera GX Download History = loses: Downloads that aren't finished may have to start again.
+Opera GX DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Opera GX Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Opera GX Preferences Backups = loses: The browser's spare copy of its settings goes.
+Opera GX Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Opera GX Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Opera GX Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Opera GX Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Opera GX Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Opera GX Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Opera GX Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Opera GX Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Opera GX Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

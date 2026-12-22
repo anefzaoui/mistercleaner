@@ -2413,25 +2413,7 @@ Opera DRM Data
 Opera Default App Handlers
 Opera Download History
 Opera Extension Cookies
-Opera GX Autofill Data & Search Engine Preferences
-Opera GX Autoplay Preferences
-Opera GX Bookmark Backups
-Opera GX Bookmark Favicons
-Opera GX Caches
-Opera GX DRM Data
-Opera GX Default App Handlers
-Opera GX Download History
-Opera GX Extension Cookies
-Opera GX Preferences Backups
-Opera GX Privacy Sandbox
-Opera GX Progressive Web Apps
-Opera GX Saved Usernames & Passwords
-Opera GX Security & Threat Detection
-Opera GX Shopping Insights
 Opera GX Storage Quota Manager
-Opera GX Sync Data
-Opera GX Telemetry
-Opera GX Web Browsing History
 Opera Preferences Backups
 Opera Privacy Sandbox
 Opera Progressive Web Apps

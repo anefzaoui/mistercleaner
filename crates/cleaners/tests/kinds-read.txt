@@ -532,7 +532,25 @@ e7ebebc5b2616dc3 winapp2/Norton Neo Web Browsing Session
 8fda10ad92d9899b winapp2/Norton Secure Browser Web Browsing Cookies
 b39d42d8828fd7f8 winapp2/Norton Secure Browser Web Browsing Session
 50f7672edd6dc620 winapp2/Norton Secure Browser Web Storage
+45fdaf8500cf0d8e winapp2/Opera GX Autofill Data & Search Engine Preferences
+f92e97e853465e12 winapp2/Opera GX Autoplay Preferences
+b1316db7c7b04701 winapp2/Opera GX Bookmark Backups
+a81b259993af17b8 winapp2/Opera GX Bookmark Favicons
+0b3cf82d3346da63 winapp2/Opera GX Caches
+c38007fe0413dfec winapp2/Opera GX DRM Data
+af33825b5767d95a winapp2/Opera GX Default App Handlers
+69eabdc74993bf25 winapp2/Opera GX Download History
+833b18a040d63bce winapp2/Opera GX Extension Cookies
+69cc1f61f81e8f1c winapp2/Opera GX Preferences Backups
+dc39a7686b118583 winapp2/Opera GX Privacy Sandbox
+ff86eb1f7f2e658d winapp2/Opera GX Progressive Web Apps
+82776adac7672397 winapp2/Opera GX Saved Usernames & Passwords
+f0a4415b68e003c0 winapp2/Opera GX Security & Threat Detection
+0ad5c37fadf2b706 winapp2/Opera GX Shopping Insights
+3e01cc10ae413c85 winapp2/Opera GX Sync Data
+fdca0b30b7912179 winapp2/Opera GX Telemetry
 ca7231abd5458e9b winapp2/Opera GX Web Browsing Cookies
+50ed8ad9428f1256 winapp2/Opera GX Web Browsing History
 1dd933da5a2eef8c winapp2/Opera GX Web Browsing Session
 0f8c3aa381ab5955 winapp2/Opera GX Web Storage
 d07b2f86e4f82fe2 winapp2/Opera Web Browsing Cookies
