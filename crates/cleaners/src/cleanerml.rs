@@ -80,6 +80,19 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
         }
     }
 
+    // A name without an ending is another system's (`skype`): Windows' programs have one.
+    let mut close_first: Vec<String> = Vec::new();
+    for running in root.children().filter(|c| c.has_tag_name("running")) {
+        let name = running.text().map(str::trim).unwrap_or_default();
+        if running.attribute("type") == Some("exe")
+            && for_windows(running)
+            && name.contains('.')
+            && !close_first.iter().any(|n| n.eq_ignore_ascii_case(name))
+        {
+            close_first.push(name.to_string());
+        }
+    }
+
     for option in root.children().filter(|c| c.has_tag_name("option")) {
         let Some(option_id) = option.attribute("id") else {
             continue;
@@ -113,10 +126,12 @@ pub fn parse(source: Source, file: &'static str, text: &str) -> Result<Parsed, S
             unread: true,
             warning,
             min_age: None,
+            close_first: close_first.clone(),
             default_on: false,
             windows: WindowsRange::default(),
             detect: Vec::new(),
             rules,
+            lines: Vec::new(),
             excludes: Vec::new(),
         });
     }
@@ -327,6 +342,31 @@ mod tests {
             panic!("a file rule")
         };
         assert_eq!(r.folder, "%UserProfile%");
+    }
+
+    /// The programs to close first: those of Windows, once each, for every item of the cleaner.
+    #[test]
+    fn reads_the_programs_to_close_first() {
+        let text = SAMPLE.replace(
+            r#"<var name="profile">"#,
+            r#"<running type="exe" os="windows" same_user="true">demo.exe</running>
+  <running type="exe" os="windows">Demo.exe</running>
+  <running type="exe" same_user="true">demo helper.exe</running>
+  <running type="exe" same_user="true">demo</running>
+  <running type="exe" os="linux">demo-bin.exe</running>
+  <running type="pathname">~/.demo/*/lock</running>
+  <var name="profile">"#,
+        );
+        let p = parse(Source::BleachBit, "bleachbit/demo.xml", &text).unwrap();
+        assert_eq!(p.items.len(), 3);
+        for item in &p.items {
+            assert_eq!(
+                item.close_first,
+                ["demo.exe", "demo helper.exe"],
+                "{}",
+                item.id
+            );
+        }
     }
 
     #[test]

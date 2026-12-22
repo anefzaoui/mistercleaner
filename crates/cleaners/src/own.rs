@@ -426,6 +426,8 @@ pub(crate) fn is_still_real(path: &Path, disk: &mut Disk) -> bool {
 impl Disk {
     fn canonical(&mut self, path: &Path) -> std::io::Result<PathBuf> {
         self.questions += 1;
+        #[cfg(test)]
+        self.refused(path)?;
         fs::canonicalize(path)
     }
 
@@ -487,6 +489,42 @@ mod tests {
             };
             let refused = nearest_real_by(at, ask).unwrap_err();
             assert!(refused.contains(why), "{refused}");
+        }
+    }
+
+    /// A folder that can't be opened is known by its name, and as its files can't be looked at, a
+    /// file with several names may be one of them. Whatever rights the tests run with; with a real
+    /// access rule: `tests/own.rs`.
+    #[test]
+    fn a_folder_that_refuses_to_be_opened_is_still_ours() {
+        struct Two;
+        impl HardLinks for Two {
+            fn of(&self, path: &Path) -> Links {
+                match path.ends_with("two") {
+                    true => Links::Several { volume: 1, id: 2 },
+                    false => Links::One,
+                }
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = plain(&fs::canonicalize(tmp.path()).unwrap());
+        let (program, data) = (root.join("Program"), root.join("Data"));
+        for dir in [&program, &data] {
+            fs::create_dir(dir).unwrap();
+        }
+        for refuses in [false, true] {
+            let mut disk = Disk {
+                refuses: refuses.then(|| data.clone()),
+                ..Disk::default()
+            };
+            let own = OwnFolders::new(&program, Some(&data), [], Arc::new(Two)).unwrap();
+            let mut own = own.settle(&mut disk).unwrap();
+            assert_eq!(own.real, [program.clone(), data.clone()]);
+            assert!(own.holds(&data.join("settings.json"), false));
+            assert!(own.holds(&root, true));
+            assert!(!own.holds(&root.join("Data2"), false));
+            assert!(!own.is_other_name(&root.join("one"), &mut disk));
+            assert_eq!(own.is_other_name(&root.join("two"), &mut disk), refuses);
         }
     }
 

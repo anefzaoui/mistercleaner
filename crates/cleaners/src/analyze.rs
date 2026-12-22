@@ -317,7 +317,8 @@ pub fn analyze(
         };
         let excludes = Excludes::new(item, env, &mut walk.disk, &mut report);
         for rule in &item.rules {
-            if walk.stopped.is_some() || item.kind == ItemKind::NotOffered {
+            // What it must leave alone has to be known before anything is listed.
+            if walk.stopped.is_some() || item.kind == ItemKind::NotOffered || excludes.unknown {
                 break;
             }
             match rule {
@@ -400,6 +401,8 @@ struct Excludes {
     files: Vec<(PathPattern, Vec<Glob>)>,
     trees: Vec<(PathPattern, Vec<Glob>)>,
     registry: Vec<(RegKey, Option<String>)>,
+    /// One of them couldn't be placed.
+    unknown: bool,
 }
 
 impl Excludes {
@@ -408,6 +411,7 @@ impl Excludes {
             files: Vec::new(),
             trees: Vec::new(),
             registry: Vec::new(),
+            unknown: false,
         };
         for e in &item.excludes {
             let (folder, names, tree) = match e {
@@ -433,13 +437,19 @@ impl Excludes {
                         }
                     }
                 }
-                Err(e) => report.unresolved.push(format!("exclude: {e}")),
+                Err(e) => {
+                    x.unknown = true;
+                    report.unresolved.push(format!("exclude: {e}"));
+                }
             }
         }
         x
     }
 
     fn path(&self, path: &Path) -> bool {
+        if self.files.is_empty() && self.trees.is_empty() {
+            return false;
+        }
         let names: Vec<String> = path_names(path);
         let Some((drive, names)) = names.split_first() else {
             return false;
@@ -619,6 +629,10 @@ pub fn real_path(path: &Path) -> Option<PathBuf> {
 #[derive(Default)]
 pub(crate) struct Disk {
     pub(crate) questions: u64,
+    /// A folder that refuses to be opened: an access rule can't make one for every account, as a
+    /// program with the backup privilege on reads past it.
+    #[cfg(test)]
+    pub(crate) refuses: Option<PathBuf>,
 }
 
 impl Disk {
@@ -643,7 +657,18 @@ impl Disk {
 
     pub(crate) fn read_dir(&mut self, dir: &Path) -> std::io::Result<fs::ReadDir> {
         self.questions += 1;
+        #[cfg(test)]
+        self.refused(dir)?;
         fs::read_dir(dir)
+    }
+
+    /// The error of opening the folder a test had refuse ([`Disk::refuses`]).
+    #[cfg(test)]
+    pub(crate) fn refused(&self, path: &Path) -> std::io::Result<()> {
+        match self.refuses.as_deref() == Some(path) {
+            true => Err(std::io::ErrorKind::PermissionDenied.into()),
+            false => Ok(()),
+        }
     }
 }
 
@@ -821,8 +846,8 @@ impl Walk<'_> {
                 if self.over() {
                     return;
                 }
-                self.in_folder(&folder, 0, rule, &names, &compiled, excludes, report);
-                if rule.folders == FolderPolicy::SubfoldersAndSelf {
+                let keeps = self.in_folder(&folder, 0, rule, &names, &compiled, excludes, report);
+                if rule.folders == FolderPolicy::SubfoldersAndSelf && !keeps {
                     self.folder_target(&folder, rule, &compiled, excludes, report);
                 }
             }
@@ -944,6 +969,8 @@ impl Walk<'_> {
         Some(current.into_iter().map(|dir| dir.path).collect())
     }
 
+    /// Lists what `rule` takes in `folder`. Whether something in or below it is excluded: then the
+    /// folder stays too, whatever the rule says.
     #[allow(clippy::too_many_arguments)]
     fn in_folder(
         &mut self,
@@ -954,17 +981,18 @@ impl Walk<'_> {
         compiled: &Compiled,
         excludes: &Excludes,
         report: &mut ItemReport,
-    ) {
+    ) -> bool {
         let Ok(read) = self.disk.read_dir(folder) else {
             self.skip(&mut report.skipped.unreadable, folder);
-            return;
+            return false;
         };
+        let mut keeps = false;
         let name_ok = |name: &str| names.is_empty() || names.iter().any(|g| g.matches(name));
         // Each entry is handled as the listing gives it, so a huge folder costs no memory; NTFS
         // lists names in order, so two runs list the same targets in the same order.
         for entry in read {
             if self.over() {
-                return;
+                return true;
             }
             self.entries += 1;
             let Ok(entry) = entry else {
@@ -987,13 +1015,15 @@ impl Walk<'_> {
                     self.skip(&mut report.skipped.protected, &path)
                 }
                 Ok(Kind::File(size)) => {
+                    let excluded = excludes.path(&path);
+                    keeps |= excluded;
                     if !name_ok(&name) || rule.only == Some(EntryKind::Folder) {
                         continue;
                     }
                     if !compiled.accepts(&name, &path) {
                         continue;
                     }
-                    if excludes.path(&path) {
+                    if excluded {
                         self.skip(&mut report.skipped.excluded, &path);
                         continue;
                     }
@@ -1022,7 +1052,19 @@ impl Walk<'_> {
                             self.skip(&mut report.skipped.too_deep, &path);
                             continue;
                         }
-                        self.in_folder(&path, depth + 1, rule, names, compiled, excludes, report);
+                        let inside = self.in_folder(
+                            &path,
+                            depth + 1,
+                            rule,
+                            names,
+                            compiled,
+                            excludes,
+                            report,
+                        );
+                        keeps |= inside || excludes.path(&path);
+                        if inside {
+                            continue;
+                        }
                         if matches!(
                             rule.folders,
                             FolderPolicy::Subfolders | FolderPolicy::SubfoldersAndSelf
@@ -1035,6 +1077,7 @@ impl Walk<'_> {
                 }
             }
         }
+        keeps
     }
 
     /// Whether something touched at `at` is too recent for this item; a time that couldn't be

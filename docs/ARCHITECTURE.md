@@ -12,7 +12,7 @@ are libraries:
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
-| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem` and `NetSystem` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
+| `crates/sysinfo` (`mcl-sysinfo`) | System Info's facts (#77): a category as a `Page` of sections (rows, chips, tables), its plain-text copy and the selection over it (`copy.rs`, `select.rs`), the CPU's own decoding (CPUID, Windows' processor records, the SMBIOS table), the Summary, the Operating System (`os.rs`: the registry, a few calls and WMI's answers, never `Win32_Product`; `os_more.rs` the rest of what Windows says about itself: the licence's time left and KMS server, the antivirus, Defender, the firewall, SmartScreen, Windows Update's last check and install from its own COM object, languages and region, DirectX, WSL, Hyper-V, power and recovery), RAM (`ram.rs`: the SMBIOS memory records, JEDEC makers in `jedec.rs`) and Motherboard (`board.rs`: the firmware's tables and the PCI devices, decoded in `pci.rs`) and Network (`network.rs`: the adapters, routes, neighbours and Wi-Fi of one moment, the rates between two, its field list with each one's source; `network_page.rs` the page) pages, the Storage page (`storage.rs`: its field list, the questions it may ask and its reader, one queue for each drive and the volumes on it, which reads the Summary's drive letters too; `storage_guard.rs`: the program's one record of the drives that failed or still owe an answer, and the gate every question goes through; `storage_decode.rs`: Windows' answers, SMART and NVMe records; `storage_page.rs`), and the live values each second's sample gives (`live.rs`: memory, the kernel's pools and the page files too); Windows behind the `CpuSystem`, `OsSystem`, `RamSystem`, `BoardSystem`, `NetSystem` and `StorageProbe` traits, answered in the app's `win32.rs` (`NetSystem` in `win32/network.rs`, `StorageProbe` in `win32/storage.rs`), so every reader is tested on made-up and random input. Safe Rust, no dependencies |
 
 ## The data folder
 
@@ -183,9 +183,11 @@ standard input, the monitor says its port over its standard output (both pipes o
 hold), and each connection proves both sides with that key before anything else is said. The
 standard input also tells the monitor the app has ended: Windows closes it however the app ends.
 An app gone without its clean mark leaves a report too (kind `exit`, no dump), unless Windows
-was ending the session. The monitor holds the app's process open from its own start
-(`win32.rs` `hold_app`: only a process older than the monitor), so its id names no other process
-until the monitor ends; a dump is tried again only while the app's connection is open. The
+was ending the session. The monitor holds the app's process open once it has read the
+key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
+so it is the app whatever the clock says), so its id names no other process until the monitor
+ends; a dump is tried again only while the app's connection is open, and a report whose dump
+failed says why ("No snapshot"), with no file left of it. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends. A report (`report.rs`, in
@@ -425,7 +427,8 @@ account's uninstaller de-elevated instead of refusing it.
 
 **Custom Clean's hand-over (#19):** a `File { path, size, truncate }` target becomes `Remove`
 (or `Truncate` when `truncate`), with its declared root as `root`; a `Folder` target
-`RemoveEmptyFolder` (in the plan's order, deepest first); a `RegistryValue` `DeleteValue`; a
+`RemoveEmptyFolder` (in the plan's order, deepest first), the files of one database as one set
+(see "A database goes through the change engine" below); a `RegistryValue` `DeleteValue`; a
 `RegistryKey` `DeleteKey` (keys named in their hive, never through `HKCR`). The person's
 exclusions go to `preview_excluding`.
 
@@ -454,7 +457,7 @@ The app's own files:
 | `bottom_bar.rs` | the bottom bar: the version, and the "Check for updates" link, which runs mcl-update's check on a thread of its own and says in the bar how it goes; debug and `dev` builds read `MCL_UPDATE_FEED`, `_WEB` and `_RAW`, and `MCL_UPDATE_BAR` for screenshots of its states |
 | `widgets.rs`, `icons.rs` | pixel-exact rectangles, small controls; the icons: masters in `assets/icons/ui/` (built by `tools/icon/build_ui_icons.py`; the fallback icons by kind of program in `kinds/` drawn by `tools/icon/draw_kind_icons.py`), resampled to the screen's exact pixel size and cached per display scale |
 | `appicons.rs` | the own icons of what MCL lists (#87): where each item's icon comes from (`Source`: a file and index, the shell, a stock icon, a device or its class, a packaged app's logo, a browser extension's icon from its profile's own folder, our own drawing by kind), the resolver that orders an item's sources (what was found for it: its program, its `DetectFile`; then what names it elsewhere: its Uninstall entry's `DisplayIcon`, App Paths, install folder; then a Windows item's stock icon, then ours; local paths only, never a network or device path; a file read from a package's or an extension's folder is opened first and checked where it really is, on the handle it is read from), a loader thread that resolves items and reads icons off the window's thread, holding the window's loader only weakly, and caches by item and by source and size in physical pixels (bounded), drawn one texel per pixel; `GENERIC_USES`, where a generic icon is still shown; `--dump-icons <folder>` (debug and `dev` builds) writes a fixed list's icons as PNG files |
-| `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen, when the live samples ask no drive (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
+| `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
 
@@ -486,13 +489,16 @@ Each item has a kind (`kinds.rs`, #149), sorted by reading what it deletes, in
 | Kind | What it is | What Custom Clean does |
 |---|---|---|
 | safe | a cache, a log or a temporary file: it comes back by itself | offers it; the page may tick it by default. A line can add what is good to know (`Item::note`), and keep Analyze to files left alone for a day (`Item::min_age`, Windows' temporary files: one opened from a mail can be the only copy of what was typed in it) |
-| loses something | history, sign-ins, sessions, settings, recordings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
-| not offered | a way back to what the person made (bookmark backups, file history, unsaved documents), a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
+| loses something | history, sign-ins, sessions, settings, unfinished downloads | offers it, never ticked by default; its sentence says what goes (`Item::loses`), and Run Cleaner has to ask first |
+| not offered | what the person made (saved games, recordings, replays, exports, projects, notes, playlists, bookmarks), whatever a sentence could say about losing it; a way back to it (bookmark backups, file history, unsaved documents); a security program's quarantine or backup | `Definitions::items` leaves it out, so no row, id or saved setting reaches it; Analyze lists nothing for it either |
 
 What nobody has sorted is never taken for safe. A CleanerML option isn't offered until it is
 sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
 such an entry is a loss with a general sentence, or not offered when
 
+- it names a file in which Firefox, Thunderbird and the programs made from them keep saved
+  passwords, or the keys and certificates that open those and encrypted mail (`kinds::KEYS`:
+  `key4.db`, `logins.json`, `cert9.db` and their older names), or
 - its name or a path in it has a word for a way back ("backup", "quarantine", "undo", an
   IntelliJ editor's `system\caches`, whose loss takes its local history along), or
 - it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
@@ -501,39 +507,108 @@ such an entry is a loss with a general sentence, or not offered when
   has a word for conversations, mail, unfinished downloads or work not saved yet (open sessions,
   drafts, a database's `-wal` file), or it deletes the logs of a program for conversations or mail.
 
+**One rule of an entry can be left out**, when only that rule reaches something the person made: a
+line `without FileKey2=...` below the entry's own in `kinds/winapp2.txt`, the vendored line word for
+word. `kinds::sort` alone acts on it, when the definitions load, so the page, Analyze and Run Cleaner
+all get the entry already without it. The rule becomes an exclusion of the entry: another rule that
+reaches the same files, a folder removed whole above them and a registry key around a value all
+leave them alone, and a folder that holds something excluded isn't listed. If the line isn't in the
+entry any more, by number and text, the entry counts as unread and isn't offered. Its sentence ends
+with what stays.
+
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
+
+`Item::close_first` names the programs BleachBit's files say to close first (`<running>`), for Run
+Cleaner to warn with. Winapp2 names none, and a name proves nothing about a file: whether a database
+is in use is found out by opening it, as below.
 
 Three things the items can't say, which Run Cleaner (#19) has to look at itself: which files are
 one database, whether its program has it open, and whether a folder is empty. Databases are decided
-on first, each as a whole, before anything of it is deleted; then come the other files, one by one;
-then the folders. A database without side files is like any other file. "Listed" below means: a
-rule of an item ticked in this run names the file, and no exclude, age limit or refusal keeps it.
-What Analyze found only says where to look: each folder is read again when its turn comes.
+on first, each as a whole; then come the other files, one by one; then the folders. "Listed" below
+means: a rule of an item ticked in this run names the file, and no exclude, age limit or refusal
+keeps it. What Analyze found only says where to look: each folder is read again for the preview.
+
+**A database goes through the change engine like everything else, as one set.** Nothing is deleted
+when an item is cleaned: each file is a `Remove`, moved to the holding area, and gone for good only
+at the purge. The changes of one database carry the same set, which the engine doesn't know yet
+and gets with Run Cleaner:
+
+1. **All or none.** The set is never split over two chunks: its intents are written and flushed
+   together before its first file moves. A chunk is at most 256 changes, and a LevelDB folder can
+   hold more files than that: a set that doesn't fit in what is left of a chunk starts a new one,
+   and one of more than 256 changes is a chunk of its own, as large as the set. Each intent in the
+   journal has the set's id, so that a later start, an undo and a purge know what belongs together
+   without looking at names. The system then does the whole set in one call: it opens
+   every file **for itself alone** (`DELETE` and read rights, no sharing, a link never followed),
+   checks each against its file id, and only when all are open moves them, one after the other,
+   each by the handle it holds. **Any** failure to open one, whatever the error (in use, access
+   denied, a bad path), means leave the set: nothing moved, all of it skipped, the batch goes on
+   with the next change. An open that shares, as the engine's single moves use, isn't enough here:
+   a program may let others delete a file it has open (`FILE_SHARE_DELETE`), and it would go from
+   under it.
+2. **One that can't be moved** after others were: those are moved back at once, the last one
+   first, each with its own `undo_intent` and `undone` record, and the set counts as skipped. This
+   is the one case where the engine undoes by itself: half a database is a state nobody chose. If
+   one can't be moved back either, the batch halts, the set is partly undone, and its held files
+   stay for the person's undo.
+3. **After a crash**, opening the engine finds which files of the set moved. All: applied. None:
+   not applied. Some: the moved ones go back, as in 2, but only when **every** place is free, looked
+   at for all of them before the first goes back, by the same test as an undo (4). A program may have
+   started before Mister Cleaner did and made a new database, and SQLite may have deleted a `-wal`
+   left without its database. If a place is taken, nothing moves: the set is partly undone, its
+   files stay held, and the person is told which file is in the way.
+4. **Undo** takes the whole set, also when one change of it was asked for, the last moved first, so
+   that the file its program looks for comes back last (LevelDB's `LOCK` is the exception, below).
+   All the places must be free, and no other file with one of that database's names (below) may be
+   there, also one the set never had: an old `a.db` beside a new `a.db-wal` would be read together
+   with changes that aren't its own. When the program has made a new database there since, or only
+   a part of one, nothing is moved back, `force` or not, and the person is told what is in the way.
+   What the set itself left in place, after a crash or a move back that failed, isn't in the way:
+   the journal has its file id.
+5. **A purge** takes the whole set or none of it, and nothing of it before all its changes are
+   settled.
+6. **A file that came since the preview.** The set also says which names belong to it (below). One
+   that is there right before the move and isn't in the set (a `-wal` made meanwhile) means the
+   database changed: the set is skipped.
+7. **A read-only file.** Checked for the preview, before anything goes: a set with a read-only file
+   in it is left and reported. A move wouldn't mind the attribute, but somebody set it to keep the
+   file as it is.
+
+**The holding area on another drive.** A move is a rename, and only one volume has the holding area
+today. A set on another volume is refused whole in the preview, as any file there is, and the page
+says that it is on another drive: never copied over and then deleted, since a copy cut short is
+neither here nor there. With a holding folder on each volume (planned) nothing in the steps above
+changes. A set can't lie on two volumes, all its files being in one folder.
+
+**A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
+need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
+batch stops with "the drive is full". When a rename fails because the holding folder can't grow,
+2 applies: going back needs next to no room. When an outcome
+can't be written after its move, the engine stops, and 3 settles the set at the next start. The
+page must not promise free space for what is only held: it comes with the purge.
 
 **A SQLite database** is a file with one or more side files beside it, which have its name and
-`-journal`, `-wal` or `-shm` after it. A journal holds what to put back after a crash in the middle
-of a write, a `-wal` the newest changes, which aren't in the database yet, a `-shm` is an index of
-the `-wal`.
+`-journal`, `-wal`, `-shm` or `-mj` and more after it (`a.db-mj5C2E1A90F`). A journal holds what to
+put back after a crash in the middle of a write, a `-wal` the newest changes, which aren't in the
+database yet, a `-shm` is an index of the `-wal`, and an `-mj` file ties together the journals of
+databases written in one go. A database without side files is like any other file, but for the
+opening without sharing.
 
-1. The database is listed: open it, then each side file there is, listed or not, for this run
-   alone (no sharing, with the right to delete), and keep all of them open. **Any** failure to
-   open one, whatever the error (in use, access denied, a bad path), means leave it: close them,
-   delete none of them, and report the database as left. All of them stay too when an exclude,
-   the age limit or a refusal keeps one of the side files.
-2. All are open: delete the database first, then `-journal`, `-wal` and `-shm`, each through the
-   handle that holds it (`SetFileInformationByHandle`; by its path, Windows refuses a file held
-   without sharing). A deleted file is gone once its handle is closed, so close it at once. If the
-   database can't be deleted, the side files stay. If a side file can't be deleted after its
-   database went, report it; the next run finds it as in 4. Side files no rule names go too, and
-   the preview counts them with their database.
-3. Only side files are listed and the database is there: the database stays, so a `-journal` or
-   a `-wal` goes only when it is empty (0 bytes) and the database and it could be opened as in 1.
-   One that isn't empty stays: a crash left it, and the program needs it at its next start. A
-   `-shm` goes only when there is no `-wal`, or the `-wal` goes.
+1. The database is listed: it and every side file there is, listed or not, are the set, in this
+   order: the database, `-journal`, `-wal`, `-shm`, `-mj*`. The preview counts them all with their
+   database. An exclude, the age limit or a refusal that keeps one side file keeps the set.
+2. An `-mj*` file that isn't empty keeps the set: a crash left it, and other databases, in other
+   folders maybe, need it to put themselves right.
+3. Only side files are listed and the database is there: the database stays. A `-journal`, `-wal`
+   or `-mj*` goes only when it is empty (0 bytes), and one that isn't stays: a crash left it, and the
+   program needs it at its next start. A `-shm` goes only when there is no `-wal` or the `-wal`
+   goes. For each of these, the `-shm` without a `-wal` too, the database must open for this run
+   alone, and is held open until the side file has moved: a running program may be about to use it.
 4. The database is already gone: its side files hold changes to nothing. Each listed one goes like
-   any other file, if it can be opened as in 1; one that isn't listed stays. "Gone" is only the
-   answer "not found" for the database's own name; any other error means it may be there, so its
-   side files stay.
+   any other file, opened as in the set's step 1; one that isn't listed stays, and so does an `-mj*`
+   that isn't empty. "Gone" is only the answer "not found" for the database's **own name**, opened
+   without following a link: a link whose target is missing is there, and any other error means it
+   may be there, so the side files stay.
 
 **A LevelDB database** is a folder with a file named `CURRENT` or one named `MANIFEST-*`. Its files
 are `*.ldb`, `*.sst`, `*.dbtmp`, `*.log` with only digits before the ending (`000003.log`),
@@ -543,20 +618,28 @@ the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go l
 1. If one of its files isn't listed, all of them stay, the listed ones too. The rules of every
    ticked item count together: the caches of a Chromium browser name `*.ldb`, `CURRENT`, `LOCK` and
    `MANIFEST-*` in each folder of `User Data`, its telemetry names `*.log` there, so one of the two
-   alone deletes no database.
-2. Open `LOCK` without sharing and keep it open to the end. That it exists says nothing: it stays on
-   disk after the program closed. Any failure to open it means leave the folder's files. No `LOCK`
-   (the database was copied, or half deleted): go on without it.
-3. Open the others the same way and keep them open; any failure means leave all of them.
-4. Delete `CURRENT` first, then the numbered logs, then `MANIFEST-*`, the tables and the rest, and
-   `LOCK` last. Stop at the first that can't be deleted, and report the database as left in part.
-   Without `CURRENT` the program starts a new database, and it would read numbered logs left from
-   the old one into it, so they go next.
+   alone takes no database.
+2. `LOCK` is opened first, without sharing, and held until the whole set has moved, so no program
+   can start on the database meanwhile. That it exists says nothing: it stays on disk after the
+   program closed. Any failure to open it leaves the set.
+3. A missing `LOCK` (a copied folder, or half a database) is created, without sharing and never
+   over one that appears at that moment (`CREATE_NEW`), and held the same way; it is no part of
+   the set and goes when its handle is closed (`FILE_FLAG_DELETE_ON_CLOSE`), whatever became of
+   the set. If it can't be created, the set is left.
+4. The order: `CURRENT` first, then the numbered logs, then `MANIFEST-*`, the tables and the rest,
+   `LOCK` last. Without `CURRENT` the program starts a new database, and it would read numbered
+   logs left from the old one into it: if the PC stops halfway and the program starts before
+   Mister Cleaner, as little as possible is there to be mixed up.
+   Going back (an undo, a crash, a move that failed) is this order backwards: `LOCK` comes back
+   first and is held, without sharing, until `CURRENT` is back, so no program can start on half a
+   database. When the set had no `LOCK`, one is created and held as in 3. A `LOCK` that can't be
+   held leaves everything where it is.
 5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
    logs go like other files.
 
 What has to come out, each a test with files made for it ("held" is opened by the test without
-sharing; "denied" can't be opened for another reason):
+sharing, "denied" can't be opened for another reason; "gone" is moved to the holding area, and
+every case with "gone" is undone in the test, after which all is as before):
 
 | Before | Listed | After |
 |---|---|---|
@@ -564,19 +647,39 @@ sharing; "denied" can't be opened for another reason):
 | `a.db`, `a.db-wal`, `a.db-shm` | all, `a.db` held | all there |
 | `a.db`, `a.db-wal` | both, `a.db` denied | both there |
 | `a.db`, `a.db-wal` | both, `a.db-wal` held | both there |
+| `a.db`, `a.db-wal` | both, `a.db-wal` read-only | both there |
+| `a.db`, `a.db-wal` | both, the second move fails | both there, the set skipped |
+| `a.db`, `a.db-wal` | both, the second move fails and the way back too | the batch halts, partly undone |
+| `a.db`, `a.db-wal` | both, a crash after the first move | both there after the next start |
+| `a.db`, `a.db-wal` | both, a crash after the first move, then a new `a.db` made | the new `a.db` and the `a.db-wal` there, the old `a.db` still held, partly undone |
+| `a.db`, and `a.db-wal` made after the preview | `a.db` | both there |
 | `a.db`, `a.db-wal` | `a.db`, `a.db-wal` excluded | both there |
+| `a.db`, `a.db-wal` on another volume | both | both there, refused in the preview |
+| `a.db`, `a.db-wal` | both, the journal can't be written | both there |
 | `a.db`, `a.db-journal` with something in it | `*-journal` | both there |
 | `a.db`, `a.db-journal` of 0 bytes | `*-journal` | only `a.db` there |
 | `a.db`, `a.db-journal` of 0 bytes | `*-journal`, `a.db` held | both there |
 | `a.db`, `a.db-wal` with something in it, `a.db-shm` | `*-shm` | all there |
+| `a.db`, `a.db-shm` | `*-shm` | only `a.db` there |
+| `a.db`, `a.db-shm` | `*-shm`, `a.db` held | both there |
+| `a.db`, `a.db-mj5C2E1A90F` of 0 bytes | `a.db` | both gone |
+| `a.db`, `a.db-mj5C2E1A90F` with something in it | `a.db` | both there |
 | `a.db-journal` with something in it, no `a.db` | `*-journal` | gone |
+| `a.db-journal`, `a.db` a link to a missing file | `*-journal` | both there |
 | `a.db-wal`, no `a.db` | `a.db` | `a.db-wal` there |
+| the set gone, then a new `a.db` made | undo | the new `a.db` there, the set still held |
+| `a.db` alone gone, then an `a.db-wal` made | undo | the new `a.db-wal` there, `a.db` still held |
 | LevelDB folder, `LOCK` not held | all its files | all gone |
 | LevelDB folder | all but `000003.log` | all there |
 | LevelDB folder | `*.log` | all there |
 | LevelDB folder, `LOCK` held | all its files | all there |
 | LevelDB folder, `000005.ldb` held | all its files | all there |
-| LevelDB folder without `LOCK` | all its files | all gone |
+| LevelDB folder without `LOCK` | all its files | all gone, no `LOCK` left |
+| LevelDB folder without `LOCK`, `000005.ldb` held | all its files | all there, no `LOCK` left |
+| LevelDB folder of 300 files | all its files | all gone, one chunk, one set id |
+| LevelDB folder of 300 files | all its files, a crash after the 260th move | all there after the next start |
+| LevelDB folder gone, then a new `000001.log` made | undo | only the new one there, the set still held |
+| LevelDB folder gone | undo, stopped before `CURRENT` is back | `LOCK` there and held till then |
 | `000003.log` in a folder with no `CURRENT` or `MANIFEST-*` | `*.log` | gone |
 
 **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every rule
@@ -590,7 +693,8 @@ each write isn't seen.
 
 `tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
 one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
-keeps a fingerprint of each sorted item's rules, and an update that changes them fails the same
+keeps a fingerprint of each sorted item's rules (and of the rules left out, with the numbers of the
+entry's rules), and an update that changes them fails the same
 tests, by name, until the item is read again.
 
 `page.rs` maps the Custom Clean page's own items onto the definitions; the ones with none need

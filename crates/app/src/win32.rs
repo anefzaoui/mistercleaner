@@ -18,6 +18,8 @@ pub mod own;
 
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
+/// What System Info's Storage page asks Windows (#77), in a file of its own too.
+pub mod storage;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
@@ -939,90 +941,6 @@ fn live_memory() -> Option<mcl_sysinfo::live::Memory> {
     })
 }
 
-/// Each drive letter on a fixed, removable or RAM drive, with its size and free space. A drive
-/// with no media (an empty card reader) answers "not ready" and is asked again only every
-/// [`NotReady::RETRY`](mcl_sysinfo::live::NotReady::RETRY); the calling thread fails such calls
-/// quietly ([`quiet_thread_errors`]) instead of showing Windows' "No Disk" box.
-fn live_volumes(not_ready: &mut mcl_sysinfo::live::NotReady) -> Vec<mcl_sysinfo::live::Volume> {
-    use mcl_sysinfo::live::DriveKind;
-    use windows_sys::Win32::Foundation::{ERROR_NOT_READY, GetLastError};
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
-    };
-    const DRIVE_REMOVABLE: u32 = 2;
-    const DRIVE_FIXED: u32 = 3;
-    const DRIVE_RAMDISK: u32 = 6;
-    let mut buf = [0u16; 512];
-    // SAFETY: `buf` holds 512 characters.
-    let n = unsafe { GetLogicalDriveStringsW(buf.len() as u32, buf.as_mut_ptr()) } as usize;
-    if n == 0 || n > buf.len() {
-        return Vec::new();
-    }
-    let now = std::time::Instant::now();
-    let mut out = Vec::new();
-    for root in buf[..n].split(|&c| c == 0).filter(|r| !r.is_empty()) {
-        let name = String::from_utf16_lossy(root);
-        if not_ready.skip(&name, now) {
-            continue;
-        }
-        let mut w = root.to_vec();
-        w.push(0);
-        // Fixed, removable and RAM drives. Never a network drive (its space would be asked of
-        // another computer, which can hang) nor an optical one (asking spins the disc up).
-        // SAFETY: `w` is NUL-terminated.
-        let kind = match unsafe { GetDriveTypeW(w.as_ptr()) } {
-            DRIVE_FIXED => DriveKind::Fixed,
-            DRIVE_REMOVABLE => DriveKind::Removable,
-            DRIVE_RAMDISK => DriveKind::Ram,
-            _ => continue,
-        };
-        // The volume's name first: with no media it fails at once with "not ready", and the
-        // drive is left alone for a while.
-        let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
-        // SAFETY: both buffers hold 261 characters; the other outputs are optional.
-        let ok = unsafe {
-            GetVolumeInformationW(
-                w.as_ptr(),
-                label.as_mut_ptr(),
-                label.len() as u32,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                fs.as_mut_ptr(),
-                fs.len() as u32,
-            )
-        } != 0;
-        // SAFETY: a plain call, right after the one that failed.
-        if !ok && unsafe { GetLastError() } == ERROR_NOT_READY {
-            not_ready.failed(&name, now);
-            continue;
-        }
-        let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
-        // SAFETY: `w` is NUL-terminated; the three numbers are written.
-        if unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
-            // SAFETY: a plain call, right after the one that failed.
-            if unsafe { GetLastError() } == ERROR_NOT_READY {
-                not_ready.failed(&name, now);
-            }
-            continue;
-        }
-        not_ready.ready(&name);
-        let text = |b: &[u16]| {
-            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-            String::from_utf16_lossy(&b[..end])
-        };
-        out.push(mcl_sysinfo::live::Volume {
-            letter: name.trim_end_matches('\\').to_string(),
-            kind,
-            label: if ok { text(&label) } else { String::new() },
-            file_system: if ok { text(&fs) } else { String::new() },
-            total,
-            free,
-        });
-    }
-    out
-}
-
 /// The battery, if the PC has one.
 fn live_battery() -> Option<mcl_sysinfo::live::Battery> {
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
@@ -1177,8 +1095,6 @@ pub struct LiveReader {
     nets: std::collections::HashMap<u64, (u64, u64)>,
     /// Each network interface's device instance id, read once.
     net_devices: std::collections::HashMap<u64, Option<String>>,
-    /// Drive letters with no media just now, asked again only now and then.
-    not_ready: mcl_sysinfo::live::NotReady,
     last: Option<std::time::Instant>,
 }
 
@@ -1235,14 +1151,13 @@ impl LiveReader {
             gpu_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"),
             nets: std::collections::HashMap::new(),
             net_devices: std::collections::HashMap::new(),
-            not_ready: mcl_sysinfo::live::NotReady::default(),
             last: None,
         }
     }
 
-    /// One sample. The counters' rates need two: the first sample has no loads or clocks.
-    /// `drives` false: no drive is opened, and there are no volumes.
-    pub fn sample(&mut self, drives: bool) -> mcl_sysinfo::live::Live {
+    /// One sample. The counters' rates need two: the first sample has no loads or clocks. No
+    /// drive is asked anything here: the drives' own reader does that (win32/storage.rs).
+    pub fn sample(&mut self) -> mcl_sysinfo::live::Live {
         use mcl_sysinfo::live::Live;
         if self.query != 0 {
             // SAFETY: the open query.
@@ -1259,11 +1174,6 @@ impl LiveReader {
             memory: live_memory(),
             perf: live_perf(),
             page_files: live_page_files(),
-            volumes: if drives {
-                live_volumes(&mut self.not_ready)
-            } else {
-                Vec::new()
-            },
             battery: live_battery(),
             now: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -5155,28 +5065,29 @@ pub fn windows_version() -> String {
 
 // ---- Crash reports (crash.rs, mcl-crash) -------------------------------------------------------
 
-/// The app's process `pid`, held open for the crash monitor (mcl-crash's `monitor::watch`): while
-/// the handle lives, Windows gives that id to no other process, so a dump asked for by it is never
-/// of another program. Refused when the process of that id is younger than the monitor: the app
-/// started the monitor, so the app has ended and its id was given again.
+/// The app's process `pid`, held open for the crash monitor (mcl-crash's `monitor::watch`, which
+/// calls this once it has read the app's key): while the handle lives, Windows gives that id to no
+/// other process, so a dump asked for by it is never of another program. Refused when the app has
+/// ended: its id may be another program's by now.
 pub fn hold_app(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::AsHandle;
-    // SAFETY: this process's pseudo-handle, always open.
-    let this = unsafe {
-        std::os::windows::io::BorrowedHandle::borrow_raw(
-            windows_sys::Win32::System::Threading::GetCurrentProcess(),
-        )
-    };
+    hold_while_open(pid, std::io::stdin().as_handle())
+}
+
+/// The process `pid`, opened and known to be the one that holds the other end of `pipe` (empty by
+/// now, and only that process has its other end). Opened first, asked after: an end still open once
+/// the process is held means its owner was running all along, so the id was still its own when it
+/// was opened. No clock is involved.
+fn hold_while_open(
+    pid: u32,
+    pipe: std::os::windows::io::BorrowedHandle<'_>,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     let app = open_process(pid)?;
-    if started(app.as_handle())? > started(this)? {
-        return Err(std::io::Error::other(
-            "the process of that id is younger than the monitor",
-        ));
-    }
+    still_open(pipe)?;
     Ok(app)
 }
 
-/// The process `pid`, opened to ask when it started and to read its memory.
+/// The process `pid`, opened to read its memory.
 fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::Threading::{
@@ -5191,30 +5102,40 @@ fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> 
     Ok(unsafe { OwnedHandle::from_raw_handle(h) })
 }
 
-/// When the process open as `h` started, in Windows' file time (100 ns units).
-fn started(h: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<u64> {
+/// Whether the other end of `pipe` is still open, or why that can't be told. Nothing is taken from
+/// it. A pipe with something left in it answers as an open one does even when its other end is
+/// closed (Windows says so only once it is empty): that is no proof, and an error.
+fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::GetProcessTimes;
-    const NONE: FILETIME = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let (mut made, mut ended, mut kernel, mut user) = (NONE, NONE, NONE, NONE);
-    // SAFETY: an open handle with the right to ask; the four times outlive the call.
+    use windows_sys::Win32::Foundation::ERROR_BROKEN_PIPE;
+    let mut left = 0u32;
+    // SAFETY: an open handle, no buffer asked for, and `left` outlives the call.
     let ok = unsafe {
-        GetProcessTimes(
-            h.as_raw_handle(),
-            &mut made,
-            &mut ended,
-            &mut kernel,
-            &mut user,
+        windows_sys::Win32::System::Pipes::PeekNamedPipe(
+            pipe.as_raw_handle(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            &mut left,
+            std::ptr::null_mut(),
         )
     };
     if ok == 0 {
-        return Err(std::io::Error::last_os_error());
+        let e = std::io::Error::last_os_error();
+        let ended = e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32);
+        let what = if ended {
+            "the app has ended"
+        } else {
+            "whether the app still runs can't be told"
+        };
+        return Err(std::io::Error::new(e.kind(), format!("{what}: {e}")));
     }
-    Ok(u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime))
+    if left > 0 {
+        return Err(std::io::Error::other(
+            "the app's pipe isn't empty: whether the app still runs can't be told",
+        ));
+    }
+    Ok(())
 }
 
 static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
@@ -8657,17 +8578,62 @@ mod tests {
             .unwrap()
     }
 
-    /// The monitor holds only a process that was there before it, as the app that started it was:
-    /// one that started since only has the app's id.
+    /// The monitor holds the process of the app's id only while the app has its end of the pipe open:
+    /// closed, the app has ended, and the id may be another program's. When that process started, by
+    /// the clock, says nothing (one younger than the monitor is held: a clock can be set back).
     #[test]
-    fn the_monitor_holds_no_process_younger_than_itself() {
-        assert!(hold_app(std::process::id()).is_ok());
-        let mut younger = waiting_program();
-        let held = hold_app(younger.id());
-        younger.kill().unwrap();
-        younger.wait().unwrap();
-        let why = held.unwrap_err().to_string();
-        assert!(why.contains("younger"), "{why}");
+    fn the_monitor_holds_the_app_only_while_its_pipe_is_open() {
+        use std::io::Write;
+        use std::os::windows::io::AsHandle;
+        let mut app = waiting_program();
+        let (monitors_end, apps_end) = std::io::pipe().unwrap();
+        let open = hold_while_open(app.id(), monitors_end.as_handle());
+        drop(apps_end);
+        let closed = hold_while_open(app.id(), monitors_end.as_handle());
+        // Closed with something still in it: no proof that the app is there.
+        let (monitors_end, mut apps_end) = std::io::pipe().unwrap();
+        apps_end.write_all(b"x").unwrap();
+        drop(apps_end);
+        let full = hold_while_open(app.id(), monitors_end.as_handle());
+        // Not a pipe at all: nothing is known of the app, and nothing more is said.
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let unknown = hold_while_open(app.id(), file.as_handle());
+        app.kill().unwrap();
+        app.wait().unwrap();
+        assert!(open.is_ok(), "{open:?}");
+        let why = closed.expect_err("held once the app had ended").to_string();
+        assert!(why.contains("the app has ended"), "{why}");
+        let why = full.expect_err("held with no proof").to_string();
+        assert!(why.contains("isn't empty"), "{why}");
+        let why = unknown.expect_err("held with no pipe").to_string();
+        assert!(why.contains("can't be told"), "{why}");
+        assert!(!why.contains("has ended"), "{why}");
+    }
+
+    /// When the process open as `h` started, in Windows' file time (100 ns units).
+    fn started(h: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<u64> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::GetProcessTimes;
+        const NONE: FILETIME = FILETIME {
+            dwLowDateTime: 0,
+            dwHighDateTime: 0,
+        };
+        let (mut made, mut ended, mut kernel, mut user) = (NONE, NONE, NONE, NONE);
+        // SAFETY: an open handle with the right to ask; the four times outlive the call.
+        let ok = unsafe {
+            GetProcessTimes(
+                h.as_raw_handle(),
+                &mut made,
+                &mut ended,
+                &mut kernel,
+                &mut user,
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(u64::from(made.dwHighDateTime) << 32 | u64::from(made.dwLowDateTime))
     }
 
     /// An ended process held open keeps its id: opened by it again, it is still that process, and

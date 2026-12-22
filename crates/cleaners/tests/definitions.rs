@@ -72,6 +72,34 @@ fn counts_per_source() {
     assert!(counts[&Source::Winapp2] > 3500);
 }
 
+/// BleachBit's files name the programs to close first (`<running>`): every item of such a file
+/// has them, only Windows' names, and none of Winapp2's or the page's own does.
+#[test]
+fn the_programs_to_close_first_are_read() {
+    let defs = definitions();
+    let of = |id: &str| -> Vec<&str> {
+        let all = defs.items.iter().chain(&defs.not_offered);
+        let item = all.into_iter().find(|i| i.id == id);
+        let item = item.unwrap_or_else(|| panic!("{id}"));
+        item.close_first.iter().map(String::as_str).collect()
+    };
+    assert_eq!(of("bleachbit/firefox/cache"), ["firefox.exe"]);
+    assert_eq!(
+        of("bleachbit/openoffice/cache"),
+        ["soffice.exe", "soffice.bin"]
+    );
+    assert_eq!(of("bleachbit/discord/cache").len(), 4);
+    assert!(of("winapp2/Mozilla Firefox Caches").is_empty());
+    let mut files = BTreeSet::new();
+    for i in defs.items.iter().chain(&defs.not_offered) {
+        for name in &i.close_first {
+            files.insert(i.file);
+            assert!(name.ends_with(".exe") || name.ends_with(".bin"), "{name}");
+        }
+    }
+    assert_eq!(files.len(), 26, "{files:?}");
+}
+
 #[test]
 fn ids_are_unique() {
     let mut seen = BTreeSet::new();

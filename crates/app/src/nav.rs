@@ -48,10 +48,10 @@ impl Section {
     }
 
     /// Whether a page of the section asks this PC's devices something when it is shown: System
-    /// Info's live values ask every drive, once a second. A start never opens such a section by
-    /// itself ([`reopened`]): a drive that is failing or asleep is asked only when the person goes
-    /// there. No `_` arm: a new section has to answer, and so has a section whose pages come to
-    /// ask.
+    /// Info's Summary and Storage pages ask the drives, once a second. A start never opens such
+    /// a section by itself ([`reopened`]): a drive that is failing or asleep is asked only when
+    /// the person goes there. No `_` arm: a new section has to answer, and so has a section
+    /// whose pages come to ask.
     pub fn asks_devices(self) -> bool {
         match self {
             Section::SysInfo => true,
