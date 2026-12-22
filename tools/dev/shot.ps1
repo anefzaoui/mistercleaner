@@ -7,10 +7,12 @@
 # the copy would use the installed copy's.
 # Each run gets a data folder of its own (never shared with another run or copy) and puts back
 # every environment variable it sets. -KeepLog keeps the copy's log beside the shot (<Out>.log).
+# -Seed <folder> copies what is in that folder into the copy's data folder before it starts (a
+# settings.json to start with, for example).
 # -Size WxH opens the window at that client size at 100 % (MCL_SIZE: debug and `dev` builds), such as
 # the reference screen's 1008x669 or a larger window, to check how the pages fill it.
 param([Parameter(Mandatory)][string]$Section, [Parameter(Mandatory)][string]$Out,
-  [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog, [string]$Size = "")
+  [int]$WaitMs = 2500, [switch]$Release, [switch]$KeepLog, [string]$Size = "", [string]$Seed = "")
 $ErrorActionPreference = "Stop"
 # The window, frame and all, has to stay on the test monitor (1920x1080 at 100 %): a larger one
 # would reach onto the monitors next to it, where people work. Checked before anything is set up.
@@ -54,6 +56,7 @@ public static class MclShot {
 }
 $data = Join-Path ([IO.Path]::GetTempPath()) ("mcl-shot-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory $data | Out-Null
+if ($Seed) { Copy-Item -Path (Join-Path $Seed "*") -Destination $data -Recurse }
 # The variables this run sets, and what they were before it, to put back at the end.
 $saved = @{}
 foreach ($name in "MCL_DATA_DIR", "MCL_POS", "MCL_NO_FOREGROUND", "MCL_SIZE") {
