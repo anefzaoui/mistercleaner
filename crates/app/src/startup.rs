@@ -44,7 +44,9 @@ pub fn harden() {
 /// With no data folder, or none the log can go in, this run's log goes to a folder of its own in
 /// the temporary folder ([`fallback_dir`]), and its first lines say why: a windowed program has no
 /// console to say it on. With no log at all, the app runs on without one.
-pub fn begin_log(alone: Option<&str>) {
+///
+/// The log's file, for a message that names it; None when there is no log.
+pub fn begin_log(alone: Option<&str>) -> Option<std::path::PathBuf> {
     let data = mcl_ipc::data_dir();
     let started = match &data {
         Some(data) => {
@@ -62,11 +64,16 @@ pub fn begin_log(alone: Option<&str>) {
                 Ok(held) => Some((why, held)),
                 Err(e) => {
                     eprintln!("no log: {why}; {} ({e})", fallback.display());
-                    return;
+                    return None;
                 }
             }
         }
     };
+    let log = without
+        .as_ref()
+        .map(|(_, fallback)| fallback)
+        .or(data.as_ref());
+    let log = log.map(|dir| log_file(dir));
     tracing::info!("{}", start_line());
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
@@ -89,7 +96,7 @@ pub fn begin_log(alone: Option<&str>) {
     }
     // Where the data folder is, when it is one.
     let (Some(data), None) = (data, without) else {
-        return;
+        return log;
     };
     if let Some(dir) = mcl_ipc::portable_read_only() {
         tracing::warn!(
@@ -109,6 +116,12 @@ pub fn begin_log(alone: Option<&str>) {
     {
         tracing::warn!("the note for the window can't be written ({e})");
     }
+    log
+}
+
+/// The app's log in the data folder `data`.
+fn log_file(data: &std::path::Path) -> std::path::PathBuf {
+    mcl_crash::logs::dir(data).join(format!("{}.log", mcl_crash::logs::APP))
 }
 
 /// The note a set-aside leaves in the new data folder for the window to show (#73), as text.
