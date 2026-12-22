@@ -76,6 +76,7 @@ impl Fake {
                 path: path.clone(),
                 instance: format!(r"SCSI\DISK&VEN_ACME\{n}"),
                 name: Some(format!("Windows' name {n}")),
+                internal: Some(true),
                 controller: Some("Made-up controller".into()),
                 controller_instance: Some(r"PCI\VEN_0000\1".into()),
                 link: Some((3, 4)),
@@ -288,7 +289,11 @@ fn settle(r: &mut Reader<Fake>, now: Duration, a: Option<&[Activity]>) -> Snapsh
 
 /// The page once everything was read.
 fn page(f: &Fake) -> Page {
-    let s = settle(&mut Reader::new(f.clone()), Duration::ZERO, None);
+    let s = settle(
+        &mut Reader::new(f.clone(), Distrust::default()),
+        Duration::ZERO,
+        None,
+    );
     storage_page::page(Got::Read(&s))
 }
 
@@ -330,7 +335,11 @@ fn an_nvme_drive_and_its_volume_show_everything() {
         busy: Some(12.4),
         queue: Some(1.0),
     }];
-    let s = settle(&mut Reader::new(f), Duration::ZERO, Some(&work));
+    let s = settle(
+        &mut Reader::new(f, Distrust::default()),
+        Duration::ZERO,
+        Some(&work),
+    );
     let p = storage_page::page(Got::Read(&s));
     let top = section(&p, "Overview");
     has(
@@ -432,20 +441,11 @@ fn hide_identifying_details_covers_every_identifying_value() {
         &[(0, 101 << 20, 9 * GB)],
     );
     f.volume("volume-id-2", &[], &[(1, 1 << 20, 9 * GB)]);
-    f.with(|w| {
-        let row = |v: &[(&str, Wmi)]| v.iter().map(|(k, x)| (k.to_string(), x.clone())).collect();
-        w.wmi.insert(
-            "MSFT_StoragePool",
-            vec![row(&[("FriendlyName", Wmi::Text("POOLSECRET".into()))])],
-        );
-        w.wmi.insert("MSFT_PhysicalDisk", Vec::new());
-    });
     let p = page(&f);
     let secrets = [
         "NV1SECRET",
         "WX12SECRET",
         "USBSECRET",
-        "POOLSECRET",
         "FOLDERSECRET",
         "LABEL-volume-id-1",
         "LABEL-volume-id-2",
@@ -516,7 +516,7 @@ fn an_empty_reader_is_left_alone_until_a_card_comes() {
         });
     };
     media(Err(21));
-    let mut r = Reader::new(f.clone());
+    let mut r = Reader::new(f.clone(), Distrust::default());
     let s = settle(&mut r, Duration::ZERO, None);
     let p = storage_page::page(Got::Read(&s));
     let top = section(&p, "Overview");
@@ -527,6 +527,7 @@ fn an_empty_reader_is_left_alone_until_a_card_comes() {
         assert_eq!(f.count(never), 0, "{never}: {:?}", f.asked());
     }
     // The other "nothing in it" error reads the same.
+    let asked = f.count("Media disk4");
     media(Err(1112));
     has(&text(&page(&f)), "E:: no card or disk in it");
 
@@ -535,12 +536,9 @@ fn an_empty_reader_is_left_alone_until_a_card_comes() {
             .insert(("disk4".into(), Ask::Geometry), Ok(geometry_bytes(1 << 30)));
     });
     media(Ok(vec![]));
-    let s = settle(&mut r, Duration::from_secs(6), None);
-    let s = if s.drives.as_ref().unwrap()[0].facts.quiet.is_some() {
-        settle(&mut r, Duration::from_secs(12), None)
-    } else {
-        s
-    };
+    settle(&mut r, Duration::from_secs(6), None);
+    assert_eq!(f.count("Media disk4"), asked + 1, "asked too often");
+    let s = settle(&mut r, Duration::from_secs(31), None);
     let t = text(&storage_page::page(Got::Read(&s)));
     has(&t, "Capacity: 1 GB");
     has(&t, "E: (NTFS): 1 GB");
@@ -560,7 +558,7 @@ fn a_drive_unplugged_while_read() {
             w.volumes[0].space = None;
             w.volumes[0].info_error = 1167;
         });
-        let mut r = Reader::new(f.clone());
+        let mut r = Reader::new(f.clone(), Distrust::default());
         let s = settle(&mut r, Duration::ZERO, None);
         let p = storage_page::page(Got::Read(&s));
         if answered < 9 {
@@ -663,7 +661,7 @@ fn a_sleeping_drive_is_not_woken() {
     f.with(|w| {
         w.asleep.insert("disk0".into());
     });
-    let mut r = Reader::new(f.clone());
+    let mut r = Reader::new(f.clone(), Distrust::default());
     let s = settle(&mut r, Duration::ZERO, None);
     let t = text(&storage_page::page(Got::Read(&s)));
     has(
@@ -707,45 +705,150 @@ fn a_sleeping_drive_is_not_woken() {
     }
 }
 
-/// A USB enclosure's bridge may reset, and lose what is being written, when it is asked what it
-/// passes on to the drive: it is asked only what Windows itself reads of every drive, ever.
+/// A USB bridge may reset, and lose what is being written, when it is asked for the drive's own
+/// records: a drive not positively known as an internal SATA or NVMe one is asked the basics
+/// alone, however long the page is open and however much the drive works.
 #[test]
-fn a_drive_behind_a_bridge_is_asked_only_the_basics() {
-    // USB, FireWire, an SD card, a bus nobody knows, and a drive whose bus can't be read.
-    for bus in [Some(7), Some(4), Some(12), Some(99), None] {
+fn only_internal_sata_and_nvme_drives_are_asked_more_than_the_basics() {
+    let (sata, nvme) = (Some(11), Some(17));
+    let mut cases = vec![(None, Some(true))];
+    // Every bus there is, and some there aren't.
+    cases.extend(
+        (0..=30)
+            .filter(|b| ![11, 17].contains(b))
+            .map(|b| (Some(b), Some(true))),
+    );
+    // The right bus, but outside the PC, or Windows doesn't say.
+    for bus in [sata, nvme] {
+        cases.extend([(bus, Some(false)), (bus, None)]);
+    }
+    for (bus, internal) in cases {
         let f = Fake::new();
-        let mut a = spinner(1000 * GB);
-        a.remove(0);
+        // It would answer everything, were it asked.
+        let mut a = nvme_and_spinner_answers();
+        a.retain(|(ask, _)| *ask != DEVICE);
         if let Some(bus) = bus {
             let d = descriptor_bytes(bus, false, ["ACME", "BOX", "1", "S"]);
             a.push((DEVICE, d));
         }
         f.drive(0, a);
+        f.with(|w| w.disks.as_mut().unwrap()[0].internal = internal);
         let work = [Activity {
             written: 4096.0,
             ..Activity::default()
         }];
-        let mut r = Reader::new(f.clone());
-        settle(&mut r, Duration::ZERO, Some(&work));
-        for t in [100, 200, 300] {
+        let mut r = Reader::new(f.clone(), Distrust::default());
+        for t in [0, 5, 100, 200, 300] {
             settle(&mut r, Duration::from_secs(t), Some(&work));
         }
+        let asked = f.asked();
+        assert_eq!(asked[0], format!("{DEVICE:?} disk0"), "the first question");
         let basics =
             [Ask::Number, DEVICE, Ask::Geometry, Ask::Layout].map(|a| format!("{a:?} disk0"));
-        for a in f.asked() {
-            assert!(basics.contains(&a), "bus {bus:?} was asked {a}");
+        for a in asked {
+            assert!(basics.contains(&a), "{bus:?} {internal:?} was asked {a}");
         }
         let s = settle(&mut r, Duration::from_secs(301), Some(&work));
-        let p = storage_page::page(Got::Read(&s));
-        let d = section(&p, "Drive 0");
-        for row in ["Health", "Temperature", "Powered on for", "Rotation"] {
+        let d = section(&storage_page::page(Got::Read(&s)), "Drive 0");
+        for row in ["Health", "Temperature", "Powered on for", "TRIM"] {
             has(
                 &d,
-                &format!("{row}: not asked: some USB enclosures reset when asked"),
+                &format!("{row}: not asked: only internal SATA and NVMe"),
             );
         }
-        has(&d, "Capacity: 1000 GB");
+        has(&d, "Capacity: 500 GB");
     }
+    // The two that are: asked for all of it.
+    for (bus, record) in [(sata, ATA_IDENTITY), (nvme, NVME_HEALTH)] {
+        let f = Fake::new();
+        let mut a = nvme_and_spinner_answers();
+        a.retain(|(ask, _)| *ask != DEVICE);
+        let d = descriptor_bytes(bus.unwrap(), false, ["ACME", "IN", "1", "S"]);
+        a.push((DEVICE, d));
+        f.drive(0, a);
+        page(&f);
+        for ask in [record, TEMPERATURE] {
+            assert_eq!(f.count(&format!("{ask:?} disk0")), 1, "{ask:?}");
+        }
+    }
+}
+
+/// Every answer a drive could give.
+fn nvme_and_spinner_answers() -> Vec<(Ask, Vec<u8>)> {
+    let mut a = spinner(500 * GB);
+    a.extend(nvme(500 * GB));
+    a
+}
+
+/// One failure, and the drive is left alone: by the rest of that read, by every later sample, by
+/// its volumes, and by a page opened anew.
+#[test]
+fn a_drive_that_failed_once_is_never_asked_again() {
+    // Not working, I/O error, timeouts, gone, and an error nobody expected.
+    for code in [31, 1117, 121, 1460, 1167, 433, 4242] {
+        for at in [DEVICE, Ask::Layout, NVME_HEALTH, TEMPERATURE] {
+            let f = Fake::new();
+            f.drive(0, nvme(500 * GB));
+            f.drive(1, spinner(1000 * GB));
+            f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+            f.with(|w| {
+                w.answers.insert(("disk0".into(), at), Err(code));
+            });
+            let to_drive = || {
+                let all = f.asked();
+                all.into_iter()
+                    .filter(|a| a.ends_with(" disk0"))
+                    .collect::<Vec<_>>()
+            };
+            let distrust = Distrust::default();
+            let mut r = Reader::new(f.clone(), distrust.clone());
+            settle(&mut r, Duration::ZERO, None);
+            let asked = to_drive();
+            assert_eq!(
+                asked.last(),
+                Some(&format!("{at:?} disk0")),
+                "{code}: asked on"
+            );
+            settle(&mut r, Duration::from_secs(5), None);
+            let volumes = f.count("space");
+            for t in [10, 100, 200, 300] {
+                settle(&mut r, Duration::from_secs(t), None);
+            }
+            // (Without its number nobody knows which volumes are on it.)
+            if at != DEVICE {
+                assert_eq!(f.count("space"), volumes, "{code}: its volume was asked");
+            }
+            let mut again = Reader::new(f.clone(), distrust);
+            let s = settle(&mut again, Duration::ZERO, None);
+            assert_eq!(to_drive(), asked, "{code} at {at:?}");
+            let p = storage_page::page(Got::Read(&s));
+            has(
+                &text(&p),
+                "not asked again: the drive failed to answer before",
+            );
+            // The other drive goes on.
+            has(&section(&p, "Drive 1"), "Temperature: 36 °C");
+        }
+    }
+}
+
+/// A drive's own error on one of its volumes counts as well.
+#[test]
+fn a_volume_that_fails_silences_its_drive() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.with(|w| {
+        w.volumes[0].info = None;
+        w.volumes[0].info_error = 1117;
+    });
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    let asked = f.asked().len();
+    for t in [10, 100, 200] {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!(f.asked().len(), asked, "{:?}", f.asked());
 }
 
 /// A hard disk's temperature is read again only once it worked: asking an idle one would keep
@@ -760,7 +863,7 @@ fn an_idle_hard_disk_is_left_idle() {
         disk,
         ..Activity::default()
     });
-    let mut r = Reader::new(f.clone());
+    let mut r = Reader::new(f.clone(), Distrust::default());
     for t in 0..200 {
         settle(&mut r, Duration::from_secs(t), Some(&still));
     }
@@ -807,7 +910,7 @@ fn a_drive_that_hangs_holds_nothing_back() {
     f.drive(1, spinner(1000 * GB));
     let hung = ("disk1".to_string(), Ask::Geometry);
     f.with(|w| w.hangs = Some(hung.clone()));
-    let mut r = Reader::new(f.clone());
+    let mut r = Reader::new(f.clone(), Distrust::default());
     let mut last = r.sample(Duration::ZERO, None);
     for t in 1..=12 {
         last = r.sample(Duration::from_secs(t), None);
@@ -816,13 +919,18 @@ fn a_drive_that_hangs_holds_nothing_back() {
     has(&t, "Drive 0: ACME NV1 1TB");
     has(&t, "Windows' name 1: didn't answer in time");
     assert_eq!(f.count("Geometry disk1"), 1);
-    // It answers after all.
+    // It answers after all: that answer counts, and nothing more is asked.
+    let asked = f.count("");
     f.with(|w| w.hangs = None);
     let s = settle(&mut r, Duration::from_secs(13), None);
+    let p = storage_page::page(Got::Read(&s));
+    has(&section(&p, "Drive 1"), "Capacity: 1000 GB");
     has(
-        &text(&storage_page::page(Got::Read(&s))),
-        "Drive 1: ACME SPINNER 4TB",
+        &section(&p, "Drive 1"),
+        "Health: not asked again: the drive failed to answer before",
     );
+    let later = f.asked().split_off(asked);
+    assert!(later.iter().all(|a| !a.ends_with("disk1")), "{later:?}");
 }
 
 #[test]
@@ -915,7 +1023,7 @@ fn an_administrator_sees_bitlocker_and_the_dirty_mark() {
             vec![e.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()],
         );
     });
-    let mut r = Reader::new(f.clone());
+    let mut r = Reader::new(f.clone(), Distrust::default());
     settle(&mut r, Duration::ZERO, None);
     // The mark is kept between its readings, which are far apart.
     let s = settle(&mut r, Duration::from_secs(1), None);
@@ -926,55 +1034,6 @@ fn an_administrator_sees_bitlocker_and_the_dirty_mark() {
         "Needs a check: yes: Windows checks it at the next start",
     );
     assert_eq!((f.count("dirty"), f.count("wmi")), (1, 1));
-}
-
-/// Storage Spaces is asked about only when one of its drives is there.
-#[test]
-fn storage_spaces_pools_and_their_drives() {
-    let f = Fake::new();
-    f.drive(0, nvme(500 * GB));
-    page(&f);
-    assert_eq!(f.count("wmi"), 0);
-    f.drive(
-        5,
-        vec![(
-            DEVICE,
-            descriptor_bytes(16, false, ["Msft", "Space", "", ""]),
-        )],
-    );
-    f.with(|w| {
-        let row = |v: &[(&str, Wmi)]| -> WmiRow {
-            v.iter().map(|(k, x)| (k.to_string(), x.clone())).collect()
-        };
-        let big = |n: u64| Wmi::Text((n * GB).to_string());
-        w.wmi.insert(
-            "MSFT_StoragePool",
-            vec![row(&[
-                ("FriendlyName", Wmi::Text("Pool".into())),
-                ("Size", big(100)),
-                ("AllocatedSize", big(25)),
-                ("HealthStatus", Wmi::Int(1)),
-            ])],
-        );
-        let disk = |name: &str, why: i64| {
-            row(&[
-                ("FriendlyName", Wmi::Text(name.into())),
-                ("MediaType", Wmi::Int(4)),
-                ("Size", big(50)),
-                ("HealthStatus", Wmi::Int(0)),
-                ("CannotPoolReason", Wmi::List(vec![Wmi::Int(why)])),
-            ])
-        };
-        w.wmi.insert(
-            "MSFT_PhysicalDisk",
-            vec![disk("IN POOL", 2), disk("NOT IN POOL", 1)],
-        );
-    });
-    let s = section(&page(&f), "Storage Spaces");
-    has(&s, "Allocated: 25 GB of 100 GB (25 %)");
-    has(&s, "Pool's health: warning");
-    has(&s, "IN POOL");
-    assert!(!s.contains("NOT IN POOL"), "{s}");
 }
 
 /// Every number cell has its number, so tables sort by value ("2 MB" before "10 KB" never).
@@ -1041,7 +1100,11 @@ fn hostile_answers_never_break_the_page() {
             busy: Some(f64::NAN),
             queue: Some(-1.0),
         }];
-        let s = settle(&mut Reader::new(f), Duration::ZERO, Some(&work));
+        let s = settle(
+            &mut Reader::new(f, Distrust::default()),
+            Duration::ZERO,
+            Some(&work),
+        );
         let p = storage_page::page(Got::Read(&s));
         let _ = (text(&p), copy::masked(&p));
     }

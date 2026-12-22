@@ -3,7 +3,7 @@
 //! partitions, its SMART attributes) and for each volume.
 //!
 //! Identifying values, hidden with "Hide identifying details": serial numbers, disk ids, volume
-//! serials and ids, volume labels, mount folders and pools' names. A section's title can't be
+//! serials and ids, volume labels and mount folders. A section's title can't be
 //! hidden, so it never holds one.
 
 use crate::live::{self, DriveKind};
@@ -1100,78 +1100,6 @@ fn volume_section(v: &Volume, s: &Snapshot, drives: &[Drive]) -> Section {
     .row(Row::new("Volume id", v.id.clone()).private())
 }
 
-fn health_word(h: Option<i64>) -> String {
-    match h {
-        Some(0) => "healthy",
-        Some(1) => "warning",
-        Some(2) => "unhealthy",
-        Some(5) => "unknown",
-        _ => "not reported",
-    }
-    .into()
-}
-
-/// Storage Spaces' pools and the drives in them (Windows lists those nowhere else).
-fn spaces_section(s: &Result<Spaces, WmiError>) -> Section {
-    let mut out = Section::new("Storage Spaces");
-    let s = match s {
-        Ok(s) => s,
-        Err(e) => return out.row(Row::missing("Pools", e.why())),
-    };
-    for p in &s.pools {
-        out = out.row(match &p.name {
-            Some(n) => Row::new("Pool", n.clone()).private(),
-            None => Row::missing("Pool", "not named"),
-        });
-        out = out.row(match (p.allocated, p.size) {
-            (Some(a), Some(t)) => {
-                let (text, share) = live::share(a, t);
-                Row::new("Allocated", text).bar(share)
-            }
-            _ => Row::missing("Allocated", "not reported by Windows"),
-        });
-        out = out.row(Row::new("Pool's health", health_word(p.health)));
-    }
-    if s.pools.is_empty() {
-        out = out.row(Row::new("Pools", "none"));
-    }
-    if s.drives.is_empty() {
-        return out;
-    }
-    let nr = || "not reported".to_string();
-    let rows = s
-        .drives
-        .iter()
-        .map(|d| {
-            vec![
-                d.model.clone().unwrap_or_else(nr),
-                match d.media {
-                    Some(3) => "Hard disk".into(),
-                    Some(4) => "Solid-state drive".into(),
-                    Some(5) => "Storage-class memory".into(),
-                    _ => nr(),
-                },
-                d.size.map_or_else(nr, size),
-                health_word(d.health),
-            ]
-        })
-        .collect();
-    out.table(
-        Table::new(
-            vec![
-                Column::new("Drive in a pool").fill(),
-                Column::new("Kind"),
-                Column::new("Size").right(),
-                Column::new("Health"),
-            ],
-            rows,
-        )
-        .icons(vec![Some(icon::DISK.to_string()); s.drives.len()])
-        .source("Windows")
-        .column_keys(2, s.drives.iter().map(|d| d.size.map(|n| n as f64))),
-    )
-}
-
 /// The Storage page.
 pub fn page(got: Got<'_, Snapshot>) -> Page {
     let mut sections = Vec::new();
@@ -1207,9 +1135,6 @@ pub fn page(got: Got<'_, Snapshot>) -> Page {
             sections.push(top);
             sections.extend(drives.iter().map(|d| drive_section(d, volumes)));
             sections.extend(volumes.iter().map(|v| volume_section(v, s, drives)));
-            if let Some(p) = &s.spaces {
-                sections.push(spaces_section(p));
-            }
         }
     }
     Page {

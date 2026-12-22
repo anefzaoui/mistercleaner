@@ -439,6 +439,9 @@ mod readers {
         board::read(&crate::win32::BoardWin)
     }
 
+    static DISTRUST: std::sync::OnceLock<mcl_sysinfo::storage::Distrust> =
+        std::sync::OnceLock::new();
+
     /// The Storage page's reader and the drives' counters, which keep what the rates need.
     pub struct StorageReader {
         reader: mcl_sysinfo::storage::Reader<crate::win32::storage::StorageWin>,
@@ -449,7 +452,11 @@ mod readers {
     impl Default for StorageReader {
         fn default() -> Self {
             StorageReader {
-                reader: mcl_sysinfo::storage::Reader::new(crate::win32::storage::StorageWin),
+                reader: mcl_sysinfo::storage::Reader::new(
+                    crate::win32::storage::StorageWin,
+                    // The program's one list: a drive that failed stays unasked on every visit.
+                    DISTRUST.get_or_init(Default::default).clone(),
+                ),
                 counters: Default::default(),
                 since: Instant::now(),
             }

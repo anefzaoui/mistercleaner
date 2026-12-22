@@ -275,7 +275,6 @@ pub fn snapshot() -> Snapshot {
             card,
         ]),
         bitlocker: None,
-        spaces: None,
         elevated: false,
     }
 }

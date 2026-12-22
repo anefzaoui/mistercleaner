@@ -144,8 +144,8 @@ fn controller(instance: String, out: &mut DiskDevice) {
 /// Every drive that is present, as SetupAPI lists the disk interface.
 fn disks() -> Option<Vec<DiskDevice>> {
     use windows_sys::Win32::Devices::Properties::{
-        DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_FriendlyName, DEVPKEY_Device_InstanceId,
-        DEVPKEY_Device_Parent,
+        DEVPKEY_Device_DeviceDesc, DEVPKEY_Device_FriendlyName,
+        DEVPKEY_Device_InLocalMachineContainer, DEVPKEY_Device_InstanceId, DEVPKEY_Device_Parent,
     };
     // SAFETY: the interface's present devices, no enumerator, no window.
     let list = icon::dev_list(unsafe {
@@ -210,6 +210,13 @@ fn disks() -> Option<Vec<DiskDevice>> {
             path: icon::until_nul(&units),
             instance: text(&DEVPKEY_Device_InstanceId).unwrap_or_default(),
             name: text(&DEVPKEY_Device_FriendlyName).or_else(|| text(&DEVPKEY_Device_DeviceDesc)),
+            // A DEVPROP_BOOLEAN: one byte, 0xFF for yes.
+            internal: device_property(list.0, &d, &DEVPKEY_Device_InLocalMachineContainer)
+                .and_then(|(_, b)| match b.as_slice() {
+                    [0xFF] => Some(true),
+                    [0] => Some(false),
+                    _ => None,
+                }),
             ..DiskDevice::default()
         };
         if let Some(parent) = text(&DEVPKEY_Device_Parent) {
@@ -537,7 +544,7 @@ impl Counters {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mcl_sysinfo::storage::{DEVICE, Reader, Snapshot};
+    use mcl_sysinfo::storage::{DEVICE, Distrust, Reader, Snapshot};
     use std::time::Duration;
 
     /// This PC's drives and volumes answer (read-only questions, no access asked for); nothing
@@ -546,7 +553,7 @@ mod tests {
     #[test]
     #[ignore = "asks this PC's real drives"]
     fn this_pcs_drives_answer() {
-        let mut r = Reader::new(StorageWin);
+        let mut r = Reader::new(StorageWin, Distrust::default());
         let end = std::time::Instant::now() + Duration::from_secs(30);
         let s: Snapshot = loop {
             let s = r.sample(Duration::ZERO, None);
@@ -599,6 +606,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "reads this PC's drive counters"]
     fn the_counters_name_drives_by_number() {
         let mut c = Counters::default();
         // A Windows without disk counters (they can be turned off) says so.
