@@ -747,6 +747,33 @@ fn bitlockers_answer_names_each_volume() {
     assert_eq!(got[1], os::Encryption::default());
 }
 
+/// Windows says "off" also for an encrypted volume whose key lies open beside the data, and
+/// "unknown" for more than a locked one: the row claims no more than that.
+#[test]
+fn bitlocker_says_no_more_than_windows_does() {
+    let text = |protection, conversion, method| {
+        os::bitlocker_text(&os::Encryption {
+            protection,
+            conversion,
+            method,
+            ..os::Encryption::default()
+        })
+    };
+    let open = "protection off or suspended (the key is stored unprotected), fully encrypted";
+    assert_eq!(text(Some(0), Some(1), None), open);
+    assert_eq!(
+        text(Some(0), Some(1), Some(6)),
+        format!("{open}, XTS-AES 128")
+    );
+    assert_eq!(text(Some(0), Some(0), Some(0)), "off, not encrypted");
+    assert_eq!(
+        text(Some(0), Some(2), Some(6)),
+        "off, encrypting, XTS-AES 128"
+    );
+    assert_eq!(text(Some(2), None, None), "unknown (it may be locked)");
+    assert_eq!(text(None, None, None), "unknown");
+}
+
 #[test]
 fn slow_facts_waiting_failing_or_timing_out_say_so() {
     let f = win11();

@@ -1,9 +1,9 @@
 //! The Operating System category: which Windows this is and how it was installed and started,
-//! its licence, its security (Secure Boot, TPM, BitLocker, virtualization-based security), its
+//! its licence, its security (Secure Boot, TPM, virtualization-based security), its
 //! language and time, the runtimes it has (.NET, PowerShell), its page files and updates.
 //!
 //! Quick facts (the registry and one system call each) are read together on a thread when the
-//! page opens; the slow ones (WMI: activation, BitLocker, Device Guard, TPM, hotfixes) on
+//! page opens; the slow ones (WMI: activation, Device Guard, TPM, hotfixes) on
 //! another, with a time limit. `Win32_Product` is never queried: it makes Windows Installer
 //! check, and sometimes repair, every installed package.
 //!
@@ -706,7 +706,7 @@ pub struct Encryption {
     /// `\\?\Volume{...}\` (`DeviceID`), to know whose it is; never shown.
     pub volume: Option<String>,
     pub letter: Option<String>,
-    /// 0 off, 1 on, 2 unknown (locked).
+    /// 0 off, 1 on, 2 unknown (it may be locked).
     pub protection: Option<i64>,
     /// 0 fully decrypted, 1 fully encrypted, 2 encrypting, 3 decrypting, 4 and 5 paused.
     pub conversion: Option<i64>,
@@ -1054,14 +1054,23 @@ pub fn license_text(l: &License) -> String {
     }
 }
 
-/// A volume's BitLocker state: "on, fully encrypted, XTS-AES 128".
+/// A volume's BitLocker state: "on, fully encrypted, XTS-AES 128". No more than Windows says:
+/// - off, of an encrypted volume: its key protectors are "disabled or suspended", or there are
+///   none yet, and its key lies "in the clear" on the disk
+///   (<https://learn.microsoft.com/windows/win32/secprov/getprotectionstatus-win32-encryptablevolume>,
+///   <https://learn.microsoft.com/windows/win32/secprov/disablekeyprotectors-win32-encryptablevolume>);
+/// - unknown: a locked volume is one possible cause. Only `GetLockStatus` tells for sure, which
+///   would be one more question to the volume.
 pub fn bitlocker_text(e: &Encryption) -> String {
     let mut parts: Vec<String> = Vec::new();
     parts.push(
         match e.protection {
+            Some(0) if e.conversion == Some(1) => {
+                "protection off or suspended (the key is stored unprotected)"
+            }
             Some(0) => "off",
             Some(1) => "on",
-            Some(2) => "locked",
+            Some(2) => "unknown (it may be locked)",
             _ => "unknown",
         }
         .into(),
