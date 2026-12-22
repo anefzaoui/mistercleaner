@@ -413,7 +413,8 @@ mod tests {
     use mcl_ipc::{LockError, SendError};
     use std::cell::Cell;
 
-    const WAIT: Duration = Duration::from_secs(2);
+    /// Longer than any of these tries takes on a busy machine.
+    const WAIT: Duration = Duration::from_secs(60);
 
     fn not_running() -> Result<(), SendError> {
         Err(SendError::NotRunning("refused".into()))
@@ -439,26 +440,35 @@ mod tests {
     /// once, saying why, and never waits for a copy that isn't there. `/exit` just ends.
     #[test]
     fn no_lock_to_take_runs_alone_at_once() {
-        let started = Instant::now();
-        let failed = || Err::<(), _>(LockError::Failed("x can't be opened".into()));
+        let tries = Cell::new(0);
+        let failed = || {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(LockError::Failed("x can't be opened".into()))
+        };
         match settle(false, not_running, failed, WAIT) {
             Settled::Alone(why) => assert_eq!(why.to_string(), "x can't be opened"),
             other => panic!("{other:?}"),
         }
+        assert_eq!(tries.get(), 1, "at once: it never tried again");
         assert!(matches!(
             settle(true, not_running, failed, WAIT),
             Settled::Ends
         ));
-        let denied = || Err::<(), _>(LockError::Denied("not yours".into()));
+        assert_eq!(tries.get(), 2);
+        let denied = || {
+            tries.set(tries.get() + 1);
+            Err::<(), _>(LockError::Denied("not yours".into()))
+        };
         assert!(matches!(
             settle(false, not_running, denied, WAIT),
             Settled::Alone(LockError::Denied(_))
         ));
+        assert_eq!(tries.get(), 3, "at once: it never tried again");
         assert!(matches!(
             settle(true, not_running, denied, WAIT),
             Settled::Ends
         ));
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(tries.get(), 4);
     }
 
     /// The lock free: this launch is the running copy; `/exit` finds nothing to close.

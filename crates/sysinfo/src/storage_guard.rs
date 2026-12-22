@@ -145,6 +145,15 @@ impl Distrust {
         }
     }
 
+    /// The same record, with another limit.
+    #[cfg(test)]
+    pub(crate) fn with(&self, limit: Duration) -> Distrust {
+        Distrust {
+            limit,
+            ..self.clone()
+        }
+    }
+
     fn record(&self) -> MutexGuard<'_, Record> {
         self.record.lock().unwrap_or_else(|e| e.into_inner())
     }
