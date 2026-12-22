@@ -528,3 +528,61 @@ fn the_switch_and_the_button_have_names_and_states() {
         );
     }
 }
+
+/// With no screen reader: the keys reach every fact, row, chip and cell, and copy each.
+#[test]
+fn the_keys_copy_all_that_the_mouse_can() {
+    for (reader, hide) in [(false, true), (false, false), (true, true)] {
+        let mut h = Harness::with(mixed(), reader);
+        h.view.hide_private = hide;
+        h.view.demo.open = true;
+        h.tab_to_page();
+        let mut got: HashSet<String> = HashSet::new();
+        for _ in 0..25 {
+            let whole = h.copy();
+            if !h.view.on_heading() {
+                for _ in 0..4 {
+                    h.press(Key::ArrowRight);
+                    got.insert(h.copy());
+                }
+                for _ in 0..4 {
+                    if h.copy() != whole {
+                        h.press(Key::ArrowLeft);
+                    }
+                }
+            }
+            got.insert(whole);
+            h.press(Key::ArrowDown);
+        }
+        let p = mixed();
+        let mut want: Vec<String> = Vec::new();
+        for (s, sec) in p.sections.iter().enumerate() {
+            want.push(copy::section_text(&p, s, hide));
+            for (i, item) in sec.items.iter().enumerate() {
+                match item {
+                    Item::Row(_) => want.push(copy::item_text(&p, s, i, hide)),
+                    Item::Chips(c) => {
+                        want.push(copy::item_text(&p, s, i, hide));
+                        for k in 0..c.chips.len() {
+                            want.push(copy::piece_text(&p, Piece::Chip(s, i, k), hide));
+                        }
+                    }
+                    Item::Table(t) => {
+                        for r in 0..=t.rows.len() {
+                            want.push(copy::table_row_text(&p, s, i, r, hide));
+                            for c in 0..t.columns.len() {
+                                want.push(copy::piece_text(&p, Piece::Cell(s, i, r, c), hide));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for w in want {
+            assert!(
+                got.contains(&w),
+                "reader {reader}, hide {hide}: {w:?} not in {got:?}"
+            );
+        }
+    }
+}
