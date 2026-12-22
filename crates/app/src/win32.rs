@@ -5273,7 +5273,8 @@ pub mod icon {
     use windows_sys::Win32::UI::Shell::{
         SHCreateItemFromParsingName, SHDefExtractIconW, SHFILEINFOW, SHGFI_ICON,
         SHGFI_ICONLOCATION, SHGFI_LARGEICON, SHGSI_ICON, SHGSI_ICONLOCATION, SHGSI_LARGEICON,
-        SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIIGBF_ICONONLY,
+        SHGSI_SYSICONINDEX, SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIID_FOLDER,
+        SIIGBF_ICONONLY,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         DestroyIcon, GetIconInfo, HICON, ICONINFO, PrivateExtractIconsW,
@@ -5703,6 +5704,20 @@ pub mod icon {
         hicon_pixels(icon.0)
     }
 
+    /// The process's first icon request to the shell, made once, by one thread, while the others
+    /// wait. That request makes the shell's lists of icons, and an icon another thread asks for
+    /// meanwhile isn't given: SHGetStockIconInfo answers E_OUTOFMEMORY and SHGetFileInfoW gives no
+    /// icon, though the same request passes once the lists are there (#154). Called before every
+    /// request that uses the lists.
+    fn shell_lists() {
+        static MADE: std::sync::Once = std::sync::Once::new();
+        MADE.call_once(|| {
+            // Any stock icon's place in the lists: it makes them, and no icon to destroy. Should it
+            // fail, the requests after it go as they would have without it.
+            stock_call(SIID_FOLDER, SHGSI_SYSICONINDEX);
+        });
+    }
+
     /// IShellItemImageFactory (Vista and later): an item's image at the size asked.
     const IID_IMAGE_FACTORY: GUID = GUID::from_u128(0xbcc18b79_ba16_442f_80c4_8a59c30c463b);
 
@@ -5719,6 +5734,7 @@ pub mod icon {
     pub fn shell_image(path: &Path, px: u32) -> Option<Pixels> {
         let px = px.clamp(1, MAX) as i32;
         let _com = Com::init();
+        shell_lists();
         let p = wide(path.as_os_str());
         let mut obj: *mut c_void = null_mut();
         // SAFETY: p is NUL-terminated; on success obj is an IShellItemImageFactory we release.
@@ -5749,6 +5765,9 @@ pub mod icon {
 
     fn file_info(path: &Path, flags: u32) -> Option<SHFILEINFOW> {
         let _com = Com::init();
+        if flags & SHGFI_ICON != 0 {
+            shell_lists();
+        }
         let p = wide(path.as_os_str());
         // SAFETY: SHFILEINFOW is plain data, passed with its size.
         let mut fi: SHFILEINFOW = unsafe { std::mem::zeroed() };
@@ -5782,6 +5801,17 @@ pub mod icon {
     }
 
     fn stock_info(siid: i32, flags: u32) -> Option<SHSTOCKICONINFO> {
+        // Without COM of its own a thread borrows another's multi-threaded COM, and the call
+        // crashes when that one ends meanwhile.
+        let _com = Com::init();
+        if flags & SHGSI_ICON != 0 {
+            shell_lists();
+        }
+        stock_call(siid, flags)
+    }
+
+    /// [`stock_info`]'s call alone.
+    fn stock_call(siid: i32, flags: u32) -> Option<SHSTOCKICONINFO> {
         // SAFETY: SHSTOCKICONINFO is plain data, its size set as the call asks.
         let mut s: SHSTOCKICONINFO = unsafe { std::mem::zeroed() };
         s.cbSize = std::mem::size_of::<SHSTOCKICONINFO>() as u32;
@@ -6145,9 +6175,9 @@ pub mod icon {
         use windows_sys::Win32::Graphics::Gdi::{CreateBitmap, CreateDIBSection};
         use windows_sys::Win32::UI::Shell::{
             SIID_APPLICATION, SIID_DOCNOASSOC, SIID_DRIVECD, SIID_DRIVEFIXED, SIID_DRIVENET,
-            SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_FOLDER, SIID_IMAGEFILES, SIID_KEY,
-            SIID_MYNETWORK, SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS,
-            SIID_SHIELD, SIID_USERS, SIID_WARNING, SIID_WORLD,
+            SIID_DRIVERAM, SIID_DRIVEREMOVE, SIID_IMAGEFILES, SIID_KEY, SIID_MYNETWORK,
+            SIID_PRINTER, SIID_RECYCLER, SIID_RECYCLERFULL, SIID_SETTINGS, SIID_SHIELD, SIID_USERS,
+            SIID_WARNING, SIID_WORLD,
         };
         use windows_sys::Win32::UI::WindowsAndMessaging::CreateIconIndirect;
 
