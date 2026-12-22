@@ -567,6 +567,13 @@ mod tests {
         // No file and no folder may be added (Everyone, S-1-1-0): an administrator's copy neither.
         icacls(&data, &["/deny", "*S-1-1-0:(WD,AD)"]);
         let kept = std::fs::write(data.join("x"), b"").is_err();
+        // Windows makes a folder with backup intent, and a file without: a process with the right
+        // to restore turned on (a build server's shell, not a start from the desktop) may add one
+        // where the rule lets nobody.
+        let folders = std::fs::create_dir(data.join("x")).is_ok();
+        if folders {
+            std::fs::remove_dir(data.join("x")).unwrap();
+        }
         let said = start_with_settings(
             tmp.path(),
             &[
@@ -604,7 +611,18 @@ mod tests {
             names.sort();
             names
         };
-        assert_eq!(names(&data), ["crashes", "set-aside.txt", "settings.json"]);
+        // Asked of Windows, not assumed: where the rule keeps folders out too, nothing is added; where
+        // it doesn't, the log goes in its folder there, as at any start, and nothing else.
+        let kept_as_it_was = ["crashes", "set-aside.txt", "settings.json"];
+        let with_the_log = ["crashes", "logs", "set-aside.txt", "settings.json"];
+        tell(match folders {
+            true => "a read-only folder: NOT CHECKED here, this process may add folders to it",
+            false => "a read-only folder: checked, nothing can be added and nothing was",
+        });
+        match folders {
+            true => assert_eq!(names(&data), with_the_log),
+            false => assert_eq!(names(&data), kept_as_it_was),
+        }
         assert_eq!(names(&crashes), [report]);
         let left = std::fs::read_to_string(data.join("settings.json")).unwrap();
         assert_eq!(left, SAVED);
