@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::file::{backup_path, generation_path};
 
+mod newer;
+
 /// Writes only when told to ([`Store::flush`], or the store going).
 const PATIENT: Timing = Timing {
     settle: Duration::from_secs(600),
