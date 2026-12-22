@@ -115,9 +115,9 @@ enum Role {
     /// engine in the app's own process. Never a window.
     RestorePoint,
     /// `--dump-sysinfo <folder>` (Windows; debug and `dev` builds): reads System Info's
-    /// Operating System, RAM and Motherboard facts as the pages do and writes each page as the
-    /// text "Copy page" gives, identifying details hidden: to check the readers on a Windows
-    /// with no screen to look at (a test VM). No window.
+    /// Operating System, RAM, Motherboard and Storage facts as the pages do and writes each
+    /// page as the text "Copy page" gives, identifying details hidden: to check the readers on a
+    /// Windows with no screen to look at (a test VM). No window.
     DumpSysinfo,
     /// The app's window (its own options: `--section`, `--theme`, `MCL_POS`, `MCL_THEME`,
     /// `MCL_SIZE`).
