@@ -19,3 +19,20 @@ pub struct Place {
     section: Id,
     n: usize,
 }
+
+/// What the keys, or a screen reader, ask of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Do {
+    /// Fold or open the section.
+    Fold(usize),
+    /// Follow the row's link, if it has one.
+    Open(usize, usize),
+    /// Sort table `i` of section `s` by column `c`.
+    Sort(usize, usize, usize),
+    /// Copy the stop, or its part.
+    Copy(usize, Option<usize>),
+    /// Open the context menu there.
+    Menu(usize, Option<usize>),
+    /// Say it afresh.
+    Say,
+}
