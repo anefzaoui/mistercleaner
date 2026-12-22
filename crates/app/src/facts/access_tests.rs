@@ -343,3 +343,36 @@ fn places_are_right_at_every_display_scale() {
         }
     }
 }
+
+/// The switch is about copies: a reader reads what the page shows, and hears that copies leave
+/// it out.
+#[test]
+fn a_private_value_is_read_out_and_not_copied() {
+    let mut h = Harness::new(mixed());
+    assert!(h.view.hide_private);
+    let note = "Copies leave it out while identifying details are hidden in them.";
+    for (role, name) in [
+        (Role::ListItem, "Serial number: ID-1234"),
+        (Role::ListItem, "DNS servers: ID-a, ID-b"),
+        (Role::Cell, "Serial number: ID-s2"),
+    ] {
+        assert_eq!(h.named(role, name).1.description(), Some(note), "{name}");
+    }
+    h.tab_to_page();
+    let mut copies = String::new();
+    for _ in 0..20 {
+        copies += &h.copy();
+        h.press(Key::ArrowDown);
+    }
+    assert!(copies.contains("In use") && copies.contains("[hidden]"));
+    assert!(!copies.contains("ID-"), "{copies}");
+    // Off: copies have them too, and nothing says they are left out.
+    h.view.hide_private = false;
+    h.frame(vec![]);
+    assert_eq!(
+        h.named(Role::ListItem, "Serial number: ID-1234")
+            .1
+            .description(),
+        None
+    );
+}
