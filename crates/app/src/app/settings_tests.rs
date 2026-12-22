@@ -277,3 +277,24 @@ fn a_file_read_in_part_is_said_and_has_a_way_out() {
         assert!(!drawn.contains("Close"), "no notice any more: {drawn}");
     }
 }
+
+/// A damaged file is said once: closed, and not at the next start.
+#[test]
+fn a_damaged_file_is_said_and_the_notice_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(file(dir.path()), b"{ damaged").unwrap();
+    let mut w = Window::open(dir.path(), OPTIONS);
+    let drawn = w.drawn();
+    assert!(drawn.contains("was damaged"), "{drawn}");
+    assert!(!drawn.contains(Act::StartFresh.label()), "{drawn}");
+    assert!(!drawn.contains(NOT_KEPT), "{drawn}");
+    w.tab_to_and_press(button_id("Close"), Key::Space);
+    let drawn = w.drawn();
+    assert!(!drawn.contains("was damaged"), "{drawn}");
+    w.click_on(theme_id(Choice::Dark));
+    w.close();
+    let mut w = Window::open(dir.path(), OPTIONS);
+    let drawn = w.drawn();
+    assert!(!drawn.contains("damaged"), "{drawn}");
+    assert_eq!(w.app.state.theme, Choice::Dark);
+}
