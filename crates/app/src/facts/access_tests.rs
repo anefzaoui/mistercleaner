@@ -189,3 +189,9 @@ fn a_fact_is_one_item_with_its_label_its_value_and_its_bar() {
     let (_, link) = h.named(Role::ListItem, "Processor: Example");
     assert!(link.supports_action(Action::Click));
 }
+
+#[test]
+fn a_fact_without_a_value_says_why() {
+    let h = Harness::new(mixed());
+    h.named(Role::ListItem, "Temperature: not asked: the drive sleeps");
+}
