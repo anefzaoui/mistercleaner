@@ -699,3 +699,19 @@ fn a_header_out_of_view_still_sorts() {
     let (_, head) = h.named(Role::ColumnHeader, "Name");
     assert_eq!(head.sort_direction(), Some(SortDirection::Ascending));
 }
+
+/// A table of thousands of rows costs no more than one of a few hundred.
+#[test]
+fn a_long_table_reaches_the_rows_around_the_view() {
+    let rows = (0..5000).map(|n| vec![format!("row {n}")]).collect();
+    let mut h = Harness::new(page(vec![
+        Section::new("Many").table(Table::new(vec![Column::new("Name")], rows)),
+    ]));
+    assert!(h.role(Role::Row).len() <= 300);
+    assert_eq!(h.named(Role::Table, "Many").1.row_count(), Some(5000));
+    h.tab_to_page();
+    h.press(Key::End);
+    assert_eq!(h.said(), "Name: row 4999");
+    let last = h.role(Role::Row).pop().expect("rows").1;
+    assert_eq!(last.row_index(), Some(4999));
+}
