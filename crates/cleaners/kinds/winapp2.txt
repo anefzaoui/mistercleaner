@@ -1288,3 +1288,26 @@ War Thunder = safe
 Warframe = safe
 Warhammer = safe
 Wizards of the Coast = safe
+
+# Games: what was said, played or set up.
+[winapp2]
+BioShock Infinite = loses: The results of the game's benchmarks go.
+EVE Online = loses: The game's chat, fight and market logs go, and so do EVEMon's spare copies of its settings.
+Heroes of the Storm = loses: You may have to sign in again in the web pages inside the game.
+MTA: San Andreas = loses: What was said in the chat goes, and what servers sent your PC downloads again.
+Star Citizen = loses: You may have to sign in to the launcher again, and it forgets its settings.
+Star Trek Online = loses: What was said in the game's chat goes, with its logs.
+StarCraft I/II = loses: The map editor forgets the maps you opened last.
+Team Fortress 2 = loses: Cookies of the web pages inside the game go, and other players' sprays and sounds.
+The Elder Scrolls Online = loses: The chat and fight logs you had the game write go.
+The Witcher 3 Backups = loses: The game's spare copies of its settings go.
+Vortex = loses: Vortex's backups of its mod setup go, and so does the mod list of Halo: Master Chief Collection.
+World of Warcraft = loses: What was said in the game's chat goes with its logs, and so do add-ons' spare settings.
+Dying Light = not offered: screenshots the person took.
+EA Games Battlefield 2042 Screenshots = not offered: screenshots the person took.
+Euro Truck Simulator Profile Backups = not offered: the backups of the person's game profiles.
+Fallout Shelter = not offered: the spare copies of the person's vaults.
+Farming Simulator = not offered: extra content (DLC) the person bought, besides logs and shaders.
+Farming Simulator Old AutoSaves = not offered: every saved game but the first, not only old ones.
+Nexus Mods App = not offered: the newest changes of its database, which its numbered log files hold.
+Stellaris = not offered: screenshots the person took.

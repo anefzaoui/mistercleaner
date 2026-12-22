@@ -483,7 +483,6 @@ Betrayer
 Big City Adventure
 Big Fish Games
 BiglyBT
-BioShock Infinite
 Bit Dungeon III
 BitTorrent
 BitTorrent Incomplete Downloads
@@ -911,17 +910,14 @@ DupKiller
 Duplicate Cleaner
 Duplicate Photo Finder
 DxO Photo Suite
-Dying Light
 Dyn Updater
 Dynalist Obsidian
 Dynamo
-EA Games Battlefield 2042 Screenshots
 EC XTRA Timer
 EFSoftware
 EH Reminder
 EMCO Software
 ESET
-EVE Online
 EZ Backup Ultimate
 Eagle Animation
 Earth 2160
@@ -1007,7 +1003,6 @@ Esumsoft POP Peeper
 Etherscan Password Sniffer
 Etwok NetSpot
 EurekaLog
-Euro Truck Simulator Profile Backups
 EuroSYSTEMS CoCut Professional 2011
 EuroSYSTEMS SmartCut Pro
 Eusing Cleaner
@@ -1040,12 +1035,9 @@ FLEXnet
 FRSFileMgr
 Facebook Messenger
 Faceprov
-Fallout Shelter
 Famatech Advanced IP Scanner
 Famatech Advanced Port Scanner
 Fantasy Wars
-Farming Simulator
-Farming Simulator Old AutoSaves
 Fast Clean Pro
 FastCopy
 FastStone Capture
@@ -1276,7 +1268,6 @@ Helium Telemetry
 Helium Web Browsing History
 Heroes of Hammerwatch
 Heroes of a Broken Land
-Heroes of the Storm
 Hex Editor Neo
 Hex Workshop Hex Editor
 Hi-Rez Studios
@@ -1537,7 +1528,6 @@ MP3jam
 MPEG Audio Collection
 MPK mini Software Manager
 MPlayer
-MTA: San Andreas
 MTA: San Andreas Config/Login Data
 MTA: San Andreas Dedicated Server
 Macaw
@@ -1807,7 +1797,6 @@ Newsleecher
 NextSecurity GetKey
 Nextup TextAloud
 Nexus Mod Manager
-Nexus Mods App
 Nicotine+
 Nidhogg
 Nikon Capture NX2
@@ -2394,12 +2383,9 @@ Spybot Search and Destroy
 Spybot Search and Destroy Backups
 SpywareBlaster Update File
 Squirrel.Windows
-Star Citizen
 Star Downloader
 Star Swarm Stress Test
-Star Trek Online
 Star Wars: The Force Unleashed
-StarCraft I/II
 StarMoney
 StarOffice
 StarVaders
@@ -2415,7 +2401,6 @@ Steed
 SteelSeries
 Steinberg Cubase
 Stellar Phoenix Registry Manager
-Stellaris
 Stellarium
 SterJo NetStalker
 Stranglehold
@@ -2491,7 +2476,6 @@ TVersity
 Tag&Rename
 Task ForceQuit Pro
 TeXnicCenter
-Team Fortress 2
 TeamLink
 TeamSpeak 3 Chats
 TechSmith DubIt
@@ -2511,7 +2495,6 @@ The Bat
 The Clumsys 2: The Butterfly Effect
 The Da Vinci Code
 The Dream Machine
-The Elder Scrolls Online
 The Mighty Quest for Epic Loot
 The Mystery of the Mary Celeste
 The Rise of Atlantis
@@ -2522,7 +2505,6 @@ The Sims Medieval
 The Surge
 The Swords of Ditto
 The Tiny Bang Story
-The Witcher 3 Backups
 Thomas Was Alone
 Thorium Autofill Data & Search Engine Preferences
 Thorium Autoplay Preferences
@@ -2707,7 +2689,6 @@ Vizzed Retro Game Room
 Vodafone
 VoiCenter
 Volkswagen DiscoverCare
-Vortex
 VueScan
 Vuze
 W3C Amaya
@@ -2832,7 +2813,6 @@ Wondershare UniConverter
 Wondershare Video Converter
 Wondershare Video Editor
 Wordweb
-World of Warcraft
 WorldWide Telescope
 Wowhead Client
 X-NetStat
