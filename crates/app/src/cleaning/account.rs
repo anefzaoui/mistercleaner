@@ -120,8 +120,8 @@ impl Account {
 }
 
 /// Every folder Mister Cleaner keeps something in: its program's, the data folder, the
-/// administrators' (the earlier ones too: what they hold is still there), the ones it uses when the data folder can't be written, and this run's log when it
-/// had to go elsewhere.
+/// administrators' (the earlier ones too: what they hold is still there), the ones it uses when the
+/// data folder can't be written, and this run's log when it had to go elsewhere.
 pub(crate) fn own_folders() -> Result<OwnFolders, NotProtected> {
     let program = std::env::current_exe()
         .ok()
