@@ -8,8 +8,9 @@ use std::time::{Duration, SystemTime};
 use mcl_cleaners::page::{self, PAGE_ITEMS};
 use mcl_cleaners::sources::{FILES, Source};
 use mcl_cleaners::{
-    Analysis, Env, Exclude, FileRule, HardLinks, Item, ItemKind, Links, NoRegistry, Options,
-    OwnFolders, RegistryView, Rule, Target, cleanerml, definitions, kinds, winapp2,
+    Analysis, Env, Exclude, FileRule, HardLinks, Item, ItemKind, Links, MemoryRegistry, NoRegistry,
+    Options, OwnFolders, RegKey, RegistryView, Rule, Target, cleanerml, definitions, kinds,
+    pattern, winapp2,
 };
 use sha2::{Digest, Sha256};
 
@@ -108,6 +109,14 @@ fn says_what_stays(s: &str) -> bool {
     (s.ends_with(" stay.") || s.ends_with(" stays.")) && !s.trim_end_matches('.').contains(". ")
 }
 
+/// Entries that leave out only a part of a database, which isn't cleaned until the whole can be:
+/// nothing a person would look for in the sentence.
+const HALF_A_DATABASE: &[&str] = &[
+    "winapp2/Windows Logs",
+    "winapp2/Microsoft Edge Caches",
+    "winapp2/Microsoft Movies & TV",
+];
+
 /// An entry with a rule left out says what stays, and no other entry does.
 #[test]
 fn what_stays_is_said() {
@@ -117,7 +126,8 @@ fn what_stays_is_said() {
         .filter_map(|i| {
             let said = i.loses().or(i.note()).unwrap_or_default();
             let last = said.rsplit(". ").next().unwrap();
-            let left_out = !kinds::left_out(&i.id).is_empty();
+            let left_out =
+                !kinds::left_out(&i.id).is_empty() && !HALF_A_DATABASE.contains(&i.id.as_str());
             let two = said.contains(". ");
             (if left_out {
                 !says_what_stays(last)
@@ -377,6 +387,7 @@ fn a_persons_own_files_are_not_offered() {
         "cleanerml/simutrans/screenshot",
         "cleanerml/simutrans/maps",
         "winapp2/Windows Image Acquisition",
+        "cleanerml/paintnet/lockdir",
         "bleachbit/zoom/recordings",
         "bleachbit/winamp/mru",
         "bleachbit/flash/cookies",
@@ -510,6 +521,9 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/CloneSpy", "deleted"),
         ("winapp2/Rayman Legends", "repairing"),
         ("winapp2/AstroGrep", "settings"),
+        ("winapp2/World of Warcraft", "fights"),
+        ("winapp2/Honeyview", "external program"),
+        ("winapp2/Adobe Acrobat", "conversion settings"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");
@@ -903,6 +917,244 @@ fn what_is_left_out_is_never_listed_and_the_rest_is() {
         assert_eq!(!now.is_empty(), files, "{}: nothing is left", item.id);
     }
     assert!(seen >= 40, "{seen}");
+}
+
+/// A made-up account laid out as on a PC, so that two ways to write one folder meet.
+fn laid_out() -> Fixture {
+    let mut f = fixture();
+    let local = r"Users\user\AppData\Local";
+    for (name, at) in [
+        ("UserProfile", r"Users\user"),
+        ("AppData", r"Users\user\AppData\Roaming"),
+        ("LocalAppData", local),
+        ("LocalLowAppData", r"Users\user\AppData\LocalLow"),
+        ("LocalAppDataLow", r"Users\user\AppData\LocalLow"),
+        ("Temp", r"Users\user\AppData\Local\Temp"),
+        ("Tmp", r"Users\user\AppData\Local\Temp"),
+        ("Documents", r"Users\user\Documents"),
+        ("Music", r"Users\user\Music"),
+        ("Pictures", r"Users\user\Pictures"),
+        ("Video", r"Users\user\Videos"),
+        ("ProgramData", "ProgramData"),
+        ("CommonAppData", "ProgramData"),
+        ("AllUsersProfile", "ProgramData"),
+        ("Public", r"Users\Public"),
+        ("WinDir", "Windows"),
+        ("SystemRoot", "Windows"),
+        ("WindowsSystem", r"Windows\System32"),
+        ("SystemDrive", ""),
+        ("ProgramFiles", "Program Files"),
+        ("ProgramFiles(x86)", "Program Files (x86)"),
+        ("ProgramW6432", "Program Files"),
+        ("CommonProgramFiles", r"Program Files\Common Files"),
+    ] {
+        let at = f.root.join(at).to_string_lossy().into_owned();
+        f.env.set(name, [at.trim_end_matches('\\').to_string()]);
+    }
+    f
+}
+
+/// A rule's folder in an account laid out as on a PC, each `*` a folder named `any`.
+fn laid_out_folder(f: &Fixture, folder: &str) -> Option<PathBuf> {
+    let found = pattern::expand(folder, &f.env, pattern::Dialect::Winapp2).ok()?;
+    let p = found.first()?;
+    let mut path = PathBuf::from(format!("{}\\", p.drive));
+    for g in &p.names {
+        path.push(match g.as_literal() {
+            Some(name) => name.to_string(),
+            None => written(folder, g)?,
+        });
+    }
+    Some(path)
+}
+
+/// A name `glob`, a part of `folder`, matches.
+fn written(folder: &str, glob: &pattern::Glob) -> Option<String> {
+    folder
+        .split(['\\', '/'])
+        .map(|part| part.replace('*', "any").replace('?', "a"))
+        .find(|name| glob.matches(name))
+}
+
+/// What one entry leaves out, no other entry takes: every offered item at once, on an account that
+/// has a file, key or value for each rule left out. Where another rule names its files in the same
+/// folder, those are there too.
+#[test]
+fn no_offered_item_lists_what_another_leaves_out() {
+    // Item and entry, with the reason why the item may.
+    const ALLOWED: &[(&str, &str)] = &[];
+    let defs = definitions();
+    let f = laid_out();
+    // The names other rules look for, by folder.
+    let mut named: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    for r in defs.items.iter().flat_map(|i| &i.rules) {
+        let Rule::Files(r) = r else { continue };
+        if let Some(folder) = laid_out_folder(&f, &r.folder) {
+            named.entry(folder).or_default().extend(
+                r.names
+                    .iter()
+                    .map(|n| n.replace('*', "made").replace('?', "a").to_lowercase()),
+            );
+        }
+    }
+    let mut reg = MemoryRegistry::default();
+    let mut files: BTreeMap<PathBuf, &str> = BTreeMap::new();
+    let mut keys: Vec<(RegKey, Option<String>, &str)> = Vec::new();
+    for whole in vendored() {
+        let left_out = kinds::left_out(&whole.id);
+        let Some(id) = defs.items.iter().find(|i| i.id == whole.id) else {
+            continue;
+        };
+        for (rule, line) in whole.rules.iter().zip(&whole.lines) {
+            if !left_out.contains(&line.as_str()) {
+                continue;
+            }
+            match rule {
+                Rule::Files(r) => {
+                    let folder = laid_out_folder(&f, &r.folder).expect(line);
+                    let masks: Vec<pattern::Glob> = r
+                        .names
+                        .iter()
+                        .map(|n| pattern::Glob::parse(n, r.dialect))
+                        .collect();
+                    let mut names: BTreeSet<String> = r
+                        .names
+                        .iter()
+                        .map(|n| n.replace('*', "made").replace('?', "a").to_lowercase())
+                        .collect();
+                    if names.is_empty() {
+                        names.insert("made".into());
+                    }
+                    names.extend(
+                        named
+                            .get(&folder)
+                            .into_iter()
+                            .flatten()
+                            .filter(|n| masks.is_empty() || masks.iter().any(|m| m.matches(n)))
+                            .cloned(),
+                    );
+                    for n in names {
+                        files.insert(write(&folder, &n), &id.id);
+                    }
+                }
+                Rule::Registry { key, value } => {
+                    match value {
+                        Some(v) => reg.add_value(key, v),
+                        None => reg.add_key(key),
+                    }
+                    keys.push((key.clone(), value.clone(), &id.id));
+                }
+                Rule::InFile { .. } => unreachable!("{line}"),
+            }
+        }
+    }
+    assert!(
+        files.len() > 60 && keys.len() > 30,
+        "{} {}",
+        files.len(),
+        keys.len()
+    );
+    let items: Vec<&Item> = defs.items.iter().collect();
+    let a = analyze(&items, &f.env, &reg, &Options::default());
+    assert_eq!(a.stopped, None);
+    let within = |inner: &RegKey, outer: &RegKey| {
+        let (i, o) = (
+            inner.to_string().to_lowercase(),
+            outer.to_string().to_lowercase(),
+        );
+        i == o || i.starts_with(&format!("{o}\\"))
+    };
+    let mut taken = BTreeSet::new();
+    for (item, report) in items.iter().zip(&a.items) {
+        for t in &report.targets {
+            let whose: Vec<&str> = match t {
+                Target::File { path, .. } => files.get(path).copied().into_iter().collect(),
+                Target::Folder { .. } => vec![],
+                Target::RegistryKey { key } => keys
+                    .iter()
+                    .filter(|(k, _, _)| within(k, key))
+                    .map(|k| k.2)
+                    .collect(),
+                Target::RegistryValue { key, name } => keys
+                    .iter()
+                    .filter(|(k, v, _)| {
+                        v.as_ref().map_or(within(key, k), |v| {
+                            k.to_string() == key.to_string() && v.eq_ignore_ascii_case(name)
+                        })
+                    })
+                    .map(|k| k.2)
+                    .collect(),
+            };
+            for id in whose {
+                if !ALLOWED.contains(&(item.id.as_str(), id)) {
+                    let what =
+                        format!("{t:?}").replace(&format!("{:?}", f.root).replace('"', ""), "");
+                    taken.insert(format!("{} takes from {id}: {what}", item.id));
+                }
+            }
+        }
+    }
+    assert!(taken.is_empty(), "{} {taken:#?}", taken.len());
+}
+
+/// `*.log*` means logs, and takes the newest changes of a registry hive along (`settings.dat.LOG1`):
+/// no offered item takes those without the hive.
+#[test]
+fn a_hive_keeps_its_logs() {
+    const LOGS: [&str; 4] = [
+        "settings.dat.LOG1",
+        "settings.dat.LOG2",
+        "settings.dat{53b39e88-18c4-11ea-a811-000d3aa4692b}.TM.blf",
+        "settings.dat{53b39e88-18c4-11ea-a811-000d3aa4692b}.TMContainer00000000000000000001.regtrans-ms",
+    ];
+    let defs = definitions();
+    let kept = |i: &&Item| {
+        i.excludes.iter().any(|e| match e {
+            Exclude::Files { names, .. } | Exclude::Tree { names, .. } => {
+                names.iter().eq(kinds::HIVE_LOGS)
+            }
+            Exclude::Registry { .. } => false,
+        })
+    };
+    let (new, read): (Vec<&Item>, Vec<&Item>) =
+        defs.items.iter().filter(kept).partition(|i| i.unread);
+    println!(
+        "offered entries that leave a hive its logs: {} read, {} unread",
+        read.len(),
+        new.len()
+    );
+    // A Store app's settings, its other hives, and an entry nobody has read.
+    for (id, at, unread) in [
+        ("winapp2/Windows Notepad", r"\Settings", false),
+        ("winapp2/Windows Notepad", r"\Helium", false),
+        ("winapp2/Kiwix JS", r"\Settings", true),
+    ] {
+        let item = defs.get(id).expect(id);
+        assert_eq!(item.unread, unread, "{id}");
+        let folder = item
+            .rules
+            .iter()
+            .find_map(|r| match r {
+                Rule::Files(r) if r.folder.ends_with(at) => Some(&r.folder),
+                _ => None,
+            })
+            .expect(id);
+        let f = fixture();
+        let folder = folder_of(&f, folder);
+        write(&folder, "settings.dat");
+        for l in LOGS {
+            write(&folder, l);
+        }
+        let log = write(&folder, "app.log");
+        assert_eq!(listed(item, &f.env), [log], "{id}");
+        // As the definition has it, the logs go and the hive stays.
+        let whole = Item {
+            kind: ItemKind::Loses,
+            ..vendored().into_iter().find(|i| i.id == id).unwrap()
+        };
+        assert_eq!(listed(&whole, &f.env).len(), 3, "{id}");
+    }
+    assert!(read.len() > 100 && !new.is_empty());
 }
 
 /// The vendored deletions limited to certain file names by a filter: option, folder, a name the
