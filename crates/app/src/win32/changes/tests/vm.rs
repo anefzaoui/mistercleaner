@@ -19,8 +19,8 @@
 //! - event 25, all of them, on a slow disk: the storage "could not grow in time"
 //!   (`Checkpoint-Computer` in a row shows it too). Set its least size
 //!   (`HKLM\SYSTEM\CurrentControlSet\Services\VolSnap`, `MinDiffAreaFileSize`, in MB), then delete
-//!   the shadow copies there are. Every point takes that much: it has to fit in the limit many
-//!   times over.
+//!   the shadow copies there are. One point may take that much, so the limit has to be well above
+//!   it; the points together took less than that each (ten stayed within 9 GB with 1000 set).
 
 mod cancel;
 
