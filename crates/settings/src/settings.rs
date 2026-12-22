@@ -28,6 +28,9 @@ pub struct Settings {
     /// `custom`, `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup`), to
     /// open there again. `None`: the first section, Health Check (where the app opens today).
     pub last_section: Option<String>,
+    /// The theme picked in Options > Settings: `system` (Windows' app mode), `light` or `dark`.
+    /// `None`, or one this version doesn't have: Windows' app mode, the default.
+    pub theme: Option<String>,
     /// Settings this version doesn't know, as they were read: a newer Mister Cleaner's, written
     /// back as they came, so they are there again once it is updated.
     #[serde(flatten)]
@@ -41,6 +44,7 @@ impl Default for Settings {
             language: None,
             check_updates_at_start: true,
             last_section: None,
+            theme: None,
             extra: Object::new(),
         }
     }

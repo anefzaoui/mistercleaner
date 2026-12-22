@@ -275,12 +275,14 @@ fn the_keys_of_format_1_keep_their_types() {
   "version": 1,
   "language": "pt-br",
   "check_updates_at_start": false,
-  "last_section": "tools/startup"
+  "last_section": "tools/startup",
+  "theme": "dark"
 }"#;
     let s = file::decode::<Settings>(file).expect("a format 1 file reads");
     assert_eq!(s.language.as_deref(), Some("pt-br"));
     assert!(!s.check_updates_at_start);
     assert_eq!(s.last_section.as_deref(), Some("tools/startup"));
+    assert_eq!(s.theme.as_deref(), Some("dark"));
     assert!(s.extra.is_empty(), "a key was renamed: {:?}", s.extra);
 }
 
