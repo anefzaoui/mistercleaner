@@ -383,6 +383,7 @@ fn module_sizes_ranks_and_voltages_sort_by_their_numbers() {
             _ => None,
         })
         .collect();
+    crate::tests_sort::number_columns_have_their_numbers(&p);
     let (what, speed) = (&tables[0], &tables[1]);
     for (r, row) in what.rows.iter().enumerate() {
         if row[2] == "empty" {

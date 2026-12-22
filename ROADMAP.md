@@ -23,7 +23,8 @@ changelog says.
     - ✅ Scrolling as Windows does it (the wheel, the scroll bar's thumb, track and arrows), selection apart from ticking, the keys, keyboard focus, a context menu and Copy: Custom Clean's lists and results, Registry's checks and results, the Tools lists
     - ✅ The selection box with scrolling past the edges, a cut name's tip, the page's Ctrl+A, the lists for screen readers, and the tree's selection kept on its rows when the list changes
     - ✅ Sorting by a column's header: ascending, descending, unsorted; numbers by value, text as Windows sorts it in the user's language (case aside, numbers inside names by value), rows without a value last; on Custom Clean's results, Registry's results and the Tools lists ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
-    - 📋 System Info's tables on the same list and its sort
+    - ✅ System Info's tables sort by the same headers and the same sort: sizes, speeds, dates and places by value, missing facts last, the selection and Copy following the rows, live values keeping the sort; their headers and rows for screen readers ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
+    - 📋 System Info's tables on the list's row selection and scrolling
 - 🔄 System Info: one design with the rest of the app, every detail Windows gives without a driver, everything selectable and copyable ([#77](https://github.com/anefzaoui/mistercleaner/issues/77))
   - 🔄 The new design on Summary and CPU: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (shown for review; the other categories next)
   - 🔄 Every item it lists shows its own icon, through the shared icon layer ([#87](https://github.com/anefzaoui/mistercleaner/issues/87)): the Summary's adapters, drives and drive letters and the processor so far

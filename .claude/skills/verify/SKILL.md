@@ -24,6 +24,12 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   clicks: `MCL_CUSTOM_TAB=applications`, `MCL_CUSTOM_SCROLL=<row>`, `MCL_ANALYZE=1` (debug
   builds and the `dev` feature only; the ones that start work refuse without a test profile).
   `tools/dev/shot.ps1 -KeepLog` keeps the copy's log beside the shot.
+- System Info's states are shown by switches too: `MCL_FACTS_SCROLL=<points>` scrolls,
+  `MCL_FACTS_DEMO=mask` hides the identifying values (for a shot that is published; look at it
+  all the same). A table's sort: `MCL_LIST=sysinfo-<its section's title, in lower case with
+  dashes>` (`sysinfo-cores`, `sysinfo-modules`; `sysinfo-pci-devices-2` is that section's second
+  table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
+  columns counted from 0 as the table first shows them (the cores' Load comes a second later).
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
 - Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A release build
   hands its launch to a copy of Mister Cleaner that is already running, whatever
