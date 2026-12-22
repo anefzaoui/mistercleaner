@@ -132,10 +132,13 @@ brings the window forward, a plain launch brings it forward, `/exit` closes it. 
 run with `MCL_NO_FOREGROUND=1` never take the foreground.
 
 When the window can't be made (OpenGL older than 2.0, another error of eframe's, or a panic before
-the window is up), the crash monitor is told there is nothing to report and a plain Windows message
-says what happened and what to do (`nowindow.rs`). Until it is closed this copy keeps the lock and its
-channel: another launch brings the message forward, `/exit` closes it. The program then ends with
-exit code 1. A test copy (`MCL_NO_FOREGROUND=1`) only logs the message.
+the window is up), the crash monitor is told the app closes normally and a plain Windows message
+says what happened and what to do (`nowindow.rs`). A panic that isn't the graphics driver's has left
+its crash report by then. The windows the failed start left on its thread are destroyed first, so
+signing out and restarting don't wait for them. Until the message is closed this copy keeps the lock
+and its channel: another launch brings the message forward (or gets it again, when it was just
+closing), `/exit` closes it. The program then ends with exit code 1. A test copy
+(`MCL_NO_FOREGROUND=1`), and a copy started where nobody sees a window (by a service), only log it.
 
 A launch that finds the lock held by a copy that doesn't answer yet (starting, or ending) tries
 again for 10 s: a starting copy takes its command once it listens, and an ending one, which
