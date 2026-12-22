@@ -822,8 +822,19 @@ detection found (`mcl_cleaners::detected_paths`) and, on this PC's own account, 
 Uninstall entries. A group of a kind (System, Utilities) keeps our drawing, and a part of a
 program's group (Firefox's Cookies) shows none under its program's icon.
 
-The page looks at the account Mister Cleaner runs as: its environment and Explorer's shell
-folders fill the map, and `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
+The page looks at the account Mister Cleaner runs as. Where its folders are is asked once
+(`account_env`):
+
+- the folders every account shares (Windows, Program Files, ProgramData, Public) and the account's
+  profile come from the machine's own record of them, which only administrators can change;
+- where the profile's own folders are (AppData, Temp, Documents, Music, Pictures, Videos) is the account's
+  setting, so each is taken only when the place it is really at, links followed, is inside the
+  profile. A temporary folder must also hold none of the others, nor the desktop or the downloads;
+- a folder that isn't taken has no value in the map: the items that need it count it as skipped, and
+  the results name it ("Not looked at: your Documents folder. ..."). A folder a person moved to
+  another drive is left out this way too, until Mister Cleaner can tell that it is only theirs.
+
+The map filled, `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
 a key or value is there, opened for reading values only, always in 64-bit Windows' native view,
 the one the definitions mean). Another account's folders and its
 `HKEY_USERS\<SID>` are for later. A development copy can look at a test profile instead

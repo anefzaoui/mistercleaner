@@ -1736,12 +1736,7 @@ impl mcl_sysinfo::os::OsSystem for OsWin {
     }
 
     fn user(&self) -> Option<String> {
-        use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
-        let mut buf = vec![0u16; 257];
-        let mut len = buf.len() as u32;
-        // SAFETY: `buf` holds `len` characters.
-        let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
-        (ok != 0).then(|| icon::until_nul(&buf))
+        user_name()
     }
 
     fn locales(&self) -> mcl_sysinfo::os::Locales {
@@ -3004,6 +2999,41 @@ pub fn profile_dir() -> Result<std::path::PathBuf, String> {
         .ok_or("the machine's list of profiles has no folder for this account")?;
     let system = system_dir().ok_or("the system's folder wasn't given")?;
     expand_system(&raw, &system)
+}
+
+/// The folders every account shares, from the machine's own record of them, which only
+/// administrators can change (`HKLM`: the list of profiles, and `Windows\\CurrentVersion`), and
+/// the account's name. Never from the environment, which each account can set for itself; what is
+/// written with `%SystemDrive%` is expanded as [`profile_dir`] does.
+pub fn machine_folders() -> crate::cleaning::account::Machine {
+    const PROFILES: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
+    const VERSION: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion";
+    let windows = system_dir();
+    let at = |key: &str, value: &str| {
+        expand_system(&reg_value_unexpanded(key, value)?, windows.as_deref()?).ok()
+    };
+    // A 32-bit program on 64-bit Windows is given the 32-bit folders without `W6432`.
+    let program = |native: &str, usual: &str| at(VERSION, native).or_else(|| at(VERSION, usual));
+    crate::cleaning::account::Machine {
+        program_data: at(PROFILES, "ProgramData"),
+        public: at(PROFILES, "Public"),
+        program_files: program("ProgramW6432Dir", "ProgramFilesDir"),
+        program_files_x86: at(VERSION, "ProgramFilesDir (x86)"),
+        common_files: program("CommonW6432Dir", "CommonFilesDir"),
+        common_files_x86: at(VERSION, "CommonFilesDir (x86)"),
+        user: user_name(),
+        windows,
+    }
+}
+
+/// The name of the account this program runs as.
+fn user_name() -> Option<String> {
+    use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;
+    let mut buf = vec![0u16; 257];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` characters.
+    let ok = unsafe { GetUserNameW(buf.as_mut_ptr(), &mut len) };
+    (ok != 0).then(|| icon::until_nul(&buf))
 }
 
 /// A REG_SZ or REG_EXPAND_SZ value under HKEY_LOCAL_MACHINE as it is written, `%...%` left as they
@@ -7137,7 +7167,7 @@ pub mod icon {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A test's own folder in the temporary folder, removed with all it holds when the test ends,
@@ -7563,7 +7593,7 @@ mod tests {
 
     /// A junction at `link` to `target`, made as `mklink /J` does; `cmd` opens no window of its
     /// own (`CREATE_NO_WINDOW`), so a test never shows one.
-    pub(super) fn junction(link: &std::path::Path, target: &std::path::Path) {
+    pub(crate) fn junction(link: &std::path::Path, target: &std::path::Path) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")
