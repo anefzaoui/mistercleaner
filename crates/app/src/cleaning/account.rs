@@ -504,6 +504,207 @@ pub fn memory_registry(text: &str) -> MemoryRegistry {
 mod tests {
     use super::*;
 
+    /// A made-up PC: Windows' folders, a program's, and the profile of `tester`.
+    struct Pc {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl Pc {
+        fn new() -> Pc {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+            for dir in [
+                r"Program Files\Some Tool",
+                r"Program Files (x86)",
+                "ProgramData",
+                r"Windows\System32",
+                r"Users\Public",
+                r"Users\tester\AppData\Roaming",
+                r"Users\tester\AppData\LocalLow",
+                r"Users\tester\AppData\Local\Temp",
+                r"Users\tester\Desktop",
+                r"Users\tester\Documents",
+                r"Users\tester\Music",
+                r"Users\tester\Pictures",
+                r"Users\tester\Videos",
+            ] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+            Pc { _tmp: tmp, root }
+        }
+
+        fn at(&self, rel: &str) -> String {
+            self.root.join(rel).display().to_string()
+        }
+
+        fn profile(&self) -> PathBuf {
+            self.root.join(r"Users\tester")
+        }
+
+        fn machine(&self) -> Machine {
+            let at = |rel: &str| Some(self.root.join(rel));
+            Machine {
+                windows: at("Windows"),
+                program_data: at("ProgramData"),
+                public: at(r"Users\Public"),
+                program_files: at("Program Files"),
+                program_files_x86: at("Program Files (x86)"),
+                common_files: at(r"Program Files\Common Files"),
+                common_files_x86: at(r"Program Files (x86)\Common Files"),
+                user: Some("tester".to_string()),
+            }
+        }
+
+        /// The environment Windows gives this account's programs.
+        fn var(&self, name: &str) -> Option<String> {
+            let rel = match name {
+                "USERNAME" => return Some("tester".to_string()),
+                "USERPROFILE" => r"Users\tester",
+                "APPDATA" => r"Users\tester\AppData\Roaming",
+                "LOCALAPPDATA" => r"Users\tester\AppData\Local",
+                "TEMP" | "TMP" => r"Users\tester\AppData\Local\Temp",
+                "PROGRAMDATA" | "ALLUSERSPROFILE" => "ProgramData",
+                "PUBLIC" => r"Users\Public",
+                "SYSTEMROOT" | "WINDIR" => "Windows",
+                "SYSTEMDRIVE" => return Some(self.at("Windows")[..2].to_string()),
+                "PROGRAMFILES" | "PROGRAMW6432" => "Program Files",
+                "PROGRAMFILES(X86)" => "Program Files (x86)",
+                "COMMONPROGRAMFILES" | "COMMONPROGRAMW6432" => r"Program Files\Common Files",
+                "COMMONPROGRAMFILES(X86)" => r"Program Files (x86)\Common Files",
+                _ => return None,
+            };
+            Some(self.at(rel))
+        }
+
+        fn shell(&self, name: &str) -> Option<String> {
+            Some(self.at(match name {
+                "Personal" => r"Users\tester\Documents",
+                "My Music" => r"Users\tester\Music",
+                "My Pictures" => r"Users\tester\Pictures",
+                "My Video" => r"Users\tester\Videos",
+                _ => return None,
+            }))
+        }
+
+        /// The account's variables when its setting `name` says `value`.
+        fn with(&self, name: &str, value: &str) -> (Env, Vec<&'static str>) {
+            let or = |n: &str, usual: Option<String>| {
+                if n == name {
+                    Some(value.to_string())
+                } else {
+                    usual
+                }
+            };
+            account_env(
+                &self.machine(),
+                Some(&self.profile()),
+                |n| or(n, self.var(n)),
+                |n| or(n, self.shell(n)),
+            )
+        }
+
+        /// The variables as before this check: the environment's own.
+        fn unchecked(&self) -> Env {
+            env_from(|n| self.var(n), |n| self.shell(n))
+        }
+    }
+
+    /// The settings of an account that say where a folder is.
+    const SETTINGS: [&str; 21] = [
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "PROGRAMDATA",
+        "ALLUSERSPROFILE",
+        "PUBLIC",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "PROGRAMFILES",
+        "PROGRAMW6432",
+        "PROGRAMFILES(X86)",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMW6432",
+        "COMMONPROGRAMFILES(X86)",
+        "Personal",
+        "My Music",
+        "My Pictures",
+        "My Video",
+    ];
+
+    fn all(env: &Env) -> Vec<(&'static str, Vec<String>)> {
+        mcl_cleaners::env::VARIABLES
+            .iter()
+            .map(|(name, _)| (*name, env.get(name).unwrap_or_default().to_vec()))
+            .collect()
+    }
+
+    /// A file of `size` bytes, 40 days old.
+    fn old_file(path: &Path, size: usize) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![b'x'; size]).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        #[cfg(windows)]
+        let times = std::os::windows::fs::FileTimesExt::set_created(
+            std::fs::FileTimes::new().set_modified(then),
+            then,
+        );
+        #[cfg(not(windows))]
+        let times = std::fs::FileTimes::new().set_modified(then);
+        f.set_times(times).unwrap();
+    }
+
+    /// How many targets every definition together lists, with these variables.
+    fn listed(env: &Env) -> Vec<String> {
+        let defs = mcl_cleaners::definitions();
+        let items: Vec<&mcl_cleaners::Item> = defs.items.iter().collect();
+        let own = protect(&std::env::temp_dir().join("Mister Cleaner tests, not made")).unwrap();
+        let analysis = mcl_cleaners::analyze(
+            &items,
+            env,
+            &MemoryRegistry::default(),
+            &own,
+            &mcl_cleaners::Options::default(),
+        )
+        .unwrap();
+        let targets = analysis.items.iter().flat_map(|i| &i.targets);
+        targets.map(|t| format!("{t:?}")).collect()
+    }
+
+    #[test]
+    fn a_normal_account_keeps_every_folder() {
+        let pc = Pc::new();
+        let (env, left_out) = pc.with("", "");
+        assert_eq!(all(&env), all(&pc.unchecked()));
+        assert_eq!(left_out, Vec::<&str>::new());
+        // And so every item lists what it did.
+        for rel in [
+            r"Users\tester\AppData\Local\Temp\a.tmp",
+            r"Users\tester\AppData\Local\Temp\setup\b.log",
+            r"Users\tester\AppData\Local\CrashDumps\app.dmp",
+            r"Users\tester\AppData\Local\Microsoft\Windows\Explorer\thumbcache_32.db",
+            r"Users\tester\AppData\Roaming\Microsoft\Windows\Recent\x.lnk",
+            r"Windows\Temp\c.tmp",
+            r"Windows\Prefetch\APP.pf",
+            r"Windows\Minidump\d.dmp",
+            r"ProgramData\Microsoft\Windows\WER\ReportArchive\r\Report.wer",
+        ] {
+            old_file(&pc.root.join(rel), 10);
+        }
+        let before = listed(&pc.unchecked());
+        println!(
+            "{} targets before, {} after",
+            before.len(),
+            listed(&env).len()
+        );
+        assert!(before.len() >= 5, "{before:?}");
+        assert_eq!(listed(&env), before);
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]
