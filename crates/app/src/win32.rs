@@ -2578,14 +2578,7 @@ mod wmi {
             unsafe { services.ExecQuery(&BSTR::from("WQL"), &BSTR::from(query), flags, None) }
                 .map_err(fail)?;
         let deadline = std::time::Instant::now() + WAIT;
-        let mut rows = Vec::new();
-        loop {
-            if rows.len() >= MAX_ROWS {
-                match cut {
-                    Cut::Kept => break,
-                    Cut::Refused => return Err(CUT),
-                }
-            }
+        gather(cut, || {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 return Err(WmiError::TimedOut);
@@ -2598,23 +2591,47 @@ mod wmi {
                 return Err(WmiError::TimedOut);
             }
             hr.ok().map_err(fail)?;
-            match (got, one[0].take()) {
+            Ok(match (got, one[0].take()) {
                 (1, Some(obj)) => {
-                    let mut one = WmiRow::new();
-                    let read = read_row(&obj, &mut one);
-                    if cut == Cut::Refused {
-                        read?;
-                    }
-                    rows.push(one);
+                    let mut row = WmiRow::new();
+                    let read = read_row(&obj, &mut row);
+                    Next::Object(row, read)
                 }
-                // No more objects (S_FALSE), or a success that gave none.
-                _ if cut == Cut::Refused && hr.0 != windows::Win32::Foundation::S_FALSE.0 => {
+                _ if hr.0 == windows::Win32::Foundation::S_FALSE.0 => Next::End,
+                _ => Next::Nothing,
+            })
+        })
+    }
+
+    /// What WMI gives when asked for the next object.
+    pub enum Next {
+        /// An object: what was read of it, and the error that cut it short, when one did.
+        Object(WmiRow, Result<(), WmiError>),
+        /// There are no more.
+        End,
+        /// A success with no object, though it isn't said that there are no more.
+        Nothing,
+    }
+
+    /// The objects `next` gives, to the last one; an answer cut short is what `cut` says.
+    pub fn gather(
+        cut: Cut,
+        mut next: impl FnMut() -> Result<Next, WmiError>,
+    ) -> Result<Vec<WmiRow>, WmiError> {
+        let mut rows = Vec::new();
+        loop {
+            // One more than are taken is asked for, to know whether there are more.
+            match next()? {
+                Next::End => return Ok(rows),
+                Next::Object(_, Err(e)) if cut == Cut::Refused => return Err(e),
+                Next::Nothing if cut == Cut::Refused => return Err(CUT),
+                Next::Object(..) if cut == Cut::Refused && rows.len() >= MAX_ROWS => {
                     return Err(CUT);
                 }
-                _ => break,
+                Next::Object(row, _) if rows.len() < MAX_ROWS => rows.push(row),
+                Next::Object(..) | Next::Nothing => return Ok(rows),
             }
         }
-        Ok(rows)
     }
 
     /// Windows Update's last successful check and install, from its own COM object
@@ -8197,6 +8214,46 @@ mod tests {
             let owner = owner.expect("GetOwner answers");
             assert_eq!(owner.get("ReturnValue"), Some(&Wmi::Int(0)));
             assert_eq!(missing, Err(WmiError::Missing));
+        }
+    }
+
+    /// An answer WMI cuts short (an object whose properties can't all be read, a success without an
+    /// object, more objects than are taken) is shown as far as it goes, and refused where something
+    /// is decided by it.
+    #[test]
+    fn a_wmi_answer_cut_short_is_kept_to_show_and_refused_to_decide_by() {
+        use mcl_sysinfo::os::{Wmi, WmiError, WmiRow};
+        use wmi::{Cut, Next};
+        let row = |n: i64| WmiRow::from([("N".to_owned(), Wmi::Int(n))]);
+        let gather = |cut, mut left: Vec<Next>| {
+            left.reverse();
+            wmi::gather(cut, || Ok(left.pop().expect("asked past the end")))
+        };
+        let denied = WmiError::Denied;
+        let whole = || vec![Next::Object(row(1), Ok(())), Next::End];
+        let cut_row = || {
+            let cut = Next::Object(WmiRow::new(), Err(denied));
+            vec![Next::Object(row(1), Ok(())), cut, Next::End]
+        };
+        let nothing = || vec![Next::Object(row(1), Ok(())), Next::Nothing];
+        let many = |n: i64| -> Vec<Next> {
+            let rows = (0..n).map(|n| Next::Object(row(n), Ok(())));
+            rows.chain([Next::End]).collect()
+        };
+        assert_eq!(gather(Cut::Refused, whole()), Ok(vec![row(1)]));
+        assert_eq!(gather(Cut::Refused, cut_row()), Err(denied));
+        assert_eq!(gather(Cut::Refused, nothing()), Err(wmi::CUT));
+        assert_eq!(gather(Cut::Refused, many(1024)).map(|r| r.len()), Ok(1024));
+        assert_eq!(gather(Cut::Refused, many(1025)), Err(wmi::CUT));
+        assert_eq!(
+            gather(Cut::Kept, cut_row()),
+            Ok(vec![row(1), WmiRow::new()])
+        );
+        assert_eq!(gather(Cut::Kept, nothing()), Ok(vec![row(1)]));
+        assert_eq!(gather(Cut::Kept, many(1025)).map(|r| r.len()), Ok(1024));
+        // An error of the call itself is one either way.
+        for cut in [Cut::Kept, Cut::Refused] {
+            assert_eq!(wmi::gather(cut, || Err(denied)), Err(denied));
         }
     }
 
