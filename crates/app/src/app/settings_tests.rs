@@ -175,3 +175,30 @@ fn a_theme_is_picked_with_the_keyboard() {
         assert_eq!(saved(dir.path())["theme"], c.id());
     }
 }
+
+/// The section gone to, by a click in the sidebar, by the page list or by a second launch, is the
+/// next start's.
+#[test]
+fn the_next_start_opens_where_the_person_last_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "health", "a first start");
+    let tools = m::sidebar_item(Section::Tools as usize) + 40.0;
+    w.click(pos2(m::SIDEBAR_CX, tools));
+    w.close();
+    assert_eq!(saved(dir.path())["last_section"], "tools/uninstall");
+
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "tools/uninstall");
+    // The page list's third button.
+    w.click(pos2(m::SIDEBAR_W + 60.0, m::HEADER_H + 35.0 * 2.0 + 17.0));
+    w.close();
+
+    let mut w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "tools/startup");
+    w.app.select(Section::Registry, None);
+    w.frame(vec![]);
+    w.close();
+    let w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "registry");
+}
