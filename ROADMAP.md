@@ -17,12 +17,14 @@ changelog says.
   - ✅ The pages fill a larger window: Custom Clean's and Registry's lists, panels and scroll bars stretch, their buttons keep their distance from the bottom ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
   - ✅ System Info, with this PC's facts
   - ✅ The bottom bar shows the running version beside Check for updates ([#113](https://github.com/anefzaoui/mistercleaner/issues/113))
+  - ✅ Check for updates in the bottom bar is a real link: by mouse, keyboard or screen reader it starts the update check, and the bar says how it goes ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
   - 🔄 One list behind every list, tree and table, its behaviour from Mister Download Manager's ([#112](https://github.com/anefzaoui/mistercleaner/issues/112))
     - ✅ Scrolling as Windows does it (the wheel, the scroll bar's thumb, track and arrows), selection apart from ticking, the keys, keyboard focus, a context menu and Copy: Custom Clean's lists and results, Registry's checks and results, the Tools lists
     - ✅ The selection box with scrolling past the edges, a cut name's tip, the page's Ctrl+A, the lists for screen readers, and the tree's selection kept on its rows when the list changes
     - ✅ Sorting by a column's header: ascending, descending, unsorted; numbers by value, text as Windows sorts it in the user's language (case aside, numbers inside names by value), rows without a value last; on Custom Clean's results, Registry's results and the Tools lists ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
-    - 📋 System Info's tables on the same list and its sort
+    - ✅ System Info's tables sort by the same headers and the same sort: sizes, speeds, dates and places by value, missing facts last, the selection and Copy following the rows, live values keeping the sort; their headers and rows for screen readers ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
+    - 📋 System Info's tables on the list's row selection and scrolling
 - 🔄 System Info: one design with the rest of the app, every detail Windows gives without a driver, everything selectable and copyable ([#77](https://github.com/anefzaoui/mistercleaner/issues/77))
   - 🔄 The new design on Summary and CPU: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (shown for review; the other categories next)
   - 🔄 Every item it lists shows its own icon, through the shared icon layer ([#87](https://github.com/anefzaoui/mistercleaner/issues/87)): the Summary's adapters, drives and drive letters and the processor so far
@@ -42,6 +44,7 @@ changelog says.
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
+    - ✅ Its full-queue test no longer depends on when the log's thread starts; a second test pins each count of dropped lines to the gap they left ([#105](https://github.com/anefzaoui/mistercleaner/issues/105))
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
   - 📋 Never clean Mister Cleaner's own files; sweep the staging files a killed write leaves, at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
   - 📋 Settings: a newer version's file, or one a migration damaged, never falls back to the defaults ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
@@ -52,17 +55,18 @@ changelog says.
     - ✅ A test's dump of the app is written of a process of its own, never of the test program: dumping it stopped the tests beside it, and a log test ran out of time ([#94](https://github.com/anefzaoui/mistercleaner/issues/94))
     - ✅ A dump that failed because the app loaded or unloaded a DLL while it was written is tried again, a few times at most, each failed try logged; the test that lost one now and then says why when it fails ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ The report window's Open folder and Report on GitHub: a failure of the desktop's shell is turned into plain text inside its COM scope, so it can no longer crash the app ([#108](https://github.com/anefzaoui/mistercleaner/issues/108))
+    - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
     - ✅ Its review follow-ups: a refused profile folder set aside and made new instead of lost, backups and tools places held as the data folder is, a moved profile's real path hidden in the log ([#73](https://github.com/anefzaoui/mistercleaner/issues/73))
     - ✅ Hardened after #79's review: the profile's places taken from the machine's list of profiles, not the account's own settings, and reached through held handles, never by a second look at the path; two copies starting together end in the same folder; tests that pass on any disk and leave no folder only an administrator can remove ([#83](https://github.com/anefzaoui/mistercleaner/issues/83), [#84](https://github.com/anefzaoui/mistercleaner/issues/84), [#85](https://github.com/anefzaoui/mistercleaner/issues/85))
-  - 🔄 Signed update check and download (crate; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
+  - 🔄 Signed update check and download (crate; the check is wired to the bottom bar's link; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
   - ✅ The assistants' rules name the AI Rulebook's pages on common rules, checks and enforcement ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
   - ✅ CI runs what a change affects: the crates its files reach, with a build cache from main ([#63](https://github.com/anefzaoui/mistercleaner/issues/63))
     - ✅ Its review follow-ups: a patched-in crate runs every crate, more ways of reading a file are found, no failure issue for a cancelled run
     - ✅ Its second round of follow-ups: every failed run on main reaches the issue, Python found by running it, more reads found (a file not there yet, more format! forms, the modules of a file outside its crate), patches in .cargo/config.toml ([#70](https://github.com/anefzaoui/mistercleaner/issues/70))
-    - ✅ CI's checks run the AI Rulebook's toolbox at its version of 2026-12-20 ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
+    - ✅ CI's checks run the AI Rulebook's toolbox at its version of 2026-12-21 (v4) ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (crate only; the Windows side, its VM tests and the wiring next)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal

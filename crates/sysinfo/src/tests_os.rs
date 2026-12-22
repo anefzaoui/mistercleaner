@@ -1506,3 +1506,24 @@ fn android_is_found_by_its_family_or_its_package() {
         "version 2407.40000.4.0"
     );
 }
+
+/// The installed updates sort by their day.
+#[test]
+fn installed_updates_have_their_day_to_sort_by() {
+    let p = page_of(&win11());
+    let t = p
+        .sections
+        .iter()
+        .find(|s| s.title == "Updates")
+        .and_then(|s| {
+            s.items.iter().find_map(|i| match i {
+                Item::Table(t) => Some(t.clone()),
+                _ => None,
+            })
+        })
+        .expect("the updates' table");
+    for (r, row) in t.rows.iter().enumerate() {
+        assert_eq!(t.sort_key(r, 2), os::hotfix_day(&row[2]), "{row:?}");
+    }
+    assert!((0..t.rows.len()).any(|r| t.sort_key(r, 2).is_some()));
+}

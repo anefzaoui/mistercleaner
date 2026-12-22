@@ -15,6 +15,7 @@ publish = false
 mcl-ipc = { path = "crates/ipc" }
 # The version and its forms (Windows' four numbers, the tag, ordering).
 mcl-version = { path = "crates/version" }
+mcl-update = { path = "crates/update" }
 # The log (and later the crash reports).
 mcl-crash = { path = "crates/crash" }
 # The settings on disk (settings.json: backups, migrations, written on a thread of its own).
