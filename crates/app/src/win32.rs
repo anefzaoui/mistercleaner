@@ -5009,6 +5009,7 @@ fn open_process(pid: u32) -> std::io::Result<std::os::windows::io::OwnedHandle> 
 /// closed (Windows says so only once it is empty): that is no proof, and an error.
 fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result<()> {
     use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_BROKEN_PIPE;
     let mut left = 0u32;
     // SAFETY: an open handle, no buffer asked for, and `left` outlives the call.
     let ok = unsafe {
@@ -5023,10 +5024,13 @@ fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result
     };
     if ok == 0 {
         let e = std::io::Error::last_os_error();
-        return Err(std::io::Error::new(
-            e.kind(),
-            format!("the app has ended: {e}"),
-        ));
+        let ended = e.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32);
+        let what = if ended {
+            "the app has ended"
+        } else {
+            "whether the app still runs can't be told"
+        };
+        return Err(std::io::Error::new(e.kind(), format!("{what}: {e}")));
     }
     if left > 0 {
         return Err(std::io::Error::other(
@@ -8378,6 +8382,9 @@ mod tests {
         apps_end.write_all(b"x").unwrap();
         drop(apps_end);
         let full = hold_while_open(app.id(), monitors_end.as_handle());
+        // Not a pipe at all: nothing is known of the app, and nothing more is said.
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let unknown = hold_while_open(app.id(), file.as_handle());
         app.kill().unwrap();
         app.wait().unwrap();
         assert!(open.is_ok(), "{open:?}");
@@ -8385,6 +8392,9 @@ mod tests {
         assert!(why.contains("the app has ended"), "{why}");
         let why = full.expect_err("held with no proof").to_string();
         assert!(why.contains("isn't empty"), "{why}");
+        let why = unknown.expect_err("held with no pipe").to_string();
+        assert!(why.contains("can't be told"), "{why}");
+        assert!(!why.contains("has ended"), "{why}");
     }
 
     /// When the process open as `h` started, in Windows' file time (100 ns units).
