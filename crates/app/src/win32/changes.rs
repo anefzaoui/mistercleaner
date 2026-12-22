@@ -2298,11 +2298,15 @@ enum Helper {
     /// Windows wasn't asked (cancelled before, the app gone, or no turn: an earlier point may not
     /// be finished): `restore-point not-asked`.
     NotAsked,
+    /// After its answer, the app gone or waiting no longer: the point is there, and stays:
+    /// `restore-point listed <sequence>`.
+    Listed(i64),
     /// After its answer: a cancelled point, finished and removed: `restore-point removed
     /// <sequence>`.
     Removed(i64),
     /// After its answer: a cancelled point it couldn't remove (Windows' status), or left alone (0: it
-    /// isn't its own, or an older one is gone): `restore-point left <sequence> status <status>`.
+    /// isn't its own, or an older one is gone), or one that never showed (0): `restore-point left
+    /// <sequence> status <status>`.
     Left { sequence: i64, status: u32 },
 }
 
@@ -2317,6 +2321,7 @@ impl Helper {
             }
             Helper::Asking => "restore-point asking".to_owned(),
             Helper::NotAsked => "restore-point not-asked".to_owned(),
+            Helper::Listed(sequence) => format!("restore-point listed {sequence}"),
             Helper::Removed(sequence) => format!("restore-point removed {sequence}"),
             Helper::Left { sequence, status } => {
                 format!("restore-point left {sequence} status {status}")
@@ -2340,6 +2345,9 @@ impl Helper {
             ["restore-point", "missing"] => Some(Helper::Missing),
             ["restore-point", "asking"] => Some(Helper::Asking),
             ["restore-point", "not-asked"] => Some(Helper::NotAsked),
+            ["restore-point", "listed", sequence] if number(sequence) => {
+                sequence.parse().ok().map(Helper::Listed)
+            }
             ["restore-point", "removed", sequence] if number(sequence) => {
                 sequence.parse().ok().map(Helper::Removed)
             }
@@ -2499,15 +2507,15 @@ impl cancel::Windows for SystemRestore {
 /// whole command line `args`): its answer on standard output (see [`Helper`]); exit code 0 when a
 /// point was begun and ended, 1 when not, 2 for a command line it doesn't take.
 ///
-/// After a point is begun and ended the helper stays until its standard input is closed (at
-/// most [`HELPER_LINGER`]): System Restore finishes the point's snapshot after
-/// `END_SYSTEM_CHANGE` returns, on behalf of the process that asked, and drops it if that
-/// process has ended (Windows 10 logs "QueryFullProcessImageNameW ... The handle is invalid"
-/// from VSS and lists no point). The app closes it once the point is listed or given up on, or
-/// cancels on it: the point is then finished and removed, and that said on a last line
-/// ([`cancel`]). Once the app has said either, or is gone, the helper has [`GIVEN_UP`] left:
-/// however Windows hangs, it ends then (exit code 3) and with it its turn and its hold on the
-/// program's file.
+/// System Restore finishes a point's snapshot after `END_SYSTEM_CHANGE` returns, on behalf of the
+/// process that asked, and drops it if that process has ended (Windows 10 logs
+/// "QueryFullProcessImageNameW ... The handle is invalid" from VSS and lists no point); it may
+/// have deleted the oldest point to make room by then. So the helper stays after its answer until
+/// the app says that the point is listed. When the app cancels, waits no longer, or is gone, the
+/// helper looks at the list itself and stays until the point is there; a cancelled one is then
+/// removed, any other kept, and that said on a last line ([`cancel`]). From the app's word on, or
+/// its end, the helper has [`GIVEN_UP`] left: however Windows hangs, it ends then (exit code 3) and
+/// with it its turn and its hold on the program's file.
 pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
     use std::io::Write;
     let text = match args {
@@ -2543,14 +2551,13 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
     std::process::ExitCode::from(code)
 }
 
-/// How long the helper stays at most after its point is ended, waiting to be let go: longer than
-/// the app looks for the point ([`RESTORE_POINT_LISTED`]), or Windows would drop it meanwhile.
+/// How long the helper waits at most for the app's word after its point is ended: longer than the
+/// app looks for the point ([`RESTORE_POINT_LISTED`]). An app that says nothing for longer hangs:
+/// the helper then goes on as if it were gone.
 const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-/// How long the helper looks for a cancelled point in the list, to remove it: many times what one
-/// took on the slowest test machine. One that never shows (Windows gave its snapshot up, as it
-/// does when its storage can't grow in time) must not keep the next helper waiting: this one ends,
-/// and Windows drops what isn't whole.
+/// How long the helper looks for a point that Windows said it couldn't finish: it may be there all
+/// the same, but the next helper mustn't be kept waiting for nothing.
 const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 /// How long the older points have to be still there beside a cancelled one before it is removed:
@@ -2562,26 +2569,29 @@ const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
 /// test machine took nine minutes once (Windows 10); the rest is room for slower ones.
 const MAKING: std::time::Duration = std::time::Duration::from_secs(12 * 60);
 
+/// How long a finished point may take until it is in the list, wherever a limit has to leave room
+/// for it. In the test machines it was 79 seconds at most, and 132 until it was settled and removed.
+const SHOWN: std::time::Duration = std::time::Duration::from_secs(150);
+
 /// How long a helper has left once it was told to give its point up, or let go, or the app is
-/// gone: for Windows to finish the point ([`MAKING`]), then to find and remove it. Then it ends
-/// whatever Windows does: Windows drops a point that isn't whole. That must not come too early: the
-/// unfinished point may have cost the last older one, and then none is left.
+/// gone: for Windows to finish the point ([`MAKING`]), then to find it, and remove a cancelled one.
+/// Then it ends whatever Windows does: Windows drops a point that isn't whole. That must not come
+/// too early: the unfinished point may have cost the last older one, and then none is left.
 const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 // Finding the point, the last read of the list included, leaves Windows its time to finish it.
 const _: () = assert!(
     GIVEN_UP.as_secs()
-        >= REMOVED_WITHIN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs() + MAKING.as_secs()
+        >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs()
 );
 
-/// How long a helper waits for its turn, while an earlier one finishes (a cancelled point being
-/// made, then removed) before it gives its own up. When reads of the list are slow too, an earlier
-/// one may take longer, up to [`GIVEN_UP`]: this one then says that it isn't finished, and Windows
-/// isn't asked.
-const TURN: std::time::Duration = std::time::Duration::from_secs(14 * 60);
+/// How long a helper waits for its turn, while an earlier one finishes (a point nobody waits for
+/// being made, then a cancelled one removed) before it gives its own up. An earlier one may take
+/// longer, up to [`GIVEN_UP`]: this one then says that it isn't finished, and Windows isn't asked.
+const TURN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
-// An earlier point is made, listed (79 seconds at most in the test machines) and settled.
-const _: () = assert!(TURN.as_secs() >= MAKING.as_secs() + 90 + SETTLED.as_secs());
+// An earlier point is made, listed, settled and removed.
+const _: () = assert!(TURN.as_secs() >= MAKING.as_secs() + SHOWN.as_secs() + SETTLED.as_secs());
 
 /// Between two looks at System Restore's list.
 const PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -2594,13 +2604,15 @@ const HELPER_TIME: std::time::Duration = std::time::Duration::from_secs(30 * 60)
 const _: () =
     assert!(HELPER_TIME.as_secs() >= TURN.as_secs() + SLOW_READ.as_secs() + MAKING.as_secs());
 
-/// A helper that answered and may still be finishing its point: let go (its standard input
-/// closed) and waited for when dropped; killed if it doesn't end soon after. A cancelled one is
-/// neither: it finishes on its own ([`cancel`]).
+/// A helper that runs. Dropped, it is let go (its standard input closed): it finishes a point that
+/// Windows is making, with nobody waiting ([`cancel`]). It is never ended from here: Windows would
+/// drop that point, which may have cost the last older one.
 struct HelperRun {
     process: OwnedHandle,
+    /// None once it was told to give its point up.
     input: Option<std::fs::File>,
-    cancelled: bool,
+    /// Its point is listed, or Windows is making none: it is told so, and ends at once.
+    done: bool,
 }
 
 impl HelperRun {
@@ -2609,27 +2621,23 @@ impl HelperRun {
     fn cancel(&mut self, before: &[Point]) -> bool {
         use std::io::Write;
         let line = cancel::cancel_line(before);
-        self.cancelled = self
-            .input
+        self.input
             .take()
-            .is_some_and(|mut input| input.write_all(line.as_bytes()).is_ok());
-        self.cancelled
+            .is_some_and(|mut input| input.write_all(line.as_bytes()).is_ok())
     }
 }
 
 impl Drop for HelperRun {
     fn drop(&mut self) {
-        drop(self.input.take());
-        if self.cancelled {
+        use std::io::Write;
+        let Some(mut input) = self.input.take().filter(|_| self.done) else {
             return;
-        }
-        let started = std::time::Instant::now();
-        while !ended(&self.process, std::time::Duration::from_millis(100)) {
-            if started.elapsed() >= std::time::Duration::from_secs(30) {
-                kill(&self.process);
-                break;
-            }
-        }
+        };
+        // It may have ended by itself.
+        let _ = input.write_all(cancel::DONE.as_bytes());
+        drop(input);
+        // Its turn is free for the next one when this returns.
+        ended(&self.process, std::time::Duration::from_secs(30));
     }
 }
 
@@ -2640,13 +2648,6 @@ fn ended(process: &OwnedHandle, time: std::time::Duration) -> bool {
     // SAFETY: a live process handle.
     unsafe {
         WaitForSingleObject(process.as_raw_handle(), time.as_millis() as u32) == WAIT_OBJECT_0
-    }
-}
-
-fn kill(process: &OwnedHandle) {
-    // SAFETY: a live process handle.
-    unsafe {
-        windows_sys::Win32::System::Threading::TerminateProcess(process.as_raw_handle(), 1);
     }
 }
 
@@ -2697,8 +2698,8 @@ fn piped(mut command: std::process::Command) -> SysResult<Started> {
     })
 }
 
-/// The helper `started`, its lines read as soon as they are written and parsed strictly. Killed if
-/// it doesn't answer within `time`, told to give up when `progress` is cancelled
+/// The helper `started`, its lines read as soon as they are written and parsed strictly. Let go
+/// if it doesn't answer within `time`, told to give up when `progress` is cancelled
 /// ([`cancel::await_answer`]). The run is returned with the answer: the helper stays until it is
 /// dropped.
 fn ask_helper(
@@ -2713,7 +2714,7 @@ fn ask_helper(
         input,
         said,
     } = started;
-    // What it says after its answer (a cancelled point's end) has nobody waiting: logged.
+    // What it says once nobody waits (what became of the point) is logged.
     let (send, lines) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in std::io::BufReader::new(said.take(4096)).lines() {
@@ -2722,7 +2723,7 @@ fn ask_helper(
                 && let Some(said) = Helper::parse(&unheard.0)
             {
                 tracing::info!(
-                    "restore point: cancelled; the helper said \"{}\"",
+                    "restore point: the helper said \"{}\" with nobody waiting",
                     said.line()
                 );
             }
@@ -2731,11 +2732,10 @@ fn ask_helper(
     let mut run = HelperRun {
         process,
         input: Some(input),
-        cancelled: false,
+        done: false,
     };
     let answer = cancel::await_answer(&lines, before, time, progress, || run.cancel(before));
     let Some(answer) = answer else {
-        kill(&run.process);
         return Err(SysError::new(
             ErrorKind::Other,
             "the restore point helper didn't answer in time",
@@ -3480,8 +3480,8 @@ fn asked_for(
         return gone(CancelledPoint::NotAsked);
     }
     let before = before?;
-    // The helper stays while its point is looked for (see `restore_point_main`): `run` is
-    // let go when this returns.
+    // The helper stays while its point is looked for (see `restore_point_main`), and longer when
+    // this returns without it.
     let started = std::time::Instant::now();
     let asked = start()
         .map_err(NoRestorePoint::from)
@@ -3499,6 +3499,8 @@ fn asked_for(
         Err(NoRestorePoint::Cancelled(point)) => return gone(point),
         asked => asked?,
     };
+    // Otherwise it made none, and ends.
+    run.done = !matches!(answer, Helper::Begun { .. });
     let sequence = match answer {
         Helper::Missing => return Err(no_system_restore().into()),
         Helper::NotAsked if stop() => return gone(CancelledPoint::NotAsked),
@@ -3518,7 +3520,7 @@ fn asked_for(
             return Err(asked_error(ended, &what).into());
         }
         Helper::Begun { sequence, .. } => sequence,
-        Helper::Asking | Helper::Removed(_) | Helper::Left { .. } => {
+        Helper::Asking | Helper::Listed(_) | Helper::Removed(_) | Helper::Left { .. } => {
             return Err(SysError::new(
                 ErrorKind::Other,
                 "the restore point helper gave no answer it could be read by",
@@ -3551,9 +3553,12 @@ fn asked_for(
         reads.timed_out,
         reads.longest
     );
+    // Windows' daily limit: it answered with an older one's number.
+    let skipped = before.iter().any(|(b, _)| i64::from(*b) == sequence);
+    run.done = made.is_ok();
     if made.is_err() && stop() {
         let sequence_said = u64::try_from(sequence).ok();
-        return gone(if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
+        return gone(if skipped {
             CancelledPoint::NotMade
         } else if run.cancel(&before) {
             CancelledPoint::BeingMade {
@@ -3631,7 +3636,7 @@ fn listed_in_time(
     wait: std::time::Duration,
     mut pause: impl FnMut(),
 ) -> SysResult<RestorePoint> {
-    if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
+    if cancel::looks_older(before, sequence) {
         return Err(SysError::new(ErrorKind::Other, RESTORE_POINT_SKIPPED));
     }
     let new = |n: u32| i64::from(n) == sequence && !before.iter().any(|(b, _)| *b == n);

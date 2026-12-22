@@ -2,13 +2,14 @@
 //! sides: the app, which stops waiting, and its helper, which owns the point.
 //!
 //! `SRSetRestorePointW` can't be interrupted, and a helper that ends before the snapshot is whole
-//! leaves Windows to clean up. So a cancelled point is never cut: the helper finishes it as any
-//! other, waits until System Restore lists it (for a few minutes: one that never shows is left to
-//! Windows, which drops what isn't whole), then removes it whole (`SRRemoveRestorePoint`,
-//! which Microsoft documents for an operation the user cancelled). The app is told what is known
-//! at once and doesn't wait for that.
+//! leaves Windows to clean up: the point is dropped, and the oldest one may have been deleted for it.
+//! So once Windows is asked, no point is cut, whether it is cancelled, the app is closed or crashes,
+//! or it waits no longer: the helper stays until System Restore lists the point, or until its own
+//! time is over. Only a cancelled one is then removed, whole (`SRRemoveRestorePoint`, which
+//! Microsoft documents for an operation the user cancelled). The app is told what is known at once
+//! and doesn't wait for that.
 //!
-//! The app writes one line on the helper's standard input: `cancel` and the numbers of the points
+//! To cancel, the app writes one line on the helper's standard input: `cancel` and the numbers of the points
 //! listed before this one was asked for. Within its daily limit Windows answers with the number of
 //! an older point, somebody's way back: the helper never removes a number from that line, nor one
 //! it saw itself right before it asked Windows, nor a point listed with another description. When
@@ -49,6 +50,9 @@ pub(super) fn cancel_line(before: &[Point]) -> String {
     line.push('\n');
     line
 }
+
+/// The line that ends the helper at once: its point is listed, or Windows is making none.
+pub(super) const DONE: &str = "done\n";
 
 /// The helper's answer, waited for up to `time`. Cancelled meanwhile (`progress`), `cancel` tells
 /// the helper (false: it couldn't be told), and what is known of the point is the answer,
@@ -125,10 +129,19 @@ fn became(answer: Helper, before: &[Point]) -> CancelledPoint {
         Helper::Begun { sequence, .. } => CancelledPoint::Unknown {
             sequence: u64::try_from(sequence).ok(),
         },
-        Helper::Asking | Helper::Removed(_) | Helper::Left { .. } => {
+        Helper::Asking | Helper::Listed(_) | Helper::Removed(_) | Helper::Left { .. } => {
             CancelledPoint::Unknown { sequence: None }
         }
     }
+}
+
+/// Whether `sequence`, which Windows answered with, is most likely no new point's: within its daily
+/// limit Windows makes none, reports success and gives an older one's number. Numbers grow, so one
+/// up to the newest of the `points` there were before is an older one's, even if it isn't listed
+/// any more. For the app, which then waits no longer; the helper goes by the list alone
+/// ([`finish`]), as a new point must never pass for an old one there.
+pub(super) fn looks_older(points: &[Point], sequence: i64) -> bool {
+    points.iter().any(|(n, _)| i64::from(*n) >= sequence)
 }
 
 fn listed(points: &[Point], sequence: i64) -> bool {
@@ -142,8 +155,11 @@ fn listed(points: &[Point], sequence: i64) -> bool {
 pub(super) enum Told {
     /// Give the point up; the numbers of the points there were before it.
     Cancel(Vec<i64>),
-    /// The app is done with the helper, or gone (its end of the pipe is closed). Before Windows is
-    /// asked, that is a Cancel too: nobody wants the point any more.
+    /// The point is listed, or there is none: nothing is left to stay for.
+    Done,
+    /// The app waits no longer, or is gone (its end of the pipe is closed). Before Windows is
+    /// asked, that is a Cancel too: nobody wants the point any more. After it, the point is
+    /// finished, and kept.
     LetGo,
 }
 
@@ -155,6 +171,9 @@ pub(super) fn told(input: impl Read) -> Told {
         .is_err()
     {
         return Told::LetGo;
+    }
+    if line == DONE {
+        return Told::Done;
     }
     let Some(numbers) = line
         .strip_suffix('\n')
@@ -261,7 +280,7 @@ pub(super) struct Limits {
     pub(super) turn: Duration,
     /// For the app's word, its point ended.
     pub(super) linger: Duration,
-    /// For its point in the list.
+    /// For its point in the list, when Windows says it couldn't finish it.
     pub(super) wait: Duration,
     /// For everything, once nobody waits for the point: its own end.
     pub(super) given_up: Duration,
@@ -300,26 +319,30 @@ pub(super) fn help(
     let Helper::Begun { sequence, ended } = answer else {
         return 1;
     };
-    // One Windows didn't finish isn't waited over, only given up if the app has said so.
-    let wait = if ended == 0 {
-        limits.linger
-    } else {
-        Duration::ZERO
+    let before = match orders.wait(limits.linger) {
+        Some(Told::Done) => return u8::from(ended != 0),
+        Some(Told::Cancel(before)) => Some(before),
+        // Nobody cancelled it: it is finished, and kept.
+        Some(Told::LetGo) | None => None,
     };
-    if let Some(Told::Cancel(before)) = orders.wait(wait) {
-        say(remove_when_made(
-            sequence,
-            text,
-            &Older { before, seen },
-            || windows.list(&|| false),
-            |number| windows.remove(number),
-            Looks {
-                wait: limits.wait,
-                settle: limits.settle,
+    say(finish(
+        sequence,
+        text,
+        &Older { before, seen },
+        || windows.list(&|| false),
+        |number| windows.remove(number),
+        Looks {
+            // One Windows is making is stayed for to this helper's own end; one it says it
+            // couldn't finish, not for long.
+            wait: if ended == 0 {
+                limits.given_up
+            } else {
+                limits.wait
             },
-            || std::thread::sleep(limits.pause),
-        ));
-    }
+            settle: limits.settle,
+        },
+        || std::thread::sleep(limits.pause),
+    ));
     u8::from(ended != 0)
 }
 
@@ -334,20 +357,19 @@ pub(super) fn end_after(time: Duration) {
 
 /// The points there were before the helper's own.
 pub(super) struct Older {
-    /// In the app's list.
-    pub(super) before: Vec<i64>,
+    /// In the app's list, which comes with a Cancel; none: nobody cancelled.
+    pub(super) before: Option<Vec<i64>>,
     /// Seen by the helper itself right before it asked Windows; none when it couldn't see.
     pub(super) seen: Option<Vec<i64>>,
 }
 
 impl Older {
-    /// Whether `sequence` may be one of them.
-    fn may_hold(&self, sequence: i64) -> bool {
-        self.before.contains(&sequence)
-            || self
-                .seen
-                .as_ref()
-                .is_none_or(|seen| seen.contains(&sequence))
+    /// Whether `sequence` is known to be one of them.
+    fn hold(&self, sequence: i64) -> bool {
+        [&self.before, &self.seen]
+            .into_iter()
+            .flatten()
+            .any(|points| points.contains(&sequence))
     }
 
     /// Whether every point the helper saw is still in `points`.
@@ -358,22 +380,30 @@ impl Older {
     }
 }
 
-/// How long a cancelled point is looked for in the list (`wait`), and how long the older points
-/// have to be still there beside it before it is removed (`settle`): Windows may delete one to make
-/// room only after the new one shows.
+/// How long a point is looked for in the list (`wait`), and how long the older points have to be
+/// still there beside a cancelled one before it is removed (`settle`): Windows may delete one to
+/// make room only after the new one shows.
 #[derive(Clone, Copy)]
 pub(super) struct Looks {
     pub(super) wait: Duration,
     pub(super) settle: Duration,
 }
 
-/// The cancelled point `sequence`, made for `text`, removed (`remove`: Windows' status) once
-/// System Restore lists it (`list`, `pause` between two looks) and every point the helper saw is
-/// still there beside it, also after the settling time. Left alone when one of those is gone (this
-/// one took its room, and is the way back that is left), when it isn't this helper's own (it may be
-/// one of the `older` ones, or has another description), and when it doesn't show in time. The
-/// status of one left without asking Windows is 0.
-pub(super) fn remove_when_made(
+/// Stays until System Restore lists the point `sequence`, made for `text` (`list`, `pause` between
+/// two looks): Windows drops a point whose helper ends before it is whole, and may have deleted an
+/// older one for it by then. A list that can't be read says nothing of the point, whatever the
+/// reason: it is looked at again.
+///
+/// Within its daily limit Windows makes none and answers with an older one's number: that one is
+/// listed, so the first look ends it. The list as it was before isn't enough to say so: were
+/// Windows to number anew, a point being made could have a number from it.
+///
+/// Then a cancelled one is removed (`remove`: Windows' status), once every point the helper saw is
+/// still there beside it, also after the settling time. It is left alone when nobody cancelled it,
+/// when one of those is gone (this one took its room, and is the way back that is left), when it
+/// isn't this helper's own (it is one of the `older` ones, or may be, or has another description),
+/// and when it doesn't show in time. The status of one left without asking Windows is 0.
+pub(super) fn finish(
     sequence: i64,
     text: &str,
     older: &Older,
@@ -383,9 +413,10 @@ pub(super) fn remove_when_made(
     mut pause: impl FnMut(),
 ) -> Helper {
     let left = |status| Helper::Left { sequence, status };
-    if older.may_hold(sequence) {
-        return left(0);
-    }
+    let kept = || match older.before {
+        Some(_) => left(0),
+        None => Helper::Listed(sequence),
+    };
     let started = Instant::now();
     let mut shows: Option<Instant> = None;
     loop {
@@ -393,26 +424,26 @@ pub(super) fn remove_when_made(
         // the older points have lasted. So the settling time runs from the end of the first look
         // that shows the point to the start of the one that decides.
         let asked = Instant::now();
-        match list() {
-            Ok(points) => {
-                let own = points.iter().find(|(n, _)| i64::from(*n) == sequence);
-                if let Some((number, listed)) = own {
-                    if listed != text || !older.all_in(&points) {
-                        return left(0);
-                    }
-                    let since = *shows.get_or_insert_with(Instant::now);
-                    if asked.saturating_duration_since(since) >= looks.settle {
-                        return match remove(*number) {
-                            0 => Helper::Removed(sequence),
-                            status => left(status),
-                        };
-                    }
-                } else {
-                    shows = None;
+        if let Ok(points) = list() {
+            let own = points.iter().find(|(n, _)| i64::from(*n) == sequence);
+            if let Some((number, listed)) = own {
+                if older.before.is_none()
+                    || older.hold(sequence)
+                    || listed != text
+                    || !older.all_in(&points)
+                {
+                    return kept();
                 }
+                let since = *shows.get_or_insert_with(Instant::now);
+                if asked.saturating_duration_since(since) >= looks.settle {
+                    return match remove(*number) {
+                        0 => Helper::Removed(sequence),
+                        status => left(status),
+                    };
+                }
+            } else {
+                shows = None;
             }
-            Err(WmiError::TimedOut) => {}
-            Err(_) => return left(0),
         }
         let most = match shows {
             Some(_) => looks.wait + looks.settle,
