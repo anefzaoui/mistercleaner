@@ -39,7 +39,7 @@ A search covers all 13 pages, and a filter shows what applies to this PC. There 
 | Tools > Startup | Programs that start with Windows; other makers' services, tasks and right-click entries | Windows' own: Debloat > Services and tasks, and File Explorer |
 | Tools > Software Updater | Updating installed programs; it installs no new ones | |
 | Tools > Repair (a new page) | Repairing Windows' files, resetting Windows Update, resetting the network | |
-| Tools > Windows Update (proposed in [#80](https://github.com/anefzaoui/mistercleaner/issues/80)) | Listing, installing and hiding updates | Pause, restarts and the driver policy: Debloat > Update settings |
+| Tools > Windows Update (proposed in [#80](https://github.com/anefzaoui/mistercleaner/issues/80)) | Listing and installing updates, and hiding driver and optional ones | Pause, restarts and the driver policy: Debloat > Update settings |
 | Options > Privacy | Mister Cleaner's own privacy | Windows' privacy: Debloat > Privacy |
 | Options > Settings | Presets, profile files, the command line | |
 | Health Check | Finding harmful tweaks and protections that are off, and offering to repair them | Privacy settings: Debloat > Privacy |

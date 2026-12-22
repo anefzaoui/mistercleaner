@@ -38,7 +38,7 @@ isn't affiliated with any of them.
 | Remote Access | Windows components, which holds OpenSSH Server |
 | PowerShell Profile | Not offered |
 | Legacy Windows Panels | Not offered: they only open Windows' own pages |
-| Updates | Update settings. Turning updates off, or delaying security updates as its Recommended choice does, is not offered |
+| Updates | Update settings, which can turn off only their daily automatic installation, with a warning. Turning updates off altogether, or its Recommended choice's fixed delay of security updates, is not offered |
 | Win11ISO | Not offered |
 
 ## Win11Debloat
