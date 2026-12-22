@@ -118,16 +118,7 @@ APC PowerChute Personal Edition
 ASAP Utilities
 ASCOMP Cleaning Suite
 ASUS
-ASUS Dial & Control Panel
-ASUS Expert Site Manager
-ASUS ExpertWidget
 ASUS GlideX
-ASUS Keyboard Hotkeys
-ASUS ProArt Creator Hub
-ASUS Quick Launch
-ASUS ROG GameVisual
-ASUS TUF Aura Core
-ASUS USB Charger Plus
 ASUS Windows Mixed Reality Headset
 ASUS eSupport
 AV Stumpfl Wings Platinum
@@ -366,7 +357,6 @@ Arasan Chess
 Arc Storage Quota Manager
 ArcGIS ArcMap
 Arcane Worlds
-Arduino LLC Arduino IDE
 Ares
 Argus Monitor
 Artifex GSview
@@ -636,8 +626,6 @@ Cameyo
 Camtasia
 Canon
 Canon Digital Photo Professional 4
-Canon PRINT
-Canon Print Assistant
 Canon Zoom Browser
 Caphyon
 Caprine
@@ -916,16 +904,8 @@ Defense Grid: The Awakening
 Defraggler
 Delfix
 Dell
-Dell Customer Connect
-Dell Digital Delivery
-Dell Help & Support
 Dell Installation Files
-Dell Mobile Connect
-Dell My Dell
 Dell PC Doctor
-Dell Power Manager
-Dell PremierColor
-Dell Product Registration
 Dell Stage Suite
 Dell SupportAssist
 Dell Update
@@ -1361,7 +1341,6 @@ HP
 HP Display Center
 HP Drive Key Boot Utility
 HP Guide
-HP HyperX NGENUITY
 HP Installation Files
 HP Jumpstart
 HP MediaSmart Photo
@@ -1496,7 +1475,6 @@ Intel Graphics Driver
 Intel Processor Diagnostic Tool
 Intel System Usage Report Service
 Intel Thunderbolt Control Center
-Intel Unison
 Intel Wireless Wi-Fi Drivers
 Inter-Tel Device
 Internet Business Promoter
@@ -1647,7 +1625,6 @@ LockHunter
 LogMeIn Hamachi
 Logitech ASTRO C40 TR Configuration Software
 Logitech Alert Commander
-Logitech Astro Command Center
 Logitech Capture
 Logitech Firmware Update Tool
 Logitech G HUB
@@ -2370,16 +2347,6 @@ Safe Watch
 Sage ACT!
 Sage Simply Accounting
 SageThumbs
-Samsung Air Command
-Samsung Bixby
-Samsung Cloud
-Samsung Device Care
-Samsung Display Manager
-Samsung Find
-Samsung Flow
-Samsung Galaxy Book Settings
-Samsung Galaxy Book Smart Switch
-Samsung Galaxy Buds
 Samsung Gallery
 Samsung Game Link
 Samsung HMD Odyssey Control
@@ -2388,25 +2355,15 @@ Samsung HMD Odyssey Home
 Samsung Internet Storage Quota Manager
 Samsung Kies
 Samsung Knox Matrix
-Samsung Link Sharing
 Samsung Live Wallpaper
 Samsung MSSCS
 Samsung Magician
 Samsung Notes
 Samsung Odyssey 3D Hub
-Samsung PENUP
-Samsung Parental Controls
-Samsung Pass
-Samsung Phone
 Samsung Printer Experience
-Samsung Private Share
 Samsung Quick Search
-Samsung Quick Share
-Samsung Recovery
 Samsung Screen Recorder
 Samsung Search
-Samsung Second Screen
-Samsung Settings
 Samsung Smart Switch
 Samsung Software Upgrade Assistant
 Samsung Studio

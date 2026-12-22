@@ -316,6 +316,15 @@ d21573abb65ea557 winapp2/ALZip
 74f58fc48c6c190a winapp2/AOL Shield Web Browsing Cookies
 8d49285fd55928f8 winapp2/AOL Shield Web Browsing Session
 782843ff2115a099 winapp2/AOL Shield Web Storage
+104ed133c1d42b3c winapp2/ASUS Dial & Control Panel
+f2b98ba97fce620d winapp2/ASUS Expert Site Manager
+a0ae3a8a16b5e6c8 winapp2/ASUS ExpertWidget
+968c057fb8fbbaa0 winapp2/ASUS Keyboard Hotkeys
+bf3ba1581fcbec26 winapp2/ASUS ProArt Creator Hub
+6a9d402974910416 winapp2/ASUS Quick Launch
+b2e24b6513c5506e winapp2/ASUS ROG GameVisual
+2e3aeaa9b593bab7 winapp2/ASUS TUF Aura Core
+65a940fac2965597 winapp2/ASUS USB Charger Plus
 e7bbeb0973e53c7d winapp2/AVG Secure Browser Autofill Data & Search Engine Preferences
 23c5b3859249d1d9 winapp2/AVG Secure Browser Autoplay Preferences
 168a5e945c27ecea winapp2/AVG Secure Browser Bookmark Backups
@@ -385,6 +394,7 @@ da13a37901eb0d1a winapp2/Arc Security & Threat Detection
 9151954476a73f16 winapp2/Arc Web Browsing History
 fb666c62bbd7e931 winapp2/Arc Web Browsing Session
 72946c1e6ecea1c4 winapp2/Arc Web Storage
+70e8e84be9ab4e68 winapp2/Arduino LLC Arduino IDE
 889685f9eb5f29c4 winapp2/ArtisBrowser Telemetry
 8d9cd677c7b0720b winapp2/ArtisBrowser Web Browsing Cookies
 bbb7c99eeb9eeebc winapp2/ArtisBrowser Web Browsing Session
@@ -478,6 +488,8 @@ bffd9c296515980e winapp2/CCleaner Browser Saved Usernames & Passwords
 d4948e70b73cd035 winapp2/CCleaner Browser Web Browsing History
 33d285fe0184c799 winapp2/CCleaner Browser Web Browsing Session
 d2304a36a61df430 winapp2/CCleaner Browser Web Storage
+63462956af0d1231 winapp2/Canon PRINT
+76a6f9d63ef12b1c winapp2/Canon Print Assistant
 2c5ebe4c53119081 winapp2/Cent Browser Web Browsing Cookies
 fef28854558abb35 winapp2/Cent Browser Web Browsing Session
 9261ffd36f9d2c94 winapp2/Cent Browser Web Storage
@@ -541,6 +553,14 @@ fad6d9ae2df8a550 winapp2/CurseForge
 1461058de6445e78 winapp2/CutePDF Writer
 bc01840539168afd winapp2/DB Browser for SQLite
 4d01e29a1cb04444 winapp2/Deezer Desktop
+c0856bbfda975f3a winapp2/Dell Customer Connect
+49edb2c69ee150e7 winapp2/Dell Digital Delivery
+5778304ea37377de winapp2/Dell Help & Support
+910caf0a2cabb90a winapp2/Dell Mobile Connect
+3f9b42e78bbefad8 winapp2/Dell My Dell
+505b9523bd71cbaf winapp2/Dell Power Manager
+45425b8d4cbe74ba winapp2/Dell PremierColor
+01324f7e79c61f1f winapp2/Dell Product Registration
 a3a6b193d4de1e0d winapp2/Discord
 4cf5f9d8605f1795 winapp2/DjVuReader
 fab32949ba850ae8 winapp2/Dropbox
@@ -629,6 +649,7 @@ c95c8a490865567e winapp2/Google Chrome Web Browsing Session
 210ee83cabf12a75 winapp2/Google Updater
 4e67198bba468bb5 winapp2/Grammarly
 d8d473bfe70c0355 winapp2/Greenshot
+4cba49247cd1a0ca winapp2/HP HyperX NGENUITY
 305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
 cfb65fc7a012c14e winapp2/HandBrake
 a51d66bb49c9ebaa winapp2/Helium Web Browsing Cookies
@@ -652,6 +673,7 @@ d220e34f6bba1224 winapp2/Imo Messenger
 ceb16fb46649360a winapp2/Intel Graphics Software
 3f01e70a991c8c53 winapp2/Intel NPU Driver
 c067ef90642f63c2 winapp2/Intel Shader Cache
+1ce936b411fc4c3c winapp2/Intel Unison
 71bc3cb465358fea winapp2/Intel Update Manager
 57fc40a2d3443cb9 winapp2/Iridium Web Browsing Cookies
 5f6463d76ce70f42 winapp2/Iridium Web Browsing Session
@@ -688,6 +710,7 @@ c0e33d480ea43dbe winapp2/LibreWolf Web Browsing Session Backups
 1842d541511f7f87 winapp2/LibreWolf Web Storage
 cf345a3877e9c3a9 winapp2/LibreWolf Website Permissions
 6386b89da927f330 winapp2/LightShot
+6e7338e72c640ba7 winapp2/Logitech Astro Command Center
 7c82adc61608a340 winapp2/Lunascape Phoebe Web Storage
 ae3c6dee3cff12c6 winapp2/MEGAsync
 f38ffb326f8761e6 winapp2/MKVToolNix GUI
@@ -944,6 +967,16 @@ f124a87f442779ba winapp2/Riot Vanguard
 62b8a7e6244c988b winapp2/Rockstar Games Launcher
 1e1e23e174e77cfe winapp2/SMPlayer
 57f1b93d4e717cac winapp2/Samsung Account
+cc861bc6c5402e88 winapp2/Samsung Air Command
+af01e40172fd598e winapp2/Samsung Bixby
+eb1d5b08c36dd050 winapp2/Samsung Cloud
+05f8df709687de08 winapp2/Samsung Device Care
+65dc36156c9d0b33 winapp2/Samsung Display Manager
+6132f1c3d038de70 winapp2/Samsung Find
+4eb2ecf618553854 winapp2/Samsung Flow
+3b902fe1744b0627 winapp2/Samsung Galaxy Book Settings
+51db785126a84718 winapp2/Samsung Galaxy Book Smart Switch
+25dfa37ca363a05b winapp2/Samsung Galaxy Buds
 53cfde67fddba99b winapp2/Samsung Internet Autofill Data & Search Engine Preferences
 cf2b67c37e8a7610 winapp2/Samsung Internet Autoplay Preferences
 92660a55f5185573 winapp2/Samsung Internet Bookmark Backups
@@ -965,7 +998,17 @@ f562d4705c91d9a7 winapp2/Samsung Internet Web Browsing Cookies
 8d62b7a556f40d37 winapp2/Samsung Internet Web Browsing History
 d072b63d27bbb926 winapp2/Samsung Internet Web Browsing Session
 a35243514b8d28be winapp2/Samsung Internet Web Storage
+1bc2227395930658 winapp2/Samsung Link Sharing
 f23292b2bffb1283 winapp2/Samsung Live Message
+de936899e500c220 winapp2/Samsung PENUP
+c942999f7a069736 winapp2/Samsung Parental Controls
+cb94582f44a3ef2a winapp2/Samsung Pass
+22b01a01d99d678d winapp2/Samsung Phone
+5223615feb258a1c winapp2/Samsung Private Share
+cef1eb6441445de9 winapp2/Samsung Quick Share
+bb149c3d4fc563e9 winapp2/Samsung Recovery
+080d8348da143d98 winapp2/Samsung Second Screen
+f63656d188ebeb01 winapp2/Samsung Settings
 1b400b229039389d winapp2/Samsung SmartThings
 71f5df8ddc79ad7c winapp2/SeaMonkey Telemetry
 a1b50ca219a0e97e winapp2/SeaMonkey Web Browsing Cookies
