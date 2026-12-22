@@ -815,6 +815,7 @@ fn the_summary_shows_each_items_live_values() {
             file_system: "NTFS".into(),
             total: 500 * GB,
             free: 200 * GB,
+            missing: None,
         }],
         loads: vec![("0,0".into(), 50.0), ("0,1".into(), 30.0)],
         load: Some(25.0),

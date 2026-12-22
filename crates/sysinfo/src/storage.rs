@@ -406,6 +406,8 @@ pub trait StorageProbe: Clone + Send + 'static {
     /// Each drive's work since the last call (empty on the first), from Windows' counters; none
     /// when it has none.
     fn activity(&self) -> Option<Vec<Activity>>;
+    /// A line about one question, for the log: no path, name, serial number or label in it.
+    fn log(&self, _line: &str) {}
 }
 
 /// What a drive said when it was read.
@@ -497,6 +499,7 @@ impl Snapshot {
                 file_system: info.map(|i| i.file_system.clone()).unwrap_or_default(),
                 total: space.total,
                 free: space.free,
+                missing: None,
             }));
         }
         out.sort_by(|a, b| a.letter.cmp(&b.letter));

@@ -108,6 +108,8 @@ pub struct Volume {
     pub file_system: String,
     pub total: u64,
     pub free: u64,
+    /// Why there is no space to show; the rest is unknown too then.
+    pub missing: Option<crate::storage::Why>,
 }
 
 /// A graphics adapter's live values (Windows 10 on; its temperature from Windows 10 1803 on,
