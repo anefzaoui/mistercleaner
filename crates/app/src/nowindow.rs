@@ -46,13 +46,13 @@ pub struct Up(Rc<Cell<bool>>);
 
 impl Up {
     /// The window is made: a panic from now on is a crash, reported as one.
-    pub fn is_up(self) {
+    pub fn made(self) {
         self.0.set(true);
         crate::caught::let_go();
     }
 }
 
-/// Run the window (`run`, `eframe::run_native`) until it closes. A panic before [`Up::is_up`] is
+/// Run the window (`run`, `eframe::run_native`) until it closes. A panic before [`Up::made`] is
 /// caught, so it leaves no crash report: the message says it now, and the next start has nothing
 /// to add. A later one goes on as it came.
 pub fn open(run: impl FnOnce(Up) -> eframe::Result) -> Result<(), NoWindow> {
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(open(|_| Ok(())), Ok(()));
         assert_eq!(
             open(|up| {
-                up.is_up();
+                up.made();
                 Ok(())
             }),
             Ok(())
@@ -318,7 +318,7 @@ mod tests {
         let marked = Cell::new(true);
         let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             open(|up| {
-                up.is_up();
+                up.made();
                 marked.set(crate::caught::catching());
                 panic!("nowindow test: a crash on purpose")
             })

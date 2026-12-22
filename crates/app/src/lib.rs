@@ -309,7 +309,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             let mut app = app::App::new(start, choice);
             app.crash_report = report;
             let shell = instance::Shell::new(app, inbox);
-            up.is_up();
+            up.made();
             Ok(Box::new(shell))
         });
         eframe::run_native("Mister Cleaner", options, create)
