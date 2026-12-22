@@ -60,9 +60,12 @@
 //!   visit. ([`Distrust`]: written down before the drive is opened.) The performance counters,
 //!   which ask every drive, are read only while no other question is out, and stop with the
 //!   first failure.
-//! - A drive that was unplugged takes nothing else along: its volumes, while Windows still lists
-//!   them, aren't asked, and are looked for again only once a new drive came. A volume that turns
-//!   out to be gone while its drives are being looked for is no drive's failure.
+//! - A drive that was unplugged doesn't stop the others from being read: its volumes, while
+//!   Windows still lists them, aren't asked, and are looked for again only once a new drive came.
+//!   One that is asked just as it goes says "gone": it has failed until the next list, where it
+//!   is missing. One that says so and is still listed stays failed, and so does one that comes
+//!   back under the same path. A volume that turns out to be gone while its drives are being
+//!   looked for is no drive's failure.
 //! - A drive Windows has put to sleep is asked only for what its driver remembers. A spinning
 //!   drive's temperature is read again only once it has worked since the last reading, so the
 //!   page never keeps one from going to sleep. (A drive that spun down on its own, without
