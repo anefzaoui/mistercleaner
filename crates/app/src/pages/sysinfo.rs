@@ -62,7 +62,7 @@ pub struct State {
     os_slow: Once<OsSlow>,
     /// Windows Update's times, on their own: its COM object can take long, and the rest of
     /// the slow facts don't wait for it.
-    os_updates: Once<Result<UpdateTimes, WmiError>>,
+    os_updates: Once<Result<UpdateTimes, WmiError>, 1>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
     once_in_pages: [u8; 5],
@@ -282,26 +282,47 @@ impl<T> Slot<T> {
 
 /// Facts read once per visit to System Info, on a thread of their own, the first time a page
 /// that shows them is drawn. Nothing runs before that, or after the facts arrive.
-struct Once<T> {
+///
+/// At most `MOST` threads read at a time: one stuck in Windows for good stays, and without a
+/// limit each visit would leave another one behind. One, for a call with no time limit of its
+/// own; two elsewhere, so a read that hung is read anew.
+struct Once<T, const MOST: u32 = 2> {
     slot: Arc<Mutex<Slot<T>>>,
+    /// Its threads. Locked after `slot`, never before it.
+    reads: Arc<Mutex<Reads>>,
 }
 
-impl<T> Default for Once<T> {
+/// The threads of a [`Once`].
+#[derive(Default)]
+struct Reads {
+    /// How many are reading now.
+    running: u32,
+    /// The number of the one started last.
+    newest: u64,
+}
+
+impl<T, const MOST: u32> Default for Once<T, MOST> {
     fn default() -> Self {
         Once {
             slot: Arc::new(Mutex::new(Slot::Idle)),
+            reads: Arc::default(),
         }
     }
 }
 
-impl<T: Send + Sync + 'static> Once<T> {
+impl<T: Send + Sync + 'static, const MOST: u32> Once<T, MOST> {
+    /// How many threads read now, stuck ones included.
+    fn running(&self) -> u32 {
+        self.reads.lock().unwrap_or_else(|e| e.into_inner()).running
+    }
+
     /// What has been read so far.
     fn now(&self) -> Slot<T> {
         self.slot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Starts reading `name` (for the log and the thread's name) with `read`, unless this visit
-    /// already did. A panic is caught as the crash reports know (caught.rs): logged, no report,
+    /// already did, or `MOST` threads still read. A panic is caught as the crash reports know (caught.rs): logged, no report,
     /// and the page says the facts couldn't be read.
     fn start(
         &self,
@@ -309,15 +330,18 @@ impl<T: Send + Sync + 'static> Once<T> {
         name: &'static str,
         read: impl FnOnce() -> T + Send + 'static,
     ) {
-        let started = Instant::now();
-        {
+        let number = {
             let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-            if !matches!(*s, Slot::Idle) {
+            let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+            if !matches!(*s, Slot::Idle) || reads.running >= MOST {
                 return;
             }
-            *s = Slot::Reading(started);
-        }
-        let slot = self.slot.clone();
+            *s = Slot::Reading(Instant::now());
+            reads.running += 1;
+            reads.newest += 1;
+            reads.newest
+        };
+        let (slot, reads) = (self.slot.clone(), self.reads.clone());
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name(format!("sysinfo-{}", name.replace(' ', "-")))
@@ -335,30 +359,42 @@ impl<T: Send + Sync + 'static> Once<T> {
                         Slot::Failed
                     }
                 };
-                // Only into the read it was started for: a read given up on (see `forget`)
-                // that answers late is dropped.
                 let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
-                if matches!(*s, Slot::Reading(t) if t == started) {
+                let mut r = reads.lock().unwrap_or_else(|e| e.into_inner());
+                r.running -= 1;
+                // The newest read's facts always count. Those of one given up on (see `forget`)
+                // that was only slow count until the newest has its own; its failure never does.
+                let newest = number == r.newest;
+                let counts = match (&got, &*s) {
+                    (Slot::Read(_), Slot::Reading(_) | Slot::Failed) => true,
+                    (Slot::Read(_), _) => newest,
+                    (_, Slot::Reading(_)) => newest,
+                    _ => false,
+                };
+                if counts {
                     *s = got;
                 }
-                drop(s);
+                drop((s, r));
                 ctx.request_repaint();
             });
         if let Err(e) = spawned {
             tracing::warn!("System Info couldn't start reading the {name}: {e}");
-            *self.slot.lock().unwrap_or_else(|e| e.into_inner()) = Slot::Failed;
+            let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            self.reads.lock().unwrap_or_else(|e| e.into_inner()).running -= 1;
+            *s = Slot::Failed;
         }
     }
 
     /// A new visit: facts read on the last one are read again when asked for. A read still
-    /// running carries on, unless it has gone past `limit`: then it is given up on (its thread
-    /// may still be stuck in Windows; its answer, if it comes, is dropped) and read anew, so
+    /// running carries on, unless it has gone past `limit`: then it is read anew beside it, so
     /// one call that hangs can't keep the page saying "didn't answer in time" until restart.
+    /// With `MOST` threads reading already, no other is started before one of them ends, and
+    /// the page goes on saying so until an answer comes.
     fn forget(&self, limit: Duration) {
         let mut s = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         let done = match *s {
             Slot::Read(_) | Slot::Failed => true,
-            Slot::Reading(since) => since.elapsed() > limit,
+            Slot::Reading(since) => since.elapsed() > limit && self.running() < MOST,
             Slot::Idle => false,
         };
         if done {
@@ -881,6 +917,119 @@ mod tests {
         release.send(()).expect("the stuck read waits");
         std::thread::sleep(Duration::from_millis(100));
         assert!(matches!(once.now(), Slot::Read(f) if *f == 2));
+    }
+
+    /// A read slow but still working isn't lost when the user comes back after its limit: its
+    /// answer shows as soon as it is there, though a new read was started meanwhile (#121).
+    #[test]
+    fn a_late_answer_shows_until_the_new_read_has_one() {
+        let once: Once<u32> = Once::default();
+        let ctx = egui::Context::default();
+        let (slow, on_slow) = std::sync::mpsc::channel::<()>();
+        let (fresh, on_fresh) = std::sync::mpsc::channel::<()>();
+        once.start(&ctx, "slow", move || {
+            let _ = on_slow.recv();
+            1
+        });
+        past_the_limit(&once);
+        once.forget(READ_LIMIT);
+        once.start(&ctx, "fresh", move || {
+            let _ = on_fresh.recv();
+            2
+        });
+        slow.send(()).expect("the slow read waits");
+        wait(
+            "the slow read's answer",
+            || matches!(once.now(), Slot::Read(f) if *f == 1),
+        );
+        fresh.send(()).expect("the fresh read waits");
+        wait(
+            "the fresh read's answer",
+            || matches!(once.now(), Slot::Read(f) if *f == 2),
+        );
+    }
+
+    /// A read given up on that fails late says nothing: the new one is still under way.
+    #[test]
+    fn a_late_failure_doesnt_end_the_new_read() {
+        let once: Once<u32> = Once::default();
+        let ctx = egui::Context::default();
+        let (slow, on_slow) = std::sync::mpsc::channel::<()>();
+        let (fresh, on_fresh) = std::sync::mpsc::channel::<()>();
+        once.start(&ctx, "slow", move || {
+            let _ = on_slow.recv();
+            panic!("sysinfo test: the slow reader fails on purpose")
+        });
+        past_the_limit(&once);
+        once.forget(READ_LIMIT);
+        once.start(&ctx, "fresh", move || {
+            let _ = on_fresh.recv();
+            2
+        });
+        slow.send(()).expect("the slow read waits");
+        wait("the slow read's end", || once.running() == 1);
+        assert!(matches!(once.now(), Slot::Reading(_)));
+        fresh.send(()).expect("the fresh read waits");
+        wait(
+            "the fresh read's answer",
+            || matches!(once.now(), Slot::Read(f) if *f == 2),
+        );
+    }
+
+    /// Windows Update hanging for good keeps one thread, however often the user comes back; the
+    /// other reads two. A read that ends makes room for a new one (#121).
+    #[test]
+    fn a_read_that_hangs_keeps_a_fixed_number_of_threads() {
+        fn visits<const MOST: u32>() {
+            let once: Once<u32, MOST> = Once::default();
+            let ctx = egui::Context::default();
+            let (release, stuck) = std::sync::mpsc::channel::<()>();
+            let stuck = Arc::new(Mutex::new(stuck));
+            let started = Arc::new(AtomicU32::new(0));
+            for _ in 0..5 {
+                let (on_stuck, count) = (stuck.clone(), started.clone());
+                once.start(&ctx, "stuck", move || {
+                    let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                    let _ = on_stuck.lock().unwrap().recv();
+                    n
+                });
+                // The visit's thread, if there is one, is in its read.
+                wait("the read", || {
+                    started.load(Ordering::SeqCst) == once.running()
+                });
+                past_the_limit(&once);
+                assert!(matches!(once.now().got(READ_LIMIT), Got::TimedOut));
+                once.forget(READ_LIMIT);
+            }
+            assert_eq!(started.load(Ordering::SeqCst), MOST);
+            assert_eq!(once.running(), MOST);
+            // They answer after all: shown, and the next visit reads anew.
+            for _ in 0..MOST {
+                release.send(()).expect("a stuck read waits");
+            }
+            wait("their end", || once.running() == 0);
+            assert!(matches!(once.now(), Slot::Read(_)));
+            once.forget(READ_LIMIT);
+            once.start(&ctx, "fresh", || 9);
+            wait(
+                "the fresh read",
+                || matches!(once.now(), Slot::Read(f) if *f == 9),
+            );
+        }
+        visits::<1>();
+        visits::<2>();
+        // Windows Update's call has no time limit of its own: its read is the one kept to one.
+        let _: &Once<Result<UpdateTimes, WmiError>, 1> = &State::default().os_updates;
+    }
+
+    /// Moves the start of the read under way back past the limit, as if it had gone on so long.
+    fn past_the_limit<T, const MOST: u32>(once: &Once<T, MOST>) {
+        let old = Instant::now()
+            .checked_sub(READ_LIMIT * 2)
+            .expect("an old enough clock");
+        let mut s = once.slot.lock().unwrap();
+        assert!(matches!(*s, Slot::Reading(_)));
+        *s = Slot::Reading(old);
     }
 
     /// A read that goes on past its limit shows as taken too long, and the pages are built
