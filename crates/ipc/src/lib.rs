@@ -601,6 +601,24 @@ pub fn private_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .atomic_write(path, bytes)
 }
 
+/// How old a staging file is before it counts as left behind: a save takes milliseconds, so none
+/// is still being written.
+const LEFT_BEHIND: Duration = Duration::from_secs(60 * 60);
+
+/// Removes the staging files that saves cut short (a crash, a power cut) left straight in `dir`,
+/// one of Mister Cleaner's own folders, and says how many (#48). craft-atomic, which makes them,
+/// knows its own names ([`staging_name`]): only a plain file named so goes, last written more than
+/// [`LEFT_BEHIND`] ago. A date that can't be read or is ahead of the clock keeps it; a link named
+/// so stays.
+pub fn sweep_left_behind(dir: &Path) -> std::io::Result<usize> {
+    craft_atomic::sweep_temp_files(dir, LEFT_BEHIND)
+}
+
+/// The name a save of `file` stages under, beside it: `.<file>.<process>-<n>.craft_tmp`.
+pub fn staging_name(file: &str) -> String {
+    craft_atomic::temp_name(file)
+}
+
 /// Portable mode: the `data` folder beside the program, when the program is a portable copy
 /// ([`PORTABLE_MARKER`]) and that folder is the data folder ([`data_dir`]: it can be trusted and
 /// written). Nothing is written to the registry in this mode.

@@ -3,6 +3,8 @@
 //! end. The data folder itself is mcl-ipc's (`data_dir`: never through a link an administrator
 //! doesn't keep, and held for the run, #13).
 
+use std::sync::OnceLock;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// How long the end waits for the log's last lines (a disk that holds them longer loses them).
@@ -34,6 +36,28 @@ pub fn harden() {
     }
 }
 
+/// What [`begin`] gives the rest of the start.
+pub struct Begun {
+    /// The data folder.
+    pub data: Option<std::path::PathBuf>,
+    /// The log's file, for a message that names it; None when there is no log.
+    pub log: Option<std::path::PathBuf>,
+    /// The sweep's thread: the app doesn't wait for it, a test does.
+    pub sweep: Option<JoinHandle<()>>,
+}
+
+/// What a run that keeps the window starts with: its log ([`begin_log`]), and the staging files of
+/// saves cut short removed ([`sweep_left_behind`]).
+pub fn begin(alone: Option<&str>) -> Begun {
+    let log = begin_log(alone);
+    let sweep = sweep_left_behind();
+    Begun {
+        data: mcl_ipc::data_dir(),
+        log,
+        sweep,
+    }
+}
+
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
 /// command over writes none). Its folder is made and checked as the data folder is, never through
 /// a link. Then the first lines: the version, Windows, elevation; why places were passed over for
@@ -46,7 +70,7 @@ pub fn harden() {
 /// console to say it on. With no log at all, the app runs on without one.
 ///
 /// The log's file, for a message that names it; None when there is no log.
-pub fn begin_log(alone: Option<&str>) -> Option<std::path::PathBuf> {
+fn begin_log(alone: Option<&str>) -> Option<std::path::PathBuf> {
     let data = mcl_ipc::data_dir();
     let started = match &data {
         Some(data) => {
@@ -61,7 +85,10 @@ pub fn begin_log(alone: Option<&str>) -> Option<std::path::PathBuf> {
             let started = mcl_ipc::take_dir(&fallback)
                 .and_then(|held| start_in(&held).map(|()| held).map_err(|e| e.to_string()));
             match started {
-                Ok(held) => Some((why, held)),
+                Ok(held) => {
+                    let _ = LOG_ELSEWHERE.set(held.clone());
+                    Some((why, held))
+                }
                 Err(e) => {
                     eprintln!("no log: {why}; {} ({e})", fallback.display());
                     return None;
@@ -149,10 +176,8 @@ fn leave_note(data: &std::path::Path, set_aside: &[mcl_ipc::SetAside]) -> std::i
     mcl_ipc::private_write(&data.join(NOTE), set_aside_note(set_aside).as_bytes())
 }
 
-/// The note a set-aside left in the data folder for the window, if one waits.
-///
-/// TODO(#16): the window shows it (a bar above the section, as Options' messages will be) once
-/// settings land, then removes the file; until then it waits there, and the log said it.
+/// The note a set-aside left in the data folder for the window, if one waits: shown in the bar
+/// above the section (notice.rs) at each start until the person closes it ([`note_shown`]).
 pub fn note_to_show() -> Option<String> {
     note_in(&mcl_ipc::data_dir()?)
 }
@@ -160,6 +185,26 @@ pub fn note_to_show() -> Option<String> {
 /// [`note_to_show`] in the data folder `data`.
 fn note_in(data: &std::path::Path) -> Option<String> {
     std::fs::read_to_string(data.join(NOTE)).ok()
+}
+
+/// The person closed the note: it is removed, off the window's thread.
+pub fn note_shown() {
+    let Some(data) = mcl_ipc::data_dir() else {
+        return;
+    };
+    let removed = std::thread::Builder::new()
+        .name("note shown".into())
+        .spawn(move || remove_note(&data));
+    if let Err(e) = removed {
+        tracing::warn!("the data folder's note stays, and is shown again: no thread ({e})");
+    }
+}
+
+/// [`note_shown`] in the data folder `data`.
+fn remove_note(data: &std::path::Path) {
+    if let Err(e) = std::fs::remove_file(data.join(NOTE)) {
+        tracing::warn!("the data folder's note stays, and is shown again ({e})");
+    }
 }
 
 /// The log started in `data`'s `logs` folder, both made and checked as the data folder is.
@@ -179,6 +224,49 @@ fn start_in(data: &std::path::Path) -> std::io::Result<()> {
 fn fallback_dir() -> std::path::PathBuf {
     let token = mcl_ipc::random_token();
     std::env::temp_dir().join(format!("{}-{}", mcl_ipc::FOLDER, &token[..16]))
+}
+
+/// The folder this run's log went to because it couldn't go in the data folder ([`fallback_dir`]).
+static LOG_ELSEWHERE: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// [`LOG_ELSEWHERE`], if the log had to: Mister Cleaner's own too, though it is in the temporary
+/// folder (#48).
+pub fn log_elsewhere() -> Option<std::path::PathBuf> {
+    LOG_ELSEWHERE.get().cloned()
+}
+
+/// Removes the staging files that saves cut short (a crash, a power cut) left in the data folder
+/// (#48), on a thread of its own: the window never waits for the disk.
+fn sweep_left_behind() -> Option<JoinHandle<()>> {
+    let data = mcl_ipc::data_dir()?;
+    let spawned = std::thread::Builder::new()
+        .name("mcl-sweep".into())
+        .spawn(move || {
+            #[cfg(windows)]
+            crate::win32::quiet_thread_errors();
+            match sweep(&data) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("staging files left by saves cut short, removed: {n}"),
+                Err(e) => tracing::warn!("staging files left behind weren't looked for: {e}"),
+            }
+        });
+    spawned
+        .inspect_err(|e| {
+            tracing::warn!("staging files left behind weren't looked for: no thread ({e})");
+        })
+        .ok()
+}
+
+/// The staging files left behind in `data` and its crash reports' folder, the two folders saves
+/// are made in ([`mcl_ipc::private_write`], the settings), removed; and how many. A crash reports'
+/// folder that is a link isn't entered.
+fn sweep(data: &std::path::Path) -> std::io::Result<usize> {
+    let crashes = mcl_crash::report::crashes_dir(data);
+    let mut removed = mcl_ipc::sweep_left_behind(data)?;
+    if std::fs::symlink_metadata(&crashes).is_ok_and(|m| m.is_dir()) {
+        removed += mcl_ipc::sweep_left_behind(&crashes)?;
+    }
+    Ok(removed)
 }
 
 /// "Mister Cleaner 0.1.0 (64-bit) starting on Windows 11 Pro 64-bit (24H2, build 26100),
@@ -256,6 +344,199 @@ fn made_now(made: bool, data: &std::path::Path, set_aside: &[mcl_ipc::SetAside])
 mod tests {
     use super::*;
 
+    /// A start of the app up to its window, as a process of its own: the log and the data folder
+    /// are once per process. `data` is its `MCL_DATA_DIR`, `temp` its temporary folder. Gives where
+    /// its log went, as it said: [`IN_DATA`] or [`ELSEWHERE`], and the folder.
+    #[cfg(windows)]
+    fn start_child(data: &std::path::Path, temp: &std::path::Path) -> (String, String) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "startup::tests::a_start", "--ignored"])
+            .arg("--nocapture")
+            .env("MCL_DATA_DIR", data)
+            .env("TEMP", temp)
+            .env("TMP", temp)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{said}");
+        let went = [IN_DATA, ELSEWHERE].into_iter().find_map(|place| {
+            let (_, folder) = said.split_once(place)?;
+            Some((place.to_owned(), folder.lines().next()?.to_owned()))
+        });
+        went.unwrap_or_else(|| panic!("it didn't say where its log went: {said}"))
+    }
+
+    const IN_DATA: &str = "the log is in the data folder: ";
+    const ELSEWHERE: &str = "the log went elsewhere: ";
+
+    /// [`start_child`]'s side: as `app()` begins, until the sweep is done. It says where the log
+    /// went, and whoever started it says where it had to go.
+    #[test]
+    #[ignore = "the start's tests run it as a process of their own"]
+    fn a_start() {
+        harden();
+        let Begun { data, log, sweep } = begin(None);
+        if let Some(sweep) = sweep {
+            sweep.join().unwrap();
+        }
+        match (log_elsewhere(), data) {
+            (Some(log), _) => {
+                let own = crate::cleaning::account::own_folders().unwrap();
+                assert!(own.paths().contains(&log), "{own:?}");
+                println!("{ELSEWHERE}{}", log.display());
+            }
+            (None, Some(data)) => println!("{IN_DATA}{}", data.display()),
+            (None, None) => panic!("no data folder and no log"),
+        }
+        let log = log.expect("a log's file");
+        let folder = log_elsewhere().or(mcl_ipc::data_dir()).unwrap();
+        assert!(
+            log.is_file() && log.starts_with(&folder),
+            "{log:?} not in {folder:?}"
+        );
+        end();
+    }
+
+    /// Whether both are the same folder, however each is written.
+    #[cfg(windows)]
+    fn same(a: &str, b: &std::path::Path) -> bool {
+        std::fs::canonicalize(a).unwrap() == std::fs::canonicalize(b).unwrap()
+    }
+
+    /// The data folder is made by a first start, as the app's own is: an elevated copy (CI's
+    /// runner) refuses one that another program made, and then there is nothing of it to sweep.
+    #[cfg(windows)]
+    #[test]
+    fn a_start_sweeps_what_a_cut_off_save_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let (place, folder) = start_child(&data, tmp.path());
+        assert_eq!(place, IN_DATA, "{folder}");
+        assert!(same(&folder, &data), "{folder}");
+
+        let old = data.join(".settings.json.4711-0.craft_tmp");
+        let fresh = data.join(".settings.json.4711-1.craft_tmp");
+        std::fs::write(&fresh, b"x").unwrap();
+        std::fs::write(&old, b"x").unwrap();
+        let file = std::fs::File::options().write(true).open(&old).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+            .unwrap();
+        drop(file);
+        let (place, folder) = start_child(&data, tmp.path());
+        assert_eq!(place, IN_DATA, "{folder}");
+        assert!(same(&folder, &data), "{folder}");
+        assert!(!old.exists());
+        assert!(fresh.exists());
+        let log = std::fs::read_to_string(data.join(r"logs\mcl.log")).unwrap();
+        assert!(
+            log.contains("staging files left by saves cut short, removed: 1"),
+            "{log}"
+        );
+    }
+
+    /// A log that couldn't go in the data folder: the folder it went to is Mister Cleaner's own,
+    /// though it is in the temporary folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_that_went_elsewhere_is_protected_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A data folder no run can have: a file is in its place.
+        let data = tmp.path().join("data");
+        std::fs::write(&data, b"x").unwrap();
+        let (place, folder) = start_child(&data, tmp.path());
+        assert_eq!(place, ELSEWHERE, "{folder}");
+        let folder = std::path::Path::new(&folder);
+        assert!(same(
+            &folder.parent().unwrap().to_string_lossy(),
+            tmp.path()
+        ));
+        assert!(folder.join(r"logs\mcl.log").is_file());
+    }
+
+    /// What a cut-off save left is removed after an hour; everything else stays: a save that may
+    /// be running, a date ahead of the clock, names that aren't a staging file's, folders, and
+    /// whatever a link leads to.
+    #[test]
+    fn only_staging_files_older_than_an_hour_are_swept() {
+        use std::time::SystemTime;
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, outside) = (tmp.path().join("data"), tmp.path().join("outside"));
+        for d in [&data, &outside, &data.join("crashes"), &data.join("logs")] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let now = SystemTime::now();
+        let min = |n: u64| Duration::from_secs(n * 60);
+        let file = |dir: &std::path::Path, name: &str, at: SystemTime| {
+            let p = dir.join(name);
+            std::fs::write(&p, b"x").unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(at).unwrap();
+            p
+        };
+        let old = now - min(61);
+        let gone = [
+            // The very name a save of ours gives.
+            file(&data, &mcl_ipc::staging_name("ipc.json"), old),
+            file(&data, ".settings.json.4711-0.craft_tmp", old),
+            file(&data.join("crashes"), ".offered.txt.4711-3.craft_tmp", old),
+        ];
+        let mut stay = vec![
+            file(&data, ".settings.json.4711-1.craft_tmp", now - min(58)),
+            file(&data, ".settings.json.4711-2.craft_tmp", now + min(600)),
+            file(&data, "settings.json", old),
+            file(&data, "settings.json.bak", old),
+            file(&data, "notes.craft_tmp", old),
+            file(&data, ".settings.json.craft_tmp", old),
+            file(&data.join("logs"), ".mcl.log.4711-0.craft_tmp", old),
+            file(&outside, ".settings.json.4711-0.craft_tmp", old),
+        ];
+        let folder = data.join(".folder.4711-0.craft_tmp");
+        std::fs::create_dir(&folder).unwrap();
+        stay.push(folder);
+        assert_eq!(sweep(&data).unwrap(), gone.len());
+        for p in &gone {
+            assert!(!p.exists(), "{}", p.display());
+        }
+        for p in &stay {
+            assert!(p.exists(), "{}", p.display());
+        }
+    }
+
+    /// A crash reports' folder that is a junction isn't entered.
+    #[cfg(windows)]
+    #[test]
+    fn the_sweep_follows_no_link() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, outside) = (tmp.path().join("data"), tmp.path().join("outside"));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let there = outside.join(".a.4711-0.craft_tmp");
+        std::fs::write(&there, b"x").unwrap();
+        let f = std::fs::File::options().write(true).open(&there).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+            .unwrap();
+        for link in [data.join("crashes"), data.join(".b.4711-0.craft_tmp")] {
+            let made = std::process::Command::new("cmd")
+                .creation_flags(CREATE_NO_WINDOW)
+                .raw_arg(format!(
+                    "/C mklink /J \"{}\" \"{}\"",
+                    link.display(),
+                    outside.display()
+                ))
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        assert_eq!(sweep(&data).unwrap(), 0);
+        assert!(there.exists());
+        assert!(data.join(".b.4711-0.craft_tmp").exists());
+    }
+
     /// A set-aside leaves the window a note in the new data folder: where the old folder is now,
     /// and that nothing was taken from it; none waits when nothing was set aside.
     #[test]
@@ -279,6 +560,9 @@ mod tests {
             note.contains("Nothing was taken from the old one"),
             "{note}"
         );
+        // Closed in the window: not shown at the next start.
+        remove_note(tmp.path());
+        assert_eq!(note_in(tmp.path()), None);
     }
 
     /// A data folder made in place of one set aside says so, not that there was none; one made

@@ -80,14 +80,44 @@ fn generations(p: &Path) -> [PathBuf; 3] {
 /// `-2`… before `.bak` when that name is taken (two starts in the same second): an earlier copy
 /// is never written over.
 pub(crate) fn aside_path(p: &Path, stamp: u64, generation: Option<usize>) -> PathBuf {
+    free_name(p, "corrupt", stamp, generation)
+}
+
+/// `<p's name>.<word>-<stamp>[.gen<n>].bak`, or the first such name nothing has.
+fn free_name(p: &Path, word: &str, stamp: u64, generation: Option<usize>) -> PathBuf {
     let rest = generation.map_or(String::new(), |n| format!(".gen{n}"));
-    let mut candidate = with_suffix(p, &format!(".corrupt-{stamp}{rest}.bak"));
+    let mut candidate = with_suffix(p, &format!(".{word}-{stamp}{rest}.bak"));
     let mut n = 1;
     while std::fs::symlink_metadata(&candidate).is_ok() {
-        candidate = with_suffix(p, &format!(".corrupt-{stamp}{rest}-{n}.bak"));
+        candidate = with_suffix(p, &format!(".{word}-{stamp}{rest}-{n}.bak"));
         n += 1;
     }
     candidate
+}
+
+/// The newest file a new start renamed ([`start_fresh`]), the settings file itself before its
+/// backups: what is left of the settings when `p` is missing because the start was cut short, or
+/// couldn't be undone.
+pub(crate) fn newest_old(p: &Path) -> Option<PathBuf> {
+    let (dir, name) = (p.parent()?, p.file_name()?.to_str()?);
+    let old = |e: std::fs::DirEntry| {
+        let found = e.file_name();
+        let rest = found.to_str()?.strip_prefix(name)?.strip_prefix(".old-")?;
+        let rest = rest.strip_suffix(".bak")?;
+        let digits = rest.find(|c: char| !c.is_ascii_digit());
+        let stamp: u64 = rest[..digits.unwrap_or(rest.len())].parse().ok()?;
+        // Of one start: the file, then the newest backup.
+        let order = std::cmp::Reverse(rest.to_owned());
+        Some(((stamp, !rest.contains(".gen"), order), e.path()))
+    };
+    let all = std::fs::read_dir(dir).ok()?.flatten().filter_map(old);
+    all.max().map(|(_, path)| path)
+}
+
+/// Whether Windows has `p` marked read-only: nothing can be saved over it. (Elsewhere a rename
+/// replaces such a file.)
+fn marked_read_only(p: &Path) -> bool {
+    cfg!(windows) && std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().readonly())
 }
 
 /// Seconds since 1970: what a copy set aside is named after.
@@ -116,6 +146,7 @@ fn read<T: Document>(bytes: &[u8]) -> Read<T> {
     let Ok(mut object) = serde_json::from_slice::<Object>(json) else {
         return Read::Damaged;
     };
+    let numbered = object.contains_key("version");
     let from = match object.get("version").map(serde_json::Value::as_u64) {
         None => 0,
         Some(Some(v)) => v,
@@ -139,7 +170,12 @@ fn read<T: Document>(bytes: &[u8]) -> Read<T> {
     match (json, from.cmp(&T::VERSION)) {
         (serde_json::Value::Object(object), Ordering::Greater) => Read::Unfit(object, Unfit::Newer),
         (serde_json::Value::Object(object), Ordering::Less) => {
-            Read::Unfit(object, Unfit::Migration)
+            let why = if numbered {
+                Unfit::Migration
+            } else {
+                Unfit::Unversioned
+            };
+            Read::Unfit(object, why)
         }
         _ => Read::Damaged,
     }
@@ -201,17 +237,22 @@ pub(crate) fn encode<T: Document>(value: &T) -> io::Result<Vec<u8>> {
 /// Read the file at `p`: the file itself, else its newest backup that reads, else the defaults.
 /// A damaged copy is set aside; a file that is there but can't be read, or is damaged and can't be
 /// set aside, is marked read-only. So is one that doesn't fit ([`Read::Unfit`]), the file or the
-/// backup used in its place: it and the backups after it stay as they are.
+/// backup used in its place: it and the backups after it stay as they are. And so is a run that
+/// needed a backup and found one it couldn't read: a later save would write over it.
 pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
     let there = |q: &Path| {
         !matches!(std::fs::symlink_metadata(q),
             Err(e) if e.kind() == io::ErrorKind::NotFound)
     };
-    let first_start = !there(p) && !generations(p).iter().any(|g| there(g));
+    let missing = !there(p);
+    let renamed = if missing { newest_old(p) } else { None };
+    let first_start = missing && renamed.is_none() && !generations(p).iter().any(|g| there(g));
     let mut report = LoadReport {
         source: Source::Defaults,
         set_aside: Vec::new(),
         read_only: false,
+        marked_read_only: false,
+        renamed,
         first_start,
     };
     let mut remembered = None;
@@ -220,6 +261,8 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         Ok(bytes) => match read::<T>(&bytes) {
             Read::Fits(value) => {
                 remembered = Some(bytes);
+                report.marked_read_only = marked_read_only(p);
+                report.read_only = report.marked_read_only;
                 Some((value, Source::File))
             }
             Read::Unfit(object, why) => Some(partly(object, p, why)),
@@ -232,11 +275,11 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
                     // The only copy, still in its place: not saved over.
                     report.read_only = true;
                 }
-                generation_or_aside::<T>(p, stamp, &mut report.set_aside)
+                generation_or_aside::<T>(p, stamp, &mut report)
             }
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            generation_or_aside::<T>(p, stamp, &mut report.set_aside)
+            generation_or_aside::<T>(p, stamp, &mut report)
         }
         // There but unreadable (no access, a lock, a folder): work from a backup, and never
         // save over the real file.
@@ -253,9 +296,11 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         }
         None => T::default(),
     };
-    if let Source::Partly { path, why } = &report.source {
+    if matches!(report.source, Source::Partly { .. }) {
         report.read_only = true;
-        tracing::warn!("settings: {}", why.notice(path));
+    }
+    if let Some(words) = report.notice(p) {
+        tracing::warn!("settings: {words}");
     }
     (value, Loaded { report, remembered })
 }
@@ -301,15 +346,22 @@ fn keep_aside(file: &Path, to: &Path) -> bool {
 /// file itself is: the saves that follow rotate the backups, and would write over what may be the
 /// only other copy of it. One that doesn't fit is set aside too when a newer backup does. When it
 /// is itself the newest, nothing is saved in this run, and it and the older ones stay as they are.
+/// Nor is anything saved when one is there but can't be read, even after a few tries.
 fn generation_or_aside<T: Document>(
     p: &Path,
     stamp: u64,
-    set_aside: &mut Vec<PathBuf>,
+    report: &mut LoadReport,
 ) -> Option<(T, Source)> {
     let mut newest = None;
     for (n, g) in generations(p).iter().enumerate() {
-        let Ok(bytes) = std::fs::read(g) else {
-            continue;
+        let bytes = match read_retrying(g, READ_RETRY) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                tracing::warn!("settings: {} can't be read ({e})", g.display());
+                report.read_only = true;
+                continue;
+            }
         };
         match read::<T>(&bytes) {
             Read::Fits(value) => {
@@ -323,7 +375,7 @@ fn generation_or_aside<T: Document>(
             Read::Unfit(..) | Read::Damaged => {
                 let to = aside_path(p, stamp, Some(n));
                 if keep_aside(g, &to) {
-                    set_aside.push(to);
+                    report.set_aside.push(to);
                 }
             }
         }
@@ -335,7 +387,7 @@ fn generation_or_aside<T: Document>(
 fn newest_generation<T: Document>(p: &Path) -> Option<(T, Source)> {
     generations(p)
         .iter()
-        .find_map(|g| match read::<T>(&std::fs::read(g).ok()?) {
+        .find_map(|g| match read::<T>(&read_retrying(g, READ_RETRY).ok()?) {
             Read::Fits(value) => Some((value, Source::Backup(g.clone()))),
             Read::Unfit(object, why) => Some(partly(object, g, why)),
             Read::Damaged => None,
@@ -416,4 +468,58 @@ pub(crate) fn write(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<bool>
         .atomic_write_custom(&*disk.fs, craft_atomic::RenameRetry::platform(), p, bytes)?;
     disk.last = Some(bytes.to_vec());
     Ok(true)
+}
+
+/// Write `bytes` as a new file at `p` in place of one that is never saved over
+/// ([`LoadReport::read_only`]): the old file and its backups are renamed first, to
+/// `<name>.old-<unix time>[.gen<n>].bak`, and saves work from then on. The names they have now. All
+/// or nothing: when one can't be renamed, or the new file can't be written, what was renamed gets
+/// its name back and nothing is saved over, as before. The error names what couldn't get its name
+/// back; that, and a start cut short before the new file, are found at the next start
+/// ([`newest_old`]).
+pub(crate) fn start_fresh(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<Vec<PathBuf>> {
+    let stamp = now_stamp();
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    // The file last: until it is renamed, a run cut short here still finds it.
+    let backups = generations(p).into_iter().enumerate().rev();
+    let files = backups
+        .map(|(n, g)| (g, Some(n)))
+        .chain([(p.to_path_buf(), None)]);
+    let mut done = Ok(());
+    for (from, generation) in files {
+        let to = free_name(p, "old", stamp, generation);
+        done = match craft_atomic::retry_rename(READ_RETRY, || std::fs::rename(&from, &to)) {
+            Ok(()) => {
+                moved.push((from, to));
+                Ok(())
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        };
+        if done.is_err() {
+            break;
+        }
+    }
+    if done.is_ok() {
+        (disk.read_only, disk.last, disk.first_gen) = (false, None, None);
+        done = write(p, bytes, disk).map(drop);
+    }
+    if let Err(e) = done {
+        disk.read_only = true;
+        let mut stuck = Vec::new();
+        for (from, to) in moved.iter().rev() {
+            if let Err(e) = craft_atomic::retry_rename(READ_RETRY, || std::fs::rename(to, from)) {
+                tracing::warn!("settings: {} keeps its new name ({e})", to.display());
+                stuck.push(to.display().to_string());
+            }
+        }
+        if stuck.is_empty() {
+            return Err(e);
+        }
+        let stuck = stuck.join(", ");
+        return Err(io::Error::other(format!(
+            "{e}; these old files keep their new names: {stuck}"
+        )));
+    }
+    Ok(moved.into_iter().rev().map(|(_, to)| to).collect())
 }

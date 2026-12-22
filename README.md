@@ -67,8 +67,8 @@ the item's own undo), and it is tested in a virtual machine, never on a real PC 
 **Where it is today:** an early version. The window, its sections and their pages are in place,
 in light and dark. **Analyze** in Custom Clean lists what each ticked item would remove, System Info
 reads this PC's facts, Check for updates in the bottom bar asks GitHub for the latest version, and
-after a crash the next start offers a report. The settings store and the change engine are built but
-not wired into the window yet. Nothing cleans, fixes or changes the system: Run Cleaner is off until
+after a crash the next start offers a report. The theme and the last section are kept between runs.
+The change engine is built but not wired into the window yet. Nothing cleans, fixes or changes the system: Run Cleaner is off until
 the change engine is behind it, and the Registry and Tools pages show placeholders
 ([ROADMAP.md](ROADMAP.md)).
 
@@ -97,7 +97,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
   show a first form today, and wait on measured reference screens
   ([#3](https://github.com/anefzaoui/mistercleaner/issues/3)).
 - 🔄 **Dark mode** for the whole app, title bar included: it follows Windows, or light or dark by
-  choice. The choice isn't kept when Mister Cleaner closes yet: that comes with the settings
+  choice, kept for the next start
   ([#39](https://github.com/anefzaoui/mistercleaner/issues/39),
   [#67](https://github.com/anefzaoui/mistercleaner/issues/67)).
 - 🔄 New icons, our own artwork, sharp at every usual display scale: the sidebar, Health Check, Custom
@@ -164,7 +164,7 @@ licence is adapted, and it is credited.
   - ✅ the log: rotated, written on its own thread, every account's folder name hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
   - ✅ wired into the app: a second launch brings the running window forward; the data folder refuses links, gets its own access rule and is held in place while the app runs ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
   - 🔄 a crash watcher: after a crash or a freeze, the next start offers the report to read, copy or open as a GitHub issue; nothing is sent by itself ([#15](https://github.com/anefzaoui/mistercleaner/issues/15)). Its last follow-ups come next ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
-  - 🔄 settings: the store is built (backups, damaged files set aside, migrations); binding it to Options comes next ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+  - 🔄 settings: the theme and the last section are kept, with backups, and the window says when they can't be; each other option comes with the feature it changes ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
   - 🔄 a signed update check and download: the check runs from the bottom bar's link, and the verified download is built; the window and applying the update come next ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
 - 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
 - ✅ One build for Windows 7 SP1 to 11, 64-bit and 32-bit
@@ -259,7 +259,7 @@ A Cargo workspace; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the
 | [`mcl-cleaners`](crates/cleaners) | Custom Clean's items, read from BleachBit's CleanerML and Winapp2, and a read-only Analyze of what each would remove |
 | [`mcl-crash`](crates/crash) | The log, and the crash watcher with its reports |
 | [`mcl-ipc`](crates/ipc) | The data folder, the single instance, and the commands a second launch hands to the running copy |
-| [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread (not used by the app yet) |
+| [`mcl-settings`](crates/settings) | The settings file: backups, damaged files set aside, migrations, written on its own thread |
 | [`mcl-sysinfo`](crates/sysinfo) | System Info's facts: each category's readers, pages and copies |
 | [`mcl-update`](crates/update) | The signed update check and download: GitHub's latest release, verified against its signed checksums (the app runs the check from its bottom bar; the download isn't used yet) |
 | [`mcl-version`](crates/version) | The version and its forms: Windows' four numbers, the release tag, which version is newer; the program's version info |

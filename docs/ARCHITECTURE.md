@@ -8,7 +8,7 @@ are libraries:
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
-| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
+| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own, a way to start anew with the old files kept) and `Settings`. The app keeps the theme and the last section in it (`prefs.rs`) |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
@@ -76,7 +76,7 @@ leftovers, a program that made it first) would otherwise be lost for good: every
 would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
 `MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
 rule, takes nothing from the old folder, says so in the log, and leaves a note in the new folder
-for the window to show (shown once settings land, #16). Only a folder judged for sure is set
+for the window to show (in its notice bar at each start, until the person closes it). Only a folder judged for sure is set
 aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
 whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
 through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
@@ -416,7 +416,8 @@ account's uninstaller de-elevated instead of refusing it.
 
 **Custom Clean's hand-over (#19):** a `File { path, size, truncate }` target becomes `Remove`
 (or `Truncate` when `truncate`), with its declared root as `root`; a `Folder` target
-`RemoveEmptyFolder` (in the plan's order, deepest first); a `RegistryValue` `DeleteValue`; a
+`RemoveEmptyFolder` (in the plan's order, deepest first), the files of one database as one set
+(see "A database goes through the change engine" below); a `RegistryValue` `DeleteValue`; a
 `RegistryKey` `DeleteKey` (keys named in their hive, never through `HKCR`). The person's
 exclusions go to `preview_excluding`.
 
@@ -434,6 +435,8 @@ The app's own files:
 | `app.rs` | the main window: header, sidebar, the selected section, bottom bar; picks the theme each frame (the user's choice or Windows' app mode) |
 | `nav.rs` | the sections and their sub-pages, with their ids and labels |
 | `metrics.rs` | every measured size and position of the window's frame |
+| `prefs.rs` | the settings kept between runs: opens mcl-settings' store, only in the copy that holds the single instance's lock; hands over what the person changed at each frame (never what the command line asked for); says what is wrong with the file or a save in the notice bar; saves at the end, before the lock goes, and when Windows ends the session (for a second at most). A start doesn't reopen a section whose pages ask devices (`Section::asks_devices` in `nav.rs`: System Info), nor any after a crash or a freeze |
+| `notice.rs` | the bar above the page for what the person has to know about Mister Cleaner's own data ([docs/spec/notice-bar.md](spec/notice-bar.md)); debug and `dev` builds read `MCL_SETTINGS_BAR` for screenshots |
 | `theme.rs` | every colour, one table per theme: light (the measured colours of the reference screens) and our own dark palette |
 | `pages/` | one file per section (`custom.rs`, `registry.rs`, `sysinfo.rs`, ...) |
 | `list/` | the one list behind every list, tree and table (#112, behaviour from Mister Download Manager's): `mod.rs` the rows, their scrolling, the keys, the focus and the wheel; `selection.rs` the selection, kept by id; `scrollbar.rs` the classic scroll bar; `menu.rs` the context menu; `header.rs` the column headers, which sort (#111); `sort.rs` the sort itself, each key worked out once per sort; `access.rs` the list and its rows for screen readers (AccessKit); `dev.rs` switches that show a state in a screenshot. A page gives it the rows in order and paints each row in its own layout |
@@ -483,6 +486,9 @@ What nobody has sorted is never taken for safe. A CleanerML option isn't offered
 sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
 such an entry is a loss with a general sentence, or not offered when
 
+- it names a file in which Firefox, Thunderbird and the programs made from them keep saved
+  passwords, or the keys and certificates that open those and encrypted mail (`kinds::KEYS`:
+  `key4.db`, `logins.json`, `cert9.db` and their older names), or
 - its name or a path in it has a word for a way back ("backup", "quarantine", "undo", an
   IntelliJ editor's `system\caches`, whose loss takes its local history along), or
 - it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
@@ -493,37 +499,97 @@ such an entry is a loss with a general sentence, or not offered when
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
+`Item::close_first` names the programs BleachBit's files say to close first (`<running>`), for Run
+Cleaner to warn with. Winapp2 names none, and a name proves nothing about a file: whether a database
+is in use is found out by opening it, as below.
+
 Three things the items can't say, which Run Cleaner (#19) has to look at itself: which files are
 one database, whether its program has it open, and whether a folder is empty. Databases are decided
-on first, each as a whole, before anything of it is deleted; then come the other files, one by one;
-then the folders. A database without side files is like any other file. "Listed" below means: a
-rule of an item ticked in this run names the file, and no exclude, age limit or refusal keeps it.
-What Analyze found only says where to look: each folder is read again when its turn comes.
+on first, each as a whole; then come the other files, one by one; then the folders. "Listed" below
+means: a rule of an item ticked in this run names the file, and no exclude, age limit or refusal
+keeps it. What Analyze found only says where to look: each folder is read again for the preview.
+
+**A database goes through the change engine like everything else, as one set.** Nothing is deleted
+when an item is cleaned: each file is a `Remove`, moved to the holding area, and gone for good only
+at the purge. The changes of one database carry the same set, which the engine doesn't know yet
+and gets with Run Cleaner:
+
+1. **All or none.** The set is never split over two chunks: its intents are written and flushed
+   together before its first file moves. A chunk is at most 256 changes, and a LevelDB folder can
+   hold more files than that: a set that doesn't fit in what is left of a chunk starts a new one,
+   and one of more than 256 changes is a chunk of its own, as large as the set. Each intent in the
+   journal has the set's id, so that a later start, an undo and a purge know what belongs together
+   without looking at names. The system then does the whole set in one call: it opens
+   every file **for itself alone** (`DELETE` and read rights, no sharing, a link never followed),
+   checks each against its file id, and only when all are open moves them, one after the other,
+   each by the handle it holds. **Any** failure to open one, whatever the error (in use, access
+   denied, a bad path), means leave the set: nothing moved, all of it skipped, the batch goes on
+   with the next change. An open that shares, as the engine's single moves use, isn't enough here:
+   a program may let others delete a file it has open (`FILE_SHARE_DELETE`), and it would go from
+   under it.
+2. **One that can't be moved** after others were: those are moved back at once, the last one
+   first, each with its own `undo_intent` and `undone` record, and the set counts as skipped. This
+   is the one case where the engine undoes by itself: half a database is a state nobody chose. If
+   one can't be moved back either, the batch halts, the set is partly undone, and its held files
+   stay for the person's undo.
+3. **After a crash**, opening the engine finds which files of the set moved. All: applied. None:
+   not applied. Some: the moved ones go back, as in 2, but only when **every** place is free, looked
+   at for all of them before the first goes back, by the same test as an undo (4). A program may have
+   started before Mister Cleaner did and made a new database, and SQLite may have deleted a `-wal`
+   left without its database. If a place is taken, nothing moves: the set is partly undone, its
+   files stay held, and the person is told which file is in the way.
+4. **Undo** takes the whole set, also when one change of it was asked for, the last moved first, so
+   that the file its program looks for comes back last (LevelDB's `LOCK` is the exception, below).
+   All the places must be free, and no other file with one of that database's names (below) may be
+   there, also one the set never had: an old `a.db` beside a new `a.db-wal` would be read together
+   with changes that aren't its own. When the program has made a new database there since, or only
+   a part of one, nothing is moved back, `force` or not, and the person is told what is in the way.
+   What the set itself left in place, after a crash or a move back that failed, isn't in the way:
+   the journal has its file id.
+5. **A purge** takes the whole set or none of it, and nothing of it before all its changes are
+   settled.
+6. **A file that came since the preview.** The set also says which names belong to it (below). One
+   that is there right before the move and isn't in the set (a `-wal` made meanwhile) means the
+   database changed: the set is skipped.
+7. **A read-only file.** Checked for the preview, before anything goes: a set with a read-only file
+   in it is left and reported. A move wouldn't mind the attribute, but somebody set it to keep the
+   file as it is.
+
+**The holding area on another drive.** A move is a rename, and only one volume has the holding area
+today. A set on another volume is refused whole in the preview, as any file there is, and the page
+says that it is on another drive: never copied over and then deleted, since a copy cut short is
+neither here nor there. With a holding folder on each volume (planned) nothing in the steps above
+changes. A set can't lie on two volumes, all its files being in one folder.
+
+**A full drive.** A rename copies nothing, so a set needs no room for its size. The journal does
+need room, on the engine's own drive: when the intents can't be written, nothing has moved, and the
+batch stops with "the drive is full". When a rename fails because the holding folder can't grow,
+2 applies: going back needs next to no room. When an outcome
+can't be written after its move, the engine stops, and 3 settles the set at the next start. The
+page must not promise free space for what is only held: it comes with the purge.
 
 **A SQLite database** is a file with one or more side files beside it, which have its name and
-`-journal`, `-wal` or `-shm` after it. A journal holds what to put back after a crash in the middle
-of a write, a `-wal` the newest changes, which aren't in the database yet, a `-shm` is an index of
-the `-wal`.
+`-journal`, `-wal`, `-shm` or `-mj` and more after it (`a.db-mj5C2E1A90F`). A journal holds what to
+put back after a crash in the middle of a write, a `-wal` the newest changes, which aren't in the
+database yet, a `-shm` is an index of the `-wal`, and an `-mj` file ties together the journals of
+databases written in one go. A database without side files is like any other file, but for the
+opening without sharing.
 
-1. The database is listed: open it, then each side file there is, listed or not, for this run
-   alone (no sharing, with the right to delete), and keep all of them open. **Any** failure to
-   open one, whatever the error (in use, access denied, a bad path), means leave it: close them,
-   delete none of them, and report the database as left. All of them stay too when an exclude,
-   the age limit or a refusal keeps one of the side files.
-2. All are open: delete the database first, then `-journal`, `-wal` and `-shm`, each through the
-   handle that holds it (`SetFileInformationByHandle`; by its path, Windows refuses a file held
-   without sharing). A deleted file is gone once its handle is closed, so close it at once. If the
-   database can't be deleted, the side files stay. If a side file can't be deleted after its
-   database went, report it; the next run finds it as in 4. Side files no rule names go too, and
-   the preview counts them with their database.
-3. Only side files are listed and the database is there: the database stays, so a `-journal` or
-   a `-wal` goes only when it is empty (0 bytes) and the database and it could be opened as in 1.
-   One that isn't empty stays: a crash left it, and the program needs it at its next start. A
-   `-shm` goes only when there is no `-wal`, or the `-wal` goes.
+1. The database is listed: it and every side file there is, listed or not, are the set, in this
+   order: the database, `-journal`, `-wal`, `-shm`, `-mj*`. The preview counts them all with their
+   database. An exclude, the age limit or a refusal that keeps one side file keeps the set.
+2. An `-mj*` file that isn't empty keeps the set: a crash left it, and other databases, in other
+   folders maybe, need it to put themselves right.
+3. Only side files are listed and the database is there: the database stays. A `-journal`, `-wal`
+   or `-mj*` goes only when it is empty (0 bytes), and one that isn't stays: a crash left it, and the
+   program needs it at its next start. A `-shm` goes only when there is no `-wal` or the `-wal`
+   goes. For each of these, the `-shm` without a `-wal` too, the database must open for this run
+   alone, and is held open until the side file has moved: a running program may be about to use it.
 4. The database is already gone: its side files hold changes to nothing. Each listed one goes like
-   any other file, if it can be opened as in 1; one that isn't listed stays. "Gone" is only the
-   answer "not found" for the database's own name; any other error means it may be there, so its
-   side files stay.
+   any other file, opened as in the set's step 1; one that isn't listed stays, and so does an `-mj*`
+   that isn't empty. "Gone" is only the answer "not found" for the database's **own name**, opened
+   without following a link: a link whose target is missing is there, and any other error means it
+   may be there, so the side files stay.
 
 **A LevelDB database** is a folder with a file named `CURRENT` or one named `MANIFEST-*`. Its files
 are `*.ldb`, `*.sst`, `*.dbtmp`, `*.log` with only digits before the ending (`000003.log`),
@@ -533,20 +599,28 @@ the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go l
 1. If one of its files isn't listed, all of them stay, the listed ones too. The rules of every
    ticked item count together: the caches of a Chromium browser name `*.ldb`, `CURRENT`, `LOCK` and
    `MANIFEST-*` in each folder of `User Data`, its telemetry names `*.log` there, so one of the two
-   alone deletes no database.
-2. Open `LOCK` without sharing and keep it open to the end. That it exists says nothing: it stays on
-   disk after the program closed. Any failure to open it means leave the folder's files. No `LOCK`
-   (the database was copied, or half deleted): go on without it.
-3. Open the others the same way and keep them open; any failure means leave all of them.
-4. Delete `CURRENT` first, then the numbered logs, then `MANIFEST-*`, the tables and the rest, and
-   `LOCK` last. Stop at the first that can't be deleted, and report the database as left in part.
-   Without `CURRENT` the program starts a new database, and it would read numbered logs left from
-   the old one into it, so they go next.
+   alone takes no database.
+2. `LOCK` is opened first, without sharing, and held until the whole set has moved, so no program
+   can start on the database meanwhile. That it exists says nothing: it stays on disk after the
+   program closed. Any failure to open it leaves the set.
+3. A missing `LOCK` (a copied folder, or half a database) is created, without sharing and never
+   over one that appears at that moment (`CREATE_NEW`), and held the same way; it is no part of
+   the set and goes when its handle is closed (`FILE_FLAG_DELETE_ON_CLOSE`), whatever became of
+   the set. If it can't be created, the set is left.
+4. The order: `CURRENT` first, then the numbered logs, then `MANIFEST-*`, the tables and the rest,
+   `LOCK` last. Without `CURRENT` the program starts a new database, and it would read numbered
+   logs left from the old one into it: if the PC stops halfway and the program starts before
+   Mister Cleaner, as little as possible is there to be mixed up.
+   Going back (an undo, a crash, a move that failed) is this order backwards: `LOCK` comes back
+   first and is held, without sharing, until `CURRENT` is back, so no program can start on half a
+   database. When the set had no `LOCK`, one is created and held as in 3. A `LOCK` that can't be
+   held leaves everything where it is.
 5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
    logs go like other files.
 
 What has to come out, each a test with files made for it ("held" is opened by the test without
-sharing; "denied" can't be opened for another reason):
+sharing, "denied" can't be opened for another reason; "gone" is moved to the holding area, and
+every case with "gone" is undone in the test, after which all is as before):
 
 | Before | Listed | After |
 |---|---|---|
@@ -554,19 +628,39 @@ sharing; "denied" can't be opened for another reason):
 | `a.db`, `a.db-wal`, `a.db-shm` | all, `a.db` held | all there |
 | `a.db`, `a.db-wal` | both, `a.db` denied | both there |
 | `a.db`, `a.db-wal` | both, `a.db-wal` held | both there |
+| `a.db`, `a.db-wal` | both, `a.db-wal` read-only | both there |
+| `a.db`, `a.db-wal` | both, the second move fails | both there, the set skipped |
+| `a.db`, `a.db-wal` | both, the second move fails and the way back too | the batch halts, partly undone |
+| `a.db`, `a.db-wal` | both, a crash after the first move | both there after the next start |
+| `a.db`, `a.db-wal` | both, a crash after the first move, then a new `a.db` made | the new `a.db` and the `a.db-wal` there, the old `a.db` still held, partly undone |
+| `a.db`, and `a.db-wal` made after the preview | `a.db` | both there |
 | `a.db`, `a.db-wal` | `a.db`, `a.db-wal` excluded | both there |
+| `a.db`, `a.db-wal` on another volume | both | both there, refused in the preview |
+| `a.db`, `a.db-wal` | both, the journal can't be written | both there |
 | `a.db`, `a.db-journal` with something in it | `*-journal` | both there |
 | `a.db`, `a.db-journal` of 0 bytes | `*-journal` | only `a.db` there |
 | `a.db`, `a.db-journal` of 0 bytes | `*-journal`, `a.db` held | both there |
 | `a.db`, `a.db-wal` with something in it, `a.db-shm` | `*-shm` | all there |
+| `a.db`, `a.db-shm` | `*-shm` | only `a.db` there |
+| `a.db`, `a.db-shm` | `*-shm`, `a.db` held | both there |
+| `a.db`, `a.db-mj5C2E1A90F` of 0 bytes | `a.db` | both gone |
+| `a.db`, `a.db-mj5C2E1A90F` with something in it | `a.db` | both there |
 | `a.db-journal` with something in it, no `a.db` | `*-journal` | gone |
+| `a.db-journal`, `a.db` a link to a missing file | `*-journal` | both there |
 | `a.db-wal`, no `a.db` | `a.db` | `a.db-wal` there |
+| the set gone, then a new `a.db` made | undo | the new `a.db` there, the set still held |
+| `a.db` alone gone, then an `a.db-wal` made | undo | the new `a.db-wal` there, `a.db` still held |
 | LevelDB folder, `LOCK` not held | all its files | all gone |
 | LevelDB folder | all but `000003.log` | all there |
 | LevelDB folder | `*.log` | all there |
 | LevelDB folder, `LOCK` held | all its files | all there |
 | LevelDB folder, `000005.ldb` held | all its files | all there |
-| LevelDB folder without `LOCK` | all its files | all gone |
+| LevelDB folder without `LOCK` | all its files | all gone, no `LOCK` left |
+| LevelDB folder without `LOCK`, `000005.ldb` held | all its files | all there, no `LOCK` left |
+| LevelDB folder of 300 files | all its files | all gone, one chunk, one set id |
+| LevelDB folder of 300 files | all its files, a crash after the 260th move | all there after the next start |
+| LevelDB folder gone, then a new `000001.log` made | undo | only the new one there, the set still held |
+| LevelDB folder gone | undo, stopped before `CURRENT` is back | `LOCK` there and held till then |
 | `000003.log` in a folder with no `CURRENT` or `MANIFEST-*` | `*.log` | gone |
 
 **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every rule
@@ -633,14 +727,49 @@ Values from the map are always literal; only the definition's own text has wildc
 Analyze lists what the selected items would clean (files and sizes, folders, registry values)
 and changes nothing. It never follows a reparse point (junction, symbolic link, mount point),
 never leaves the folders an item declares (it only goes down from them and refuses `.` and `..`,
-and names ending in a dot or a space), never lists anything in or above a protected folder
-(Mister Cleaner's own), and stops at its limits (entries looked at, targets, depth, time), saying
+and names ending in a dot or a space), never lists anything in or above Mister Cleaner's own folders
+(below), and stops at its limits (entries looked at, targets, depth, time), saying
 which. Every path it builds is the folder's real one (long names, never a short 8.3 name or a
-`\\?\` form), and protected folders and exclusions are made real the same way, so another spelling
+`\\?\` form), and exclusions are made real the same way, so another spelling
 can't slip past them. The registry is asked through a `RegistryView` the caller passes. A whole
 key is never a target when one of the item's exclusions lies inside it, nor when it is too broad
 (fewer than two names under its root, or a root Windows and other programs share); Analyze says
 so instead.
+
+**Mister Cleaner's own folders** (`mcl-cleaners`' `own.rs`, #48) are left out by the engine, not
+by the definitions. `analyze` takes them as an argument of their own, `OwnFolders`, which can't be
+made without the program's folder and has no default; a folder that isn't a full path, or that
+passes through a link that can't be followed, refuses the whole analysis (`NotProtected`) rather than
+leaving it unprotected, and the page shows which folder and why. The app hands over (`account.rs` `own_folders`) its program's folder, the
+data folder, `%ProgramData%\Mister Cleaner` (the change engine's), the places used when the data
+folder can't be written, and the folder of a log that had to go elsewhere. What makes the comparison
+hold:
+
+- each own folder counts as it was given and by its real path. One that can't say its real path
+  keeps its name under the real path of the nearest folder above it that can: it isn't there yet,
+  this account may not open it (`%ProgramData%\Mister Cleaner` is the administrators' only), or its
+  drive has no real paths to give (some RAM disks);
+- a drive letter that stands for a folder of another drive (`subst`) is treated as a link;
+- a folder or file whose name ends in a dot or a space (made through `\\?\`) is left out: Windows
+  would open another one in its place;
+- a hard link has nothing in its path to show it. Before the first file is listed, Analyze looks at
+  the own folders' files for ones with more than one name. Normally there are none, and nothing more
+  is asked; else each file about to be listed is compared by its identity (volume and file id),
+  read by the app (`HardLinks`). When the own files can't all be read, or are more than 5,000
+  entries, every file with several names is left out. The change engine's holding area isn't looked
+  through and doesn't count: what is in it was the person's, and cleaning another name of a held
+  file only moves that name;
+- a registry value whose name or text names a place in an own folder is left out, and so is a whole
+  key whose default value does. A key that only lists such a value among others (Explorer's list of
+  the programs that ran) is still cleaned. A text is free-form, so this covers the usual ways to
+  write a path (any case, `/`, a variable's first value, short names, links on the same drive), not
+  all: a space written as `%20` in a `file:///` address, a bracket right after the folder's name or
+  a variable's second value (`%ProgramFiles%` as the 32-bit folder) goes unseen, and the value is
+  cleaned. Only the registry value is then lost, never a file of ours.
+
+The edits an item makes inside a file (`in_file`: a browser's database, for one) aren't checked
+against the own folders: Analyze only names them and nothing applies them yet. What applies them
+has to check first.
 
 The definitions' thousands of file rules start from the same few folders and mostly name programs
 that aren't there. So within one analysis (or one search for the installed applications), Analyze
@@ -657,8 +786,10 @@ each rule. The folders can change meanwhile:
 
 The list is no staler than before for the change engine, which checks every target again (below).
 
-The hand-over to the change engine is `Analysis::plan()`: a list of `Target`s, each once, in
-the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
+The hand-over to the change engine is `Analysis::plan()`, asked for when cleaning starts: it checks
+every target against Mister Cleaner's own folders again, as they are then, and gives the ones still
+sure (`targets`), the ones that no longer are (`left_out`), and the own folders for the change
+engine to protect too (`own`). The targets come each once, in the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
 (each removed only if empty by then), then registry values, then keys (with everything under
 them). The change engine backs each one up before it applies it.
 
@@ -671,6 +802,7 @@ apply time, without trusting the list:
 - it re-checks that the target is still inside a folder its item declares and not in or above a
   protected folder, by the opened handle's real path (and its file identity, where it has one);
 - it refuses to empty (`truncate`) a file with more than one hard link, which would empty the
-  other names too (Analyze can't see link counts: this crate is safe stable Rust);
+  other names too (Analyze asks for a file's link count only when one of Mister Cleaner's own files
+  has several names);
 - for a registry key, it re-checks that no exclusion lies inside it and that it isn't one of the
   shared roots, and it opens keys without following registry links.

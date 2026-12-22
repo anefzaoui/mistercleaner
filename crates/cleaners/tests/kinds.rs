@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 use mcl_cleaners::page::{self, PAGE_ITEMS};
 use mcl_cleaners::sources::{FILES, Source};
 use mcl_cleaners::{
-    Env, Exclude, FileRule, Item, ItemKind, NoRegistry, Options, Rule, Target, analyze, cleanerml,
-    definitions, kinds, winapp2,
+    Analysis, Env, Exclude, FileRule, HardLinks, Item, ItemKind, Links, NoRegistry, Options,
+    OwnFolders, RegistryView, Rule, Target, cleanerml, definitions, kinds, winapp2,
 };
 use sha2::{Digest, Sha256};
 
@@ -212,6 +212,25 @@ fn ways_back_are_not_offered() {
         "winapp2/mRemoteNG",
         "winapp2/Vivaldi Bookmark Backups",
         "winapp2/Mozilla Firefox Web Browsing Session Backups",
+        "winapp2/Fallout Shelter",
+        "winapp2/Euro Truck Simulator Profile Backups",
+        "winapp2/Aegisub",
+        "winapp2/Anki Backups",
+        "winapp2/MAGIX ACID Pro",
+        "winapp2/PhraseExpress",
+        "winapp2/Rainlendar 2",
+        "winapp2/Ashampoo WinOptimizer",
+        "winapp2/Garmin Express",
+        "winapp2/HostsMan Backups",
+        "winapp2/Total Uninstall Backups",
+        "winapp2/Spybot Search and Destroy Backups",
+        "winapp2/jv16 PowerTools Backups",
+        "winapp2/Trend Micro HijackThis Backups",
+        "winapp2/Revo Uninstaller Backups",
+        "winapp2/Technic Launcher Backups",
+        // Old versions of synced files are kept below the folder its logs are deleted from.
+        "winapp2/GoodSync",
+        "winapp2/Vortex",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -272,11 +291,38 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/Winamp Playlist Undo Plug-in",
         "winapp2/Thunderbird Saved Usernames & Passwords",
         "winapp2/XnView",
+        "winapp2/BlueStacks",
+        "winapp2/PCSX2",
+        "winapp2/MonoSnap",
+        "cleanerml/heroes_of_the_storm/screenshots",
+        "cleanerml/simutrans/screenshot",
+        "cleanerml/simutrans/maps",
+        // Folders of a whole drive, found by a name a person may have given their own.
+        "winapp2/Python",
+        "winapp2/System Driver Installation Files",
+        "winapp2/Mullvad VPN",
+        "winapp2/Microsoft SQL Server",
+        // Its passwords, and the keys of its mail program.
+        "winapp2/SeaMonkey Saved Usernames & Passwords",
+        "winapp2/SeaMonkey Caches",
         // Everything a Store app keeps, and nobody has read what that is.
         "winapp2/Windows Clock",
         "winapp2/Windows Widgets",
         "winapp2/Twitter",
         "winapp2/Cortana",
+        "winapp2/Dying Light",
+        "winapp2/EA Games Battlefield 2042 Screenshots",
+        "winapp2/Farming Simulator",
+        "winapp2/Nexus Mods App",
+        "winapp2/Stellaris",
+        "winapp2/Farming Simulator Old AutoSaves",
+        "winapp2/Adobe InCopy",
+        "winapp2/Aegisub Backups",
+        "winapp2/Ashampoo Snap AutoSaves",
+        "winapp2/Kingsoft Office",
+        "winapp2/AIDA64",
+        "winapp2/PCMark 10",
+        "winapp2/Tencent WeChat Work",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -304,7 +350,6 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Trillian", "conversations"),
         ("winapp2/SecondLife", "conversations"),
         ("winapp2/Crypt of the NecroDancer", "Replays"),
-        ("winapp2/MonoSnap", "screenshots"),
         ("winapp2/Google Chrome Web Browsing Session", "tabs"),
         ("winapp2/Google Chrome Sync Data", "tab groups"),
         ("winapp2/Microsoft Edge Caches", "web apps"),
@@ -344,16 +389,38 @@ fn what_each_of_these_loses_is_said() {
             "winapp2/Yandex Autofill Data & Search Engine Preferences",
             "passwords",
         ),
-        ("winapp2/BlueStacks", "Screenshots"),
-        ("winapp2/PCSX2", "Screenshots"),
         ("winapp2/Fortnite", "Replays"),
         ("winapp2/Path of Exile", "chat"),
+        ("winapp2/Path of Exile", "explored"),
+        ("winapp2/EA App", "settings"),
         ("winapp2/Steam Games", "not finished"),
         ("winapp2/Google Earth", "crashed"),
         ("winapp2/Microsoft Teams", "signed out"),
+        ("winapp2/Microsoft Teams", "backgrounds you added"),
         ("winapp2/NVIDIA App", "you recorded"),
         ("winapp2/Oracle Java", "Web Start"),
         ("winapp2/Windows Media Player", "Playlists"),
+        ("winapp2/Star Citizen", "sign in"),
+        ("winapp2/EVE Online", "chat"),
+        ("winapp2/World of Warcraft", "chat"),
+        ("winapp2/FreeFileSync", "syncs"),
+        ("winapp2/SyncBackFree", "syncs"),
+        ("winapp2/Syncovery", "syncs"),
+        ("winapp2/FastCopy", "copies"),
+        ("winapp2/Microsoft Robocopy GUI", "copies"),
+        ("winapp2/IObit Malware Fighter", "scans"),
+        ("winapp2/4K Video Downloader", "downloaded"),
+        ("winapp2/Honeyview", "bookmarks"),
+        ("winapp2/Chocolatey", "zip"),
+        ("winapp2/Patch My PC", "settings"),
+        ("winapp2/SoftEther VPN", "connections"),
+        ("winapp2/Native Instruments Software", "Traktor"),
+        ("winapp2/CefSharp", "signed out"),
+        ("winapp2/QTTabBar", "tabs"),
+        ("winapp2/SABnzbd", "history"),
+        ("winapp2/Macrium Reflect", "reports"),
+        ("winapp2/MetaTrader", "orders"),
+        ("winapp2/The Elder Scrolls Online", "chat"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");
@@ -523,6 +590,22 @@ fn fixture() -> Fixture {
         root,
         env,
     }
+}
+
+/// No file here has a second name.
+struct OneName;
+
+impl HardLinks for OneName {
+    fn of(&self, _: &Path) -> Links {
+        Links::One
+    }
+}
+
+/// Analyze with Mister Cleaner's own folder somewhere no item here looks.
+fn analyze(items: &[&Item], env: &Env, registry: &dyn RegistryView, options: &Options) -> Analysis {
+    let elsewhere = std::env::temp_dir().join("Mister Cleaner tests, not made");
+    let own = OwnFolders::new(&elsewhere, None, [], std::sync::Arc::new(OneName)).unwrap();
+    mcl_cleaners::analyze(items, env, registry, &own, options).unwrap()
 }
 
 fn listed(item: &Item, env: &Env) -> Vec<PathBuf> {

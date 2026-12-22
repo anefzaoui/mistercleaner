@@ -282,8 +282,8 @@ type KeepTitleBar = unsafe extern "system" fn(
 /// window as Windows' app mode again and asks for no new frame, the title bar is set back to the
 /// app's theme. A real change of Windows' theme then reaches the app as a new frame (app.rs).
 ///
-/// It also hears the session's end for the crash monitor ([`on_session_end`]): Windows asks
-/// (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
+/// It also hears the session's end for the settings and the crash monitor ([`on_session_end`]):
+/// Windows asks (`WM_QUERYENDSESSION`) before it logs off or shuts down, and says when that was called off
 /// (`WM_ENDSESSION` with no). winit answers neither itself; the answer stays winit's.
 unsafe extern "system" fn keep_title_bar(
     w: windows_sys::Win32::Foundation::HWND,
@@ -297,7 +297,8 @@ unsafe extern "system" fn keep_title_bar(
     };
     match msg {
         WM_QUERYENDSESSION => session_ending(true),
-        WM_ENDSESSION if wp == 0 => session_ending(false),
+        // Called off, or going through (once more: something may have changed since the question).
+        WM_ENDSESSION => session_ending(wp != 0),
         _ => {}
     }
     let prev = WINDOW_PROC.load(Ordering::Relaxed);
@@ -317,18 +318,65 @@ unsafe extern "system" fn keep_title_bar(
 }
 
 /// Who hears that Windows is ending the session (`true`) or called it off (`false`).
-static SESSION_END: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
+static SESSION_END: std::sync::Mutex<Vec<fn(bool)>> = std::sync::Mutex::new(Vec::new());
 
 /// Tell `told` when Windows is about to end the session (log off, restart, shut down: `true`)
 /// and when that was called off (`false`), from the main window's procedure. The crash monitor
-/// then takes the app's end for the session's, not for an unexplained exit.
+/// then takes the app's end for the session's, not for an unexplained exit; the settings save what
+/// waits. In the order they asked to be told. `true` comes twice, before the end and at it.
 pub fn on_session_end(told: fn(bool)) {
-    let _ = SESSION_END.set(told);
+    let mut all = SESSION_END.lock().unwrap_or_else(|e| e.into_inner());
+    if !all.iter().any(|t| std::ptr::fn_addr_eq(*t, told)) {
+        all.push(told);
+    }
 }
 
 fn session_ending(ending: bool) {
-    if let Some(told) = SESSION_END.get() {
+    // Not held while they run: one may take a moment.
+    let all = SESSION_END
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    for told in all {
         told(ending);
+    }
+}
+
+/// Tests: a message-only window (never on a screen) with the main window's procedure, sent
+/// Windows' question before the session ends, then what follows it.
+#[cfg(test)]
+pub fn end_session_of_a_window(between: impl FnOnce()) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GWLP_WNDPROC, HWND_MESSAGE, SendMessageW,
+        SetWindowLongPtrW, WM_ENDSESSION, WM_QUERYENDSESSION,
+    };
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let none = std::ptr::null_mut();
+    // SAFETY: the class is a NUL-terminated system class; the window is this thread's, gets this
+    // module's own procedure, is sent two plain messages and is destroyed here.
+    unsafe {
+        let name = class.as_ptr();
+        let w = CreateWindowExW(
+            0,
+            name,
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            none,
+            none,
+            std::ptr::null(),
+        );
+        assert!(!w.is_null(), "no window");
+        let new: KeepTitleBar = keep_title_bar;
+        SetWindowLongPtrW(w, GWLP_WNDPROC, new as usize as _);
+        assert_ne!(SendMessageW(w, WM_QUERYENDSESSION, 0, 0), 0, "refused");
+        between();
+        SendMessageW(w, WM_ENDSESSION, 1, 0);
+        DestroyWindow(w);
     }
 }
 
@@ -4929,7 +4977,69 @@ impl Drop for RegKeyHandle {
     }
 }
 
+/// How many names a file has, for Analyze to know Mister Cleaner's own files by any of them (#48).
+pub struct FileNames;
+
+impl mcl_cleaners::HardLinks for FileNames {
+    fn of(&self, path: &std::path::Path) -> mcl_cleaners::Links {
+        changes::names_of(path)
+    }
+}
+
+/// The longest registry text read for Analyze, in bytes: a path is far shorter.
+const MOST_VALUE_BYTES: u32 = 1 << 20;
+
 impl mcl_cleaners::RegistryView for LiveRegistry {
+    fn value_text(&self, key: &mcl_cleaners::RegKey, name: &str) -> mcl_cleaners::ValueText {
+        use mcl_cleaners::ValueText;
+        use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA};
+        use windows_sys::Win32::System::Registry::{
+            REG_EXPAND_SZ, REG_MULTI_SZ, REG_SZ, RegQueryValueExW,
+        };
+        // A key that is gone, or that can't be read: Analyze found it there just before.
+        let Some(h) = LiveRegistry::open(key) else {
+            return ValueText::Unreadable;
+        };
+        let name = wide(name);
+        let mut data: Vec<u16> = Vec::new();
+        loop {
+            let (mut kind, mut bytes) = (0u32, (data.len() * 2) as u32);
+            let to = if data.is_empty() {
+                std::ptr::null_mut()
+            } else {
+                data.as_mut_ptr().cast()
+            };
+            // SAFETY: an open key and a NUL-terminated name; `to` is null (only the size is asked
+            // for) or holds `bytes` bytes.
+            let r = unsafe {
+                RegQueryValueExW(
+                    h.0,
+                    name.as_ptr(),
+                    std::ptr::null(),
+                    &mut kind,
+                    to,
+                    &mut bytes,
+                )
+            };
+            return match r {
+                ERROR_FILE_NOT_FOUND => ValueText::NoText,
+                0 if ![REG_SZ, REG_EXPAND_SZ, REG_MULTI_SZ].contains(&kind) => ValueText::NoText,
+                0 if bytes == 0 => ValueText::Text(String::new()),
+                0 if !data.is_empty() => {
+                    data.truncate((bytes / 2) as usize);
+                    let text = String::from_utf16_lossy(&data);
+                    ValueText::Text(text.trim_end_matches('\0').replace('\0', "\n"))
+                }
+                // The size is known now; or it grew meanwhile, and is asked for again.
+                0 | ERROR_MORE_DATA if bytes <= MOST_VALUE_BYTES => {
+                    data = vec![0; (bytes as usize).div_ceil(2).max(data.len() + 1)];
+                    continue;
+                }
+                _ => ValueText::Unreadable,
+            };
+        }
+    }
+
     fn key_exists(&self, key: &mcl_cleaners::RegKey) -> bool {
         LiveRegistry::open(key).is_some()
     }
@@ -6889,6 +6999,65 @@ mod tests {
         let missing = RegKey::parse(r"HKLM\SOFTWARE\No Such Key Of Mister Cleaner").unwrap();
         assert!(!reg.key_exists(&missing));
         assert!(!reg.value_exists(&missing, "x"));
+        use mcl_cleaners::ValueText;
+        let text = reg.value_text(&cur, "CurrentBuildNumber");
+        let digits = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+        assert!(matches!(&text, ValueText::Text(t) if digits(t)), "{text:?}");
+        // A number, and a value that isn't there.
+        for none in [
+            "CurrentMajorVersionNumber",
+            "No Such Value Of Mister Cleaner",
+        ] {
+            assert_eq!(reg.value_text(&cur, none), ValueText::NoText, "{none}");
+        }
+    }
+
+    /// A file's other names are known by the file's identity, the same from each of them; one that
+    /// isn't there is unknown, never taken for a file with one name.
+    #[test]
+    fn a_file_s_hard_links_have_one_identity() {
+        use mcl_cleaners::{HardLinks, Links};
+        let tmp = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["a", "b", "c"].map(|n| tmp.path().join(n));
+        std::fs::write(&a, b"x").unwrap();
+        std::fs::write(&c, b"x").unwrap();
+        assert_eq!(FileNames.of(&a), Links::One);
+        std::fs::hard_link(&a, &b).unwrap();
+        let first = FileNames.of(&a);
+        assert!(matches!(first, Links::Several { .. }), "{first:?}");
+        assert_eq!(FileNames.of(&b), first);
+        assert_eq!(FileNames.of(&c), Links::One);
+        assert_eq!(FileNames.of(&tmp.path().join("none")), Links::Unknown);
+    }
+
+    /// Analyze with the app's own reader: a file linked to one in Mister Cleaner's folder is left
+    /// out, a file with two names of its own isn't.
+    #[test]
+    fn analyze_leaves_out_a_hard_link_to_an_own_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        for d in ["Own", "App"] {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        std::fs::write(root.join(r"Own\settings.json"), b"{}").unwrap();
+        std::fs::write(root.join(r"App\a.log"), b"x").unwrap();
+        std::fs::hard_link(root.join(r"Own\settings.json"), root.join(r"App\ours.log")).unwrap();
+        std::fs::hard_link(root.join(r"App\a.log"), root.join(r"App\b.log")).unwrap();
+        let ini = "[A *]\nLangSecRef=3021\nFileKey1=%AppData%\\App|*.log\n";
+        let items = mcl_cleaners::winapp2::parse("t.ini", ini).items;
+        let env = mcl_cleaners::Env::new().with("AppData", root.display().to_string());
+        let own = mcl_cleaners::OwnFolders::new(
+            &root.join("Own"),
+            None,
+            [],
+            std::sync::Arc::new(FileNames),
+        )
+        .unwrap();
+        let options = mcl_cleaners::Options::default();
+        let nothing = mcl_cleaners::NoRegistry;
+        let found = mcl_cleaners::analyze(&[&items[0]], &env, &nothing, &own, &options).unwrap();
+        assert_eq!(found.files(), 2, "{:?}", found.items[0].targets);
+        assert_eq!(found.items[0].skipped.protected, 1);
     }
 
     #[test]

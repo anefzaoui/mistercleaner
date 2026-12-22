@@ -16,8 +16,10 @@ mod instance;
 mod list;
 mod metrics;
 mod nav;
+mod notice;
 mod nowindow;
 mod pages;
+mod prefs;
 mod startup;
 mod text;
 mod theme;
@@ -259,21 +261,32 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
     let instance::Claim::Runs(instance) = instance::claim() else {
         return (Ok(()), None);
     };
-    let log = startup::begin_log(instance.alone());
-    // TODO(#16): shown in the window once settings land (startup::note_to_show).
-    let _note = startup::note_to_show();
-    // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
+    let startup::Begun { data, log, .. } = startup::begin(instance.alone());
+    let mut prefs = prefs::Prefs::open(&instance);
+    if let Some(text) = startup::note_to_show() {
+        prefs.bar.put(notice::Notice {
+            about: notice::About::DataFolder,
+            text,
+            hint: None,
+            act: None,
+        });
+    }
+    prefs.demo();
+    prefs.save_at_session_end();
+    // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
+    // Options: the theme this run starts with.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
+    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref())
+        .or_else(|| prefs.theme())
+        .unwrap_or_default();
     // Crash reports: the monitor beside this copy, and the report a crash left last time.
-    let data = mcl_ipc::data_dir();
     #[cfg(windows)]
     if let Some(data) = &data {
         crash::start(data, choice.dark(app::system_dark()));
     }
     // Taken by the window once it is made; still here for the message when it isn't.
     let inbox = Rc::new(RefCell::new(Some(instance.serve())));
-    let start = start_section().or_else(|| instance.start());
+    let asked = start_section().or_else(|| instance.start());
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
@@ -305,9 +318,14 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             let inbox = for_window.take().ok_or("the window was made twice")?;
             inbox.window_is(&cc.egui_ctx);
-            let mut app = app::App::new(start, choice);
             // Asked for only now: a report counts as offered once it is taken.
-            app.crash_report = data.as_deref().and_then(report_to_offer);
+            let report = data.as_deref().and_then(report_to_offer);
+            // Asked for on the command line, else where the person last went (not after a crash).
+            let last = prefs.section(report.is_some());
+            let mut app = app::App::new(asked.or(last), choice);
+            app.crash_report = report;
+            prefs.window_is(&cc.egui_ctx);
+            app.keep_in(prefs);
             let shell = instance::Shell::new(app, inbox);
             up.made();
             Ok(Box::new(shell))

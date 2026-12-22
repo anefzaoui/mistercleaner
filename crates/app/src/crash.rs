@@ -406,6 +406,7 @@ pub fn clean_exit() {
 fn ending(ending: bool) {
     if let Some(r) = REPORTER.get() {
         if ending {
+            // Twice: when Windows asks, and when it does.
             tracing::info!("Windows is ending the session");
         } else {
             tracing::info!("the session goes on");

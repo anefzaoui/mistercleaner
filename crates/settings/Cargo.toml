@@ -16,6 +16,8 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# The test that the log never holds a setting's value reads what is logged.
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

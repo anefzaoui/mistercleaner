@@ -32,6 +32,8 @@ mcl-cleaners.workspace = true
 # The change engine's System, implemented for Windows in win32/changes.rs (#18).
 mcl-changes.workspace = true
 mcl-ipc.workspace = true
+# The settings, kept between runs (prefs.rs, #16).
+mcl-settings.workspace = true
 mcl-version.workspace = true
 # The bottom bar's update check (#125), run by tokio on a thread of its own.
 mcl-update.workspace = true
