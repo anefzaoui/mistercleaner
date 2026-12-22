@@ -2290,6 +2290,7 @@ dependencies = [
  "mcl-cleaners",
  "mcl-crash",
  "mcl-ipc",
+ "mcl-settings",
  "mcl-sysinfo",
  "mcl-update",
  "mcl-version",
@@ -2368,6 +2369,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
