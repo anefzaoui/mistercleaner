@@ -22,7 +22,7 @@ description: Check out AI Rulebook's toolbox at a pinned commit.
 runs:
   using: composite
   steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         repository: anefzaoui/ai-rulebook
         ref: b1261fdb0528dad5617b2ca33d9443d4ff9d99af # main on 2026-12-21 (v4)
