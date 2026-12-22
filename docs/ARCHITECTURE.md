@@ -398,7 +398,8 @@ asked for too (a read that times out is tried again for a minute): without it no
 for. The log says how long each step took. A Cancel is looked at throughout and the call returns
 about a second later at most, never cutting a point Windows is making: the helper, told on its
 standard input with the numbers of the points there were before, finishes it, waits until it is
-listed, then removes it (`SRRemoveRestorePoint`), with nobody waiting (`win32/changes/cancel.rs`).
+listed (three minutes at most), then removes it (`SRRemoveRestorePoint`), with nobody waiting
+(`win32/changes/cancel.rs`).
 It removes only its own: Windows' daily limit answers with an older point's number, and a number
 from before, or one listed with another description, is left alone. One helper works at a time (a
 named mutex), so a point asked for next is never taken for the one being removed. Each question to

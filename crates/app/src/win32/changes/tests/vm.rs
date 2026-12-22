@@ -10,6 +10,12 @@
 //!
 //! first with System Restore off (`MCL_VM_SR=off`), then on (`MCL_VM_SR=on`); then the machine
 //! is reverted to its clean checkpoint.
+//!
+//! On a slow disk Windows itself may drop every restore point while it makes another (System log,
+//! Volsnap event 25: the shadow storage "could not grow in time"; `Checkpoint-Computer` in a row
+//! shows it too), and then these tests rightly fail. There, before the "on" phase, set the
+//! storage's least size: `reg add HKLM\SYSTEM\CurrentControlSet\Services\VolSnap /v
+//! MinDiffAreaFileSize /t REG_DWORD /d 3000`, then delete the shadow copies there are.
 
 mod cancel;
 

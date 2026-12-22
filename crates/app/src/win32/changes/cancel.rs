@@ -3,7 +3,8 @@
 //!
 //! `SRSetRestorePointW` can't be interrupted, and a helper that ends before the snapshot is whole
 //! leaves Windows to clean up. So a cancelled point is never cut: the helper finishes it as any
-//! other, waits until System Restore lists it, then removes it whole (`SRRemoveRestorePoint`,
+//! other, waits until System Restore lists it (for a few minutes: one that never shows is left to
+//! Windows, which drops what isn't whole), then removes it whole (`SRRemoveRestorePoint`,
 //! which Microsoft documents for an operation the user cancelled). The app is told what is known
 //! at once and doesn't wait for that.
 //!
