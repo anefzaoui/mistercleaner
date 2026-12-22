@@ -219,20 +219,23 @@ fn zoom() -> f32 {
 }
 
 /// `MCL_SIZE=WxH` (debug and `dev` builds): the window's client size at 100 %, in points, for
-/// shots of the pages at another size than the default one: the reference screen's 1008x669, a
-/// larger window. Each side from 200 to 4000; anything else is ignored.
+/// shots of the pages at another size than the default one: from the reference screen's 1008x669
+/// (below it a page's content is cut off) to 4000 a side. Anything else is ignored.
 fn size_switch(v: Option<&str>) -> Option<[f32; 2]> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
         return None;
     }
     let (w, h) = v?.trim().split_once(['x', 'X'])?;
-    let side = |s: &str| {
+    let side = |s: &str, least: f32| {
         s.trim()
             .parse::<f32>()
             .ok()
-            .filter(|n| (200.0..=4000.0).contains(n))
+            .filter(|n| (least..=4000.0).contains(n))
     };
-    Some([side(w)?, side(h)?])
+    Some([
+        side(w, metrics::REF_CLIENT_W)?,
+        side(h, metrics::REF_CLIENT_H)?,
+    ])
 }
 
 /// The window's client size and its smallest size, at 100 %: the default one, or `asked`
@@ -392,6 +395,10 @@ mod tests {
         assert_eq!(size_switch(Some(" 1400 X 900 ")), Some([1400.0, 900.0]));
         for bad in ["", "1008", "1008x", "x669", "wide", "100x669", "1008x5000"] {
             assert_eq!(size_switch(Some(bad)), None, "{bad:?}");
+        }
+        // Smaller than the reference screen, a page's content is cut off.
+        for small in ["1007x669", "1008x668", "200x200"] {
+            assert_eq!(size_switch(Some(small)), None, "{small:?}");
         }
         assert_eq!(size_switch(None), None);
     }
