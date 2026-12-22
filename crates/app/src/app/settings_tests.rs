@@ -456,3 +456,14 @@ fn after_a_crash_the_saved_section_is_not_reopened() {
     assert_eq!(w.app.section_id(), "health");
     assert_eq!(w.app.state.theme, Choice::Dark);
 }
+
+/// A theme this run was only started with becomes the person's when they pick it.
+#[test]
+fn the_theme_of_the_command_line_is_kept_once_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let asked = (Some("options/settings"), Some(Choice::Dark));
+    let mut w = Window::open(dir.path(), asked);
+    w.click_on(theme_id(Choice::Dark));
+    w.close();
+    assert_eq!(saved(dir.path())["theme"], "dark");
+}
