@@ -10,3 +10,6 @@ pub struct Spoken {
     pub name: String,
     pub about: Option<String>,
 }
+
+/// What is said about a private value while copies leave it out.
+const LEFT_OUT: &str = "Copies leave it out while identifying details are hidden in them.";
