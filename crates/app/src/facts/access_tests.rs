@@ -790,3 +790,31 @@ fn the_wheel_and_the_dragged_selection_stay_as_they_were() {
     h.press(Key::ArrowDown);
     assert_eq!(h.copy(), copy::item_text(&h.page, 0, 8, true));
 }
+
+/// The place stays on its fact when others come before it, and on its row through a sort.
+#[test]
+fn the_place_stays_on_its_fact() {
+    let mut h = Harness::new(mixed());
+    h.tab_to_page();
+    h.press(Key::ArrowDown);
+    h.press(Key::ArrowDown);
+    let mut p = mixed();
+    p.sections[0]
+        .items
+        .insert(0, Item::Row(Row::new("New", "fact")));
+    h.page = p;
+    h.frame(vec![]);
+    assert_eq!(h.said(), "Load: 37 %");
+    // Not only its words: what is copied is that fact.
+    assert_eq!(h.copy(), copy::item_text(&h.page, 0, 2, true));
+    let (id, _) = h.named(Role::Row, "Slot: 2, Size: 16 GB, Serial number: ID-s2");
+    h.ask(Action::Focus, id);
+    // A reader's sort: the row goes down one place and keeps the focus.
+    let (head, _) = h.named(Role::ColumnHeader, "Slot");
+    h.ask(Action::Click, head);
+    assert_eq!(h.said(), "Slot: 2, Size: 16 GB, Serial number: ID-s2");
+    // Its section folded away: the place is the section's heading.
+    let (id, _) = h.named(Role::Button, "Slots");
+    h.ask(Action::Click, id);
+    assert_eq!(h.said(), "Slots");
+}
