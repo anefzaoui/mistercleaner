@@ -9,6 +9,8 @@ extend-exclude = [
   # Cleaner definitions from BleachBit, CleanerML and Winapp2, kept exactly as upstream wrote
   # them (application names, file names, upstream's own spellings).
   "crates/cleaners/data/",
+  # Names of Winapp2's entries, copied from there: the ones nobody has read yet.
+  "crates/cleaners/tests/winapp2-unread.txt",
 ]
 
 [default]
@@ -34,6 +36,9 @@ extend-ignore-re = [
   "amd64fre",
   # A COM type's name with a plural s: VARIANTs (crates/app/src/win32.rs).
   "VARIANTs",
+  # A stem matched on purpose, for restore, restoring and Restorator alike
+  # (crates/cleaners/src/kinds.rs, `WAY_BACK`).
+  '"restor"',
 ]
 
 [default.extend-identifiers]
