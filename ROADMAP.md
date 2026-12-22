@@ -75,6 +75,7 @@ changelog says.
     - ✅ The crash monitor keeps to its own folders and its own app: the crashes and log folders are held as the data folder is, with one rule for links; every dump is of the app itself, tried again only while the app is there; one time limit for a whole hello; the app is built without the native symbol reader ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
     - ✅ What the crash monitor keeps to is tested on the built program itself; the app is told from any other process by its open pipe, not by the clock; a report without a snapshot says why, and no empty file is left ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
     - ✅ The crash tests no longer depend on how busy the computer is: a program is dumped once it runs, and the tries to reach the monitor are told by the waits asked for, not by a clock ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
+    - ✅ A snapshot gets its name only once it is whole: one cut short, by a full disk or by the monitor being ended, leaves no file, and the log says when the crash monitor has ended before the app ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
@@ -128,7 +129,9 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
     - ✅ The check of the tests' programs fails when it finds none ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
     - ✅ The tests of the app and of System Info's readers check what the code did, not how fast the machine is, and the review asks it of every new test ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
     - ✅ So do the tests of a data folder set aside while another program has it open: the time runs from the rename, or the test says when it is over ([#181](https://github.com/anefzaoui/mistercleaner/issues/181))
-  - 📋 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
+  - 🔄 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
+    - ✅ The message: a plain Windows one that says what happened and what to do; any other failure to open the window has its own words
+    - 📋 Software drawing
 
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
@@ -141,6 +144,7 @@ Phase E, the classic cleaner's features done properly:
     - 📋 Winapp2's other 2,282 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, saved passwords or keys, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
+    - ✅ The change engine's journal and outcomes for it, against the simulated Windows: one engine for the person's own files and one for the computer's, a file that can't go is left with why and the rest goes on, files are kept for an undo or deleted at once, a stop, and a held file known by its id after a crash
     - 📋 A holding folder on each volume, for administrators only: until then nothing on another drive than Windows' can be cleaned, so not a profile that was moved to a second drive either
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one

@@ -1616,6 +1616,12 @@ impl System for Probe {
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)
     }
+    fn own_dir(&mut self, path: &Path) -> SysResult<()> {
+        self.sys.own_dir(path)
+    }
+    fn raised(&self) -> SysResult<bool> {
+        self.sys.raised()
+    }
     fn path_info(&self, path: &Path) -> SysResult<Option<mcl_changes::PathInfo>> {
         self.sys.path_info(path)
     }
@@ -1655,6 +1661,16 @@ impl System for Probe {
     fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
         self.before("delete_tree", path);
         self.sys.delete_tree(path, expected)
+    }
+    fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()> {
+        self.before("delete_empty_folder", path);
+        self.sys.delete_empty_folder(path, expected)
+    }
+    fn has_held_security(&self, path: &Path, expected: FileId) -> SysResult<bool> {
+        match &self.held_as {
+            Some(own) => Ok(self.file_security(path, expected)? == as_windows_writes(own)),
+            None => self.sys.has_held_security(path, expected),
+        }
     }
     fn copy_file(&mut self, from: &Path, to: &Path, expected: FileId) -> SysResult<()> {
         self.before("copy_file", from);
@@ -1700,5 +1716,114 @@ impl System for Probe {
             )
             .into())
         }
+    }
+}
+
+/// A held folder that something was made in stays, with what is in it; an empty one goes, a
+/// read-only one too; another folder in its place, or a file, is never taken for it.
+#[test]
+fn an_emptied_folder_is_deleted_only_while_it_is_empty() {
+    let s = scratch();
+    let mut sys = Win32System::new();
+    let folder = s.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let id = id_of(&sys, &folder);
+    let inside = folder.join("new.txt");
+    std::fs::write(&inside, b"new").unwrap();
+    let kept = kind(sys.delete_empty_folder(&folder, id));
+    assert_eq!(kept, ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&inside).unwrap(), b"new");
+    assert_eq!(
+        kind(sys.delete_empty_folder(&inside, id_of(&sys, &inside))),
+        ErrorKind::Invalid
+    );
+    std::fs::remove_file(&inside).unwrap();
+    let other = s.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let changed = kind(sys.delete_empty_folder(&other, id));
+    assert_eq!(changed, ErrorKind::Changed);
+    let mut rights = std::fs::metadata(&folder).unwrap().permissions();
+    rights.set_readonly(true);
+    std::fs::set_permissions(&folder, rights).unwrap();
+    sys.delete_empty_folder(&folder, id).unwrap();
+    assert!(!folder.exists() && other.exists());
+}
+
+/// Whether this process has more rights than the account's other programs: only an account all of
+/// whose programs are an administrator's makes an elevated process an equal among them, and what
+/// Windows doesn't say counts as more.
+#[test]
+fn more_rights_than_the_accounts_other_programs() {
+    let raised = super::raised;
+    let person = Some("S-1-5-21-1-2-3-1001");
+    let builtin = Some("S-1-5-21-1-2-3-500");
+    // The usual start, whatever else is so.
+    for uac_off in [false, true] {
+        assert!(!raised(Some(false), true, uac_off, person));
+        assert!(!raised(Some(false), false, uac_off, person));
+    }
+    // Started as administrator by hand.
+    assert!(raised(Some(true), false, false, person));
+    assert!(raised(Some(true), false, true, builtin));
+    // One token only: UAC is off, or it is the built-in Administrator.
+    assert!(!raised(Some(true), true, true, person));
+    assert!(!raised(Some(true), true, false, builtin));
+    // One token for another reason: a scheduled task, another computer, the system itself.
+    assert!(raised(Some(true), true, false, person));
+    assert!(raised(Some(true), true, false, Some("S-1-5-18")));
+    assert!(raised(Some(true), true, false, Some("S-1-5-21-1-2-3-1500")));
+    assert!(raised(Some(true), true, false, None));
+    assert!(raised(None, true, false, person));
+    // And of this very process.
+    let now = Win32System::new().raised().unwrap();
+    match super::super::is_elevated() {
+        Some(false) => assert!(!now),
+        Some(true) if !super::super::admin_without_split_token() => assert!(now),
+        // Which one is right is this computer's own setting: only the cases above tell.
+        other => println!("not checked for this process: elevated {other:?}, one token, {now}"),
+    }
+}
+
+/// Nothing outside the tests opens the change engine, cleans or deletes for good yet: Run Cleaner
+/// (#19) is built in steps, and the step that puts it behind its button changes this test.
+#[test]
+fn nothing_starts_a_clean_yet() {
+    const STARTS: [&str; 4] = [
+        "Engine::open",
+        "Change::Clean",
+        ".purge(",
+        ".purge_orphaned(",
+    ];
+    let starts = |source: &str| STARTS.into_iter().find(|s| source.contains(s));
+    assert_eq!(
+        starts("let r = engine.purge(kind, now);"),
+        Some(".purge("),
+        "the search finds one"
+    );
+    fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("folder").flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() && name != "tests" {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") && name != "tests.rs" {
+                found.push(path);
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(crates).expect("the workspace's crates") {
+        let entry = entry.expect("entry");
+        let src = entry.path().join("src");
+        // The engine itself has them.
+        if entry.file_name() != "changes" && src.is_dir() {
+            sources(&src, &mut found);
+        }
+    }
+    assert!(found.len() > 20, "{} files", found.len());
+    for file in found {
+        let source = std::fs::read_to_string(&file).expect("source");
+        assert_eq!(starts(&source), None, "{}", file.display());
     }
 }

@@ -28,12 +28,13 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Change, Exclusions, RegKey, State};
+use crate::engine::Left;
+use crate::model::{BatchKind, Change, Exclusions, RegKey, State};
 use crate::progress::CancelledPoint;
 use crate::system::RestorePoint;
 
 /// The journal's format; a journal of a newer format is opened by nothing older.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 /// The journal's file name in the engine's folder.
 pub const FILE: &str = "journal.jsonl";
 /// The file one engine at a time holds locked.
@@ -67,6 +68,10 @@ pub struct Step {
     /// is for administrators only ([`crate::HELD_SECURITY`]), and its undo puts this back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub security: Option<String>,
+    /// The first change of the set it belongs to ([`crate::Preview::together`]), a database and
+    /// its journal say: they go together or not at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set: Option<u32>,
 }
 
 /// What became of a batch's restore point.
@@ -96,6 +101,8 @@ pub enum End {
     Complete,
     /// Stopped at change `at`; the ones before it stay made, and undoing the batch is offered.
     Halted { at: u32, error: String },
+    /// The person stopped it on its way: what was made stays made, the rest isn't.
+    Stopped,
     /// Stopped before any change: cancelled, or the caller said no to going on without a restore
     /// point.
     Cancelled,
@@ -155,6 +162,18 @@ pub enum Record {
         changes: usize,
         #[serde(default, skip_serializing_if = "Exclusions::is_empty")]
         exclusions: Exclusions,
+        /// What made it.
+        #[serde(default)]
+        kind: BatchKind,
+        /// The SID of the account it was made for.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        /// The number it shares with the other side's batch of the same run ([`crate::Side`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<u64>,
+        /// The person chose to have its files deleted for good at once, not held for an undo.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        at_once: bool,
     },
     RestorePoint {
         batch: u64,
@@ -189,6 +208,17 @@ pub enum Record {
         seq: u32,
         time: u64,
         reason: String,
+        /// For a file or folder to clean: which of the reasons a page counts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left: Option<Left>,
+    },
+    /// Whether a held item is for administrators only ([`crate::HELD_SECURITY`]). Written when
+    /// it couldn't be made so, and when it was at a later start.
+    Lock {
+        batch: u64,
+        seq: u32,
+        time: u64,
+        locked: bool,
     },
     End {
         batch: u64,
@@ -326,6 +356,15 @@ impl Journal {
             journal.append(&header)?;
             vec![header]
         } else {
+            let mut records = records;
+            // Marked with today's format before anything new is written to it: an older Mister
+            // Cleaner would take what it doesn't know for damage.
+            if let Some(Record::Header { format }) = records.first_mut()
+                && *format < FORMAT
+            {
+                *format = FORMAT;
+                journal.rewrite(&records)?;
+            }
             records
         };
         Ok((journal, records))
@@ -476,6 +515,7 @@ impl Record {
             | Record::Done { batch, .. }
             | Record::Failed { batch, .. }
             | Record::Skipped { batch, .. }
+            | Record::Lock { batch, .. }
             | Record::End { batch, .. }
             | Record::UndoIntent { batch, .. }
             | Record::Undone { batch, .. }
@@ -516,6 +556,8 @@ pub struct StepView {
     pub status: Status,
     /// The last failed undo's error, if any.
     pub last_error: Option<String>,
+    /// Its held item isn't for administrators only yet: tried again at each start.
+    pub unlocked: bool,
 }
 
 /// One batch, as the journal tells it.
@@ -525,6 +567,15 @@ pub struct BatchView {
     pub time: u64,
     pub title: String,
     pub changes: usize,
+    /// What made it.
+    pub kind: BatchKind,
+    /// The SID of the account it was made for; none in a journal of format 1.
+    pub account: Option<String>,
+    /// The number it shares with the other side's batch of the same run ([`crate::Side`]).
+    pub run: Option<u64>,
+    /// Its files were to be deleted for good at once. One that is still held (a crash came
+    /// between) can still be put back.
+    pub at_once: bool,
     /// What the batch left alone; its undos leave it alone too.
     pub exclusions: Exclusions,
     pub restore_point: Option<RestorePointRecord>,
@@ -532,6 +583,8 @@ pub struct BatchView {
     pub steps: BTreeMap<u32, StepView>,
     /// Changes not made, with why.
     pub skipped: Vec<(u32, String)>,
+    /// Those of `skipped` that were files and folders to clean, by reason.
+    pub left: Vec<(u32, Left)>,
 }
 
 /// Folds records into batches, in order.
@@ -554,6 +607,10 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             title,
             changes,
             exclusions,
+            kind,
+            account,
+            run,
+            at_once,
         } => {
             batches.insert(
                 *batch,
@@ -562,11 +619,16 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                     time: *time,
                     title: title.clone(),
                     changes: *changes,
+                    kind: *kind,
+                    account: account.clone(),
+                    run: *run,
+                    at_once: *at_once,
                     exclusions: exclusions.clone(),
                     restore_point: None,
                     end: None,
                     steps: BTreeMap::new(),
                     skipped: Vec::new(),
+                    left: Vec::new(),
                 },
             );
         }
@@ -590,6 +652,7 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
                         step: (**step).clone(),
                         status: Status::Pending,
                         last_error: None,
+                        unlocked: false,
                     },
                 );
             }
@@ -606,14 +669,22 @@ pub(crate) fn fold(batches: &mut BTreeMap<u64, BatchView>, record: &Record) {
             s.last_error = Some(error.clone());
         }),
         Record::Skipped {
-            batch, seq, reason, ..
+            batch,
+            seq,
+            reason,
+            left,
+            ..
         } => {
             if let Some(b) = batches.get_mut(batch) {
                 // A change whose intent was written with its chunk's, never made.
                 b.steps.remove(seq);
                 b.skipped.push((*seq, reason.clone()));
+                b.left.extend(left.map(|l| (*seq, l)));
             }
         }
+        Record::Lock {
+            batch, seq, locked, ..
+        } => set(batches, *batch, *seq, |s| s.unlocked = !*locked),
         Record::End { batch, end, .. } => {
             if let Some(b) = batches.get_mut(batch) {
                 b.end = Some(end.clone());
