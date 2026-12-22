@@ -1314,16 +1314,6 @@ FlashPeak SlimJet Telemetry
 FlashPeak SlimJet Web Browsing History
 Flashpoint Launcher
 FlipBooks
-Floorp Autocomplete History
-Floorp Autofill Data
-Floorp Bookmark Backups
-Floorp Bookmark Favicons
-Floorp Caches
-Floorp Privacy Sandbox
-Floorp Saved Usernames & Passwords
-Floorp Synced Tabs
-Floorp Web Browsing Session Backups
-Floorp Website Permissions
 FocusOn Image Viewer
 FocusOn Renamer
 FolderSecurityViewer

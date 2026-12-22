@@ -768,3 +768,16 @@ Waterfox Saved Usernames & Passwords = loses: Every password saved in the browse
 Waterfox Website Permissions = loses: The permissions and the zoom you chose for each website go.
 Waterfox Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
 Waterfox Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Floorp: the same files as Firefox, in its own profile.
+[winapp2]
+Floorp Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Floorp Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Floorp Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Floorp Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Floorp Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Floorp Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Floorp Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Floorp Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Floorp Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Floorp Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.

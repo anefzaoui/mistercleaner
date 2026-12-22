@@ -460,10 +460,20 @@ b4e623c56d8ea5fb winapp2/FlashPeak SlimJet Web Browsing Cookies
 5e0bddbfb57f2fba winapp2/FlashPeak SlimJet Web Browsing Session
 5a2f6731c7eec4a6 winapp2/FlashPeak SlimJet Web Storage
 bc879fff9338effc winapp2/Flexibits Fantastical
+7adde67b451faf7a winapp2/Floorp Autocomplete History
+bec1841479353001 winapp2/Floorp Autofill Data
+34100ce8ce37fb63 winapp2/Floorp Bookmark Backups
+a159659ec3cde176 winapp2/Floorp Bookmark Favicons
+b044a5aa6c42280f winapp2/Floorp Caches
+a17fb50f8125aaf2 winapp2/Floorp Privacy Sandbox
+018b95649c4310cc winapp2/Floorp Saved Usernames & Passwords
+8f34f1961e5bf7ba winapp2/Floorp Synced Tabs
 76aebd22a52d677a winapp2/Floorp Telemetry
 6c172ecd5ae3a5df winapp2/Floorp Web Browsing Cookies
 df5887c1ecdca219 winapp2/Floorp Web Browsing Session
+942255abc2f524bf winapp2/Floorp Web Browsing Session Backups
 136170b7fe865dbc winapp2/Floorp Web Storage
+6522096ea74fcbc5 winapp2/Floorp Website Permissions
 9239cd13ea60cb26 winapp2/Foobar2000
 d2191789f7cf8ccd winapp2/Format Factory
 c532651b4b80747f winapp2/Foxit PDF Editor
