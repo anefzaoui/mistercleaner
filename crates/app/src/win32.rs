@@ -12,6 +12,10 @@ use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORY
 /// (`win32/changes.rs`), part of this module.
 pub mod changes;
 
+/// This program held for the run and started safely as its own helper (#124), in a file of its
+/// own (`win32/own.rs`).
+pub mod own;
+
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 
