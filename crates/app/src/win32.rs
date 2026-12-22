@@ -8504,18 +8504,20 @@ mod tests {
     #[test]
     fn a_wmi_call_that_hangs_is_left_behind_and_never_piles_up() {
         use mcl_sysinfo::os::WmiError;
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        use std::sync::mpsc::channel;
+        use std::sync::mpsc::{RecvTimeoutError, channel};
         use std::time::{Duration, Instant};
         static BEHIND: wmi::Places = wmi::Places::new(2);
-        static RUN: AtomicUsize = AtomicUsize::new(0);
         let soon = Duration::from_secs(5);
+        // Every call says here that it has begun: a thread may start late, also after `within` has
+        // given its call up.
+        let (begun, began) = channel();
         // Comes back when released; on its own after a while, so a call without a limit fails the
         // test instead of hanging it.
         let hang = || {
             let (release, held) = channel::<()>();
+            let begun = begun.clone();
             let call = move || {
-                RUN.fetch_add(1, SeqCst);
+                let _ = begun.send(());
                 let _ = held.recv_timeout(2 * Duration::from_secs(5));
                 Ok(7)
             };
@@ -8532,15 +8534,19 @@ mod tests {
         assert_eq!(got, Err(WmiError::TimedOut));
         assert!(started.elapsed() < soon, "{:?}", started.elapsed());
         assert_eq!(BEHIND.taken().behind, 2);
+        for call in ["first", "second"] {
+            assert_eq!(began.recv_timeout(soon), Ok(()), "the {call} call");
+        }
         // Full: many more calls start no thread and answer at once.
         for _ in 0..50 {
-            let got = wmi::within(&BEHIND, wmi::LIMIT, &|| false, || {
-                RUN.fetch_add(1, SeqCst);
+            let begun = begun.clone();
+            let got = wmi::within(&BEHIND, wmi::LIMIT, &|| false, move || {
+                let _ = begun.send(());
                 Ok(7)
             });
             assert_eq!(got, Err(WmiError::TimedOut));
+            assert_eq!((BEHIND.taken().all, BEHIND.taken().behind), (2, 2));
         }
-        assert_eq!(RUN.load(SeqCst), 2);
         assert!(started.elapsed() < soon, "{:?}", started.elapsed());
         // The calls come back: their threads end, and WMI is asked again.
         drop((first, second));
@@ -8548,6 +8554,12 @@ mod tests {
             assert!(started.elapsed() < 2 * soon, "still counted");
             std::thread::sleep(Duration::from_millis(5));
         }
+        // None of the fifty has begun, or still can: each of them is gone.
+        drop(begun);
+        assert_eq!(
+            began.recv_timeout(soon),
+            Err(RecvTimeoutError::Disconnected)
+        );
         let got = wmi::within(&BEHIND, wmi::LIMIT, &|| false, || Ok(7));
         assert_eq!(got, Ok(7));
         // One that ends without an answer is an error, not a wait, and isn't counted.
