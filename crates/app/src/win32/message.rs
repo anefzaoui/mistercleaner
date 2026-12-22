@@ -247,8 +247,7 @@ mod tests {
     }
 
     /// While the message is open, no window of the failed start is left, and one of Windows' own
-    /// on its thread doesn't keep Windows waiting: signing out asks each one, and one that
-    /// doesn't answer holds it up.
+    /// on its thread answers what Windows asks every window before a sign-out.
     #[test]
     fn a_failed_start_answers_windows_while_the_message_is_open() {
         run_child("a_failed_start");
