@@ -20,6 +20,7 @@ mod keys;
 mod kinds;
 mod outcomes;
 mod progress;
+mod side;
 
 /// A test's world: a fake system, and a real temporary folder for the engine's own files.
 struct Env {

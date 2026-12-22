@@ -1,0 +1,64 @@
+//! The person's own engine: their files and registry, with their own rights, from a journal their
+//! other programs can change.
+
+use super::holding::forge;
+use super::*;
+use crate::fake::{Op, PLAIN_SDDL, SID};
+use crate::{
+    Action, BatchKind, EngineError, Outcome, PackageId, PackageKind, Refusal, RegValue, StartType,
+    Status, UndoError, UndoOptions,
+};
+use std::time::Duration;
+
+const OTHER: &str = "S-1-5-21-1111111111-2222222222-3333333333-1002";
+
+/// The account's cache folder, the one place the tests' engine may change.
+const PLACE: &str = r"D:\Users\me\AppData\Local\Temp";
+
+fn open(env: &Env) -> Result<Engine<FakeSystem>, EngineError> {
+    let config = Config {
+        side: Side::Person {
+            places: vec![p(PLACE)],
+        },
+        ..env.config()
+    };
+    Engine::open(env.fake.clone(), config).map(|(engine, _)| engine)
+}
+
+fn theirs(env: &Env) -> Engine<FakeSystem> {
+    open(env).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A file in the account's cache folder, and its removal.
+fn file(env: &Env, name: &str) -> (PathBuf, Change) {
+    if !exists(env, &p(PLACE)) {
+        env.fake.put_dir(&p(PLACE));
+    }
+    let path = p(PLACE).join(name);
+    env.fake.put_file(&path, 5);
+    let clean = Change::Clean {
+        path: path.clone(),
+        root: p(PLACE),
+    };
+    (path, clean)
+}
+
+fn value(key: RegKey) -> Change {
+    Change::SetValue {
+        key,
+        name: "v".to_owned(),
+        value: RegValue::dword(1),
+    }
+}
+
+/// A journal any program of the account can write, read by a process with more rights than those
+/// programs, would lend them its rights: it isn't opened, not even made.
+#[test]
+fn a_raised_process_never_opens_the_persons_journal() {
+    let env = Env::new();
+    env.fake.raise();
+    assert!(matches!(open(&env), Err(EngineError::Raised)));
+    assert!(!env.dir().join(crate::journal::FILE).exists());
+    // The administrators' own is another matter.
+    env.open();
+}
