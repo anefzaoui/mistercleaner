@@ -1,5 +1,5 @@
 """Tests of tools/ci/check_windows_link.py's checks of the pins and of a fork's tree, against small
-texts (no network), standard library only:
+texts and a small repository made here (no network), standard library and git only:
 
     python3 -m unittest discover -s tools/ci/tests
 
@@ -9,6 +9,7 @@ Ported from Mister Download Manager's tests of the same check.
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -113,12 +114,28 @@ class Tree(unittest.TestCase):
         self.assertEqual(c.check_tree(tree(patched()), PUBLISHED, NEW["arms"]), [])
 
     def test_0_2s_arm_in_0_101(self):
-        old = c.ARM_02.format(attrs="", abi="$abi")
+        old = c.ARM_02.format(attrs="")
         self.assertTrue(c.check_tree(tree(patched(arm=old)), PUBLISHED, NEW["arms"]))
 
     def test_an_arm_that_links_elsewhere(self):
         arm = ARM.replace('"ole32.dll"', '"evil.dll"')
         self.assertTrue(c.check_tree(tree(patched(arm=arm)), PUBLISHED, NEW["arms"]))
+
+    def test_an_arm_with_a_fixed_abi(self):
+        # "C" would call CoTaskMemFree (stdcall) as cdecl on 32-bit Windows 7.
+        good = {a: c.ARM_02.format(attrs=a) for a in c.X86}
+        lib = patched(good[c.X86[1]], good[c.X86[0]])
+        self.assertEqual(c.check_tree(tree(lib), PUBLISHED, OLD["arms"]), [])
+        for arm in good.values():
+            fixed = arm.replace("extern $abi {", 'extern "C" {')
+            self.assertNotEqual(fixed, arm)
+            self.assertTrue(c.check_tree(tree(lib.replace(arm, fixed)), PUBLISHED, OLD["arms"]))
+
+    def test_a_gitattributes_anywhere(self):
+        for path in (".gitattributes", f"{c.CRATE_DIR}/src/.gitattributes"):
+            got = c.check_tree(tree(patched()) | {path: b"* text\n"}, PUBLISHED, NEW["arms"])
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("holds a .gitattributes", got[0])
 
     def test_one_arm_missing(self):
         self.assertTrue(c.check_tree(tree(patched(arm="")), PUBLISHED, NEW["arms"]))
@@ -132,15 +149,14 @@ class Tree(unittest.TestCase):
         self.assertTrue(c.check_tree(files, PUBLISHED, NEW["arms"]))
 
 
-def targz(entries, comment=None):
+def targz(entries):
     """A .tar.gz's bytes: entries are (name, bytes) for files, (name, None) for folders, or
     (name, "link") for a symbolic link."""
     import io
     import tarfile
 
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT,
-                      pax_headers={"comment": comment} if comment else None) as tar:
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT) as tar:
         for name, data in entries:
             info = tarfile.TarInfo(name)
             if data is None:
@@ -156,17 +172,62 @@ def targz(entries, comment=None):
 
 
 class Archives(unittest.TestCase):
-    def test_files_under_the_top_folder_and_the_commit_comment(self):
-        data = targz([("w-1/", None), ("w-1/src/lib.rs", b"x"), ("w-1/README.md", b"r")], "abc")
-        files, problems, comment = c.files_of(data, "w-1/")
+    def test_files_under_the_top_folder(self):
+        data = targz([("w-1/", None), ("w-1/src/lib.rs", b"x"), ("w-1/README.md", b"r")])
+        files, problems = c.files_of(data, "w-1/")
         self.assertEqual(files, {"src/lib.rs": b"x", "README.md": b"r"})
-        self.assertEqual((problems, comment), ([], "abc"))
+        self.assertEqual(problems, [])
 
     def test_anything_outside_it_or_not_a_file_is_refused(self):
         data = targz([("w-1/a", b"x"), ("elsewhere/b", b"y"), ("w-1/l", "link")])
-        files, problems, _ = c.files_of(data, "w-1/")
+        files, problems = c.files_of(data, "w-1/")
         self.assertEqual(files, {"a": b"x"})
         self.assertEqual(len(problems), 2, problems)
+
+
+class GitTrees(unittest.TestCase):
+    """The commit read from a repository made here, as CI reads the fork's."""
+
+    def commit(self, repo, files, *index):
+        def git(*args):
+            return c.run_git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                             "-c", "commit.gpgsign=false", *args)
+
+        git("init", "--quiet")
+        for name, data in files.items():
+            path = Path(repo, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        git("add", "--all")
+        for args in index:
+            git(*args)
+        git("commit", "--quiet", "--message", "t")
+        return git("rev-parse", "HEAD").decode().strip()
+
+    def test_every_file_even_one_an_archive_leaves_out(self):
+        files = {".gitattributes": b"hidden.rs export-ignore\n.gitattributes export-ignore\n",
+                 "src/lib.rs": b"x\r\n", "src/hidden.rs": b"h"}
+        with tempfile.TemporaryDirectory() as repo:
+            rev = self.commit(repo, files)
+            archive = c.run_git(repo, "archive", "--format=tar.gz", "--prefix=w/", rev)
+            self.assertEqual(set(c.files_of(archive, "w/")[0]), {"src/lib.rs"})
+            self.assertEqual(c.git_tree(Path(repo).as_uri(), rev), (files, []))
+
+    def test_a_link_is_refused(self):
+        with tempfile.TemporaryDirectory() as repo:
+            self.commit(repo, {"a": b"x"})
+            blob = c.run_git(repo, "rev-parse", "HEAD:a").decode().strip()
+            rev = self.commit(repo, {}, ["update-index", "--add", "--cacheinfo",
+                                         f"120000,{blob},l"])
+            files, problems = c.git_tree(Path(repo).as_uri(), rev)
+        self.assertEqual(files, {"a": b"x"})
+        self.assertEqual(len(problems), 1, problems)
+
+    def test_a_commit_the_repository_lacks_is_an_error(self):
+        with tempfile.TemporaryDirectory() as repo:
+            self.commit(repo, {"a": b"x"})
+            with self.assertRaises(RuntimeError):
+                c.git_tree(Path(repo).as_uri(), "0" * 40)
 
 
 class HeaderAndArms(unittest.TestCase):
