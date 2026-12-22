@@ -50,10 +50,11 @@ changelog says.
     - ✅ The second-launch test ends its `/exit` launch when the app has ended, as the app's own launch does, instead of waiting for an answer the app may have quit before sending ([#98](https://github.com/anefzaoui/mistercleaner/issues/98))
   - ✅ The log: rotated, on its own thread, every account's folder hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
     - ✅ Its full-queue test no longer depends on when the log's thread starts; a second test pins each count of dropped lines to the gap they left ([#105](https://github.com/anefzaoui/mistercleaner/issues/105))
-  - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+  - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread; the other options come with their features, and translations next ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+    - ✅ The theme and the last section kept between runs; the window says when the settings were read only in part, damaged or can't be saved, and can start new ones with the old file kept
     - ✅ Its settling test waits for the writer thread instead of the file, which shows a change before the write is counted; a second test pins that order ([#123](https://github.com/anefzaoui/mistercleaner/issues/123))
   - 📋 Never clean Mister Cleaner's own files; sweep the staging files a killed write leaves, at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
-  - ✅ Settings: a newer version's file, or one a migration damaged, never falls back to the defaults: it stays as it is with its backups, what can be read of it is used, and the log says so in plain words (crate; the window's message comes with the Options binding) ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
+  - ✅ Settings: a newer version's file, or one a migration damaged, never falls back to the defaults: it stays as it is with its backups, what can be read of it is used, and the log says so in plain words and so does the window ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
   - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
     - 📋 Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ The app and its monitor prove themselves to each other; dumps of the app only; crash files never replace a file or go through a junction
@@ -88,7 +89,7 @@ changelog says.
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
   - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date (again on 2026-12-22, each status checked against the code)
-- 🔄 Dark mode for the whole app (follow Windows, light, dark); the choice kept between runs comes with the settings ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+- 🔄 Dark mode for the whole app (follow Windows, light, dark), kept for the next start ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
   - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
