@@ -666,3 +666,19 @@ fn the_keys_keep_their_place_in_view() {
         }
     }
 }
+
+/// Facts out of view are told too, and come into view when a reader asks.
+#[test]
+fn a_reader_reaches_what_is_out_of_view() {
+    let mut h = Harness::new(long(200));
+    let (id, n) = h.named(Role::ListItem, "Fact 150: value 150");
+    assert!(n.supports_action(Action::ScrollIntoView));
+    let drawn = |h: &Harness| h.texts.iter().any(|(_, x)| x == "value 150");
+    assert!(!drawn(&h));
+    h.ask(Action::ScrollIntoView, id);
+    assert!(drawn(&h));
+    let (id, _) = h.named(Role::ListItem, "Fact 3: value 3");
+    h.ask(Action::Focus, id);
+    assert_eq!(h.said(), "Fact 3: value 3");
+    assert!(h.view_has_keys() && !drawn(&h));
+}
