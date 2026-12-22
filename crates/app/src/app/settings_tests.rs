@@ -298,3 +298,33 @@ fn a_damaged_file_is_said_and_the_notice_closes() {
     assert!(!drawn.contains("damaged"), "{drawn}");
     assert_eq!(w.app.state.theme, Choice::Dark);
 }
+
+/// A save that fails is said once, the control shows it, and Try again saves once it can.
+#[test]
+fn a_failed_save_is_said_once_and_shown_until_one_works() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A file where the data folder should be: every save fails.
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    assert!(!w.drawn().contains(NOT_KEPT));
+    w.click_on(theme_id(Choice::Dark));
+    let drawn = w.until("said", |d| d.contains("couldn't be saved"));
+    assert_eq!(w.app.state.theme, Choice::Dark, "in use all the same");
+    assert!(drawn.contains("couldn't be saved"));
+    assert!(w.drawn().contains(NOT_KEPT));
+    // Closed, then another change fails: not said again, still shown.
+    w.click_on(button_id("Close"));
+    w.click_on(theme_id(Choice::Light));
+    w.app.prefs.settled();
+    let drawn = w.drawn();
+    let drawn = drawn + &w.drawn();
+    assert!(!drawn.contains("couldn't be saved"), "{drawn}");
+    assert!(drawn.contains(NOT_KEPT), "{drawn}");
+    // The folder is there again: the next change is saved, and nothing says otherwise.
+    std::fs::remove_file(&dir).unwrap();
+    w.click_on(theme_id(Choice::Dark));
+    w.until("kept again", |d| !d.contains(NOT_KEPT));
+    w.close();
+    assert_eq!(saved(&dir)["theme"], "dark");
+}
