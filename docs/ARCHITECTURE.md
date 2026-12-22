@@ -465,7 +465,7 @@ older one.
 Nor should another program end it: Windows may let a normal program of the same sign-in end an
 elevated process. So an elevated app starts the helper with a rule on its process and first thread
 (`win32/changes/start.rs`): only administrators and the system have any right to them, from the
-first moment. Nothing else relies on that rule.
+first moment. What that adds in practice isn't proven, and nothing else relies on it.
 
 Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
 one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is

@@ -1,4 +1,4 @@
-//! How the helper is started, and that a normal program can't end one an elevated app started.
+//! How the helper is started, and the rule an elevated app's has on its process.
 //! This test program plays the helper ([`answers_its_input`]).
 
 use std::io::{BufRead, BufReader, Write};
@@ -88,10 +88,11 @@ fn refused(open: impl Fn(u32) -> *mut std::ffi::c_void + Sync, right: u32) -> Op
 }
 
 /// The rule is there from the start, on the process and its thread: only administrators and the
-/// system have any right to them, and a normal program of this account is refused what it takes to
-/// end, suspend or change them. The app talks to the helper all the same.
+/// system have any right to them. Here, a thread of this account without an administrator's rights
+/// asks for what it takes to end, suspend or change them, and is refused; that isn't a proof for
+/// every program and Windows. The app talks to the helper all the same.
 #[test]
-fn a_helper_with_the_rule_is_closed_to_normal_programs() {
+fn the_rule_is_there_from_the_start_and_refuses_an_unelevated_thread() {
     use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     use windows_sys::Win32::Storage::FileSystem::{WRITE_DAC, WRITE_OWNER};
     use windows_sys::Win32::System::Threading::{

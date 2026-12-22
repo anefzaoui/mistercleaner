@@ -263,7 +263,8 @@ fn vm_a_restore_point_right_after_a_cancelled_one_is_made() {
     }
 }
 
-/// The helper run by hand: what it says, `line` told to it once it has answered.
+/// The helper run by hand: what it says, `line` told to it once it has answered. It is started
+/// without the rule an elevated app's helper has (`start.rs`), so it says nothing of that rule.
 fn helper_told(text: &str, line: &str) -> Vec<Helper> {
     use std::os::windows::process::CommandExt;
     let mut child = Command::new(app_exe())

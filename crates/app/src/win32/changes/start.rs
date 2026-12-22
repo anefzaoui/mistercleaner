@@ -6,7 +6,8 @@
 //! starts it with a rule on its process and first thread: only administrators and the system have
 //! any right to them. Windows sets it as it makes them, so there is no moment without it; the app
 //! works through the handle it gets, which the rule doesn't limit. Nothing else relies on the
-//! rule: a helper that is ended all the same is an ordinary end for the app.
+//! rule: a helper that is ended all the same is an ordinary end for the app. What it adds in
+//! practice isn't proven.
 //!
 //! An app that isn't elevated starts the helper as any program would: it has no more rights than
 //! the programs around it.

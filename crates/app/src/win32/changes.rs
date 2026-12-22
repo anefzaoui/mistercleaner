@@ -2654,7 +2654,7 @@ fn ended(process: &OwnedHandle, time: std::time::Duration) -> bool {
 }
 
 /// The helper started: `program` (this one, as [`super::own`] starts it) with
-/// `--restore-point <description>` ([`start`]: closed to normal programs when this one is
+/// `--restore-point <description>` ([`start`]: with a rule on its process when this one is
 /// elevated).
 fn start_helper(program: &Program, description: &str) -> SysResult<Started> {
     let exe = program.to_start().map_err(|why| {
