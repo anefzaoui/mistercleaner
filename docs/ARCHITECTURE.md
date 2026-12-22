@@ -503,7 +503,11 @@ at the purge. The changes of one database carry the same set, which the engine d
 and gets with Run Cleaner:
 
 1. **All or none.** The set is never split over two chunks: its intents are written and flushed
-   together before its first file moves. The system then does the whole set in one call: it opens
+   together before its first file moves. A chunk is at most 256 changes, and a LevelDB folder can
+   hold more files than that: a set that doesn't fit in what is left of a chunk starts a new one,
+   and one of more than 256 changes is a chunk of its own, as large as the set. Each intent in the
+   journal has the set's id, so that a later start, an undo and a purge know what belongs together
+   without looking at names. The system then does the whole set in one call: it opens
    every file **for itself alone** (`DELETE` and read rights, no sharing, a link never followed),
    checks each against its file id, and only when all are open moves them, one after the other,
    each by the handle it holds. **Any** failure to open one, whatever the error (in use, access
@@ -517,11 +521,19 @@ and gets with Run Cleaner:
    one can't be moved back either, the batch halts, the set is partly undone, and its held files
    stay for the person's undo.
 3. **After a crash**, opening the engine finds which files of the set moved. All: applied. None:
-   not applied. Some: the moved ones go back, as in 2.
+   not applied. Some: the moved ones go back, as in 2, but only when **every** place is free, looked
+   at for all of them before the first goes back, by the same test as an undo (4). A program may have
+   started before Mister Cleaner did and made a new database, and SQLite may have deleted a `-wal`
+   left without its database. If a place is taken, nothing moves: the set is partly undone, its
+   files stay held, and the person is told which file is in the way.
 4. **Undo** takes the whole set, also when one change of it was asked for, the last moved first, so
-   that the file its program looks for comes back last. All the places must be free: when the
-   program has made a new database there since, nothing is moved back, `force` or not, and the
-   person is told that the new one is in the way.
+   that the file its program looks for comes back last (LevelDB's `LOCK` is the exception, below).
+   All the places must be free, and no other file with one of that database's names (below) may be
+   there, also one the set never had: an old `a.db` beside a new `a.db-wal` would be read together
+   with changes that aren't its own. When the program has made a new database there since, or only
+   a part of one, nothing is moved back, `force` or not, and the person is told what is in the way.
+   What the set itself left in place, after a crash or a move back that failed, isn't in the way:
+   the journal has its file id.
 5. **A purge** takes the whole set or none of it, and nothing of it before all its changes are
    settled.
 6. **A file that came since the preview.** The set also says which names belong to it (below). One
@@ -587,6 +599,10 @@ the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go l
    `LOCK` last. Without `CURRENT` the program starts a new database, and it would read numbered
    logs left from the old one into it: if the PC stops halfway and the program starts before
    Mister Cleaner, as little as possible is there to be mixed up.
+   Going back (an undo, a crash, a move that failed) is this order backwards: `LOCK` comes back
+   first and is held, without sharing, until `CURRENT` is back, so no program can start on half a
+   database. When the set had no `LOCK`, one is created and held as in 3. A `LOCK` that can't be
+   held leaves everything where it is.
 5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
    logs go like other files.
 
@@ -604,6 +620,7 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db`, `a.db-wal` | both, the second move fails | both there, the set skipped |
 | `a.db`, `a.db-wal` | both, the second move fails and the way back too | the batch halts, partly undone |
 | `a.db`, `a.db-wal` | both, a crash after the first move | both there after the next start |
+| `a.db`, `a.db-wal` | both, a crash after the first move, then a new `a.db` made | the new `a.db` and the `a.db-wal` there, the old `a.db` still held, partly undone |
 | `a.db`, and `a.db-wal` made after the preview | `a.db` | both there |
 | `a.db`, `a.db-wal` | `a.db`, `a.db-wal` excluded | both there |
 | `a.db`, `a.db-wal` on another volume | both | both there, refused in the preview |
@@ -620,6 +637,7 @@ every case with "gone" is undone in the test, after which all is as before):
 | `a.db-journal`, `a.db` a link to a missing file | `*-journal` | both there |
 | `a.db-wal`, no `a.db` | `a.db` | `a.db-wal` there |
 | the set gone, then a new `a.db` made | undo | the new `a.db` there, the set still held |
+| `a.db` alone gone, then an `a.db-wal` made | undo | the new `a.db-wal` there, `a.db` still held |
 | LevelDB folder, `LOCK` not held | all its files | all gone |
 | LevelDB folder | all but `000003.log` | all there |
 | LevelDB folder | `*.log` | all there |
@@ -627,6 +645,10 @@ every case with "gone" is undone in the test, after which all is as before):
 | LevelDB folder, `000005.ldb` held | all its files | all there |
 | LevelDB folder without `LOCK` | all its files | all gone, no `LOCK` left |
 | LevelDB folder without `LOCK`, `000005.ldb` held | all its files | all there, no `LOCK` left |
+| LevelDB folder of 300 files | all its files | all gone, one chunk, one set id |
+| LevelDB folder of 300 files | all its files, a crash after the 260th move | all there after the next start |
+| LevelDB folder gone, then a new `000001.log` made | undo | only the new one there, the set still held |
+| LevelDB folder gone | undo, stopped before `CURRENT` is back | `LOCK` there and held till then |
 | `000003.log` in a folder with no `CURRENT` or `MANIFEST-*` | `*.log` | gone |
 
 **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every rule
