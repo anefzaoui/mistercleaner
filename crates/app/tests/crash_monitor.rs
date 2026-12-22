@@ -171,3 +171,57 @@ fn the_monitor_dumps_no_program_once_the_app_has_ended() {
         "{report}"
     );
 }
+
+/// The monitor started for `app` with `data`, its key over the pipe (open while the app runs), and the
+/// app's connection to it.
+fn watching(data: &Path, app: u32) -> (Started, std::process::ChildStdin, Client) {
+    let mut monitor = monitor(data, app, Stdio::piped());
+    let key = loopback::new_key().unwrap();
+    let mut pipe = monitor.0.stdin.take().unwrap();
+    pipe.write_all(loopback::key_line(&key).as_bytes()).unwrap();
+    let client = connect(&mut monitor, &key);
+    (monitor, pipe, client)
+}
+
+/// A monitor ended as soon as its dump's file is there leaves no dump that isn't whole, and the next
+/// one removes what an earlier one left unfinished: that, and nothing else.
+#[test]
+fn a_monitor_ended_while_it_writes_leaves_no_half_dump() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let crashes = data.join("crashes");
+    let app = app();
+    let pid = app.0.id();
+    let (mut monitor, pipe, client) = watching(&data, pid);
+    let asking = std::thread::spawn(move || ask_for_dump(&client, pid));
+    let limit = Instant::now() + Duration::from_secs(60);
+    while std::fs::read_dir(&crashes).unwrap().next().is_none() {
+        assert!(Instant::now() < limit, "no dump was begun");
+    }
+    monitor.0.kill().unwrap();
+    monitor.0.wait().unwrap();
+    // Its answer never comes, or came just before the end.
+    let _ = asking.join().unwrap();
+    drop(pipe);
+    // Ended a moment too late, it had written it whole.
+    for dump in files(&data, "dmp") {
+        let read = mcl_crash::analyze::analyze(&dump, &[]);
+        assert!(read.is_ok(), "half a dump: {:?}", read.err());
+    }
+
+    // What a power cut leaves, and what isn't the monitor's to remove.
+    const WHEN: &str = "2026-11-01_04-12-09";
+    let ours = [
+        format!("{WHEN}-crash.dmp.part"),
+        format!("{WHEN}-exit.txt.part"),
+    ];
+    let others = [format!("{WHEN}-freeze.dmp"), "notes.part".to_owned()];
+    for name in ours.iter().chain(&others) {
+        std::fs::write(crashes.join(name), "x").unwrap();
+    }
+    let (_monitor, _pipe, _client) = watching(&data, pid);
+    let left = files(&data, "part");
+    assert_eq!(left, [crashes.join("notes.part")]);
+    assert!(crashes.join(&others[0]).is_file(), "a dump was removed");
+}

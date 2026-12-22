@@ -136,6 +136,18 @@ the machine it was copied from. After every run, stop it and revert:
 ([docs/windows-7.md](../../../docs/windows-7.md)), the 32-bit one on the 32-bit machine. Name the
 machines in `Verified:`.
 
+Two things to settle before the machine starts, or the run is lost:
+
+- **The C runtime.** An ordinary build imports Microsoft's `VCRUNTIME140.dll`, which a clean Windows
+  doesn't have: the program ends at once with 0xC0000135 (a DLL not found). Build the copy for a
+  test machine with the runtime inside it: `-C target-feature=+crt-static` in `RUSTFLAGS`, for that
+  build only and in a target folder of its own (the Windows 7 build has it already). Then read its
+  imports: `python -I tools/ci/win7_imports.py list <program>` must name no `VCRUNTIME140.dll`.
+- **OpenGL.** A machine without a real graphics driver has only OpenGL 1.1, so the app shows a
+  message that says so instead of its window. To see the window, put a software OpenGL beside the
+  program: Mesa's `opengl32.dll` and `libgallium_wgl.dll`, of the program's own architecture. It is
+  test equipment, no part of Mister Cleaner: name it in `Verified:`.
+
 ## 5. Say what was and wasn't verified
 
 ```

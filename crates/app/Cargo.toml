@@ -62,5 +62,9 @@ tempfile.workspace = true
 # The test machines' restore point tests print the engine's own log: how long each step took.
 tracing-subscriber.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+# The event loop on a test's own thread (win32/message.rs), the version eframe brings.
+winit = { version = "0.30.13", default-features = false }
+
 [lints]
 workspace = true

@@ -58,13 +58,26 @@ fn elevated_place() -> Result<std::path::PathBuf, String> {
     Ok(home.account(&sid))
 }
 
+/// What [`begin`] gives the rest of the start.
+pub struct Begun {
+    /// The data folder.
+    pub data: Option<std::path::PathBuf>,
+    /// The log's file, for a message that names it; None when there is no log.
+    pub log: Option<std::path::PathBuf>,
+    /// The sweep's thread: the app doesn't wait for it, a test does.
+    pub sweep: Option<JoinHandle<()>>,
+}
+
 /// What a run that keeps the window starts with: its log ([`begin_log`]), and the staging files of
-/// saves cut short removed ([`sweep_left_behind`]). Gives the data folder, for the rest of the
-/// start, and the sweep's thread: the app doesn't wait for it, a test does.
-pub fn begin(alone: Option<&str>) -> (Option<std::path::PathBuf>, Option<JoinHandle<()>>) {
-    begin_log(alone);
+/// saves cut short removed ([`sweep_left_behind`]).
+pub fn begin(alone: Option<&str>) -> Begun {
+    let log = begin_log(alone);
     let sweep = sweep_left_behind();
-    (mcl_ipc::data_dir(), sweep)
+    Begun {
+        data: mcl_ipc::data_dir(),
+        log,
+        sweep,
+    }
 }
 
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
@@ -79,7 +92,9 @@ pub fn begin(alone: Option<&str>) -> (Option<std::path::PathBuf>, Option<JoinHan
 /// console to say it on. With no log at all, the app runs on without one; so does a copy started as
 /// administrator, whose log goes nowhere else (with no folder at all, the bar says so:
 /// `Prefs::open`).
-fn begin_log(alone: Option<&str>) {
+///
+/// The log's file, for a message that names it; None when there is no log.
+fn begin_log(alone: Option<&str>) -> Option<std::path::PathBuf> {
     let data = mcl_ipc::data_dir();
     let started = match &data {
         Some(data) => {
@@ -91,7 +106,7 @@ fn begin_log(alone: Option<&str>) {
         Ok(()) => None,
         Err(why) if mcl_ipc::in_elevated_place() => {
             eprintln!("no log: {why}");
-            return;
+            return None;
         }
         Err(why) => {
             let fallback = fallback_dir();
@@ -104,11 +119,16 @@ fn begin_log(alone: Option<&str>) {
                 }
                 Err(e) => {
                     eprintln!("no log: {why}; {} ({e})", fallback.display());
-                    return;
+                    return None;
                 }
             }
         }
     };
+    let log = without
+        .as_ref()
+        .map(|(_, fallback)| fallback)
+        .or(data.as_ref());
+    let log = log.map(|dir| log_file(dir));
     tracing::info!("{}", start_line());
     for why in mcl_ipc::data_dir_refused() {
         tracing::warn!("data folder: {why}");
@@ -121,7 +141,7 @@ fn begin_log(alone: Option<&str>) {
     }
     // Where the data folder is, when it is one.
     let (Some(data), None) = (data, without) else {
-        return;
+        return log;
     };
     if let Some(dir) = mcl_ipc::portable_read_only() {
         tracing::warn!(
@@ -138,6 +158,12 @@ fn begin_log(alone: Option<&str>) {
     };
     let made = made_now(mcl_ipc::data_dir_made());
     tracing::info!("data folder ({kind}): {}{made}", data.display());
+    log
+}
+
+/// The app's log in the data folder `data`.
+fn log_file(data: &std::path::Path) -> std::path::PathBuf {
+    mcl_crash::logs::dir(data).join(format!("{}.log", mcl_crash::logs::APP))
 }
 
 /// The options this start begins with: the saved ones ([`Prefs::open`]), and in a copy started as
@@ -428,7 +454,7 @@ mod tests {
     #[ignore = "the start's tests run it as a process of their own"]
     fn a_start() {
         harden();
-        let (data, sweep) = begin(None);
+        let Begun { data, log, sweep } = begin(None);
         if let Some(sweep) = sweep {
             sweep.join().unwrap();
         }
@@ -441,6 +467,12 @@ mod tests {
             (None, Some(data)) => println!("{IN_DATA}{}", data.display()),
             (None, None) => panic!("no data folder and no log"),
         }
+        let log = log.expect("a log's file");
+        let folder = log_elsewhere().or(mcl_ipc::data_dir()).unwrap();
+        assert!(
+            log.is_file() && log.starts_with(&folder),
+            "{log:?} not in {folder:?}"
+        );
         end();
     }
 
@@ -463,7 +495,7 @@ mod tests {
         let Claim::Runs(instance) = claim() else {
             panic!("another copy runs in a folder of this test's own");
         };
-        let (data, sweep) = begin(instance.alone());
+        let Begun { data, sweep, .. } = begin(instance.alone());
         let mut prefs = options(&instance);
         let (report, crashed) = crate::crash_report(&instance, data.as_deref());
         println!("@@THEME:{:?}", prefs.theme());

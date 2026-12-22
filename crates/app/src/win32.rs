@@ -20,6 +20,9 @@ pub mod admin_home;
 /// own (`win32/own.rs`).
 pub mod own;
 
+/// A plain message box, for when there is no window (#99), in a file of its own too.
+pub mod message;
+
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.
@@ -4295,6 +4298,80 @@ fn hold_with(
     Ok((h, path))
 }
 
+/// Rename the entry open as `h` (opened with the right to delete it) to `name`, in the folder it
+/// is in: by the handle, so what is renamed is what was opened; to a name alone, put after the
+/// path Windows gives that very entry now (its final path, `\\?\` kept so that nothing in it is
+/// rewritten), so it stays in its folder; and never over anything that has that name already
+/// (`ERROR_ALREADY_EXISTS` then). The caller keeps the folders above it from being moved
+/// meanwhile (an entry open without sharing delete does). Windows takes the path as a full one:
+/// a name alone, with no root folder, isn't taken as the entry's own folder.
+fn rename_in_place(
+    h: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+) -> std::io::Result<()> {
+    rename_in_place_with(h, name, |volume| final_path_as(h, volume))
+}
+
+/// [`rename_in_place`], the entry's path given by `path_as` for each way to name its volume.
+fn rename_in_place_with(
+    h: &std::os::windows::io::OwnedHandle,
+    name: &std::ffi::OsStr,
+    path_as: impl Fn(u32) -> std::io::Result<Vec<u16>>,
+) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle, VOLUME_NAME_DOS,
+        VOLUME_NAME_GUID,
+    };
+    let wide: Vec<u16> = name.encode_wide().collect();
+    if wide.is_empty()
+        || wide
+            .iter()
+            .any(|&c| c == u16::from(b'\\') || c == u16::from(b'/'))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a name alone, without a folder",
+        ));
+    }
+    // A volume without a drive letter or a folder of its own is named by its GUID.
+    let here = path_as(VOLUME_NAME_DOS).or_else(|_| path_as(VOLUME_NAME_GUID))?;
+    let folder = here
+        .iter()
+        .rposition(|&c| c == u16::from(b'\\'))
+        .ok_or_else(|| std::io::Error::other("its path names no folder"))?;
+    let wide: Vec<u16> = here[..=folder].iter().copied().chain(wide).collect();
+    let names_at = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
+    // The structure, its path in place of its one-character array, and a closing NUL.
+    let size = names_at + (wide.len() + 1) * 2;
+    let mut buf = vec![0u64; size.div_ceil(8)];
+    let info = buf.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    // SAFETY: `buf` is zeroed, 8-byte aligned and holds `size` bytes: the structure, then the path
+    // from its `FileName` on (written by bytes, within `buf`). No root folder (null): the path is
+    // a full one. `ReplaceIfExists` false.
+    let ok = unsafe {
+        (*info).Anonymous.ReplaceIfExists = false;
+        (*info).RootDirectory = std::ptr::null_mut();
+        (*info).FileNameLength = (wide.len() * 2) as u32;
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr().cast::<u8>(),
+            buf.as_mut_ptr().cast::<u8>().add(names_at),
+            wide.len() * 2,
+        );
+        SetFileInformationByHandle(
+            h.as_raw_handle(),
+            FileRenameInfo,
+            buf.as_ptr().cast(),
+            size as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// The person's own file `name` in the folder `dir`, for a copy started as administrator: only read
 /// (#177). The folder is reached as the data folder is, through held handles and never through a link
 /// an administrator doesn't keep ([`walk`]), and nothing is made, renamed or waited for. The folders
@@ -5219,6 +5296,42 @@ fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result
         return Err(std::io::Error::other(
             "the app's pipe isn't empty: whether the app still runs can't be told",
         ));
+    }
+    Ok(())
+}
+
+/// What the crash monitor does with a dump's file by its handle (mcl-crash's `dumpfile`).
+pub const DUMP_FILE: mcl_crash::dumpfile::ByHandle = mcl_crash::dumpfile::ByHandle {
+    going: mark_going,
+    rename: |file, to| {
+        rename_in_place(
+            &file.try_clone()?.into(),
+            to.file_name().unwrap_or_default(),
+        )
+    },
+};
+
+/// The file open as `file` (with the right to delete it) marked to be removed when its last handle
+/// closes, however the program that has it ends, or that mark taken off again (`going` false):
+/// `FileDispositionInfo`, which every Windows and file system has. (`FileDispositionInfoEx`'s way of
+/// deleting takes the name away at once, for good.)
+fn mark_going(file: &std::fs::File, going: bool) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: going };
+    // SAFETY: an open handle; `info` is the class's structure and outlives the call.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -7856,6 +7969,67 @@ pub(crate) mod tests {
         assert!(hold(&dir, false).is_ok(), "let go: held");
     }
 
+    /// The rename by handle: what was opened is renamed, in its own folder, wherever its path
+    /// leads by then; never over what has the name already, never to a path.
+    #[test]
+    fn a_rename_by_handle_moves_what_is_open_and_replaces_nothing() {
+        use windows_sys::Win32::Foundation::ERROR_ALREADY_EXISTS;
+        use windows_sys::Win32::Storage::FileSystem::{
+            DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+        let tmp = scratch();
+        let first = tmp.path().join("first");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::write(first.join("kept.txt"), b"kept").unwrap();
+        let taken = tmp.path().join("taken");
+        std::fs::create_dir(&taken).unwrap();
+        let h = open_entry_for(
+            &first,
+            DELETE | FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+        .unwrap();
+        let e = rename_in_place(&h, "taken".as_ref()).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(ERROR_ALREADY_EXISTS as i32), "{e}");
+        assert!(first.join("kept.txt").is_file() && taken.is_dir());
+        assert_eq!(std::fs::read_dir(&taken).unwrap().count(), 0);
+        for path in [r"..\out", "a/b", ""] {
+            let e = rename_in_place(&h, path.as_ref()).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{path}: {e}");
+        }
+        rename_in_place(&h, "second".as_ref()).unwrap();
+        assert!(!first.exists());
+        // The same handle: the folder it has open, under its new name.
+        rename_in_place(&h, "third".as_ref()).unwrap();
+        let third = tmp.path().join("third");
+        assert_eq!(std::fs::read(third.join("kept.txt")).unwrap(), b"kept");
+        assert!(!tmp.path().join("second").exists() && !tmp.path().join("..").join("out").exists());
+    }
+
+    /// On a volume that has no drive letter and no folder of its own, the rename goes by the volume's
+    /// GUID. (Windows takes that path; that such a volume has no other is what the test makes up.)
+    #[test]
+    fn a_rename_by_handle_works_on_a_volume_with_no_letter() {
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, VOLUME_NAME_DOS};
+        let tmp = scratch();
+        let first = tmp.path().join("first.txt");
+        std::fs::write(&first, b"kept").unwrap();
+        let h = open_entry_for(&first, DELETE, FILE_SHARE_READ).unwrap();
+        rename_in_place_with(&h, "second.txt".as_ref(), |volume| {
+            if volume == VOLUME_NAME_DOS {
+                return Err(std::io::Error::other("no letter, by the test"));
+            }
+            final_path_as(&h, volume)
+        })
+        .unwrap();
+        drop(h);
+        assert!(!first.exists());
+        assert_eq!(
+            std::fs::read(tmp.path().join("second.txt")).unwrap(),
+            b"kept"
+        );
+    }
+
     /// The person's settings (#177) are read for a copy started as administrator: a plain file with
     /// one name, as large as one can be and no more. Never a link, a folder, a file that is another
     /// one too, or one reached through a link; and nothing is changed by it, nor made.
@@ -8717,6 +8891,125 @@ pub(crate) mod tests {
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .unwrap()
+    }
+
+    const DUMP: &str = "2026-11-01_04-12-09-crash";
+
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A dump has its `.dmp` name only once it is whole, never one that is taken; one cut short (the
+    /// disk full half way: its file is closed) leaves nothing, with no one there to remove it.
+    #[test]
+    fn a_dump_has_its_name_only_once_it_is_whole() {
+        use mcl_crash::dumpfile;
+        use std::io::Write;
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (mut file, staged) = dumpfile::stage(dir, DUMP, DUMP_FILE).unwrap();
+        file.write_all(b"half").unwrap();
+        assert_eq!(names_in(dir), [format!("{DUMP}.dmp.part")]);
+        drop(file);
+        assert!(names_in(dir).is_empty(), "{:?}", names_in(dir));
+        assert!(!staged.exists());
+
+        for name in [format!("{DUMP}.dmp"), format!("{DUMP}-2.dmp")] {
+            let (mut file, staged) = dumpfile::stage(dir, DUMP, DUMP_FILE).unwrap();
+            file.write_all(name.as_bytes()).unwrap();
+            let placed = dumpfile::place(file, &staged, DUMP_FILE).unwrap();
+            assert_eq!(placed, dir.join(&name));
+        }
+        assert_eq!(
+            names_in(dir),
+            [format!("{DUMP}-2.dmp"), format!("{DUMP}.dmp")]
+        );
+        for name in names_in(dir) {
+            assert_eq!(std::fs::read_to_string(dir.join(&name)).unwrap(), name);
+        }
+    }
+
+    /// Where a dump's writer stops, and in which folder: `<where>;<folder>`.
+    const STOP: &str = "MCL_TEST_DUMP_STOPS";
+
+    /// The writer of [`a_writer_ended_in_the_middle_leaves_no_dump`], a process of its own: it says
+    /// where it is, and waits there to be ended.
+    #[test]
+    #[ignore = "the program another test starts and ends"]
+    fn a_dumps_writer_that_stops() {
+        use mcl_crash::dumpfile::{self, ByHandle};
+        use std::io::Write;
+        fn stop() -> ! {
+            println!("stopped here");
+            loop {
+                std::thread::park();
+            }
+        }
+        let Ok(told) = std::env::var(STOP) else {
+            return;
+        };
+        let (at, dir) = told.split_once(';').unwrap();
+        let (mut file, staged) = dumpfile::stage(dir.as_ref(), DUMP, DUMP_FILE).unwrap();
+        if at == "empty" {
+            stop();
+        }
+        file.write_all(&[7; 100_000]).unwrap();
+        if at == "half" {
+            stop();
+        }
+        file.write_all(&[7; 100_000]).unwrap();
+        if at == "whole" {
+            stop();
+        }
+        // The last moment: no longer marked to go, not renamed yet.
+        let by = ByHandle {
+            rename: |_, _| stop(),
+            ..DUMP_FILE
+        };
+        let _ = dumpfile::place(file, &staged, by);
+    }
+
+    /// A monitor ended while it writes a dump, early, late or at the very last moment, leaves no
+    /// `.dmp`: Windows removes what it wrote, and the next monitor what little that misses.
+    #[test]
+    fn a_writer_ended_in_the_middle_leaves_no_dump() {
+        use std::io::BufRead;
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+        for at in ["empty", "half", "whole", "last"] {
+            let tmp = scratch();
+            let dir = tmp.path();
+            let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "win32::tests::a_dumps_writer_that_stops"])
+                .args(["--ignored", "--nocapture"])
+                .env(STOP, format!("{at};{}", dir.display()))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .unwrap();
+            let said = std::io::BufReader::new(writer.stdout.take().unwrap());
+            let stopped = said
+                .lines()
+                .map_while(Result::ok)
+                .any(|l| l.contains("stopped here"));
+            let there = names_in(dir);
+            writer.kill().unwrap();
+            writer.wait().unwrap();
+            assert!(stopped, "{at}: the writer ended by itself");
+            let part = format!("{DUMP}.dmp.part");
+            assert_eq!(there, [part.as_str()], "{at}");
+            let left = names_in(dir);
+            let expected: &[String] = if at == "last" { &[part] } else { &[] };
+            assert_eq!(left, expected, "{at}");
+            mcl_crash::dumpfile::sweep(dir);
+            assert!(names_in(dir).is_empty(), "{at}: {:?}", names_in(dir));
+        }
     }
 
     /// The monitor holds the process of the app's id only while the app has its end of the pipe open:
