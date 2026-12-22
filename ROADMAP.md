@@ -17,6 +17,7 @@ changelog says.
   - ✅ The pages fill a larger window: Custom Clean's and Registry's lists, panels and scroll bars stretch, their buttons keep their distance from the bottom ([#110](https://github.com/anefzaoui/mistercleaner/issues/110))
   - ✅ System Info, with this PC's facts
   - ✅ The bottom bar shows the running version beside Check for updates ([#113](https://github.com/anefzaoui/mistercleaner/issues/113))
+  - ✅ Check for updates in the bottom bar is a real link: by mouse, keyboard or screen reader it starts the update check, and the bar says how it goes ([#125](https://github.com/anefzaoui/mistercleaner/issues/125))
   - 📋 Health Check, every Tools and Options page (waiting on reference captures, [#3](https://github.com/anefzaoui/mistercleaner/issues/3))
   - 🔄 One list behind every list, tree and table, its behaviour from Mister Download Manager's ([#112](https://github.com/anefzaoui/mistercleaner/issues/112))
     - ✅ Scrolling as Windows does it (the wheel, the scroll bar's thumb, track and arrows), selection apart from ticking, the keys, keyboard focus, a context menu and Copy: Custom Clean's lists and results, Registry's checks and results, the Tools lists
@@ -55,7 +56,7 @@ changelog says.
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
     - ✅ Its review follow-ups: a refused profile folder set aside and made new instead of lost, backups and tools places held as the data folder is, a moved profile's real path hidden in the log ([#73](https://github.com/anefzaoui/mistercleaner/issues/73))
     - ✅ Hardened after #79's review: the profile's places taken from the machine's list of profiles, not the account's own settings, and reached through held handles, never by a second look at the path; two copies starting together end in the same folder; tests that pass on any disk and leave no folder only an administrator can remove ([#83](https://github.com/anefzaoui/mistercleaner/issues/83), [#84](https://github.com/anefzaoui/mistercleaner/issues/84), [#85](https://github.com/anefzaoui/mistercleaner/issues/85))
-  - 🔄 Signed update check and download (crate; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
+  - 🔄 Signed update check and download (crate; the check is wired to the bottom bar's link; window and apply next) ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
   - ✅ The assistants' rules name the AI Rulebook's pages on common rules, checks and enforcement ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
   - ✅ CI runs what a change affects: the crates its files reach, with a build cache from main ([#63](https://github.com/anefzaoui/mistercleaner/issues/63))
     - ✅ Its review follow-ups: a patched-in crate runs every crate, more ways of reading a file are found, no failure issue for a cancelled run
