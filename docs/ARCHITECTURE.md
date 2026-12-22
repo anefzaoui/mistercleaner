@@ -483,27 +483,90 @@ such an entry is a loss with a general sentence, or not offered when
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
-Three things the items can't say, which Run Cleaner (#19) has to look at itself, file by file:
+Three things the items can't say, which Run Cleaner (#19) has to look at itself: which files are
+one database, whether its program has it open, and whether a folder is empty. Databases are decided
+on first, each as a whole, before anything of it is deleted; then come the other files, one by one;
+then the folders. A database without side files is like any other file. "Listed" below means: a
+rule of an item ticked in this run names the file, and no exclude, age limit or refusal keeps it.
+What Analyze found only says where to look: each folder is read again when its turn comes.
 
-- **A database's own files.** `*-journal`, `*-wal` and `*-shm` belong to the database of the same
-  name without that ending: a journal holds what to put back after a crash in the middle of a write,
-  a `-wal` the newest changes, which aren't in the database yet. When the database goes in the same
-  run, they go with it, never one without the other: an old journal could damage a new database.
-  When the database stays, they stay too while its program runs, or when a crash left them, which is
-  a `-journal` or a `-wal` that isn't empty. A `-shm` goes or stays as its `-wal` does.
-- **LevelDB's logs.** In a folder with a file named `CURRENT` and one named `MANIFEST-*`, a numbered
-  `*.log` (`000003.log`) isn't a log: it holds the newest changes, as a `-wal` does. It goes only
-  with the whole folder. The telemetry entries of Chromium's family (Edge, Vivaldi) name `*.log` in
-  every folder of `User Data`.
-- **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every
-  rule and not only for one with file names (`FancyZones|*.log|REMOVESELF`: settings stay beside the
-  logs). It is checked at the moment of deleting, by a call that fails on a folder with something in
-  it (`RemoveDirectory`), never from the list Analyze made: a file can have been added or skipped
-  since.
+**A SQLite database** is a file with one or more side files beside it, which have its name and
+`-journal`, `-wal` or `-shm` after it. A journal holds what to put back after a crash in the middle
+of a write, a `-wal` the newest changes, which aren't in the database yet, a `-shm` is an index of
+the `-wal`.
 
-An entry names no process, so whether "its program runs" is told from the files: Run Cleaner opens
-the database for itself alone (no sharing), and while another program has it open, that fails and the
-database with everything beside it is left. For LevelDB it is the folder's `LOCK` file.
+1. The database is listed: open it, then each side file there is, listed or not, for this run
+   alone (no sharing, with the right to delete), and keep all of them open. **Any** failure to
+   open one, whatever the error (in use, access denied, a bad path), means leave it: close them,
+   delete none of them, and report the database as left. All of them stay too when an exclude,
+   the age limit or a refusal keeps one of the side files.
+2. All are open: delete the database first, then `-journal`, `-wal` and `-shm`, each through the
+   handle that holds it (`SetFileInformationByHandle`; by its path, Windows refuses a file held
+   without sharing). A deleted file is gone once its handle is closed, so close it at once. If the
+   database can't be deleted, the side files stay. If a side file can't be deleted after its
+   database went, report it; the next run finds it as in 4. Side files no rule names go too, and
+   the preview counts them with their database.
+3. Only side files are listed and the database is there: the database stays, so a `-journal` or
+   a `-wal` goes only when it is empty (0 bytes) and the database and it could be opened as in 1.
+   One that isn't empty stays: a crash left it, and the program needs it at its next start. A
+   `-shm` goes only when there is no `-wal`, or the `-wal` goes.
+4. The database is already gone: its side files hold changes to nothing. Each listed one goes like
+   any other file, if it can be opened as in 1; one that isn't listed stays. "Gone" is only the
+   answer "not found" for the database's own name; any other error means it may be there, so its
+   side files stay.
+
+**A LevelDB database** is a folder with a file named `CURRENT` or one named `MANIFEST-*`. Its files
+are `*.ldb`, `*.sst`, `*.dbtmp`, `*.log` with only digits before the ending (`000003.log`),
+`CURRENT`, `LOCK` and `MANIFEST-*`. They all go or all stay. A numbered log isn't a log: it holds
+the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go like other files.
+
+1. If one of its files isn't listed, all of them stay, the listed ones too. The rules of every
+   ticked item count together: the caches of a Chromium browser name `*.ldb`, `CURRENT`, `LOCK` and
+   `MANIFEST-*` in each folder of `User Data`, its telemetry names `*.log` there, so one of the two
+   alone deletes no database.
+2. Open `LOCK` without sharing and keep it open to the end. That it exists says nothing: it stays on
+   disk after the program closed. Any failure to open it means leave the folder's files. No `LOCK`
+   (the database was copied, or half deleted): go on without it.
+3. Open the others the same way and keep them open; any failure means leave all of them.
+4. Delete `CURRENT` first, then the numbered logs, then `MANIFEST-*`, the tables and the rest, and
+   `LOCK` last. Stop at the first that can't be deleted, and report the database as left in part.
+   Without `CURRENT` the program starts a new database, and it would read numbered logs left from
+   the old one into it, so they go next.
+5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
+   logs go like other files.
+
+What has to come out, each a test with files made for it ("held" is opened by the test without
+sharing; "denied" can't be opened for another reason):
+
+| Before | Listed | After |
+|---|---|---|
+| `a.db`, `a.db-wal` | `a.db` | both gone |
+| `a.db`, `a.db-wal`, `a.db-shm` | all, `a.db` held | all there |
+| `a.db`, `a.db-wal` | both, `a.db` denied | both there |
+| `a.db`, `a.db-wal` | both, `a.db-wal` held | both there |
+| `a.db`, `a.db-wal` | `a.db`, `a.db-wal` excluded | both there |
+| `a.db`, `a.db-journal` with something in it | `*-journal` | both there |
+| `a.db`, `a.db-journal` of 0 bytes | `*-journal` | only `a.db` there |
+| `a.db`, `a.db-journal` of 0 bytes | `*-journal`, `a.db` held | both there |
+| `a.db`, `a.db-wal` with something in it, `a.db-shm` | `*-shm` | all there |
+| `a.db-journal` with something in it, no `a.db` | `*-journal` | gone |
+| `a.db-wal`, no `a.db` | `a.db` | `a.db-wal` there |
+| LevelDB folder, `LOCK` not held | all its files | all gone |
+| LevelDB folder | all but `000003.log` | all there |
+| LevelDB folder | `*.log` | all there |
+| LevelDB folder, `LOCK` held | all its files | all there |
+| LevelDB folder, `000005.ldb` held | all its files | all there |
+| LevelDB folder without `LOCK` | all its files | all gone |
+| `000003.log` in a folder with no `CURRENT` or `MANIFEST-*` | `*.log` | gone |
+
+**Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every rule
+and not only for one with file names (`FancyZones|*.log|REMOVESELF`: settings stay beside the logs).
+It is checked at the moment of deleting, by a call that fails on a folder with something in it
+(`RemoveDirectory`), never from the list Analyze made: a file can have been added or left since.
+
+An entry names no process, so opening the file is the only test of "its program runs". It says so
+only of a file the program holds open at that moment: one that opens and closes its database for
+each write isn't seen.
 
 `tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
 one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
