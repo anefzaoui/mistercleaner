@@ -110,3 +110,55 @@ fn a_crash_leaves_the_rights_alone() {
     assert_eq!((&step.status, step.unlocked), (&Status::Done, false));
     assert!(!env.fake.ops().contains(&Op::SetSecurity));
 }
+
+/// It changes the account's own places and registry, and nothing else, whoever asks.
+#[test]
+fn only_what_is_the_accounts_own_is_changed() {
+    let env = Env::new();
+    let (_, own) = file(&env, "1.tmp");
+    let documents = p(r"D:\Users\me\Documents\letter.txt");
+    let program = p(r"D:\Program Files\Tool\tool.exe");
+    env.fake.put_file(&documents, 1);
+    env.fake.put_file(&program, 1);
+    env.fake.put_service("Svc", StartType::Automatic);
+    let log = p(PLACE).join("a.log");
+    env.fake.put_file(&log, 5);
+    let hku = |path: String| RegKey::new(RegRoot::Users, &path);
+    let changes = vec![
+        own,
+        value(hkcu(r"Software\Recent")),
+        value(hkcu(r"Software\Classes\Recent")),
+        value(hku(format!(r"{SID}\Software\Recent2"))),
+        // Not theirs, or not something this side does.
+        Change::remove(documents),
+        Change::remove(program),
+        Change::remove(p(PLACE)),
+        value(hklm(r"SOFTWARE\Recent")),
+        value(hku(format!(r"{OTHER}\Software\Recent"))),
+        value(hku(format!(r"{SID}9\Software\Recent"))),
+        value(hku(r".DEFAULT\Software\Recent".to_owned())),
+        Change::Truncate {
+            path: log,
+            root: None,
+        },
+        Change::ServiceStart {
+            service: "Svc".to_owned(),
+            start: StartType::Disabled,
+        },
+        Change::RemovePackage {
+            package: PackageId {
+                kind: PackageKind::Store,
+                id: "Some.App".to_owned(),
+            },
+        },
+    ];
+    let engine = theirs(&env);
+    let preview = engine.preview("Test", changes);
+    for item in preview.items() {
+        let wanted = match item.seq {
+            1..=4 => Action::Apply,
+            _ => Action::Refused(Refusal::NotTheirs),
+        };
+        assert_eq!(item.action, wanted, "{}: {:?}", item.seq, item.change);
+    }
+}
