@@ -1636,7 +1636,8 @@ impl<P: StorageProbe> Reader<P> {
         if let Some(why) = s.own.trouble(now).or_else(|| self.why_volume(id)) {
             // What went wrong says more than that it isn't asked again.
             fn stop<T>(f: &mut Fact<T>, why: Why) {
-                if matches!(f, Ok(_) | Err(Why::Reading)) {
+                let left_alone = why == Why::Gone && matches!(f, Err(Why::Distrusted));
+                if left_alone || matches!(f, Ok(_) | Err(Why::Reading)) {
                     *f = Err(why);
                 }
             }
