@@ -23,6 +23,7 @@ struct Bar {
     /// What the last frame drew, and said to the system.
     drawn: Vec<text::Seen>,
     out: egui::PlatformOutput,
+    shapes: Vec<egui::Shape>,
 }
 
 impl Bar {
@@ -40,6 +41,7 @@ impl Bar {
             theme: &LIGHT,
             drawn: Vec::new(),
             out: Default::default(),
+            shapes: Vec::new(),
         };
         bar.ctx.enable_accesskit();
         bar.frame(vec![]);
@@ -61,6 +63,7 @@ impl Bar {
         out.textures_delta.clear();
         self.drawn = text::take_drawn();
         self.out = out.platform_output;
+        self.shapes = out.shapes.into_iter().map(|s| s.shape).collect();
     }
 
     /// The drawn text that starts with `s`.
@@ -69,6 +72,20 @@ impl Bar {
             .iter()
             .find(|d| d.text.starts_with(s))
             .unwrap_or_else(|| panic!("no {s:?} in {:?}", self.drawn))
+    }
+
+    /// Where the last frame drew a focus mark: a dotted rectangle in the link's colour.
+    fn mark(&self) -> Option<Rect> {
+        let dotted = |mesh: &egui::Mesh| {
+            mesh.vertices.len() > 8 && mesh.vertices.iter().all(|v| v.color == self.theme.link)
+        };
+        let mut marks = self.shapes.iter().filter_map(|s| match s {
+            egui::Shape::Mesh(mesh) if dotted(mesh) => Some(mesh.calc_bounds()),
+            _ => None,
+        });
+        let mark = marks.next();
+        assert_eq!(marks.next(), None, "one mark at most");
+        mark
     }
 
     /// A point on the drawn text that starts with `s`.
@@ -380,4 +397,59 @@ fn the_link_has_one_id_so_its_focus_stays() {
     bar.key(Key::Enter, false);
     bar.answer(Outcome::Newer("10.0.0".into()));
     assert_eq!(bar.ctx.memory(|m| m.focused()), focused);
+}
+
+#[test]
+fn the_focus_mark_frames_the_link_for_the_keyboard_only() {
+    for t in [&LIGHT, &DARK] {
+        let mut bar = Bar::new();
+        bar.theme = t;
+        bar.frame(vec![]);
+        assert_eq!(bar.mark(), None, "at rest");
+        bar.key(Key::Tab, false);
+        bar.frame(vec![]);
+        // Around the link's text: 3 px above it, 2 px left of it.
+        let mark = bar.mark().expect("a mark once Tab reached the link");
+        let text = bar.seen(LINK_TEXT).pos;
+        assert_eq!(mark.min, (text - vec2(2.0, 3.0)).round(), "its corner");
+        assert!(mark.contains(bar.on(LINK_TEXT)), "{mark:?}");
+        assert!(!mark.contains(bar.on(VERSION)), "{mark:?}");
+        // The mouse again: the link keeps the focus, without a mark.
+        bar.click(bar.on(LINK_TEXT));
+        assert_eq!(bar.ctx.memory(|m| m.focused()), Some(link_id()));
+        assert_eq!(bar.mark(), None, "after a click");
+        // Enter: the keyboard is in use again; Tab moves on, and the mark goes with the focus.
+        bar.key(Key::Enter, false);
+        assert!(bar.mark().is_some(), "after Enter");
+        bar.ctx.memory_mut(|m| m.surrender_focus(link_id()));
+        bar.frame(vec![]);
+        assert_eq!(bar.mark(), None, "the focus gone");
+    }
+}
+
+/// The window sleeps until something happens: the answer itself has to wake it, and to be there
+/// when it does.
+#[test]
+fn the_answer_wakes_the_window() {
+    let ctx = egui::Context::default();
+    // The first frames ask for more on their own: past them, the window sleeps.
+    for _ in 0..3 {
+        let mut out = ctx.run_ui(RawInput::default(), |_| {});
+        out.textures_delta.clear();
+    }
+    let (woken, wakes) = channel();
+    ctx.set_request_repaint_callback(move |_| {
+        let _ = woken.send(());
+    });
+    let closed = "http://127.0.0.1:9".to_owned();
+    let sources = Sources {
+        feed: serve("200 OK", r#"{"tag_name":"v0.0.1"}"#),
+        web: closed.clone(),
+        raw: closed,
+    };
+    let answered = start(&ctx, sources);
+    wakes
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the answer wakes the window");
+    assert_eq!(answered.try_recv(), Ok(Outcome::NoNewer));
 }
