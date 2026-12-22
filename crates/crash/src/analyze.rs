@@ -80,7 +80,8 @@ impl Analysis {
 /// Read `dump` with the `.sym` folders in `symbols` and, failing them, each module's own debug
 /// info (the monitor's reading of the dump it wrote itself, of its own app).
 pub fn analyze(dump: &Path, symbols: &[PathBuf]) -> Result<Analysis, String> {
-    analyze_with(dump, symbols, true)
+    let bytes = std::fs::read(dump).map_err(|e| e.to_string())?;
+    analyze_bytes(bytes, symbols, true)
 }
 
 /// [`analyze`], reading the modules' own files (their unwind tables and debug info) only when
@@ -89,6 +90,11 @@ pub fn analyze(dump: &Path, symbols: &[PathBuf]) -> Result<Analysis, String> {
 /// dump someone sent can't make Windows sign in to a share they named.
 pub fn analyze_with(dump: &Path, symbols: &[PathBuf], native: bool) -> Result<Analysis, String> {
     let bytes = std::fs::read(dump).map_err(|e| e.to_string())?;
+    analyze_bytes(bytes, symbols, native)
+}
+
+/// [`analyze_with`], for the dump whose content is `bytes`.
+fn analyze_bytes(bytes: Vec<u8>, symbols: &[PathBuf], native: bool) -> Result<Analysis, String> {
     let dump = minidump::Minidump::read(bytes).map_err(|e| e.to_string())?;
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -229,20 +235,44 @@ fn is_requested(reason: &str) -> bool {
 }
 
 /// A module whose files may be opened: its own file on a local drive, and its debug file on
-/// one too, or named without a folder (looked for beside the module's file).
+/// one too, or named without a folder (looked for beside the module's file), and no device's.
 fn readable_module(code_file: &str, debug_file: Option<&str>) -> bool {
     local_drive_path(code_file)
-        && debug_file.is_none_or(|d| local_drive_path(d) || !d.contains(['/', '\\', ':']))
+        && debug_file.is_none_or(|d| {
+            local_drive_path(d) || (!d.contains(['/', '\\', ':']) && !device_name(d))
+        })
 }
 
 /// A full path on a drive letter (`C:\…`, or `\\?\C:\…`): never a share (`\\server\…`,
-/// `\\?\UNC\…`), a device (`\\.\…`, `\\?\GLOBALROOT\…`), an NT path (`\??\…`) or a path
-/// relative to a drive's current folder (`C:x`). `/` reads as `\`, as Windows reads it.
+/// `\\?\UNC\…`), a device (`\\.\…`, `\\?\GLOBALROOT\…`, or a part named as one:
+/// [`device_name`]), an NT path (`\??\…`) or a path relative to a drive's current folder (`C:x`). `/` reads as `\`, as Windows reads it.
 fn local_drive_path(p: &str) -> bool {
     let p = p.replace('/', "\\");
     let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
     let b = p.as_bytes();
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\'
+    b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && b[2] == b'\\'
+        && !p[3..].split('\\').any(device_name)
+}
+
+/// Whether a part of a path is a DOS device's name (`CON`, `NUL`, `COM1`…), which Windows 7 to
+/// 10 open as the device in any folder: in any letters' case, whatever extension or stream
+/// follows it, and with spaces before those.
+fn device_name(part: &str) -> bool {
+    let stem = part.split(['.', ':']).next().unwrap_or(part);
+    let stem = stem.trim_end_matches(' ').to_ascii_uppercase();
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str()) {
+        return true;
+    }
+    // COM and LPT with one digit, or one of the superscript digits Windows takes for them.
+    let port = stem.strip_prefix("COM").or(stem.strip_prefix("LPT"));
+    let mut number = port.unwrap_or_default().chars();
+    matches!(
+        (number.next(), number.next()),
+        (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+    )
 }
 
 /// The last part of a path, whichever its separators.
@@ -396,6 +426,44 @@ mod tests {
             r"C:\a\app.exe",
             Some(r"\\?\UNC\attacker\s\app.pdb")
         ));
+    }
+
+    /// A device's name in any part of a path is refused: Windows 7 to 10 open the device whatever
+    /// the folder, the letters' case, the extension, or the spaces and dots after it.
+    #[test]
+    fn device_names_are_never_opened() {
+        for device in [
+            r"C:\x\CON",
+            r"C:\x\con",
+            r"C:\x\AUX.dll",
+            r"C:\x\nul.tar.gz",
+            r"C:\x\PRN .pdb",
+            r"C:\x\COM1",
+            r"C:\x\com9.dll",
+            r"C:\x\LPT1. .",
+            "C:\\x\\LPT\u{b9}",
+            r"C:\x\COM1:stream",
+            r"C:\x\CONIN$",
+            r"C:\x\conout$.txt",
+            r"C:\AUX\app.exe",
+            r"\\?\C:\x\CON",
+            "C:/x/NUL/app.dll",
+        ] {
+            assert!(!local_drive_path(device), "{device}");
+            assert!(!readable_module(r"C:\a\app.exe", Some(device)), "{device}");
+        }
+        assert!(!readable_module(r"C:\a\app.exe", Some("CON")));
+        assert!(!readable_module(r"C:\a\app.exe", Some("aux.pdb")));
+        for file in [
+            r"C:\x\console.dll",
+            r"C:\x\com.dll",
+            r"C:\x\com10.dll",
+            r"C:\x\lpt.pdb",
+            r"C:\x\my.con",
+            r"C:\auxiliary\null.dll",
+        ] {
+            assert!(local_drive_path(file), "{file}");
+        }
     }
 
     #[test]
