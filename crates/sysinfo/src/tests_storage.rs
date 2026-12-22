@@ -740,7 +740,7 @@ fn a_sleeping_drive_is_not_woken() {
     );
 
     f.with(|w| w.asleep.clear());
-    let s = settle(&mut r, Duration::from_secs(10), None);
+    let s = settle(&mut r, Duration::from_secs(30), None);
     has(
         &text(&storage_page::page(Got::Read(&s))),
         "Capacity: 1000 GB",
@@ -1303,7 +1303,7 @@ fn not_ready_is_an_answer_only_from_a_removable_drive() {
 }
 
 /// M4. Windows may give a drive another number while the page is open (a USB one that reset):
-/// its number is asked at each listing, and the drive is read again when it changed.
+/// its number is asked every 30 s, and the drive is read again when it changed.
 #[test]
 fn a_drive_whose_number_changed_is_read_again() {
     let f = Fake::new();
@@ -1318,11 +1318,11 @@ fn a_drive_whose_number_changed_is_read_again() {
         w.answers
             .insert((c, Ask::Extents), Ok(extents_bytes(&[(5, 101 << 20, GB)])));
     });
-    let s = settle(&mut r, Duration::from_secs(5), None);
+    let s = settle(&mut r, Duration::from_secs(30), None);
     assert_eq!(f.count("Geometry"), 2);
     let p = storage_page::page(Got::Read(&s));
     has(&section(&p, "Drive 5"), "Capacity: 500 GB");
-    let s = settle(&mut r, Duration::from_secs(6), None);
+    let s = settle(&mut r, Duration::from_secs(31), None);
     has(
         &section(&storage_page::page(Got::Read(&s)), "Volume C:"),
         "On: drive 5",
@@ -1496,23 +1496,18 @@ fn the_letters_ask_little_and_leave_the_same_drives_alone() {
     });
     let distrust = Distrust::default();
     let mut r = Reader::new(f.clone(), distrust.clone());
-    let letters = |r: &mut Reader<Fake>, t: u64| {
-        let end = Instant::now() + Duration::from_secs(20);
-        loop {
-            let s = r.sample(Duration::from_secs(t), Depth::Letters);
-            if !r.waiting(Depth::Letters) {
-                break s.letters();
-            }
-            assert!(Instant::now() < end);
-        }
-    };
     let got = letters(&mut r, 0);
     let short: Vec<_> = got.iter().map(|v| (v.letter.as_str(), v.kind)).collect();
     use crate::live::DriveKind;
     assert_eq!(
         short,
-        [("C:", DriveKind::Fixed), ("G:", DriveKind::Removable)]
+        [
+            ("C:", DriveKind::Fixed),
+            ("E:", DriveKind::Fixed),
+            ("G:", DriveKind::Removable)
+        ]
     );
+    assert_eq!(got[1].missing, Some(Why::Asleep));
     assert_eq!((got[0].total, got[0].free), (GB, GB / 2));
     assert_eq!(got[0].label, "LABEL-c");
     for t in 1..60 {
@@ -1531,7 +1526,8 @@ fn the_letters_ask_little_and_leave_the_same_drives_alone() {
     distrust.add(&["disk2".into()]);
     f.with(|w| w.asked.clear());
     let after = letters(&mut r, 120);
-    assert_eq!(after.len(), 1);
+    let why: Vec<_> = after.iter().map(|v| v.missing).collect();
+    assert_eq!(why, [None, Some(Why::Asleep), Some(Why::Distrusted)]);
     assert_eq!(f.sent(2), [""; 0]);
     assert_eq!(f.count(r"space \\?\Volume{g}"), 0);
     // Its deeper facts are read once the Storage page opens, by the same reader.
@@ -1739,8 +1735,14 @@ fn a_slow_list_is_no_failure() {
     };
     says(&r.sample(Duration::ZERO, Depth::Page), "reading...");
     std::thread::sleep(limit);
-    says(&first.sample(LIMIT, Depth::Page), "didn't answer in time");
-    says(&r.sample(LIMIT, Depth::Page), "didn't answer in time");
+    says(
+        &first.sample(LIMIT, Depth::Page),
+        "Windows didn't answer in time",
+    );
+    says(
+        &r.sample(LIMIT, Depth::Page),
+        "Windows didn't answer in time",
+    );
     assert_eq!(f.0.lock().unwrap().listed, 1, "asked while still out");
     drop(first);
     f.with(|w| w.list_hangs = false);
@@ -1909,9 +1911,9 @@ fn every_question_has_its_line_in_the_log() {
     });
     let distrust = Distrust::default();
     let mut r = Reader::new(f.clone(), distrust.clone());
-    settle(&mut r, Duration::ZERO, None);
+    settle(&mut r, Duration::ZERO, Some(&[]));
     f.with(|w| w.asleep = HashSet::from(["disk3".to_string()]));
-    settle(&mut r, Duration::from_secs(30), None);
+    settle(&mut r, Duration::from_secs(30), Some(&[]));
     let log = f.0.lock().unwrap().log.clone();
     let all = log.join("\n");
     // As many as were asked, and one for each list.
