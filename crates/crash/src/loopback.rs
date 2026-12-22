@@ -34,15 +34,18 @@
 //! connection that asked for a dump stays open, as the app may live on after it (a freeze).
 //!
 //! The app runs on while its dump is written: a dump that failed because it loaded or unloaded a
-//! DLL meanwhile is tried again, a few times at most (`DUMP_TRIES`).
+//! DLL meanwhile is tried again, a few times at most (`DUMP_TRIES`), as long as its connection is
+//! open. Every try is of the same process: the monitor holds the app's process open for the
+//! session, and Windows gives the id of a process held open to no other.
 
 use std::fs::File;
 use std::io::{self, IoSlice, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sha2::Digest;
 
@@ -65,7 +68,8 @@ const WELCOME: u8 = 1;
 /// What each side's proof is made of, besides the two challenges: never the same for both.
 const MONITOR_PROOF: &[u8] = b"Mister Cleaner crash monitor";
 const APP_PROOF: &[u8] = b"Mister Cleaner app";
-/// How long a connection may take to prove itself, and the app to hear the monitor's proof.
+/// How long a connection may take to prove itself, and the app to hear the monitor's proof: the
+/// whole hello, however many pieces it comes in.
 pub const HELLO_WITHIN: Duration = Duration::from_secs(3);
 /// The most connections proving themselves at once. The app makes one at a time; more are
 /// another program's, closed at once rather than given a thread each.
@@ -196,6 +200,26 @@ fn read_header(stream: &mut impl Read) -> io::Result<(u32, u32)> {
     Ok((word(0), word(4)))
 }
 
+/// Fill `buf` from `stream` before `deadline`, however many pieces it comes in (a read's own time
+/// limit starts again with each piece).
+fn read_by(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> io::Result<()> {
+    let mut got = 0;
+    while got < buf.len() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut buf[got..]) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// What the monitor does with what the app sends: minidumper's `ServerHandler`, the parts this
 /// connection uses.
 pub trait Handler: Send + Sync {
@@ -239,8 +263,8 @@ impl Client {
             HELLO_WITHIN,
         )?;
         let _ = stream.set_nodelay(true);
-        stream.set_read_timeout(Some(HELLO_WITHIN))?;
         stream.set_write_timeout(Some(HELLO_WITHIN))?;
+        let deadline = Instant::now() + HELLO_WITHIN;
         let ours = new_key()?;
         let mut hello = [0u8; MAGIC.len() + KEY];
         hello[..MAGIC.len()].copy_from_slice(MAGIC);
@@ -248,7 +272,7 @@ impl Client {
         stream.write_all(&hello)?;
         // The monitor's challenge and its proof.
         let mut answer = [0u8; KEY * 2];
-        stream.read_exact(&mut answer)?;
+        read_by(&mut stream, &mut answer, deadline)?;
         let (theirs, proof) = answer.split_at(KEY);
         if !same(proof, &hmac(key, &[MONITOR_PROOF, &ours, theirs])) {
             return Err(io::Error::new(
@@ -258,7 +282,7 @@ impl Client {
         }
         stream.write_all(&hmac(key, &[APP_PROOF, &ours, theirs]))?;
         let mut welcome = [0u8; 1];
-        stream.read_exact(&mut welcome)?;
+        read_by(&mut stream, &mut welcome, deadline)?;
         if welcome[0] != WELCOME {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -365,6 +389,8 @@ struct Shared {
     key: Key,
     /// The app's process: the only one whose dump is written.
     parent: u32,
+    /// That process, held open: while it is, its id names no other. None: no dump is written.
+    app: Option<OwnedHandle>,
     /// Proved connections open.
     clients: AtomicUsize,
     /// Connections still proving themselves.
@@ -391,10 +417,12 @@ impl Drop for Pending {
 
 /// Listen on 127.0.0.1 for the app holding `key`, tell it the port through `ready` (the
 /// monitor's standard output), and serve it with `handler` until the handler says to stop, as
-/// minidumper's `Server::run` does. Only `parent`'s dumps are written (never this process's).
+/// minidumper's `Server::run` does. Only `parent`'s dumps are written (never this process's), and
+/// only when `app` holds that process open (with the right to read its memory).
 pub fn serve(
     key: Key,
     parent: u32,
+    app: Option<OwnedHandle>,
     handler: Box<dyn Handler>,
     ready: impl FnOnce(u16) -> io::Result<()>,
 ) -> Result<(), String> {
@@ -408,6 +436,7 @@ pub fn serve(
         handler,
         key,
         parent,
+        app,
         clients: AtomicUsize::new(0),
         pending: AtomicUsize::new(0),
         done: AtomicBool::new(false),
@@ -465,10 +494,10 @@ fn accept(stream: TcpStream, shared: &Arc<Shared>) {
 /// The monitor's side of the hello: the app's challenge, the monitor's challenge and proof, the
 /// app's proof. True when the app proved itself.
 fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
-    stream.set_read_timeout(Some(HELLO_WITHIN))?;
+    let deadline = Instant::now() + HELLO_WITHIN;
     stream.set_write_timeout(Some(HELLO_WITHIN))?;
     let mut first = [0u8; MAGIC.len() + KEY];
-    stream.read_exact(&mut first)?;
+    read_by(stream, &mut first, deadline)?;
     if !same(&first[..MAGIC.len()], MAGIC) {
         return Ok(false);
     }
@@ -479,7 +508,7 @@ fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
     answer[KEY..].copy_from_slice(&hmac(key, &[MONITOR_PROOF, theirs, &ours]));
     stream.write_all(&answer)?;
     let mut proof = [0u8; KEY];
-    stream.read_exact(&mut proof)?;
+    read_by(stream, &mut proof, deadline)?;
     Ok(same(&proof, &hmac(key, &[APP_PROOF, theirs, &ours])))
 }
 
@@ -517,7 +546,7 @@ fn connection(mut stream: TcpStream, pending: Pending) {
         }
         match kind {
             CRASH => {
-                let action = dump(&body, &shared);
+                let action = dump(&body, &shared, &stream);
                 if stream.write_all(&header(CRASH_ACK, 0)).is_err() {
                     tracing::error!("crash monitor: the dump's answer wasn't sent");
                 }
@@ -548,8 +577,9 @@ fn connection(mut stream: TcpStream, pending: Pending) {
 }
 
 /// Write the dump a request asks for, as minidumper's server does, and tell the handler. A
-/// request for any other process than the app's is refused before anything is opened.
-fn dump(body: &[u8], shared: &Shared) -> LoopAction {
+/// request for any other process than the app's is refused before anything is opened. `stream`:
+/// the connection it came over.
+fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
     let Some(req) = DumpRequest::read(body) else {
         tracing::error!("crash monitor: a dump request of {} bytes", body.len());
         return LoopAction::Continue;
@@ -571,6 +601,9 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
         return LoopAction::Continue;
     }
     let handler = shared.handler.as_ref();
+    let Some(app) = &shared.app else {
+        return handler.on_minidump_created(Err("the app's process isn't held open".into()));
+    };
     let (file, path) = match handler.create_minidump_file() {
         Ok(f) => f,
         Err(e) => {
@@ -578,7 +611,7 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
             return LoopAction::Continue;
         }
     };
-    handler.on_minidump_created(write_dump(&req, file).map(|file| (file, path)))
+    handler.on_minidump_created(write_dump(&req, app, stream, file).map(|file| (file, path)))
 }
 
 /// Whether a dump failed only because the app changed while it was read: worth another try.
@@ -593,23 +626,27 @@ fn dump(body: &[u8], shared: &Shared) -> LoopAction {
 /// Each of those dumps was written within four tries (#100).
 fn transient(e: &io::Error) -> bool {
     const BAD_LENGTH: i32 = 24;
-    const PARTIAL_COPY: i32 = 299;
-    const fn hresult(code: i32) -> i32 {
-        (0x8007_0000_u32 | code as u32) as i32
-    }
-    matches!(
-        e.raw_os_error(),
-        Some(c) if [BAD_LENGTH, PARTIAL_COPY, hresult(BAD_LENGTH), hresult(PARTIAL_COPY)].contains(&c)
-    )
+    is_code(e, BAD_LENGTH) || partial_copy(e)
+}
+
+/// `ERROR_PARTIAL_COPY`: some of the memory asked for couldn't be read.
+fn partial_copy(e: &io::Error) -> bool {
+    is_code(e, 299)
+}
+
+/// Whether `e` is Windows' error `code`, plain or as an HRESULT.
+fn is_code(e: &io::Error, code: i32) -> bool {
+    let hresult = (0x8007_0000_u32 | code as u32) as i32;
+    e.raw_os_error().is_some_and(|c| c == code || c == hresult)
 }
 
 /// A dump, tried again while it fails for a [`transient`] reason, at most [`DUMP_TRIES`] times in
 /// all, the file emptied before each new try; each failed try is logged. Any other failure, or
-/// the last try's, is the dump's.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// the last try's, is the dump's; so is one for which `stop` says why another try is no use.
 fn tried(
     mut file: File,
     mut once: impl FnMut(&mut File) -> io::Result<()>,
+    stop: impl Fn(&io::Error) -> Option<&'static str>,
 ) -> Result<File, String> {
     let mut tries = 0;
     loop {
@@ -630,6 +667,9 @@ fn tried(
                 e.to_string()
             });
         }
+        if let Some(why) = stop(&e) {
+            return Err(format!("{e} ({why})"));
+        }
         tracing::warn!("crash monitor: try {tries} of the dump failed ({e}); trying again");
         let emptied = file.set_len(0).and_then(|()| file.seek(SeekFrom::Start(0)));
         if let Err(empty) = emptied {
@@ -642,10 +682,16 @@ fn tried(
 
 /// The dump itself. The pointers are the app's, read by MiniDumpWriteDump from its memory (the
 /// app waits for the answer, so they stay valid meanwhile), as with minidumper's own requests.
-/// (minidump-writer opens the app's process for each dump and closes it when the dump is done.)
-/// Tried again when the app changed while it was read ([`tried`]).
-#[cfg(windows)]
-fn write_dump(req: &DumpRequest, file: File) -> Result<File, String> {
+/// minidump-writer opens the app's process by its id for each try: `app` holds that process open
+/// all along, so the id leads to it and to no other, even once it has ended. Tried again when the
+/// app changed while it was read ([`tried`]), unless the app has left `stream` or its exception
+/// can't be read.
+fn write_dump(
+    req: &DumpRequest,
+    app: &OwnedHandle,
+    stream: &TcpStream,
+    file: File,
+) -> Result<File, String> {
     use minidump_writer::errors::Error;
     use minidump_writer::minidump_writer::MinidumpWriter;
     let context = crash_handler::CrashContext {
@@ -654,19 +700,59 @@ fn write_dump(req: &DumpRequest, file: File) -> Result<File, String> {
         thread_id: req.thread_id,
         exception_code: req.exception_code,
     };
-    tried(file, |file| {
+    let once = |file: &mut File| {
         MinidumpWriter::dump_crash_context(&context, None, file).map_err(|e| match e {
             // Windows' own error, its code kept for `transient`.
             Error::Io(e) => e,
             other => io::Error::other(format!("{other:#}")),
         })
+    };
+    tried(file, once, |e| {
+        if !open(stream) {
+            Some("the app is gone")
+        } else if partial_copy(e) && !exception_readable(app, req.exception_pointers) {
+            Some("the crash's own record can't be read in the app's memory")
+        } else {
+            None
+        }
     })
 }
 
-/// Mister Cleaner's dumps are Windows' (minidump-writer's Windows calls).
-#[cfg(not(windows))]
-fn write_dump(_: &DumpRequest, _: File) -> Result<File, String> {
-    Err("dumps are written on Windows only".into())
+/// Whether the other side still has `stream` open. Nothing is taken from it.
+fn open(stream: &TcpStream) -> bool {
+    if stream.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let open = match stream.peek(&mut [0u8; 1]) {
+        Ok(n) => n > 0,
+        Err(e) => e.kind() == io::ErrorKind::WouldBlock,
+    };
+    stream.set_nonblocking(false).is_ok() && open
+}
+
+/// Whether the exception a dump was asked for with (`EXCEPTION_POINTERS` at `at` in the memory of
+/// `app`, and the record and processor state it leads to) can be read; none (0) can.
+fn exception_readable(app: &OwnedHandle, at: u64) -> bool {
+    use minidump_writer::crash_context::{CONTEXT, EXCEPTION_POINTERS, EXCEPTION_RECORD};
+    use minidump_writer::process_reader::ProcessReader;
+    const WORD: usize = size_of::<usize>();
+    let memory = ProcessReader::new(app.as_raw_handle() as isize);
+    let whole = |at: usize, into: &mut [u8]| memory.read(at, into).is_ok_and(|n| n == into.len());
+    if at == 0 {
+        return true;
+    }
+    // Two addresses: the record's, then the processor state's.
+    let mut pointers = [0u8; size_of::<EXCEPTION_POINTERS>()];
+    if !whole(at as usize, &mut pointers) {
+        return false;
+    }
+    let address = |i: usize| {
+        let mut word = [0u8; WORD];
+        word.copy_from_slice(&pointers[i * WORD..(i + 1) * WORD]);
+        usize::from_ne_bytes(word)
+    };
+    whole(address(0), &mut [0u8; size_of::<EXCEPTION_RECORD>()])
+        && whole(address(1), &mut [0u8; size_of::<CONTEXT>()])
 }
 
 #[cfg(test)]

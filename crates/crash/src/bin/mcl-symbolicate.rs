@@ -18,6 +18,23 @@ use std::path::PathBuf;
 const NATIVE: &str = "--native-debug-info";
 
 fn main() {
+    // What went wrong is said here, once everything `run` made is taken away again.
+    if let Err(e) = run() {
+        eprintln!("mcl-symbolicate: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// The folder the symbol zips are unpacked in, removed when dropped.
+struct Unpacked(PathBuf);
+
+impl Drop for Unpacked {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let native = args.iter().any(|a| a == NATIVE);
     args.retain(|a| a != NATIVE);
@@ -25,26 +42,26 @@ fn main() {
         eprintln!("usage: mcl-symbolicate [{NATIVE}] <file.dmp> [<symbols.zip | folder> ...]");
         std::process::exit(2);
     };
-    let tmp = std::env::temp_dir().join(format!("mcl-symbolicate-{}", std::process::id()));
+    let tmp =
+        Unpacked(std::env::temp_dir().join(format!("mcl-symbolicate-{}", std::process::id())));
     let mut stores: Vec<PathBuf> = Vec::new();
     for (i, s) in args[1..].iter().enumerate() {
         let p = PathBuf::from(s);
         if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-            let dir = tmp.join(i.to_string());
-            let bytes = std::fs::read(&p).unwrap_or_else(|e| fail(&format!("{s}: {e}")));
-            mcl_crash::symbols::extract(&bytes, &dir)
-                .unwrap_or_else(|e| fail(&format!("{s}: {e}")));
+            let dir = tmp.0.join(i.to_string());
+            let bytes = std::fs::read(&p).map_err(|e| format!("{s}: {e}"))?;
+            mcl_crash::symbols::extract(&bytes, &dir).map_err(|e| format!("{s}: {e}"))?;
             stores.push(dir);
         } else if p.is_dir() {
             stores.push(p);
         } else {
             // A path that is neither would be dropped silently by analyze, and every frame
             // would read as unsymbolicated.
-            fail(&format!("{s}: not a symbols zip or a folder"));
+            return Err(format!("{s}: not a symbols zip or a folder"));
         }
     }
     let a = mcl_crash::analyze::analyze_with(std::path::Path::new(dump), &stores, native)
-        .unwrap_or_else(|e| fail(&format!("{dump}: {e}")));
+        .map_err(|e| format!("{dump}: {e}"))?;
     // A dump asked for is a panic's or a freeze's: the main (window) thread first.
     let (kind, notes) = if a.requested {
         (
@@ -71,10 +88,5 @@ fn main() {
         "{}",
         mcl_crash::report::text(&input, &mcl_crash::logs::Homes::of_this_account())
     );
-    let _ = std::fs::remove_dir_all(&tmp);
-}
-
-fn fail(msg: &str) -> ! {
-    eprintln!("mcl-symbolicate: {msg}");
-    std::process::exit(1);
+    Ok(())
 }
