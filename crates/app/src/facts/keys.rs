@@ -36,3 +36,37 @@ pub enum Do {
     /// Say it afresh.
     Say,
 }
+
+impl Place {
+    /// Stop `n`, or its part.
+    pub fn new(stops: &[Stop], n: usize, part: Option<usize>) -> Place {
+        let head = stops[..=n].iter().rposition(|s| s.at == At::Head);
+        Place {
+            id: stops[n].id,
+            part,
+            section: stops[head.unwrap_or(n)].id,
+            n,
+        }
+    }
+
+    /// Where the place is among `stops` now: itself, else its section's heading, else what is
+    /// there in its stead.
+    pub fn find(&self, stops: &[Stop]) -> Option<Place> {
+        let at = |id| stops.iter().position(|s| s.id == id);
+        if let Some(n) = at(self.id) {
+            let part = self.part.filter(|k| *k < stops[n].parts.len());
+            return Some(Place::new(stops, n, part));
+        }
+        let n = at(self.section).unwrap_or(self.n.min(stops.len().checked_sub(1)?));
+        Some(Place::new(stops, n, None))
+    }
+
+    pub fn index(&self) -> usize {
+        self.n
+    }
+
+    #[cfg(test)]
+    pub fn is_heading(&self) -> bool {
+        self.id == self.section
+    }
+}
