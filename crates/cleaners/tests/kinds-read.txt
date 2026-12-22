@@ -365,7 +365,24 @@ fe3e40a049490602 winapp2/Apowersoft GitMind
 2e0a656f4ccc3db4 winapp2/Apple Devices
 ca91173550ea7cd0 winapp2/Apple Software Update
 4af1546a1cd20f30 winapp2/Apple iCloud
+f7ebb5dcb4b521d4 winapp2/Arc Autofill Data & Search Engine Preferences
+9f853e98e86e72e8 winapp2/Arc Autoplay Preferences
+b7d81e2e29fa0ce4 winapp2/Arc Bookmark Backups
+f32fd60a591f7ade winapp2/Arc Bookmark Favicons
+4bd4b01c4832d35f winapp2/Arc Caches
+5c3e9acf73f5f988 winapp2/Arc DRM Data
+1f12d82dcea74e7d winapp2/Arc Default App Handlers
+469f908fe94d49a4 winapp2/Arc Download History
+b2b15702ad97d2e8 winapp2/Arc Extension Cookies
+ff2d89aadbc778ed winapp2/Arc Privacy Sandbox
+f5f46c5bb2efe259 winapp2/Arc Progressive Web Apps
+9710122efe4b38e4 winapp2/Arc Saved Usernames & Passwords
+da13a37901eb0d1a winapp2/Arc Security & Threat Detection
+3bca1d16c49a878f winapp2/Arc Shopping Insights
+916af57ff7ea244e winapp2/Arc Sync Data
+56b645024d8e37b6 winapp2/Arc Telemetry
 78e95f43dd536ac7 winapp2/Arc Web Browsing Cookies
+9151954476a73f16 winapp2/Arc Web Browsing History
 fb666c62bbd7e931 winapp2/Arc Web Browsing Session
 72946c1e6ecea1c4 winapp2/Arc Web Storage
 889685f9eb5f29c4 winapp2/ArtisBrowser Telemetry

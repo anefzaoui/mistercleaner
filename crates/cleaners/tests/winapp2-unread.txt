@@ -363,24 +363,7 @@ Apple Music
 Apple TV
 Apple iTunes
 Arasan Chess
-Arc Autofill Data & Search Engine Preferences
-Arc Autoplay Preferences
-Arc Bookmark Backups
-Arc Bookmark Favicons
-Arc Caches
-Arc DRM Data
-Arc Default App Handlers
-Arc Download History
-Arc Extension Cookies
-Arc Privacy Sandbox
-Arc Progressive Web Apps
-Arc Saved Usernames & Passwords
-Arc Security & Threat Detection
-Arc Shopping Insights
 Arc Storage Quota Manager
-Arc Sync Data
-Arc Telemetry
-Arc Web Browsing History
 ArcGIS ArcMap
 Arcane Worlds
 Arduino LLC Arduino IDE

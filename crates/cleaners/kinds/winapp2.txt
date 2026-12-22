@@ -954,3 +954,23 @@ Coc Coc Sync Data = loses: Saved tab groups and the reading list go if your acco
 Coc Coc Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Coc Coc Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Coc Coc Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Arc: the same files as Chrome, in its own profile.
+[winapp2]
+Arc Autoplay Preferences = safe
+Arc Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Arc Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Arc Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Arc Default App Handlers = loses: The apps you chose for opening links go.
+Arc Download History = loses: Downloads that aren't finished may have to start again.
+Arc DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Arc Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Arc Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Arc Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Arc Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Arc Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Arc Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Arc Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Arc Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Arc Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Arc Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
