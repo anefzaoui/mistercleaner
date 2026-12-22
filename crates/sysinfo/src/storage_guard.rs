@@ -75,11 +75,22 @@ impl Distrust {
         r.failed.contains(key) || r.out.get(key).is_some_and(|o| o.0.elapsed() >= self.limit)
     }
 
-    /// Whether anything at all failed: then what isn't known to be on another drive is left
-    /// alone too.
+    /// Whether any drive, volume or the counters failed: then what isn't known to be on another
+    /// drive is left alone too. (A slow list is no drive's failure.)
     pub(crate) fn any_failed(&self) -> bool {
         let r = self.record();
-        !r.failed.is_empty() || r.out.values().any(|o| o.0.elapsed() >= self.limit)
+        let late = |(k, o): (&String, &(Instant, u64))| k != LISTS && o.0.elapsed() >= self.limit;
+        r.failed.iter().any(|k| k != LISTS) || r.out.iter().any(late)
+    }
+
+    /// Why there are no lists: no drive is to blame for that.
+    pub(crate) fn why_no_lists(&self) -> Why {
+        let r = self.record();
+        match r.out.get(LISTS) {
+            _ if r.failed.contains(LISTS) => Why::Failed,
+            Some(o) if o.0.elapsed() >= self.limit => Why::TimedOut,
+            _ => Why::Reading,
+        }
     }
 
     /// Why reader `me` may not ask it: it failed, or an earlier reader's question is still out.
@@ -129,7 +140,8 @@ impl Distrust {
 
 /// Questions that are out. Dropped once the answers are back, on whichever thread that happens;
 /// when they never come back it stays, and so does the mark. A reader that broke down, or
-/// answers that took longer than the limit, count as a failure.
+/// answers that took longer than the limit, count as a failure; a list that came late doesn't,
+/// and may be asked for again.
 pub(crate) struct Out {
     distrust: Distrust,
     keys: Vec<String>,
@@ -138,11 +150,12 @@ pub(crate) struct Out {
 
 impl Drop for Out {
     fn drop(&mut self) {
-        let failed = std::thread::panicking() || self.since.elapsed() >= self.distrust.limit;
+        let broke = std::thread::panicking();
+        let late = self.since.elapsed() >= self.distrust.limit;
         let mut r = self.distrust.record();
         for k in std::mem::take(&mut self.keys) {
             r.out.remove(&k);
-            if failed {
+            if broke || (late && k != LISTS) {
                 r.failed.insert(k);
             }
         }

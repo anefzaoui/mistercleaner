@@ -1387,8 +1387,7 @@ impl<P: StorageProbe> Reader<P> {
             (None, _) => Err(self
                 .list
                 .trouble(now)
-                .or_else(|| self.distrust.why_not(LISTS, self.me))
-                .unwrap_or(Why::Reading)),
+                .unwrap_or_else(|| self.distrust.why_no_lists())),
         };
         let value = self.list.value.as_ref();
         let mut drives: Vec<Drive> = self
