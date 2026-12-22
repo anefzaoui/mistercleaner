@@ -607,7 +607,8 @@ fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
     let (file, path) = match handler.create_minidump_file() {
         Ok(f) => f,
         Err(e) => {
-            return handler.on_minidump_created(Err(format!("no file for the dump: {e}")));
+            tracing::warn!("crash monitor: no file for the dump: {e}");
+            return handler.on_minidump_created(Err(format!("no file for the dump: {}", told(&e))));
         }
     };
     let written = write_dump(&req, app, stream, file);
@@ -647,9 +648,21 @@ fn is_code(e: &io::Error, code: i32) -> bool {
     e.raw_os_error().is_some_and(|c| c == code || c == hresult)
 }
 
+/// What a report says of `e`: a report is in English, and Windows' own words for an error are in the
+/// language of the computer, so its code stands for them (the words go to the log).
+fn told(e: &io::Error) -> String {
+    match e.raw_os_error() {
+        // An HRESULT, as MiniDumpWriteDump gives.
+        Some(code) if code < 0 => format!("Windows error {code:#010x}"),
+        Some(code) => format!("Windows error {code}"),
+        None => e.to_string(),
+    }
+}
+
 /// A dump, tried again while it fails for a [`transient`] reason, at most [`DUMP_TRIES`] times in
 /// all, the file emptied before each new try; each failed try is logged. Any other failure, or
-/// the last try's, is the dump's; so is one for which `stop` says why another try is no use.
+/// the last try's, is the dump's, as [`told`]; so is one for which `stop` says why another try is no
+/// use.
 fn tried(
     mut file: File,
     mut once: impl FnMut(&mut File) -> io::Result<()>,
@@ -667,21 +680,23 @@ fn tried(
             }
             Err(e) => e,
         };
+        tracing::warn!("crash monitor: try {tries} of the dump failed: {e}");
+        let failed = told(&e);
         if tries >= DUMP_TRIES || !transient(&e) {
             return Err(if tries > 1 {
-                format!("{e} (after {tries} tries)")
+                format!("{failed} (after {tries} tries)")
             } else {
-                e.to_string()
+                failed
             });
         }
         if let Some(why) = stop(&e) {
-            return Err(format!("{e} ({why})"));
+            return Err(format!("{failed} ({why})"));
         }
-        tracing::warn!("crash monitor: try {tries} of the dump failed ({e}); trying again");
         let emptied = file.set_len(0).and_then(|()| file.seek(SeekFrom::Start(0)));
         if let Err(empty) = emptied {
             return Err(format!(
-                "{e}, and the file couldn't be emptied for another try: {empty}"
+                "{failed}, and the file couldn't be emptied for another try: {}",
+                told(&empty)
             ));
         }
     }
