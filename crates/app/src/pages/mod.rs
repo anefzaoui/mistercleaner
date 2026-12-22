@@ -13,7 +13,7 @@ mod health;
 mod options;
 mod registry;
 #[cfg(any(test, debug_assertions, feature = "dev"))]
-mod storage_demo;
+pub(crate) mod storage_demo;
 pub(crate) mod sysinfo;
 mod tools;
 use crate::widgets::{self as w, bold, font};
