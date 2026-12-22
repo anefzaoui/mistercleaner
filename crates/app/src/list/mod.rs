@@ -650,18 +650,24 @@ pub fn show(
             let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
             let (a, b) = (m.row.min(now), m.row.max(now));
             // Of the rows it spans, those whose own content it reaches from its left edge (as
-            // in Explorer, a box beside the names selects none). A row not shown yet
-            // counts as whole while the box is dragged (the next frame knows), not once let go.
+            // in Explorer, a box beside the names selects none). A row never shown counts as
+            // whole: one just scrolled in until the next frame knows, one jumped over for good.
             let left = m.x.min(p.x);
             // The rows can go while the box is dragged (a list filled anew): `n` again.
             let touched: Vec<usize> = if n == 0 || b < 0.0 || a >= n as f32 {
                 Vec::new()
             } else {
-                let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
-                list.rows[lo..=hi]
-                    .iter()
-                    .copied()
-                    .filter(|id| m.ends.get(id).map_or(!let_go, |end| left <= *end))
+                let (mut lo, mut hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
+                // Let go past the view: the box ends at the last row in view on that side.
+                if let_go && now < m.row {
+                    lo = lo.max(st.scroll);
+                } else if let_go {
+                    let in_view = (g.rows.height() / g.row_h).ceil() as usize;
+                    hi = hi.min((st.scroll + in_view).saturating_sub(1));
+                }
+                (lo..=hi)
+                    .map(|i| list.rows[i])
+                    .filter(|id| m.ends.get(id).is_none_or(|end| left <= *end))
                     .collect()
             };
             let at = (now.max(0.0) as usize).min(n.saturating_sub(1));

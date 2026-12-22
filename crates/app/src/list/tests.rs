@@ -1209,6 +1209,53 @@ fn a_box_let_go_while_it_scrolls_selects_no_row_it_never_reached() {
     }
 }
 
+/// A box from the third of 100 rows, held on the sixth row in view while `jump` scrolls the list
+/// to `scroll`: the rows jumped over are inside it though never drawn, and stay selected once it
+/// is let go.
+fn keeps_rows_jumped_over(jump: impl Fn(&mut Harness), scroll: usize) {
+    let mut h = Harness::new(100);
+    h.ends = Some(60.0);
+    h.frame(vec![]);
+    h.press(at_row(2, 0, 120.0), PointerButton::Primary, Modifiers::NONE);
+    // Over the names.
+    let held = at_row(5, 0, 40.0);
+    h.frame(vec![Event::PointerMoved(held)]);
+    jump(&mut h);
+    h.frame(vec![]);
+    assert_eq!(h.st.scroll, scroll);
+    let inside: Vec<usize> = (2..=scroll + 5).collect();
+    assert_eq!(h.selected(), inside, "held");
+    h.release(held, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.selected(), inside, "let go");
+}
+
+#[test]
+fn a_box_let_go_keeps_the_rows_end_jumped_over() {
+    keeps_rows_jumped_over(
+        |h| {
+            h.key(Key::End);
+        },
+        90,
+    );
+}
+
+#[test]
+fn a_box_let_go_keeps_the_rows_a_long_wheel_turn_jumped_over() {
+    let turn = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: vec2(0.0, -3.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    };
+    keeps_rows_jumped_over(
+        |h| {
+            h.frame(vec![turn.clone()]);
+        },
+        30,
+    );
+}
+
 /// The rows can go while a box is dragged (Analyze started again): nothing is left to select.
 #[test]
 fn a_list_emptied_under_a_box_takes_the_drag_without_harm() {
