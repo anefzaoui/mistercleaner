@@ -3711,14 +3711,17 @@ fn open_beneath(
     name: &std::ffi::OsStr,
     make: Option<&Descriptor>,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
-    use windows_sys::Wdk::Storage::FileSystem::{FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN};
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_COMPLETE_IF_OPLOCKED, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_OPEN,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
         FILE_SHARE_WRITE, READ_CONTROL,
     };
     let (disposition, options, attributes) = match make {
         Some(_) => (FILE_CREATE, FILE_DIRECTORY_FILE, FILE_ATTRIBUTE_DIRECTORY),
-        None => (FILE_OPEN, 0, 0),
+        // Never waiting for a program that holds an oplock on it: busy then ([`busy`]).
+        None => (FILE_OPEN, FILE_COMPLETE_IF_OPLOCKED, 0),
     };
     open_relative(
         here,
@@ -3768,7 +3771,8 @@ fn open_relative(
         FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT, NtCreateFile,
     };
     use windows_sys::Win32::Foundation::{
-        OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError, UNICODE_STRING,
+        ERROR_OPLOCK_BREAK_IN_PROGRESS, OBJ_CASE_INSENSITIVE, RtlNtStatusToDosError,
+        STATUS_OPLOCK_BREAK_IN_PROGRESS, UNICODE_STRING,
     };
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
@@ -3816,7 +3820,16 @@ fn open_relative(
         return Err(std::io::Error::from_raw_os_error(code as i32));
     }
     // SAFETY: a handle just opened, owned once.
-    Ok(unsafe { OwnedHandle::from_raw_handle(h) })
+    let opened = unsafe { OwnedHandle::from_raw_handle(h) };
+    // Opened without waiting for the program that holds an oplock on it (what
+    // `FILE_COMPLETE_IF_OPLOCKED` asks): a success to Windows, but whatever is then asked of the
+    // file waits for that program all the same.
+    if status == STATUS_OPLOCK_BREAK_IN_PROGRESS {
+        return Err(std::io::Error::from_raw_os_error(
+            ERROR_OPLOCK_BREAK_IN_PROGRESS as i32,
+        ));
+    }
+    Ok(opened)
 }
 
 /// Whether the entry open as `child` is right in the folder open as `parent`, by the paths Windows
@@ -4306,9 +4319,99 @@ const SET_ASIDE_NAMES: u32 = 99;
 
 /// mcl-ipc's set-aside (`set_folder_set_aside`, startup.rs, in an elevated copy): the data folder
 /// `dir` the hold refused, renamed aside when it was refused only for who made it or who can
-/// change it ([`set_aside`]); its path now.
-pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    set_aside(dir, is_elevated() == Some(true))
+/// change it ([`set_aside`]); its path now, and its settings file ([`read_old`]).
+pub fn set_aside_dir(dir: &std::path::Path) -> Result<mcl_ipc::Aside, String> {
+    set_aside_within(SET_ASIDE_LIMIT, dir, is_elevated() == Some(true))
+}
+
+/// How long a set-aside may take: the window waits for it, and a program that holds an oplock on
+/// the folder or on a file in it could keep the rename waiting for ever.
+const SET_ASIDE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// [`set_aside_dir`] for a copy that is `elevated` or not.
+fn set_aside_within(
+    limit: std::time::Duration,
+    dir: &std::path::Path,
+    elevated: bool,
+) -> Result<mcl_ipc::Aside, String> {
+    let (h, now) = rename_within(limit, dir, elevated, || {}, &rename_in_place)?;
+    let settings = read_old(&h, <mcl_settings::Settings as mcl_settings::Document>::FILE);
+    Ok(mcl_ipc::Aside { now, settings })
+}
+
+/// The file `name` in the folder open as `folder`, which any of the account's programs may have
+/// made and may be changing now: read as bytes nobody vouches for.
+fn read_old(folder: &std::os::windows::io::OwnedHandle, name: &str) -> mcl_ipc::OldFile {
+    use mcl_ipc::OldFile;
+    use std::io::Read;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FILE_COMPLETE_IF_OPLOCKED, FILE_OPEN, FILE_OPEN_NO_RECALL,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let left = |why: &str| OldFile::Left(why.to_owned());
+    // By its name in that very folder, a link opened as the link, nothing fetched from a cloud, and
+    // no wait for a program that holds an oplock on it.
+    let how = Relative {
+        access: FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+        share: FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        options: FILE_OPEN_NO_RECALL | FILE_COMPLETE_IF_OPLOCKED,
+        disposition: FILE_OPEN,
+        attributes: 0,
+        sd: None,
+    };
+    // Asked a few times: an indexer or an antivirus lets go of it within moments.
+    let mut tries = 0;
+    let opened = loop {
+        tries += 1;
+        match open_relative(folder, name.as_ref(), &how) {
+            Err(e) if busy(&e) && tries < 10 => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            opened => break opened,
+        }
+    };
+    let file = match opened {
+        Ok(file) => file,
+        Err(e) if missing(&e) => return OldFile::None,
+        Err(e) if busy(&e) => return left("another program has the file open"),
+        Err(e) => return OldFile::Left(format!("the file can't be opened: {e}")),
+    };
+    match entry_kind(&file) {
+        Ok(Kind::File) => {}
+        Ok(Kind::Link) => return left("the file is a link"),
+        Ok(Kind::Folder) => return left("it isn't a file"),
+        Err(e) => return OldFile::Left(format!("the file can't be looked at: {e}")),
+    }
+    // A second name: a file of another place, which may be one that isn't theirs to read.
+    if file_names(&file) != Some(1) {
+        return left("the file has another name elsewhere");
+    }
+    // Its size may change as it is read: what counts is what is read, one byte past the most.
+    let most = mcl_settings::carry::MOST;
+    let mut bytes = Vec::new();
+    match std::fs::File::from(file)
+        .take(most + 1)
+        .read_to_end(&mut bytes)
+    {
+        Ok(_) if bytes.len() as u64 > most => left("the file is too large"),
+        Ok(_) => OldFile::Read(bytes.into()),
+        Err(e) => OldFile::Left(format!("the file can't be read: {e}")),
+    }
+}
+
+/// How many names the file open as `h` has (hard links).
+fn file_names(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    let ok = unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) };
+    (ok != 0).then_some(info.nNumberOfLinks)
 }
 
 /// The folder `dir`, renamed `<name>.refused-<n>` in the folder it is in (the first `n` from 1
@@ -4316,7 +4419,7 @@ pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String
 /// is renamed by, is a plain folder (not a link, not a file) that is refused only for who made it
 /// or who can change it ([`NotKept::judged`]: never one whose owner or rule can't be read), and
 /// neither it nor a folder above it is a link an administrator doesn't keep. Its new path; else
-/// why it was left as it is, in words for the log. Nothing in it is read, moved or removed.
+/// why it was left as it is, in words for the log. Nothing in it is moved, changed or removed.
 ///
 /// It renames nothing the account's own unelevated programs couldn't rename there themselves
 /// ([`theirs_to_rename`], asked through the handle): what they could try, and why it fails:
@@ -4334,17 +4437,114 @@ pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String
 ///
 /// The way to it is checked for links too ([`mcl_ipc::trust::trusted`]), but by its text: a check
 /// a race can pass, so not the one that keeps the rename safe.
+#[cfg(test)]
 fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf, String> {
     set_aside_with(dir, elevated, || {})
 }
 
-/// [`set_aside`], with `opened` called once the folder is open (tests: a link taken away then).
+/// [`set_aside`], with `opened` called once the folder is open (a link taken away then).
+#[cfg(test)]
 fn set_aside_with(
     dir: &std::path::Path,
     elevated: bool,
-    opened: impl FnOnce(),
+    opened: impl FnOnce() + Send,
 ) -> Result<std::path::PathBuf, String> {
-    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+    rename_aside(dir, elevated, opened).map(|(_, now)| now)
+}
+
+/// What `work` gives, on a thread of its own. After `until` it is told to stop (`work`'s argument
+/// says so) and whatever it then waits for in Windows is cancelled, until it has ended: this comes
+/// back only once the thread has, so nothing of it happens later. A cancelled step may have been
+/// done all the same: the caller looks.
+fn cancelled_after<T: Send>(
+    until: std::time::Instant,
+    work: impl FnOnce(&dyn Fn() -> bool) -> T + Send,
+) -> std::io::Result<T> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+    use windows_sys::Win32::System::Threading::{GetCurrentThreadId, OpenThread, THREAD_TERMINATE};
+    let stop = AtomicBool::new(false);
+    let (tell, told) = std::sync::mpsc::channel::<OwnedHandle>();
+    std::thread::scope(|s| {
+        let work = std::thread::Builder::new().spawn_scoped(s, || {
+            // SAFETY: this thread's own id; the handle is checked, then owned once.
+            let me = unsafe { OpenThread(THREAD_TERMINATE, 0, GetCurrentThreadId()) };
+            if me.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: as above.
+            let _ = tell.send(unsafe { OwnedHandle::from_raw_handle(me) });
+            // Dropped when the work is done: what the wait below ends on.
+            let _tell = tell;
+            Ok(work(&|| stop.load(Ordering::SeqCst)))
+        })?;
+        if let Ok(thread) = told.recv() {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let _ = told.recv_timeout(left);
+            while !work.is_finished() {
+                if std::time::Instant::now() >= until {
+                    stop.store(true, Ordering::SeqCst);
+                    // Again and again: a step may start between the look at `stop` and this.
+                    // SAFETY: a thread's handle with the right this call asks for.
+                    unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        work.join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// [`rename_in_place`], or a test's in its place.
+type Rename<'a> = &'a (
+        dyn Fn(&std::os::windows::io::OwnedHandle, &std::ffi::OsStr) -> std::io::Result<()> + Sync
+    );
+
+/// [`set_aside`]'s work, with the folder's handle: it stays the folder that was renamed, whatever is
+/// done to its name.
+#[cfg(test)]
+fn rename_aside(
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce() + Send,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
+    rename_within(SET_ASIDE_LIMIT, dir, elevated, opened, &rename_in_place)
+}
+
+/// [`rename_aside`] within `limit` in all. When it is over, what it waits for is cancelled
+/// ([`cancelled_after`]) and the folder's own name, asked of its handle, says whether it was
+/// renamed: Windows may have done it at the last moment.
+fn rename_within(
+    limit: std::time::Duration,
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce() + Send,
+    rename: Rename<'_>,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
+    let until = std::time::Instant::now() + limit;
+    let left = |why: &str| format!("{} {why}: not set aside", dir.display());
+    let no_thread = |e: std::io::Error| left(&format!("can't be renamed (no thread for it: {e})"));
+    let h = cancelled_after(until, |_| open_aside(dir, elevated, opened)).map_err(no_thread)??;
+    // No one else can rename it while it is open so: another name is this rename's doing.
+    let was = final_path(&h).map_err(|e| left(&format!("has no path Windows can give ({e})")))?;
+    let done =
+        cancelled_after(until, |stop| name_aside(&h, dir, stop, rename)).map_err(no_thread)?;
+    match (done, final_path(&h)) {
+        (_, Ok(now)) if now.file_name() != was.file_name() => Ok((h, now)),
+        (Ok(new), _) => Ok((h, dir.with_file_name(new))),
+        (Err(why), _) => Err(left(&why)),
+    }
+}
+
+/// The folder `dir` opened to be renamed, once it is found to be one to set aside
+/// ([`set_aside`]).
+fn open_aside(
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce(),
+) -> Result<std::os::windows::io::OwnedHandle, String> {
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
@@ -4352,7 +4552,6 @@ fn set_aside_with(
     if !elevated {
         return Err(left("is judged only by an elevated copy"));
     }
-    let name = dir.file_name().ok_or_else(|| left("has no name"))?;
     let h = open_entry_for(
         dir,
         DELETE | FILE_LIST_DIRECTORY,
@@ -4372,21 +4571,40 @@ fn set_aside_with(
     }
     theirs_to_rename(&h).map_err(|why| left(&why))?;
     mcl_ipc::trust::trusted(dir).map_err(|why| format!("{why} (not set aside)"))?;
+    Ok(h)
+}
+
+/// The folder `dir`, open as `h`, given the first free `.refused-<n>` name; that name, or why not.
+/// `stop`: no other name is tried.
+fn name_aside(
+    h: &std::os::windows::io::OwnedHandle,
+    dir: &std::path::Path,
+    stop: &dyn Fn() -> bool,
+    rename: Rename<'_>,
+) -> Result<std::ffi::OsString, String> {
+    use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
+    let name = dir.file_name().ok_or("has no name")?;
+    let over =
+        "can't be renamed: a program that has it, or a file in it, open didn't let go in time";
     for n in 1..=SET_ASIDE_NAMES {
+        if stop() {
+            return Err(over.into());
+        }
         let mut new = name.to_os_string();
         new.push(format!(".refused-{n}"));
-        match rename_in_place(&h, &new) {
-            Ok(()) => return Ok(final_path(&h).unwrap_or_else(|_| dir.with_file_name(&new))),
+        match rename(h, &new) {
+            Ok(()) => return Ok(new),
             Err(e)
                 if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS]
                     .map(|c| Some(c as i32))
                     .contains(&e.raw_os_error()) => {}
-            Err(e) => return Err(left(&format!("can't be renamed ({e})"))),
+            Err(_) if stop() => return Err(over.into()),
+            Err(e) => return Err(format!("can't be renamed ({e})")),
         }
     }
-    Err(left(&format!(
+    Err(format!(
         "can't be renamed: every name from .refused-1 to .refused-{SET_ASIDE_NAMES} is taken"
-    )))
+    ))
 }
 
 /// Whether the account's own unelevated programs could already rename the folder open as `h` in
@@ -4443,11 +4661,13 @@ fn theirs_to_rename(h: &std::os::windows::io::OwnedHandle) -> Result<(), String>
     Ok(())
 }
 
-/// Whether `e` is Windows' sharing violation: another program has the entry open without sharing
-/// what was asked, which passes once it lets go.
+/// Whether `e` says that another program has the entry open, which passes once it lets go: without
+/// sharing what was asked, or with an oplock it was asked to give up and hasn't yet.
 fn busy(e: &std::io::Error) -> bool {
-    use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
-    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
+    use windows_sys::Win32::Foundation::{ERROR_OPLOCK_BREAK_IN_PROGRESS, ERROR_SHARING_VIOLATION};
+    [ERROR_SHARING_VIOLATION, ERROR_OPLOCK_BREAK_IN_PROGRESS]
+        .map(|c| Some(c as i32))
+        .contains(&e.raw_os_error())
 }
 
 /// Why a folder couldn't be opened to be held, in words for the log. Open in another program
@@ -4671,7 +4891,7 @@ fn canonical_rule(sddl: &str) -> Option<String> {
 /// `f` run on a thread of its own as one of this account's unelevated programs
 /// ([`user_programs_token`]).
 #[cfg(test)]
-fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+pub fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::{RevertToSelf, SecurityImpersonation};
     use windows_sys::Win32::System::Threading::SetThreadToken;
@@ -8036,6 +8256,322 @@ mod tests {
         assert!(dir.is_dir());
     }
 
+    /// The settings of a folder set aside (#177) are read through the handle it is renamed by: a
+    /// plain file with one name, as large as one can be and no more. Never a link, a folder, a
+    /// file that is another one too; and nothing in the folder is changed by it.
+    #[test]
+    fn a_folder_set_asides_settings_are_read_and_left_as_they_are() {
+        use mcl_ipc::OldFile;
+        const FILE: &str = "settings.json";
+        let tmp = scratch();
+        let secret = tmp.path().join("secret");
+        std::fs::create_dir(&secret).unwrap();
+        std::fs::write(secret.join("x"), b"another file").unwrap();
+        let most = mcl_settings::carry::MOST as usize;
+        let mut n = 0;
+        let mut read = |make: &(dyn Fn(&std::path::Path) + Sync)| {
+            n += 1;
+            let dir = tmp.path().join(format!("MisterCleaner{n}"));
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).expect("their folder");
+                make(&dir.join(FILE));
+            });
+            let (h, now) = rename_aside(&dir, true, || {}).unwrap();
+            // Something else under the old name since: not what is read.
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join(FILE), b"put there since").unwrap();
+            (read_old(&h, FILE), now.join(FILE))
+        };
+        let left = |got: OldFile, why: &str| match got {
+            OldFile::Left(said) => assert!(said.contains(why), "{said}"),
+            other => panic!("{why}: {other:?}"),
+        };
+        assert_eq!(read(&|_| {}).0, OldFile::None);
+        let (got, there) = read(&|f| std::fs::write(f, b"{}").unwrap());
+        assert_eq!(got, OldFile::Read(b"{}".as_slice().into()));
+        assert_eq!(std::fs::read(&there).unwrap(), b"{}");
+        let names = std::fs::read_dir(there.parent().unwrap()).unwrap().count();
+        assert_eq!(names, 1, "nothing added");
+        let full = vec![b' '; most];
+        let (got, _) = read(&|f| std::fs::write(f, &full).unwrap());
+        assert_eq!(got, OldFile::Read(full.as_slice().into()));
+        let (got, there) = read(&|f| std::fs::write(f, vec![b' '; most + 1]).unwrap());
+        left(got, "too large");
+        assert_eq!(std::fs::metadata(there).unwrap().len(), most as u64 + 1);
+        left(read(&|f| std::fs::create_dir(f).unwrap()).0, "isn't a file");
+        left(read(&|f| junction(f, &secret)).0, "link");
+        let two = |f: &std::path::Path| std::fs::hard_link(secret.join("x"), f).unwrap();
+        left(read(&two).0, "another name");
+        assert_eq!(std::fs::read(secret.join("x")).unwrap(), b"another file");
+        // Opened, since the rename, by a program that shares nothing of it.
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut alone = std::fs::File::options();
+        alone.write(true).create(true).share_mode(0);
+        let _open = alone.open(secret.join(FILE)).unwrap();
+        let h = open_dir(&secret, false).unwrap();
+        left(read_old(&h, FILE), "another program");
+    }
+
+    /// A program's oplock on a file or a folder, never given up while this lives: Windows makes
+    /// whoever would break it wait for the holder's answer, for ever unless they asked not to.
+    struct Oplock(Option<std::os::windows::io::OwnedHandle>);
+
+    impl Oplock {
+        /// On `path`, opened with `access` and shared as `share`; `level`: what the holder keeps
+        /// (1 reading, 2 its handle, 4 writing).
+        fn on(path: &std::path::Path, access: u32, share: u32, level: u32) -> Oplock {
+            use std::os::windows::fs::OpenOptionsExt;
+            use std::os::windows::io::{AsRawHandle, OwnedHandle};
+            use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
+            };
+            use windows_sys::Win32::System::IO::{DeviceIoControl, OVERLAPPED};
+            /// winioctl.h: `REQUEST_OPLOCK_INPUT_BUFFER`.
+            #[repr(C)]
+            struct Ask {
+                version: u16,
+                length: u16,
+                level: u32,
+                flags: u32,
+            }
+            const FSCTL_REQUEST_OPLOCK: u32 = 0x0009_0240;
+            let file: OwnedHandle = std::fs::File::options()
+                .access_mode(access)
+                .share_mode(share)
+                .custom_flags(FILE_FLAG_OVERLAPPED | FILE_FLAG_BACKUP_SEMANTICS)
+                .open(path)
+                .unwrap()
+                .into();
+            let ask = Ask {
+                version: 1,
+                length: 12,
+                level,
+                flags: 1,
+            };
+            // Windows writes to both when the oplock is broken or the handle closed, whenever that
+            // is: never freed (a test's).
+            // SAFETY: a plain structure, all zeros is how it starts.
+            let pending = Box::leak(Box::new(unsafe { std::mem::zeroed::<OVERLAPPED>() }));
+            let answer = Box::leak(Box::new([0u32; 6]));
+            // SAFETY: an open handle; `ask` is read during the call, the two others live for good.
+            let ok = unsafe {
+                DeviceIoControl(
+                    file.as_raw_handle(),
+                    FSCTL_REQUEST_OPLOCK,
+                    (&raw const ask).cast(),
+                    12,
+                    answer.as_mut_ptr().cast(),
+                    24,
+                    std::ptr::null_mut(),
+                    pending,
+                )
+            };
+            let e = std::io::Error::last_os_error();
+            assert!(
+                ok == 0 && e.raw_os_error() == Some(ERROR_IO_PENDING as i32),
+                "the oplock is held: {e}"
+            );
+            Oplock(Some(file))
+        }
+
+        /// What `f` gives while the oplock is held. A wait that has no end fails the test instead
+        /// of hanging it: after 15 s the oplock is given up, which ends the wait.
+        fn held_while<T: Send>(mut self, what: &str, f: impl FnOnce() -> T + Send) -> T {
+            std::thread::scope(|s| {
+                let start = std::time::Instant::now();
+                let work = s.spawn(f);
+                while !work.is_finished() && start.elapsed().as_secs() < 15 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                let waited = !work.is_finished();
+                self.0 = None;
+                let got = work.join().unwrap();
+                assert!(
+                    !waited,
+                    "{what}: waits for the program that holds an oplock"
+                );
+                got
+            })
+        }
+    }
+
+    /// Whether this Windows has oplocks on folders (8 and later); before, only files have them. A
+    /// test that leaves one out for it says so in the log.
+    fn folders_have_oplocks() -> bool {
+        use std::io::Write;
+        let numbers = windows_numbers().expect("Windows' version");
+        let have = numbers >= (6, 2);
+        if !have {
+            let _ = writeln!(
+                std::io::stderr(),
+                "note: an oplock on a folder: NOT CHECKED, this Windows has none"
+            );
+        }
+        have
+    }
+
+    const ALL: u32 = 7;
+    const READING: u32 = 0x8000_0000;
+
+    /// A program that keeps an oplock on the old settings file can't make the start wait: the file
+    /// is said to be open elsewhere, and the options are the defaults.
+    #[test]
+    fn an_oplock_on_the_old_settings_makes_no_start_wait() {
+        let tmp = scratch();
+        let file = tmp.path().join("settings.json");
+        std::fs::write(&file, b"{}").unwrap();
+        for level in [1 | 2 | 4, 1 | 2, 1] {
+            let folder = open_dir(tmp.path(), false).unwrap();
+            let held = Oplock::on(&file, READING, ALL, level);
+            let got = held.held_while("reading", || read_old(&folder, "settings.json"));
+            match got {
+                mcl_ipc::OldFile::Left(why) if level & 4 != 0 => {
+                    assert!(why.contains("another program has the file open"), "{why}");
+                }
+                // Reading breaks no oplock that lets others read.
+                mcl_ipc::OldFile::Read(bytes) if level & 4 == 0 => assert_eq!(*bytes, *b"{}"),
+                got => panic!("{level}: {got:?}"),
+            }
+        }
+        // Given up: read as ever.
+        let folder = open_dir(tmp.path(), false).unwrap();
+        let got = read_old(&folder, "settings.json");
+        assert_eq!(got, mcl_ipc::OldFile::Read(b"{}".as_slice().into()));
+    }
+
+    /// Nor can one kept on a file in the folder, or on the folder, which the rename would break:
+    /// the folder stays as it is, and the start goes on.
+    #[test]
+    fn an_oplock_in_the_folder_makes_no_set_aside_wait() {
+        let limit = std::time::Duration::from_millis(500);
+        for (what, on_the_folder, share) in [
+            ("a file in it", false, ALL),
+            ("the folder", true, ALL),
+            ("the folder, not shared", true, 3),
+        ] {
+            if on_the_folder && !folders_have_oplocks() {
+                continue;
+            }
+            let tmp = scratch();
+            let dir = tmp.path().join("MisterCleaner");
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::write(dir.join("settings.json"), b"{}").unwrap();
+            });
+            let held = match on_the_folder {
+                true => Oplock::on(&dir, 1, share, 1 | 2),
+                false => Oplock::on(&dir.join("settings.json"), READING, share, 1 | 2 | 4),
+            };
+            let got = held.held_while(what, || set_aside_within(limit, &dir, true));
+            let why = got.unwrap_err();
+            assert!(why.contains("not set aside"), "{what}: {why}");
+            assert!(dir.join("settings.json").is_file(), "{what}: left as it is");
+            assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "{what}");
+            // Given up: set aside, with its settings.
+            let aside = set_aside_within(limit * 20, &dir, true).unwrap();
+            let read = mcl_ipc::OldFile::Read(b"{}".as_slice().into());
+            assert_eq!(aside.settings, read, "{what}");
+        }
+    }
+
+    /// A rename that Windows had done when it was cancelled counts as done: what the start goes by is
+    /// the folder's own name after it, not the answer. Made up: the rename is done, then said to be
+    /// cancelled once the limit is over.
+    #[test]
+    fn a_rename_done_as_it_is_cancelled_is_taken_as_done() {
+        use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
+        let limit = std::time::Duration::from_millis(200);
+        let cancelled = || std::io::Error::from_raw_os_error(ERROR_OPERATION_ABORTED as i32);
+        for done in [true, false] {
+            let tmp = scratch();
+            let dir = tmp.path().join("MisterCleaner");
+            as_unelevated(|| std::fs::create_dir(&dir).unwrap());
+            let tries = std::sync::atomic::AtomicU32::new(0);
+            let got = rename_within(limit, &dir, true, || {}, &|h, new| {
+                tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if done {
+                    rename_in_place(h, new)?;
+                }
+                std::thread::sleep(limit * 2);
+                Err(cancelled())
+            });
+            let aside = tmp.path().join("MisterCleaner.refused-1");
+            match got {
+                Ok((_, now)) if done => assert_eq!(canonical(&now), canonical(&aside)),
+                Err(why) if !done => assert!(why.contains("didn't let go in time"), "{why}"),
+                got => panic!("{done}: {got:?}"),
+            }
+            assert_eq!((dir.exists(), aside.exists()), (!done, done));
+            assert_eq!(
+                tries.into_inner(),
+                1,
+                "no other name is tried after the limit"
+            );
+        }
+    }
+
+    /// The same with Windows' own rename, let go of around the limit: whatever comes of it, what
+    /// is said is what is there, and it stays so (no thread renames later).
+    #[test]
+    fn a_rename_let_go_of_around_the_limit_is_told_as_it_is() {
+        let limit = std::time::Duration::from_millis(40);
+        let mut seen = [0, 0];
+        for round in 0..40_u64 {
+            let tmp = scratch();
+            let dir = tmp.path().join("MisterCleaner");
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).unwrap();
+                std::fs::write(dir.join("settings.json"), b"{}").unwrap();
+            });
+            let mut held = Oplock::on(&dir.join("settings.json"), READING, ALL, 1 | 2 | 4);
+            let start = std::time::Instant::now();
+            let got = std::thread::scope(|s| {
+                let work = s.spawn(|| set_aside_within(limit, &dir, true));
+                // From well before the limit to well after it.
+                let at = std::time::Duration::from_micros(20_000 + round * 1_000);
+                std::thread::sleep(at.saturating_sub(start.elapsed()));
+                held.0 = None;
+                work.join().unwrap()
+            });
+            let there = || {
+                (
+                    dir.exists(),
+                    tmp.path().join("MisterCleaner.refused-1").exists(),
+                )
+            };
+            let now = there();
+            assert_eq!(now, (got.is_err(), got.is_ok()), "round {round}: {got:?}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            assert_eq!(there(), now, "round {round}: nothing happens later");
+            seen[usize::from(got.is_ok())] += 1;
+        }
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "note: a rename let go of around the limit: {} done, {} cancelled",
+            seen[1],
+            seen[0]
+        );
+    }
+
+    /// The hold of the data folder, which comes before a set-aside and after it, doesn't wait for a
+    /// program that keeps the folder to itself either: the folder is busy.
+    #[test]
+    fn an_oplock_on_the_folder_makes_no_hold_wait() {
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        if !folders_have_oplocks() {
+            return;
+        }
+        let tmp = scratch();
+        let dir = tmp.path().join("MisterCleaner");
+        std::fs::create_dir(&dir).unwrap();
+        let held = Oplock::on(&dir, DELETE | 1, ALL, 1 | 2);
+        let got = held.held_while("holding", || hold(&dir, false).map(|(_, path)| path));
+        assert!(got.unwrap_err().busy);
+        assert!(hold(&dir, false).is_ok(), "given up: held");
+    }
+
     /// Two copies starting at the same moment (#84): while one sets the folder aside (open to be
     /// renamed, without sharing delete), the other's hold meets it busy, which mcl-ipc waits for;
     /// once the set-aside is over, the place made new is held. The moment is a hook of the
@@ -8046,12 +8582,16 @@ mod tests {
         let dir = tmp.path().join("Roaming").join("MisterCleaner");
         std::fs::create_dir(tmp.path().join("Roaming")).unwrap();
         as_unelevated(|| std::fs::create_dir(&dir).expect("their folder"));
-        let meanwhile = std::cell::RefCell::new(None);
+        let meanwhile = std::sync::Mutex::new(None);
         let aside = set_aside_with(&dir, true, || {
-            *meanwhile.borrow_mut() = Some(hold(&dir, false).map(|(_, path)| path));
+            *meanwhile.lock().unwrap() = Some(hold(&dir, false).map(|(_, path)| path));
         })
         .unwrap();
-        let refused = meanwhile.take().expect("held meanwhile").unwrap_err();
+        let refused = meanwhile
+            .into_inner()
+            .unwrap()
+            .expect("held meanwhile")
+            .unwrap_err();
         assert!(refused.busy, "{refused}");
         assert!(aside.ends_with("MisterCleaner.refused-1"), "{aside:?}");
         make_private_dir(&dir).unwrap();
@@ -8148,20 +8688,20 @@ mod tests {
         let roaming = tmp.path().join("Roaming");
         junction(&roaming, &elsewhere);
         let dir = roaming.join("MisterCleaner");
-        let taken_away = std::cell::Cell::new(false);
+        let taken_away = std::sync::OnceLock::new();
         let why = set_aside_with(&dir, true, || {
             std::fs::remove_dir(&roaming).unwrap();
-            taken_away.set(true);
+            taken_away.set(()).unwrap();
         })
         .unwrap_err();
         // A run that isn't elevated can't even open it to rename it (its folder lets this account
         // only read): the link is taken away here instead.
-        if !taken_away.get() {
+        if taken_away.get().is_none() {
             assert!(!elevated, "{why}");
             std::fs::remove_dir(&roaming).unwrap();
         }
         if elevated {
-            assert!(taken_away.get());
+            assert!(taken_away.get().is_some());
             assert!(
                 why.contains("couldn't be renamed by the account's own programs"),
                 "{why}"
