@@ -690,3 +690,40 @@ fn a_held_file_left_open_is_locked_down_at_a_later_start() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// An undo gives a held file its own rights, then moves it. When it can't go back it is locked
+/// down again, still stands, and a purge can still take it.
+#[test]
+fn an_undo_that_fails_leaves_the_held_file_locked_down() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", files).made_by(BatchKind::Clean);
+    engine.run(&preview, &mut yes).expect("batch runs");
+    let locked = || env.fake.security(&held(&env, 1)).as_deref() == Some(HELD_SECURITY);
+    // Windows refuses the move back.
+    env.fake.fail(Op::Move, 0, denied());
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert_eq!(undo.failed.len(), 1);
+    assert!(locked());
+    assert_eq!(status(&engine, 1), Status::Done);
+    // A new file is in its place, and the person says to undo all the same: nothing is replaced.
+    env.fake.put_file(&p(r"D:\Junk\1.tmp"), 9);
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
+    assert_eq!(undo.failed.len(), 1);
+    assert!(locked());
+    assert_eq!(status(&engine, 1), Status::Done);
+    assert_eq!(env.fake.file(&p(r"D:\Junk\1.tmp")).map(|f| f.size), Some(9));
+    // It can't be locked again either: said so, and done at the next start.
+    env.fake.fail(Op::SetSecurity, 1, denied());
+    engine.undo_batch(1, UndoOptions { force: true });
+    assert!(!locked() && engine.batch(1).expect("batch").steps[&1].unlocked);
+    drop(engine);
+    let mut engine = env.open();
+    assert!(locked());
+    env.fake.advance(8 * DAY);
+    let purge = engine
+        .purge(BatchKind::Clean, env.fake.now())
+        .expect("purge");
+    assert_eq!(purge.purged, vec![(1, 1)]);
+}
