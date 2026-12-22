@@ -474,7 +474,9 @@ pub(crate) fn write(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<bool>
 /// ([`LoadReport::read_only`]): the old file and its backups are renamed first, to
 /// `<name>.old-<unix time>[.gen<n>].bak`, and saves work from then on. The names they have now. All
 /// or nothing: when one can't be renamed, or the new file can't be written, what was renamed gets
-/// its name back and nothing is saved over, as before.
+/// its name back and nothing is saved over, as before. The error names what couldn't get its name
+/// back; that, and a start cut short before the new file, are found at the next start
+/// ([`newest_old`]).
 pub(crate) fn start_fresh(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result<Vec<PathBuf>> {
     let stamp = now_stamp();
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
@@ -504,12 +506,20 @@ pub(crate) fn start_fresh(p: &Path, bytes: &[u8], disk: &mut Disk) -> io::Result
     }
     if let Err(e) = done {
         disk.read_only = true;
+        let mut stuck = Vec::new();
         for (from, to) in moved.iter().rev() {
-            if let Err(e) = std::fs::rename(to, from) {
+            if let Err(e) = craft_atomic::retry_rename(READ_RETRY, || std::fs::rename(to, from)) {
                 tracing::warn!("settings: {} keeps its new name ({e})", to.display());
+                stuck.push(to.display().to_string());
             }
         }
-        return Err(e);
+        if stuck.is_empty() {
+            return Err(e);
+        }
+        let stuck = stuck.join(", ");
+        return Err(io::Error::other(format!(
+            "{e}; these old files keep their new names: {stuck}"
+        )));
     }
     Ok(moved.into_iter().rev().map(|(_, to)| to).collect())
 }
