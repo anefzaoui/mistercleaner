@@ -1294,6 +1294,29 @@ fn the_pointer_resting_on_a_row_asks_for_its_tip() {
     assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, None);
 }
 
+/// Whoever uses the keys gets the same tip: the focused row's, until the pointer moves again.
+#[test]
+fn the_keys_ask_for_the_focused_rows_tip() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    // The pointer stays over row 1, where it clicked.
+    h.click(at_row(1, 0, 80.0));
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(1));
+    assert_eq!(h.key(Key::ArrowDown).tip, None, "not at once");
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(2));
+    // The next row: its own wait.
+    assert_eq!(h.key(Key::ArrowDown).tip, None);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(3));
+    // The pointer again.
+    h.frame(vec![Event::PointerMoved(at_row(0, 0, 80.0))]);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, Some(0));
+    // The keys in another control: no row of this list.
+    h.key(Key::ArrowDown);
+    h.key(Key::Tab);
+    h.frame(vec![Event::PointerMoved(at_row(8, 0, 80.0))]);
+    assert_eq!(h.frame_after(TIP_DELAY, vec![]).tip, None);
+}
+
 fn ctrl_a() -> Vec<Event> {
     vec![Event::Key {
         key: Key::A,

@@ -1,0 +1,42 @@
+# What each option of Custom Clean's own items that no definition does is, sorted by reading what it deletes.
+# How to read and change this file: src/kinds.rs.
+
+[page/Microsoft Edge]
+Download History = loses: The list of files you downloaded goes; the files stay.
+Last Download Location = loses: The browser forgets the folder you last saved a download in.
+
+[page/Internet Explorer]
+Index.dat files = loses: The lists behind Internet Explorer's history, cookies and cache go.
+Last Download Location = loses: The browser forgets the folder you last saved a download in.
+Saved Passwords = loses: The passwords saved in the browser go and cannot be brought back.
+
+[page/Windows Explorer]
+Network Passwords = loses: The passwords saved for shared folders and other PCs go: you must type them again.
+
+[page/System]
+Empty Recycle Bin = loses: The files in the Recycle Bin can no longer be restored.
+Clipboard = loses: What you copied last can no longer be pasted.
+Memory Dumps = loses: Reports of past crashes go: they can no longer show why Windows stopped.
+Chkdsk File Fragments = loses: Pieces of damaged files that Windows' disk check saved go; they may be all that is left of them.
+DNS Cache = safe
+Start Menu Shortcuts = loses: Shortcuts in the Start menu that lead nowhere go.
+Desktop Shortcuts = loses: Shortcuts on the desktop that lead nowhere go.
+
+[page/Advanced]
+Old Prefetch data = safe
+Menu Order Cache = loses: The order you gave the Start menu and Favorites goes.
+Tray Notifications Cache = loses: Your choice of which icons show beside the clock goes.
+Window Size/Location Cache = loses: The view, size and place you chose for each folder's window go.
+Environment Path = loses: Folders that no longer exist leave the list Windows searches for programs.
+User Assist History = loses: Windows forgets which programs you use most.
+IIS Log Files = loses: The web server's record of its visits goes.
+Old Windows Installation = loses: Your own files left in Windows.old go, and you can no longer go back to the previous Windows.
+Custom Files and Folders = loses: The files and folders you put on the list yourself go.
+Wipe Free Space = loses: Files you deleted before can no longer be recovered by any program.
+
+[page/Firefox]
+Download History = loses: The list of files you downloaded goes; the files stay.
+
+[page/Google Chrome]
+Download History = loses: The list of files you downloaded goes; the files stay.
+Last Download Location = loses: The browser forgets the folder you last saved a download in.

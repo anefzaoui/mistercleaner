@@ -421,6 +421,8 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     let state = &mut st.custom_lists[tab_ix];
     // The rows whose names the list's edge cuts: where each name starts, in which style.
     let mut cut: Vec<(usize, Pos2, text::Style)> = Vec::new();
+    // The rows shown that lose something: where the tip that says what goes, under the name.
+    let mut said: Vec<(usize, Pos2, &str)> = Vec::new();
     let out = list::show(ui, state, &list, |ui, row| {
         let y = row.rect.top() - o.y;
         let Some(&i) = place.get(&row.id) else {
@@ -447,9 +449,16 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
                 }
             }
             Row::Item {
-                label: name, icon, ..
+                label: name,
+                icon,
+                loses,
+                note,
+                ..
             } => {
                 let layout = item_layout(icon.is_some());
+                if let Some(what) = loses.as_ref().or(note.as_ref()) {
+                    said.push((row.id, at(layout.text, y + ROW_H + 2.0), what));
+                }
                 let on = ticks.get(i).copied().unwrap_or(false);
                 px(
                     ui,
@@ -505,6 +514,13 @@ fn tree(ui: &mut Ui, p: Place, st: &mut PageState, tab: Tab) {
     // The pointer rests on a cut name: the whole name, over it.
     if let Some(&(id, pos, style)) = cut.iter().find(|c| Some(c.0) == out.tip) {
         list::tip(ui, pos, &name(id), style);
+    }
+    // On a row that loses something: what, under it; on a safe one, what is good to know.
+    if let Some(&(_, pos, what)) = said.iter().find(|l| Some(l.0) == out.tip) {
+        list::note(ui, pos, what);
+    }
+    for &(id, _, what) in &said {
+        list::describe(ui, list.id, id, what);
     }
     list::dev(ui, state, "tree", list.id);
     if rows.is_empty() && st.custom.finding_apps() {
@@ -1027,6 +1043,9 @@ mod tests {
             group: group.into(),
             label: label.into(),
             default_on: false,
+            loses: None,
+            note: None,
+            unread: false,
             defs: Vec::new(),
             icon: None,
         };
@@ -1795,6 +1814,106 @@ mod tests {
         frame_at(&ctx, &mut st, Some(1.5), Vec::new());
         frame_at(&ctx, &mut st, Some(1.52), Vec::new());
         assert!(!tip_shown(&ctx), "a name that fits has none");
+    }
+
+    /// #149: the pointer resting on an item that loses something shows what goes, under its name;
+    /// a safe item shows nothing, or what is good to know. The keys show it on the focused row. Screen readers get the same sentence as the row's description.
+    #[cfg(windows)]
+    #[test]
+    fn an_item_that_loses_something_says_what() {
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        let note_shown = |ctx: &egui::Context| {
+            ctx.memory(|m| {
+                m.areas().is_visible(&egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::unique("mcl-list-note"),
+                ))
+            })
+        };
+        let place = |st: &PageState, label: &str| {
+            st.custom
+                .rows(Tab::Windows)
+                .0
+                .iter()
+                .position(|r| matches!(r, Row::Item { label: l, .. } if l == label))
+                .unwrap()
+        };
+        let row = |i: usize| pos2(180.0, TREE_TOP + i as f32 * ROW_H + ROW_H / 2.0);
+        let (cookies, cache) = (place(&st, "Cookies"), place(&st, "Internet Cache"));
+        frame_at(&ctx, &mut st, Some(0.0), Vec::new());
+        let over = |i: usize| vec![egui::Event::PointerMoved(row(i))];
+        frame_at(&ctx, &mut st, Some(0.1), over(cookies));
+        assert!(!note_shown(&ctx), "not at once");
+        frame_at(&ctx, &mut st, Some(0.7), Vec::new());
+        frame_at(&ctx, &mut st, Some(0.72), Vec::new());
+        assert!(note_shown(&ctx), "Cookies: what goes");
+        frame_at(&ctx, &mut st, Some(0.8), over(cache));
+        frame_at(&ctx, &mut st, Some(1.5), Vec::new());
+        frame_at(&ctx, &mut st, Some(1.52), Vec::new());
+        assert!(!note_shown(&ctx), "Internet Cache is safe");
+        let temporary = place(&st, "Temporary Files");
+        frame_at(&ctx, &mut st, Some(1.6), over(temporary));
+        frame_at(&ctx, &mut st, Some(2.2), Vec::new());
+        frame_at(&ctx, &mut st, Some(2.22), Vec::new());
+        assert!(note_shown(&ctx), "Temporary Files: what stays");
+
+        // The keys alone: down from the first heading to the first item that loses something.
+        let ctx = egui::Context::default();
+        let mut st = PageState::default();
+        let key = |key: egui::Key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+        frame_at(&ctx, &mut st, Some(0.0), Vec::new());
+        frame_at(&ctx, &mut st, Some(0.1), key(egui::Key::Home));
+        for i in 0..cookies {
+            let t = 0.2 + i as f64 / 100.0;
+            frame_at(&ctx, &mut st, Some(t), key(egui::Key::ArrowDown));
+        }
+        assert!(!note_shown(&ctx), "not at once");
+        frame_at(&ctx, &mut st, Some(1.5), Vec::new());
+        frame_at(&ctx, &mut st, Some(1.52), Vec::new());
+        assert!(note_shown(&ctx), "Cookies has the focus: what goes");
+        frame_at(&ctx, &mut st, Some(1.6), key(egui::Key::Home));
+        frame_at(&ctx, &mut st, Some(2.5), Vec::new());
+        frame_at(&ctx, &mut st, Some(2.52), Vec::new());
+        assert!(!note_shown(&ctx), "a heading has none");
+
+        // As a screen reader's first frame gives the rows.
+        let described = |label: &str| {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let mut st = PageState::default();
+            let mut found = None;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1008.0, 751.0))),
+                    ..Default::default()
+                };
+                let area = Rect::from_min_max(pos2(106.0, 60.0), pos2(1008.0, 709.0));
+                let mut out = ctx.run_ui(input, |ui| custom(ui, area, &mut st));
+                out.textures_delta.clear();
+                let update = out.platform_output.accesskit_update.take().unwrap();
+                found = update
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(label))
+                    .map(|(_, n)| n.description().map(str::to_string));
+            }
+            found.unwrap_or_else(|| panic!("no row {label}"))
+        };
+        assert_eq!(described("Internet Cache"), None);
+        assert!(described("Temporary Files").is_some());
+        assert_eq!(
+            described("Cookies").as_deref(),
+            Some("You are signed out of websites, and they forget what they remembered about you.")
+        );
     }
 
     /// #112: Ctrl+A on the page selects every row of its tree, even while another control has

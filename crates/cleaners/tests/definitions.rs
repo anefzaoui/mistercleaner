@@ -62,6 +62,11 @@ fn counts_per_source() {
         rules(|r| matches!(r, Rule::Registry { .. })),
         rules(|r| matches!(r, Rule::InFile { .. }))
     );
+    // All that was parsed, offered or not.
+    let mut counts = counts;
+    for i in &defs.not_offered {
+        *counts.entry(i.source).or_default() += 1;
+    }
     assert!(counts[&Source::BleachBit] > 100);
     assert!(counts[&Source::CleanerMl] > 10);
     assert!(counts[&Source::Winapp2] > 3500);
