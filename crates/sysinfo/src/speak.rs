@@ -13,3 +13,10 @@ pub struct Spoken {
 
 /// What is said about a private value while copies leave it out.
 const LEFT_OUT: &str = "Copies leave it out while identifying details are hidden in them.";
+
+fn spoken(name: String, about: Vec<String>) -> Spoken {
+    Spoken {
+        name,
+        about: (!about.is_empty()).then(|| about.join(" ")),
+    }
+}
