@@ -1,6 +1,6 @@
 //! [`Win32System`] on this computer, without administrator rights: everything here happens in a
 //! test's own folder in the temporary folder and in a test's own key under
-//! `HKCU\Software\MisterCleanerTest`, both removed when the test ends. What needs an
+//! `HKCU\Software\MisterCleanerTest-<unique>`, both removed when the test ends. What needs an
 //! administrator (HKLM, owners given back, System32, restore points) runs in the test machines
 //! only: [`vm`].
 
@@ -35,16 +35,17 @@ fn unique() -> String {
     )
 }
 
-/// A test's own registry key, `HKCU\Software\MisterCleanerTest\<unique>` (not made yet), removed
+/// A test's own registry key, `HKCU\Software\MisterCleanerTest-<unique>` (not made yet;
+/// no parent of its own, which one test would remove as another makes its key in it), removed
 /// with all it holds when the test ends (link keys as links, by the system under test's own
 /// walk: `RegDeleteTreeW` would follow them).
-struct TestKey(RegKey);
+pub(in crate::win32) struct TestKey(pub(in crate::win32) RegKey);
 
 impl TestKey {
-    fn new() -> TestKey {
+    pub(in crate::win32) fn new() -> TestKey {
         TestKey(RegKey::new(
             RegRoot::CurrentUser,
-            &format!(r"Software\MisterCleanerTest\{}", unique()),
+            &format!(r"Software\MisterCleanerTest-{}", unique()),
         ))
     }
 }
@@ -64,11 +65,6 @@ impl Drop for TestKey {
                 }
             }
         }
-        // The shared parent, once no test uses it (another test's key keeps it).
-        let _ = sys.reg_delete_empty_key(&RegKey::new(
-            RegRoot::CurrentUser,
-            r"Software\MisterCleanerTest",
-        ));
     }
 }
 
@@ -111,7 +107,7 @@ fn sid() -> String {
 /// The rules a test's engine folder is judged by: `top` stands for `%ProgramData%`, this account
 /// is trusted (the tests don't run elevated here), new folders get full control for it, the
 /// system and the Administrators.
-fn rules(top: &Path) -> Rules {
+pub(in crate::win32) fn rules(top: &Path) -> Rules {
     let sid = sid();
     Rules {
         top: Some(top.to_owned()),
