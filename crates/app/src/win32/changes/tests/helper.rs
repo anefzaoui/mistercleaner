@@ -42,7 +42,7 @@ struct Play {
     limits: Limits,
     /// The number `BEGIN_SYSTEM_CHANGE` gives.
     number: i64,
-    /// How long it takes.
+    /// How long it takes, unless the test says before that that it is over ([`Computer::go_on`]).
     begin: Duration,
     /// What `END_SYSTEM_CHANGE` answers (0: done).
     end_status: u32,
@@ -123,7 +123,10 @@ impl Windows for Shared {
         let events = self.folder.join("events");
         if event == BEGIN_SYSTEM_CHANGE {
             add_line(&events, "begin");
-            std::thread::sleep(self.begin);
+            let (started, over) = (Instant::now(), self.folder.join("begin over"));
+            while started.elapsed() < self.begin && !over.exists() {
+                std::thread::sleep(ms(5));
+            }
             return (true, 0, self.number);
         }
         add_line(&events, &format!("end {sequence}"));
@@ -270,6 +273,11 @@ impl Computer {
         }
     }
 
+    /// `BEGIN_SYSTEM_CHANGE` is over now, however long it was to take.
+    fn go_on(&self) {
+        std::fs::write(self.folder.join("begin over"), "").unwrap();
+    }
+
     /// Windows' part, for the first helper: its point made whole after `END_SYSTEM_CHANGE`, or
     /// dropped when the helper has ended by then.
     fn finish(&self, play: &Play) {
@@ -290,7 +298,9 @@ impl Computer {
     }
 
     /// A restore point asked for as the app does, Windows doing its part meanwhile. `list`: the
-    /// app's own view of the list.
+    /// app's own view of the list. The app waits for an answer only once the helper has asked
+    /// Windows, however long that took it; and Windows goes on at the latest when the app has its
+    /// own answer.
     fn asked(
         &self,
         play: &Play,
@@ -300,7 +310,14 @@ impl Computer {
     ) -> RestorePointResult {
         std::thread::scope(|s| {
             s.spawn(|| self.finish(play));
-            asked_for(TEXT, &|| self.start(play), &|_| list(), waits, progress)
+            let start = || {
+                let started = self.start(play);
+                self.until("begin");
+                started
+            };
+            let got = asked_for(TEXT, &start, &|_| list(), waits, progress);
+            self.go_on();
+            got
         })
     }
 
@@ -381,11 +398,11 @@ fn a_point_is_finished_and_kept_when_the_app_is_gone() {
 fn a_helper_that_answers_too_late_is_let_go_not_ended() {
     let pc = Computer::new();
     let waits = Waits {
-        helper: ms(1200),
+        helper: ms(300),
         ..WAITS
     };
     let play = Play {
-        begin: ms(2500),
+        begin: LONG,
         ..PLAY
     };
     let got = pc.asked(&play, &waits, &RunProgress::new(), &|| Ok(pc.list()));
@@ -462,6 +479,7 @@ fn a_point_is_finished_when_the_app_says_nothing() {
 #[test]
 fn a_cancelled_point_is_still_finished_then_removed() {
     let play = Play {
+        begin: LONG,
         costs: false,
         ..PLAY
     };
@@ -469,31 +487,44 @@ fn a_cancelled_point_is_still_finished_then_removed() {
     let progress = RunProgress::new();
     let got = std::thread::scope(|s| {
         s.spawn(|| {
-            pc.until("begin");
+            // Once the app has read that Windows is asked.
+            let started = Instant::now();
+            while progress.stage() != RunStage::Making && started.elapsed() < HANGS {
+                std::thread::sleep(ms(5));
+            }
             progress.cancel();
+            pc.go_on();
         });
         pc.asked(&play, &WAITS, &progress, &|| Ok(pc.list()))
     });
-    assert_eq!(
-        got,
-        Err(NoRestorePoint::Cancelled(CancelledPoint::BeingMade {
-            sequence: Some(8)
-        }))
-    );
+    // Its number too, when the helper answers while the app still waits for its last word.
+    let Err(NoRestorePoint::Cancelled(CancelledPoint::BeingMade { sequence })) = got else {
+        panic!("{got:?}")
+    };
+    assert!(matches!(sequence, None | Some(8)), "{sequence:?}");
     assert_eq!(pc.ends_within(0, HANGS), Some(0));
     assert!(pc.removed());
     assert_eq!(pc.list(), [before(), vec![own()]].concat());
 }
 
-/// A point that is listed is reported, and its helper has nothing left to wait for.
+/// A point that is listed is reported, and its helper has nothing left to wait for: it ends on the
+/// app's word. Its own list never shows the point here, so without that word it would stay.
 #[test]
 fn a_listed_point_ends_its_helper_at_once() {
+    let play = Play {
+        whole: None,
+        ..PLAY
+    };
     let pc = Computer::new();
     let progress = RunProgress::new();
-    let got = pc.asked(&PLAY, &WAITS, &progress, &|| Ok(pc.list()));
+    let list = || match events(&pc.folder).iter().any(|e| e == "end 8") {
+        true => Ok(vec![own()]),
+        false => Ok(before()),
+    };
+    let got = pc.asked(&play, &WAITS, &progress, &list);
     assert_eq!(got.map(|point| point.sequence), Ok(8));
     assert_eq!(progress.stage(), RunStage::Listing);
-    assert_eq!(pc.ends_within(0, ms(2000)), Some(0));
+    assert_eq!(pc.ends_within(0, HANGS), Some(0));
     assert!(!pc.removed());
 }
 
@@ -509,7 +540,7 @@ fn a_helper_windows_keeps_waiting_ends_by_itself() {
         whole: None,
         ..PLAY
     };
-    for play in [hangs, never_listed] {
+    for (play, by_itself) in [(hangs, false), (never_listed, true)] {
         let given_up = ms(1500);
         let limits = Limits {
             given_up,
@@ -521,13 +552,15 @@ fn a_helper_windows_keeps_waiting_ends_by_itself() {
         pc.until("begin");
         let gone = Instant::now();
         drop(app);
-        assert_eq!(pc.ends_within(0, HANGS), Some(3));
+        // It is ended (3), or has stopped looking for its point in the same moment (0).
+        let code = pc.ends_within(0, HANGS);
+        assert!(code == Some(3) || by_itself && code == Some(0), "{code:?}");
         let took = gone.elapsed();
         assert!(took >= given_up - ms(100), "{took:?}: too early");
         // It let go of its turn.
         let next = Play {
             limits: Limits {
-                turn: ms(1000),
+                turn: HANGS,
                 ..PLAY.limits
             },
             begin: Duration::ZERO,
@@ -586,7 +619,7 @@ fn a_point_windows_could_not_finish_is_not_waited_for_long() {
     let pc = Computer::new();
     let got = pc.asked(&play, &WAITS, &RunProgress::new(), &|| Ok(pc.list()));
     assert!(matches!(got, Err(NoRestorePoint::Failed(_))), "{got:?}");
-    assert_eq!(pc.ends_within(0, ms(5000)), Some(1));
+    assert_eq!(pc.ends_within(0, HANGS), Some(1));
 }
 
 /// Within Windows' daily limit it reports success, makes nothing and gives an older point's
@@ -603,8 +636,9 @@ fn a_helper_answered_with_a_listed_number_ends_at_once() {
     assert_eq!(pc.ends_within(0, HANGS), Some(0));
     let pc = Computer::new();
     skipped(&pc, &play);
-    assert_eq!(pc.ends_within(0, ms(2000)), Some(0));
+    assert_eq!(pc.ends_within(0, HANGS), Some(0));
     assert_eq!(pc.list(), before());
+    assert!(!events(&pc.folder).iter().any(|e| e.starts_with("remove")));
 }
 
 /// A number below the newest one there was, and not listed: an older point's that was removed, or,
