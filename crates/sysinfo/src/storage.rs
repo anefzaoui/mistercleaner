@@ -1121,8 +1121,8 @@ impl<P: StorageProbe> Reader<P> {
                 && page
                 && now.saturating_sub(d.media_asked) >= MEDIA_EVERY
                 && d.known.as_deref().is_some_and(removable);
-            let again = !first
-                && (media || d.recheck || now.saturating_sub(d.checked) >= CHECK_EVERY);
+            let again =
+                !first && (media || d.recheck || now.saturating_sub(d.checked) >= CHECK_EVERY);
             let temperature = !first && page && d.temperature_due(now);
             let (mut outs, mut keys, mut volumes) = (vec![out], vec![path.clone()], Vec::new());
             // The volumes, once their drives have all answered. One that is on several is asked

@@ -148,15 +148,12 @@ impl Distrust {
     /// alone with it, or has a question out, which may be to the volume. Gives the forgotten ones.
     pub(crate) fn forget_moved(&self, listed: &BTreeSet<String>) -> Vec<String> {
         let mut r = self.record();
-        let r = &mut *r;
-        let (failed, out) = (&r.failed, &r.out);
-        let moved = |on: &BTreeSet<String>| {
-            !on.is_subset(listed) && !on.iter().any(|p| failed.contains(p) || out.contains_key(p))
-        };
-        r.places
-            .extract_if(.., |_, on| moved(on))
-            .map(|(volume, _)| volume)
-            .collect()
+        let busy = |p: &String| r.failed.contains(p) || r.out.contains_key(p);
+        let moved = |on: &BTreeSet<String>| !on.is_subset(listed) && !on.iter().any(busy);
+        let all = r.places.iter().filter(|(_, on)| moved(on));
+        let forgotten: Vec<String> = all.map(|(volume, _)| volume.clone()).collect();
+        r.places.retain(|volume, _| !forgotten.contains(volume));
+        forgotten
     }
 
     pub(crate) fn place(&self, volume: &str, on: Option<BTreeSet<String>>) {
