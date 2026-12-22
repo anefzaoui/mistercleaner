@@ -944,13 +944,23 @@ mod tests {
 
     use super::*;
 
-    /// Waits up to 10 s for `ok`.
+    /// How long a test waits for what has to come: only a hang takes this long, however busy the
+    /// machine is.
+    const HANG: Duration = Duration::from_secs(60);
+
+    /// Waits for `ok`.
     fn wait(what: &str, ok: impl Fn() -> bool) {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + HANG;
         while !ok() {
             assert!(Instant::now() < end, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// As if System Info was drawn on and on, so that the live thread doesn't end while a test
+    /// waits for it. Said again after each draw, which writes down the moment it was made.
+    fn stays_seen(s: &Sampler) {
+        *s.shared.seen.lock().unwrap() = Instant::now() + HANG * 10;
     }
 
     /// Ends a sampler's thread: System Info is no longer drawn.
@@ -1001,6 +1011,7 @@ mod tests {
         };
         let ctx = egui::Context::default();
         s.seen(&ctx);
+        stays_seen(&s);
         wait("the failure", || {
             s.shared.failures.load(Ordering::SeqCst) == 1
                 && !s.shared.running.load(Ordering::SeqCst)
@@ -1011,6 +1022,7 @@ mod tests {
         );
         assert_eq!(s.latest().0, 0);
         s.seen(&ctx);
+        stays_seen(&s);
         wait("a sample from the new thread", || s.latest().0 >= 1);
         assert_eq!(s.latest().1.and_then(|l| l.uptime_s), Some(7));
         unseen(&s);
@@ -1034,10 +1046,11 @@ mod tests {
     /// Draws page `id` until a new live sample does or doesn't carry the network's facts.
     #[cfg(windows)]
     fn draw_until_sampled(st: &mut State, ctx: &egui::Context, id: &str, network: bool) {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + HANG;
         let from = st.live.latest().0;
         loop {
             st.page(ctx, id);
+            stays_seen(&st.live);
             let (n, l) = st.live.latest();
             // The one under way when the page changed may still be the last page's.
             if n > from + 1 && l.is_some_and(|l| l.network.is_some() == network) {
@@ -1107,7 +1120,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_network_page_never_shows_an_earlier_visit() {
-        let old = || {
+        // Read once, up here: between two draws a slow read would make the second a new visit.
+        let old = {
             let mut s = readers::network();
             Arc::make_mut(&mut s.slow).host_name = Some("an-earlier-visit".into());
             Arc::new(s)
@@ -1119,9 +1133,9 @@ mod tests {
         };
         // As they were left: the first read and the last sample.
         let leave = |st: &mut State| {
-            *st.network.slot.lock().unwrap() = Slot::Read(old());
+            *st.network.slot.lock().unwrap() = Slot::Read(old.clone());
             let live = Live {
-                network: Some(old()),
+                network: Some(old.clone()),
                 ..Live::default()
             };
             let mut l = st.live.shared.latest.lock().unwrap();
@@ -1146,6 +1160,7 @@ mod tests {
 
         // Staying on the page, the newest sample is what shows.
         leave(&mut st);
+        st.drawn = Some(Instant::now());
         assert!(shows_old(&mut st), "a new sample while the page shows");
     }
 
@@ -1163,6 +1178,7 @@ mod tests {
         let ctx = egui::Context::default();
         for n in 1..=MAX_FAILURES {
             s.seen(&ctx);
+            stays_seen(&s);
             wait("a failure", || {
                 s.shared.failures.load(Ordering::SeqCst) == n
                     && !s.shared.running.load(Ordering::SeqCst)
@@ -1257,23 +1273,35 @@ mod tests {
     /// the next second's sample.
     #[test]
     fn the_storage_page_is_read_only_while_it_shows() {
+        /// The drives don't answer while the test holds this.
+        static BUSY: Mutex<()> = Mutex::new(());
+        fn late() -> Box<dyn FnMut(Depth) -> storage::Snapshot> {
+            Box::new(|_| {
+                drop(BUSY.lock());
+                crate::pages::storage_demo::snapshot()
+            })
+        }
         let mut st = State {
             basics: Some(Basics::default()),
             cpu_started: true,
             live: Sampler {
                 shared: Arc::default(),
                 make: quiet,
-                storage: made_up_drives,
+                storage: late,
             },
             ..State::default()
         };
         let ctx = egui::Context::default();
+        let busy = BUSY.lock().unwrap();
         let first = mcl_sysinfo::copy::page_text(&st.page(&ctx, "storage"), false);
+        drop(busy);
+        stays_seen(&st.live);
         assert!(first.contains("Drives: reading..."), "{first}");
         wait("the drives", || {
             st.live.latest().1.is_some_and(|l| l.storage.is_some())
         });
         st.page(&ctx, "summary");
+        stays_seen(&st.live);
         wait("a sample without them", || {
             st.live.latest().1.is_some_and(|l| l.storage.is_none())
         });
@@ -1317,9 +1345,10 @@ mod tests {
         // Draws page `id` again and again, as a window does (the live thread ends once System
         // Info isn't drawn), until a sample after number `from` is as wanted.
         let mut draw = |id: &str, from: u64, ok: fn(&Live) -> bool| {
-            let end = Instant::now() + Duration::from_secs(20);
+            let end = Instant::now() + HANG;
             loop {
                 st.page(&ctx, id);
+                stays_seen(&st.live);
                 let (n, l) = st.live.latest();
                 if let Some(l) = l.filter(|l| n > from && ok(l)) {
                     return (n, l);
@@ -1355,11 +1384,12 @@ mod tests {
         }
         let once: Once<RamFacts> = Once::default();
         let ctx = egui::Context::default();
+        // `start` counts a read before it returns, so nothing has to be waited for.
+        let started = || once.reads.lock().unwrap().newest;
         once.start(&ctx, "memory", read);
         wait("the facts", || matches!(once.now(), Slot::Read(_)));
         once.start(&ctx, "memory", read);
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(READS.load(Ordering::SeqCst), 1);
+        assert_eq!((started(), READS.load(Ordering::SeqCst)), (1, 1));
         once.forget(READ_LIMIT);
         once.start(&ctx, "memory", read);
         wait("the second visit's facts", || {
@@ -1370,8 +1400,7 @@ mod tests {
         once.forget(READ_LIMIT);
         assert!(matches!(once.now(), Slot::Reading(_)));
         once.start(&ctx, "memory", read);
-        std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(READS.load(Ordering::SeqCst), 2);
+        assert_eq!((started(), READS.load(Ordering::SeqCst)), (2, 2));
     }
 
     /// A read stuck past its limit is given up on at the next visit and read anew; the stuck
@@ -1395,7 +1424,7 @@ mod tests {
         once.start(&ctx, "fresh", || 2);
         wait("the fresh read", || matches!(once.now(), Slot::Read(_)));
         release.send(()).expect("the stuck read waits");
-        std::thread::sleep(Duration::from_millis(100));
+        wait("the stuck read's end", || once.running() == 0);
         assert!(matches!(once.now(), Slot::Read(f) if *f == 2));
     }
 
