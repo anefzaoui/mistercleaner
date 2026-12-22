@@ -284,6 +284,9 @@ fn the_keys_of_format_1_keep_their_types() {
     assert_eq!(s.last_section.as_deref(), Some("tools/startup"));
     assert_eq!(s.theme.as_deref(), Some("dark"));
     assert!(s.extra.is_empty(), "a key was renamed: {:?}", s.extra);
+    // Written back under the same names, with the same types.
+    let written = serde_json::from_slice(&file::encode(&s).unwrap()).unwrap();
+    assert_holds(&written, &serde_json::from_slice(file).unwrap());
 }
 
 // ---- What the app is told ----
