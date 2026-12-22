@@ -1,0 +1,270 @@
+//! The bar above the open section for what the person has to know about Mister Cleaner's own data
+//! (#16): the data folder's note (startup.rs), a settings file read only in part, damaged or not
+//! saved, a save that failed (prefs.rs). One notice at a time, the next when it is closed; the
+//! page below keeps its measured positions, from the bar's lower edge. Our own: the reference has
+//! no such bar.
+
+use std::collections::VecDeque;
+
+use egui::{Id, Rect, Sense, Ui, WidgetInfo, accesskit, pos2, vec2};
+
+use crate::text::{self, UI, UI_BOLD};
+use crate::theme;
+use crate::widgets::fill_px;
+
+/// The text's distance from the bar's edges, and its lines' pitch.
+const PAD: (f32, f32) = (16.0, 6.0);
+const LINE: f32 = 14.0;
+/// The most lines shown. With them the bar is as high as what the default window has over the
+/// reference screen (metrics.rs), so no page is cut off below it.
+const MOST_LINES: usize = 5;
+/// The buttons, one under the other at the right.
+const BUTTON: (f32, f32) = (156.0, 22.0);
+const GAP: f32 = 4.0;
+/// Ends a text too long for the bar.
+const REST: &str = "... (the log has the rest)";
+
+/// What a notice is about: what closing it, or its button, does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum About {
+    /// The data folder's note: closing it removes the note.
+    DataFolder,
+    /// How the settings file was found.
+    Found,
+    /// A save that failed.
+    Unsaved,
+    /// How starting with new settings went.
+    NewStart,
+}
+
+/// What its button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    StartFresh,
+    SaveAgain,
+}
+
+impl Act {
+    pub fn label(self) -> &'static str {
+        match self {
+            Act::StartFresh => "Start with new settings",
+            Act::SaveAgain => "Try again",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub about: About,
+    pub text: String,
+    pub act: Option<Act>,
+}
+
+/// What the person asked of the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Close(About),
+    Do(Act),
+}
+
+/// The notices waiting; the first is shown.
+#[derive(Default)]
+pub struct Bar {
+    waiting: VecDeque<Notice>,
+    /// The first one's lines, for a width and a scale: measured once, not at each frame.
+    lines: Option<(f32, f32, Vec<String>)>,
+}
+
+impl Bar {
+    /// Add `n`, in place of one about the same thing.
+    pub fn put(&mut self, n: Notice) {
+        match self.waiting.iter_mut().find(|w| w.about == n.about) {
+            Some(old) => *old = n,
+            None => self.waiting.push_back(n),
+        }
+        self.lines = None;
+    }
+
+    pub fn close(&mut self, about: About) {
+        self.waiting.retain(|n| n.about != about);
+        self.lines = None;
+    }
+
+    #[cfg(test)]
+    pub fn waiting(&self) -> Vec<&Notice> {
+        self.waiting.iter().collect()
+    }
+
+    /// Draws the first notice at the top of `content`; what is left for the page, and what was
+    /// asked.
+    pub fn show(&mut self, ui: &mut Ui, content: Rect) -> (Rect, Option<Asked>) {
+        let Some(n) = self.waiting.front() else {
+            return (content, None);
+        };
+        let room = content.width() - 3.0 * PAD.0 - BUTTON.0;
+        let ppp = ui.ctx().pixels_per_point();
+        if self
+            .lines
+            .as_ref()
+            .is_none_or(|(w, p, _)| (*w, *p) != (room, ppp))
+        {
+            let lines = wrap(&n.text, room, |s| text::width(ui, s, UI));
+            self.lines = Some((room, ppp, lines));
+        }
+        let lines = self.lines.as_ref().map_or(&[][..], |(_, _, l)| l);
+
+        let t = theme::get();
+        let buttons = 2.0 * BUTTON.1 + GAP;
+        let h = 2.0 * PAD.1 + (LINE * lines.len() as f32).max(buttons);
+        let (bar, rest) = content.split_top_bottom_at_y(content.min.y + h);
+        fill_px(ui, bar, t.border);
+        fill_px(ui, bar.with_max_y(bar.max.y - 1.0), t.tint);
+        let top_left = bar.min + vec2(PAD.0, PAD.1);
+        for (i, line) in lines.iter().enumerate() {
+            let at = top_left + vec2(0.0, LINE * i as f32);
+            text::draw(ui, at, line, UI, t.text, t.tint);
+        }
+        // One text for a screen reader, said when it appears.
+        let cell = Rect::from_min_size(top_left, vec2(room, LINE * lines.len() as f32));
+        let label = ui.interact(cell, Id::unique("mcl-notice"), Sense::hover());
+        label.widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, &n.text));
+        ui.ctx().accesskit_node_builder(label.id, |node| {
+            node.set_live(accesskit::Live::Polite);
+        });
+
+        let mut asked = None;
+        let mut at = Rect::from_min_size(
+            pos2(bar.max.x - PAD.0 - BUTTON.0, top_left.y),
+            vec2(BUTTON.0, BUTTON.1),
+        );
+        if let Some(act) = n.act {
+            if button(ui, at, act.label(), true) {
+                asked = Some(Asked::Do(act));
+            }
+            at = at.translate(vec2(0.0, BUTTON.1 + GAP));
+        }
+        if button(ui, at, "Close", false) {
+            asked = Some(Asked::Close(n.about));
+        }
+        (rest, asked)
+    }
+}
+
+/// `text` in lines at most `room` wide, broken after a space or a path's backslash; at most
+/// [`MOST_LINES`], the last then saying where the rest is.
+fn wrap(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines = vec![(String::new(), 0.0)];
+    // Without kerning (GDI's), a line is as wide as its pieces together.
+    for piece in text.split_inclusive([' ', '\\']) {
+        let (w, bare) = (width(piece), width(piece.trim_end()));
+        let last = lines.len() - 1;
+        if lines[last].1 > 0.0 && lines[last].1 + bare > room {
+            lines.push((String::new(), 0.0));
+        }
+        let last = lines.len() - 1;
+        lines[last].0.push_str(piece);
+        lines[last].1 += w;
+    }
+    if lines.len() > MOST_LINES {
+        lines.truncate(MOST_LINES);
+        let (line, w) = &mut lines[MOST_LINES - 1];
+        let rest = width(REST);
+        while *w + rest > room {
+            let Some(last) = line.split_inclusive([' ', '\\']).next_back() else {
+                break;
+            };
+            *w -= width(last);
+            line.truncate(line.len() - last.len());
+        }
+        *line = format!("{}{REST}", line.trim_end());
+    }
+    lines
+        .into_iter()
+        .map(|(line, _)| line.trim_end().to_owned())
+        .collect()
+}
+
+/// A button of the bar: `primary` in the action colour. True when clicked, by the mouse or by
+/// Enter or Space on it.
+fn button(ui: &mut Ui, r: Rect, label: &'static str, primary: bool) -> bool {
+    let t = theme::get();
+    let resp = ui.interact(r, button_id(label), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(accesskit::Role::Button, true, label));
+    let (bg, fg, border, style) = match (primary, resp.hovered()) {
+        (true, false) => (t.action, t.action_text, t.action, UI_BOLD),
+        (true, true) => (t.action_hover, t.action_text, t.action_hover, UI_BOLD),
+        (false, false) => (t.button_bg, t.text, t.button_border, UI),
+        (false, true) => (t.button_hover_bg, t.text, t.button_hover_border, UI),
+    };
+    fill_px(ui, r, border);
+    fill_px(ui, r.shrink(1.0), bg);
+    text::draw_centered(ui, r.center().x, r.min.y + 4.0, label, style, fg, bg);
+    if resp.has_focus() && crate::list::keyboard_in_use(ui.ctx()) {
+        crate::list::focus_mark(ui, r.shrink(2.0), fg);
+    }
+    resp.clicked()
+}
+
+/// A button's own id (its keyboard focus is kept by it).
+pub fn button_id(label: &str) -> Id {
+    Id::unique(("mcl-notice-button", label))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every character 1 wide.
+    fn chars(s: &str) -> f32 {
+        s.chars().count() as f32
+    }
+
+    #[test]
+    fn a_text_breaks_at_spaces_and_in_paths() {
+        assert_eq!(wrap("one two three", 8.0, chars), ["one two", "three"]);
+        assert_eq!(
+            wrap(r"kept as C:\data\logs\x", 12.0, chars),
+            [r"kept as C:\", r"data\logs\x"]
+        );
+        // A piece wider than the bar has a line of its own.
+        assert_eq!(wrap("a bbbbbbbb c", 4.0, chars), ["a", "bbbbbbbb", "c"]);
+        assert_eq!(wrap("", 4.0, chars), [""]);
+    }
+
+    #[test]
+    fn a_text_too_long_says_where_the_rest_is() {
+        let long = "word ".repeat(100);
+        let lines = wrap(&long, 40.0, chars);
+        assert_eq!(lines.len(), MOST_LINES);
+        assert!(lines[MOST_LINES - 1].ends_with(REST), "{lines:?}");
+        assert!(lines.iter().all(|l| chars(l) <= 40.0), "{lines:?}");
+    }
+
+    /// With its most lines the bar leaves a page the reference screen's height in the default
+    /// window.
+    #[test]
+    fn the_highest_bar_leaves_the_page_its_measured_height() {
+        use crate::metrics as m;
+        let bar = 2.0 * PAD.1 + LINE * MOST_LINES as f32;
+        let content = m::CLIENT_H - m::HEADER_H - m::BOTTOM_H;
+        assert!(content - bar >= m::REF_CONTENT_H, "{}", content - bar);
+        assert!(2.0 * BUTTON.1 + GAP <= LINE * MOST_LINES as f32);
+    }
+
+    #[test]
+    fn one_notice_about_each_thing() {
+        let mut bar = Bar::default();
+        let n = |about, text: &str| Notice {
+            about,
+            text: text.into(),
+            act: None,
+        };
+        bar.put(n(About::DataFolder, "a"));
+        bar.put(n(About::Unsaved, "b"));
+        bar.put(n(About::Unsaved, "c"));
+        let texts: Vec<_> = bar.waiting().iter().map(|n| n.text.clone()).collect();
+        assert_eq!(texts, ["a", "c"]);
+        bar.close(About::DataFolder);
+        assert_eq!(bar.waiting()[0].text, "c");
+    }
+}
