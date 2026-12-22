@@ -437,15 +437,20 @@ pub fn quality(b: &[u8]) -> Option<Quality> {
         Some(u32::from_le_bytes(four.try_into().ok()?))
     };
     let count = number(HEAD - 4)? as usize;
-    let links = b[HEAD..].chunks_exact(LINK).take(count).filter_map(|l| {
-        let number = |at: usize| Some(u32::from_le_bytes(l.get(at..at + 4)?.try_into().ok()?));
-        // Named for MHz, documented in kHz: no channel is at 100 GHz, or below 100 MHz.
-        let f = number(4)?;
-        Some(Link {
-            khz: if f < 100_000 { f * 1000 } else { f },
-            dbm: number(12)? as i32,
-        })
-    });
+    let links = b[HEAD..]
+        .as_chunks::<LINK>()
+        .0
+        .iter()
+        .take(count)
+        .filter_map(|l| {
+            let number = |at: usize| Some(u32::from_le_bytes(l.get(at..at + 4)?.try_into().ok()?));
+            // Named for MHz, documented in kHz: no channel is at 100 GHz, or below 100 MHz.
+            let f = number(4)?;
+            Some(Link {
+                khz: if f < 100_000 { f * 1000 } else { f },
+                dbm: number(12)? as i32,
+            })
+        });
     Some(Quality {
         phy: number(0)? as i32,
         percent: number(4)?,
