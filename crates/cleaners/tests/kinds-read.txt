@@ -781,10 +781,20 @@ c9772e3c80706ec3 winapp2/PDF24 Creator
 95c455511ff05acb winapp2/PHPStorm
 339ac9c5c7144daa winapp2/PSPad
 f87c373a77883f34 winapp2/Paint.NET
+4090841e35a2fd7e winapp2/Pale Moon Autocomplete History
+4e74996b9d100d7f winapp2/Pale Moon Autofill Data
+4cbdb5c75b1464e4 winapp2/Pale Moon Bookmark Backups
+606e27a6dda8eb85 winapp2/Pale Moon Bookmark Favicons
+6125f497b10bfc28 winapp2/Pale Moon Caches
+1341153d78200fc5 winapp2/Pale Moon Privacy Sandbox
+1c6b58ca68ed5d7c winapp2/Pale Moon Saved Usernames & Passwords
+81e75fae3056874c winapp2/Pale Moon Synced Tabs
 42fa2f5b4db135ca winapp2/Pale Moon Telemetry
 b5e805973db1ac81 winapp2/Pale Moon Web Browsing Cookies
 7e83dfcc57c496dc winapp2/Pale Moon Web Browsing Session
+97f23a4c95abe735 winapp2/Pale Moon Web Browsing Session Backups
 673933d5eff5ce8e winapp2/Pale Moon Web Storage
+9d8ff5ea3139b6a5 winapp2/Pale Moon Website Permissions
 4874fdb83890eaf8 winapp2/Paltalk Messenger
 28d9b5d9425e20b1 winapp2/Paramount Dynamic
 6aa2a117dc76b5d9 winapp2/Pidgin

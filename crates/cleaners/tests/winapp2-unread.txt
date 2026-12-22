@@ -2241,16 +2241,6 @@ PageTech PCLReader
 Painkiller Hell & Damnation
 Paint Shop Pro
 PaintTool SAI
-Pale Moon Autocomplete History
-Pale Moon Autofill Data
-Pale Moon Bookmark Backups
-Pale Moon Bookmark Favicons
-Pale Moon Caches
-Pale Moon Privacy Sandbox
-Pale Moon Saved Usernames & Passwords
-Pale Moon Synced Tabs
-Pale Moon Web Browsing Session Backups
-Pale Moon Website Permissions
 Palia
 Panasonic HD Writer
 Panda Antivirus

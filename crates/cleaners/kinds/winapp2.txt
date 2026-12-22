@@ -794,3 +794,16 @@ Zen Saved Usernames & Passwords = loses: Every password saved in the browser goe
 Zen Website Permissions = loses: The permissions and the zoom you chose for each website go.
 Zen Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
 Zen Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Pale Moon: the same files as Firefox, in its own profile.
+[winapp2]
+Pale Moon Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Pale Moon Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Pale Moon Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Pale Moon Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Pale Moon Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Pale Moon Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Pale Moon Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Pale Moon Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Pale Moon Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Pale Moon Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
