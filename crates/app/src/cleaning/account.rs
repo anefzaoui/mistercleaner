@@ -86,19 +86,7 @@ impl Account {
             Some(root) => {
                 // The log never names a folder: it says only that this copy looks at a test profile.
                 tracing::info!("Custom Clean looks at a test profile (MCL_TEST_PROFILE)");
-                let read =
-                    |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
-                let mut env = test_env(&root);
-                let left_out = confine(&mut env, Some(&root.join(r"Users\tester")));
-                Account {
-                    env,
-                    left_out,
-                    registry: Arc::new(memory_registry(&read("registry.txt"))),
-                    // The profile's own Windows version, not this PC's: nothing real is read.
-                    windows: test_windows(&read("windows.txt")),
-                    protected,
-                    own: false,
-                }
+                Account::of_test_profile(&root, protected)
             }
             None => {
                 let (env, left_out) = own_env();
@@ -111,6 +99,22 @@ impl Account {
                     own: true,
                 }
             }
+        }
+    }
+
+    /// The made-up account of the test profile at `root`: its folders and the machine's, its
+    /// registry and its Windows version are all made up there, so nothing real is looked at.
+    fn of_test_profile(root: &Path, protected: Result<OwnFolders, NotProtected>) -> Account {
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+        let mut env = test_env(root);
+        let left_out = confine(&mut env, Some(&root.join(r"Users\tester")));
+        Account {
+            env,
+            left_out,
+            registry: Arc::new(memory_registry(&read("registry.txt"))),
+            windows: test_windows(&read("windows.txt")),
+            protected,
+            own: false,
         }
     }
 }
