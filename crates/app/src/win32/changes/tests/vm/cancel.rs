@@ -8,7 +8,7 @@ use std::time::Instant;
 use mcl_changes::{CancelledPoint, NoRestorePoint, RunStage};
 use mcl_sysinfo::os::WmiError;
 
-use super::super::super::cancel::{TURN_NAME, cancel_line, turn};
+use super::super::super::cancel::{DONE, TURN_NAME, cancel_line, turn};
 use super::super::super::{GIVEN_UP, Helper, Point};
 use super::*;
 
@@ -102,6 +102,88 @@ fn vm_a_cancel_never_costs_the_way_back() {
         cancelled_at(&text, Some(stage), Duration::ZERO);
         helpers_done();
         no_worse_off(&before, &text);
+    }
+}
+
+/// Says that this test program is to be [`vm_app_to_be_killed`], and names its point.
+const KILLED: &str = "MCL_VM_KILLED_APP";
+
+/// An app that asks for a restore point, as a process of its own, to be killed meanwhile: it says
+/// each stage it reaches.
+#[test]
+#[ignore = "test machines only: started by the next test"]
+fn vm_app_to_be_killed() {
+    let Ok(text) = std::env::var(KILLED) else {
+        return;
+    };
+    elevated();
+    let progress = RunProgress::new();
+    std::thread::spawn({
+        let progress: Arc<RunProgress> = progress.clone();
+        move || {
+            let mut said = None;
+            loop {
+                let stage = progress.stage();
+                if said.replace(stage) != Some(stage) {
+                    // Straight to the output: the test harness keeps what `println!` writes.
+                    let mut out = std::io::stdout();
+                    let _ = out.write_all(format!("\nstage {stage:?}\n").as_bytes());
+                    let _ = out.flush();
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    });
+    let _ = system().create_restore_point(&text, &progress);
+}
+
+/// The app is killed while Windows makes its point, and while the point isn't listed yet: the
+/// helper stays until it is whole and ends by itself, the point is kept, and so a way back is left
+/// even when it cost the oldest. Run with little room for restore points and with plenty.
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_an_app_killed_while_its_point_is_made_leaves_a_whole_one() {
+    use std::os::windows::process::CommandExt;
+    elevated();
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
+        return;
+    }
+    let _limit = DailyLimit::set(0);
+    point("Mister Cleaner test, kept").expect("a restore point");
+    for stage in [RunStage::Making, RunStage::Listing] {
+        helpers_done();
+        let before = restore_points();
+        assert!(!before.is_empty());
+        let text = format!("Mister Cleaner test, app killed at {stage:?}");
+        let name = concat!(module_path!(), "::vm_app_to_be_killed");
+        let mut app = Command::new(std::env::current_exe().unwrap())
+            .args([
+                name.split_once("::").unwrap().1,
+                "--exact",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(KILLED, &text)
+            .stdout(Stdio::piped())
+            .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        let wanted = format!("stage {stage:?}");
+        let reached = BufReader::new(app.stdout.take().unwrap())
+            .lines()
+            .any(|line| line.unwrap() == wanted);
+        app.kill().unwrap();
+        app.wait().unwrap();
+        assert!(reached, "the app ended before {stage:?}");
+        let listed = restore_points().iter().any(|(_, t)| *t == text);
+        eprintln!("the app killed at {stage:?}; its point listed by then: {listed}");
+        // Its turn can't come before the helper has ended.
+        helpers_done();
+        let now = restore_points();
+        let gone: Vec<_> = before.iter().filter(|p| !now.contains(p)).collect();
+        eprintln!("restore points before {before:?}, now {now:?}; gone {gone:?}");
+        assert!(now.iter().any(|(_, t)| *t == text), "{text} isn't there");
     }
 }
 
@@ -301,6 +383,64 @@ fn vm_a_cancel_within_the_daily_limit_keeps_the_older_point() {
         );
         assert_eq!(restore_points(), before);
     }
+}
+
+/// What Windows answers, and how fast, in the cases the lists can't tell apart: within the daily
+/// limit, with the point it goes by removed; and whether its numbers go on once System Restore was
+/// turned off and on. Printed, to be read: the helper relies on none of it.
+#[test]
+#[ignore = "test machines only, with System Restore on (MCL_VM_SR=on): makes restore points"]
+fn vm_how_windows_numbers_restore_points() {
+    elevated();
+    if !system_restore_is("on") {
+        eprintln!("MCL_VM_SR isn't on: skipped (this test runs in the other phase)");
+        return;
+    }
+    let mut limit = DailyLimit::set(0);
+    let ask = |what: &str| {
+        let started = Instant::now();
+        let said = helper_told(&format!("Mister Cleaner test, {what}"), DONE);
+        let took = started.elapsed();
+        let now = restore_points();
+        eprintln!("NUMBERS {what}: {said:?} in {took:.1?}; listed {now:?}");
+    };
+    if build() >= 9200 {
+        for others in [true, false] {
+            limit.to(0);
+            for (number, _) in restore_points() {
+                super::super::super::remove_restore_point(number);
+            }
+            if others {
+                point("Mister Cleaner test, another").expect("a restore point");
+            }
+            let last = point("Mister Cleaner test, last").expect("a restore point");
+            limit.to(24 * 60);
+            ask(&format!("within the day of {}, listed", last.sequence));
+            super::super::super::remove_restore_point(last.sequence as u32);
+            ask(&format!(
+                "{} removed, others there: {others}",
+                last.sequence
+            ));
+        }
+        limit.to(0);
+    }
+    let last = point("Mister Cleaner test, before off and on").expect("a restore point");
+    for verb in ["Disable", "Enable"] {
+        let command = format!("{verb}-ComputerRestore -Drive '{}\\'", system_drive());
+        let done = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &command])
+            .stdin(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(done.success(), "{command}");
+    }
+    eprintln!("NUMBERS off and on; listed {:?}", restore_points());
+    let next = point("Mister Cleaner test, after off and on").expect("a restore point");
+    let goes_on = next.sequence > last.sequence;
+    eprintln!(
+        "NUMBERS {} before, {} after; they go on: {goes_on}",
+        last.sequence, next.sequence
+    );
 }
 
 /// The engine, cancelled while Windows makes its restore point: nothing is changed.
