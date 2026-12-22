@@ -220,7 +220,7 @@ impl Distrust {
         let r = self.record();
         let list = |k: &String| k == LISTS || k == LOOK;
         let late = |(k, o): (&String, &(Instant, u64))| !list(k) && o.0.elapsed() >= self.limit;
-        r.failed.iter().any(|k| !list(k) && !r.unplugged(k)) || r.out.iter().any(late)
+        r.failed.iter().any(|k| k != LISTS && !r.unplugged(k)) || r.out.iter().any(late)
     }
 
     /// Whether a drive or volume has a question out, any reader's.
@@ -244,23 +244,26 @@ impl Distrust {
         self.record().out.contains_key(BITLOCKER)
     }
 
-    /// Writes down that BitLocker is being asked, after the look; not when a drive failed since,
-    /// or is being asked something, as when the look took too long.
-    pub(crate) fn take_bitlocker(&self, me: u64) -> Option<Out> {
+    /// The look before BitLocker's question is over, and the question itself is out from now on,
+    /// under the same [`Out`]. Not when that one (`since` then) isn't waited for any more, nor
+    /// when a drive failed since or is being asked something, as when the look took too long.
+    pub(crate) fn look_is_over(&self, since: Instant, me: u64) -> bool {
         let mut r = self.record();
-        if r.failed.contains(BITLOCKER) || r.out.keys().any(|k| k != LISTS && k != LOOK) {
-            return None;
+        let mine = r.out.get(LOOK) == Some(&(since, me));
+        if !mine || r.out.keys().any(|k| k != LISTS && k != LOOK) {
+            return false;
         }
-        let (since, keys) = (Instant::now(), vec![BITLOCKER.to_string()]);
-        r.out.insert(BITLOCKER.into(), (since, me));
-        drop(r);
-        let out = Out {
-            distrust: self.clone(),
-            keys,
-            since,
-        };
-        // Looked at last: what failed was written down before its question was over.
-        (!self.any_failed()).then_some(out)
+        let failed = r.failed.iter().any(|k| k != LISTS && !r.unplugged(k));
+        if !failed {
+            r.out.remove(LOOK);
+            r.out.insert(BITLOCKER.into(), (Instant::now(), me));
+        }
+        !failed
+    }
+
+    /// How long the look may take: what a slower one says may be from before. Half a second.
+    pub(crate) fn soon(&self) -> Duration {
+        self.limit / 20
     }
 
     /// Whether Windows says the drive at `path` is awake.
@@ -456,20 +459,29 @@ fn outcome<T>(r: &Result<T, u32>) -> String {
 /// Questions that are out. Dropped once the answers are back, on whichever thread that happens;
 /// when they never come back it stays, and so does the mark. A reader that broke down, or
 /// answers that took longer than the limit, count as a failure; a list that came late doesn't,
-/// and may be asked for again.
+/// and may be asked for again, nor does the look before BitLocker's question, however it ended.
 pub(crate) struct Out {
     distrust: Distrust,
     keys: Vec<String>,
-    since: Instant,
+    pub since: Instant,
 }
 
 impl Drop for Out {
     fn drop(&mut self) {
         let broke = std::thread::panicking();
-        let late = self.since.elapsed() >= self.distrust.limit;
         let mut r = self.distrust.record();
-        for k in std::mem::take(&mut self.keys) {
+        for mut k in std::mem::take(&mut self.keys) {
+            let mut since = self.since;
+            if k == LOOK {
+                if r.out.remove(LOOK).is_some() {
+                    continue;
+                }
+                // It became the question, whose time is its own.
+                k = BITLOCKER.into();
+                since = r.out.get(&k).map_or(since, |o| o.0);
+            }
             r.out.remove(&k);
+            let late = since.elapsed() >= self.distrust.limit;
             if broke || (late && k != LISTS) {
                 r.fail(k);
             }

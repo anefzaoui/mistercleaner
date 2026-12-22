@@ -40,7 +40,7 @@
 //! every volume there is, sleeping, failed and USB ones too, and nothing shows that asking for one
 //! volume leaves the others alone. So it is asked once a visit, and only if every drive is an
 //! internal SATA or NVMe one that answered and is awake, and every volume is open and on them.
-//! Right before it the drives and volumes are listed once more ([`same_as_listed`]): one that was
+//! Right before it the drives and volumes are listed once more (storage_bitlocker.rs): one that was
 //! plugged in since the last list may be a USB one. Otherwise each volume says why not
 //! ([`Reader::no_encryption`]).
 //!
@@ -103,15 +103,15 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use crate::os::{Encryption, WmiError};
+use crate::os::Encryption;
+use crate::storage_bitlocker::Question;
+pub use crate::storage_bitlocker::{Answer as Answered, Asking};
 use crate::storage_decode::{
     self as decode, AtaIdentity, Descriptor, Extent, Layout, NvmeHealth, NvmeIdentity, Sectors,
     Smart, Temperature,
 };
 pub use crate::storage_guard::Distrust;
-use crate::storage_guard::{
-    Asker, BITLOCKER, COUNTERS, LISTS, LOOK, Out, Whom, trusted, untrusted,
-};
+use crate::storage_guard::{Asker, COUNTERS, LISTS, Out, Whom, trusted, untrusted};
 
 /// `STORAGE_BUS_TYPE`s the page treats apart.
 pub mod bus {
@@ -305,6 +305,8 @@ pub enum Why {
     AllNotOpen,
     /// This edition of Windows has no BitLocker.
     Missing,
+    /// The drives couldn't be listed fast enough to be sure of them right before the question.
+    SlowList,
     /// Windows' answer about BitLocker leaves the volume out.
     LeftOut,
     /// The answer has more than there is room for.
@@ -362,6 +364,7 @@ impl Why {
                 "not asked: Windows would ask every volume, \
                  and one of them isn't open or its drive isn't known"
             }
+            Why::SlowList => "not asked: Windows is slow to list the drives",
             Why::Missing => "not available on this Windows",
             Why::LeftOut => "Windows gives none for this volume",
             Why::TooLong => "the answer is longer than this page reads",
@@ -497,8 +500,9 @@ pub trait StorageProbe: Clone + Send + 'static {
     fn space(&self, volume: &str) -> Result<Space, u32>;
     fn dirty(&self, volume: &str) -> Result<bool, u32>;
     /// Every volume's BitLocker state. Windows asks every volume there is for this, so it is only
-    /// called when every drive and volume may be asked ([`Reader::ask_encryption`]).
-    fn bitlocker(&self) -> Result<Vec<Encryption>, WmiError>;
+    /// called when every drive and volume may be asked, and connects first: `asking` then looks
+    /// once more, and asks with what it is given or not at all.
+    fn bitlocker(&self, asking: Asking) -> Result<Answered, Why>;
     /// The drive Windows is on (`C:\`).
     fn windows_root(&self) -> Option<String>;
     /// Each drive's work since the last call (empty on the first), from Windows' counters; none
@@ -620,7 +624,7 @@ pub const LIMIT: Duration = Duration::from_secs(10);
 const LIST_EVERY: Duration = Duration::from_secs(5);
 /// How often a drive is asked for its number and whether it is awake, when the lists stay as
 /// they are; at once when they changed.
-const CHECK_EVERY: Duration = Duration::from_secs(30);
+pub(crate) const CHECK_EVERY: Duration = Duration::from_secs(30);
 /// How often a volume's label, space and "needs a check" mark are read.
 const VOLUME_EVERY: Duration = Duration::from_secs(30);
 /// At most how often the counters are read (the page samples about once a second).
@@ -636,10 +640,6 @@ const TEMPERATURE_EVERY: Duration = Duration::from_secs(5);
 const TEMPERATURE_EVERY_SPINNING: Duration = Duration::from_secs(60);
 /// How long one sample waits for the answers it asked for: most come at once.
 const GRACE: Duration = Duration::from_millis(250);
-/// How long the look at the lists right before BitLocker's question may take: one that took
-/// longer may tell what was there before, so it is looked at again, [`LOOKS`] times at most.
-pub(crate) const SOON: Duration = Duration::from_millis(500);
-const LOOKS: usize = 3;
 /// The most drives and volumes shown.
 pub(crate) const MAX_DRIVES: usize = 128;
 pub(crate) const MAX_VOLUMES: usize = 256;
@@ -911,7 +911,7 @@ fn read_volume<P: StorageProbe>(
 }
 
 /// Whether there was an answer at all, in the log.
-fn came(any: bool) -> String {
+pub(crate) fn came(any: bool) -> String {
     if any { "ok" } else { "no answer" }.into()
 }
 
@@ -1069,38 +1069,6 @@ fn list<P: StorageProbe>(p: &P) -> Listed {
     (p.disks(), volumes)
 }
 
-/// Whether Windows lists the same drives and volumes right now as `known`. No list, or only slow
-/// ones, is a no: what is there isn't known then.
-fn same_as_listed<P: StorageProbe>(
-    p: &P,
-    distrust: &Distrust,
-    known: &(BTreeSet<String>, BTreeSet<String>),
-) -> bool {
-    for _ in 0..LOOKS {
-        let start = Instant::now();
-        // The drives last: nearest to the question.
-        let look = || {
-            let volumes = p.volumes();
-            (p.disks(), volumes)
-        };
-        let now = distrust.question(p, Whom::Lists, "listed again", look, |l| {
-            came(l.0.is_some() && l.1.is_some())
-        });
-        let (Some(disks), Some(volumes)) = now else {
-            return false;
-        };
-        let disks: BTreeSet<String> = disks.into_iter().map(|d| d.path).collect();
-        let volumes: BTreeSet<String> = volumes.into_iter().collect();
-        if (&disks, &volumes) != (&known.0, &known.1) {
-            return false;
-        }
-        if start.elapsed() < SOON {
-            return true;
-        }
-    }
-    false
-}
-
 /// The drives' and volumes' reader, kept while System Info is on screen: what is asked once, and
 /// what again.
 pub struct Reader<P> {
@@ -1126,14 +1094,8 @@ pub struct Reader<P> {
     places: Slot<Vec<(String, Volume)>>,
     work: Slot<Option<Vec<Activity>>>,
     work_asked: Option<Duration>,
-    encryption: Slot<Fact<Vec<Encryption>>>,
-    /// When BitLocker was asked for, and the volumes there were.
-    encryption_asked: Option<(Duration, BTreeSet<String>)>,
-    /// When a drive turned out to be asleep right before that question.
-    encryption_slept: Option<Duration>,
-    /// The look at the lists right before it found others than are known, or none: not asked
-    /// before the next list was taken in.
-    encryption_unlisted: bool,
+    /// BitLocker, asked of every drive at once.
+    bitlocker: Question,
 }
 
 impl<P: StorageProbe> Reader<P> {
@@ -1156,10 +1118,7 @@ impl<P: StorageProbe> Reader<P> {
             places: Slot::default(),
             work: Slot::default(),
             work_asked: None,
-            encryption: Slot::default(),
-            encryption_asked: None,
-            encryption_slept: None,
-            encryption_unlisted: false,
+            bitlocker: Question::default(),
         }
     }
 
@@ -1188,6 +1147,9 @@ impl<P: StorageProbe> Reader<P> {
             });
         }
         self.sampled = now;
+        if depth == Depth::Page && self.page_since.is_none() {
+            self.bitlocker.new_visit();
+        }
         self.page_since = (depth == Depth::Page).then(|| self.page_since.unwrap_or(now));
         let since = self.list.waiting.as_ref().map(|w| w.1);
         let listed = self.list.take(deadline);
@@ -1198,7 +1160,7 @@ impl<P: StorageProbe> Reader<P> {
         if listed {
             // One that took longer may tell what was there before.
             self.fresh = since.filter(|t| *t == now).or(self.fresh);
-            self.encryption_unlisted = false;
+            self.bitlocker.listed();
             self.keep_listed();
         }
         // The drives first, then which volumes are on them, then the volumes: each as soon as
@@ -1219,7 +1181,7 @@ impl<P: StorageProbe> Reader<P> {
         self.list.waiting.is_some()
             || self.places.waiting.is_some()
             || self.work.waiting.is_some()
-            || self.encryption.waiting.is_some()
+            || self.bitlocker.out()
             || self.drives.values().any(|d| d.queue.waiting.is_some())
             || self.volumes.values().any(|v| v.own.waiting.is_some())
             || self.more(depth)
@@ -1239,24 +1201,12 @@ impl<P: StorageProbe> Reader<P> {
             || self.encryption_due(self.sampled)
     }
 
-    /// Whether BitLocker was asked for on this visit to the page.
-    fn encryption_asked(&self) -> Option<&BTreeSet<String>> {
-        let (when, of) = self.encryption_asked.as_ref()?;
-        self.page_since.is_some_and(|t| *when >= t).then_some(of)
-    }
-
-    /// Whether to ask for it now: once a visit, and again only for a volume that came since.
+    /// Whether to ask for BitLocker now.
     fn encryption_due(&self, now: Duration) -> bool {
         self.page_since.is_some()
-            && !self.encryption_unlisted
+            && self.bitlocker.due(now, &self.listed.1)
             // One that is out may bring a drive that isn't known.
             && self.list.waiting.is_none()
-            && self
-                .encryption_asked()
-                .is_none_or(|of| !self.listed.1.is_subset(of))
-            && self
-                .encryption_slept
-                .is_none_or(|t| now.saturating_sub(t) >= CHECK_EVERY)
             && !self.distrust.any_out()
             && !self.distrust.asking_all()
             && self.no_encryption(now).is_none()
@@ -1269,7 +1219,7 @@ impl<P: StorageProbe> Reader<P> {
             // What a start as administrator wouldn't change comes first: nobody is sent there
             // for nothing. A drive that failed or sleeps may answer that next start.
             let settled = !self.distrust.any_failed() && !self.distrust.any_gone();
-            return Some(match self.unfit(now) {
+            return Some(match self.unfit() {
                 Some(why @ (Why::AllNotAsked | Why::Older(_))) => why,
                 Some(why @ (Why::AllNotOpen | Why::Reading)) if settled => why,
                 _ => Why::AsAdmin,
@@ -1285,11 +1235,11 @@ impl<P: StorageProbe> Reader<P> {
                 .is_some_and(|t| now.saturating_sub(t) > WORK_KEPT);
             return Some(if late { Why::Paused } else { Why::Reading });
         }
-        self.unfit(now)
+        self.unfit().or(self.bitlocker.waits(now))
     }
 
     /// The drive or volume that can't be asked, as far as the last list goes.
-    fn unfit(&self, now: Duration) -> Option<Why> {
+    fn unfit(&self) -> Option<Why> {
         let Some((Some(disks), Some(volumes))) = &self.list.value else {
             return Some(Why::Reading);
         };
@@ -1316,10 +1266,7 @@ impl<P: StorageProbe> Reader<P> {
                 .as_ref()
                 .is_some_and(|f| f.quiet == Some(Why::Asleep))
         };
-        let slept = self
-            .encryption_slept
-            .is_some_and(|t| now.saturating_sub(t) < CHECK_EVERY);
-        if slept || self.drives.values().any(asleep) {
+        if self.drives.values().any(asleep) {
             return Some(Why::AllAsleep);
         }
         let open = |(id, s): (&String, &VolumeState)| {
@@ -1351,25 +1298,8 @@ impl<P: StorageProbe> Reader<P> {
         if let Some(why) = own.filter(|_| elevated) {
             return Err(why);
         }
-        if self.encryption_asked().is_some_and(|of| of.contains(&v.id)) {
-            if let Some(why) = self.encryption.trouble(now) {
-                return Err(why);
-            }
-            if self.encryption.waiting.is_some() {
-                return Err(Why::Reading);
-            }
-            return match &self.encryption.value {
-                Some(Ok(all)) => {
-                    let own = |e: &&Encryption| {
-                        e.volume
-                            .as_ref()
-                            .is_some_and(|id| id.eq_ignore_ascii_case(&v.id))
-                    };
-                    all.iter().find(own).cloned().ok_or(Why::LeftOut)
-                }
-                Some(Err(why)) => Err(*why),
-                None => Err(Why::Reading),
-            };
+        if let Some(answer) = self.bitlocker.answer(&v.id, now) {
+            return answer;
         }
         if v.asleep && elevated {
             return Err(Why::Asleep);
@@ -1575,7 +1505,15 @@ impl<P: StorageProbe> Reader<P> {
                 a
             });
         }
-        if self.encryption_due(now) && self.ask_encryption(now) {
+        if self.encryption_due(now)
+            && self.bitlocker.ask(
+                &self.probe,
+                &self.distrust,
+                self.me,
+                now,
+                self.listed.clone(),
+            )
+        {
             return;
         }
         // Last, and only when none of the above is out.
@@ -1591,47 +1529,6 @@ impl<P: StorageProbe> Reader<P> {
                 })
             });
         }
-    }
-
-    /// Asks for every volume's BitLocker state, once Windows still lists what is known and each
-    /// drive was seen to be awake; whether that was started. A drive that is plugged in after
-    /// the look, a moment before the question, is asked with the others: nothing can rule that
-    /// out.
-    fn ask_encryption(&mut self, now: Duration) -> bool {
-        let Some(out) = self.distrust.take(vec![LOOK.into()], self.me) else {
-            return false;
-        };
-        self.encryption_asked = Some((now, self.listed.1.clone()));
-        self.encryption_slept = None;
-        let distrust = self.distrust.clone();
-        let (known, me) = (self.listed.clone(), self.me);
-        self.encryption.ask(&self.probe, now, vec![out], move |p| {
-            if !same_as_listed(p, &distrust, &known) {
-                return Err(Why::Reading);
-            }
-            let Some(_out) = distrust.take_bitlocker(me) else {
-                return Err(Why::Reading);
-            };
-            let paths = known.0;
-            // What isn't told counts as asleep.
-            if !paths.iter().all(|d| distrust.awake(p, d) == Some(true)) {
-                return Err(Why::AllAsleep);
-            }
-            let said = |a: &Result<Vec<Encryption>, WmiError>| came(a.is_ok());
-            distrust
-                .question(p, Whom::Every, "BitLocker", || p.bitlocker(), said)
-                .map_err(|e| match e {
-                    WmiError::Missing => Why::Missing,
-                    WmiError::Denied => Why::Refused,
-                    WmiError::Failed(_) => Why::Failed,
-                    WmiError::TimedOut => {
-                        // On a drive, but which one isn't known.
-                        distrust.add(&[BITLOCKER.into()]);
-                        Why::TimedOut
-                    }
-                })
-        });
-        true
     }
 
     /// Whether the counters may be read, and it is time to.
@@ -1746,19 +1643,7 @@ impl<P: StorageProbe> Reader<P> {
         } else if self.work.trouble(now) == Some(Why::TimedOut) {
             self.distrust.add(&[COUNTERS.into()]);
         }
-        if self.encryption.take(deadline) {
-            came = true;
-            if self.encryption.value == Some(Err(Why::AllAsleep)) {
-                (self.encryption_asked, self.encryption_slept) = (None, Some(now));
-            }
-            if self.encryption.value == Some(Err(Why::Reading)) {
-                (self.encryption_asked, self.encryption_unlisted) = (None, true);
-            }
-        } else if self.encryption.trouble(now) == Some(Why::TimedOut)
-            && self.distrust.asking_bitlocker()
-        {
-            self.distrust.add(&[BITLOCKER.into()]);
-        }
+        came |= self.bitlocker.take(now, deadline, &self.distrust);
         if self.places.take(deadline) {
             came = true;
             for (id, v) in self.places.value.take().into_iter().flatten() {

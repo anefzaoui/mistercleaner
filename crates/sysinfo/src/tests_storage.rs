@@ -54,6 +54,10 @@ struct World {
     list_hangs: bool,
     /// What a list says that hung: what was there when it was asked for, not when it came.
     list_is_old: bool,
+    /// How long a list takes.
+    list_takes: Duration,
+    /// Why Windows' service for BitLocker can't be connected to.
+    connect_error: Option<WmiError>,
     /// While this holds the counters don't come back.
     counters_hang: bool,
     /// Windows' answer about BitLocker, and whether it doesn't come back.
@@ -85,6 +89,8 @@ impl Fake {
             listed: 0,
             list_hangs: false,
             list_is_old: false,
+            list_takes: Duration::ZERO,
+            connect_error: None,
             counters_hang: false,
             bitlocker: Ok(Vec::new()),
             bitlocker_hangs: false,
@@ -202,6 +208,20 @@ impl Fake {
         self.0.lock().unwrap().out.retain(|(_, o)| *o != what);
     }
 
+    fn encryption(&self) -> Result<Vec<Encryption>, WmiError> {
+        let mut w = self.0.lock().unwrap();
+        w.asked.push("bitlocker".into());
+        if let Some((_, other)) = w.out.first() {
+            let both = format!("bitlocker beside {other}");
+            w.together.push(both);
+        }
+        drop(w);
+        while self.0.lock().unwrap().bitlocker_hangs {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.0.lock().unwrap().bitlocker.clone()
+    }
+
     fn vol<T>(&self, id: &str, f: impl FnOnce(&Vol) -> T) -> T {
         let w = self.0.lock().unwrap();
         f(w.volumes.iter().find(|v| v.id == id).expect("a volume"))
@@ -221,11 +241,12 @@ impl StorageProbe for Fake {
         self.0.lock().unwrap().elevated
     }
     fn disks(&self) -> Option<Vec<DiskDevice>> {
-        let then = {
+        let (then, takes) = {
             let mut w = self.0.lock().unwrap();
             w.listed += 1;
-            w.disks.clone()
+            (w.disks.clone(), w.list_takes)
         };
+        std::thread::sleep(takes);
         while self.0.lock().unwrap().list_hangs {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -282,18 +303,12 @@ impl StorageProbe for Fake {
         self.note(format!("dirty {volume}"));
         Ok(self.vol(volume, |v| v.dirty))
     }
-    fn bitlocker(&self) -> Result<Vec<Encryption>, WmiError> {
-        let mut w = self.0.lock().unwrap();
-        w.asked.push("bitlocker".into());
-        if let Some((_, other)) = w.out.first() {
-            let both = format!("bitlocker beside {other}");
-            w.together.push(both);
+    fn bitlocker(&self, asking: Asking) -> Result<Answered, Why> {
+        let error = self.0.lock().unwrap().connect_error;
+        match error {
+            Some(e) => Ok(Err(e)),
+            None => asking(&|| self.encryption()),
         }
-        drop(w);
-        while self.0.lock().unwrap().bitlocker_hangs {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        self.0.lock().unwrap().bitlocker.clone()
     }
     fn windows_root(&self) -> Option<String> {
         Some(r"C:\".into())
@@ -2804,6 +2819,11 @@ fn windows_7_asks_no_drive_for_its_records() {
 
 // ---- BitLocker (#164): one question that Windows takes to every drive ----
 
+/// A record whose limits a machine that stops for a while doesn't reach.
+fn patient() -> Distrust {
+    Distrust::with_limit(HANG * 10)
+}
+
 /// An administrator's PC: Windows on an NVMe drive, D: on a hard disk; BitLocker on for C:.
 fn encrypted_pc() -> Fake {
     let f = Fake::new();
@@ -2840,7 +2860,7 @@ const ON: &str = "on, fully encrypted, XTS-AES 128";
 #[test]
 fn bitlocker_is_asked_once_a_visit_and_written_down() {
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     for t in [0, 1, 31, 62] {
         let s = settle(&mut r, Duration::from_secs(t), None);
         assert_eq!(bitlocker(&s, "Volume C:"), ON);
@@ -2867,7 +2887,7 @@ fn bitlocker_is_asked_once_a_visit_and_written_down() {
 fn bitlocker_is_never_asked_beside_another_question() {
     let f = encrypted_pc();
     f.with(|w| w.slow = true);
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     for t in 0..40 {
         settle(&mut r, Duration::from_secs(t), Some(&[Activity::default()]));
     }
@@ -2881,7 +2901,7 @@ fn nothing_is_asked_while_bitlocker_is_out() {
     let f = encrypted_pc();
     f.with(|w| w.bitlocker_hangs = true);
     // However long the machine stops, it isn't late.
-    let mut r = Reader::new(f.clone(), Distrust::with_limit(HANG * 10));
+    let mut r = Reader::new(f.clone(), patient());
     sample_until(&mut r, Duration::ZERO, "the question", |_| {
         f.count("bitlocker") == 1
     });
@@ -2901,11 +2921,12 @@ fn nothing_is_asked_while_bitlocker_is_out() {
 fn bitlocker_that_doesnt_come_back_is_a_failure() {
     let f = encrypted_pc();
     f.with(|w| w.bitlocker_hangs = true);
-    let distrust = Distrust::default();
+    let distrust = patient();
     let mut r = Reader::new(f.clone(), distrust.clone());
     sample_until(&mut r, Duration::ZERO, "the question", |_| {
         f.count("bitlocker") == 1
     });
+    r.sample(Duration::ZERO, Depth::Page);
     let s = r.sample(Duration::from_secs(11), Depth::Page);
     assert_eq!(bitlocker(&s, "Volume C:"), "didn't answer in time");
     f.with(|w| w.bitlocker_hangs = false);
@@ -2918,7 +2939,7 @@ fn bitlocker_that_doesnt_come_back_is_a_failure() {
     // Windows' own time limit says the same.
     let f = encrypted_pc();
     f.with(|w| w.bitlocker = Err(WmiError::TimedOut));
-    let distrust = Distrust::default();
+    let distrust = patient();
     let s = settle(
         &mut Reader::new(f.clone(), distrust.clone()),
         Duration::ZERO,
@@ -2939,7 +2960,7 @@ const OWN: &str = "not asked: only internal SATA and NVMe drives are, others may
 /// What each row says, and that nothing was asked.
 #[track_caller]
 fn left_alone(f: &Fake, rows: &[(&str, &str)]) {
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     for t in [0, 1, 31, 62] {
         let s = settle(&mut r, Duration::from_secs(t), None);
         for (volume, why) in rows {
@@ -3005,7 +3026,7 @@ fn bitlocker_isnt_asked_while_a_usb_drive_is_there() {
 #[test]
 fn bitlocker_isnt_asked_on_a_visit_with_a_new_usb_drive() {
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     settle(&mut r, Duration::ZERO, None);
     f.drive(
         2,
@@ -3038,7 +3059,7 @@ fn plug_in_usb(f: &Fake, volume: bool) {
 fn bitlocker_isnt_asked_when_a_usb_drive_came_since_the_last_list() {
     for volume in [false, true] {
         let f = encrypted_pc();
-        let mut r = Reader::new(f.clone(), Distrust::default());
+        let mut r = Reader::new(f.clone(), patient());
         letters(&mut r, 0);
         plug_in_usb(&f, volume);
         for t in [3, 4] {
@@ -3057,7 +3078,7 @@ fn bitlocker_isnt_asked_when_a_usb_drive_came_since_the_last_list() {
 #[test]
 fn bitlocker_waits_for_a_volume_that_came_since_the_last_list() {
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     letters(&mut r, 0);
     f.volume("n", &[r"N:\"], &[(1, 1 << 20, GB)]);
     let s = settle(&mut r, Duration::from_secs(3), None);
@@ -3072,7 +3093,7 @@ fn bitlocker_waits_for_a_volume_that_came_since_the_last_list() {
 #[test]
 fn bitlocker_isnt_asked_while_a_list_hangs() {
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     letters(&mut r, 0);
     plug_in_usb(&f, true);
     f.with(|w| w.list_hangs = true);
@@ -3097,10 +3118,11 @@ fn bitlocker_isnt_asked_while_a_list_hangs() {
 fn bitlocker_isnt_asked_after_a_look_at_the_list_that_hung() {
     for old in [false, true] {
         let f = encrypted_pc();
-        let distrust = Distrust::with_limit(HANG * 10);
+        let distrust = patient();
         let mut r = Reader::new(f.clone(), distrust.clone());
         letters(&mut r, 0);
         f.with(|w| (w.list_hangs, w.list_is_old) = (true, old));
+        r.distrust = distrust.with(LIMIT);
         let lists = f.lists();
         sample_until(&mut r, Duration::from_secs(3), "the look", |_| {
             f.lists() > lists
@@ -3114,11 +3136,12 @@ fn bitlocker_isnt_asked_after_a_look_at_the_list_that_hung() {
         // Too late from here on.
         let late = distrust.with(Duration::ZERO);
         assert!(!late.any_failed(), "a list is no drive's failure");
+        assert!(!late.any_out() && !late.asking_all(), "the page goes on");
         let s = r.sample(Duration::from_secs(4) + LIMIT, Depth::Page);
         assert_eq!(bitlocker(&s, "Volume C:"), "didn't answer in time");
         assert!(!distrust.any_failed(), "a list is no drive's failure");
         // What it says at last is from before; it took too long to be believed.
-        std::thread::sleep(SOON);
+        std::thread::sleep(SLOW);
         f.with(|w| w.list_hangs = false);
         settle(&mut r, Duration::from_secs(20), None);
         let s = settle(&mut r, Duration::from_secs(26), None);
@@ -3132,7 +3155,7 @@ fn bitlocker_isnt_asked_after_a_look_at_the_list_that_hung() {
 #[test]
 fn bitlocker_isnt_asked_beside_what_a_hung_look_let_through() {
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::with_limit(HANG * 10));
+    let mut r = Reader::new(f.clone(), patient());
     settle(&mut r, Duration::ZERO, None);
     assert_eq!(f.count("bitlocker"), 1);
     letters(&mut r, 1);
@@ -3157,11 +3180,129 @@ fn bitlocker_isnt_asked_beside_what_a_hung_look_let_through() {
     }
 }
 
+/// A drive that failed while the look was out: BitLocker isn't asked after it.
+#[test]
+fn bitlocker_isnt_asked_when_a_drive_failed_during_the_look() {
+    let f = encrypted_pc();
+    let mut r = Reader::new(f.clone(), patient());
+    letters(&mut r, 0);
+    look_hangs(&f, &mut r, 3);
+    // As another page's reader writes it down.
+    r.distrust.add(&["disk1".into()]);
+    f.with(|w| w.list_hangs = false);
+    let s = settle(&mut r, Duration::from_secs(4), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), FAILED);
+    assert_eq!(f.count("bitlocker"), 0);
+}
+
+/// Opens the page at `t`, where the look at the lists hangs.
+#[track_caller]
+fn look_hangs(f: &Fake, r: &mut Reader<Fake>, t: u64) {
+    f.with(|w| w.list_hangs = true);
+    let lists = f.lists();
+    sample_until(r, Duration::from_secs(t), "the look", |_| f.lists() > lists);
+}
+
+/// A look that hung for longer than a question may: the question after it has its own time.
+#[test]
+fn bitlockers_time_starts_with_the_question() {
+    let f = encrypted_pc();
+    f.with(|w| w.bitlocker_hangs = true);
+    let mut r = Reader::new(f.clone(), patient());
+    letters(&mut r, 0);
+    look_hangs(&f, &mut r, 2);
+    // Late already, and the page says so.
+    let asked = Duration::from_secs(2) + LIMIT;
+    let s = r.sample(asked, Depth::Page);
+    assert_eq!(bitlocker(&s, "Volume C:"), "didn't answer in time");
+    f.with(|w| w.list_hangs = false);
+    sample_until(&mut r, asked, "the question", |_| f.count("bitlocker") == 1);
+    for (after, why) in [
+        (0, "reading..."),
+        (9, "reading..."),
+        (11, "didn't answer in time"),
+    ] {
+        let s = r.sample(asked + Duration::from_secs(after), Depth::Page);
+        assert_eq!(bitlocker(&s, "Volume C:"), why, "{after} s");
+        assert_eq!(r.distrust.any_failed(), after > 10, "{after} s");
+    }
+    f.with(|w| w.bitlocker_hangs = false);
+}
+
+/// A look that was late even by a question's limit is forgotten: BitLocker is asked after it, the
+/// counters go on, and nothing counts as failed.
+#[test]
+fn bitlocker_is_asked_after_a_late_look() {
+    let f = encrypted_pc();
+    let mut r = Reader::new(f.clone(), patient());
+    letters(&mut r, 0);
+    // Late from its first moment.
+    let late = r.distrust.with(Duration::ZERO).take(vec![LOOK.into()], 0);
+    assert!(late.is_some());
+    drop(late);
+    assert!(!r.distrust.any_failed());
+    let s = settle(&mut r, Duration::from_secs(1), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!((f.count("bitlocker"), f.count("counters")), (1, 1));
+}
+
+/// Longer than the look may take: half a second, as it is without a test's patience.
+const SLOW: Duration = Duration::from_millis(600);
+
+/// A PC whose lists always take long: the row says so, and it is tried again now and then.
+#[test]
+fn bitlocker_isnt_asked_where_lists_are_slow() {
+    let slow = "not asked: Windows is slow to list the drives";
+    let f = encrypted_pc();
+    f.with(|w| w.list_takes = SLOW);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    let s = settle(&mut r, Duration::ZERO, None);
+    assert_eq!(bitlocker(&s, "Volume C:"), slow);
+    assert_eq!(f.lists(), 2);
+    let s = settle(&mut r, Duration::from_secs(6), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), slow);
+    assert_eq!(f.lists(), 3, "no other look yet");
+    assert_eq!(f.count("bitlocker"), 0);
+    f.with(|w| w.list_takes = Duration::ZERO);
+    r.distrust = r.distrust.with(HANG * 10);
+    let s = settle(&mut r, Duration::from_secs(36), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+}
+
+/// Connecting to Windows' service asks no drive, so none is to blame when it doesn't answer.
+#[test]
+fn bitlockers_service_that_doesnt_answer_is_no_drives_failure() {
+    let f = encrypted_pc();
+    f.with(|w| w.connect_error = Some(WmiError::TimedOut));
+    let mut r = Reader::new(f.clone(), patient());
+    let s = settle(&mut r, Duration::ZERO, None);
+    assert_eq!(bitlocker(&s, "Volume C:"), "didn't answer in time");
+    assert_eq!(f.count("bitlocker"), 0);
+    assert!(!r.distrust.any_failed());
+}
+
+/// The page is closed while the look is out: nobody waits for the answer, so it isn't asked.
+#[test]
+fn bitlocker_isnt_asked_once_the_page_is_closed() {
+    let f = encrypted_pc();
+    let mut r = Reader::new(f.clone(), patient());
+    letters(&mut r, 0);
+    look_hangs(&f, &mut r, 2);
+    let distrust = r.distrust.clone();
+    drop(r);
+    f.with(|w| w.list_hangs = false);
+    until("its end", || {
+        !distrust.asking_bitlocker() && distrust.take(vec![LOOK.into()], 0).is_some()
+    });
+    assert_eq!(f.count("bitlocker"), 0);
+    assert!(!distrust.any_failed());
+}
+
 /// Nor when that look fails: what is there isn't known then.
 #[test]
 fn bitlocker_isnt_asked_when_the_look_at_the_list_fails() {
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     letters(&mut r, 0);
     let disks = f.0.lock().unwrap().disks.take();
     let s = settle(&mut r, Duration::from_secs(3), None);
@@ -3195,7 +3336,7 @@ fn bitlocker_waits_for_a_sleeping_drive() {
         w.asleep.insert("disk1".into());
     });
     let own = "the drive is asleep, and isn't woken to read this";
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     for t in [0, 1, 31, 62] {
         let s = settle(&mut r, Duration::from_secs(t), None);
         assert_eq!(bitlocker(&s, "Volume C:"), ASLEEP);
@@ -3221,7 +3362,7 @@ fn bitlocker_waits_until_a_drive_that_slept_was_read() {
         w.volumes.truncate(1);
         w.asleep.insert("disk1".into());
     });
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     settle(&mut r, Duration::ZERO, None);
     f.with(|w| {
         w.elevated = true;
@@ -3244,7 +3385,7 @@ fn bitlocker_waits_until_a_drive_that_slept_was_read() {
 fn bitlocker_waits_until_a_volume_that_slept_was_read() {
     let f = encrypted_pc();
     f.with(|w| w.elevated = false);
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     settle(&mut r, Duration::ZERO, None);
     f.with(|w| {
         w.asleep.insert("disk1".into());
@@ -3274,7 +3415,7 @@ fn bitlocker_waits_until_a_volume_that_slept_was_read() {
 fn bitlocker_waits_for_a_drive_that_hasnt_answered() {
     let f = encrypted_pc();
     f.with(|w| w.hangs = Some(("disk1".into(), DEVICE)));
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     sample_until(&mut r, Duration::ZERO, "the question", |_| {
         !f.sent(1).is_empty()
     });
@@ -3297,7 +3438,7 @@ fn bitlocker_looks_whether_every_drive_is_awake_right_before() {
     let f = encrypted_pc();
     f.volume("r", &[], &[(0, 401 * GB, GB)]);
     f.with(|w| w.volumes[2].device.mounted = false);
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     settle(&mut r, Duration::ZERO, None);
     settle(&mut r, Duration::from_secs(31), None);
     // What held it back goes, but now a drive sleeps.
@@ -3329,7 +3470,7 @@ fn bitlocker_isnt_asked_once_a_drive_failed() {
     left_alone(&f, &[("Volume C:", FAILED), ("Volume D:", FAILED)]);
     // It fails after the answer came: known to be D:'s drive by then.
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     settle(&mut r, Duration::ZERO, None);
     f.with(|w| {
         w.answers.insert(("disk1".into(), Ask::Number), Err(1117));
@@ -3375,7 +3516,7 @@ fn bitlocker_isnt_asked_when_the_lists_are_cut() {
     for n in 2..MAX_DRIVES as u32 {
         f.drive(n, nvme(500 * GB));
     }
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     settle(&mut r, Duration::ZERO, None);
     assert_eq!(f.count("bitlocker"), 1, "as many as are read");
     let usb = descriptor_bytes(7, false, ["", "ACME HUB", "1", "X"]);
@@ -3393,7 +3534,7 @@ fn bitlocker_isnt_asked_when_the_lists_are_cut() {
 /// #170: one that was only unplugged doesn't count, once it is off the list.
 #[test]
 fn bitlocker_is_asked_after_a_drive_was_only_unplugged() {
-    let distrust = Distrust::default();
+    let distrust = patient();
     let (f, mut r) = unplugged_while_asked(&distrust, 433, Ask::Number);
     unlist(&f, "disk1");
     f.with(|w| {
@@ -3423,7 +3564,7 @@ fn bitlocker_is_asked_after_a_drive_was_only_unplugged() {
 /// The list that would tell whether the unplugged drive is back doesn't come.
 #[test]
 fn bitlocker_waits_for_the_list_after_a_drive_was_unplugged() {
-    let distrust = Distrust::default();
+    let distrust = patient();
     let (f, mut r) = unplugged_while_asked(&distrust, 433, Ask::Number);
     unlist(&f, "disk1");
     f.with(|w| {
@@ -3457,7 +3598,7 @@ fn bitlockers_other_answers_say_why() {
     ] {
         let f = encrypted_pc();
         f.with(|w| w.bitlocker = answer);
-        let distrust = Distrust::default();
+        let distrust = patient();
         let mut r = Reader::new(f.clone(), distrust.clone());
         for t in [0, 31] {
             let s = settle(&mut r, Duration::from_secs(t), None);
@@ -3472,7 +3613,7 @@ fn bitlockers_other_answers_say_why() {
 #[test]
 fn the_summary_never_asks_for_bitlocker() {
     let f = encrypted_pc();
-    let mut r = Reader::new(f.clone(), Distrust::default());
+    let mut r = Reader::new(f.clone(), patient());
     for t in [0, 1, 31, 62] {
         letters(&mut r, t);
     }
