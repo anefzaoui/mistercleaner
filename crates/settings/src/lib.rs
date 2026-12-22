@@ -31,8 +31,8 @@
 //! store, never a second launch or a helper process, and a copy that runs without single instance
 //! must not save.
 //!
-//! Still to come: sweeping the staging files a killed write leaves (`.settings.json.<pid>-<n>.
-//! craft_tmp`) at start, and keeping every cleaner off Mister Cleaner's own files
+//! The staging files a killed write leaves (`.settings.json.<pid>-<n>.craft_tmp`) are swept by the
+//! app at start, and its own files kept from every cleaner
 //! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)).
 
 mod file;
