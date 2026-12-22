@@ -603,3 +603,37 @@ fn before_its_reader_answers_the_motherboard_page_says_why() {
         }
     }
 }
+
+/// The slots sort by their width and place, the PCI devices by their place and link, as numbers.
+#[test]
+fn slots_and_devices_have_numbers_to_sort_by() {
+    let p = board::page(&facts());
+    crate::tests_sort::number_columns_have_their_numbers(&p);
+    let tables = |title: &str| -> Vec<Table> {
+        let s = p.sections.iter().find(|s| s.title == title).unwrap();
+        s.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Table(t) => Some(t.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let slots = &tables("Expansion slots")[0];
+    assert_eq!(slots.sort_key(0, 2), Some(1016.0), "x16");
+    assert!(slots.sort_key(0, 5).is_some());
+    assert_eq!(slots.sort_key(1, 5), None, "no address");
+    let pci = tables("PCI devices");
+    let by_name = |n: &str| pci[0].rows.iter().position(|r| r[0].contains(n)).unwrap();
+    let (gpu, lpc, host) = (by_name("RTX"), by_name("LPC"), by_name("Host"));
+    for (t, c) in [(&pci[0], 2), (&pci[1], 0)] {
+        assert!(t.sort_key(host, c) < t.sort_key(lpc, c));
+        assert!(t.sort_key(lpc, c) < t.sort_key(gpu, c));
+    }
+    assert!(pci[1].sort_key(gpu, 2).is_some());
+    assert_eq!(
+        pci[1].sort_key(lpc, 2),
+        None,
+        "built in: no link of its own"
+    );
+}

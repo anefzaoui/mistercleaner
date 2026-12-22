@@ -629,6 +629,7 @@ fn the_cpu_page_shows_every_part_of_the_processor() {
         t.rows[1],
         ["1", "Efficient", "3.30 GHz", "x33.0", "16", "2", "0"]
     );
+    crate::tests_sort::number_columns_have_their_numbers(&p);
     // Numbers to sort by: the core, its clock in MHz and multiplier, its efficiency class;
     // none for text.
     assert_eq!(t.sort_key(0, 0), Some(0.0));

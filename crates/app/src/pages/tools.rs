@@ -52,7 +52,9 @@ pub fn tools_page(ui: &mut Ui, r: Rect, pg: Page, st: &mut ListState) {
         w::list_header_back(ui, hdr);
         let columns: Vec<list::Column> = w::list_header_cells(hdr, cols)
             .into_iter()
-            .map(|rect| list::Column {
+            .zip(cols)
+            .map(|(rect, &(title, _))| list::Column {
+                title,
                 rect,
                 sortable: true,
             })
