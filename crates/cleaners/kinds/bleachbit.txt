@@ -332,7 +332,7 @@ history = loses: The list of what Microsoft Defender found and did goes.
 temp = safe
 quarantine = not offered: files Microsoft Defender locked away: one caught by mistake could never be restored.
 backup = not offered: Microsoft Defender's last working virus definitions, its way back from a bad update.
-logs = safe
+logs = loses: The record of what Microsoft Defender found and did goes.
 
 [bleachbit/windows_explorer]
 mru = loses: Windows forgets the programs, folders and files you used last in its dialogs and Start menu.
