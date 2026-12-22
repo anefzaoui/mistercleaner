@@ -1148,6 +1148,56 @@ mod tests {
         );
     }
 
+    /// The results say which folders of the account weren't looked at, inside the panel, and the
+    /// table starts below that; without any, nothing moves.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_say_which_folders_were_left_out() {
+        let ctx = egui::Context::default();
+        let mut tops = Vec::new();
+        for folders in [
+            vec![],
+            vec!["Temp"],
+            vec![
+                r"AppData\Roaming",
+                r"AppData\Local",
+                "Temp",
+                "Documents",
+                "Pictures",
+            ],
+        ] {
+            let mut st = analyzed();
+            let text = left_out_text(&folders);
+            if let Run::Done(report) = &mut st.custom.run {
+                report.left_out = folders.clone();
+            }
+            frame(&ctx, &mut st, Vec::new());
+            let drawn = text::take_drawn();
+            let at = |s: &str| drawn.iter().find(|d| d.text == s).expect("drawn").pos.y;
+            let (note, table) = (at(NOTHING_DELETED), at("Item"));
+            tops.push(table);
+            if folders.is_empty() {
+                continue;
+            }
+            let said: Vec<_> = drawn
+                .iter()
+                .filter(|d| d.pos.y > note && d.pos.y < table && d.pos.x >= PANEL_TEXT_X)
+                .collect();
+            let all: Vec<&str> = said.iter().map(|d| d.text.as_str()).collect();
+            // A line can end after a `\` as well as after a space.
+            assert_eq!(all.concat().replace(' ', ""), text.replace(' ', ""));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for d in &said {
+                    let right = d.pos.x + text::width(ui, &d.text, d.style);
+                    assert!(right < 998.0, "{d:?} ends at {right}");
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(tops[0], RES_HEAD_Y);
+        assert!(tops[0] < tops[1] && tops[1] <= tops[2], "{tops:?}");
+    }
+
     #[test]
     fn a_long_text_breaks_after_a_space_or_a_backslash() {
         let ten = |s: &str| s.chars().count() <= 10;
