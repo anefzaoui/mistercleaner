@@ -602,6 +602,7 @@ pub fn show(
             .is_some_and(|(_, end)| o.x > *end),
     };
     if !eaten
+        // An empty list has nothing to select: no box shows on it.
         && n > 0
         && st.menu.is_none()
         && resp.drag_started()
@@ -652,6 +653,7 @@ pub fn show(
                 let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
                 list.rows[lo..=hi]
                     .iter()
+            // The rows can go while the box is dragged (a list filled anew): `n` again.
                     .copied()
                     .filter(|id| m.ends.get(id).is_none_or(|end| left <= *end))
                     .collect()
