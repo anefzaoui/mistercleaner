@@ -12,3 +12,14 @@ use mcl_sysinfo::{Item, Page};
 
 use super::{HotKind, Layout, fold_key};
 use crate::list;
+
+/// What a stop is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    /// The section's heading.
+    Head,
+    /// A row or a chip list (item `i`).
+    Fact { i: usize },
+    /// Row `r` of table `i`, as shown: 0 is its headers.
+    Row { i: usize, r: usize },
+}
