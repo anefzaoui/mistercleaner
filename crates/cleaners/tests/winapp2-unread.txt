@@ -355,7 +355,6 @@ AnvSoft Syncios YouTube Video Downloader
 AnvSoft Syncios iOS Eraser Pro
 Any.do
 AnyBurn
-AnyDesk
 AnyMP4 DVD Ripper
 AnywaySoft Any VPN
 ApexDC++
@@ -572,7 +571,6 @@ BitTorrent
 BitTorrent Incomplete Downloads
 Bitcoin
 Bitdefender
-Bitwarden
 BlackBeltPrivacy DarkNet
 BlackBerry Desktop
 Blade Symphony
@@ -1057,7 +1055,6 @@ Dimension 4
 Directory Lister
 Directory Opus
 Disco Elysium
-Discord
 Dishonored
 Disk Space Fan
 DiskBoss
@@ -1264,8 +1261,6 @@ FINAM Forex Terminal
 FLEXnet
 FRSFileMgr
 FTL: Faster Than Light
-Facebook
-Facebook Messenger
 Faceprov
 Factorio
 Fallout Shelter
@@ -1286,7 +1281,6 @@ FileCleaner
 FileLocator Pro
 FileMind QuickFix
 FileSearchEX
-FileZilla
 Final Factory
 Find Junk Files
 Finders Keepers
@@ -1348,7 +1342,6 @@ Fractal: Make Blooms Not War
 Franzis CutOut
 Fre:ac
 Free Blu-ray Ripper
-Free Download Manager
 Free Editor
 Free Hex Editor
 Free Image Editor
@@ -1458,12 +1451,9 @@ Going Under
 GoldenCheetah
 GoodSync
 Goodix Fingerprint Driver
-Google App
 Google Apps Sync
 Google Chrome Storage Quota Manager
 Google Earth
-Google Quick Share
-Google Updater
 Gothic 3
 GradeKeeper
 Grand Theft Auto
@@ -1701,7 +1691,6 @@ Just Manager
 K-Lite Codec Pack
 KDE
 KMS Emulator
-Kakao Talk
 Kalypso Launcher
 Kamo
 KarenWare Hasher
@@ -1736,11 +1725,9 @@ LEGO Universe
 LG ODD Auto Firmware Update
 LG PC Suite
 LG Software Innovations 1Click DVD Copy Pro
-LINE Messenger
 LINE Messenger Plugin
 Lantern
 Last.FM
-LastPass
 Launchy
 Lavender's Botanicals
 Layers of Fear
@@ -1826,7 +1813,6 @@ MAL Updater
 MATLAB
 MAXQDA Reader
 MBBSoftware Audio Control
-MEGAsync
 MEmu Android Emulator
 MKJogo MKLOL
 MKS_Vir Skaner Online
@@ -2139,7 +2125,6 @@ Neverwinter
 New Yankee in Santa's Service
 Newsleecher
 NextSecurity GetKey
-Nextcloud
 Nextup TextAloud
 Nexus Mod Manager
 Nexus Mods App
@@ -2156,7 +2141,6 @@ NoBot
 NodeSoft FileVer
 Noise Blocker
 Noise Engineering
-NordVPN
 Norman Malware Cleaner
 Norman Security Suite
 Norton
@@ -2240,7 +2224,6 @@ OpenDNS Updater
 OpenFire
 OpenRA
 OpenRGB
-OpenVPN
 Opera GX Storage Quota Manager
 Opera Storage Quota Manager
 OptimumLink
@@ -2330,7 +2313,6 @@ PicView
 PictoQuest
 PictureTrail Photo Editor
 Pictus
-Pidgin
 Pidgin Chat Logs
 Pinnacle Studio
 Pioneer Rekordbox
@@ -2385,9 +2367,7 @@ Programmer's Notepad
 Project64
 PropertyList Editor
 Proteus
-Proton Mail
 Proton Mail-bridge
-Proton VPN
 Psi
 Psi Chat Logs
 PunkBuster
@@ -2709,7 +2689,6 @@ Sigma Sync Data
 Sigma Telemetry
 Sigma Web Browsing History
 SignKorea
-Signal Messenger
 Silent Hunter III
 Silhouette Studio
 SimCity 4
@@ -2719,7 +2698,6 @@ Sins of a Solar Empire Rebellion
 SketchUp Make
 Sky Go
 Skyrim Script Extender
-Slack
 Sleeping Dogs
 Sleipnir Autofill Data & Search Engine Preferences
 Sleipnir Autoplay Preferences
@@ -2892,7 +2870,6 @@ SyncBackFree
 SyncTrayzor
 Synchronize It!
 Syncovery
-Syncthing
 Synergy
 Synthesia
 SysTools AD Browser
@@ -2926,12 +2903,10 @@ Team Fortress 2
 TeamLink
 TeamSpeak 3
 TeamSpeak 3 Chats
-TeamViewer
 TechSmith DubIt
 Technic Launcher Backups
 Teeworlds
 Teeworlds Downloads/Maps
-Telegram Desktop
 Tencent AndroidServer
 Tencent QQ
 Tencent WeChat
@@ -3168,7 +3143,6 @@ Vivaldi Storage Quota Manager
 Vizzed Retro Game Room
 Vodafone
 VoiCenter
-VoipBuster
 Volkswagen DiscoverCare
 Vortex
 VueScan
@@ -3226,7 +3200,6 @@ West of Loathing
 Western Digital Dashboard
 Western Digital SmartWare
 WhatPulse
-WhatsApp
 Who Pressed Mute On Uncle Marcus
 Who's On My WiFi
 Whoer VPN
@@ -3238,7 +3211,6 @@ WinAce
 WinCHM
 WinDjView
 WinGate Proxy Server
-WinHTTrack
 WinHasher
 WinImage
 WinMount
@@ -3281,7 +3253,6 @@ Windows Start Menu
 Windows System Assessment Tool
 Windows Voice Recorder
 Windows Widgets
-Windscribe VPN
 Winemaker Extraordinaire
 Winget-AutoUpdate
 Winsome Technologies File Renamer
@@ -3294,7 +3265,6 @@ Winsome Technologies PDF to Image Converter
 Winsome Technologies Stamp And Number Pro
 Winsome Technologies TIFF PDF Counter
 Winsome Technologies TIFF Splitter
-Wire
 Wirecast
 Wireshark
 Wise Care 365
@@ -3393,7 +3363,6 @@ cFosSpeed
 dBpoweramp
 dupeGuru
 dvdcss
-eM Client
 eMule
 eSignaDesktop
 eSobi
@@ -3437,7 +3406,6 @@ osu!
 phase-6
 priPrinter
 privacy.sexy
-qBittorrent
 qutIM
 qutIM Chat History
 rocksdanister Lively Wallpaper
