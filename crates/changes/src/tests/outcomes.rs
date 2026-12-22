@@ -554,3 +554,23 @@ fn a_start_deletes_only_the_very_file_that_was_confirmed() {
         .expect("purge");
     assert_eq!((purge.purged, purge.kept), (vec![], vec![(1, 1)]));
 }
+
+/// One that can't be deleted from the holding area isn't said to be, and a purge tries again.
+#[test]
+fn what_couldnt_be_deleted_at_once_is_said() {
+    let env = Env::new();
+    let files = junk(&env, 2);
+    let mut engine = env.open();
+    env.fake.fail(Op::DeleteTree, 0, denied());
+    let preview = engine
+        .preview("Test", files)
+        .made_by(BatchKind::Clean)
+        .deleting_at_once();
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!((report.done, report.deleted), (vec![1, 2], vec![2]));
+    env.fake.advance(DAY);
+    let purge = engine
+        .purge(BatchKind::Clean, env.fake.now())
+        .expect("purge");
+    assert_eq!(purge.purged, vec![(1, 1)]);
+}
