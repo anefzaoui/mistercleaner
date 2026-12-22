@@ -260,9 +260,11 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
         }
         None => T::default(),
     };
-    if let Source::Partly { path, why } = &report.source {
+    if matches!(report.source, Source::Partly { .. }) {
         report.read_only = true;
-        tracing::warn!("settings: {}", why.notice(path));
+    }
+    if let Some(words) = report.notice(p) {
+        tracing::warn!("settings: {words}");
     }
     (value, Loaded { report, remembered })
 }

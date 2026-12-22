@@ -169,6 +169,45 @@ pub struct LoadReport {
     pub first_start: bool,
 }
 
+impl LoadReport {
+    /// What the person is told about the file at `path` as it was found, in plain words: read
+    /// only in part, not saved in this run, or damaged and set aside. `None` when all is well.
+    pub fn notice(&self, path: &Path) -> Option<String> {
+        let used = match self.source {
+            Source::Backup(_) => "An earlier copy of them is used",
+            _ => "The defaults are used",
+        };
+        let mut said = Vec::new();
+        if let Some(first) = self.set_aside.first() {
+            let more = match self.set_aside.len() - 1 {
+                0 => String::new(),
+                n => format!(" ({n} more beside it)"),
+            };
+            let used = match self.source {
+                Source::Partly { .. } => String::new(),
+                _ => format!(" {used}."),
+            };
+            said.push(format!(
+                "Mister Cleaner's settings file, or a copy of it, was damaged and couldn't be \
+                 used.{used} The damaged one is kept as {}{more}.",
+                first.display()
+            ));
+        }
+        match &self.source {
+            Source::Partly { path, why } => said.push(why.notice(path)),
+            _ if self.read_only => said.push(format!(
+                "The settings in {}, or an earlier copy of them, couldn't be read: another \
+                 program may have the file open. {used} and the files stay as they are, but \
+                 changes to the settings aren't kept for now. To try again, close Mister Cleaner \
+                 and start it again.",
+                path.display()
+            )),
+            _ => {}
+        }
+        (!said.is_empty()).then(|| said.join(" "))
+    }
+}
+
 /// A [`Document`] and its file: read once at [`Store::open`], each change handed to a writer
 /// thread.
 ///
