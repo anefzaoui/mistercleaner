@@ -219,6 +219,18 @@ pub fn snapshot() -> Snapshot {
             Why::NoMedia,
         )
     };
+    // Asleep since before it was first asked: its letter says why there is no value.
+    let backup = DriveFacts {
+        quiet: Some(Why::Asleep),
+        ..blank(
+            3,
+            descriptor(bus::USB, "Sample Backup Disk", false),
+            Why::Asleep,
+        )
+    };
+    let mut asleep = volume(5, &[r"G:\"], "", &[(3, MIB, 2000 * GB)], 0);
+    asleep.asleep = true;
+    (asleep.info, asleep.space) = (Err(Why::Asleep), Err(Why::Asleep));
     let idle = |disk| work(disk, 0.0, 0.0, 0.0);
     let drive = |device, facts: DriveFacts, temperature, activity| Drive {
         device,
@@ -262,6 +274,12 @@ pub fn snapshot() -> Snapshot {
                 Err(Why::NoMedia),
                 idle(2),
             ),
+            drive(
+                device(3, "USB Attached SCSI (UAS) Mass Storage Device"),
+                backup,
+                Err(Why::Asleep),
+                idle(3),
+            ),
         ]),
         volumes: Ok(vec![
             volume(1, &[r"C:\"], "Windows", &[(0, start, system)], 412 * GB),
@@ -273,6 +291,7 @@ pub fn snapshot() -> Snapshot {
                 640 * GB,
             ),
             card,
+            asleep,
         ]),
     }
 }
