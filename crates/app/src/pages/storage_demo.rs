@@ -52,6 +52,7 @@ fn bitlocker_states() -> Vec<Volume> {
         Err(Why::AllNotAsked),
         Err(Why::AllAsleep),
         Err(Why::AllNotOpen),
+        Err(Why::SlowList),
         Err(Why::Missing),
         Err(Why::LeftOut),
         Err(Why::Refused),
