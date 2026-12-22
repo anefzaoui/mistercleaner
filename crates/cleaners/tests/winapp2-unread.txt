@@ -559,7 +559,6 @@ Batman: Arkham Asylum
 Batman: Arkham City
 Batman: Arkham Origins
 Battle Islands
-Battle.net
 BeamNG.drive
 Beckhoff TwinCat
 Behringer SYNTHTRIBE
@@ -944,7 +943,6 @@ Crysis
 Cult of the Lamb
 Cultist Simulator
 CurrencyManage
-CurseForge
 CursorArts
 CursorFX
 CustomFolder
@@ -1140,7 +1138,6 @@ Dyn Updater
 Dynalist Obsidian
 Dynamo
 EA App
-EA App Game Installers
 EA Games Battlefield 2042
 EA Games Battlefield 2042 Screenshots
 EA Games Battlefield 5
@@ -1211,7 +1208,6 @@ Endless Space
 EnhanceMy XP/Vista/Se7en/8
 Enhanso
 Enpass
-Epic Games Launcher
 Epic Privacy Browser Autofill Data & Search Engine Preferences
 Epic Privacy Browser Autoplay Preferences
 Epic Privacy Browser Bookmark Backups
@@ -1262,7 +1258,6 @@ Exportizer
 Express Photo Digital
 F-Secure
 F-Secure Password Manager
-FACEIT Client
 FAR Manager
 FBReader
 FCleaner
@@ -1384,7 +1379,6 @@ GIGABYTE ControlCenter
 GIGABYTE EasyTune6
 GMote
 GNU
-GOG Galaxy
 GRIME
 GS RichCopy 360
 GSpot
@@ -1400,7 +1394,6 @@ GameRanger
 GameSave Manager
 Gardens Inc. 2: The Road to Fame
 Gardenscapes
-Garena
 Garmin Express
 Garmin MapSource
 GarrysMod
@@ -1544,7 +1537,6 @@ Helium Web Browsing History
 Heroes of Hammerwatch
 Heroes of a Broken Land
 Heroes of the Storm
-Heroic Games Launcher
 Hex Editor Neo
 Hex Workshop Hex Editor
 Hi-Rez Studios
@@ -1567,7 +1559,6 @@ Huawei
 Huawei Hisuite
 Hue Sync
 Hulubulu Advanced Renamer
-Humble App
 Huru Beach Party
 HxD Hexeditor
 HyperSnap
@@ -1754,7 +1745,6 @@ LG Software Innovations 1Click DVD Copy Pro
 LINE Messenger
 LINE Messenger Plugin
 Lantern
-Larian Launcher
 Last.FM
 LastPass
 Launchy
@@ -1767,7 +1757,6 @@ Leapfrog Connect
 Leawo Blu-ray Ripper
 Leawo Prof. Media
 Leawo Video Converter
-Legacy Games Launcher
 Legends of Amberland
 LeiaSR SDK
 Leica Cyclone
@@ -2011,7 +2000,6 @@ MindGems Fast Duplicate File Finder
 MindGems Folder Size
 MindGems Visual Similarity Duplicate Image Finder
 MindManager
-Minecraft
 MiniTool Partition Wizard
 MiniTool ShadowMaker
 Miranda IM Chat Logs
@@ -2161,7 +2149,6 @@ NetworkActiv AUTAPF
 Neverwinter
 New Yankee in Santa's Service
 Newsleecher
-Nexon Launcher
 NextSecurity GetKey
 Nextcloud
 Nextup TextAloud
@@ -2370,7 +2357,6 @@ Planet Horse
 Planets Under Attack
 Plantronics Spokes
 Plants vs. Zombies
-Plarium Play
 PlayFirst Games
 Plex Media Server
 PlumChoice Quick Connect
@@ -2531,8 +2517,6 @@ Riding Star 3
 Rift of the NecroDancer
 RimWorld
 Ring Central
-Riot Client
-Riot Vanguard
 Rise Of Legends
 Rise of Nations
 Rise of the Tomb Raider
@@ -2548,7 +2532,6 @@ Roccat Swarm
 Rochard
 Rock of Ages
 Rocket League
-Rockstar Games Launcher
 Roland Cloud Manager
 RollBack Rx
 Romain Petges Attribute Changer
@@ -2869,9 +2852,7 @@ Stardock Start11
 Start Menu Reviver
 Startup Panic
 Staxel
-Steam
 Steam Games
-Steam Packages
 SteamWorld Dig
 SteamWorld Dig 2
 Steed
@@ -2969,7 +2950,6 @@ TeamSpeak 3
 TeamSpeak 3 Chats
 TeamViewer
 TechSmith DubIt
-Technic Launcher
 Technic Launcher Backups
 Teeworlds
 Teeworlds Downloads/Maps
@@ -3102,7 +3082,6 @@ Turnip Boy Commits Tax Evasion
 TweakNow PowerPack Backups
 Tweaking.com Windows Repair
 Twinkle Tray
-Twitch
 Twitter
 Two Worlds Epic Edition
 Tzip

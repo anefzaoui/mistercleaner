@@ -644,3 +644,27 @@ SMPlayer = loses: SMPlayer forgets where you were in each video and what you cho
 Spotify - Downloaded Songs = loses: Songs you downloaded for listening offline go.
 VLC Media Player = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Winamp Current Playlist = loses: The playlist that was playing goes.
+
+# Game launchers.
+[winapp2]
+FACEIT Client = safe
+Garena = safe
+GOG Galaxy = safe
+Larian Launcher = safe
+Plarium Play = safe
+Riot Vanguard = safe
+Rockstar Games Launcher = safe
+Steam Packages = safe
+Battle.net = loses: You may have to sign in to Battle.net again.
+CurseForge = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+EA App Game Installers = loses: A game not started since its installation may have to be installed again.
+Epic Games Launcher = loses: You may have to sign in to the launcher again.
+Heroic Games Launcher = loses: You may be signed out of the shops in the launcher.
+Humble App = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Legacy Games Launcher = loses: You are signed out of the launcher.
+Minecraft = loses: What was said in the game's chat and the commands you typed go, with logs and crash reports.
+Nexon Launcher = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
+Riot Client = loses: You are signed out of Riot's launcher.
+Steam = loses: You may have to sign in to Steam's web pages again, and its list of your music goes.
+Technic Launcher = loses: The games' logs go, and with them what was said in the chat.
+Twitch = loses: You are signed out of the Twitch app.
