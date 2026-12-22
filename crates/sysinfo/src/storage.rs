@@ -329,8 +329,8 @@ pub struct DiskDevice {
     /// The controller's PCI Express link, now and at most: speed code and lanes.
     pub link: Option<(u32, u32)>,
     pub link_max: Option<(u32, u32)>,
-    /// The instance ids of all it hangs on, from its controller up to the device tree's root
-    /// , or as far as they could be read.
+    /// The instance ids of all it hangs on, from its controller up to the device tree's root, or
+    /// as far as they could be read.
     pub ancestors: Vec<String>,
 }
 
