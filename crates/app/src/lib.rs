@@ -259,7 +259,7 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     let instance::Claim::Runs(instance) = instance::claim() else {
         return (Ok(()), None);
     };
-    let data = startup::begin(instance.alone());
+    let (data, _sweep) = startup::begin(instance.alone());
     // TODO(#16): shown in the window once settings land (startup::note_to_show).
     let _note = startup::note_to_show();
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).

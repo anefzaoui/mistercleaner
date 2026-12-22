@@ -4,6 +4,7 @@
 //! doesn't keep, and held for the run, #13).
 
 use std::sync::OnceLock;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// How long the end waits for the log's last lines (a disk that holds them longer loses them).
@@ -36,11 +37,12 @@ pub fn harden() {
 }
 
 /// What a run that keeps the window starts with: its log ([`begin_log`]), and the staging files of
-/// saves cut short removed ([`sweep_left_behind`]). Gives the data folder, for the rest of the start.
-pub fn begin(alone: Option<&str>) -> Option<std::path::PathBuf> {
+/// saves cut short removed ([`sweep_left_behind`]). Gives the data folder, for the rest of the
+/// start, and the sweep's thread: the app doesn't wait for it, a test does.
+pub fn begin(alone: Option<&str>) -> (Option<std::path::PathBuf>, Option<JoinHandle<()>>) {
     begin_log(alone);
-    sweep_left_behind();
-    mcl_ipc::data_dir()
+    let sweep = sweep_left_behind();
+    (mcl_ipc::data_dir(), sweep)
 }
 
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
@@ -191,10 +193,8 @@ pub fn log_elsewhere() -> Option<std::path::PathBuf> {
 
 /// Removes the staging files that saves cut short (a crash, a power cut) left in the data folder
 /// (#48), on a thread of its own: the window never waits for the disk.
-fn sweep_left_behind() {
-    let Some(data) = mcl_ipc::data_dir() else {
-        return;
-    };
+fn sweep_left_behind() -> Option<JoinHandle<()>> {
+    let data = mcl_ipc::data_dir()?;
     let spawned = std::thread::Builder::new()
         .name("mcl-sweep".into())
         .spawn(move || {
@@ -206,9 +206,11 @@ fn sweep_left_behind() {
                 Err(e) => tracing::warn!("staging files left behind weren't looked for: {e}"),
             }
         });
-    if let Err(e) = spawned {
-        tracing::warn!("staging files left behind weren't looked for: no thread ({e})");
-    }
+    spawned
+        .inspect_err(|e| {
+            tracing::warn!("staging files left behind weren't looked for: no thread ({e})");
+        })
+        .ok()
 }
 
 /// The staging files left behind in `data` and its crash reports' folder, the two folders saves
@@ -299,13 +301,15 @@ mod tests {
     use super::*;
 
     /// A start of the app up to its window, as a process of its own: the log and the data folder
-    /// are once per process. `data` is its `MCL_DATA_DIR`, `temp` its temporary folder.
+    /// are once per process. `data` is its `MCL_DATA_DIR`, `temp` its temporary folder. Gives where
+    /// its log went, as it said: [`IN_DATA`] or [`ELSEWHERE`], and the folder.
     #[cfg(windows)]
-    fn start_child(data: &std::path::Path, temp: &std::path::Path) {
+    fn start_child(data: &std::path::Path, temp: &std::path::Path) -> (String, String) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "startup::tests::a_start", "--ignored"])
+            .arg("--nocapture")
             .env("MCL_DATA_DIR", data)
             .env("TEMP", temp)
             .env("TMP", temp)
@@ -314,56 +318,67 @@ mod tests {
             .unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success(), "{said}");
-        assert!(said.contains("1 passed"), "{said}");
+        let went = [IN_DATA, ELSEWHERE].into_iter().find_map(|place| {
+            let (_, folder) = said.split_once(place)?;
+            Some((place.to_owned(), folder.lines().next()?.to_owned()))
+        });
+        went.unwrap_or_else(|| panic!("it didn't say where its log went: {said}"))
     }
 
-    /// [`start_child`]'s side: as `app()` begins, then until the sweep has had its time.
+    const IN_DATA: &str = "the log is in the data folder: ";
+    const ELSEWHERE: &str = "the log went elsewhere: ";
+
+    /// [`start_child`]'s side: as `app()` begins, until the sweep is done. It says where the log
+    /// went, and whoever started it says where it had to go.
     #[test]
     #[ignore = "the start's tests run it as a process of their own"]
     fn a_start() {
         harden();
-        match begin(None) {
-            Some(data) => {
-                let until = std::time::Instant::now() + Duration::from_secs(20);
-                while data.join(LEFT).exists() && std::time::Instant::now() < until {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                // The line comes after the file went.
-                while !std::fs::read_to_string(data.join(r"logs\mcl.log"))
-                    .is_ok_and(|log| log.contains("staging files"))
-                    && std::time::Instant::now() < until
-                {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            }
-            None => {
-                let log = log_elsewhere().expect("the log went elsewhere");
-                assert!(log.join(r"logs\mcl.log").is_file(), "{}", log.display());
+        let (data, sweep) = begin(None);
+        if let Some(sweep) = sweep {
+            sweep.join().unwrap();
+        }
+        match (log_elsewhere(), data) {
+            (Some(log), _) => {
                 let own = crate::cleaning::account::own_folders().unwrap();
                 assert!(own.paths().contains(&log), "{own:?}");
+                println!("{ELSEWHERE}{}", log.display());
             }
+            (None, Some(data)) => println!("{IN_DATA}{}", data.display()),
+            (None, None) => panic!("no data folder and no log"),
         }
         end();
     }
 
-    /// A staging file a save left behind.
-    const LEFT: &str = ".settings.json.4711-0.craft_tmp";
+    /// Whether both are the same folder, however each is written.
+    #[cfg(windows)]
+    fn same(a: &str, b: &std::path::Path) -> bool {
+        std::fs::canonicalize(a).unwrap() == std::fs::canonicalize(b).unwrap()
+    }
 
+    /// The data folder is made by a first start, as the app's own is: an elevated copy (CI's
+    /// runner) refuses one that another program made, and then there is nothing of it to sweep.
     #[cfg(windows)]
     #[test]
     fn a_start_sweeps_what_a_cut_off_save_left() {
         let tmp = tempfile::tempdir().unwrap();
         let data = tmp.path().join("data");
-        std::fs::create_dir(&data).unwrap();
+        let (place, folder) = start_child(&data, tmp.path());
+        assert_eq!(place, IN_DATA, "{folder}");
+        assert!(same(&folder, &data), "{folder}");
+
+        let old = data.join(".settings.json.4711-0.craft_tmp");
         let fresh = data.join(".settings.json.4711-1.craft_tmp");
         std::fs::write(&fresh, b"x").unwrap();
-        std::fs::write(data.join(LEFT), b"x").unwrap();
-        let old = std::fs::File::options().write(true).open(data.join(LEFT));
-        old.unwrap()
-            .set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+        std::fs::write(&old, b"x").unwrap();
+        let file = std::fs::File::options().write(true).open(&old).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
             .unwrap();
-        start_child(&data, tmp.path());
-        assert!(!data.join(LEFT).exists());
+        drop(file);
+        let (place, folder) = start_child(&data, tmp.path());
+        assert_eq!(place, IN_DATA, "{folder}");
+        assert!(same(&folder, &data), "{folder}");
+        assert!(!old.exists());
         assert!(fresh.exists());
         let log = std::fs::read_to_string(data.join(r"logs\mcl.log")).unwrap();
         assert!(
@@ -381,7 +396,14 @@ mod tests {
         // A data folder no run can have: a file is in its place.
         let data = tmp.path().join("data");
         std::fs::write(&data, b"x").unwrap();
-        start_child(&data, tmp.path());
+        let (place, folder) = start_child(&data, tmp.path());
+        assert_eq!(place, ELSEWHERE, "{folder}");
+        let folder = std::path::Path::new(&folder);
+        assert!(same(
+            &folder.parent().unwrap().to_string_lossy(),
+            tmp.path()
+        ));
+        assert!(folder.join(r"logs\mcl.log").is_file());
     }
 
     /// What a cut-off save left is removed after an hour; everything else stays: a save that may
