@@ -205,6 +205,43 @@ fn own_env() -> Env {
     )
 }
 
+/// An account's variables, and its folders that are left out. The folders every account shares are
+/// Windows' own answer (`machine`), and the account's profile is the machine's record of it
+/// (`profile`). Where the account keeps its other folders is its settings' answer (`get`, its
+/// environment variables; `shell`, Explorer's shell folders), taken only for places inside that
+/// profile ([`confine`]).
+pub fn account_env(
+    machine: &Machine,
+    profile: Option<&Path>,
+    get: impl Fn(&str) -> Option<String>,
+    shell: impl Fn(&str) -> Option<String>,
+) -> (Env, Vec<&'static str>) {
+    let machine_value = |name: &str| -> Option<Option<String>> {
+        let text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
+        Some(match name {
+            "USERPROFILE" => profile.map(|p| p.display().to_string()),
+            "USERNAME" => machine.user.clone(),
+            "SYSTEMROOT" | "WINDIR" => text(&machine.windows),
+            "SYSTEMDRIVE" => text(&machine.windows).and_then(|w| drive(&w).map(str::to_string)),
+            "PROGRAMDATA" | "ALLUSERSPROFILE" => text(&machine.program_data),
+            "PUBLIC" => text(&machine.public),
+            "PROGRAMFILES" | "PROGRAMW6432" => text(&machine.program_files),
+            "PROGRAMFILES(X86)" => text(&machine.program_files_x86),
+            "COMMONPROGRAMFILES" | "COMMONPROGRAMW6432" => text(&machine.common_files),
+            "COMMONPROGRAMFILES(X86)" => text(&machine.common_files_x86),
+            // Where the account's own settings say.
+            "APPDATA" | "LOCALAPPDATA" | "TEMP" | "TMP" => return None,
+            _ => None,
+        })
+    };
+    let mut env = env_from(
+        |name| machine_value(name).unwrap_or_else(|| get(name)),
+        shell,
+    );
+    let left_out = confine(&mut env, profile);
+    (env, left_out)
+}
+
 /// The variables that name an account's own folders, each with the name the page gives it.
 const ACCOUNT_FOLDERS: [(&str, &str); 12] = [
     ("UserProfile", PROFILE),
