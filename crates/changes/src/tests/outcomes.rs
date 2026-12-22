@@ -451,3 +451,39 @@ fn a_start_deletes_nothing_of_a_later_chunk() {
     assert_eq!(status(&engine, CHUNK as u32), Status::Purged);
     assert!(exists(&env, &held(&env, last)));
 }
+
+/// A database and its journal, across the place where a chunk would end: nothing of it is deleted
+/// before all of it is held, and nothing at all when one of it couldn't go.
+#[test]
+fn a_set_is_deleted_whole_or_not_at_all() {
+    let (first, last) = (CHUNK as u32, CHUNK as u32 + 2);
+    for fails in [false, true] {
+        let env = Env::new();
+        let files = junk(&env, u64::from(last));
+        let mut engine = env.open();
+        let preview = engine
+            .preview("Test", files)
+            .together(first, last)
+            .deleting_at_once();
+        if fails {
+            env.fake.fail(Op::Move, CHUNK + 1, denied());
+        } else {
+            let set = [held(&env, first), held(&env, last)];
+            env.fake.before_op(Op::DeleteTree, 0, move |fake| {
+                for item in &set {
+                    assert!(fake.path_info(item).expect("read").is_some());
+                }
+            });
+        }
+        let report = engine.run(&preview, &mut yes).expect("batch runs");
+        assert_eq!(report.outcome, Outcome::Complete);
+        if fails {
+            assert_eq!(report.left, vec![(last, Left::Denied)]);
+            assert_eq!(report.deleted, (1..first).collect::<Vec<_>>());
+            assert_eq!(status(&engine, first), Status::Done);
+            assert!(exists(&env, &held(&env, first)));
+        } else {
+            assert_eq!(report.deleted, (1..=last).collect::<Vec<_>>());
+        }
+    }
+}
