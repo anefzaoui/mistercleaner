@@ -174,3 +174,15 @@ pub fn pressed(
     }
     (None, None)
 }
+
+/// The scroll that shows `at` (content coordinates) in a view `height` high.
+pub fn scrolled_to(scroll: f32, height: f32, at: Rect) -> f32 {
+    let (top, bottom) = (at.min.y - 4.0, at.max.y + 4.0);
+    if top < scroll || bottom - top > height {
+        top.max(0.0)
+    } else if bottom > scroll + height {
+        bottom - height
+    } else {
+        scroll
+    }
+}
