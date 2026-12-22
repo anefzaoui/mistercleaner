@@ -1021,6 +1021,29 @@ mod tests {
         Box::new(Live::default)
     }
 
+    /// Each draw says that System Info is on screen now, which keeps the live values going, and
+    /// never takes back a later moment. After its last failure `seen` starts no thread.
+    #[test]
+    fn a_draw_says_that_the_page_is_on_screen_now() {
+        let s = Sampler {
+            shared: Arc::default(),
+            make: quiet,
+            storage: made_up_drives,
+        };
+        s.shared.failures.store(MAX_FAILURES, Ordering::SeqCst);
+        let ctx = egui::Context::default();
+        let set = |t: Instant| *s.shared.seen.lock().unwrap() = t;
+        let now = Instant::now();
+        set(now.checked_sub(STOP_AFTER).expect("an old enough clock"));
+        s.seen(&ctx);
+        assert!(*s.shared.seen.lock().unwrap() >= now, "still in the past");
+        let later = now + HANG;
+        set(later);
+        s.seen(&ctx);
+        assert_eq!(*s.shared.seen.lock().unwrap(), later);
+        assert!(!s.shared.running.load(Ordering::SeqCst), "a thread began");
+    }
+
     /// A live reader that panics is caught (so the crash reports log it and report nothing),
     /// its thread lets go of `running`, and the next frame starts a new one that reads.
     #[test]
