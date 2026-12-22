@@ -229,7 +229,12 @@ journalled with its old value, and can be undone (#18).
 | `RemovePackage` | name, publisher, version, Store family | none by the engine: a Store app comes back from the Store; a provisioned app or a desktop program only with the restore point. The preview says so |
 
 **A batch** (`Engine::run`, from an `Engine::preview` the person saw): a restore point first (if
-none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). Then the
+none can be made, the caller's `Ask` decides whether to go on; "no" changes nothing). A page that
+runs a batch (`Engine::run_with_progress`, on a thread of its own) shares a `RunProgress` with it:
+the stage to show (asking for the restore point, Windows making it, waiting for it in System
+Restore's list, making the changes) and a Cancel, which counts until the changes start and is
+refused after. A cancelled batch changes nothing, and its report and the journal say what became
+of the restore point (`CancelledPoint`: not asked for, none made, being made, made, unknown). Then the
 changes in order, in chunks of up to 256: each target is read again (changed since the preview:
 skipped, never touched) and what its undo needs is saved; the chunk's intents are written to the
 journal and flushed to the disk; then each change is checked once more right before it is made
@@ -397,7 +402,44 @@ Windows' one-a-day limit is reported as skipped, and a point not listed in ten m
 not listed in time, with its number, never as made. A read of the list that times out meanwhile
 counts as not listed yet; any other error ends the wait. The list is read once before the point is
 asked for too (a read that times out is tried again for a minute): without it no point is asked
-for. The log says how long each step took. Its tests run on this PC
+for. The log says how long each step took. A Cancel is looked at throughout and the call returns
+about a second later at most, never cutting a point Windows is making: the helper, told on its
+standard input with the numbers of the points there were before, finishes it, waits until it is
+listed (three minutes at most), then tries to remove it (`SRRemoveRestorePoint`), with nobody
+waiting (`win32/changes/cancel.rs`).
+It removes only its own: Windows' daily limit answers with an older point's number, so a number
+from before, one the helper saw itself right before it asked Windows, or one listed with another
+description is left alone, and when the helper couldn't read the list it removes nothing. The list
+counts only whole: one point in it that can't be read is an error.
+One helper works at a time (a named lock; without it Windows isn't asked), so a point asked for next
+is never taken for the one being removed. An app that is gone gives up a point Windows wasn't asked
+for yet.
+
+How long it can all take, when everything is as slow as it is waited for: the list from before,
+under four minutes; the helper's answer, twenty (its turn, six at most, and its own read of the list
+in them); the new point in the list, under sixteen: about forty minutes. A Cancel ends that at any
+moment, so the limits are kept long: a slow disk took up to nine minutes to make a point and
+half a minute to list it, and one given up on too early is a point the person doesn't have, or
+doesn't know of.
+
+A cancelled helper outlives the call, and the app when it is closed: for eleven minutes at most,
+then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
+replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
+the helper too, or try again later; it must not end it, as Windows would drop the point half made.
+
+Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
+one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
+removed only when every point the helper saw before it asked is still there beside it, and again in a
+look at the list begun thirty seconds later (a slow read isn't time gone by: its answer may date from
+its start); else it stays, in the place of the one it cost. What nothing here prevents: that
+deletion itself, and that Windows, on a slow disk, may drop them all (event 25).
+
+Each question to
+WMI runs on a thread of its own with a limit for all of it (connecting, starting the query, its
+rows: under three minutes), as Windows gives starting a query none. A call that never comes back
+leaves its thread behind, which owns all it uses. There are four places for such threads, taken
+before a thread starts: with none free a question waits for one within its limit, and with all four
+held by calls left behind WMI isn't asked again until one comes back. Its tests run on this PC
 in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%ProgramData%`,
 restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
 with the rest of the module.

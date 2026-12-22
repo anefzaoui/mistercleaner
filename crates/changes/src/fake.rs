@@ -15,6 +15,7 @@ use crate::model::{
     NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView,
     StartType, fold,
 };
+use crate::progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use crate::protect::{absolute, normal, within};
 use crate::system::{ErrorKind, FileId, KeyInfo, RestorePoint, SysError, SysResult, System};
 
@@ -99,6 +100,8 @@ struct FakeState {
     tasks: BTreeMap<String, bool>,
     packages: BTreeMap<String, PackageInfo>,
     restore_points: Vec<String>,
+    /// What became of a restore point cancelled while it was asked for.
+    cancelled_point: CancelledPoint,
     /// Folders other accounts could write (normal form): [`System::secure_dir`] refuses them.
     insecure: Vec<String>,
     /// Folders [`System::secure_dir`] holds open (normal form): no one can take them away or
@@ -729,6 +732,12 @@ impl FakeSystem {
 
     pub fn has_package(&self, id: &PackageId) -> bool {
         self.state.borrow().packages.contains_key(&package_id(id))
+    }
+
+    /// What the next restore point cancelled while it is asked for is said to have become
+    /// (from the start: not asked for).
+    pub fn cancelled_point(&self, point: CancelledPoint) {
+        self.state.borrow_mut().cancelled_point = point;
     }
 
     pub fn restore_points(&self) -> Vec<String> {
@@ -1386,8 +1395,18 @@ impl System for FakeSystem {
         Ok(())
     }
 
-    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &RunProgress,
+    ) -> RestorePointResult {
+        progress.at(RunStage::Asking);
         self.check(Op::RestorePoint).map_err(|f| f.error)?;
+        if progress.is_cancelled() {
+            return Err(NoRestorePoint::Cancelled(
+                self.state.borrow().cancelled_point,
+            ));
+        }
         let sequence = {
             let mut st = self.state.borrow_mut();
             st.restore_points.push(description.to_owned());

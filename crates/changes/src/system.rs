@@ -80,6 +80,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::model::{PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType};
+use crate::progress::{RestorePointResult, RunProgress};
 
 /// What kind of failure, as the engine decides by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -492,8 +493,24 @@ pub trait System {
     /// already listed, reported as skipped, [`ErrorKind::Other`] with "restore point skipped:
     /// Windows allows one a day". A new number that System Restore still hasn't listed after
     /// ten minutes is [`ErrorKind::Other`] with "Windows didn't list the restore point in time"
-    /// and the number. The call blocks all that time on a slow disk. Either way the caller
+    /// and the number. [`ErrorKind::InUse`] says that Windows wasn't asked, as an earlier point may
+    /// not be finished yet, and nothing else. The call blocks all that time on a slow disk: at the
+    /// very most, with everything as slow as it is waited for, about forty minutes. Either way the caller
     /// decides. What the person is told: the restore point is an extra; the engine's journal and
     /// its exact undo are the way back either way.
-    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
+    ///
+    /// It says how far it is in `progress` ([`Asking`](crate::RunStage::Asking),
+    /// [`Making`](crate::RunStage::Making), [`Listing`](crate::RunStage::Listing)) and looks there for a Cancel at every step, returning within about
+    /// a second of one with what is known of the point ([`CancelledPoint`](crate::CancelledPoint)). A point Windows is
+    /// already making is never cut: the helper, which nobody waits for, lets Windows finish it,
+    /// then tries to remove it (`SRRemoveRestorePoint`). Only the point this call
+    /// made is ever removed: its number was listed neither before the call nor right before Windows
+    /// was asked (within Windows' daily limit the number it answers is an older point's), and it is
+    /// listed with this description. It stays when Windows deleted an older point to make room for
+    /// it: a Cancel never leaves fewer ways back than there were.
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &RunProgress,
+    ) -> RestorePointResult;
 }
