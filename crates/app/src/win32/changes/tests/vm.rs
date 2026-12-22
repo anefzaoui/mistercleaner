@@ -478,6 +478,10 @@ fn vm_a_batch_in_the_real_places_round_trips_exactly() {
         .map(|item| (item, sddl(&sys, item)))
         .partition(|(_, s)| *s == held_security);
     assert_eq!(moved.len(), 2, "{moved:?} {copies:?}");
+    for (item, s) in moved.iter().chain(&copies) {
+        let locked = sys.has_held_security(item, id_of(&sys, item)).unwrap();
+        assert_eq!(locked, *s == held_security, "{}", item.display());
+    }
     for (item, s) in &copies {
         let aces: Vec<&str> = s[s.find("D:").unwrap()..].split('(').skip(1).collect();
         let admins_only =
