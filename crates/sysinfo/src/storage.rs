@@ -486,12 +486,15 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// The drive letters with their space, as the Summary page lists them.
+    /// The drive letters with their space, as the Summary page lists them, or why there is none.
+    /// Left out: a letter not read yet, an empty reader's, and one Windows hasn't opened.
     pub fn letters(&self) -> Vec<crate::live::Volume> {
         let mut out = Vec::new();
         for v in self.volumes.iter().flatten() {
-            let Ok(space) = v.space else {
-                continue;
+            let (space, missing) = match v.space {
+                Ok(space) => (space, None),
+                Err(Why::Reading | Why::NoMedia | Why::NotMounted) => continue,
+                Err(why) => (Space::default(), Some(why)),
             };
             let info = v.info.as_ref().ok();
             let letters = v.mounts.iter().filter(|m| is_letter(m));
@@ -502,7 +505,7 @@ impl Snapshot {
                 file_system: info.map(|i| i.file_system.clone()).unwrap_or_default(),
                 total: space.total,
                 free: space.free,
-                missing: None,
+                missing,
             }));
         }
         out.sort_by(|a, b| a.letter.cmp(&b.letter));
