@@ -116,3 +116,32 @@ pub fn table_row(t: &Table, r: usize) -> String {
         .collect();
     cells.join(", ")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bars_share_is_said_once() {
+        let say = |value: &str, share| row(&Row::new("Used", value).bar(share), true).name;
+        assert_eq!(say("12 GB of 32 GB", 0.375), "Used: 12 GB of 32 GB, 38 %");
+        assert_eq!(say("37.4 % (12 GB)", 0.374), "Used: 37.4 % (12 GB)");
+        assert_eq!(say("12 GB (37%)", 0.374), "Used: 12 GB (37%)");
+        // Another percentage in the value isn't the bar's.
+        assert_eq!(say("5 % kept free", 0.6), "Used: 5 % kept free, 60 %");
+        assert_eq!(say("é % odd", 0.6), "Used: é % odd, 60 %");
+        assert_eq!(say("", 0.0), "Used, 0 %");
+    }
+
+    #[test]
+    fn a_missing_value_has_nothing_to_leave_out() {
+        let r = Row::missing("Serial number", "not reported").private();
+        assert_eq!(
+            row(&r, true),
+            Spoken {
+                name: "Serial number: not reported".into(),
+                about: None
+            }
+        );
+    }
+}
