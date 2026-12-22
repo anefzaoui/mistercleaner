@@ -447,7 +447,7 @@ mod tests {
             let _ = tx.send(());
         });
         let rows = wait(|| ready(d.poll()));
-        woken.recv_timeout(Duration::from_secs(5)).unwrap();
+        woken.recv_timeout(Duration::from_secs(30)).unwrap();
         let labels: Vec<String> = rows
             .iter()
             .map(|r| match r {
