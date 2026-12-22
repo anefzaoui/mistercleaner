@@ -559,7 +559,25 @@ b99d79530ad89197 winapp2/Coc Coc Web Browsing Cookies
 4c2dbe9111805031 winapp2/Coc Coc Web Browsing History
 65aad86810f3b47d winapp2/Coc Coc Web Browsing Session
 e1a57f7705d83e0b winapp2/Coc Coc Web Storage
+dabc753409a48dca winapp2/Comet Autofill Data & Search Engine Preferences
+4d815bd4dcf0551a winapp2/Comet Autoplay Preferences
+5148674a8ee90381 winapp2/Comet Bookmark Backups
+7c4a4118a4947d50 winapp2/Comet Bookmark Favicons
+590e027285855af0 winapp2/Comet Caches
+5f117e7e181f7db3 winapp2/Comet DRM Data
+d726bc291286ff6c winapp2/Comet Default App Handlers
+0a243986f0c8bed6 winapp2/Comet Download History
+99293e0ef24b4bfc winapp2/Comet Extension Cookies
+29cc6b92ab67e57a winapp2/Comet Pinned Tabs
+fad59105b8bf07d5 winapp2/Comet Privacy Sandbox
+d27d5cd8483c9024 winapp2/Comet Progressive Web Apps
+6102ba0b7ab2cb78 winapp2/Comet Saved Usernames & Passwords
+08b11dcda8bbb7db winapp2/Comet Security & Threat Detection
+e56daeb69d9b40ec winapp2/Comet Shopping Insights
+b82b2d0cbfb14410 winapp2/Comet Sync Data
+bb4d5acebe129508 winapp2/Comet Telemetry
 890fec481550efac winapp2/Comet Web Browsing Cookies
+2648350a96e8b27f winapp2/Comet Web Browsing History
 a00f4ec558dba7b7 winapp2/Comet Web Browsing Session
 1a9a78d00fab8f41 winapp2/Comet Web Storage
 4409b70f5007b2b1 winapp2/Comodo Dragon Web Browsing Cookies

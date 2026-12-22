@@ -694,25 +694,7 @@ CoinManage
 ColorSchemer
 Colors for Command Palette
 ComboFix
-Comet Autofill Data & Search Engine Preferences
-Comet Autoplay Preferences
-Comet Bookmark Backups
-Comet Bookmark Favicons
-Comet Caches
-Comet DRM Data
-Comet Default App Handlers
-Comet Download History
-Comet Extension Cookies
-Comet Pinned Tabs
-Comet Privacy Sandbox
-Comet Progressive Web Apps
-Comet Saved Usernames & Passwords
-Comet Security & Threat Detection
-Comet Shopping Insights
 Comet Storage Quota Manager
-Comet Sync Data
-Comet Telemetry
-Comet Web Browsing History
 Comfort Keys Pro
 ComicRack
 Command Line Shell
