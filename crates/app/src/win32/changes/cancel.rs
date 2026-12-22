@@ -1,0 +1,298 @@
+//! Cancelling a restore point ([`System::create_restore_point`](mcl_changes::System)), on both
+//! sides: the app, which stops waiting, and its helper, which owns the point.
+//!
+//! `SRSetRestorePointW` can't be interrupted, and a helper that ends before the snapshot is whole
+//! leaves Windows to clean up. So a cancelled point is never cut: the helper finishes it as any
+//! other, waits until System Restore lists it, then removes it whole (`SRRemoveRestorePoint`,
+//! which Microsoft documents for an operation the user cancelled). The app is told what is known
+//! at once and doesn't wait for that.
+//!
+//! The app writes one line on the helper's standard input: `cancel` and the numbers of the points
+//! listed before this one was asked for. Within its daily limit Windows answers with the number of
+//! an older point, somebody's way back: the helper never removes a number from that line, nor a
+//! point listed with another description.
+
+use std::cell::RefCell;
+use std::io::{BufRead, Read};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+use mcl_changes::{CancelledPoint, ErrorKind, NoRestorePoint, RunProgress, RunStage, SysError};
+use mcl_sysinfo::os::WmiError;
+
+use super::{Helper, Point};
+
+/// How long a cancelled call waits for what the helper may say right away (that it never asked
+/// Windows, or the point's number).
+pub(super) const LAST_WORD: Duration = Duration::from_secs(1);
+
+/// How often a wait looks whether it was cancelled.
+const LOOK: Duration = Duration::from_millis(50);
+
+/// The longest line the helper reads: thousands of numbers.
+const LINE_MAX: u64 = 1 << 16;
+
+// ---- The app's side ----
+
+/// The line that cancels: the points there were before.
+pub(super) fn cancel_line(before: &[Point]) -> String {
+    let mut line = "cancel".to_owned();
+    for (number, _) in before {
+        line.push_str(&format!(" {number}"));
+    }
+    line.push('\n');
+    line
+}
+
+/// The helper's answer, waited for up to `time`. Cancelled meanwhile (`progress`), `cancel` tells
+/// the helper (false: it couldn't be told), and what is known of the point is the answer,
+/// [`LAST_WORD`] later at most. None: no answer in time.
+pub(super) fn await_answer(
+    lines: &Receiver<String>,
+    before: &[Point],
+    time: Duration,
+    progress: &RunProgress,
+    mut cancel: impl FnMut() -> bool,
+) -> Option<Result<Helper, NoRestorePoint>> {
+    let cancelled = |point| Some(Err(NoRestorePoint::Cancelled(point)));
+    let started = Instant::now();
+    let mut asked = false;
+    let mut told: Option<Instant> = None;
+    loop {
+        let line = match lines.recv_timeout(LOOK) {
+            Ok(line) => Some(line),
+            Err(RecvTimeoutError::Timeout) => None,
+            // It ended.
+            Err(RecvTimeoutError::Disconnected) => Some(String::new()),
+        };
+        match line.map(|line| Helper::parse(&line)) {
+            Some(Some(Helper::Asking)) => {
+                asked = true;
+                progress.at(RunStage::Making);
+            }
+            Some(Some(answer)) if told.is_some() => return cancelled(became(answer, before)),
+            Some(Some(answer)) => return Some(Ok(answer)),
+            Some(None) if told.is_some() => {
+                return cancelled(CancelledPoint::Unknown { sequence: None });
+            }
+            Some(None) => {
+                return Some(Err(SysError::new(
+                    ErrorKind::Other,
+                    "the restore point helper gave no answer it could be read by",
+                )
+                .into()));
+            }
+            None => {}
+        }
+        match told {
+            None if progress.is_cancelled() => {
+                if !cancel() {
+                    return cancelled(CancelledPoint::Unknown { sequence: None });
+                }
+                told = Some(Instant::now());
+            }
+            Some(since) if since.elapsed() >= LAST_WORD => {
+                return cancelled(if asked {
+                    CancelledPoint::BeingMade { sequence: None }
+                } else {
+                    CancelledPoint::Unknown { sequence: None }
+                });
+            }
+            _ => {}
+        }
+        if started.elapsed() >= time {
+            return None;
+        }
+    }
+}
+
+/// What the helper's answer says of a cancelled point.
+fn became(answer: Helper, before: &[Point]) -> CancelledPoint {
+    match answer {
+        Helper::NotAsked => CancelledPoint::NotAsked,
+        Helper::Missing | Helper::Refused(_) => CancelledPoint::NotMade,
+        // Windows' daily limit: it made none.
+        Helper::Begun { sequence, .. } if listed(before, sequence) => CancelledPoint::NotMade,
+        Helper::Begun { sequence, ended: 0 } => CancelledPoint::BeingMade {
+            sequence: u64::try_from(sequence).ok(),
+        },
+        Helper::Begun { sequence, .. } => CancelledPoint::Unknown {
+            sequence: u64::try_from(sequence).ok(),
+        },
+        Helper::Asking | Helper::Removed(_) | Helper::Left { .. } => {
+            CancelledPoint::Unknown { sequence: None }
+        }
+    }
+}
+
+fn listed(points: &[Point], sequence: i64) -> bool {
+    points.iter().any(|(n, _)| i64::from(*n) == sequence)
+}
+
+// ---- The helper's side ----
+
+/// What the app tells the helper.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Told {
+    /// Give the point up; the numbers of the points there were before it.
+    Cancel(Vec<i64>),
+    /// The app is done with the helper, or gone (its end of the pipe is closed).
+    LetGo,
+}
+
+/// The one line the app writes, read strictly: a cut or odd one removes nothing.
+pub(super) fn told(input: impl Read) -> Told {
+    let mut line = String::new();
+    if std::io::BufReader::new(input.take(LINE_MAX))
+        .read_line(&mut line)
+        .is_err()
+    {
+        return Told::LetGo;
+    }
+    let Some(numbers) = line
+        .strip_suffix('\n')
+        .and_then(|line| line.strip_prefix("cancel"))
+    else {
+        return Told::LetGo;
+    };
+    if numbers.is_empty() {
+        return Told::Cancel(Vec::new());
+    }
+    let number = |s: &str| {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+    };
+    numbers
+        .strip_prefix(' ')
+        .and_then(|n| n.split(' ').map(number).collect())
+        .map_or(Told::LetGo, Told::Cancel)
+}
+
+/// The app's word, read on a thread of its own, looked at while the helper works.
+pub(super) struct Orders {
+    word: Receiver<Told>,
+    got: RefCell<Option<Told>>,
+}
+
+impl Orders {
+    /// Reads `input` until it says something or ends.
+    pub(super) fn read(input: impl Read + Send + 'static) -> Orders {
+        let (send, word) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(told(input));
+        });
+        Orders {
+            word,
+            got: RefCell::new(None),
+        }
+    }
+
+    /// The app's word, waited for up to `time`.
+    pub(super) fn wait(&self, time: Duration) -> Option<Told> {
+        let mut got = self.got.borrow_mut();
+        if got.is_none() {
+            *got = self.word.recv_timeout(time).ok();
+        }
+        got.clone()
+    }
+
+    pub(super) fn cancelled(&self) -> bool {
+        matches!(self.wait(Duration::ZERO), Some(Told::Cancel(_)))
+    }
+}
+
+/// The helper's calls: unless cancelled before, it says it asks (`say`), begins the point and
+/// ends it (`event`: `SRSetRestorePointW`'s event and number; its success, status and number).
+pub(super) fn make(
+    mut event: impl FnMut(u32, i64) -> (bool, u32, i64),
+    cancelled: impl Fn() -> bool,
+    mut say: impl FnMut(Helper),
+) -> Helper {
+    use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
+    // A failure without a status still isn't a success.
+    let failure = |status: u32| if status == 0 { u32::MAX } else { status };
+    if cancelled() {
+        return Helper::NotAsked;
+    }
+    say(Helper::Asking);
+    let (ok, status, sequence) = event(BEGIN_SYSTEM_CHANGE, 0);
+    if !ok {
+        return Helper::Refused(failure(status));
+    }
+    // Ended whether cancelled meanwhile or not: a cancelled point is finished, then removed.
+    let (ok, status, _) = event(END_SYSTEM_CHANGE, sequence);
+    Helper::Begun {
+        sequence,
+        ended: if ok { 0 } else { failure(status) },
+    }
+}
+
+/// The cancelled point `sequence`, made for `text`, removed (`remove`: Windows' status) once
+/// System Restore lists it, looked for (`list`) for up to `wait`, `pause` between two looks. Left
+/// alone when it isn't this helper's own: there `before`, or listed with another description. The
+/// status of one left without asking Windows is 0.
+pub(super) fn remove_when_made(
+    sequence: i64,
+    text: &str,
+    before: &[i64],
+    mut list: impl FnMut() -> Result<Vec<Point>, WmiError>,
+    mut remove: impl FnMut(u32) -> u32,
+    wait: Duration,
+    mut pause: impl FnMut(),
+) -> Helper {
+    let left = |status| Helper::Left { sequence, status };
+    if before.contains(&sequence) {
+        return left(0);
+    }
+    let started = Instant::now();
+    loop {
+        match list() {
+            Ok(points) => {
+                if let Some((number, listed)) =
+                    points.iter().find(|(n, _)| i64::from(*n) == sequence)
+                {
+                    if listed != text {
+                        return left(0);
+                    }
+                    return match remove(*number) {
+                        0 => Helper::Removed(sequence),
+                        status => left(status),
+                    };
+                }
+            }
+            Err(WmiError::TimedOut) => {}
+            Err(_) => return left(0),
+        }
+        if started.elapsed() >= wait {
+            return left(0);
+        }
+        pause();
+    }
+}
+
+/// This helper's turn, held until the process ends: one point at a time on the computer, so none
+/// is told from a cancelled one still being finished and removed. False when an earlier helper
+/// isn't done after `wait`, or `stop` says so first.
+pub(super) fn turn(wait: Duration, stop: impl Fn() -> bool) -> bool {
+    use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+    use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    let name = super::super::wide(r"Global\MisterCleaner.RestorePoint");
+    // SAFETY: a NUL-terminated name; the handle is kept on purpose for the process's life.
+    let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    if mutex.is_null() {
+        // Not one of ours: a helper's opens for a helper (both run as administrator).
+        return true;
+    }
+    let started = Instant::now();
+    loop {
+        // SAFETY: a live handle. Anything but a time-out (its owner ended without giving it back,
+        // as every helper does) is this helper's turn.
+        if unsafe { WaitForSingleObject(mutex, LOOK.as_millis() as u32) } != WAIT_TIMEOUT {
+            return true;
+        }
+        if stop() || started.elapsed() >= wait {
+            return false;
+        }
+    }
+}

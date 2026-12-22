@@ -31,10 +31,13 @@ use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::SystemTime;
 
+use mcl_changes::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 use mcl_changes::{
     ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot,
     RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
 };
+
+mod cancel;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
@@ -2147,12 +2150,13 @@ type Point = (u32, String);
 
 /// Every restore point System Restore lists (WMI's `SystemRestore` class in `ROOT\DEFAULT`),
 /// through the app's one WMI helper (`win32.rs` `wmi`: COM started and ended around it, a time
-/// limit, only plain data out of it).
-fn restore_points() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
+/// limit, only plain data out of it). Given up on as soon as `stop` says so.
+fn restore_points(stop: &dyn Fn() -> bool) -> Result<Vec<Point>, mcl_sysinfo::os::WmiError> {
     use mcl_sysinfo::os::Wmi;
-    let rows = super::wmi::query(
+    let rows = super::wmi::query_unless(
         r"ROOT\DEFAULT",
         "SELECT SequenceNumber, Description FROM SystemRestore",
+        stop,
     )?;
     Ok(rows
         .iter()
@@ -2191,6 +2195,29 @@ fn list_error(e: mcl_sysinfo::os::WmiError) -> SysError {
     }
 }
 
+/// Why the list couldn't be read once Windows had numbered the point `sequence`: its number is
+/// kept, and it is never said that this Windows has no System Restore.
+fn numbered_list_error(sequence: i64, e: mcl_sysinfo::os::WmiError) -> SysError {
+    use mcl_sysinfo::os::WmiError;
+    let why = match e {
+        WmiError::Missing => "it isn't there any more".to_owned(),
+        // Its code follows the text (`SysError`'s own).
+        WmiError::Failed(_) => "it couldn't be read".to_owned(),
+        _ => e.why(),
+    };
+    let error = SysError::new(
+        ErrorKind::Other,
+        format!(
+            "Windows numbered the restore point {sequence}, but System Restore's list can't say \
+             whether it was made: {why}"
+        ),
+    );
+    match e {
+        WmiError::Failed(code) => error.with_code(i64::from(code)),
+        _ => error,
+    }
+}
+
 // ---- Restore points: the helper ----
 //
 // `SRSetRestorePointW` needs its caller's COM security opened to the services System Restore
@@ -2226,6 +2253,18 @@ enum Helper {
     /// `BEGIN_SYSTEM_CHANGE` gave `sequence`; `END_SYSTEM_CHANGE` answered `ended` (0: done,
     /// else Windows' status): `restore-point begun <sequence> ended <status>`.
     Begun { sequence: i64, ended: u32 },
+    /// Said right before Windows is asked, the answer following on a line of its own:
+    /// `restore-point asking`.
+    Asking,
+    /// Windows wasn't asked (cancelled before, or an earlier point still being finished):
+    /// `restore-point not-asked`.
+    NotAsked,
+    /// After its answer: a cancelled point, finished and removed: `restore-point removed
+    /// <sequence>`.
+    Removed(i64),
+    /// After its answer: a cancelled point it couldn't remove (Windows' status), or that isn't its
+    /// own (0): `restore-point left <sequence> status <status>`.
+    Left { sequence: i64, status: u32 },
 }
 
 impl Helper {
@@ -2237,10 +2276,16 @@ impl Helper {
             Helper::Begun { sequence, ended } => {
                 format!("restore-point begun {sequence} ended {ended}")
             }
+            Helper::Asking => "restore-point asking".to_owned(),
+            Helper::NotAsked => "restore-point not-asked".to_owned(),
+            Helper::Removed(sequence) => format!("restore-point removed {sequence}"),
+            Helper::Left { sequence, status } => {
+                format!("restore-point left {sequence} status {status}")
+            }
         }
     }
 
-    /// The helper's whole output read back: exactly one line as [`Helper::line`] writes it
+    /// A line of the helper's read back: exactly one line as [`Helper::line`] writes it
     /// (a `\n` or `\r\n` after it allowed), nothing else. Anything else is no answer.
     fn parse(output: &str) -> Option<Helper> {
         let line = output
@@ -2254,6 +2299,19 @@ impl Helper {
         let words: Vec<&str> = line.split(' ').collect();
         match words.as_slice() {
             ["restore-point", "missing"] => Some(Helper::Missing),
+            ["restore-point", "asking"] => Some(Helper::Asking),
+            ["restore-point", "not-asked"] => Some(Helper::NotAsked),
+            ["restore-point", "removed", sequence] if number(sequence) => {
+                sequence.parse().ok().map(Helper::Removed)
+            }
+            ["restore-point", "left", sequence, "status", status]
+                if number(sequence) && number(status) =>
+            {
+                Some(Helper::Left {
+                    sequence: sequence.parse().ok()?,
+                    status: status.parse().ok()?,
+                })
+            }
             ["restore-point", "refused", status] if number(status) => {
                 status.parse().ok().map(Helper::Refused)
             }
@@ -2274,9 +2332,30 @@ impl Helper {
 type SetRestorePoint =
     unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> i32;
 
-/// `SRSetRestorePointW` from srclient.dll, loaded at run time from the system's own folder (by its
-/// full path, never searched for); none where Windows has no System Restore (Server editions).
+/// `SRRemoveRestorePoint`'s signature.
+type RemoveRestorePoint = unsafe extern "system" fn(u32) -> u32;
+
+/// `SRSetRestorePointW`; none where Windows has no System Restore (Server editions).
 fn restore_point_call() -> Option<SetRestorePoint> {
+    let f = srclient(c"SRSetRestorePointW")?;
+    // SAFETY: SRSetRestorePointW has this signature (srrestoreptapi.h).
+    Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetRestorePoint>(f) })
+}
+
+/// Removes the restore point `number` (`SRRemoveRestorePoint`): Windows' status, 0 for done.
+fn remove_restore_point(number: u32) -> u32 {
+    let Some(f) = srclient(c"SRRemoveRestorePoint") else {
+        return windows_sys::Win32::Foundation::ERROR_PROC_NOT_FOUND;
+    };
+    // SAFETY: SRRemoveRestorePoint has this signature (srrestoreptapi.h); a plain number.
+    unsafe {
+        std::mem::transmute::<unsafe extern "system" fn() -> isize, RemoveRestorePoint>(f)(number)
+    }
+}
+
+/// A function of srclient.dll, loaded at run time from the system's own folder (by its full path,
+/// never searched for).
+fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isize> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut buf = [0u16; 260];
@@ -2294,9 +2373,7 @@ fn restore_point_call() -> Option<SetRestorePoint> {
         return None;
     }
     // SAFETY: the module just loaded; the name is NUL-terminated.
-    let f = unsafe { GetProcAddress(module, c"SRSetRestorePointW".as_ptr().cast()) }?;
-    // SAFETY: SRSetRestorePointW has this signature (srrestoreptapi.h).
-    Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, SetRestorePoint>(f) })
+    unsafe { GetProcAddress(module, name.as_ptr().cast()) }
 }
 
 /// A call of `SRSetRestorePointW`: the event (`BEGIN_SYSTEM_CHANGE`, `END_SYSTEM_CHANGE`), the
@@ -2333,13 +2410,17 @@ fn restore_point_event(
 
 /// The helper's work, in its own process: COM as Microsoft's sample sets it up (multithreaded,
 /// the process's security opened to the services System Restore calls back, packet privacy,
-/// impersonation, dynamic cloaking), then `BEGIN_SYSTEM_CHANGE` and `END_SYSTEM_CHANGE`.
-fn restore_point_here(description: &str) -> Helper {
+/// impersonation, dynamic cloaking), then `BEGIN_SYSTEM_CHANGE` and `END_SYSTEM_CHANGE`
+/// ([`cancel::make`]), unless the app has cancelled (`orders`).
+fn restore_point_here(
+    description: &str,
+    orders: &cancel::Orders,
+    say: impl FnMut(Helper),
+) -> Helper {
     use windows_sys::Win32::System::Com::{
         COINIT_MULTITHREADED, CoInitializeEx, CoInitializeSecurity, EOAC_DYNAMIC_CLOAKING,
         RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IMPERSONATE,
     };
-    use windows_sys::Win32::System::Restore::{BEGIN_SYSTEM_CHANGE, END_SYSTEM_CHANGE};
     let Some(set) = restore_point_call() else {
         return Helper::Missing;
     };
@@ -2360,83 +2441,108 @@ fn restore_point_here(description: &str) -> Helper {
             std::ptr::null(),
         );
     }
-    let (ok, status, sequence) = restore_point_event(set, BEGIN_SYSTEM_CHANGE, 0, description);
-    if !ok {
-        return Helper::Refused(if status == 0 { u32::MAX } else { status });
+    if !cancel::turn(TURN, || orders.cancelled()) {
+        return Helper::NotAsked;
     }
-    let (ok, status, _) = restore_point_event(set, END_SYSTEM_CHANGE, sequence, description);
-    Helper::Begun {
-        sequence,
-        ended: if ok {
-            0
-        } else if status == 0 {
-            u32::MAX
-        } else {
-            status
-        },
-    }
+    cancel::make(
+        |event, sequence| restore_point_event(set, event, sequence, description),
+        || orders.cancelled(),
+        say,
+    )
 }
 
 /// Mister Cleaner started as the restore point helper (`--restore-point <description>`, the
-/// whole command line `args`): one line on standard output (see [`Helper`]); exit code 0 when a
+/// whole command line `args`): its answer on standard output (see [`Helper`]); exit code 0 when a
 /// point was begun and ended, 1 when not, 2 for a command line it doesn't take.
 ///
 /// After a point is begun and ended the helper stays until its standard input is closed (at
 /// most [`HELPER_LINGER`]): System Restore finishes the point's snapshot after
 /// `END_SYSTEM_CHANGE` returns, on behalf of the process that asked, and drops it if that
 /// process has ended (Windows 10 logs "QueryFullProcessImageNameW ... The handle is invalid"
-/// from VSS and lists no point). The app closes it once the point is listed or given up on.
+/// from VSS and lists no point). The app closes it once the point is listed or given up on, or
+/// cancels on it: the point is then finished and removed, and that said on a last line
+/// ([`cancel`]).
 pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
     use std::io::Write;
     let text = match args {
         [_, switch, text] if switch == RESTORE_POINT_ARG && restore_point_text_ok(text) => text,
         _ => return std::process::ExitCode::from(2),
     };
-    let answer = restore_point_here(text);
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{}", answer.line());
-    let _ = out.flush();
-    match answer {
-        Helper::Begun { ended: 0, .. } => {
-            linger();
-            std::process::ExitCode::SUCCESS
-        }
-        _ => std::process::ExitCode::from(1),
+    let mut say = |line: Helper| {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{}", line.line());
+        let _ = out.flush();
+    };
+    let orders = cancel::Orders::read(std::io::stdin());
+    let answer = restore_point_here(text, &orders, &mut say);
+    say(answer);
+    let Helper::Begun { sequence, ended } = answer else {
+        return std::process::ExitCode::from(1);
+    };
+    // One Windows didn't finish isn't waited over, only given up if the app has said so.
+    let wait = if ended == 0 {
+        HELPER_LINGER
+    } else {
+        std::time::Duration::ZERO
+    };
+    if let Some(cancel::Told::Cancel(before)) = orders.wait(wait) {
+        say(cancel::remove_when_made(
+            sequence,
+            text,
+            &before,
+            || restore_points(&|| false),
+            remove_restore_point,
+            HELPER_LINGER,
+            || std::thread::sleep(PAUSE),
+        ));
     }
+    std::process::ExitCode::from(u8::from(ended != 0))
 }
 
 /// How long the helper stays at most after its point is ended, waiting to be let go: longer than
 /// the app looks for the point ([`RESTORE_POINT_LISTED`]), or Windows would drop it meanwhile.
-const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-/// Waits until standard input ends (closed by the app, or none at all), or [`HELPER_LINGER`].
-fn linger() {
-    use std::io::Read;
-    let (done, ended) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = std::io::copy(
-            &mut std::io::stdin().lock().take(1 << 16),
-            &mut std::io::sink(),
-        );
-        let _ = done.send(());
-    });
-    let _ = ended.recv_timeout(HELPER_LINGER);
-}
+/// How long a helper waits for an earlier one to finish (a cancelled point being made, then
+/// removed) before it gives its own up.
+const TURN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Between two looks at System Restore's list.
+const PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long the helper is given to answer (a restore point is a volume snapshot: minutes on a
 /// slow disk).
 const HELPER_TIME: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
 /// A helper that answered and may still be finishing its point: let go (its standard input
-/// closed) and waited for when dropped; killed if it doesn't end soon after.
+/// closed) and waited for when dropped; killed if it doesn't end soon after. A cancelled one is
+/// neither: it finishes on its own ([`cancel`]).
 struct HelperRun {
     child: std::process::Child,
     input: Option<std::process::ChildStdin>,
+    cancelled: bool,
+}
+
+impl HelperRun {
+    /// Tells the helper to give its point up (`before`: the points there were before it). False
+    /// when it couldn't be told (it has ended).
+    fn cancel(&mut self, before: &[Point]) -> bool {
+        use std::io::Write;
+        let line = cancel::cancel_line(before);
+        self.cancelled = self
+            .input
+            .take()
+            .is_some_and(|mut input| input.write_all(line.as_bytes()).is_ok());
+        self.cancelled
+    }
 }
 
 impl Drop for HelperRun {
     fn drop(&mut self) {
         drop(self.input.take());
+        if self.cancelled {
+            return;
+        }
         let started = std::time::Instant::now();
         while matches!(self.child.try_wait(), Ok(None)) {
             if started.elapsed() >= std::time::Duration::from_secs(30) {
@@ -2450,10 +2556,16 @@ impl Drop for HelperRun {
 }
 
 /// The helper run: `exe` started with `--restore-point <description>` as two arguments of its
-/// own (no shell), no window, no console; its one line read as soon as it is written and parsed
-/// strictly. Killed if it doesn't answer within [`HELPER_TIME`]. The run is returned with the
-/// answer: the helper stays until it is dropped.
-fn ask_helper(exe: &Path, description: &str) -> SysResult<(Helper, HelperRun)> {
+/// own (no shell), no window, no console; its lines read as soon as they are written and parsed
+/// strictly. Killed if it doesn't answer within [`HELPER_TIME`], told to give up when `progress`
+/// is cancelled ([`cancel::await_answer`]). The run is returned with the answer: the helper stays
+/// until it is dropped.
+fn ask_helper(
+    exe: &Path,
+    description: &str,
+    before: &[Point],
+    progress: &RunProgress,
+) -> Result<(Helper, HelperRun), NoRestorePoint> {
     use std::io::{BufRead, Read};
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
@@ -2468,36 +2580,37 @@ fn ask_helper(exe: &Path, description: &str) -> SysResult<(Helper, HelperRun)> {
         .spawn()
         .map_err(failed)?;
     let out = child.stdout.take();
-    let run = HelperRun {
+    // What it says after its answer (a cancelled point's end) has nobody waiting: logged.
+    let (send, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Some(out) = out else { return };
+        for line in std::io::BufReader::new(out.take(4096)).lines() {
+            let Ok(line) = line else { return };
+            if let Err(unheard) = send.send(line)
+                && let Some(said) = Helper::parse(&unheard.0)
+            {
+                tracing::info!(
+                    "restore point: cancelled; the helper said \"{}\"",
+                    said.line()
+                );
+            }
+        }
+    });
+    let mut run = HelperRun {
         input: child.stdin.take(),
         child,
+        cancelled: false,
     };
-    let (send, answer) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        if let Some(out) = out {
-            let _ = std::io::BufReader::new(out.take(4096)).read_line(&mut line);
-        }
-        let _ = send.send(line);
-    });
-    let line = match answer.recv_timeout(HELPER_TIME) {
-        Ok(line) => line,
-        Err(_) => {
-            let mut run = run;
-            let _ = run.child.kill();
-            return Err(SysError::new(
-                ErrorKind::Other,
-                "the restore point helper didn't answer in time",
-            ));
-        }
-    };
-    let helper = Helper::parse(&line).ok_or_else(|| {
-        SysError::new(
+    let answer = cancel::await_answer(&lines, before, HELPER_TIME, progress, || run.cancel(before));
+    let Some(answer) = answer else {
+        let _ = run.child.kill();
+        return Err(SysError::new(
             ErrorKind::Other,
-            "the restore point helper gave no answer it could be read by",
+            "the restore point helper didn't answer in time",
         )
-    })?;
-    Ok((helper, run))
+        .into());
+    };
+    Ok((answer?, run))
 }
 
 // ---- The system, for the engine ----
@@ -3156,7 +3269,11 @@ impl System for Win32System {
 
     // ---- Restore points ----
 
-    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint> {
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &RunProgress,
+    ) -> RestorePointResult {
         use windows_sys::Win32::Foundation::ERROR_SERVICE_DISABLED;
         let exe = self.helper.clone().ok_or_else(|| {
             SysError::new(ErrorKind::Other, "the restore point helper isn't known")
@@ -3170,10 +3287,21 @@ impl System for Win32System {
                 text.pop();
             }
         }
-        let pause = || std::thread::sleep(std::time::Duration::from_secs(2));
+        progress.at(RunStage::Asking);
+        let stop = || progress.is_cancelled();
+        let gone = |point: CancelledPoint| {
+            tracing::info!("restore point: cancelled; {point}");
+            Err(NoRestorePoint::Cancelled(point))
+        };
+        let pause = || progress.pause(PAUSE);
         let mut reads = Reads::default();
         let started = std::time::Instant::now();
-        let before = listed_before(|| reads.read(restore_points), LISTED_BEFORE, pause);
+        let before = listed_before(
+            &stop,
+            || reads.read(|| restore_points(&stop)),
+            LISTED_BEFORE,
+            pause,
+        );
         tracing::info!(
             "restore point: the list from before {} in {:.1?} ({} reads, {} timed out, longest {:.1?})",
             if before.is_ok() { "read" } else { "not read" },
@@ -3182,42 +3310,68 @@ impl System for Win32System {
             reads.timed_out,
             reads.longest
         );
+        if stop() {
+            return gone(CancelledPoint::NotAsked);
+        }
         let before = before?;
-        // The helper stays while its point is looked for (see `restore_point_main`): `_run` is
+        // The helper stays while its point is looked for (see `restore_point_main`): `run` is
         // let go when this returns.
         let started = std::time::Instant::now();
-        let asked = ask_helper(&exe, &text);
+        let asked = ask_helper(&exe, &text, &before, progress);
         tracing::info!(
             "restore point: the helper {} after {:.1?}",
             match &asked {
                 Ok((answer, _)) => format!("answered \"{}\"", answer.line()),
-                Err(e) => format!("failed ({})", e.log_form()),
+                Err(NoRestorePoint::Failed(e)) => format!("failed ({})", e.log_form()),
+                Err(NoRestorePoint::Cancelled(_)) => "was let go".to_owned(),
             },
             started.elapsed()
         );
-        let (answer, _run) = asked?;
+        let (answer, mut run) = match asked {
+            Err(NoRestorePoint::Cancelled(point)) => return gone(point),
+            asked => asked?,
+        };
         let sequence = match answer {
-            Helper::Missing => return Err(no_system_restore()),
+            Helper::Missing => return Err(no_system_restore().into()),
+            Helper::NotAsked => {
+                return Err(SysError::new(
+                    ErrorKind::InUse,
+                    "an earlier restore point is still being finished",
+                )
+                .into());
+            }
             Helper::Refused(ERROR_SERVICE_DISABLED) => {
                 return Err(SysError::new(ErrorKind::Disabled, "System Restore is off")
-                    .with_code(i64::from(ERROR_SERVICE_DISABLED)));
+                    .with_code(i64::from(ERROR_SERVICE_DISABLED))
+                    .into());
             }
             Helper::Refused(status) => {
-                return Err(win_error(status, "the restore point couldn't be made"));
+                return Err(win_error(status, "the restore point couldn't be made").into());
             }
-            Helper::Begun { ended, .. } if ended != 0 => {
-                return Err(win_error(ended, "the restore point couldn't be finished"));
+            Helper::Begun { sequence, ended } if ended != 0 => {
+                let what =
+                    format!("the restore point couldn't be finished (its number: {sequence})");
+                return Err(win_error(ended, &what).into());
             }
             Helper::Begun { sequence, .. } => sequence,
+            Helper::Asking | Helper::Removed(_) | Helper::Left { .. } => {
+                return Err(SysError::new(
+                    ErrorKind::Other,
+                    "the restore point helper gave no answer it could be read by",
+                )
+                .into());
+            }
         };
         // Made: listed now, not before, with this description.
+        progress.at(RunStage::Listing);
         let mut reads = Reads::default();
         let started = std::time::Instant::now();
         let made = listed_in_time(
+            &stop,
             &before,
             sequence,
             &text,
-            || reads.read(restore_points),
+            || reads.read(|| restore_points(&stop)),
             RESTORE_POINT_LISTED,
             pause,
         );
@@ -3233,14 +3387,30 @@ impl System for Win32System {
             reads.timed_out,
             reads.longest
         );
-        made
+        if made.is_err() && stop() {
+            let sequence_said = u64::try_from(sequence).ok();
+            return gone(if before.iter().any(|(b, _)| i64::from(*b) == sequence) {
+                CancelledPoint::NotMade
+            } else if run.cancel(&before) {
+                CancelledPoint::BeingMade {
+                    sequence: sequence_said,
+                }
+            } else {
+                CancelledPoint::Unknown {
+                    sequence: sequence_said,
+                }
+            });
+        }
+        Ok(made?)
     }
 }
 
 /// System Restore's list from before a point is asked for, which the new one is told from: a read
 /// that times out (a disk busy with something else) is tried again for up to `wait`, `pause`
-/// between two; then, or for any other error, there is no list and no point is asked for.
+/// between two; then, or for any other error, or as soon as `stop` says so, there is no list and no
+/// point is asked for.
 fn listed_before(
+    stop: &dyn Fn() -> bool,
     mut listed: impl FnMut() -> Result<Vec<Point>, mcl_sysinfo::os::WmiError>,
     wait: std::time::Duration,
     mut pause: impl FnMut(),
@@ -3248,7 +3418,9 @@ fn listed_before(
     let looked = std::time::Instant::now();
     loop {
         match listed() {
-            Err(mcl_sysinfo::os::WmiError::TimedOut) if looked.elapsed() < wait => pause(),
+            Err(mcl_sysinfo::os::WmiError::TimedOut) if looked.elapsed() < wait && !stop() => {
+                pause()
+            }
             got => return got.map_err(list_error),
         }
     }
@@ -3285,8 +3457,10 @@ impl Reads {
 /// [`RESTORE_POINT_NOT_LISTED`], never reported as made. A read of the list that times out counts
 /// as not listed yet: the snapshot being made slows a slow disk, and one read has a much shorter
 /// limit than the whole wait; one that times out as the wait ends gets one last look. Any other
-/// error ends the wait.
+/// error ends the wait, the point's number in it ([`numbered_list_error`]). Ends early, as not
+/// listed, when `stop` says so.
 fn listed_in_time(
+    stop: &dyn Fn() -> bool,
     before: &[Point],
     sequence: i64,
     text: &str,
@@ -3304,14 +3478,14 @@ fn listed_in_time(
         let (list, timed_out) = match listed() {
             Ok(list) => (list, false),
             Err(mcl_sysinfo::os::WmiError::TimedOut) => (Vec::new(), true),
-            Err(e) => return Err(list_error(e)),
+            Err(e) => return Err(numbered_list_error(sequence, e)),
         };
         if list.iter().any(|(n, t)| new(*n) && t == text) {
             return Ok(RestorePoint {
                 sequence: sequence as u64,
             });
         }
-        if last || (looked.elapsed() >= wait && !timed_out) {
+        if last || stop() || (looked.elapsed() >= wait && !timed_out) {
             return Err(SysError::new(
                 ErrorKind::Other,
                 format!("{RESTORE_POINT_NOT_LISTED} (its number: {sequence})"),
@@ -3339,11 +3513,8 @@ const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs
 /// How long the list from before a point is tried again for while its reads time out.
 const LISTED_BEFORE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The longest a read of the list is reckoned to take: connecting to WMI (two minutes at most,
-/// `WBEM_FLAG_CONNECT_USE_MAX_WAIT`), then its rows ([`super::wmi::WAIT`]). Starting the query
-/// between the two has no limit of its own.
-const SLOW_READ: std::time::Duration =
-    std::time::Duration::from_secs(2 * 60 + super::wmi::WAIT.as_secs());
+/// The longest a read of the list takes.
+const SLOW_READ: std::time::Duration = super::wmi::LIMIT;
 
 // The helper outlasts the wait for its point: the wait, the read running as it ends and one last
 // look (see `listed_in_time`).

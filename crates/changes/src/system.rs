@@ -80,6 +80,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::model::{PackageId, PackageInfo, PathInfo, RegKey, RegTree, RegValue, StartType};
+use crate::progress::{RestorePointResult, RunProgress};
 
 /// What kind of failure, as the engine decides by it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -495,5 +496,17 @@ pub trait System {
     /// and the number. The call blocks all that time on a slow disk. Either way the caller
     /// decides. What the person is told: the restore point is an extra; the engine's journal and
     /// its exact undo are the way back either way.
-    fn create_restore_point(&mut self, description: &str) -> SysResult<RestorePoint>;
+    ///
+    /// It says how far it is in `progress` ([`Asking`](crate::RunStage::Asking),
+    /// [`Making`](crate::RunStage::Making), [`Listing`](crate::RunStage::Listing)) and looks there for a Cancel at every step, returning within about
+    /// a second of one with what is known of the point ([`CancelledPoint`](crate::CancelledPoint)). A point Windows is
+    /// already making is never left half made: it is finished, then removed
+    /// (`SRRemoveRestorePoint`) by the helper, which nobody waits for. Only the point this call
+    /// made is ever removed: its number wasn't listed before the call (within Windows' daily
+    /// limit the number it answers is an older point's) and it is listed with this description.
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &RunProgress,
+    ) -> RestorePointResult;
 }

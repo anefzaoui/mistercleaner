@@ -10,7 +10,9 @@
 //!    are listed as such. Nothing is changed.
 //! 2. **Restore point.** [`Engine::run`] asks the system for a restore point first. If none can
 //!    be made, the caller's [`Ask`] decides whether to go on; "no" ends the batch with nothing
-//!    changed ([`Outcome::Cancelled`]).
+//!    changed ([`Outcome::Cancelled`]). While the point is being made, which takes minutes on a
+//!    slow disk, a page shows how far it is and can cancel ([`RunProgress`]): the engine then
+//!    changes nothing either, and says what became of the point ([`CancelledPoint`]).
 //! 3. **Each change**, in the preview's order, in chunks of up to [`CHUNK`]: each target is read
 //!    again (changed since the preview: skipped, never touched) and what its undo needs is saved
 //!    (a key's export goes to the holding area); the chunk's intents are journalled and flushed
@@ -98,6 +100,7 @@ pub mod fake;
 mod hives;
 pub mod journal;
 mod model;
+mod progress;
 mod protect;
 mod system;
 
@@ -115,6 +118,7 @@ pub use model::{
     Change, DesktopApp, Exclusions, MenuHide, NamedValue, PackageId, PackageInfo, PackageKind,
     PathInfo, RegKey, RegRoot, RegTree, RegValue, RegView, StartType, State, Undo, size,
 };
+pub use progress::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
 pub use system::{
     ErrorKind, FileId, HELD_SECURITY, KeyInfo, RestorePoint, SysError, SysResult, System,
 };
