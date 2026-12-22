@@ -649,3 +649,20 @@ fn the_keys_fold_open_sort_and_follow_links() {
     h.press(Key::ArrowRight);
     assert_eq!(h.said(), "Size: Not reported by this PC's firmware");
 }
+
+#[test]
+fn the_keys_keep_their_place_in_view() {
+    for reader in [true, false] {
+        let mut h = Harness::with(long(200), reader);
+        h.tab_to_page();
+        for (key, shown, gone) in [
+            (Key::End, "value 199", "value 0"),
+            (Key::Home, "value 0", "value 199"),
+            (Key::PageDown, "value 23", "value 199"),
+        ] {
+            h.press(key);
+            let drawn = |t: &str| h.texts.iter().any(|(_, x)| x == t);
+            assert!(drawn(shown) && !drawn(gone), "{key:?}, reader {reader}");
+        }
+    }
+}
