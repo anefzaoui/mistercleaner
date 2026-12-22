@@ -2035,36 +2035,6 @@ Microsoft Paint 3D
 Microsoft People
 Microsoft Phone Link
 Microsoft Power Automate
-Microsoft PowerToys
-Microsoft PowerToys Advanced Paste
-Microsoft PowerToys Always On Top
-Microsoft PowerToys Awake
-Microsoft PowerToys Color Picker
-Microsoft PowerToys Command Not Found
-Microsoft PowerToys Command Palette
-Microsoft PowerToys Crop And Lock
-Microsoft PowerToys Environment Variables
-Microsoft PowerToys Fancy Zones
-Microsoft PowerToys File Explorer Add-ons
-Microsoft PowerToys File Locksmith
-Microsoft PowerToys Hosts File Editor
-Microsoft PowerToys Image Resizer
-Microsoft PowerToys Keyboard Manager
-Microsoft PowerToys Light Switch
-Microsoft PowerToys Mouse Utilities
-Microsoft PowerToys Mouse Without Borders
-Microsoft PowerToys New+
-Microsoft PowerToys Peek
-Microsoft PowerToys PowerRename
-Microsoft PowerToys Quick Accent
-Microsoft PowerToys Registry Preview
-Microsoft PowerToys Run
-Microsoft PowerToys Screen Ruler
-Microsoft PowerToys Settings
-Microsoft PowerToys Shortcut Guide
-Microsoft PowerToys Text Extractor
-Microsoft PowerToys Workspaces
-Microsoft PowerToys ZoomIt
 Microsoft Print 3D
 Microsoft Project 2010
 Microsoft SQL Server

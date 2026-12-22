@@ -517,6 +517,36 @@ cccb85f433d1d7aa winapp2/Microsoft Mouse and Keyboard Center
 032d571bd51e23e8 winapp2/Microsoft Outlook For Windows
 bf41ede69c013484 winapp2/Microsoft PC Manager
 83d867b91b6472c9 winapp2/Microsoft PlayReady
+e8c06c837b7d461f winapp2/Microsoft PowerToys
+cd0f7df2aff34ff4 winapp2/Microsoft PowerToys Advanced Paste
+2b1f75fba77ea486 winapp2/Microsoft PowerToys Always On Top
+d8fd6c5414f51ec7 winapp2/Microsoft PowerToys Awake
+8a3308958d369aea winapp2/Microsoft PowerToys Color Picker
+a35585816fc1b720 winapp2/Microsoft PowerToys Command Not Found
+c7fda485d508a957 winapp2/Microsoft PowerToys Command Palette
+0fe0caedfb5fe418 winapp2/Microsoft PowerToys Crop And Lock
+7e59b8ceadb8f958 winapp2/Microsoft PowerToys Environment Variables
+1e2d312885f99819 winapp2/Microsoft PowerToys Fancy Zones
+ba5a5298d69f38cb winapp2/Microsoft PowerToys File Explorer Add-ons
+dd1370570edfe3ae winapp2/Microsoft PowerToys File Locksmith
+a32fcab9aef7f39d winapp2/Microsoft PowerToys Hosts File Editor
+971e75fa0fddc75b winapp2/Microsoft PowerToys Image Resizer
+7975996a5082beda winapp2/Microsoft PowerToys Keyboard Manager
+273dee0deaad140a winapp2/Microsoft PowerToys Light Switch
+a3bd1e24e20f0cb5 winapp2/Microsoft PowerToys Mouse Utilities
+399023633476c3f5 winapp2/Microsoft PowerToys Mouse Without Borders
+a61f7fb47385ca07 winapp2/Microsoft PowerToys New+
+7bd3b8c66b912c86 winapp2/Microsoft PowerToys Peek
+d10975b1931721ef winapp2/Microsoft PowerToys PowerRename
+4866bab047990ece winapp2/Microsoft PowerToys Quick Accent
+de46ac5094c10341 winapp2/Microsoft PowerToys Registry Preview
+0e9c9bfe37c53eea winapp2/Microsoft PowerToys Run
+2157c312dbcdcdec winapp2/Microsoft PowerToys Screen Ruler
+8b4aade3f9e6121d winapp2/Microsoft PowerToys Settings
+c0b35a2c08a1da2d winapp2/Microsoft PowerToys Shortcut Guide
+e77226af680fbe4a winapp2/Microsoft PowerToys Text Extractor
+63593b0d9894519f winapp2/Microsoft PowerToys Workspaces
+b8f8e7208a0dcb12 winapp2/Microsoft PowerToys ZoomIt
 368861d787618490 winapp2/Microsoft Robocopy GUI
 5aa65878f8d4e9ce winapp2/Microsoft Visual Studio
 db1c0f4dfd397547 winapp2/Microsoft Visual Studio Backups

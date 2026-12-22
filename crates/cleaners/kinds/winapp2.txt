@@ -494,3 +494,36 @@ Windows Shell - Theme Colors History = loses: Settings no longer lists the colou
 Windows Task Scheduler = loses: The copies of scheduled tasks from before Windows was upgraded go.
 Windows Update = loses: Windows' list of installed updates may go, and files Easy Transfer left behind.
 Windows Volume Mixer = loses: The volume you set for each program goes.
+
+# PowerToys: logs, but for what two of its tools remember.
+[winapp2]
+Microsoft PowerToys Advanced Paste = safe
+Microsoft PowerToys Always On Top = safe
+Microsoft PowerToys Awake = safe
+Microsoft PowerToys Color Picker = safe
+Microsoft PowerToys Command Not Found = safe
+Microsoft PowerToys Command Palette = safe
+Microsoft PowerToys Crop And Lock = safe
+Microsoft PowerToys Environment Variables = safe
+Microsoft PowerToys Fancy Zones = safe
+Microsoft PowerToys File Explorer Add-ons = safe
+Microsoft PowerToys Hosts File Editor = safe
+Microsoft PowerToys Image Resizer = safe
+Microsoft PowerToys Keyboard Manager = safe
+Microsoft PowerToys Light Switch = safe
+Microsoft PowerToys Mouse Utilities = safe
+Microsoft PowerToys Mouse Without Borders = safe
+Microsoft PowerToys New+ = safe
+Microsoft PowerToys Peek = safe
+Microsoft PowerToys Quick Accent = safe
+Microsoft PowerToys Registry Preview = safe
+Microsoft PowerToys Screen Ruler = safe
+Microsoft PowerToys Settings = safe
+Microsoft PowerToys Shortcut Guide = safe
+Microsoft PowerToys Text Extractor = safe
+Microsoft PowerToys Workspaces = safe
+Microsoft PowerToys ZoomIt = safe
+Microsoft PowerToys = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft PowerToys File Locksmith = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Microsoft PowerToys PowerRename = loses: PowerRename forgets the last names you searched for and replaced.
+Microsoft PowerToys Run = loses: PowerToys Run forgets what you searched for.
