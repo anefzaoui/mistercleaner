@@ -469,11 +469,21 @@ such an entry is a loss with a general sentence, or not offered when
 
 - its name or a path in it has a word for a way back ("backup", "quarantine", "undo"), or
 - it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
-  Saved Games), its name or a path in it has a word for conversations, mail, unfinished downloads
-  or work not saved yet (open sessions, drafts, a database's `-wal` file), or it deletes the logs of
-  a program for conversations or mail.
+  Saved Games) or everything a Store app keeps (its whole `LocalState`: alarms, drafts), its name or
+  a path in it has a word for conversations, mail, unfinished downloads or work not saved yet (open
+  sessions, drafts, a database's `-wal` file), or it deletes the logs of a program for conversations
+  or mail.
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
+
+Two things the items can't say, which Run Cleaner (#19) has to look at itself, file by file:
+
+- A file named `*-journal`, `*-wal` or `*-shm` belongs to the database of the same name without that
+  ending. A journal lets the database recover after a crash in the middle of a write. Run Cleaner
+  leaves it while its program runs, and leaves one that a crash left behind: a journal that isn't
+  empty, beside its database.
+- `FolderPolicy::SubfoldersAndSelf` on a rule with file names (`FancyZones|*.log|REMOVESELF`) may
+  remove a folder only once it is empty: settings stay beside the logs.
 
 `tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
 one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
