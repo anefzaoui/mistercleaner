@@ -379,6 +379,10 @@ pub trait System {
     /// identity and goes by handle, and an undo moves only the top item back.
     fn set_file_security(&mut self, path: &Path, expected: FileId, sddl: &str) -> SysResult<()>;
 
+    /// Whether a file's or folder's security descriptor is [`HELD_SECURITY`], however the system
+    /// spells it when it is read. Checked as [`System::file_security`] does.
+    fn has_held_security(&self, path: &Path, expected: FileId) -> SysResult<bool>;
+
     /// Moves the file or folder at `from` (with everything in it) to `to`, which must not exist,
     /// creating the folders between `to` and the folder `into` names. Both ends must be the
     /// ones the engine checked:
@@ -431,6 +435,12 @@ pub trait System {
     ///
     /// May stop partway (an item in use); the next purge goes on.
     fn delete_tree(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
+
+    /// Deletes a held folder for good, itself and nothing in it: [`ErrorKind::AlreadyExists`],
+    /// nothing deleted, when something is in it. The deletion says so, not a look before it (a
+    /// program with the folder open can make a file in it at any moment). Opened and checked as
+    /// [`System::delete_tree`] does.
+    fn delete_empty_folder(&mut self, path: &Path, expected: FileId) -> SysResult<()>;
 
     /// Copies a file's content, attributes and times to `to`, which must not exist (folders
     /// above it are created): the copy a truncation keeps. `from` is opened by handle and
