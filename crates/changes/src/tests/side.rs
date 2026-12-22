@@ -231,3 +231,16 @@ fn another_accounts_journal_is_only_shown() {
     assert_eq!((purge.purged, purge.kept), (vec![], vec![(1, 1)]));
     assert_eq!(env.fake.snapshot(), before);
 }
+
+/// The two halves of one run are found again by the number they share.
+#[test]
+fn both_sides_of_a_run_share_its_number() {
+    const RUN: u64 = 7_000_000_000_000_000_001;
+    let env = Env::new();
+    let (_, clean) = file(&env, "1.tmp");
+    let mut engine = theirs(&env);
+    let preview = engine.preview("Test", vec![clean]).of_run(RUN);
+    engine.run(&preview, &mut yes).expect("batch runs");
+    drop(engine);
+    assert_eq!(theirs(&env).batch(1).expect("batch").run, Some(RUN));
+}
