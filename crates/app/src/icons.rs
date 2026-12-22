@@ -323,7 +323,11 @@ mod tests {
             (Section::Options, &OPTIONS[..]),
         ] {
             for (id, icon) in table {
-                let file = if *id == "analyzer" { "diskanalyzer" } else { id };
+                let file = if *id == "analyzer" {
+                    "diskanalyzer"
+                } else {
+                    id
+                };
                 assert_eq!(icon.name, format!("{}/{file}", s.id()), "{s:?}'s page {id}");
             }
         }
