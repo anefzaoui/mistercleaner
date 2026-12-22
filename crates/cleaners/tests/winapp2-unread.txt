@@ -3142,16 +3142,6 @@ Warframe
 Wargaming.net GameCenter
 Wargaming.net World of Tanks
 Warhammer
-Waterfox Autocomplete History
-Waterfox Autofill Data
-Waterfox Bookmark Backups
-Waterfox Bookmark Favicons
-Waterfox Caches
-Waterfox Privacy Sandbox
-Waterfox Saved Usernames & Passwords
-Waterfox Synced Tabs
-Waterfox Web Browsing Session Backups
-Waterfox Website Permissions
 Watto Studios Game Extractor
 Wave Systems Corp
 Wavebox Autofill Data & Search Engine Preferences

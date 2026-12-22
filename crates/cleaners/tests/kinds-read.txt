@@ -899,10 +899,20 @@ e1d91239fc1cd388 winapp2/Vivaldi Telemetry
 d0c88fa45fef001f winapp2/Vivaldi Web Browsing Session
 93f846f02d31a22c winapp2/Vivaldi Web Storage
 20d70fcda6176743 winapp2/VoipBuster
+bf16973e0f0cfbd7 winapp2/Waterfox Autocomplete History
+9a59465740bc0fba winapp2/Waterfox Autofill Data
+0c082ad83a892921 winapp2/Waterfox Bookmark Backups
+499f9e540f3e25a0 winapp2/Waterfox Bookmark Favicons
+0331e875330dabd2 winapp2/Waterfox Caches
+0d5c26e10f8ada50 winapp2/Waterfox Privacy Sandbox
+06c51185e3961239 winapp2/Waterfox Saved Usernames & Passwords
+65535f81b731a44d winapp2/Waterfox Synced Tabs
 4486244e082f9925 winapp2/Waterfox Telemetry
 44659c6ec08c58fc winapp2/Waterfox Web Browsing Cookies
 035a321ecb7d40e7 winapp2/Waterfox Web Browsing Session
+181d22887814cf25 winapp2/Waterfox Web Browsing Session Backups
 0d40e4c2c3936e64 winapp2/Waterfox Web Storage
+d7aae80d6f7f895a winapp2/Waterfox Website Permissions
 eca431055d6a4fd7 winapp2/Wavebox Web Browsing Cookies
 376c2894429dd2a8 winapp2/Wavebox Web Browsing Session
 1609e8165baea421 winapp2/Wavebox Web Storage

@@ -755,3 +755,16 @@ LibreWolf Saved Usernames & Passwords = loses: Every password saved in the brows
 LibreWolf Website Permissions = loses: The permissions and the zoom you chose for each website go.
 LibreWolf Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
 LibreWolf Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Waterfox: the same files as Firefox, in its own profile.
+[winapp2]
+Waterfox Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Waterfox Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Waterfox Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Waterfox Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Waterfox Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Waterfox Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Waterfox Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Waterfox Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Waterfox Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Waterfox Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
