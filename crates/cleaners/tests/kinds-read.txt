@@ -451,6 +451,7 @@ d7c8bf24034f2e3b winapp2/Ashampoo Money
 aa1915ec4bd3f6ea winapp2/Audacity
 16330adada959154 winapp2/Audials
 8113bd83146c0d1d winapp2/Auslogics Duplicate File Finder
+5dde6b751435ed9c winapp2/Auslogics Registry Cleaner
 e41dabf5ccda90b0 winapp2/Auslogics Registry Defrag
 ed62784f830a8cc5 winapp2/AutoIt3
 cea52e319175ece9 winapp2/Autodesk AutoCAD
@@ -626,6 +627,7 @@ cf4ed6a8c4d6c7b0 winapp2/ClipX
 95149e94f5095658 winapp2/Clockify
 52a90ace184aa2ab winapp2/CloneSpy
 5f761bb01a2fe7a0 winapp2/Cloudflare Warp VPN
+bf6d4e51ef6f9816 winapp2/Clover
 805e7e68e7b3e1ca winapp2/Coc Coc Autofill Data & Search Engine Preferences
 f940753f6d999a30 winapp2/Coc Coc Autoplay Preferences
 328787090a6e985f winapp2/Coc Coc Bookmark Backups
@@ -731,6 +733,7 @@ c0856bbfda975f3a winapp2/Dell Customer Connect
 505b9523bd71cbaf winapp2/Dell Power Manager
 45425b8d4cbe74ba winapp2/Dell PremierColor
 01324f7e79c61f1f winapp2/Dell Product Registration
+26b80e114d94de13 winapp2/Dell SupportAssist
 692c9cf4b2e4e723 winapp2/Deus Ex
 5ce1234f555b96c0 winapp2/Diablo II/III
 f00626b0ec093fa8 winapp2/Directory Opus
@@ -745,6 +748,7 @@ f9c804eb3b6be5c3 winapp2/Dolphin Emulator
 ecf552488a5fda80 winapp2/Don't Starve
 e02379a30d918300 winapp2/Download Accelerator Plus
 1074d540bcbf0c7c winapp2/Dragon Age: Origins
+0928b73f7cf19d58 winapp2/Driver Fusion
 fab32949ba850ae8 winapp2/Dropbox
 72a76c03ea62cfe8 winapp2/DuckDuckGo Autofill Data & Search Engine Preferences
 1fd4ad17500248f7 winapp2/DuckDuckGo Autoplay Preferences
@@ -887,6 +891,7 @@ deee11d91f8c6aa1 winapp2/Ghost Browser Web Browsing Cookies
 67a37c7f55b3663a winapp2/Ghost Browser Web Browsing Session
 cdca1c6d74092fc6 winapp2/Ghost Browser Web Storage
 83b746069d96a995 winapp2/GitHub Desktop
+ad828910cb448838 winapp2/Glary Utilities
 5da97cc39aaa11da winapp2/GnuCash
 82b423f4b4d0f3ce winapp2/Goat Simulator
 857077062d212d1d winapp2/GoldKey Acellus
@@ -1006,6 +1011,7 @@ d69ee0c2d058f3cd winapp2/It Takes Two
 a345a6e7471e1618 winapp2/JAJC
 32cd406e9a218d19 winapp2/JDownloader
 8dbd2dc2ef9fe4a0 winapp2/JOSM
+14e8a079bfdab0d9 winapp2/JRiver Media Center 18
 1acd84089953a5f3 winapp2/Jatter Web Browsing Cookies
 a1386ddf28c49a68 winapp2/Jatter Web Browsing Session
 085d71165b8b3e02 winapp2/Jatter Web Storage
@@ -1609,6 +1615,7 @@ cadeceb231f48268 winapp2/Sysinternals DebugView
 65359ad0b9e1656f winapp2/Sysinternals Process Monitor
 7858676b4cfedf4a winapp2/Sysinternals VMMap
 e489e0ddc42db233 winapp2/System Driver Installation Files
+0695cda187c48cfa winapp2/System Explorer
 5605808da8a32858 winapp2/TEdit
 f895b529003ff506 winapp2/TIDAL
 37f7d89effa5e87f winapp2/Tag&Rename
@@ -1820,6 +1827,7 @@ f080c7ff53e741ef winapp2/Wireshark
 b00a05821092ccb5 winapp2/WorldWide Telescope
 f6639ad89e6f0fe7 winapp2/XCOM
 82829cecf64c0ac2 winapp2/XMind
+fc7a62d0e992df26 winapp2/XWidget
 399651624ea7ddfa winapp2/XYplorer
 289ebae9aaa09dfa winapp2/XnView
 ee8fc5a1f3ddf2f1 winapp2/Xplorer2
@@ -1869,11 +1877,14 @@ bb525a337618aead winapp2/Zoner Photo Studio
 f26664881b51cecd winapp2/gBurner
 66be0a8f4a6f59e1 winapp2/grepWin
 770df5ff004b13d0 winapp2/iFunbox
+1a91ae0087a35f8f winapp2/iSpy
 7849044e3475b52d winapp2/inZOI
 640b387eaa03be84 winapp2/jEdit
 52ed6fe24beea198 winapp2/jv16 PowerTools Backups
+751e8773edd8cf5a winapp2/jv16 RegCleaner
 d7361a4b1eed19fb winapp2/mRemoteNG
 4d399221ae39ec40 winapp2/mpv
+31a05112986c9505 winapp2/nLite
 6c9122f5ab4cd7d1 winapp2/neXBC
 02a6c25ac7457248 winapp2/osu!
 541e7e266ddbcbee winapp2/pgAdmin

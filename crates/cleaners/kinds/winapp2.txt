@@ -1776,3 +1776,17 @@ Roland Cloud Manager = loses: If the program crashed, its newest changes may be 
 Softube Central = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
 V-Ray = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
 Zemana AntiMalware = loses: The reports of past scans go.
+
+# Not to be offered: what a person made, and ways back.
+[winapp2]
+Auslogics Registry Cleaner = not offered: the way back from what it removed from the registry.
+Clover = not offered: the copy of the bookmarks from before their last change.
+Dell SupportAssist = not offered: copies of the registry from before a repair.
+Driver Fusion = not offered: backups of drivers it removed.
+Glary Utilities = not offered: backups of what it repaired or removed.
+iSpy = not offered: the recordings of the person's cameras, in the folder where iSpy keeps them.
+JRiver Media Center 18 = not offered: the library of the person's media, with playlists and ratings.
+jv16 RegCleaner = not offered: backups of what it removed from the registry.
+nLite = not offered: presets the person saved.
+System Explorer = not offered: snapshots of the PC the person made to compare later.
+XWidget = not offered: backups of the person's widgets.
