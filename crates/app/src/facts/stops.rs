@@ -50,3 +50,8 @@ impl Stop {
             .map_or(self.rect, |r| *r)
     }
 }
+
+/// Section `s` of `page`'s id; `base` is the page's.
+fn section_id(base: Id, page: &Page, s: usize) -> Id {
+    base.with(("facts-section", fold_key(page, s)))
+}
