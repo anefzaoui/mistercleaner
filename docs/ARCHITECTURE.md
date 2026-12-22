@@ -468,23 +468,37 @@ What nobody has sorted is never taken for safe. A CleanerML option isn't offered
 sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
 such an entry is a loss with a general sentence, or not offered when
 
-- its name or a path in it has a word for a way back ("backup", "quarantine", "undo"), or
+- its name or a path in it has a word for a way back ("backup", "quarantine", "undo", an
+  IntelliJ editor's `system\caches`, whose loss takes its local history along), or
 - it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
-  Saved Games) or everything a Store app keeps (its whole `LocalState`: alarms, drafts), its name or
-  a path in it has a word for conversations, mail, unfinished downloads or work not saved yet (open
-  sessions, drafts, a database's `-wal` file), or it deletes the logs of a program for conversations
-  or mail.
+  Saved Games) or everything a Store app keeps (its whole `LocalState`: alarms, drafts; its whole
+  `LocalCache`: what a desktop program from the Store keeps in `AppData`), its name or a path in it
+  has a word for conversations, mail, unfinished downloads or work not saved yet (open sessions,
+  drafts, a database's `-wal` file), or it deletes the logs of a program for conversations or mail.
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
-Two things the items can't say, which Run Cleaner (#19) has to look at itself, file by file:
+Three things the items can't say, which Run Cleaner (#19) has to look at itself, file by file:
 
-- A file named `*-journal`, `*-wal` or `*-shm` belongs to the database of the same name without that
-  ending. A journal lets the database recover after a crash in the middle of a write. Run Cleaner
-  leaves it while its program runs, and leaves one that a crash left behind: a journal that isn't
-  empty, beside its database.
-- `FolderPolicy::SubfoldersAndSelf` on a rule with file names (`FancyZones|*.log|REMOVESELF`) may
-  remove a folder only once it is empty: settings stay beside the logs.
+- **A database's own files.** `*-journal`, `*-wal` and `*-shm` belong to the database of the same
+  name without that ending: a journal holds what to put back after a crash in the middle of a write,
+  a `-wal` the newest changes, which aren't in the database yet. When the database goes in the same
+  run, they go with it, never one without the other: an old journal could damage a new database.
+  When the database stays, they stay too while its program runs, or when a crash left them, which is
+  a `-journal` or a `-wal` that isn't empty. A `-shm` goes or stays as its `-wal` does.
+- **LevelDB's logs.** In a folder with a file named `CURRENT` and one named `MANIFEST-*`, a numbered
+  `*.log` (`000003.log`) isn't a log: it holds the newest changes, as a `-wal` does. It goes only
+  with the whole folder. The telemetry entries of Chromium's family (Edge, Vivaldi) name `*.log` in
+  every folder of `User Data`.
+- **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every
+  rule and not only for one with file names (`FancyZones|*.log|REMOVESELF`: settings stay beside the
+  logs). It is checked at the moment of deleting, by a call that fails on a folder with something in
+  it (`RemoveDirectory`), never from the list Analyze made: a file can have been added or skipped
+  since.
+
+An entry names no process, so whether "its program runs" is told from the files: Run Cleaner opens
+the database for itself alone (no sharing), and while another program has it open, that fails and the
+database with everything beside it is left. For LevelDB it is the folder's `LOCK` file.
 
 `tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
 one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
