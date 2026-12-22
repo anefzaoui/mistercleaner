@@ -1,7 +1,8 @@
 # What a pull request adds, line by line, against the rules no reviewer should have to repeat:
 # no merge-conflict marker, no secret-shaped string or path into someone's user folder
-# (scan-for-secrets), no invisible character that changes how text reads (scan-control-chars),
-# changelog fragments in their one form, and the AI assistants' files in step with AGENTS.md.
+# (scan-for-secrets; in each of its commits too), no invisible character that changes how text
+# reads (scan-control-chars), changelog fragments in their one form, and the AI assistants' files in
+# step with AGENTS.md.
 # The scanners are AI Rulebook's toolbox at the commit pinned in
 # .github/actions/rulebook-toolbox; the pull request's lines are read as data.
 #
@@ -50,6 +51,24 @@ jobs:
         if: always()
         shell: bash
         run: '"$PY" -I "$TOOLBOX/components/scan-for-secrets.py" --diff HEAD^1..HEAD --format text'
+
+      # A merge keeps every commit, so a line that a later commit takes out still reaches main: the
+      # step above can't see it. HEAD^1 is the base and HEAD^2 the branch's head, a fork's too. The
+      # base's script judges, with the base's list of accepted findings.
+      - name: Secrets and paths into user folders in each commit
+        if: always()
+        shell: bash
+        run: |
+          # The rest of these commits' history, and no other branch's.
+          git fetch --quiet --no-tags --depth=2147483647 origin "$GITHUB_SHA"
+          scan=tools/ci/history_scan.py
+          base="$RUNNER_TEMP/history_scan.py"
+          if git show "HEAD^1:$scan" > "$base" 2>/dev/null && grep -q -e '--branch' "$base"; then
+            scan=$base
+          else
+            echo "::warning::The base branch can't scan a pull request's commits yet: this run uses the pull request's own $scan."
+          fi
+          "$PY" -I "$scan" "$TOOLBOX/components/scan-for-secrets.py" --branch HEAD^1 HEAD^2
 
       - name: Invisible characters
         if: always()
