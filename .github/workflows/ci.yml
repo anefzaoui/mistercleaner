@@ -72,6 +72,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The scanner that the tests of history_scan.py --branch run (they skip without a toolbox).
+      - uses: ./.github/actions/rulebook-toolbox
       # bash, as a self-hosted Windows runner's default shell is PowerShell. Python found as in
       # .github/actions/affected: each candidate run, none a failure (tools/ci/tests checks every
       # copy of these lines).
@@ -167,9 +169,13 @@ jobs:
   # and examples too: a reference into a packed struct, which only 32-bit Windows packs, fails
   # here), the programs build, Windows 7 SP1 has every function they import
   # (tools/ci/win7_imports.py: a new import Windows 7 lacks fails here), and the tests pass on the
-  # runner's newer Windows. Runs whenever the Rust job does: any Rust change can bring an import.
+  # runner's newer Windows. The debug programs and the tests' own are checked as well: they run in
+  # the Windows 7 test machines, and hold what a release build leaves out (developer switches).
+  # Runs whenever the Rust job does: any Rust change can bring an import.
   # The programs are built without link-time optimisation (a whole program optimised at once
-  # imports no more than its parts). Its cache holds cargo's downloads only, saved from main.
+  # imports no more than its parts). Its cache holds cargo's downloads only (the registry, and the
+  # git dependencies' repositories without their checkouts, which cargo makes again), saved from
+  # main.
   windows-7:
     name: windows-7 (${{ matrix.arch }})
     needs: plan
@@ -198,19 +204,24 @@ jobs:
           if ($LASTEXITCODE) { throw "rustup failed" }
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo-cache
         with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-win7-cargo-registry-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-win7-cargo-registry-
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-win7-cargo-downloads-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-win7-cargo-downloads-
 
       # x86 only: aws-lc-sys has prebuilt assembly for x86_64 Windows, none for i686.
       - name: NASM
         if: matrix.arch == 'x86'
         uses: ./.github/actions/nasm
 
-      - name: Every crate compiles, its tests and examples too
+      # Built, not only checked: the same errors, and the Tests step then has nothing to compile.
+      # Its debug programs are checked after the tests.
+      - name: Every crate builds, its tests and examples too
         shell: pwsh
-        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} check --locked --workspace --all-targets
+        run: ./tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} build --locked --workspace --all-targets
 
       - name: Programs
         shell: pwsh
@@ -236,13 +247,26 @@ jobs:
           MCL_EXPECT_ELEVATED: "1"
         run: pwsh -NoProfile -File tools/win7/cargo.ps1 -Arch ${{ matrix.arch }} test --locked --workspace
 
+      # --deep: the tests' programs are in folders below, which change with cargo's version.
+      - name: Windows 7 SP1 has every function the debug programs and the tests import
+        shell: bash
+        run: |
+          py=
+          for c in python3 python; do
+            "$c" -I -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null && py=$c && break
+          done
+          [ -n "$py" ] || { echo "::error::No Python 3.11 or later on this runner (tried python3, python)."; exit 1; }
+          "$py" -I tools/ci/win7_imports.py check --deep "target/$TARGET/debug"
+
       # One copy for both processors (x86's run saves it if x64's hasn't).
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         with:
-          path: ~/.cargo/registry
-          key: ${{ runner.os }}-win7-cargo-registry-${{ hashFiles('Cargo.lock') }}
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-win7-cargo-downloads-${{ hashFiles('Cargo.lock') }}
 
   # windows-link patched into every build for Windows 7's (Cargo.toml [patch.crates-io]): the owner's
   # fork anefzaoui/windows-link, pinned by commit. Cargo.lock carries no checksum for a git source:

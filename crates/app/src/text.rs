@@ -214,22 +214,31 @@ pub struct Seen {
 
 #[cfg(test)]
 thread_local! {
-    /// Tests: every string drawn on this thread since the last [`take_drawn`]. The images GDI
-    /// makes can't be read back as text, so a test checks what a frame shows by this list.
-    static DRAWN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
+    /// Tests: the last frame drawn on this thread (its number) and every string drawn in it
+    /// since the last [`take_drawn`]. The images GDI makes can't be read back as text, so a
+    /// test checks what a frame shows by this list. A new frame starts it anew, so it doesn't
+    /// grow in the tests that draw many frames and never read it.
+    static DRAWN: RefCell<(u64, Vec<Seen>)> = const { RefCell::new((0, Vec::new())) };
 }
 
-/// Tests: the strings drawn on this thread since the last call, in the order they were drawn.
+/// Tests: the strings the last frame on this thread drew, since the last call, in the order
+/// they were drawn.
 #[cfg(test)]
 pub fn take_drawn() -> Vec<Seen> {
-    DRAWN.with(|d| std::mem::take(&mut *d.borrow_mut()))
+    DRAWN.with(|d| std::mem::take(&mut d.borrow_mut().1))
 }
 
 /// Tests: notes a drawn string for [`take_drawn`].
 #[cfg(test)]
-fn record(pos: Pos2, s: &str, st: Style, fg: Color32) {
+fn record(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32) {
+    let frame = ui.ctx().cumulative_frame_nr();
     DRAWN.with(|d| {
-        d.borrow_mut().push(Seen {
+        let (last, drawn) = &mut *d.borrow_mut();
+        if *last != frame {
+            *last = frame;
+            drawn.clear();
+        }
+        drawn.push(Seen {
             text: s.to_owned(),
             pos,
             style: st,
@@ -241,7 +250,7 @@ fn record(pos: Pos2, s: &str, st: Style, fg: Color32) {
 /// Draws `s` with its text cell's top-left at `pos` on background `bg`; returns the cell.
 pub fn draw(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: Color32) -> Rect {
     #[cfg(test)]
-    record(pos, s, st, fg);
+    record(ui, pos, s, st, fg);
     #[cfg(windows)]
     {
         // Clipped at the pen on the left, as a control sized to its text clips it: the
@@ -263,7 +272,7 @@ pub fn draw_unclipped(ui: &Ui, pos: Pos2, s: &str, st: Style, fg: Color32, bg: C
     #[cfg(windows)]
     {
         #[cfg(test)]
-        record(pos, s, st, fg);
+        record(ui, pos, s, st, fg);
         paint(ui, pos, s, st, fg, bg, false)
     }
     #[cfg(not(windows))]
@@ -378,6 +387,24 @@ mod tests {
         assert_eq!(scaled_pad(2.5), 5);
         // Below 100 % it stays 2: a fringe is still a pixel wide.
         assert_eq!(scaled_pad(0.75), 2);
+    }
+
+    /// A test that draws many frames and never reads what they drew keeps one frame's strings.
+    #[test]
+    fn the_drawn_strings_kept_are_the_last_frames() {
+        let ctx = egui::Context::default();
+        take_drawn();
+        for frame in 0..5 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for s in ["one", "two"] {
+                    let s = format!("{s} {frame}");
+                    draw(ui, Pos2::ZERO, &s, UI, Color32::BLACK, Color32::WHITE);
+                }
+            });
+            out.textures_delta.clear();
+        }
+        let texts: Vec<String> = take_drawn().into_iter().map(|d| d.text).collect();
+        assert_eq!(texts, ["one 4", "two 4"]);
     }
 
     /// The scales Windows offers, and two in between.
