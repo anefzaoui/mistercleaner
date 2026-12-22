@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use mcl_cleaners::sources::Source;
 use mcl_cleaners::{
-    Env, Item, Limits, MemoryRegistry, NoRegistry, Options, Progress, RegKey, Stopped, Target,
-    analyze, cleanerml, detect_all, detected, detected_paths, real_path, winapp2,
+    Env, Item, Limits, MemoryRegistry, NoRegistry, Options, Progress, RegKey, Rule, Stopped,
+    Target, analyze, cleanerml, detect_all, detected, detected_paths, real_path, winapp2,
 };
 
 struct Fixture {
@@ -651,6 +651,21 @@ fn every_vendored_item_on_an_empty_profile() {
     let a = analyze(&items, &env, &NoRegistry, &Options::default());
     assert_eq!(a.stopped, None);
     assert_eq!(a.plan().len(), 0);
+    // What it costs, counted instead of timed. The definitions' thousands of file rules start from
+    // the same few folders and mostly name a program that isn't there. Asking about each place
+    // once is far less than one question for each rule; walking down from the drive again for
+    // each rule is several.
+    let rules = items
+        .iter()
+        .flat_map(|i| &i.rules)
+        .filter(|r| matches!(r, Rule::Files(_)))
+        .count() as u64;
+    println!("{} questions, {rules} file rules", a.disk_questions);
+    assert!(
+        a.disk_questions < rules,
+        "{} questions to the file system for {rules} file rules",
+        a.disk_questions
+    );
     let unresolved: usize = a.items.iter().map(|i| i.unresolved.len()).sum();
     assert_eq!(unresolved, 3, "the three upstream typos only");
 
@@ -882,4 +897,161 @@ fn detection_across_items_shares_one_budget() {
         ..Limits::default()
     };
     assert_eq!(detect_all(&items, &f.env, &NoRegistry, &none), [None; 3]);
+}
+
+/// A folder many items name is asked about once: more items naming one that isn't there ask
+/// nothing more, and each one naming a folder that is there asks only what reading it needs.
+#[test]
+fn a_folder_many_items_name_is_asked_about_once() {
+    let f = Fixture::new();
+    f.dir(r"Local\Vendor\There");
+    let questions = |folder: &str, n: usize| {
+        let item = winapp2_item(&format!(
+            "[One *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\Vendor\\{folder}|*\n"
+        ));
+        let items = vec![&item; n];
+        analyze(&items, &f.env, &NoRegistry, &Options::default()).disk_questions
+    };
+    assert_eq!(questions("Missing", 50), questions("Missing", 1));
+    // For each: is it still the same folder (what it is, its real path), and its listing.
+    assert!(
+        questions("There", 50) <= questions("There", 1) + 49 * 3,
+        "one item: {}, fifty: {}",
+        questions("There", 1),
+        questions("There", 50)
+    );
+}
+
+/// What Analyze remembers from one item to the next changes no item's findings: a list of items
+/// finds for each what the item finds alone, links, protected folders and wildcards included.
+#[cfg(windows)]
+#[test]
+fn items_together_find_what_each_finds_alone() {
+    let f = Fixture::new();
+    app_tree(&f);
+    f.file(r"Local\Own\backup.bin", 7);
+    f.file(r"Outside\secret.bin", 9);
+    junction(&f.root.join(r"Local\Via"), &f.root.join("Outside"));
+    junction(
+        &f.root.join(r"Local\App\Logs\link"),
+        &f.root.join("Outside"),
+    );
+    let keys = [
+        r"%LocalAppData%\App\Cache|*|REMOVESELF",
+        r"%LocalAppData%\app\logs|*|RECURSE",
+        r"%LocalAppData%\A*\Logs|*.log",
+        r"%LocalAppData%\*|*|RECURSE",
+        r"%LocalAppData%\Via|*|RECURSE",
+        r"%LocalAppData%\Via\Deeper|*",
+        r"%LocalAppData%\Own|*",
+        r"%LocalAppData%\Own\Deeper|*",
+        r"%LocalAppData%\Missing\Deeper|*",
+        r"%LocalAppData%\App|*",
+    ];
+    let one: Vec<Item> = keys
+        .iter()
+        .map(|k| winapp2_item(&format!("[Key *]\nLangSecRef=3021\nFileKey1={k}\n")))
+        .collect();
+    // Twice over, so every item also runs with everything remembered.
+    let items: Vec<&Item> = one.iter().chain(&one).collect();
+    let options = Options {
+        protected: vec![f.root.join(r"Local\Own")],
+        ..Options::default()
+    };
+    let together = analyze(&items, &f.env, &NoRegistry, &options);
+    for (n, (item, report)) in items.iter().zip(&together.items).enumerate() {
+        let alone = analyze(&[item], &f.env, &NoRegistry, &options);
+        let key = keys[n % keys.len()];
+        assert_eq!(report.targets, alone.items[0].targets, "{n}: {key}");
+        assert_eq!(report.skipped, alone.items[0].skipped, "{n}: {key}");
+    }
+    assert!(together.files() > 0);
+}
+
+/// A registry that runs `change` once, when Analyze first asks it something: a change to the
+/// folders at a known moment between two items.
+#[cfg(windows)]
+struct Meanwhile<F: Fn()> {
+    change: F,
+    done: std::cell::Cell<bool>,
+}
+
+#[cfg(windows)]
+impl<F: Fn()> mcl_cleaners::RegistryView for Meanwhile<F> {
+    fn key_exists(&self, _: &RegKey) -> bool {
+        if !self.done.replace(true) {
+            (self.change)();
+        }
+        false
+    }
+    fn value_exists(&self, key: &RegKey, _: &str) -> bool {
+        self.key_exists(key)
+    }
+}
+
+/// Analyzes `key`, lets `change` happen, then analyzes `key` again in the same run.
+#[cfg(windows)]
+fn around(f: &Fixture, key: &str, change: impl Fn()) -> mcl_cleaners::Analysis {
+    let files = winapp2_item(&format!("[Key *]\nLangSecRef=3021\nFileKey1={key}\n"));
+    let between = winapp2_item("[Reg *]\nLangSecRef=3021\nRegKey1=HKCU\\Software\\Vendor\\App\n");
+    let registry = Meanwhile {
+        change,
+        done: std::cell::Cell::new(false),
+    };
+    let a = analyze(
+        &[&files, &between, &files],
+        &f.env,
+        &registry,
+        &Options::default(),
+    );
+    assert!(registry.done.get());
+    a
+}
+
+/// A folder swapped for a junction after an earlier item went through it: nothing behind the
+/// junction is listed, whether it is the item's folder or one above it.
+#[cfg(windows)]
+#[test]
+fn a_folder_swapped_for_a_junction_between_two_items_is_not_followed() {
+    for (key, swapped) in [
+        (r"%LocalAppData%\Vendor\App|*|RECURSE", r"Local\Vendor\App"),
+        (r"%LocalAppData%\Vendor\App|*|RECURSE", r"Local\Vendor"),
+        (r"%LocalAppData%\Vendor\*|*|RECURSE", r"Local\Vendor"),
+    ] {
+        let f = Fixture::new();
+        f.file(r"Local\Vendor\App\own.log", 5);
+        f.file(r"Outside\secret.bin", 9);
+        f.file(r"Outside\App\secret.bin", 9);
+        let link = f.root.join(swapped);
+        let a = around(&f, key, || {
+            fs::rename(&link, f.root.join("Moved")).unwrap();
+            junction(&link, &f.root.join("Outside"));
+        });
+        assert_eq!(a.items[0].files, 1, "{key}, {swapped}: before");
+        assert_eq!(a.items[2].targets, [], "{key}, {swapped}: after");
+        assert_eq!(a.items[2].skipped.reparse_points, 1, "{key}, {swapped}");
+    }
+}
+
+/// Files that come and go between two items: a folder is listed afresh for each item, so the
+/// later one sees them as they are; a folder that is gone gives nothing.
+#[cfg(windows)]
+#[test]
+fn a_later_item_sees_the_files_as_they_are_then() {
+    let f = Fixture::new();
+    let old = f.file(r"Local\App\old.log", 5);
+    let new = f.root.join(r"Local\App\new.log");
+    let key = r"%LocalAppData%\App|*";
+    let a = around(&f, key, || {
+        fs::remove_file(&old).unwrap();
+        fs::write(&new, b"xx").unwrap();
+    });
+    assert_eq!(files(&a.items[0].targets), [(old.clone(), 5)]);
+    assert_eq!(files(&a.items[2].targets), [(new, 2)]);
+
+    let a = around(&f, key, || {
+        fs::remove_dir_all(old.parent().unwrap()).unwrap()
+    });
+    assert_eq!(a.items[0].files, 1);
+    assert_eq!(a.items[2].targets, []);
 }
