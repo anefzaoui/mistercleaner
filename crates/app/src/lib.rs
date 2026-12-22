@@ -260,6 +260,7 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         return (Ok(()), None);
     };
     startup::begin_log(instance.alone());
+    startup::sweep_left_behind();
     // TODO(#16): shown in the window once settings land (startup::note_to_show).
     let _note = startup::note_to_show();
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).

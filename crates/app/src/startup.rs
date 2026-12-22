@@ -3,6 +3,7 @@
 //! end. The data folder itself is mcl-ipc's (`data_dir`: never through a link an administrator
 //! doesn't keep, and held for the run, #13).
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// How long the end waits for the log's last lines (a disk that holds them longer loses them).
@@ -59,7 +60,10 @@ pub fn begin_log(alone: Option<&str>) {
             let started = mcl_ipc::take_dir(&fallback)
                 .and_then(|held| start_in(&held).map(|()| held).map_err(|e| e.to_string()));
             match started {
-                Ok(held) => Some((why, held)),
+                Ok(held) => {
+                    let _ = LOG_ELSEWHERE.set(held.clone());
+                    Some((why, held))
+                }
                 Err(e) => {
                     eprintln!("no log: {why}; {} ({e})", fallback.display());
                     return;
@@ -168,6 +172,49 @@ fn fallback_dir() -> std::path::PathBuf {
     std::env::temp_dir().join(format!("{}-{}", mcl_ipc::FOLDER, &token[..16]))
 }
 
+/// The folder this run's log went to because it couldn't go in the data folder ([`fallback_dir`]).
+static LOG_ELSEWHERE: OnceLock<std::path::PathBuf> = OnceLock::new();
+
+/// [`LOG_ELSEWHERE`], if the log had to: Mister Cleaner's own too, though it is in the temporary
+/// folder (#48).
+pub fn log_elsewhere() -> Option<std::path::PathBuf> {
+    LOG_ELSEWHERE.get().cloned()
+}
+
+/// Removes the staging files that saves cut short (a crash, a power cut) left in the data folder
+/// (#48), on a thread of its own: the window never waits for the disk.
+pub fn sweep_left_behind() {
+    let Some(data) = mcl_ipc::data_dir() else {
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("mcl-sweep".into())
+        .spawn(move || {
+            #[cfg(windows)]
+            crate::win32::quiet_thread_errors();
+            match sweep(&data) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("{n} staging files left by saves cut short were removed"),
+                Err(e) => tracing::warn!("staging files left behind weren't looked for: {e}"),
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("staging files left behind weren't looked for: no thread ({e})");
+    }
+}
+
+/// The staging files left behind in `data` and its crash reports' folder, the two folders saves
+/// are made in ([`mcl_ipc::private_write`], the settings), removed; and how many. A crash reports'
+/// folder that is a link isn't entered.
+fn sweep(data: &std::path::Path) -> std::io::Result<usize> {
+    let crashes = mcl_crash::report::crashes_dir(data);
+    let mut removed = mcl_ipc::sweep_left_behind(data)?;
+    if std::fs::symlink_metadata(&crashes).is_ok_and(|m| m.is_dir()) {
+        removed += mcl_ipc::sweep_left_behind(&crashes)?;
+    }
+    Ok(removed)
+}
+
 /// "Mister Cleaner 0.1.0 (64-bit) starting on Windows 11 Pro 64-bit (24H2, build 26100),
 /// elevated, process 1234".
 fn start_line() -> String {
@@ -242,6 +289,87 @@ fn made_now(made: bool, data: &std::path::Path, set_aside: &[mcl_ipc::SetAside])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a cut-off save left is removed after an hour; everything else stays: a save that may
+    /// be running, a date ahead of the clock, names that aren't a staging file's, folders, and
+    /// whatever a link leads to.
+    #[test]
+    fn only_staging_files_older_than_an_hour_are_swept() {
+        use std::time::SystemTime;
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, outside) = (tmp.path().join("data"), tmp.path().join("outside"));
+        for d in [&data, &outside, &data.join("crashes"), &data.join("logs")] {
+            std::fs::create_dir(d).unwrap();
+        }
+        let now = SystemTime::now();
+        let min = |n: u64| Duration::from_secs(n * 60);
+        let file = |dir: &std::path::Path, name: &str, at: SystemTime| {
+            let p = dir.join(name);
+            std::fs::write(&p, b"x").unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified(at).unwrap();
+            p
+        };
+        let old = now - min(61);
+        let gone = [
+            // The very name a save of ours gives.
+            file(&data, &mcl_ipc::staging_name("ipc.json"), old),
+            file(&data, ".settings.json.4711-0.craft_tmp", old),
+            file(&data.join("crashes"), ".offered.txt.4711-3.craft_tmp", old),
+        ];
+        let mut stay = vec![
+            file(&data, ".settings.json.4711-1.craft_tmp", now - min(58)),
+            file(&data, ".settings.json.4711-2.craft_tmp", now + min(600)),
+            file(&data, "settings.json", old),
+            file(&data, "settings.json.bak", old),
+            file(&data, "notes.craft_tmp", old),
+            file(&data, ".settings.json.craft_tmp", old),
+            file(&data.join("logs"), ".mcl.log.4711-0.craft_tmp", old),
+            file(&outside, ".settings.json.4711-0.craft_tmp", old),
+        ];
+        let folder = data.join(".folder.4711-0.craft_tmp");
+        std::fs::create_dir(&folder).unwrap();
+        stay.push(folder);
+        assert_eq!(sweep(&data).unwrap(), gone.len());
+        for p in &gone {
+            assert!(!p.exists(), "{}", p.display());
+        }
+        for p in &stay {
+            assert!(p.exists(), "{}", p.display());
+        }
+    }
+
+    /// A crash reports' folder that is a junction isn't entered.
+    #[cfg(windows)]
+    #[test]
+    fn the_sweep_follows_no_link() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, outside) = (tmp.path().join("data"), tmp.path().join("outside"));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let there = outside.join(".a.4711-0.craft_tmp");
+        std::fs::write(&there, b"x").unwrap();
+        let f = std::fs::File::options().write(true).open(&there).unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+            .unwrap();
+        for link in [data.join("crashes"), data.join(".b.4711-0.craft_tmp")] {
+            let made = std::process::Command::new("cmd")
+                .creation_flags(CREATE_NO_WINDOW)
+                .raw_arg(format!(
+                    "/C mklink /J \"{}\" \"{}\"",
+                    link.display(),
+                    outside.display()
+                ))
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        assert_eq!(sweep(&data).unwrap(), 0);
+        assert!(there.exists());
+        assert!(data.join(".b.4711-0.craft_tmp").exists());
+    }
 
     /// A set-aside leaves the window a note in the new data folder: where the old folder is now,
     /// and that nothing was taken from it; none waits when nothing was set aside.
