@@ -20,9 +20,11 @@
 //!    return) in [`SysError::code`], and a [`SysError::kind`] the engine decides by. Their
 //!    [`SysError::detail`] may name the target for the person reading the result; the engine
 //!    never logs it.
-//! 5. **No elevation of its own.** Mister Cleaner always runs as administrator; an
-//!    implementation never starts another process to get more rights (no `TrustedInstaller`, no
-//!    taking ownership): access denied is an answer, [`ErrorKind::AccessDenied`].
+//! 5. **No elevation of its own.** The engine works with the rights its process has. Mister
+//!    Cleaner starts with the person's own; the changes that need an administrator are made by an
+//!    engine in a process started for them ([`crate::Side`]). An implementation never gets itself
+//!    more rights (no `TrustedInstaller`, no taking ownership): access denied is an answer,
+//!    [`ErrorKind::AccessDenied`].
 //! 6. **Links are never followed to the target of a change.** Every path a mutating method
 //!    acts on is opened without following a link (`FILE_FLAG_OPEN_REPARSE_POINT`). Every
 //!    registry key, read or written, is opened one part at a time from its hive, each part
@@ -280,8 +282,8 @@ pub trait System {
 
     /// Makes sure the engine's own folder (the journal and the holding area) can be written only
     /// by administrators, and stays where it is, before the engine reads anything in it.
-    /// Mister Cleaner runs elevated and acts on what the journal says (an undo moves files, a
-    /// purge deletes them), so a folder a standard program could write, or swap, would let it
+    /// This engine's process runs elevated and acts on what the journal says (an undo moves files,
+    /// a purge deletes them), so a folder a standard program could write, or swap, would let it
     /// steer those. An implementation:
     ///
     /// 1. Walks from the volume's root to `path`, opening each folder relative to the one above
@@ -307,6 +309,16 @@ pub trait System {
     ///    by path in the folder (the journal, the key exports, the batch folders) reach only
     ///    what it made.
     fn secure_dir(&mut self, path: &Path) -> SysResult<()>;
+
+    /// The same for the folder of the person's own engine ([`crate::Side::Person`]), which their
+    /// other programs can write as they can everything of theirs: made where it is missing, no
+    /// link on its way, owned by the account, not writable by other people, and held open.
+    fn own_dir(&mut self, path: &Path) -> SysResult<()>;
+
+    /// Whether this process has more rights than the account's other programs: started as
+    /// administrator by an account that also has programs that aren't. When that can't be told,
+    /// `true`.
+    fn raised(&self) -> SysResult<bool>;
 
     /// The file or folder at this exact path (not following a final link); `Ok(None)` when
     /// missing.
