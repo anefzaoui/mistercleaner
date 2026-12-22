@@ -24,9 +24,9 @@ pub struct Settings {
     /// Look for a newer release when Mister Cleaner starts (Options → Updates). On by default,
     /// as in Mister Download Manager.
     pub check_updates_at_start: bool,
-    /// The section shown when the window was last closed, by its command-line id (`health`,
-    /// `custom`, `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup`), to
-    /// open there again. `None`: the first section, Health Check (where the app opens today).
+    /// The section the person last went to, by its command-line id (`health`, `custom`,
+    /// `registry`, `tools`, `sysinfo`, `options`; a sub-page as `tools/startup`), to open there
+    /// again. `None`, or one this version doesn't have: the first section, Health Check.
     pub last_section: Option<String>,
     /// The theme picked in Options > Settings: `system` (Windows' app mode), `light` or `dark`.
     /// `None`, or one this version doesn't have: Windows' app mode, the default.
