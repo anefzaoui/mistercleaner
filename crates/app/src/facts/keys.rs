@@ -8,3 +8,14 @@
 use egui::{Event, Id, Key, Rect, Ui};
 
 use super::stops::{At, Stop};
+
+/// Where the keys are.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub id: Id,
+    /// The chip or cell inside it.
+    pub part: Option<usize>,
+    /// Its section's heading, and its place among the stops: where to go when it is gone.
+    section: Id,
+    n: usize,
+}
