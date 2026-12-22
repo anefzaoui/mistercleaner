@@ -15,6 +15,8 @@ pub(crate) const LISTS: &str = "lists";
 pub(crate) const COUNTERS: &str = "counters";
 /// The question for every volume's BitLocker state, which Windows takes to every drive.
 pub(crate) const BITLOCKER: &str = "bitlocker";
+/// The look at the lists right before that question: no drive is to blame when it hangs.
+pub(crate) const LOOK: &str = "look";
 
 /// Its first build.
 const WINDOWS_8: u32 = 9200;
@@ -216,8 +218,9 @@ impl Distrust {
     /// unplugged: see [`Record::unplugged`].)
     pub(crate) fn any_failed(&self) -> bool {
         let r = self.record();
-        let late = |(k, o): (&String, &(Instant, u64))| k != LISTS && o.0.elapsed() >= self.limit;
-        r.failed.iter().any(|k| k != LISTS && !r.unplugged(k)) || r.out.iter().any(late)
+        let list = |k: &String| k == LISTS || k == LOOK;
+        let late = |(k, o): (&String, &(Instant, u64))| !list(k) && o.0.elapsed() >= self.limit;
+        r.failed.iter().any(|k| !list(k) && !r.unplugged(k)) || r.out.iter().any(late)
     }
 
     /// Whether a drive or volume has a question out, any reader's.
@@ -225,14 +228,39 @@ impl Distrust {
         let r = self.record();
         r.out
             .keys()
-            .any(|k| ![LISTS, COUNTERS, BITLOCKER].contains(&k.as_str()))
+            .any(|k| ![LISTS, COUNTERS, BITLOCKER, LOOK].contains(&k.as_str()))
     }
 
-    /// Whether a question to every drive is out, and not late: the counters or BitLocker.
+    /// Whether a question to every drive is out, and not late: the counters or BitLocker (or the
+    /// look at the lists right before it).
     pub(crate) fn asking_all(&self) -> bool {
         let r = self.record();
         let out = |k| r.out.get(k).is_some_and(|o| o.0.elapsed() < self.limit);
-        out(COUNTERS) || out(BITLOCKER)
+        out(COUNTERS) || out(BITLOCKER) || out(LOOK)
+    }
+
+    /// Whether BitLocker's question itself is out, not just the look before it.
+    pub(crate) fn asking_bitlocker(&self) -> bool {
+        self.record().out.contains_key(BITLOCKER)
+    }
+
+    /// Writes down that BitLocker is being asked, after the look; not when a drive failed since,
+    /// or is being asked something, as when the look took too long.
+    pub(crate) fn take_bitlocker(&self, me: u64) -> Option<Out> {
+        let mut r = self.record();
+        if r.failed.contains(BITLOCKER) || r.out.keys().any(|k| k != LISTS && k != LOOK) {
+            return None;
+        }
+        let (since, keys) = (Instant::now(), vec![BITLOCKER.to_string()]);
+        r.out.insert(BITLOCKER.into(), (since, me));
+        drop(r);
+        let out = Out {
+            distrust: self.clone(),
+            keys,
+            since,
+        };
+        // Looked at last: what failed was written down before its question was over.
+        (!self.any_failed()).then_some(out)
     }
 
     /// Whether Windows says the drive at `path` is awake.
