@@ -1128,6 +1128,20 @@ dab1a58b1c37d877 winapp2/Windows Subsystems
 a401a1d016ab6f2a winapp2/Windows Volume Mixer
 34be495d7ac99a60 winapp2/Windscribe VPN
 b8f792ef4415afaf winapp2/Wire
+6ae3986db7421b7f winapp2/Yandex Autofill Data & Search Engine Preferences
+0a6b5b344f61dd3b winapp2/Yandex Autoplay Preferences
+c15a3ffad96fa8fe winapp2/Yandex Bookmark Backups
+8113c1617e9e2654 winapp2/Yandex Bookmark Favicons
+30459de6763147e1 winapp2/Yandex Default App Handlers
+281638e5fd5abdbf winapp2/Yandex Download History
+44a1948c6985d295 winapp2/Yandex Extension Cookies
+5db8b97f165cd361 winapp2/Yandex Pinned Tabs
+c8af1a2fc161576b winapp2/Yandex Privacy Sandbox
+5666c6a7a279913b winapp2/Yandex Progressive Web Apps
+dbc789b6e29eeef0 winapp2/Yandex Saved Usernames & Passwords
+b19b1fc686d33c37 winapp2/Yandex Security & Threat Detection
+8d8486b8f607bc69 winapp2/Yandex Shopping Insights
+f64fe3dd2f0365eb winapp2/Yandex Sync Data
 136f0d48d9d444a6 winapp2/Yandex Web Browsing Cookies
 745fd3d9b3bab065 winapp2/Yandex Web Browsing Session
 14c633082375412b winapp2/Yandex Web Storage

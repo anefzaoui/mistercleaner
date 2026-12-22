@@ -974,3 +974,20 @@ Arc Sync Data = loses: Saved tab groups and the reading list go if your account 
 Arc Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Arc Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Arc Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Yandex: what it keeps in the same files as Chrome, and its own store of passwords and cards.
+[winapp2]
+Yandex Autoplay Preferences = safe
+Yandex Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Yandex Autofill Data & Search Engine Preferences = loses: Saved passwords, cards, addresses and form entries go, and search engines you added.
+Yandex Default App Handlers = loses: The apps you chose for opening links go.
+Yandex Download History = loses: Downloads that aren't finished may have to start again.
+Yandex Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Yandex Pinned Tabs = loses: Your pinned tabs may go.
+Yandex Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Yandex Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Yandex Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Yandex Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Yandex Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Yandex Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Yandex Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

@@ -3125,24 +3125,10 @@ Xplorer2
 Xsplit
 XviD
 YACReader
-Yandex Autofill Data & Search Engine Preferences
-Yandex Autoplay Preferences
-Yandex Bookmark Backups
-Yandex Bookmark Favicons
 Yandex Caches
 Yandex DRM Data
-Yandex Default App Handlers
-Yandex Download History
-Yandex Extension Cookies
 Yandex NeuroEdit
-Yandex Pinned Tabs
-Yandex Privacy Sandbox
-Yandex Progressive Web Apps
-Yandex Saved Usernames & Passwords
-Yandex Security & Threat Detection
-Yandex Shopping Insights
 Yandex Storage Quota Manager
-Yandex Sync Data
 Yandex Telemetry
 Yandex Web Browsing History
 YouTube-DL
