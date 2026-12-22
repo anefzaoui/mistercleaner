@@ -47,13 +47,14 @@ changelog says.
     - ✅ System Info's sections can start folded, stay as the user left them when others come and go, and carry their item's own icon and small graphs
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
+    - ✅ The second-launch test ends its `/exit` launch when the app has ended, as the app's own launch does, instead of waiting for an answer the app may have quit before sending ([#98](https://github.com/anefzaoui/mistercleaner/issues/98))
   - ✅ The log: rotated, on its own thread, every account's folder hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
     - ✅ Its full-queue test no longer depends on when the log's thread starts; a second test pins each count of dropped lines to the gap they left ([#105](https://github.com/anefzaoui/mistercleaner/issues/105))
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
     - ✅ Its settling test waits for the writer thread instead of the file, which shows a change before the write is counted; a second test pins that order ([#123](https://github.com/anefzaoui/mistercleaner/issues/123))
   - ✅ Mister Cleaner's own files are never cleaned, and the staging files a killed write leaves are swept at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
     - ✅ Its data, program and change engine folders are left out by Analyze itself, whatever an item says and however the place is spelled (short names, links, hard links to its files); without them Analyze refuses to run, and the list is checked again when cleaning asks for it
-  - 📋 Settings: a newer version's file, or one a migration damaged, never falls back to the defaults ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
+  - ✅ Settings: a newer version's file, or one a migration damaged, never falls back to the defaults: it stays as it is with its backups, what can be read of it is used, and the log says so in plain words (crate; the window's message comes with the Options binding) ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
   - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
     - 📋 Follow-ups of the monitor's review ([#72](https://github.com/anefzaoui/mistercleaner/issues/72))
     - ✅ The app and its monitor prove themselves to each other; dumps of the app only; crash files never replace a file or go through a junction
@@ -101,6 +102,7 @@ changelog says.
     - ✅ Files read for icons are checked where they really are, on the handle they are read from; a browser extension's folder must be its profile's own
     - ✅ In Custom Clean, an item's own icon sits between its check box and its name; group headings keep theirs in the left column (a deliberate difference from the reference, in docs/spec)
     - ✅ The icon loader's thread and Custom Clean's search and Analyze threads fail quietly on a drive with no media, never with Windows' "No Disk" box ([#101](https://github.com/anefzaoui/mistercleaner/issues/101))
+    - ✅ Windows' own icons come out also when several are asked for at once at the start: the first request, which makes the shell's lists, goes alone ([#154](https://github.com/anefzaoui/mistercleaner/issues/154))
     - 📋 Uninstall and Startup, System Info's lists and the rest
 
 ## Later
@@ -119,8 +121,8 @@ Phase E, the classic cleaner's features done properly:
     - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
-  - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (backups of what a person made, quarantines); all of BleachBit's are sorted by reading them, 268 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
-    - 📋 Winapp2's other 3,800 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, files in Documents, Pictures and the like, conversations, mail, unfinished downloads or work not saved yet
+  - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (backups of what a person made, quarantines); all of BleachBit's are sorted by reading them, 648 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
+    - 📋 Winapp2's other 3,420 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze

@@ -12,6 +12,10 @@
 //!   saved over: the store says so and refuses to write.
 //! - **Versions:** each file says its format (`version`); an older one is brought up to date by
 //!   [`Document::migrate`] as it is read, and a newer one's number is kept.
+//! - **A file that isn't damaged but doesn't fit** (a newer version's, or one a migration left in
+//!   a wrong shape) stays as it is, with its backups: the keys that fit are used, the store is
+//!   read-only for the run, and the report says why ([`Source::Partly`], [`Unfit::notice`]).
+//!   Changing a key's type or meaning is what makes such a file: the rule is on [`Settings`].
 //! - **Unknown keys are kept** ([`Settings::extra`]): a newer Mister Cleaner's settings survive a
 //!   save by an older one.
 //! - **Writes happen on a thread of their own**, settled and coalesced: the Options pages apply
@@ -19,14 +23,17 @@
 //!   the newest once changes have settled ([`Timing`]). The bytes last written are kept in memory,
 //!   so the file isn't read again before it is replaced.
 //!
-//! The store takes the data folder as a parameter (`mcl-ipc` finds it). One store per file per
-//! process: two stores on the same file would each keep their own last bytes and backups.
+//! The store takes the data folder as a parameter (`mcl-ipc` finds it). **One store per file
+//! is assumed**, in all of Mister Cleaner's processes together: each store keeps its own last bytes
+//! and never looks whether another one wrote the file since, so with two the last save wins and the
+//! other's changes are lost. Nothing here checks it. Single instance is what holds it
+//! ([#7](https://github.com/anefzaoui/mistercleaner/issues/7)): only the running copy opens the
+//! store, never a second launch or a helper process, and a copy that runs without single instance
+//! must not save.
 //!
 //! Still to come: sweeping the staging files a killed write leaves (`.settings.json.<pid>-<n>.
 //! craft_tmp`) at start, and keeping every cleaner off Mister Cleaner's own files
-//! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)); a newer version's file, or one a
-//! migration damaged, never falling back to the defaults
-//! ([#49](https://github.com/anefzaoui/mistercleaner/issues/49)).
+//! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)).
 
 mod file;
 mod saver;
@@ -58,9 +65,11 @@ pub trait Document:
     const VERSION: u32;
 
     /// Bring the object of a file written in format `from` (lower than [`Document::VERSION`]; 0
-    /// when the file says none) up to date, before it is read into the type: rename keys, change
-    /// their shape, replace an old default nobody chose. Keys it leaves alone are read as they
-    /// are; one the type doesn't know is kept as it came (the type's `extra`).
+    /// when the file says none) up to date, before it is read into the type: fill a new key
+    /// from an old one, replace an old default nobody chose. Never change a key's type or meaning
+    /// in place ([`Settings`] says why): an older version may read the file again. Keys it leaves
+    /// alone are read as they are; one the type doesn't know is kept as it came (the type's
+    /// `extra`).
     fn migrate(json: &mut Object, from: u32) {
         let _ = (json, from);
     }
@@ -93,8 +102,48 @@ pub enum Source {
     /// A backup (`.bak`, `.1.bak` or `.2.bak`), because the file was missing, damaged or
     /// couldn't be read.
     Backup(PathBuf),
+    /// The keys that could be read of a file (its own, or a backup in its place) that isn't
+    /// damaged but doesn't fit this version as a whole; the others have their defaults. The store
+    /// is read-only then: the file and its backups stay as they are.
+    Partly { path: PathBuf, why: Unfit },
     /// The defaults: no file nor backup that reads.
     Defaults,
+}
+
+/// Why a file that isn't damaged doesn't fit ([`Source::Partly`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// A newer Mister Cleaner wrote it.
+    Newer,
+    /// An older one wrote it, and [`Document::migrate`] left it in a shape that doesn't fit.
+    Migration,
+}
+
+impl Unfit {
+    /// What the person is told about the settings at `path`, in plain words: whose they are, that
+    /// nothing in them is lost, that changes aren't kept, and what to do. The log says it at
+    /// start; the window shows it where it shows the data folder's note.
+    pub fn notice(self, path: &Path) -> String {
+        let (whose, what_next) = match self {
+            Unfit::Newer => (
+                "were saved by a newer version of Mister Cleaner, and this version can't read all \
+                 of them",
+                "To have them all back, and to change them, install the newer version again.",
+            ),
+            Unfit::Migration => (
+                "were saved by an older version of Mister Cleaner, and this version couldn't take \
+                 all of them over",
+                "To have them all back, and to change them, install the older version again, or a \
+                 newer one that corrects this.",
+            ),
+        };
+        format!(
+            "The settings in {} {whose}. This version uses the ones it can read and leaves the file as it \
+             is, so nothing in it is lost, but changes to the settings aren't kept for now. \
+             {what_next}",
+            path.display()
+        )
+    }
 }
 
 /// How a store's file was found at start, for the app to tell the user what went wrong.
@@ -104,8 +153,9 @@ pub struct LoadReport {
     /// Copies that didn't read and were set aside (renamed, or copied when held open), the file's
     /// and its backups'. They are never written over.
     pub set_aside: Vec<PathBuf>,
-    /// The file is there but couldn't be read, or was damaged and couldn't be set aside: it is
-    /// never saved over, so nothing changed in this run is kept.
+    /// The file is there but couldn't be read, was damaged and couldn't be set aside, or doesn't
+    /// fit this version ([`Source::Partly`]): it is never saved over, so nothing changed in this
+    /// run is kept.
     pub read_only: bool,
     /// Neither the file nor any backup or damaged copy was there: a first start.
     pub first_start: bool,
@@ -182,8 +232,8 @@ impl<T: Document> Store<T> {
     }
 
     /// Hand the values to the writer thread if they changed since the last commit; it writes
-    /// them once changes settle. Refused when the file couldn't be read at start
-    /// ([`LoadReport::read_only`]), or when the values don't encode.
+    /// them once changes settle. Refused when the file couldn't be read at start, or not as a
+    /// whole ([`LoadReport::read_only`]), or when the values don't encode.
     pub fn commit(&mut self) -> io::Result<()> {
         if self.value == self.handed {
             return Ok(());
@@ -231,5 +281,7 @@ impl<T: Document> Drop for Store<T> {
 }
 
 fn read_only() -> io::Error {
-    io::Error::other("the settings file could not be read at start; not overwriting it")
+    io::Error::other(
+        "the settings file could not be read at start, or not as a whole; not overwriting it",
+    )
 }

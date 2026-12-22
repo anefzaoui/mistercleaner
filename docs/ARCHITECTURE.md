@@ -8,7 +8,7 @@ are libraries:
 | `crates/changes` (`mcl-changes`) | the change engine every system change goes through: preview, restore point, change journal (`%ProgramData%\Mister Cleaner\changes\journal.jsonl`), holding area, exact undo; Windows behind its `System` trait (see below). The app doesn't use it yet |
 | `crates/crash` (`mcl-crash`) | the log, `<data>\logs\mcl.log` (`logs.rs`); the crash monitor and its reports (below), wired into the app by `crash.rs` and `crashui.rs` |
 | `crates/ipc` (`mcl-ipc`) | the data folder (see below), the single instance (`instance.lock`) and the command channel a second launch hands `/show <section>` or `/exit` over on (127.0.0.1, a token in `ipc.json`) |
-| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
+| `crates/settings` (`mcl-settings`) | the settings, `<data>\settings.json`: a generic `Store` (atomic writes, `.bak`/`.1.bak`/`.2.bak` backups, a damaged file set aside and never overwritten, a newer version's file or a badly migrated one used in part and left as it is, version migrations, unknown keys kept, writes settled and coalesced on a thread of their own) and the first `Settings`. The app doesn't use it yet |
 | `crates/update` (`mcl-update`) | signed updates: the release check against GitHub (its API, else its pages when the API refuses for its rate limit; `MCL_UPDATE_FEED`, `_WEB`, `_RAW` point it elsewhere for tests; through the system's proxy, except to this computer itself, which is asked directly), the release files' names (`release.rs`, fixed for good once shipped), the OpenPGP check of the release's `SHA256SUMS.txt` against the release key built in (`openpgp.rs`; a placeholder until the maintainer's key exists), and one file downloaded into `<name>.download`, kept only when its SHA-256 matches. The app runs the release check from the bottom bar's link (`bottom_bar.rs`), and downloads nothing yet; the cleaners must leave `<data>\updates` alone |
 | `crates/version` (`mcl-version`) | the version (Cargo.toml's one line) and its forms: Windows' four numbers, the release tag, which version is newer; with `winres`, a build script's icon and version info (the app's `build.rs`) |
 | `crates/cleaners` (`mcl-cleaners`) | Custom Clean's items, read from open cleaner definitions (BleachBit's CleanerML and Winapp2.ini, vendored unchanged in `data/`), and Analyze. The app's Custom Clean page uses it through `crates/app/src/cleaning/` |
@@ -468,13 +468,37 @@ What nobody has sorted is never taken for safe. A CleanerML option isn't offered
 sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
 such an entry is a loss with a general sentence, or not offered when
 
-- its name or a path in it has a word for a way back ("backup", "quarantine", "undo"), or
+- its name or a path in it has a word for a way back ("backup", "quarantine", "undo", an
+  IntelliJ editor's `system\caches`, whose loss takes its local history along), or
 - it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
-  Saved Games), its name or a path in it has a word for conversations, mail, unfinished downloads
-  or work not saved yet (open sessions, drafts, a database's `-wal` file), or it deletes the logs of
-  a program for conversations or mail.
+  Saved Games) or everything a Store app keeps (its whole `LocalState`: alarms, drafts; its whole
+  `LocalCache`: what a desktop program from the Store keeps in `AppData`), its name or a path in it
+  has a word for conversations, mail, unfinished downloads or work not saved yet (open sessions,
+  drafts, a database's `-wal` file), or it deletes the logs of a program for conversations or mail.
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
+
+Three things the items can't say, which Run Cleaner (#19) has to look at itself, file by file:
+
+- **A database's own files.** `*-journal`, `*-wal` and `*-shm` belong to the database of the same
+  name without that ending: a journal holds what to put back after a crash in the middle of a write,
+  a `-wal` the newest changes, which aren't in the database yet. When the database goes in the same
+  run, they go with it, never one without the other: an old journal could damage a new database.
+  When the database stays, they stay too while its program runs, or when a crash left them, which is
+  a `-journal` or a `-wal` that isn't empty. A `-shm` goes or stays as its `-wal` does.
+- **LevelDB's logs.** In a folder with a file named `CURRENT` and one named `MANIFEST-*`, a numbered
+  `*.log` (`000003.log`) isn't a log: it holds the newest changes, as a `-wal` does. It goes only
+  with the whole folder. The telemetry entries of Chromium's family (Edge, Vivaldi) name `*.log` in
+  every folder of `User Data`.
+- **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every
+  rule and not only for one with file names (`FancyZones|*.log|REMOVESELF`: settings stay beside the
+  logs). It is checked at the moment of deleting, by a call that fails on a folder with something in
+  it (`RemoveDirectory`), never from the list Analyze made: a file can have been added or skipped
+  since.
+
+An entry names no process, so whether "its program runs" is told from the files: Run Cleaner opens
+the database for itself alone (no sharing), and while another program has it open, that fails and the
+database with everything beside it is left. For LevelDB it is the folder's `LOCK` file.
 
 `tests/kinds.rs` fails when a definition brings an option that is in neither list, or a list names
 one that is gone. An item is sorted for what it deleted when it was read: `tests/kinds-read.txt`
