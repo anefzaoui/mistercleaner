@@ -545,10 +545,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_start_in_a_folder_it_may_only_read_uses_the_options_and_leaves_the_rest() {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let icacls = |dir: &std::path::Path, args: &[&str]| {
             let done = std::process::Command::new("icacls")
                 .arg(dir)
                 .args(args)
+                .creation_flags(CREATE_NO_WINDOW)
                 .output()
                 .unwrap();
             assert!(done.status.success(), "{done:?}");

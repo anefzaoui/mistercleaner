@@ -449,11 +449,21 @@ fn a_junction_as_the_data_folder_is_refused() {
 #[cfg(windows)]
 struct DenyWrite(PathBuf);
 
+/// Windows' tool for access rules, with no console window.
+#[cfg(windows)]
+fn icacls() -> Command {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut icacls = Command::new("icacls");
+    icacls.creation_flags(CREATE_NO_WINDOW);
+    icacls
+}
+
 #[cfg(windows)]
 impl DenyWrite {
     /// Everyone (S-1-1-0) may not add files to `dir`.
     fn on(dir: &Path) -> DenyWrite {
-        let ok = Command::new("icacls")
+        let ok = icacls()
             .arg(dir)
             .args(["/deny", "*S-1-1-0:(W)"])
             .stdout(Stdio::null())
@@ -473,7 +483,7 @@ impl DenyWrite {
 #[cfg(windows)]
 impl Drop for DenyWrite {
     fn drop(&mut self) {
-        let _ = Command::new("icacls")
+        let _ = icacls()
             .arg(&self.0)
             .args(["/remove:d", "*S-1-1-0"])
             .stdout(Stdio::null())
