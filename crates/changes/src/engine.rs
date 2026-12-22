@@ -1677,8 +1677,10 @@ impl<S: System> Engine<S> {
             Seen::Neither(now) if !force => return Err(UndoError::Drifted(now)),
             Seen::Neither(_) => {}
         }
-        if let Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } =
-            step.change
+        if let Change::Clean { .. }
+        | Change::Remove { .. }
+        | Change::RemoveEmptyFolder { .. }
+        | Change::Truncate { .. } = step.change
         {
             // Nothing can be moved back without its holding item, force or not.
             let held = match self.held((batch, seq), step) {
@@ -1762,10 +1764,16 @@ impl<S: System> Engine<S> {
                         match self.check(&step.change, guard, &mut IdCache::default()) {
                             Err(r) => Err(UndoError::Refused(r)),
                             Ok(checked) => {
-                                let r = self.revert((batch, seq), &step, tree.as_ref(), &checked);
-                                // Did it put part back before failing?
-                                partial = r.is_err()
-                                    && !matches!(self.seen((batch, seq), &step), Ok(Seen::New));
+                                let at = (batch, seq);
+                                let r = self.revert(at, &step, tree.as_ref(), &checked);
+                                if r.is_err() && self.moved(at, &step).is_some() {
+                                    // Still held, whole: it stands, locked down again.
+                                    after.extend(self.lock_again(at, &step));
+                                } else {
+                                    // Did it put part back before failing?
+                                    partial = r.is_err()
+                                        && !matches!(self.seen(at, &step), Ok(Seen::New));
+                                }
                                 r.map_err(UndoError::System)
                             }
                         }
@@ -1840,12 +1848,16 @@ impl<S: System> Engine<S> {
                 Some(tree) => self.sys.reg_import_key(&real(&self.hives, key)?, tree),
                 None => Err(SysError::new(ErrorKind::NotFound, "the key's export")),
             },
-            Change::Remove { path, .. } | Change::RemoveEmptyFolder { path, .. } => {
+            Change::Clean { path, .. }
+            | Change::Remove { path, .. }
+            | Change::RemoveEmptyFolder { path, .. } => {
                 let from = self.held_or_err(at, step)?;
                 // The holding item is the file the change moved (a rename keeps its identity),
-                // with its own security back first.
+                // with its own security back first. One with other names kept it, and they may
+                // have been given another since.
                 let id = expect_id(step.id)?;
-                if let Some(sddl) = &step.security {
+                let shared = self.moved(at, step).is_some_and(|now| now.links > 1);
+                if let (Some(sddl), false) = (&step.security, shared || self.places.is_some()) {
                     self.sys.set_file_security(&from, id, sddl)?;
                 }
                 self.sys
@@ -2024,8 +2036,8 @@ impl<S: System> Engine<S> {
 
     // ---- Purge ----
 
-    /// Deletes for good the holding items of batches started before `before` whose changes are
-    /// settled. A change cut by a crash, of unknown outcome, or of a batch that hasn't ended
+    /// Deletes for good the holding items of batches of this kind, started before `before`, whose
+    /// changes are settled. A change cut by a crash, of unknown outcome, or of a batch that hasn't ended
     /// keeps its holding item: an undo may still need it. A purged change can't be undone.
     pub fn purge(
         &mut self,
@@ -2101,6 +2113,13 @@ impl<S: System> Engine<S> {
                     }
                     Err(e) => {
                         unsettled.push(*batch);
+        if self
+            .batches
+            .get(&batch)
+            .is_some_and(|b| self.foreign(b, step, false))
+        {
+            return Err(UndoError::OtherAccount);
+        }
                         report.failed.push((*batch, *seq, e.to_string()));
                     }
                 }
@@ -2489,6 +2508,11 @@ fn no_control_set() -> SysError {
 /// The identity a file operation is to check, or [`ErrorKind::Changed`] when there was none to
 /// read (the target is gone, or its file system gives none).
 fn expect_id(id: Option<FileId>) -> SysResult<FileId> {
+                if self.foreign(b, &s.step, true) {
+                    unsettled.push(b.id);
+                    report.kept.push((b.id, s.seq));
+                    continue;
+                }
     id.ok_or_else(|| SysError::new(ErrorKind::Changed, "no file identity to check"))
 }
 
@@ -2521,11 +2545,6 @@ fn digest(bytes: &[u8]) -> String {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h:016x}")
-                if self.foreign(b, &s.step, true) {
-                    unsettled.push(b.id);
-                    report.kept.push((b.id, s.seq));
-                    continue;
-                }
 }
 
 /// Writes a new file whole or not at all: a temporary file, flushed, then renamed. A file that
