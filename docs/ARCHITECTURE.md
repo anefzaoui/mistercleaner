@@ -197,7 +197,14 @@ was ending the session. The monitor holds the app's process open once it has rea
 key (`win32.rs` `hold_app`: opened first, then the app's end of the pipe checked to be still open,
 so it is the app whatever the clock says), so its id names no other process until the monitor
 ends; a dump is tried again only while the app's connection is open, and a report whose dump
-failed says why ("No snapshot"), with no file left of it. The
+failed says why ("No snapshot"), with no file left of it. A dump is written as
+`<name>.dmp.part` and gets its `.dmp` name only once it is whole (`dumpfile.rs`): until then the open
+file is marked to go when it closes (`win32.rs` `DUMP_FILE`), so Windows removes it when the disk
+fills up half way or the monitor is ended, and it is renamed by its handle, never over another file
+(no hard link needed: FAT too). What a power cut leaves, a dump's or a report's `.part`, the next
+monitor removes when it starts: exactly those names, and nothing else. When the monitor ends while
+the app still runs, its standard output closes, and `mcl.log` says that crash reports are off from
+then on. The
 `crashes` and `logs` folders follow the data folder's own rule (`place.rs`, through
 `mcl_ipc::take_dir`): reached through held handles, passed through a link only when an
 administrator keeps it, and held until the monitor ends. A report (`report.rs`, in
