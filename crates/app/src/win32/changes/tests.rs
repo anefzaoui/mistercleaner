@@ -1,5 +1,5 @@
 //! [`Win32System`] on this computer, without administrator rights: everything here happens in a
-//! test's own folder in the temporary folder and in a test's own key under
+//! test's own folder in the temporary folder and in a test's own key,
 //! `HKCU\Software\MisterCleanerTest-<unique>`, both removed when the test ends. What needs an
 //! administrator (HKLM, owners given back, System32, restore points) runs in the test machines
 //! only: [`vm`].
@@ -35,10 +35,9 @@ fn unique() -> String {
     )
 }
 
-/// A test's own registry key, `HKCU\Software\MisterCleanerTest-<unique>` (not made yet;
-/// no parent of its own, which one test would remove as another makes its key in it), removed
+/// A test's own registry key, `HKCU\Software\MisterCleanerTest-<unique>` (not made yet), removed
 /// with all it holds when the test ends (link keys as links, by the system under test's own
-/// walk: `RegDeleteTreeW` would follow them).
+/// walk: `RegDeleteTreeW` would follow them). It has no parent that a test removes.
 pub(in crate::win32) struct TestKey(pub(in crate::win32) RegKey);
 
 impl TestKey {
@@ -66,6 +65,25 @@ impl Drop for TestKey {
             }
         }
     }
+}
+
+/// One test's cleaning up never takes away what another one is using: keys made and removed by
+/// several tests at once (a shared parent that the last one removes fails here with 1018, "marked
+/// for deletion", when another test is just making its key in it).
+#[test]
+fn test_keys_made_and_removed_at_once_dont_disturb_each_other() {
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..200 {
+                    let key = TestKey::new();
+                    Win32System::new()
+                        .reg_set_value(&key.0, "v", &value(4, &[1, 0, 0, 0]))
+                        .unwrap();
+                }
+            });
+        }
+    });
 }
 
 /// A value of `kind` holding `data`.
@@ -1338,6 +1356,7 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     assert_eq!(got, Ok(there.clone()));
     assert_eq!(looks, 3);
     // Timed out until its time is over: that error, never an empty list.
+    // (How often it is tried in so short a time is the machine's; that it is, is shown above.)
     let mut looks = 0;
     let e = listed_before(
         &|| false,
@@ -1352,7 +1371,6 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     )
     .unwrap_err();
     assert_eq!(e, super::list_error(WmiError::TimedOut));
-    assert!(looks > 1, "not tried again");
     // Anything else: at once.
     for error in [WmiError::Missing, WmiError::Denied, WmiError::Failed(5)] {
         let e = listed_before(

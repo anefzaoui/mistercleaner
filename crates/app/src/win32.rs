@@ -4497,12 +4497,12 @@ fn set_aside_with(
     rename_aside(dir, elevated, opened).map(|(_, now)| now)
 }
 
-/// What `work` gives, on a thread of its own. After `until` it is told to stop (`work`'s argument
-/// says so) and whatever it then waits for in Windows is cancelled, until it has ended: this comes
-/// back only once the thread has, so nothing of it happens later. A cancelled step may have been
-/// done all the same: the caller looks.
+/// What `work` gives, on a thread of its own. Once no time is `left` it is told to stop (`work`'s
+/// argument says so) and whatever it then waits for in Windows is cancelled, until it has ended:
+/// this comes back only once the thread has, so nothing of it happens later. A cancelled step may
+/// have been done all the same: the caller looks.
 fn cancelled_after<T: Send>(
-    until: std::time::Instant,
+    left: Left<'_>,
     work: impl FnOnce(&dyn Fn() -> bool) -> T + Send,
 ) -> std::io::Result<T> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -4525,10 +4525,9 @@ fn cancelled_after<T: Send>(
             Ok(work(&|| stop.load(Ordering::SeqCst)))
         })?;
         if let Ok(thread) = told.recv() {
-            let left = until.saturating_duration_since(std::time::Instant::now());
-            let _ = told.recv_timeout(left);
+            let _ = told.recv_timeout(left());
             while !work.is_finished() {
-                if std::time::Instant::now() >= until {
+                if left().is_zero() {
                     stop.store(true, Ordering::SeqCst);
                     // Again and again: a step may start between the look at `stop` and this.
                     // SAFETY: a thread's handle with the right this call asks for.
@@ -4542,20 +4541,24 @@ fn cancelled_after<T: Send>(
     })
 }
 
+/// How much of its time a set-aside has left: by the clock ([`rename_within`]), or as a test says.
+type Left<'a> = &'a dyn Fn() -> std::time::Duration;
+
 /// [`rename_in_place`], or a test's in its place.
 type Rename<'a> = &'a (
         dyn Fn(&std::os::windows::io::OwnedHandle, &std::ffi::OsStr) -> std::io::Result<()> + Sync
     );
 
 /// [`set_aside`]'s work, with the folder's handle: it stays the folder that was renamed, whatever is
-/// done to its name.
+/// done to its name. With more time than the app takes: no test of what is done depends on the clock.
 #[cfg(test)]
 fn rename_aside(
     dir: &std::path::Path,
     elevated: bool,
     opened: impl FnOnce() + Send,
 ) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
-    rename_within(SET_ASIDE_LIMIT, dir, elevated, opened, &rename_in_place)
+    let limit = std::time::Duration::from_secs(60);
+    rename_within(limit, dir, elevated, opened, &rename_in_place)
 }
 
 /// [`rename_aside`] within `limit` in all. When it is over, what it waits for is cancelled
@@ -4569,13 +4572,25 @@ fn rename_within(
     rename: Rename<'_>,
 ) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
     let until = std::time::Instant::now() + limit;
+    let left = || until.saturating_duration_since(std::time::Instant::now());
+    rename_while(&left, dir, elevated, opened, rename)
+}
+
+/// [`rename_within`], while there is `time` left.
+fn rename_while(
+    time: Left<'_>,
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce() + Send,
+    rename: Rename<'_>,
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
     let left = |why: &str| format!("{} {why}: not set aside", dir.display());
     let no_thread = |e: std::io::Error| left(&format!("can't be renamed (no thread for it: {e})"));
-    let h = cancelled_after(until, |_| open_aside(dir, elevated, opened)).map_err(no_thread)??;
+    let h = cancelled_after(time, |_| open_aside(dir, elevated, opened)).map_err(no_thread)??;
     // No one else can rename it while it is open so: another name is this rename's doing.
     let was = final_path(&h).map_err(|e| left(&format!("has no path Windows can give ({e})")))?;
     let done =
-        cancelled_after(until, |stop| name_aside(&h, dir, stop, rename)).map_err(no_thread)?;
+        cancelled_after(time, |stop| name_aside(&h, dir, stop, rename)).map_err(no_thread)?;
     match (done, final_path(&h)) {
         (_, Ok(now)) if now.file_name() != was.file_name() => Ok((h, now)),
         (Ok(new), _) => Ok((h, dir.with_file_name(new))),
@@ -8421,12 +8436,12 @@ pub(crate) mod tests {
         }
 
         /// What `f` gives while the oplock is held. A wait that has no end fails the test instead
-        /// of hanging it: after 15 s the oplock is given up, which ends the wait.
+        /// of hanging it: after 60 s the oplock is given up, which ends the wait.
         fn held_while<T: Send>(mut self, what: &str, f: impl FnOnce() -> T + Send) -> T {
             std::thread::scope(|s| {
                 let start = std::time::Instant::now();
                 let work = s.spawn(f);
-                while !work.is_finished() && start.elapsed().as_secs() < 15 {
+                while !work.is_finished() && start.elapsed().as_secs() < 60 {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 let waited = !work.is_finished();
@@ -8486,10 +8501,12 @@ pub(crate) mod tests {
     }
 
     /// Nor can one kept on a file in the folder, or on the folder, which the rename would break:
-    /// the folder stays as it is, and the start goes on.
+    /// the folder stays as it is, and the start goes on. The time runs from the rename, so that it is
+    /// the rename that waits however slow the PC is; where the opening does, from the start.
     #[test]
     fn an_oplock_in_the_folder_makes_no_set_aside_wait() {
-        let limit = std::time::Duration::from_millis(500);
+        use std::time::{Duration, Instant};
+        let limit = Duration::from_millis(500);
         for (what, on_the_folder, share) in [
             ("a file in it", false, ALL),
             ("the folder", true, ALL),
@@ -8508,37 +8525,76 @@ pub(crate) mod tests {
                 true => Oplock::on(&dir, 1, share, 1 | 2),
                 false => Oplock::on(&dir.join("settings.json"), READING, share, 1 | 2 | 4),
             };
-            let got = held.held_while(what, || set_aside_within(limit, &dir, true));
+            let opens = share == ALL;
+            let begun = std::sync::OnceLock::new();
+            if !opens {
+                begun.set(Instant::now()).unwrap();
+            }
+            let got = held.held_while(what, || {
+                let time = || {
+                    let gone = begun.get().map_or(Duration::ZERO, Instant::elapsed);
+                    // Asked again soon: it may begin at any moment.
+                    limit.saturating_sub(gone).min(Duration::from_millis(5))
+                };
+                rename_while(&time, &dir, true, || {}, &|h, new| {
+                    assert!(opens, "{what}: open all the same");
+                    let _ = begun.set(Instant::now());
+                    rename_in_place(h, new)
+                })
+            });
             let why = got.unwrap_err();
             assert!(why.contains("not set aside"), "{what}: {why}");
+            assert_eq!(
+                why.contains("didn't let go in time"),
+                opens,
+                "{what}: {why}"
+            );
+            assert!(begun.get().is_some(), "{what}: the rename was tried");
             assert!(dir.join("settings.json").is_file(), "{what}: left as it is");
             assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "{what}");
             // Given up: set aside, with its settings.
-            let aside = set_aside_within(limit * 20, &dir, true).unwrap();
+            let aside = set_aside_within(Duration::from_secs(60), &dir, true).unwrap();
             let read = mcl_ipc::OldFile::Read(b"{}".as_slice().into());
             assert_eq!(aside.settings, read, "{what}");
         }
     }
 
     /// A rename that Windows had done when it was cancelled counts as done: what the start goes by is
-    /// the folder's own name after it, not the answer. Made up: the rename is done, then said to be
-    /// cancelled once the limit is over.
+    /// the folder's own name after it, not the answer. Made up: the rename is done, and said to be
+    /// cancelled. The time is over when the rename says so, not by the clock: however long the
+    /// folder takes to be opened and checked, the rename is tried.
     #[test]
     fn a_rename_done_as_it_is_cancelled_is_taken_as_done() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+        use std::time::{Duration, Instant};
         use windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED;
-        let limit = std::time::Duration::from_millis(200);
         let cancelled = || std::io::Error::from_raw_os_error(ERROR_OPERATION_ABORTED as i32);
         for done in [true, false] {
             let tmp = scratch();
             let dir = tmp.path().join("MisterCleaner");
             as_unelevated(|| std::fs::create_dir(&dir).unwrap());
-            let tries = std::sync::atomic::AtomicU32::new(0);
-            let got = rename_within(limit, &dir, true, || {}, &|h, new| {
-                tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (tries, looks) = (AtomicU32::new(0), AtomicU32::new(0));
+            let over = AtomicBool::new(false);
+            let time = || match over.load(SeqCst) {
+                false => Duration::from_millis(1),
+                true => {
+                    looks.fetch_add(1, SeqCst);
+                    Duration::ZERO
+                }
+            };
+            let got = rename_while(&time, &dir, true, || {}, &|h, new| {
+                tries.fetch_add(1, SeqCst);
                 if done {
                     rename_in_place(h, new)?;
                 }
-                std::thread::sleep(limit * 2);
+                over.store(true, SeqCst);
+                // The first look at the time that finds it over may be the one before the wait; the
+                // second tells the work to stop, which is done when the third comes.
+                let start = Instant::now();
+                while looks.load(SeqCst) < 3 {
+                    assert!(start.elapsed().as_secs() < 60, "never told to stop");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 Err(cancelled())
             });
             let aside = tmp.path().join("MisterCleaner.refused-1");
