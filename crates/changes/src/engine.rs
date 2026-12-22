@@ -1535,17 +1535,18 @@ impl<S: System> Engine<S> {
 
     fn recover(&mut self) -> Result<Recovery, EngineError> {
         let mut recovery = Recovery::default();
-        let cut: Vec<(u64, u32, Status, Step)> = self
+        let this = &*self;
+        let cut: Vec<(u64, u32, Status, Step)> = this
             .batches
             .values()
             .flat_map(|b| {
                 b.steps
                     .values()
-                    .filter(|s| {
+                    .filter(move |s| {
                         matches!(
                             s.status,
                             Status::Pending | Status::Undoing | Status::Purging
-                        )
+                        ) && !this.foreign(b, &s.step, s.status == Status::Purging)
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
             })
@@ -1571,17 +1572,6 @@ impl<S: System> Engine<S> {
                     (Ok(Seen::Neither(why)), _) => Found::Unknown(why),
                 },
             };
-            // A move into the holding area the crash cut before its lockdown: locked now.
-            if found == Found::Applied
-                && matches!(
-                    step.change,
-                    Change::Remove { .. } | Change::RemoveEmptyFolder { .. }
-                )
-                && let (Some(held), Some(id)) = (self.held((batch, seq), &step), step.id)
-                && let Err(e) = self.sys.set_file_security(&held, id, HELD_SECURITY)
-            {
-                tracing::warn!(batch, seq, error = %e.log_form(), "held item not locked down");
-            }
             let time = self.now();
             self.append(Record::Recovered {
                 batch,
@@ -1961,10 +1951,18 @@ impl<S: System> Engine<S> {
                     standing.insert(&s.step.change.target(&self.hives), (b.id, s.seq));
                 }
             }
+                    // Only the very file that was confirmed: a person looks at this one.
+                    Err(e) if e.kind == ErrorKind::Changed => Found::Unknown(
+                        "something else is in its place in the holding area".to_owned(),
+                    ),
         }
         // A chunk's undos are checked before any of them is made, so a chunk never holds two on
         // the same target (a value set by two batches is undone one batch at a time).
+                Status::Undoing if self.moved((batch, seq), &step).is_some() => Found::NotUndone,
+                _ if self.moved((batch, seq), &step).is_some() => Found::Applied,
         let mut start = 0;
+                    // What is held stays unsettled until it can be looked at.
+                    (Err(_), _) if step.change.moves() => continue,
         let mut in_chunk = TargetIndex::default();
         for (i, &(batch, seq)) in list.iter().enumerate() {
             let target = self
@@ -2002,8 +2000,27 @@ impl<S: System> Engine<S> {
                     | Status::Unknown(_)
                     | Status::Failed { partial: true }
             )
+            // Held after all, and the crash may have come before its lockdown.
+            if matches!(found, Found::Applied | Found::NotUndone)
+                && let Some(lock) = self.lock_again((batch, seq), &step)
+            {
+                self.append(lock)?;
+            }
         })
     }
+        // What an earlier run couldn't lock down.
+        let open: Vec<(Pos, Step)> = self
+            .batches
+            .values()
+            .flat_map(|b| b.steps.values().map(move |s| ((b.id, s.seq), s)))
+            .filter(|(_, s)| s.unlocked && s.status == Status::Done)
+            .map(|(at, s)| (at, s.step.clone()))
+            .collect();
+        for (at, step) in open {
+            if let Some(lock) = self.lock_again(at, &step) {
+                self.append(lock)?;
+            }
+        }
 
     /// Undoes every batch started at `since` or later, newest first.
     pub fn undo_since(&mut self, since: SystemTime, options: UndoOptions) -> UndoReport {
@@ -2022,6 +2039,22 @@ impl<S: System> Engine<S> {
                     b.steps
                         .values()
                         .rev()
+    /// Whether a step was another account's: everything in the person's own journal, and an entry
+    /// of `HKCU` in the administrators', where it would name this account's. What is held of
+    /// the latter is deleted all the same (`deleting`).
+    fn foreign(&self, batch: &BatchView, step: &Step, deleting: bool) -> bool {
+        batch
+            .account
+            .as_deref()
+            .is_some_and(|a| a != self.hives.account())
+            && (self.places.is_some()
+                || !deleting
+                    && step
+                        .change
+                        .key()
+                        .is_some_and(|k| k.root == RegRoot::CurrentUser))
+    }
+
                         .filter(|s| {
                             !matches!(s.status, Status::Undone | Status::Failed { partial: false })
                         })
@@ -2068,6 +2101,13 @@ impl<S: System> Engine<S> {
                     // Its export isn't needed any more (the key is back, or never went).
                     Status::Undone | Status::Failed { partial: false } | Status::Purged => {
                         let item = self.held((b.id, s.seq), &s.step);
+        if self
+            .batches
+            .get(&batch)
+            .is_some_and(|b| self.foreign(b, step, false))
+        {
+            return Err(UndoError::OtherAccount);
+        }
                         if let (Change::Truncate { .. }, Some(copy)) = (&s.step.change, &item)
                             && matches!(self.sys.path_info(copy), Ok(Some(_)))
                         {
@@ -2113,13 +2153,6 @@ impl<S: System> Engine<S> {
                     }
                     Err(e) => {
                         unsettled.push(*batch);
-        if self
-            .batches
-            .get(&batch)
-            .is_some_and(|b| self.foreign(b, step, false))
-        {
-            return Err(UndoError::OtherAccount);
-        }
                         report.failed.push((*batch, *seq, e.to_string()));
                     }
                 }
@@ -2468,6 +2501,11 @@ fn trees_equal(a: &RegTree, b: &RegTree) -> bool {
         values.sort();
         // Class and volatility too: a key put back without them isn't the same key.
         values.push(format!("class={:?};volatile={}", t.class, t.volatile));
+                if self.foreign(b, &s.step, true) {
+                    unsettled.push(b.id);
+                    report.kept.push((b.id, s.seq));
+                    continue;
+                }
         let mut subs: Vec<String> = t
             .subkeys
             .iter()
@@ -2508,11 +2546,6 @@ fn no_control_set() -> SysError {
 /// The identity a file operation is to check, or [`ErrorKind::Changed`] when there was none to
 /// read (the target is gone, or its file system gives none).
 fn expect_id(id: Option<FileId>) -> SysResult<FileId> {
-                if self.foreign(b, &s.step, true) {
-                    unsettled.push(b.id);
-                    report.kept.push((b.id, s.seq));
-                    continue;
-                }
     id.ok_or_else(|| SysError::new(ErrorKind::Changed, "no file identity to check"))
 }
 
