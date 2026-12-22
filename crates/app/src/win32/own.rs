@@ -49,20 +49,21 @@ impl Program {
 struct Held {
     /// Open without sharing its deletion or writing.
     file: OwnedHandle,
-    /// Its folder, held the same way.
+    /// Its folder, open without sharing its deletion. Writing stays shared, as the folder holds the
+    /// app's other files too: what is put in it is what [`system_dlls_first`] and the manifest are for.
     folder: OwnedHandle,
     /// Its own path, links resolved.
     path: PathBuf,
 }
 
-/// This program held for the run, or why not.
-static HELD: OnceLock<Result<Held, String>> = OnceLock::new();
+/// This program held for the run, once it could be ([`held`]).
+static HELD: OnceLock<Held> = OnceLock::new();
 
 /// Whether Windows took [`system_dlls_first`].
 static SYSTEM_FIRST: OnceLock<bool> = OnceLock::new();
 
 /// First thing in the app: Windows' DLLs from Windows' folder, and this program held until the
-/// app ends. What went wrong is said when a helper is asked for ([`to_start`]).
+/// app ends. What went wrong is tried again, and said, when a helper is asked for ([`to_start`]).
 pub fn settle() {
     system_first();
     let _ = held();
@@ -72,22 +73,31 @@ fn system_first() -> bool {
     *SYSTEM_FIRST.get_or_init(system_dlls_first)
 }
 
-fn held() -> &'static Result<Held, String> {
-    HELD.get_or_init(|| {
-        let exe =
-            std::env::current_exe().map_err(|e| format!("the program's path isn't known ({e})"))?;
-        let held = hold(&exe).map_err(|e| format!("the program's file can't be held ({e})"))?;
-        if runs_from(&held.file) {
-            Ok(held)
-        } else {
-            Err("the program's file isn't the one that runs any more".to_owned())
-        }
-    })
+/// This program, held: by an earlier call, or now. A failure isn't remembered: another program may
+/// have had the file open for a moment, so the next call tries again. A later try is as good as
+/// the first: each one opens the file anew and takes it only if it is, while held, the very file
+/// this process runs ([`runs_from`]), whatever happened to its path since the start.
+fn held() -> Result<&'static Held, String> {
+    if let Some(held) = HELD.get() {
+        return Ok(held);
+    }
+    let exe =
+        std::env::current_exe().map_err(|e| format!("the program's path isn't known ({e})"))?;
+    let held = hold(&exe).map_err(|e| format!("the program's file can't be held ({e})"))?;
+    if !runs_from(&held.file) {
+        return Err("the program's file isn't the one that runs any more".to_owned());
+    }
+    // Two threads may both have held it: one of the two is kept, the other let go.
+    Ok(HELD.get_or_init(|| held))
 }
 
 /// The path to start this program by, as a helper; else why no helper is started, in words for
 /// the person and the log.
 pub fn to_start() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    if tests::refuses() {
+        return Err("refused by the test".to_owned());
+    }
     let held = held();
     let state = State {
         elevated: is_elevated() != Some(false),
@@ -97,7 +107,7 @@ pub fn to_start() -> Result<PathBuf, String> {
     match state.decide(|| held.as_ref().is_ok_and(|h| only_admins_change(&h.folder))) {
         Some(path) => path.map(Path::to_path_buf),
         None => {
-            if let Err(why) = held {
+            if let Err(why) = &held {
                 tracing::warn!("a helper is started without this copy's file held: {why}");
             }
             std::env::current_exe().map_err(|e| format!("the program's path isn't known ({e})"))

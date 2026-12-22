@@ -6,6 +6,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use super::super::tests::{Scratch, scratch};
 use super::*;
@@ -54,12 +55,18 @@ struct App {
 impl App {
     /// Started from `<scratch>\app\app.exe`, and settled.
     fn start() -> App {
+        let (dir, exe) = App::copied();
+        App::start_in(dir, &exe, &exe)
+    }
+
+    /// The copy it runs from, not started yet.
+    fn copied() -> (Scratch, PathBuf) {
         let dir = scratch();
         let folder = dir.path().join("app");
         std::fs::create_dir(&folder).unwrap();
         let exe = folder.join("app.exe");
         std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
-        App::start_in(dir, &exe, &exe)
+        (dir, exe)
     }
 
     /// `exe`, started by the path `by`.
@@ -96,9 +103,10 @@ impl App {
         }
     }
 
-    /// Has the app start its helper; the helper's line.
+    /// Has the app start its helper; the helper's line. The app runs on until it is dropped.
     fn helper(&mut self) -> String {
-        self.child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let stdin = self.child.stdin.as_mut().unwrap();
+        stdin.write_all(b"go\n").unwrap();
         self.line(HELPER)
     }
 }
@@ -116,7 +124,8 @@ impl Drop for App {
 #[ignore = "the tests here start it as a process of their own"]
 fn stand_in_app() {
     super::super::quiet_errors();
-    settle();
+    // The app's own first step, which has to settle.
+    crate::startup::harden();
     println!("{READY}");
     let mut go = String::new();
     std::io::stdin().read_line(&mut go).unwrap();
@@ -135,6 +144,42 @@ fn stand_in_app() {
         Some((_, line)) => println!("{HELPER}{}", line.lines().next().unwrap_or_default()),
         None => println!("{HELPER}none, but: {:?}", said.lines().next()),
     }
+    // Until the test lets go: what it holds stays held while the test looks.
+    let _ = std::io::stdin().read_to_end(&mut Vec::new());
+}
+
+/// Whether this process has [`to_start`] refuse, and how often it did.
+static REFUSES: AtomicBool = AtomicBool::new(false);
+static REFUSED: AtomicU32 = AtomicU32::new(0);
+
+pub(super) fn refuses() -> bool {
+    let refuses = REFUSES.load(Ordering::Relaxed);
+    if refuses {
+        REFUSED.fetch_add(1, Ordering::Relaxed);
+    }
+    refuses
+}
+
+/// The crash monitor's start, where [`to_start`] refuses.
+#[test]
+#[ignore = "a test here starts it as a process of its own"]
+fn stand_in_crash_start() {
+    REFUSES.store(true, Ordering::Relaxed);
+    let dir = scratch();
+    assert!(!crate::crash::start(dir.path(), false), "a monitor started");
+    assert_eq!(REFUSED.load(Ordering::Relaxed), 1);
+    println!("{READY}");
+}
+
+#[test]
+fn the_crash_monitor_is_started_through_here() {
+    let exe = std::env::current_exe().unwrap();
+    let out = one_test(&exe, "win32::own::tests::stand_in_crash_start")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains(READY), "{said}");
 }
 
 /// Says where the DLL it imports and one it loads by name came from.
@@ -203,6 +248,20 @@ fn the_running_program_and_its_folders_stay_in_place() {
     std::fs::write(&other, b"x").unwrap();
     assert!(std::fs::rename(&other, &app.exe).is_err());
     assert!(std::fs::remove_file(&app.exe).is_err());
+    assert!(app.child.try_wait().unwrap().is_none(), "it still runs");
+}
+
+/// Another program has the file open at the start, and lets go before a helper is asked for.
+#[test]
+fn a_file_busy_at_the_start_is_held_later() {
+    use windows_sys::Win32::Storage::FileSystem::DELETE;
+    let (dir, exe) = App::copied();
+    let busy = open_path(&exe, DELETE, super::super::SHARE_ALL, true).unwrap();
+    let mut app = App::start_in(dir, &exe, &exe);
+    drop(busy);
+    assert_eq!(app.helper(), good());
+    let moved = app.folder().join("moved.exe");
+    assert!(std::fs::rename(&app.exe, &moved).is_err(), "not held");
 }
 
 #[test]
@@ -325,5 +384,13 @@ fn a_folder_only_administrators_change_is_told_from_the_accounts_own() {
     let system = system_dll();
     let of = |p: &Path| only_admins_change(&open_dir(p, false).unwrap());
     assert!(of(system.parent().unwrap()));
-    assert!(!of(dir.path()));
+    let own = dir.path().join("own");
+    std::fs::create_dir(&own).unwrap();
+    // Where every program of the account is an administrator's (CI's runner), its own folder is
+    // administrators' only: then it is given to the Users.
+    if admin_without_split_token() {
+        assert!(of(&own));
+        super::super::set_owner_restoring(&own, "S-1-5-32-545").unwrap();
+    }
+    assert!(!of(&own));
 }
