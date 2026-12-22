@@ -83,6 +83,20 @@ impl Distrust {
         r.failed.iter().any(|k| k != LISTS) || r.out.iter().any(late)
     }
 
+    /// Whether a drive or volume has a question out, any reader's.
+    pub(crate) fn any_out(&self) -> bool {
+        let r = self.record();
+        r.out.keys().any(|k| k != LISTS && k != COUNTERS)
+    }
+
+    /// Whether the counters are being read, and not late.
+    pub(crate) fn counting(&self) -> bool {
+        let r = self.record();
+        r.out
+            .get(COUNTERS)
+            .is_some_and(|o| o.0.elapsed() < self.limit)
+    }
+
     /// Why there are no lists: no drive is to blame for that.
     pub(crate) fn why_no_lists(&self) -> Why {
         let r = self.record();

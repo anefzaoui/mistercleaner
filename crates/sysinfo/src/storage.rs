@@ -58,7 +58,8 @@
 //! - A drive that fails to answer once, or not in time, isn't asked anything again while the
 //!   program runs, nor are its volumes. One that still owes an answer isn't either, on any later
 //!   visit. ([`Distrust`]: written down before the drive is opened.) The performance counters,
-//!   which ask every drive, stop with the first failure.
+//!   which ask every drive, are read only while no other question is out, and stop with the
+//!   first failure.
 //! - A drive Windows has put to sleep is asked only for what its driver remembers. A spinning
 //!   drive's temperature is read again only once it has worked since the last reading, so the
 //!   page never keeps one from going to sleep. (A drive that spun down on its own, without
@@ -1013,7 +1014,8 @@ impl<P: StorageProbe> Reader<P> {
         loop {
             self.ask(now, depth);
             let came = self.take(now, deadline);
-            if !came || !self.more(depth) || Instant::now() >= deadline {
+            let more = self.more(depth) || self.work_due(now, depth);
+            if !came || !more || Instant::now() >= deadline {
                 break;
             }
         }
@@ -1032,7 +1034,7 @@ impl<P: StorageProbe> Reader<P> {
 
     /// Whether something was never asked that may be asked now.
     fn more(&self, depth: Depth) -> bool {
-        let open = self.all_answered();
+        let open = self.all_answered() && !self.distrust.any_out();
         self.drives
             .iter()
             .any(|(path, d)| d.shallow(depth) && self.may_ask(path))
@@ -1072,15 +1074,9 @@ impl<P: StorageProbe> Reader<P> {
     /// Starts what is due: one thread at most for each drive.
     fn ask(&mut self, now: Duration, depth: Depth) {
         let (page, shown) = (depth == Depth::Page, depth);
-        if page
-            && self
-                .work_asked
-                .is_none_or(|t| now.saturating_sub(t) >= WORK_EVERY)
-            && self.all_answered()
-            && let Some(out) = self.distrust.take(vec![COUNTERS.into()], self.me)
-        {
-            self.work_asked = Some(now);
-            self.work.ask(&self.probe, now, vec![out], |p| p.activity());
+        // The counters ask every drive: nothing else is asked until they are read.
+        if self.distrust.counting() {
+            return;
         }
         let numbers: Numbers = self
             .drives
@@ -1215,6 +1211,23 @@ impl<P: StorageProbe> Reader<P> {
                 a
             });
         }
+        // Last, and only when none of the above is out.
+        if self.work_due(now, depth)
+            && let Some(out) = self.distrust.take(vec![COUNTERS.into()], self.me)
+        {
+            self.work_asked = Some(now);
+            self.work.ask(&self.probe, now, vec![out], |p| p.activity());
+        }
+    }
+
+    /// Whether the counters may be read, and it is time to.
+    fn work_due(&self, now: Duration, depth: Depth) -> bool {
+        depth == Depth::Page
+            && self
+                .work_asked
+                .is_none_or(|t| now.saturating_sub(t) >= WORK_EVERY)
+            && self.all_answered()
+            && !self.distrust.any_out()
     }
 
     /// Asks which drives new volumes are on. Any of them may turn out to be on any drive, so
