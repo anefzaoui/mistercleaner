@@ -47,6 +47,22 @@ impl Section {
         Section::ALL.into_iter().find(|s| s.id() == id)
     }
 
+    /// Whether a page of the section asks this PC's devices something when it is shown: System
+    /// Info's live values ask every drive, once a second. A start never opens such a section by
+    /// itself ([`reopened`]): a drive that is failing or asleep is asked only when the person goes
+    /// there. No `_` arm: a new section has to answer, and so has a section whose pages come to
+    /// ask.
+    pub fn asks_devices(self) -> bool {
+        match self {
+            Section::SysInfo => true,
+            Section::Health
+            | Section::Custom
+            | Section::Registry
+            | Section::Tools
+            | Section::Options => false,
+        }
+    }
+
     /// The second-level list a section shows on its left, if any.
     pub fn pages(self) -> &'static [Page] {
         match self {
@@ -68,6 +84,12 @@ pub fn target(id: &str) -> Option<(Section, Option<String>)> {
     let section = Section::from_id(s)?;
     let page = page.filter(|p| section.pages().iter().any(|x| x.id == *p));
     Some((section, page.map(str::to_owned)))
+}
+
+/// [`target`] for the section saved in the settings, whoever wrote it there: none when it
+/// [asks devices](Section::asks_devices).
+pub fn reopened(id: &str) -> Option<(Section, Option<String>)> {
+    target(id).filter(|(s, _)| !s.asks_devices())
 }
 
 /// A sub-page of a section: its command-line id and label.
@@ -123,6 +145,20 @@ pub const SYSINFO: &[Page] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_section_that_asks_devices_is_never_reopened() {
+        for s in Section::ALL {
+            let wanted = !s.asks_devices();
+            assert_eq!(reopened(s.id()).is_some(), wanted, "{s:?}");
+            for p in s.pages() {
+                let id = format!("{}/{}", s.id(), p.id);
+                assert_eq!(reopened(&id).is_some(), wanted, "{id}");
+            }
+        }
+        assert_eq!(reopened("sysinfo/storage"), None);
+        assert_eq!(reopened("sysinfo/nothing"), None);
+    }
 
     #[test]
     fn a_target_is_a_known_section_and_page() {
