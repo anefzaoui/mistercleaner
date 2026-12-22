@@ -35,6 +35,7 @@ fn child() {
             let how = match mcl_ipc::instance_lock() {
                 Ok(_) => "true",
                 Err(mcl_ipc::LockError::Held) => "held",
+                Err(mcl_ipc::LockError::Denied(_)) => "denied",
                 Err(mcl_ipc::LockError::Failed(_)) => "failed",
             };
             println!("@@LOCK:{how}");
@@ -478,6 +479,24 @@ impl Drop for DenyWrite {
             .stdout(Stdio::null())
             .status();
     }
+}
+
+/// A data folder this account may only read, as an elevated copy leaves it to the others (#177): no
+/// lock, and why is told apart from a folder nobody can take one in. Nothing is left in it.
+#[cfg(windows)]
+#[test]
+fn a_folder_that_may_only_be_read_denies_the_lock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    {
+        let _deny = DenyWrite::on(&data);
+        let copy = Copy::start(&me(), "lock", &[], Some(&data));
+        assert_eq!(copy.said("LOCK", WAIT), "denied");
+    }
+    assert_eq!(std::fs::read_dir(&data).unwrap().count(), 0);
+    let copy = Copy::start(&me(), "lock", &[], Some(&data));
+    assert_eq!(copy.said("LOCK", WAIT), "true");
 }
 
 /// A first instance that crashes (killed, no `/exit`): the system frees its lock, so the next
