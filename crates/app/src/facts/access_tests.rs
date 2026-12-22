@@ -66,3 +66,12 @@ fn mixed() -> Page {
         Section::new("More").row(Row::new("Deep", "down")).closed(),
     ])
 }
+
+/// A page longer than the view.
+fn long(rows: usize) -> Page {
+    let mut s = Section::new("Long");
+    for n in 0..rows {
+        s = s.row(Row::new(format!("Fact {n}"), format!("value {n}")));
+    }
+    page(vec![s])
+}
