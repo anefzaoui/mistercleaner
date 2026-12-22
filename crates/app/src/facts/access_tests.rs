@@ -12,3 +12,5 @@ use mcl_sysinfo::{Chip, Column, Item, Page, Row, Section, Table};
 
 use super::access_pages;
 use super::sort_tests::Harness;
+
+const NONE: Modifiers = Modifiers::NONE;
