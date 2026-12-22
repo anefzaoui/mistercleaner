@@ -431,3 +431,47 @@ fn the_log_names_a_key_that_can_not_be_read_but_never_a_value() {
     assert!(log.contains("damaged"), "{log}");
     assert!(!log.contains("secret"), "{log}");
 }
+
+/// A backup held by another program when it is needed: held for good, an older one is used and
+/// nothing is saved, so it isn't written over; let go of after a moment, it is read.
+#[test]
+fn a_backup_that_can_not_be_read_is_never_saved_over() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join(Settings::FILE);
+        std::fs::write(&p, b"{ damaged").unwrap();
+        write_json(
+            &backup_path(&p),
+            &json!({ "version": 1, "last_section": "newest" }),
+        );
+        write_json(
+            &generation_path(&p, 1),
+            &json!({ "version": 1, "last_section": "older" }),
+        );
+        let hold = || {
+            let mut o = std::fs::File::options();
+            o.read(true).share_mode(0).open(backup_path(&p)).unwrap()
+        };
+        let held = hold();
+        let mut s = settings_at(dir.path());
+        assert_eq!(s.get().last_section.as_deref(), Some("older"));
+        assert!(s.report().read_only);
+        let words = s.report().notice(&p).unwrap();
+        assert!(words.contains("couldn't be read"), "{words}");
+        assert!(s.edit(|s| s.language = Some("fr".into())).is_err());
+        drop(s);
+        drop(held);
+        assert_eq!(read_json(&backup_path(&p))["last_section"], "newest");
+        let held = hold();
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        let s = settings_at(dir.path());
+        let_go.join().unwrap();
+        assert_eq!(s.get().last_section.as_deref(), Some("newest"));
+        assert!(!s.report().read_only);
+    }
+}
