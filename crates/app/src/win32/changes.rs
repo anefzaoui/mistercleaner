@@ -2572,32 +2572,41 @@ const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 6
 /// machines); the rest is room for slower ones.
 const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How long a helper has left once it was told to give its point up, or let go, or the app is
-/// gone: for Windows to finish the point (two and a half minutes at most in the slowest test
-/// machine), then to find and remove it. Then it ends whatever Windows does: Windows drops a point
-/// that isn't whole.
-const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(11 * 60);
+/// How long Windows is given to make a point, wherever a limit has to leave room for it. A slow
+/// test machine took nine minutes once (Windows 10); the rest is room for slower ones.
+const MAKING: std::time::Duration = std::time::Duration::from_secs(12 * 60);
 
-// Finding the point, the last read of the list included, leaves Windows four minutes to finish it.
+/// How long a helper has left once it was told to give its point up, or let go, or the app is
+/// gone: for Windows to finish the point ([`MAKING`]), then to find and remove it. Then it ends
+/// whatever Windows does: Windows drops a point that isn't whole. That must not come too early: the
+/// unfinished point may have cost the last older one, and then none is left.
+const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+// Finding the point, the last read of the list included, leaves Windows its time to finish it.
 const _: () = assert!(
     GIVEN_UP.as_secs()
-        >= REMOVED_WITHIN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs() + 4 * 60
+        >= REMOVED_WITHIN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs() + MAKING.as_secs()
 );
 
 /// How long a helper waits for its turn, while an earlier one finishes (a cancelled point being
-/// made, then removed) before it gives its own up. An earlier one may take longer, up to
-/// [`GIVEN_UP`]: this one then says that it isn't finished, and Windows isn't asked.
-const TURN: std::time::Duration = std::time::Duration::from_secs(6 * 60);
+/// made, then removed) before it gives its own up. When reads of the list are slow too, an earlier
+/// one may take longer, up to [`GIVEN_UP`]: this one then says that it isn't finished, and Windows
+/// isn't asked.
+const TURN: std::time::Duration = std::time::Duration::from_secs(14 * 60);
+
+// An earlier point is made, listed (79 seconds at most in the test machines) and settled.
+const _: () = assert!(TURN.as_secs() >= MAKING.as_secs() + 90 + SETTLED.as_secs());
 
 /// Between two looks at System Restore's list.
 const PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// How long the helper is given to answer: its turn, its read of the list, the point itself (a
 /// volume snapshot: minutes on a slow disk).
-const HELPER_TIME: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+const HELPER_TIME: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-// The turn and the list leave Windows ten minutes for the point.
-const _: () = assert!(HELPER_TIME.as_secs() >= TURN.as_secs() + SLOW_READ.as_secs() + 10 * 60);
+// The turn and the list leave Windows its time for the point.
+const _: () =
+    assert!(HELPER_TIME.as_secs() >= TURN.as_secs() + SLOW_READ.as_secs() + MAKING.as_secs());
 
 /// A helper that answered and may still be finishing its point: let go (its standard input
 /// closed) and waited for when dropped; killed if it doesn't end soon after. A cancelled one is
@@ -3608,8 +3617,8 @@ pub const RESTORE_POINT_NOT_LISTED: &str = "Windows didn't list the restore poin
 
 /// How long a restore point Windows made is waited for in its list, at most, once the helper has
 /// answered: the wait ends as soon as the point is there. In test machines on a slow disk it took
-/// up to 24 seconds (Windows 10), after one to two and a half minutes in the helper; the rest is
-/// room for slower ones.
+/// up to 79 seconds (Windows 10), after up to nine minutes in the helper; the rest is room for
+/// slower ones.
 const RESTORE_POINT_LISTED: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// How long the list from before a point is tried again for while its reads time out.

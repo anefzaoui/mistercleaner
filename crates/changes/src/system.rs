@@ -495,7 +495,7 @@ pub trait System {
     /// ten minutes is [`ErrorKind::Other`] with "Windows didn't list the restore point in time"
     /// and the number. [`ErrorKind::InUse`] says that Windows wasn't asked, as an earlier point may
     /// not be finished yet, and nothing else. The call blocks all that time on a slow disk: at the
-    /// very most, with everything as slow as it is waited for, about forty minutes. Either way the caller
+    /// very most, with everything as slow as it is waited for, about fifty minutes. Either way the caller
     /// decides. What the person is told: the restore point is an extra; the engine's journal and
     /// its exact undo are the way back either way.
     ///
