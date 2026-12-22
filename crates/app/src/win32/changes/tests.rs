@@ -1742,6 +1742,9 @@ fn an_emptied_folder_is_deleted_only_while_it_is_empty() {
     std::fs::create_dir(&other).unwrap();
     let changed = kind(sys.delete_empty_folder(&other, id));
     assert_eq!(changed, ErrorKind::Changed);
+    let mut rights = std::fs::metadata(&folder).unwrap().permissions();
+    rights.set_readonly(true);
+    std::fs::set_permissions(&folder, rights).unwrap();
     sys.delete_empty_folder(&folder, id).unwrap();
     assert!(!folder.exists() && other.exists());
 }
