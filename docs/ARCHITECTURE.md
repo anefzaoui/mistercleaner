@@ -416,16 +416,18 @@ is never taken for the one being removed. An app that is gone gives up a point W
 for yet.
 
 How long it can all take, when everything is as slow as it is waited for: the list from before,
-under four minutes; the helper's answer, twenty (its turn, six at most, and its own read of the list
-in them); the new point in the list, under sixteen: about forty minutes. A Cancel ends that at any
-moment, so the limits are kept long: a slow disk took up to nine minutes to make a point and
-half a minute to list it, and one given up on too early is a point the person doesn't have, or
+under four minutes; the helper's answer, thirty (its turn, fourteen at most, and its own read of the
+list in them); the new point in the list, under sixteen: about fifty minutes. A Cancel ends that at
+any moment, so the limits are kept long: a slow disk took up to nine minutes to make a point and
+more than a minute to list it, and one given up on too early is a point the person doesn't have, or
 doesn't know of.
 
-A cancelled helper outlives the call, and the app when it is closed: for eleven minutes at most,
+A cancelled helper outlives the call, and the app when it is closed: for twenty minutes at most,
 then it ends whatever Windows does. Until it ends it runs from the program's file, which can't be
 replaced or renamed meanwhile. So an update, which has to end the app first (`win32/own.rs`), has to wait for
 the helper too, or try again later; it must not end it, as Windows would drop the point half made.
+The helper's own end isn't sooner for the same reason: the half made point may have cost the last
+older one.
 
 Windows keeps restore points within a storage limit, and may delete the oldest to make room for a new
 one, before it shows or a few seconds after (System log, Volsnap event 33). So a cancelled point is
