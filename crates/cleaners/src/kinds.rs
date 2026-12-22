@@ -857,6 +857,36 @@ mod tests {
     }
 
     #[test]
+    fn a_hives_logs_are_told_by_their_names() {
+        let is_one = |name: &str| {
+            HIVE_LOGS
+                .iter()
+                .any(|m| Glob::parse(m, crate::pattern::Dialect::Winapp2).matches(name))
+        };
+        for log in [
+            "settings.dat.LOG1",
+            "User.dat.LOG2",
+            "NTUSER.DAT.LOG",
+            "ntuser.dat.log1",
+            "Amcache.hve.LOG1",
+            "SOFTWARE.LOG2",
+            "NTUSER.DAT{0a}.TM.blf",
+            "NTUSER.DAT{0a}.TMContainer00000000000000000001.regtrans-ms",
+        ] {
+            assert!(is_one(log), "{log}");
+        }
+        for other in [
+            "settings.dat",
+            "app.log",
+            "app.log1",
+            "data.log",
+            "SOFTWARE.log.txt",
+        ] {
+            assert!(!is_one(other), "{other}");
+        }
+    }
+
+    #[test]
     fn a_rule_left_out_is_read_below_its_entry_only() {
         let mut out = Sorting {
             by_id: HashMap::new(),
