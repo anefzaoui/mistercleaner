@@ -2027,7 +2027,11 @@ impl<S: System> Engine<S> {
     /// Deletes for good the holding items of batches started before `before` whose changes are
     /// settled. A change cut by a crash, of unknown outcome, or of a batch that hasn't ended
     /// keeps its holding item: an undo may still need it. A purged change can't be undone.
-    pub fn purge(&mut self, before: SystemTime) -> Result<PurgeReport, EngineError> {
+    pub fn purge(
+        &mut self,
+        kind: BatchKind,
+        before: SystemTime,
+    ) -> Result<PurgeReport, EngineError> {
         if self.poisoned {
             return Err(EngineError::Poisoned);
         }
@@ -2039,7 +2043,7 @@ impl<S: System> Engine<S> {
         let batch_ids: Vec<u64> = self
             .batches
             .values()
-            .filter(|b| b.time < before)
+            .filter(|b| b.kind == kind && b.time < before)
             .map(|b| b.id)
             .collect();
         for batch in &batch_ids {
@@ -2335,7 +2339,17 @@ enum Prep {
     /// The system or the disk failed: the batch stops.
     Halt(String),
     /// This change's undo couldn't be saved: it alone is left as it is.
-    Skip(String),
+    Skip(Left, String),
+}
+
+/// What [`Engine::apply`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Made {
+    Yes,
+    /// Made, but its held item couldn't be locked down, nor moved back.
+    Unlocked,
+    /// A folder that isn't empty: left.
+    NotEmpty,
 }
 
 impl Prep {
@@ -2373,7 +2387,9 @@ fn new_state(change: &Change) -> State {
         Change::HideMenuEntry { hide, .. } => State::Value(Some(hide.value().2)),
         Change::DeleteValue { .. } => State::Value(None),
         Change::DeleteKey { .. } => State::Key(false),
-        Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => State::Path(None),
+        Change::Clean { .. } | Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
+            State::Path(None)
+        }
         Change::Truncate { .. } => State::Path(Some(PathInfo {
             dir: false,
             size: 0,
@@ -2396,9 +2412,9 @@ fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<S
             State::Value(sys.reg_value(&real(hives, &key)?, &name)?)
         }
         Change::DeleteKey { key } => State::Key(sys.reg_key(&real(hives, key)?)?.is_some()),
-        Change::Remove { path, .. } | Change::Truncate { path, .. } => {
-            State::Path(sys.path_info(path)?)
-        }
+        Change::Clean { path, .. }
+        | Change::Remove { path, .. }
+        | Change::Truncate { path, .. } => State::Path(sys.path_info(path)?),
         // A folder emptied by the batch's earlier changes has a new write time: only "a folder
         // is there" counts.
         Change::RemoveEmptyFolder { path, .. } => {
@@ -2482,9 +2498,10 @@ fn expect_id(id: Option<FileId>) -> SysResult<FileId> {
 fn holding_rel(batch: u64, seq: u32, change: &Change) -> Option<String> {
     match change {
         Change::DeleteKey { .. } => Some(format!("b{batch}/{seq}.key.json")),
-        Change::Remove { .. } | Change::RemoveEmptyFolder { .. } | Change::Truncate { .. } => {
-            Some(format!("b{batch}/{seq}"))
-        }
+        Change::Clean { .. }
+        | Change::Remove { .. }
+        | Change::RemoveEmptyFolder { .. }
+        | Change::Truncate { .. } => Some(format!("b{batch}/{seq}")),
         _ => None,
     }
 }
@@ -2504,6 +2521,11 @@ fn digest(bytes: &[u8]) -> String {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h:016x}")
+                if self.foreign(b, &s.step, true) {
+                    unsettled.push(b.id);
+                    report.kept.push((b.id, s.seq));
+                    continue;
+                }
 }
 
 /// Writes a new file whole or not at all: a temporary file, flushed, then renamed. A file that
@@ -2526,3 +2548,5 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     fs::rename(&tmp, path)
 }
+    /// The person's own engine: the identities of the folders it may change something in.
+    places: Option<HashSet<(u64, u128)>>,
