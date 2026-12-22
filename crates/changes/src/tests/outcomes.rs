@@ -308,3 +308,33 @@ fn a_cut_change_waits_for_its_own_account() {
     let (_engine, recovery) = env.reopen();
     assert_eq!(recovery.found, vec![(1, 1, Found::NotApplied)]);
 }
+
+// ---- Deleted at once, when the person chose that ----
+
+/// Its files are gone for good when the batch ends, and no undo is offered for them. A registry
+/// key's backup stays, so that key can come back.
+#[test]
+fn what_is_deleted_at_once_is_gone_when_the_batch_ends() {
+    let env = Env::new();
+    let mut changes = junk(&env, 2);
+    let key = hklm(r"SOFTWARE\Traces");
+    env.fake.put_value(&key, "v", RegValue::dword(1));
+    let before = env.fake.export(&key);
+    changes.push(Change::DeleteKey { key: key.clone() });
+    let mut engine = env.open();
+    env.fake.fail(Op::Move, 1, denied());
+    let preview = engine.preview("Test", changes).deleting_at_once();
+    let report = engine.run(&preview, &mut yes).expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!((report.done, report.deleted), (vec![1, 3], vec![1]));
+    assert_eq!(report.left, vec![(2, Left::Denied)]);
+    assert!(!exists(&env, &held(&env, 1)) && !exists(&env, &p(r"D:\Junk\1.tmp")));
+    drop(engine);
+    let mut engine = env.open();
+    assert!(engine.batch(1).expect("batch").at_once);
+    assert_eq!(status(&engine, 1), Status::Purged);
+    let undo = engine.undo_batch(1, UndoOptions { force: true });
+    assert_eq!(undo.failed, vec![(1, 1, UndoError::Purged)]);
+    assert_eq!(undo.undone, vec![(1, 3)]);
+    assert_eq!(env.fake.export(&key), before);
+}
