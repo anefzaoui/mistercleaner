@@ -1189,7 +1189,8 @@ impl LiveReader {
     }
 
     /// One sample. The counters' rates need two: the first sample has no loads or clocks.
-    pub fn sample(&mut self) -> mcl_sysinfo::live::Live {
+    /// `drives` false: no drive is opened, and there are no volumes.
+    pub fn sample(&mut self, drives: bool) -> mcl_sysinfo::live::Live {
         use mcl_sysinfo::live::Live;
         if self.query != 0 {
             // SAFETY: the open query.
@@ -1206,7 +1207,11 @@ impl LiveReader {
             memory: live_memory(),
             perf: live_perf(),
             page_files: live_page_files(),
-            volumes: live_volumes(&mut self.not_ready),
+            volumes: if drives {
+                live_volumes(&mut self.not_ready)
+            } else {
+                Vec::new()
+            },
             battery: live_battery(),
             now: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

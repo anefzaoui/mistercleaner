@@ -119,20 +119,20 @@ impl Drop for Running {
     }
 }
 
-/// Makes the live values' reader, on the thread that uses it (its handles stay there).
-type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
+/// Makes the live values' reader, which is told whether it may ask the drives, on the thread that uses it (its handles stay there).
+type MakeReader = fn() -> Box<dyn FnMut(bool) -> Live>;
 
 /// This PC's reader.
-fn live_reader() -> Box<dyn FnMut() -> Live> {
+fn live_reader() -> Box<dyn FnMut(bool) -> Live> {
     #[cfg(windows)]
     {
         let mut r = crate::win32::LiveReader::new();
-        Box::new(move || r.sample())
+        Box::new(move |drives| r.sample(drives))
     }
     #[cfg(not(windows))]
     {
         // Mister Cleaner reads Windows only.
-        Box::new(Live::default)
+        Box::new(|_| Live::default())
     }
 }
 
@@ -224,6 +224,8 @@ impl Sampler {
 fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
     let mut sample = make();
     let mut network = readers::NetworkReader::default();
+    // The drives as last read: the Network page asks none of them.
+    let mut volumes = Vec::new();
     loop {
         let idle = shared
             .seen
@@ -233,9 +235,13 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
         if idle > STOP_AFTER {
             return;
         }
-        let mut now = sample();
-        if shared.network.load(Ordering::Acquire) {
+        let on_network = shared.network.load(Ordering::Acquire);
+        let mut now = sample(!on_network);
+        if on_network {
             now.network = Some(Arc::new(network.sample()));
+            now.volumes.clone_from(&volumes);
+        } else {
+            volumes.clone_from(&now.volumes);
         }
         {
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
@@ -545,8 +551,11 @@ impl State {
 
     /// Category `id`'s page, from what has been read so far.
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
-        self.start(ctx);
-        self.live.seen(ctx);
+        let network = id == "network";
+        // What the other pages show, which the Network page doesn't.
+        if !network {
+            self.start(ctx);
+        }
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
         let new_visit = self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER);
         if new_visit {
@@ -557,13 +566,14 @@ impl State {
             self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
-        let network = id == "network";
         let was = self.live.shared.network.swap(network, Ordering::AcqRel);
         // Coming to the Network page: what an earlier look at it left isn't true any more.
         if network && (new_visit || !was) {
             self.network.forget(READ_LIMIT);
             self.live.forget_network();
         }
+        // After the page is known, so a thread started now already reads for it.
+        self.live.seen(ctx);
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -651,9 +661,9 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     crate::win32::quiet_thread_errors();
     let mut reader = crate::win32::LiveReader::new();
-    let _ = reader.sample();
+    let _ = reader.sample(true);
     std::thread::sleep(SAMPLE_EVERY);
-    let live = reader.sample();
+    let live = reader.sample(true);
     let network = readers::network();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
@@ -756,8 +766,8 @@ mod tests {
     static CAUGHT: AtomicBool = AtomicBool::new(false);
 
     /// A reader whose first sample panics, then gives an uptime of 7 s.
-    fn panics_once() -> Box<dyn FnMut() -> Live> {
-        Box::new(|| {
+    fn panics_once() -> Box<dyn FnMut(bool) -> Live> {
+        Box::new(|_| {
             if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
                 CAUGHT.store(crate::caught::catching(), Ordering::SeqCst);
                 panic!("sysinfo test: the live reader fails on purpose");
@@ -769,8 +779,8 @@ mod tests {
         })
     }
 
-    fn quiet() -> Box<dyn FnMut() -> Live> {
-        Box::new(Live::default)
+    fn quiet() -> Box<dyn FnMut(bool) -> Live> {
+        Box::new(|_| Live::default())
     }
 
     /// A live reader that panics is caught (so the crash reports log it and report nothing),
@@ -844,6 +854,55 @@ mod tests {
         unseen(&st.live);
     }
 
+    /// The Network page opens no drive, not even as the first page seen: one that is failing or
+    /// asleep is left alone. Nor does it start what only the other pages show. The Summary's
+    /// drives are read as before, and stay in the samples made meanwhile.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_asks_no_drive() {
+        static DRIVES: AtomicU32 = AtomicU32::new(0);
+        fn counts() -> Box<dyn FnMut(bool) -> Live> {
+            Box::new(|drives| {
+                let mut l = Live::default();
+                if drives {
+                    DRIVES.fetch_add(1, Ordering::SeqCst);
+                    l.volumes.push(mcl_sysinfo::live::Volume {
+                        letter: "X:".into(),
+                        kind: mcl_sysinfo::live::DriveKind::Fixed,
+                        label: String::new(),
+                        file_system: String::new(),
+                        total: 2,
+                        free: 1,
+                    });
+                }
+                l
+            })
+        }
+        let ctx = egui::Context::default();
+        let mut st = State {
+            live: Sampler {
+                shared: Arc::default(),
+                make: counts,
+            },
+            ..State::default()
+        };
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), 0, "drives asked");
+        assert!(st.basics.is_none() && !st.cpu_started);
+
+        st.basics = Some(Basics::default());
+        st.cpu_started = true;
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        assert!(DRIVES.load(Ordering::SeqCst) > 0);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        let asked = DRIVES.load(Ordering::SeqCst);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), asked, "drives asked again");
+        let kept = st.live.latest().1.expect("a sample").volumes;
+        assert_eq!(kept.len(), 1, "the Summary's drives are gone");
+        unseen(&st.live);
+    }
+
     /// Coming back to the Network page, from another page or another section, never shows what
     /// was read before as if it were now.
     #[cfg(windows)]
@@ -894,8 +953,8 @@ mod tests {
     /// After [`MAX_FAILURES`] panics the reader isn't started again.
     #[test]
     fn a_live_reader_that_always_panics_is_given_up() {
-        fn always() -> Box<dyn FnMut() -> Live> {
-            Box::new(|| panic!("sysinfo test: the live reader always fails, on purpose"))
+        fn always() -> Box<dyn FnMut(bool) -> Live> {
+            Box::new(|_| panic!("sysinfo test: the live reader always fails, on purpose"))
         }
         let s = Sampler {
             shared: Arc::default(),
