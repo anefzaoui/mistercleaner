@@ -8176,6 +8176,21 @@ mod tests {
         }
     }
 
+    /// Whether this Windows has oplocks on folders (8 and later); before, only files have them. A
+    /// test that leaves one out for it says so in the log.
+    fn folders_have_oplocks() -> bool {
+        use std::io::Write;
+        let numbers = windows_numbers().expect("Windows' version");
+        let have = numbers >= (6, 2);
+        if !have {
+            let _ = writeln!(
+                std::io::stderr(),
+                "note: an oplock on a folder: NOT CHECKED, this Windows has none"
+            );
+        }
+        have
+    }
+
     const ALL: u32 = 7;
     const READING: u32 = 0x8000_0000;
 
@@ -8215,6 +8230,9 @@ mod tests {
             ("the folder", true, ALL),
             ("the folder, not shared", true, 3),
         ] {
+            if on_the_folder && !folders_have_oplocks() {
+                continue;
+            }
             let tmp = scratch();
             let dir = tmp.path().join("MisterCleaner");
             as_unelevated(|| {
@@ -8322,6 +8340,9 @@ mod tests {
     #[test]
     fn an_oplock_on_the_folder_makes_no_hold_wait() {
         use windows_sys::Win32::Storage::FileSystem::DELETE;
+        if !folders_have_oplocks() {
+            return;
+        }
         let tmp = scratch();
         let dir = tmp.path().join("MisterCleaner");
         std::fs::create_dir(&dir).unwrap();
