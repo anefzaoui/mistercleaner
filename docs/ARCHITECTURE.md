@@ -469,8 +469,9 @@ such an entry is a loss with a general sentence, or not offered when
 
 - its name or a path in it has a word for a way back ("backup", "quarantine", "undo"), or
 - it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
-  Saved Games), or its name or a path in it has a word for conversations, mail or unfinished
-  downloads.
+  Saved Games), its name or a path in it has a word for conversations, mail, unfinished downloads
+  or work not saved yet (open sessions, drafts, a database's `-wal` file), or it deletes the logs of
+  a program for conversations or mail.
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
 
