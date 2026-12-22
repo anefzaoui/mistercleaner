@@ -36,6 +36,7 @@ advapi32.dll	RegCreateKeyTransactedW	6.0	docs: sdk-api-src/content/winreg/nf-win
 advapi32.dll	RegDeleteValueW	5.0	docs: sdk-api-src/content/winreg/nf-winreg-regdeletevaluew.md (Windows 2000 Professional [desktop apps only])
 advapi32.dll	RegEnumKeyExW	5.0	docs: sdk-api-src/content/winreg/nf-winreg-regenumkeyexa.md (Windows 2000 Professional [desktop apps only])
 advapi32.dll	RegEnumValueW	5.0	docs: sdk-api-src/content/winreg/nf-winreg-regenumvaluew.md (Windows 2000 Professional [desktop apps | UWP apps])
+advapi32.dll	RegFlushKey	5.0	docs: sdk-api-src/content/winreg/nf-winreg-regflushkey.md (Windows 2000 Professional [desktop apps only])
 advapi32.dll	RegGetKeySecurity	5.1	docs: sdk-api-src/content/winreg/nf-winreg-reggetkeysecurity.md (Windows XP [desktop apps only])
 advapi32.dll	RegGetValueW	5.1	docs: sdk-api-src/content/winreg/nf-winreg-reggetvaluea.md (Windows Vista, Windows XP Professional x64 Edition)
 advapi32.dll	RegOpenKeyExW	5.0	docs: sdk-api-src/content/winreg/nf-winreg-regopenkeyexa.md (Windows 2000 Professional [desktop apps only])
