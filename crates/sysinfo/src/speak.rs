@@ -49,3 +49,24 @@ fn says_percent(value: &str, pct: i32) -> bool {
             .is_ok_and(|n| (n - pct as f32).abs() <= 1.0)
     })
 }
+
+/// A row: its label and its value, and the share its bar shows when the value doesn't give it.
+pub fn row(r: &Row, copies_hide: bool) -> Spoken {
+    let mut name = pair(&r.label, &r.value);
+    if let Some(pct) = r.bar.map(percent)
+        && !says_percent(&r.value, pct)
+    {
+        name += &format!(", {pct} %");
+    }
+    if let Some(last) = r.trend.last() {
+        name += &format!(", now {} % of its highest", percent(*last));
+    }
+    let mut about: Vec<String> = r.hint.iter().cloned().collect();
+    if r.link.is_some() {
+        about.push("Enter opens its page.".to_string());
+    }
+    if r.private && !r.missing && copies_hide {
+        about.push(LEFT_OUT.to_string());
+    }
+    spoken(name, about)
+}
