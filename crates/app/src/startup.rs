@@ -22,20 +22,25 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 /// (`win32::link_kept_by_admin`: a profile moved to another disk); and the data folder is held
 /// for the run once taken (`win32::hold_dir`: it can't be moved away and replaced, and an
 /// elevated copy takes only a folder the user's unelevated programs neither made nor can change).
-/// An elevated copy keeps its data in the administrators' folder ([`elevated_place`]). The profile's places are fixed places in the
+/// An elevated copy keeps its data in the administrators' folder ([`elevated_place`]). The profile's
+/// places are fixed places in the
 /// profile folder the machine's list of profiles gives (`win32::profile_dir`), not the account's
 /// known folders, which its unelevated programs can point anywhere (#83).
 pub fn harden() {
     #[cfg(windows)]
-    {
-        crate::win32::own::settle();
-        mcl_ipc::set_profile_folder(crate::win32::profile_dir);
-        mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
-        mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
-        mcl_ipc::set_folder_hold(crate::win32::hold_dir);
-        if crate::win32::is_elevated() == Some(true) {
-            mcl_ipc::set_elevated_place(elevated_place);
-        }
+    harden_as(crate::win32::is_elevated() == Some(true));
+}
+
+/// [`harden`] for a copy that is `elevated` or not.
+#[cfg(windows)]
+fn harden_as(elevated: bool) {
+    crate::win32::own::settle();
+    mcl_ipc::set_profile_folder(crate::win32::profile_dir);
+    mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
+    mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
+    mcl_ipc::set_folder_hold(crate::win32::hold_dir);
+    if elevated {
+        mcl_ipc::set_elevated_place(elevated_place);
     }
 }
 
@@ -72,7 +77,8 @@ pub fn begin(alone: Option<&str>) -> (Option<std::path::PathBuf>, Option<JoinHan
 /// With no data folder, or none the log can go in, this run's log goes to a folder of its own in
 /// the temporary folder ([`fallback_dir`]), and its first lines say why: a windowed program has no
 /// console to say it on. With no log at all, the app runs on without one; so does a copy started as
-/// administrator, whose log goes nowhere else (the bar says it: `Prefs::open`).
+/// administrator, whose log goes nowhere else (with no folder at all, the bar says so:
+/// `Prefs::open`).
 fn begin_log(alone: Option<&str>) {
     let data = mcl_ipc::data_dir();
     let started = match &data {
@@ -445,9 +451,14 @@ mod tests {
     fn a_start_with_settings() {
         use crate::instance::{Claim, claim};
         #[cfg(windows)]
-        if std::env::var_os(MADE_UP).is_some() {
-            made_up_folder_rules();
+        match std::env::var_os(MADE_UP) {
+            Some(start) => {
+                made_up_folder_rules();
+                harden_as(start == ELEVATED);
+            }
+            None => harden(),
         }
+        #[cfg(not(windows))]
         harden();
         let Claim::Runs(instance) = claim() else {
             panic!("another copy runs in a folder of this test's own");
@@ -480,22 +491,18 @@ mod tests {
     #[cfg(windows)]
     const MADE_UP: &str = "MCL_TEST_FOLDER_RULES";
 
-    /// What [`made_up_folder_rules`] makes of this start: `1`, or [`ELEVATED`].
+    /// What such a start is taken for: `1` a normal one, or this, whoever runs the test.
     #[cfg(windows)]
     const ELEVATED: &str = "elevated";
 
     /// Rules for the data folder that don't look at who runs the test, in place of [`harden`]'s
-    /// (the first set counts): any folder is taken; and with [`ELEVATED`] the start has the place of
-    /// a copy started as administrator, or can't have it when a file is there.
+    /// (the first set counts): any folder is taken, unless a file is in its place.
     #[cfg(windows)]
     fn made_up_folder_rules() {
         assert!(mcl_ipc::set_folder_hold(|dir| {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
             Ok(dir.to_owned())
         }));
-        if std::env::var_os(MADE_UP).is_some_and(|v| v == ELEVATED) {
-            assert!(mcl_ipc::set_elevated_place(elevated_place));
-        }
     }
 
     /// [`a_start_with_settings`] run with `env`, its temporary folder `temp`: what it said.
