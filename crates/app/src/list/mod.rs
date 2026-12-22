@@ -31,7 +31,7 @@
 //! - **Screen readers** ([`access`]): the list and its rows, their names, selection, check boxes
 //!   and places, and the focused row.
 
-mod access;
+pub mod access;
 mod dev;
 mod header;
 mod menu;
@@ -41,12 +41,14 @@ mod sort;
 
 pub use access::describe;
 pub use dev::dev;
-pub use header::{CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, paint_header};
+pub use header::{
+    CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, header_id, paint_header,
+};
 pub use menu::Command;
 pub use selection::{Pick, Selection};
-pub use sort::Key as SortKey;
 #[cfg(test)]
 pub use sort::text_keys;
+pub use sort::{Key as SortKey, cycle};
 
 use std::collections::HashMap;
 
@@ -512,17 +514,7 @@ pub fn show(
     let keys_used = keyboard_in_use(ui.ctx());
     if has_keys {
         // The arrows and Escape are the list's while it has the keys; Tab moves on.
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                list.id,
-                EventFilter {
-                    tab: false,
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    escape: true,
-                },
-            )
-        });
+        keep_keys(ui, list.id);
     }
 
     let row_at = |pos: Pos2, scroll: usize| -> Option<usize> {
@@ -945,6 +937,21 @@ fn tip_as(ui: &Ui, id: &'static str, at: Pos2, text: &str, style: crate::text::S
 /// Gives list `id` the keys (a tab of its page was clicked, the page opened on it).
 pub fn take_keys(ui: &Ui, id: Id) {
     focus(ui, id);
+}
+
+/// While list `id` has the keys, the arrows and Escape are its own; Tab moves on.
+pub fn keep_keys(ui: &Ui, id: Id) {
+    ui.memory_mut(|m| {
+        m.set_focus_lock_filter(
+            id,
+            EventFilter {
+                tab: false,
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                escape: true,
+            },
+        )
+    });
 }
 
 /// Gives list `id` the keys, the arrows and Escape its own.
