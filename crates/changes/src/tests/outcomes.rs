@@ -780,3 +780,34 @@ fn a_file_with_another_name_keeps_its_rights() {
     assert_eq!(calls(&env), 0);
     assert_eq!(env.fake.snapshot(), before);
 }
+
+// ---- The journal's format ----
+
+/// An older journal opens, its batches are nobody's in particular, and it is marked with today's
+/// format before anything new is written to it: an older Mister Cleaner then leaves it alone.
+#[test]
+fn an_older_journal_opens_and_is_marked_with_todays_format() {
+    let env = Env::new();
+    let dir = env.dir();
+    std::fs::create_dir_all(dir.join(crate::HOLDING).join("b1")).expect("folder");
+    let old = concat!(
+        r#"{"t":"header","format":1}"#,
+        "\n",
+        r#"{"t":"batch","batch":1,"time":5,"title":"Old","changes":0}"#,
+        "\n",
+        r#"{"t":"end","batch":1,"time":6,"outcome":"complete"}"#,
+        "\n"
+    );
+    std::fs::write(dir.join(crate::journal::FILE), old).expect("journal");
+    let engine = env.open();
+    let batch = engine.batch(1).expect("batch");
+    assert_eq!(
+        (batch.kind, batch.account.as_deref(), batch.title.as_str()),
+        (BatchKind::Other, None, "Old")
+    );
+    drop(engine);
+    let records = env.journal();
+    assert_eq!(FORMAT, 2);
+    assert_eq!(records[0], Record::Header { format: FORMAT });
+    assert_eq!(records.len(), 3);
+}
