@@ -9451,6 +9451,47 @@ pub(crate) mod tests {
             .unwrap()
     }
 
+    const DUMP: &str = "2026-11-01_04-12-09-crash";
+
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let entries = std::fs::read_dir(dir).unwrap();
+        let mut names: Vec<String> = entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A dump has its `.dmp` name only once it is whole, never one that is taken; one cut short (the
+    /// disk full half way: its file is closed) leaves nothing, with no one there to remove it.
+    #[test]
+    fn a_dump_has_its_name_only_once_it_is_whole() {
+        use mcl_crash::dumpfile;
+        use std::io::Write;
+        let tmp = scratch();
+        let dir = tmp.path();
+        let (mut file, staged) = dumpfile::stage(dir, DUMP, DUMP_FILE).unwrap();
+        file.write_all(b"half").unwrap();
+        assert_eq!(names_in(dir), [format!("{DUMP}.dmp.part")]);
+        drop(file);
+        assert!(names_in(dir).is_empty(), "{:?}", names_in(dir));
+        assert!(!staged.exists());
+
+        for name in [format!("{DUMP}.dmp"), format!("{DUMP}-2.dmp")] {
+            let (mut file, staged) = dumpfile::stage(dir, DUMP, DUMP_FILE).unwrap();
+            file.write_all(name.as_bytes()).unwrap();
+            let placed = dumpfile::place(file, &staged, DUMP_FILE).unwrap();
+            assert_eq!(placed, dir.join(&name));
+        }
+        assert_eq!(
+            names_in(dir),
+            [format!("{DUMP}-2.dmp"), format!("{DUMP}.dmp")]
+        );
+        for name in names_in(dir) {
+            assert_eq!(std::fs::read_to_string(dir.join(&name)).unwrap(), name);
+        }
+    }
+
     /// The monitor holds the process of the app's id only while the app has its end of the pipe open:
     /// closed, the app has ended, and the id may be another program's. When that process started, by
     /// the clock, says nothing (one younger than the monitor is held: a clock can be set back).
