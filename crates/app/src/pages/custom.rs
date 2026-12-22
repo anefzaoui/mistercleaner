@@ -777,6 +777,10 @@ fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
     }
 }
 
+/// The results' second line.
+const NOTHING_DELETED: &str =
+    "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.";
+
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
 
@@ -823,13 +827,16 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         Some(_) => "Analysis stopped at one of its limits: the list below is partial.".to_string(),
     };
     panel_line(ui, o, 0, &summary, true);
-    panel_line(
-        ui,
-        o,
-        1,
-        "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.",
-        false,
-    );
+    panel_line(ui, o, 1, NOTHING_DELETED, false);
+    // The folders left out, when there are any; the table starts below them.
+    let width = right - 12.0 - (o.x + PANEL_TEXT_X);
+    let note = lines(&left_out_text(&report.left_out), |s| {
+        text::width(ui, s, UI) <= width
+    });
+    for (n, line) in note.iter().enumerate() {
+        panel_line(ui, o, 2 + n, line, false);
+    }
+    let o = o + vec2(0.0, 18.0 * note.len() as f32);
 
     let all: Vec<usize> = (0..report.findings.len()).collect();
     // Shown in the headers' sort, each key worked out once per sort.
