@@ -18,3 +18,8 @@ use mcl_sysinfo::{Item, Page, Table};
 use super::keys::{Do, Place, enter};
 use super::stops::{At, Stop};
 use crate::list;
+
+/// Whether a screen reader (or another program that asks for the tree) is listening.
+pub fn on(ui: &Ui) -> bool {
+    ui.ctx().with_accesskit_parents(|_| ()).is_some()
+}
