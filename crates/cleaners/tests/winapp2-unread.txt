@@ -211,17 +211,13 @@ Adaware Privacy
 Adaware Web Companion
 Add-in Express
 Adobe After Effects
-Adobe Audition
-Adobe Character Animator
 Adobe Elements Organizer
-Adobe Experience Platform SDK
 Adobe Express Photos
 Adobe InCopy
 Adobe Media Encoder
 Adobe Photoshop Elements
 Adobe Premiere Elements
 Adobe Premiere Pro
-Adobe Premiere Rush
 Advanced CSV Converter
 Advanced Registry Doctor
 Advanced Uninstaller
@@ -316,15 +312,11 @@ AnvSoft Syncios Toolkit
 AnvSoft Syncios WhatsApp Transfer
 AnvSoft Syncios YouTube Video Downloader
 AnvSoft Syncios iOS Eraser Pro
-Any.do
-AnyBurn
 AnyMP4 DVD Ripper
 AnywaySoft Any VPN
 ApexDC++
 Apowersoft ApowerCompress
 Apowersoft ApowerManager
-Apowersoft ApowerMirror
-Apowersoft ApowerREC
 Apowersoft ApowerRecover
 Apowersoft ApowerRescue
 Apowersoft ApowerShow
@@ -381,7 +373,6 @@ Ashampoo Photo Organizer
 Ashampoo PhotoCommander
 Ashampoo Registry Cleaner
 Ashampoo SHARPEN
-Ashampoo Snap
 Ashampoo Snap AutoSaves
 Ashampoo SoundStage
 Ashampoo Video Converter
@@ -403,7 +394,6 @@ Athentech Perfectly Clear
 Atlantis Quest
 Atlantis Word Processor
 Attila
-Audials
 Auslogics BitReplica
 Auslogics BoostSpeed
 Auslogics ChillMate
@@ -421,7 +411,6 @@ Avast Cleanup
 Avast Secure Browser Storage Quota Manager
 Avi-Mux GUI
 Avid
-Avidemux
 Avira AntiVir Desktop
 Avira Launcher
 Avira Phantom VPN
@@ -566,7 +555,6 @@ CCTV Security
 CCleaner
 CCleaner Browser Storage Quota Manager
 CD-R Diagnostic
-CDBurnerXP
 CDex
 CFE Exam Prep Course
 CLZ Movie Collector
@@ -647,9 +635,7 @@ CleanUp!
 ClearProg
 Click.to
 ClickFree Full Imaging Backup
-ClipGrab
 ClipX
-Clockify
 CloneDVD
 CloneSpy
 Clover
@@ -719,8 +705,6 @@ Crayon Physics Deluxe
 Creative Installation Information
 Creative Live! Central 3
 Creative Pro Proteus VX
-Creative Sound Blaster
-Cricut Design Space
 Cromite Autofill Data & Search Engine Preferences
 Cromite Autoplay Preferences
 Cromite Bookmark Backups
@@ -909,9 +893,7 @@ Dup Detector
 DupKiller
 Duplicate Cleaner
 Duplicate Photo Finder
-DxO Photo Suite
 Dyn Updater
-Dynalist Obsidian
 Dynamo
 EC XTRA Timer
 EFSoftware
@@ -1111,7 +1093,6 @@ FreeFixer
 Freemake Video Converter
 Freemake Video Downloader
 Freenet
-Freeplane
 Frigate3
 FrostWire
 Frozen Synapse
@@ -1412,7 +1393,6 @@ Jatter Telemetry
 Jatter Web Browsing History
 JavaRa
 Javelin PDF Reader
-Jellyfin Media Player
 Jet Downloader
 JetBrains dotPeek v1.1
 Jetico Personal Firewall
@@ -1463,7 +1443,6 @@ LG Software Innovations 1Click DVD Copy Pro
 LINE Messenger Plugin
 Lantern
 Last.FM
-Launchy
 Lavender's Botanicals
 Layers of Fear
 Leadtek WinFast
@@ -1513,7 +1492,6 @@ Lyx
 MAGIX ACID Pro
 MAGIX Installation Manager
 MAGIX Photostory
-MAGIX Vegas Pro
 MAGIX Video Easy TERRATEC Edition
 MAGIX Video Pro
 MAL Updater
@@ -1522,7 +1500,6 @@ MBBSoftware Audio Control
 MKJogo MKLOL
 MKS_Vir Skaner Online
 MMOUI Minion
-MP3Gain
 MP3Gain StartUp
 MP3jam
 MPEG Audio Collection
@@ -1679,7 +1656,6 @@ Mirkes.De Tiny Hexer
 MirrorFolder
 Mirrors Edge Catalyst Backup
 MixMeister
-Mixed In Key
 Mixilab Animotica
 Mobogenie
 ModelPort Object Importer for ArchiCAD
@@ -1718,7 +1694,6 @@ Multi-Edit 2008
 MultiHasher
 MultiView Inpaint
 Murder, She Wrote
-Muse Group Muse Hub
 MusicBee
 My Family Tree
 My Horse and Me
@@ -1751,17 +1726,13 @@ NCH Software BroadWave Streaming Audio
 NCH Software Express Burn
 NCH Software Express Points
 NCH Software Express Rip CD Ripper
-NCH Software Express Zip
 NCH Software Golden Records
-NCH Software MixPad Multitrack Mixer
 NCH Software PhotoPad Photo Editor
 NCH Software PicoPDF PDF Editor
 NCH Software Pixillion Image Converter
 NCH Software RecordPad Sound Recorder
 NCH Software Scribe
 NCH Software SoundTap Streaming Audio Recorder
-NCH Software Switch Audio-Converter
-NCH Software VideoPad Video Editor
 NCH Software Warp Registry Cleaner
 NCH Software WavePad Sound Editor
 NCSOFT Game Launcher
@@ -1905,7 +1876,6 @@ PC Trek Advanced Password Recovery Suite
 PCMark 10
 PCWinBooster
 PDF Annotator
-PDF Architect
 PDF Editor 4
 PDF Explorer
 PDFStreamDumper
@@ -1963,7 +1933,6 @@ PictoQuest
 PictureTrail Photo Editor
 Pictus
 Pidgin Chat Logs
-Pinnacle Studio
 Pioneer Rekordbox
 Pipy
 PixelFlasher
@@ -1971,7 +1940,6 @@ PixelFlasher Boot Images
 PixelFlasher Factory Images
 Planet Horse
 Planets Under Attack
-Plantronics Spokes
 PlayFirst Games
 Plex Media Server
 PlumChoice Quick Connect
@@ -2228,9 +2196,7 @@ SecurityXploded Wi-Fi Network Monitor
 SecurityXploded Windows Password Kracker
 SecurityXploded Windows Spy Keylogger
 Send To Toys
-Serato DJ
 ServeToMe
-Serviio
 Shareaza
 Shatter
 Shattered Horizon
@@ -2399,9 +2365,7 @@ SteamWorld Dig
 SteamWorld Dig 2
 Steed
 SteelSeries
-Steinberg Cubase
 Stellar Phoenix Registry Manager
-Stellarium
 SterJo NetStalker
 Stranglehold
 Stream-Cloner
@@ -2689,7 +2653,6 @@ Vizzed Retro Game Room
 Vodafone
 VoiCenter
 Volkswagen DiscoverCare
-VueScan
 Vuze
 W3C Amaya
 WM Recorder
@@ -2721,7 +2684,6 @@ Wavebox Storage Quota Manager
 Wavebox Sync Data
 Wavebox Telemetry
 Wavebox Web Browsing History
-Waves Audio
 Wavosaur
 Weather Watcher Live
 WebP Codec
@@ -2752,7 +2714,6 @@ WinTK
 WinToUSB
 WinTools.net
 WinX DVD Author
-WinX DVD Ripper Platinum
 WinX YouTube Downloader
 WinZip Privacy Protector
 WinZip Registry Optimizer
@@ -2813,7 +2774,6 @@ Wondershare UniConverter
 Wondershare Video Converter
 Wondershare Video Editor
 Wordweb
-WorldWide Telescope
 Wowhead Client
 X-NetStat
 X-Ways WinHex
@@ -2836,14 +2796,12 @@ Xilisoft Video Converter
 Xplorer2
 Xsplit
 XviD
-YACReader
 Yandex Caches
 Yandex DRM Data
 Yandex NeuroEdit
 Yandex Storage Quota Manager
 Yandex Telemetry
 Yandex Web Browsing History
-YouTube-DL
 YouTubeByClick
 Z-VSScopy
 ZX32 ZX Spectrum Emulator
