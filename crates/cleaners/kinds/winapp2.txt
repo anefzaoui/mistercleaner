@@ -828,3 +828,24 @@ Chromium Sync Data = loses: Saved tab groups and the reading list go if your acc
 Chromium Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Chromium Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Chromium Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Avast Secure Browser: the same files as Chrome, in its own profile.
+[winapp2]
+Avast Secure Browser Autoplay Preferences = safe
+Avast Secure Browser Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Avast Secure Browser Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Avast Secure Browser Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Avast Secure Browser Default App Handlers = loses: The apps you chose for opening links go.
+Avast Secure Browser Download History = loses: Downloads that aren't finished may have to start again.
+Avast Secure Browser DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Avast Secure Browser Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Avast Secure Browser Pinned Tabs = loses: Your pinned tabs may go.
+Avast Secure Browser Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Avast Secure Browser Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Avast Secure Browser Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Avast Secure Browser Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Avast Secure Browser Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Avast Secure Browser Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Avast Secure Browser Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Avast Secure Browser Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Avast Secure Browser Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

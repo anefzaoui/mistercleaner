@@ -358,7 +358,25 @@ bbb7c99eeb9eeebc winapp2/ArtisBrowser Web Browsing Session
 4ee21f7da1e145da winapp2/Ashampoo App
 d7c8bf24034f2e3b winapp2/Ashampoo Money
 aa1915ec4bd3f6ea winapp2/Audacity
+335c9b63349bd72a winapp2/Avast Secure Browser Autofill Data & Search Engine Preferences
+3333a62812ecd6ec winapp2/Avast Secure Browser Autoplay Preferences
+8f283a909a1cf89c winapp2/Avast Secure Browser Bookmark Backups
+d5b3ac04f1a78422 winapp2/Avast Secure Browser Bookmark Favicons
+53def25a0ef4b46f winapp2/Avast Secure Browser Caches
+a6bc112fe78b1529 winapp2/Avast Secure Browser DRM Data
+cd42d2695e74ba77 winapp2/Avast Secure Browser Default App Handlers
+d5435a4e03b745d5 winapp2/Avast Secure Browser Download History
+1793acb83c11dca2 winapp2/Avast Secure Browser Extension Cookies
+903e216fbbd90ea0 winapp2/Avast Secure Browser Pinned Tabs
+b3a478d6723cd4cf winapp2/Avast Secure Browser Privacy Sandbox
+8b5f35f718c33a26 winapp2/Avast Secure Browser Progressive Web Apps
+afd5ba43eb4c9514 winapp2/Avast Secure Browser Saved Usernames & Passwords
+589bb3f1c93ff84a winapp2/Avast Secure Browser Security & Threat Detection
+b8305fb49988ccb0 winapp2/Avast Secure Browser Shopping Insights
+7d73e360f184e146 winapp2/Avast Secure Browser Sync Data
+d2da43e50913f5a5 winapp2/Avast Secure Browser Telemetry
 5350320a112a43ff winapp2/Avast Secure Browser Web Browsing Cookies
+fe170b9c115a2d0e winapp2/Avast Secure Browser Web Browsing History
 3dee520cce833c3e winapp2/Avast Secure Browser Web Browsing Session
 7ece976333dccf96 winapp2/Avast Secure Browser Web Storage
 504078838fd6592a winapp2/Avira Secure Browser Web Browsing Cookies

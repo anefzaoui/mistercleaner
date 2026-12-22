@@ -479,25 +479,7 @@ Autodesk Inventor
 Autodesk Revit
 Avast
 Avast Cleanup
-Avast Secure Browser Autofill Data & Search Engine Preferences
-Avast Secure Browser Autoplay Preferences
-Avast Secure Browser Bookmark Backups
-Avast Secure Browser Bookmark Favicons
-Avast Secure Browser Caches
-Avast Secure Browser DRM Data
-Avast Secure Browser Default App Handlers
-Avast Secure Browser Download History
-Avast Secure Browser Extension Cookies
-Avast Secure Browser Pinned Tabs
-Avast Secure Browser Privacy Sandbox
-Avast Secure Browser Progressive Web Apps
-Avast Secure Browser Saved Usernames & Passwords
-Avast Secure Browser Security & Threat Detection
-Avast Secure Browser Shopping Insights
 Avast Secure Browser Storage Quota Manager
-Avast Secure Browser Sync Data
-Avast Secure Browser Telemetry
-Avast Secure Browser Web Browsing History
 Avi-Mux GUI
 Avid
 Avidemux
