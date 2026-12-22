@@ -175,8 +175,8 @@ licence is adapted, and it is credited.
 
 ## Screenshots
 
-From the current build at 100 % scale, in light and dark, with placeholder content where the
-features aren't built yet.
+At 100 % scale, in light and dark, with placeholder content where the features aren't built yet.
+System Info's is a little older than the others.
 
 <table>
   <tr>
