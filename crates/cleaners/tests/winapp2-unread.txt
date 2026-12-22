@@ -2404,26 +2404,8 @@ OpenRA
 OpenRGB
 OpenShot
 OpenVPN
-Opera Autofill Data & Search Engine Preferences
-Opera Autoplay Preferences
-Opera Bookmark Backups
-Opera Bookmark Favicons
-Opera Caches
-Opera DRM Data
-Opera Default App Handlers
-Opera Download History
-Opera Extension Cookies
 Opera GX Storage Quota Manager
-Opera Preferences Backups
-Opera Privacy Sandbox
-Opera Progressive Web Apps
-Opera Saved Usernames & Passwords
-Opera Security & Threat Detection
-Opera Shopping Insights
 Opera Storage Quota Manager
-Opera Sync Data
-Opera Telemetry
-Opera Web Browsing History
 OptimumLink
 Oracle Java
 Oracle VirtualBox

@@ -532,6 +532,15 @@ e7ebebc5b2616dc3 winapp2/Norton Neo Web Browsing Session
 8fda10ad92d9899b winapp2/Norton Secure Browser Web Browsing Cookies
 b39d42d8828fd7f8 winapp2/Norton Secure Browser Web Browsing Session
 50f7672edd6dc620 winapp2/Norton Secure Browser Web Storage
+6bea023ce637f411 winapp2/Opera Autofill Data & Search Engine Preferences
+cec0810fb3e1e640 winapp2/Opera Autoplay Preferences
+5e6c31ec08a19091 winapp2/Opera Bookmark Backups
+023dac6b55eff675 winapp2/Opera Bookmark Favicons
+d22314017fb9db49 winapp2/Opera Caches
+89b63e54f2358498 winapp2/Opera DRM Data
+43778b323eee0e6f winapp2/Opera Default App Handlers
+0a4d004425a2eb90 winapp2/Opera Download History
+098a8e0ce63a029a winapp2/Opera Extension Cookies
 45fdaf8500cf0d8e winapp2/Opera GX Autofill Data & Search Engine Preferences
 f92e97e853465e12 winapp2/Opera GX Autoplay Preferences
 b1316db7c7b04701 winapp2/Opera GX Bookmark Backups
@@ -553,7 +562,16 @@ ca7231abd5458e9b winapp2/Opera GX Web Browsing Cookies
 50ed8ad9428f1256 winapp2/Opera GX Web Browsing History
 1dd933da5a2eef8c winapp2/Opera GX Web Browsing Session
 0f8c3aa381ab5955 winapp2/Opera GX Web Storage
+b929427285f3818b winapp2/Opera Preferences Backups
+64dce9e23fef505d winapp2/Opera Privacy Sandbox
+f2deca124a95cad7 winapp2/Opera Progressive Web Apps
+c738830b3f2a614a winapp2/Opera Saved Usernames & Passwords
+421ec375ba4b91b8 winapp2/Opera Security & Threat Detection
+6e7dbe0f2b1764fa winapp2/Opera Shopping Insights
+e589a188229cba11 winapp2/Opera Sync Data
+c9d752b7f7dcdbfa winapp2/Opera Telemetry
 d07b2f86e4f82fe2 winapp2/Opera Web Browsing Cookies
+92a2512920680a43 winapp2/Opera Web Browsing History
 f83617e5c31f552a winapp2/Opera Web Browsing Session
 8a7b2bd535a3ead4 winapp2/Opera Web Storage
 f87c373a77883f34 winapp2/Paint.NET
