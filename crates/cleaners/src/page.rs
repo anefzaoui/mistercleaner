@@ -5,6 +5,8 @@
 //! clipboard, the DNS cache, edits inside a browser's database, and the others. Those are built
 //! with the change engine, never guessed from a definition that does something else.
 
+use crate::kinds::{self, ItemKind, Sorted};
+
 /// A tab of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -19,7 +21,7 @@ pub struct PageItem {
     /// The heading it shows under.
     pub group: &'static str,
     pub label: &'static str,
-    /// Ticked by default.
+    /// Ticked by default: only what is safe ([`sorted`]).
     pub default_on: bool,
     /// The definition items that do its job, by id; empty when Mister Cleaner's own code must.
     pub definitions: &'static [&'static str],
@@ -120,6 +122,28 @@ pub const PAGE_ITEMS: &[PageItem] = &[
     // (Applications, Internet, Multimedia, Utilities, Windows and the others): the Winapp2 entries
     // whose detection finds them (see `APP_GROUPS` and the app's catalog).
 ];
+
+/// The id an item without a definition is sorted under ([`crate::kinds`]).
+pub fn own_id(p: &PageItem) -> String {
+    format!("page/{}/{}", p.group, p.label)
+}
+
+/// What an item of the page is: the most careful of its definitions' kinds, or its own when it
+/// has none. What nobody has sorted isn't offered.
+pub fn sorted(p: &PageItem) -> Sorted {
+    let of = |id: &str| {
+        kinds::lookup(id).unwrap_or(Sorted {
+            kind: ItemKind::NotOffered,
+            why: "nobody has sorted it",
+        })
+    };
+    p.definitions
+        .iter()
+        .map(|id| of(id))
+        // The first of the most careful kind.
+        .reduce(|a, b| if b.kind > a.kind { b } else { a })
+        .unwrap_or_else(|| of(&own_id(p)))
+}
 
 /// The Applications tab's own groups, each with the definitions' heading whose entries tell
 /// whether its application is installed. The group shows only when one of those entries is
