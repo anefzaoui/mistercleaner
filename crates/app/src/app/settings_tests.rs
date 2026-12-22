@@ -9,7 +9,7 @@ use mcl_settings::{Store, Timing};
 
 use super::*;
 use crate::notice::{Act, button_id};
-use crate::pages::options::{NOT_KEPT, theme_id};
+use crate::pages::options::{NOT_KEPT, NOT_YET, theme_id};
 use crate::prefs::Prefs;
 use crate::theme::Choice;
 
@@ -30,10 +30,24 @@ impl Window {
             settle: Duration::ZERO,
             longest: Duration::ZERO,
         };
-        let prefs = Prefs::with(Store::open_timed(dir, at_once));
+        Window::with(Store::open_timed(dir, at_once), asked, false, None)
+    }
+
+    /// `crashed`: a crash report waits. `sysinfo`: what System Info reads, in place of this PC.
+    fn with(
+        store: Store<mcl_settings::Settings>,
+        asked: Asked,
+        crashed: bool,
+        sysinfo: Option<crate::pages::sysinfo::State>,
+    ) -> Window {
+        let mut prefs = Prefs::with(store);
         let theme = asked.1.or_else(|| prefs.theme()).unwrap_or_default();
         let start = asked.0.and_then(crate::nav::target);
-        let mut app = App::new(start.or_else(|| prefs.section()), theme);
+        let last = prefs.section(crashed);
+        let mut app = App::new(start.or(last), theme);
+        if let Some(sysinfo) = sysinfo {
+            app.state.sysinfo = sysinfo;
+        }
         app.keep_in(prefs);
         let mut window = Window {
             app,
@@ -307,12 +321,12 @@ fn a_failed_save_is_said_once_and_shown_until_one_works() {
     let dir = tmp.path().join("data");
     std::fs::write(&dir, b"in the way").unwrap();
     let mut w = Window::open(&dir, OPTIONS);
-    assert!(!w.drawn().contains(NOT_KEPT));
+    assert!(!w.drawn().contains(NOT_YET));
     w.click_on(theme_id(Choice::Dark));
     let drawn = w.until("said", |d| d.contains("couldn't be saved"));
     assert_eq!(w.app.state.theme, Choice::Dark, "in use all the same");
     assert!(drawn.contains("couldn't be saved"));
-    assert!(w.drawn().contains(NOT_KEPT));
+    assert!(w.drawn().contains(NOT_YET));
     // Closed, then another change fails: not said again, still shown.
     w.click_on(button_id("Close"));
     w.click_on(theme_id(Choice::Light));
@@ -320,11 +334,11 @@ fn a_failed_save_is_said_once_and_shown_until_one_works() {
     let drawn = w.drawn();
     let drawn = drawn + &w.drawn();
     assert!(!drawn.contains("couldn't be saved"), "{drawn}");
-    assert!(drawn.contains(NOT_KEPT), "{drawn}");
+    assert!(drawn.contains(NOT_YET), "{drawn}");
     // The folder is there again: the next change is saved, and nothing says otherwise.
     std::fs::remove_file(&dir).unwrap();
     w.click_on(theme_id(Choice::Dark));
-    w.until("kept again", |d| !d.contains(NOT_KEPT));
+    w.until("kept again", |d| !d.contains(NOT_YET));
     w.close();
     assert_eq!(saved(&dir)["theme"], "dark");
 }
@@ -347,7 +361,7 @@ fn try_again_saves_the_change_that_failed() {
     w.app.prefs.settled();
     let drawn = w.drawn() + &w.drawn();
     assert!(!drawn.contains("couldn't be saved"), "{drawn}");
-    assert!(!drawn.contains(NOT_KEPT), "{drawn}");
+    assert!(!drawn.contains(NOT_YET), "{drawn}");
     assert_eq!(saved(&dir)["theme"], "dark");
 }
 
