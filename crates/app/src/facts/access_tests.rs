@@ -410,3 +410,57 @@ fn a_masked_page_has_no_private_value_anywhere() {
     }
     assert!(looked > 30, "only {looked} private values were looked for");
 }
+
+/// On every page, Network and Storage included, each fact, chip and cell is in the tree.
+#[test]
+fn every_page_is_read_whole() {
+    for p in access_pages::all() {
+        let id = p.id.clone();
+        let mut h = Harness::new(p);
+        h.view.demo.open = true;
+        h.frame(vec![]);
+        let names: HashSet<String> = h
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(str::to_string))
+            .collect();
+        let facts: usize = h.page.sections.iter().map(|s| s.items.len()).sum();
+        assert!(facts >= 5, "{id} has only {facts} facts");
+        for s in &h.page.sections {
+            assert!(names.contains(&s.title), "{id}: {}", s.title);
+            for item in &s.items {
+                match item {
+                    Item::Row(r) => {
+                        let start = format!("{}: {}", r.label, r.value);
+                        let found = names.iter().any(|n| n.starts_with(start.trim_end()));
+                        assert!(found, "{id}: {start}");
+                    }
+                    Item::Chips(c) => {
+                        for chip in &c.chips {
+                            assert!(names.contains(&chip.copy_text()), "{id}: {chip:?}");
+                        }
+                    }
+                    Item::Table(t) => {
+                        for (r, row) in t.rows.iter().enumerate() {
+                            for (c, cell) in row.iter().enumerate() {
+                                let why = t.missing(r, c);
+                                let text = why.as_deref().unwrap_or(cell).trim_end_matches('.');
+                                let name = format!("{}: {text}", t.columns[c].title);
+                                assert!(names.contains(&name), "{id}: {name}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // One node for each thing: no id is used twice.
+        let ids: HashSet<NodeId> = h.nodes.iter().map(|(i, _)| *i).collect();
+        assert_eq!(ids.len(), h.nodes.len(), "{id}");
+        let mut seen = HashMap::new();
+        for (up, n) in &h.nodes {
+            for c in n.children() {
+                assert_eq!(seen.insert(*c, *up), None, "{id}: a node in two places");
+            }
+        }
+    }
+}
