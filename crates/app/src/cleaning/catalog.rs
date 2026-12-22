@@ -42,6 +42,10 @@ pub enum Row {
         /// What the person loses, in a sentence, when it isn't safe: the page's tip says it, and
         /// Run Cleaner has to ask first.
         loses: Option<String>,
+        /// What is good to know about a safe one, in a sentence, for the same tip.
+        note: Option<String>,
+        /// Nobody has read what it deletes: Run Cleaner has to refuse it (#19).
+        unread: bool,
         /// The definition items that do its job, by id; empty when it needs Mister Cleaner's
         /// own code, which isn't written yet.
         defs: Vec<String>,
@@ -105,6 +109,10 @@ pub fn page_rows(page: &[PageItem], tab: Tab, only_group: Option<&str>) -> Vec<R
             label: p.label.to_string(),
             default_on: p.default_on && sorted.kind == ItemKind::Safe,
             loses: (sorted.kind == ItemKind::Loses).then(|| sorted.why.to_string()),
+            note: (sorted.kind == ItemKind::Safe && !sorted.why.is_empty())
+                .then(|| sorted.why.to_string()),
+            // One nobody has sorted isn't offered, so it never gets here.
+            unread: false,
             defs: p.definitions.iter().map(|d| d.to_string()).collect(),
             icon: None,
         });
@@ -204,6 +212,8 @@ pub fn app_rows(
                 label: d.name.clone(),
                 default_on: d.starts_ticked(),
                 loses: d.loses().map(str::to_string),
+                note: d.note().map(str::to_string),
+                unread: d.unread,
                 defs: vec![d.id.clone()],
                 icon: None,
             });
@@ -383,7 +393,8 @@ mod tests {
     }
 
     /// With every application of the real definitions found, no row leads to an item that isn't
-    /// offered, none that loses something starts ticked, and each of those says what goes (#149).
+    /// offered, none that loses something starts ticked, each of those says what goes, and each
+    /// that nobody has read says so (#149).
     #[test]
     fn no_row_offers_what_is_not_offered_or_ticks_a_loss() {
         use mcl_cleaners::page::{APP_GROUPS, PAGE_ITEMS, WINDOWS_TAB_HEADINGS};
@@ -393,6 +404,12 @@ mod tests {
         assert!(all.not_offered.len() > 10);
         let kinds: std::collections::HashMap<&str, ItemKind> =
             defs.iter().map(|d| (d.id.as_str(), d.kind)).collect();
+        let unread_ids: HashSet<&str> = defs
+            .iter()
+            .filter(|d| d.unread)
+            .map(|d| d.id.as_str())
+            .collect();
+        let mut unread_rows = 0;
         let found = vec![true; defs.len()];
         let mut rows = windows_rows(false);
         rows.extend(app_rows(
@@ -410,6 +427,7 @@ mod tests {
                 label,
                 default_on,
                 loses,
+                unread,
                 defs,
                 ..
             } = r
@@ -420,7 +438,12 @@ mod tests {
             assert!(!of(ItemKind::NotOffered), "{group} - {label}");
             assert!(!default_on || loses.is_none(), "{group} - {label}");
             assert!(!of(ItemKind::Loses) || loses.is_some(), "{group} - {label}");
+            // Run Cleaner (#19) goes by this.
+            let any = defs.iter().any(|d| unread_ids.contains(d.as_str()));
+            assert_eq!(*unread, any, "{group} - {label}");
+            unread_rows += usize::from(any);
         }
+        assert!(unread_rows > 1000, "{unread_rows}");
     }
 
     /// The Windows tab shows the reference screen's rows, in its order; it ticks fewer of them:
@@ -471,10 +494,9 @@ mod tests {
                 "Internet Cache +",
                 "Thumbnail Cache +",
                 "Temporary Files +",
-                "Memory Dumps +",
                 "DNS Cache +",
             ]
         );
-        assert_eq!(defaults(&rows).iter().filter(|on| **on).count(), 5);
+        assert_eq!(defaults(&rows).iter().filter(|on| **on).count(), 4);
     }
 }
