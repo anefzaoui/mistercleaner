@@ -80,7 +80,7 @@ impl Analysis {
 /// Read `dump` with the `.sym` folders in `symbols` and, failing them, each module's own debug
 /// info (the monitor's reading of the dump it wrote itself, of its own app).
 pub fn analyze(dump: &Path, symbols: &[PathBuf]) -> Result<Analysis, String> {
-    let bytes = std::fs::read(dump).map_err(|e| e.to_string())?;
+    let bytes = crate::place::read(dump).map_err(|e| e.to_string())?;
     analyze_bytes(bytes, symbols, true)
 }
 

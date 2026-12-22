@@ -28,6 +28,7 @@ pub mod logs;
 pub mod loopback;
 #[cfg(windows)]
 pub mod monitor;
+mod place;
 pub mod protocol;
 pub mod report;
 pub mod symbols;

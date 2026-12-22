@@ -13,6 +13,9 @@ async-trait.workspace = true
 breakpad-symbols.workspace = true
 chrono.workspace = true
 crash-handler.workspace = true
+# The data folder's rule for a folder of Mister Cleaner's own (`take_dir`): the crashes and log
+# folders follow it too.
+mcl-ipc.workspace = true
 minidump.workspace = true
 minidump-processor.workspace = true
 minidump-unwind.workspace = true

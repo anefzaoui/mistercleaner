@@ -696,6 +696,22 @@ fn a_file_in_a_reports_place_is_left_alone() {
     assert_ne!(path, dir.join("2026-11-01_04-12-10-freeze.dmp"));
 }
 
+/// Where a staged file can't be linked (a disk without hard links), the report is written straight
+/// in its place, whole, under a name nothing has.
+#[test]
+fn a_report_that_cant_be_linked_is_written_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("x.txt"), "another").unwrap();
+    let path = write_in_place(dir.path(), "x", "the report").unwrap();
+    assert_eq!(path, dir.path().join("x-2.txt"));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "the report");
+    // A file that isn't there can't be linked either: the same way out.
+    let missing = dir.path().join("missing.part");
+    let path = link_in_place(&missing, dir.path(), "y", "the report").unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "the report");
+    assert_eq!(names(dir.path()), ["x-2.txt", "x.txt", "y.txt"]);
+}
+
 /// Joining a thread is a wait; joining two paths is ordinary code.
 #[test]
 fn joining_a_path_is_no_wait() {
