@@ -613,9 +613,12 @@ fn dump(body: &[u8], shared: &Shared, stream: &TcpStream) -> LoopAction {
     };
     let written = write_dump(&req, app, stream, file);
     if written.is_err() {
-        // What a failed dump leaves (an empty file, most often) is of no use to anyone. The file is
-        // closed by now; its folder is the one the monitor holds, so its path still leads to it.
-        if let Err(e) = std::fs::remove_file(&path) {
+        // What a failed dump leaves (an empty file, or half a dump on a disk that filled up) is of no
+        // use to anyone. The file is closed by now, and gone with that when it was marked to go
+        // (`dumpfile`); its folder is the one the monitor holds, so its path still leads to it.
+        if let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != io::ErrorKind::NotFound
+        {
             tracing::warn!("crash monitor: the failed dump's file stays: {e}");
         }
     }
@@ -650,7 +653,7 @@ fn is_code(e: &io::Error, code: i32) -> bool {
 
 /// What a report says of `e`: a report is in English, and Windows' own words for an error are in the
 /// language of the computer, so its code stands for them (the words go to the log).
-fn told(e: &io::Error) -> String {
+pub(crate) fn told(e: &io::Error) -> String {
     match e.raw_os_error() {
         // An HRESULT, as MiniDumpWriteDump gives.
         Some(code) if code < 0 => format!("Windows error {code:#010x}"),

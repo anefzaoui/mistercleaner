@@ -10,7 +10,7 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -67,6 +67,8 @@ struct Kept {
     session: Option<Session>,
     state: Option<AppState>,
     clean: bool,
+    /// Windows is ending the session: it may end the monitor before the app.
+    ending: bool,
 }
 
 /// How the tries to connect have gone so far, carried from the window thread's first try to
@@ -139,7 +141,7 @@ impl Reporter {
             off: AtomicBool::new(false),
         });
         match (handed, out) {
-            (Some(Ok(())), Some(out)) => reporter.listen_for_port(out),
+            (Some(Ok(())), Some(out)) => Self::listen_for_port(&reporter, out),
             _ => {
                 reporter.give_up("the monitor's pipes didn't open");
                 return Some(reporter);
@@ -151,19 +153,40 @@ impl Reporter {
 
     /// Read the monitor's port from its standard output, on a thread of its own: the monitor
     /// says it once it listens. A monitor that ends first closes it, and the connector sees it
-    /// gone.
-    fn listen_for_port(&self, mut out: ChildStdout) {
-        let port = Arc::clone(&self.port);
+    /// gone. Nothing more is said over it: its end, later, is the monitor's
+    /// ([`Self::monitor_ended`]).
+    fn listen_for_port(reporter: &Arc<Self>, mut out: impl std::io::Read + Send + 'static) {
+        let port = Arc::clone(&reporter.port);
+        // Not kept alive by this thread: its end is what tells the monitor the app is gone.
+        let app = Arc::downgrade(reporter);
         let spawned = std::thread::Builder::new()
             .name("monitor port".into())
             .spawn(move || match loopback::read_port_line(&mut out) {
                 Ok(p) => {
                     let _ = port.set(p);
+                    crate::monitor::wait_for_end(out);
+                    if let Some(app) = app.upgrade() {
+                        app.monitor_ended();
+                    }
                 }
                 Err(e) => tracing::warn!("crash monitor didn't say its port: {e}"),
             });
         if let Err(e) = spawned {
-            self.give_up(&format!("no thread to hear the monitor's port ({e})"));
+            reporter.give_up(&format!("no thread to hear the monitor's port ({e})"));
+        }
+    }
+
+    /// The monitor's process has ended. While the app still runs, connected to it, that is no normal
+    /// end (another program ended it, or it failed): the log says crash reports are off from here on.
+    /// Nothing is said when Windows is ending the session, and may end the monitor first.
+    /// (Before the connection it is the connector's to see.)
+    fn monitor_ended(&self) {
+        let expected = {
+            let kept = self.lock_kept();
+            kept.clean || kept.ending
+        };
+        if self.connected() && !expected && !self.off() {
+            self.give_up("the crash monitor has ended");
         }
     }
 
@@ -311,6 +334,7 @@ impl Reporter {
     /// it off (`false`: WM_ENDSESSION said no). Logging off or shutting down may end the app
     /// before it quits normally; the monitor then makes no report of it.
     pub fn ending(&self, ending: bool) {
+        self.lock_kept().ending = ending;
         if let Some(client) = self.client.get() {
             Self::send_json(client, kind::ENDING, &ending);
             // In before the system ends the process.
