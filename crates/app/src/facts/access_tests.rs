@@ -464,3 +464,41 @@ fn every_page_is_read_whole() {
         }
     }
 }
+
+/// A live value changes every second; the fact that has the focus keeps its words, since some
+/// readers speak each change of it. Space, or coming back, says it afresh.
+#[test]
+fn a_live_value_doesnt_talk_by_itself() {
+    let load = |n: u32| {
+        page(vec![
+            Section::new("Now")
+                .row(Row::new("Load", format!("{n} %")).bar(n as f32 / 100.0))
+                .row(Row::new("Clock", format!("{n} MHz"))),
+        ])
+    };
+    let mut h = Harness::new(load(10));
+    h.tab_to_page();
+    h.press(Key::ArrowDown);
+    assert_eq!(h.said(), "Load: 10 %");
+    for n in 11..15 {
+        h.page = load(n);
+        h.frame(vec![]);
+        assert_eq!(h.said(), "Load: 10 %");
+        // The others are as they are now, for a reader that goes and looks.
+        h.named(Role::ListItem, &format!("Clock: {n} MHz"));
+    }
+    assert!(h.nodes.iter().all(|(_, n)| n.live().is_none()));
+    h.press(Key::Space);
+    assert_eq!(h.said(), "Load: 14 %");
+    h.page = load(20);
+    h.press(Key::ArrowDown);
+    h.press(Key::ArrowUp);
+    assert_eq!(h.said(), "Load: 20 %");
+    // A fact that arrives ("reading...") is told once.
+    h.page.sections[0].items[0] = Item::Row(Row::missing("Load", "reading..."));
+    h.frame(vec![]);
+    assert_eq!(h.said(), "Load: reading...");
+    h.page = load(30);
+    h.frame(vec![]);
+    assert_eq!(h.said(), "Load: 30 %");
+}
