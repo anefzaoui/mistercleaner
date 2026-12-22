@@ -164,10 +164,12 @@ fn only_the_helpers_own_finished_point_is_removed() {
         removal(&[6, 7, 8], vec![own()], 0, LONG),
         (left(0), Vec::new())
     );
-    // Made by another program in between: another description.
-    let other = Ok(vec![(8, "Windows Update".to_owned())]);
+    // Made by another program in between: another description. The older ones are all there, so
+    // the description alone keeps it.
+    let mut other = older();
+    other.push((8, "Windows Update".to_owned()));
     assert_eq!(
-        removal(&[6, 7], vec![other], 0, LONG),
+        removal(&[6, 7], vec![Ok(other)], 0, LONG),
         (left(0), Vec::new())
     );
     // Never listed, or a list that can't be read: left to Windows.
