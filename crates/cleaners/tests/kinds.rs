@@ -239,6 +239,48 @@ fn ways_back_are_not_offered() {
     }
 }
 
+/// The folder of a rule when its first name below the drive's root has a wildcard, or when it is
+/// the root itself and every folder in it is searched.
+fn anywhere_on_the_drive(folder: &str, recurse: bool) -> bool {
+    let folder = folder.replace('/', "\\").to_lowercase();
+    let below = ["%systemdrive%", "$systemdrive", "%homedrive%"]
+        .iter()
+        .find_map(|v| folder.strip_prefix(v))
+        .or_else(|| folder.get(1..).and_then(|f| f.strip_prefix(':')));
+    let Some(below) = below else { return false };
+    let first = below.trim_start_matches('\\').split('\\').next().unwrap();
+    first.contains(['*', '?', '[']) || (first.is_empty() && recurse)
+}
+
+/// `C:\Python*` is Python's folder, and also one a person named `Python projects`.
+#[test]
+fn nothing_offered_searches_the_drive_for_a_folder_by_part_of_its_name() {
+    // Ids with the reason why no person's folder can have such a name.
+    const ALLOWED: &[(&str, &str)] = &[];
+    assert!(anywhere_on_the_drive(r"%SystemDrive%\Python*", true));
+    assert!(anywhere_on_the_drive(r"C:\Python?\Lib", false));
+    assert!(anywhere_on_the_drive("%SystemDrive%", true));
+    assert!(!anywhere_on_the_drive("%SystemDrive%", false));
+    assert!(!anywhere_on_the_drive(r"%SystemDrive%\Temp\PDFT*", true));
+    assert!(!anywhere_on_the_drive(r"%ProgramFiles%\Python*", true));
+    let found: Vec<String> = definitions()
+        .items
+        .iter()
+        .filter(|i| !ALLOWED.iter().any(|(id, _)| *id == i.id))
+        .flat_map(|i| {
+            i.rules.iter().filter_map(move |r| {
+                let (folder, recurse) = match r {
+                    Rule::Files(f) => (&f.folder, f.recurse),
+                    Rule::InFile { path, .. } => (path, false),
+                    _ => return None,
+                };
+                anywhere_on_the_drive(folder, recurse).then(|| format!("{}: {folder}", i.id))
+            })
+        })
+        .collect();
+    assert!(found.is_empty(), "{found:#?}");
+}
+
 /// What a person made, was sent or is still downloading, whatever its entry is called.
 #[test]
 fn a_persons_own_files_are_not_offered() {
