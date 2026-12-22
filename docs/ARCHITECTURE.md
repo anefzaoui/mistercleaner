@@ -278,7 +278,8 @@ changes before it stay made; the rest of its chunk is journalled as not made; th
 automatic undo that failed in turn would leave a state nobody chose.
 
 **The administrators' folder** (`win32/admin_home.rs`) is
-`%ProgramData%\Mister Cleaner-<16 random hex digits>`: what no other program may change or read.
+`%ProgramData%\Mister Cleaner-<16 random hex digits>`: what no program without administrator rights
+may change or read. (With UAC switched off, all the programs of an administrator's account have them.)
 Every account may add folders to `%ProgramData%`, so one with a fixed name could be made first by any
 program and would then be refused for ever. This one is made with its rule in the same call
 (Administrators and SYSTEM only), never taken over when the name exists, and its name is then written
@@ -286,7 +287,15 @@ down in `HKLM\SOFTWARE\Mister Cleaner` (`AdminFolder`), which everyone can read 
 administrators can write. A name there that isn't of this form is ignored. When the folder fails the
 check because others can change it by now, nothing in it is used or touched: a new one is made, and
 the old name moves to `AdminFoldersBefore`, so that it stays Mister Cleaner's own (nothing cleans
-there) and a page can say that something is still held in it. One that is only busy is not replaced.
+there) and a page can say that something is still held in it. Only that judgement leaves a folder: one
+that is busy, or that Windows doesn't let us look at now, stays the one written down, and the copy goes
+without it. Two copies take turns, and one that gets no turn (another program may have taken the lock's
+name) uses the folder written down but makes none, so no folder in use is lost from the record.
+
+What it doesn't do: a folder found again is checked for who can change it, not for who can read it.
+Nothing removes the folders or the key yet, as there is no uninstaller. A start cut off between making a
+folder and writing it down leaves an empty one no record names. And when Windows' `%ProgramData%` is
+moved, a folder in the old place isn't known any more, since only names are written down.
 
 **The engine's folder** is `changes` in it, which only administrators can write: Mister Cleaner runs elevated and acts on what its journal says (an undo moves files, a
 purge deletes them), so a folder any program could write would let it steer those.
