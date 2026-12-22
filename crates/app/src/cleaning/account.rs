@@ -801,6 +801,7 @@ mod tests {
         left(&pc.at(r"Users\tester\AppData\Local"));
         left(&pc.at(r"Users\tester\Documents"));
         left(&pc.at(r"Users\tester\Desktop"));
+        left(&pc.at(r"Users\tester\Downloads"));
     }
 
     /// The place a folder is really at counts, not its path.
