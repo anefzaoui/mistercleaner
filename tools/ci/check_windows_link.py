@@ -10,8 +10,10 @@ checksum for a git source, so CI checks each pinned commit instead:
   below, and no windows-link comes from anywhere else;
 - each published crate (its .crate file from static.crates.io) has the SHA-256 Cargo.lock had for
   it before the patch;
-- each commit's tree (GitHub's archive of it) holds the crate in crates/libs/link, every file the
-  published crate's byte for byte but src/lib.rs, and nothing else beside it but the README;
+- each commit's tree, read with git as Cargo reads it (never GitHub's archive, which a
+  .gitattributes can make differ from the tree), holds the crate in crates/libs/link, every file
+  the published crate's byte for byte but src/lib.rs, nothing else beside it but the README, and
+  no .gitattributes;
 - src/lib.rs differs from the published one only by its header comment (the `//` lines before
   `#![doc`) and the `"combase.dll"` arm at the top of each Windows `link!` macro, exactly as
   written below for that version.
@@ -25,8 +27,10 @@ moving a pin changes it here and in Cargo.toml together, in step with Mister Dow
 import hashlib
 import io
 import os
+import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 import urllib.request
 
@@ -38,12 +42,14 @@ BESIDE = {"README.md"}
 # What crates.io adds to a published crate, which the fork leaves out.
 PACKAGING = {".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml.orig"}
 
-# 0.2's arm: windows-link 0.2's macro takes the rest of the declaration as tokens.
+# 0.2's arm: windows-link 0.2's macro takes the rest of the declaration as tokens. The ABI is the
+# declaration's own (`$abi`), never a fixed "C": CoTaskMemFree is "system", stdcall on 32-bit
+# Windows, and called as "C" there it corrupts the stack.
 ARM_02 = '''    // Windows 7's build: combase.dll's functions from ole32.dll (see the top of the file).
     ("combase.dll" $abi:literal $($link_name:literal)? fn $($function:tt)*) => (
         #[cfg_attr(target_vendor = "win7", link(name = "ole32.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
         #[cfg_attr(not(target_vendor = "win7"), link(name = "combase.dll", kind = "raw-dylib", modifiers = "+verbatim"{attrs}))]
-        extern {abi} {{
+        extern $abi {{
             $(#[link_name=$link_name])?
             pub fn $($function)*;
         }}
@@ -66,14 +72,14 @@ X86 = ('', ', import_name_type = "undecorated"')
 
 # Each pinned version: its key in [patch.crates-io], the fork's commit, Cargo.lock's checksum for
 # the published crate (main before the patch), and the arms its `link!` macros may have (x86's
-# import_name_type; for 0.2, the extern ABI the version writes).
+# with import_name_type).
 PINS = [
     {
         "key": "windows-link",
         "version": "0.2.1",
         "rev": "e2d5bea2b4d391d0a430a4fd69c07441c6535126",
         "sha256": "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5",
-        "arms": {ARM_02.format(attrs=a, abi=abi) for a in X86 for abi in ("$abi", '"C"')},
+        "arms": {ARM_02.format(attrs=a) for a in X86},
     },
     {
         "key": "windows-link-0101",
@@ -105,8 +111,42 @@ def files_of(data, prefix):
                 files[m.name[len(prefix):]] = tar.extractfile(m).read()
             elif not m.isdir():
                 problems.append(f"{m.name}: neither a file nor a folder")
-        comment = tar.pax_headers.get("comment")
-    return files, problems, comment
+    return files, problems
+
+
+def run_git(repo, *args):
+    """A git command's output in `repo`, with no configuration but the repository's own."""
+    env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT="0")
+    done = subprocess.run(["git", "-C", repo, *args], env=env, capture_output=True, timeout=120,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if done.returncode:
+        raise RuntimeError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
+    return done.stdout
+
+
+def git_tree(url, rev):
+    """(path -> bytes of every file of a commit's tree, problems), from git's own objects: what
+    Cargo checks out. git checks each object against its hash, so the files are the commit's."""
+    files, problems = {}, []
+    with tempfile.TemporaryDirectory() as repo:
+        run_git(repo, "init", "--quiet", "--bare")
+        run_git(repo, "fetch", "--quiet", "--depth=1", "--no-tags", url, rev)
+        got = run_git(repo, "rev-parse", "FETCH_HEAD^{commit}").decode().strip()
+        if got != rev:
+            problems.append(f"{url} gave commit {got}, not {rev}")
+            return files, problems
+        for entry in run_git(repo, "ls-tree", "-r", "-z", "--full-tree", rev).split(b"\0"):
+            if not entry:
+                continue
+            about, path = entry.split(b"\t", 1)
+            mode, _, blob = about.decode().split()
+            path = path.decode("utf-8")
+            if mode in ("100644", "100755"):
+                files[path] = run_git(repo, "cat-file", "blob", blob)
+            else:  # a symbolic link or a submodule
+                problems.append(f"{path}: not a plain file (mode {mode})")
+    return files, problems
 
 
 def without_changes(text):
@@ -162,7 +202,10 @@ def check_tree(tree, published, arms_allowed):
     want = {k: v for k, v in published.items() if k not in PACKAGING}
     crate = {}
     for path, data in tree.items():
-        if path.startswith(CRATE_DIR + "/"):
+        if path.rsplit("/", 1)[-1] == ".gitattributes":
+            # It could change files as they are checked out (line endings, $Id$).
+            problems.append(f"{path}: the fork's commit holds a .gitattributes")
+        elif path.startswith(CRATE_DIR + "/"):
             crate[path[len(CRATE_DIR) + 1:]] = data
         elif path not in BESIDE:
             problems.append(f"{path}: the fork's commit holds a file beside the crate")
@@ -195,15 +238,10 @@ def check_pin(pin):
     got = hashlib.sha256(data).hexdigest()
     if got != pin["sha256"]:
         return [f"windows-link-{version}.crate's SHA-256 is {got}, Cargo.lock had {pin['sha256']}"]
-    published, refused, _ = files_of(data, f"windows-link-{version}/")
+    published, refused = files_of(data, f"windows-link-{version}/")
     problems += refused
-    repo = FORK.removesuffix(".git").removeprefix("https://github.com/")
-    archive = fetch(f"https://codeload.github.com/{repo}/tar.gz/{rev}")
-    tree, refused, comment = files_of(archive, f"windows-link-{rev}/")
+    tree, refused = git_tree(FORK, rev)
     problems += refused
-    # GitHub writes the archived commit in the archive's header.
-    if comment != rev:
-        problems.append(f"the fork's archive is of commit {comment!r}, not {rev}")
     problems += check_tree(tree, published, pin["arms"])
     return [f"windows-link {version}: {p}" for p in problems]
 

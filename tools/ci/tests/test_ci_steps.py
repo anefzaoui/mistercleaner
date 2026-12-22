@@ -124,11 +124,19 @@ class WindowsSevenJob(unittest.TestCase):
 
     def test_32_bit_compiles_tests_too(self):
         # A reference into a packed struct (only 32-bit Windows packs some) is an error there.
-        self.assertIn("check --locked --workspace --all-targets", self.job("windows-7"))
+        self.assertIn("build --locked --workspace --all-targets", self.job("windows-7"))
 
     def test_the_import_check_reads_the_whole_output_folder(self):
         self.assertIn("\"$py\" -I tools/ci/win7_imports.py check \"target/$TARGET/release\"",
                       self.job("windows-7"))
+
+    def test_the_import_check_reads_the_debug_and_test_programs_too(self):
+        # A release build drops what only debug builds call: SetupAPI imports that only the
+        # --dump-icons switch uses went unseen (#107). After the step that makes the programs.
+        job = self.job("windows-7")
+        check = '"$py" -I tools/ci/win7_imports.py check --deep "target/$TARGET/debug"'
+        self.assertIn(check, job)
+        self.assertIn("build --locked --workspace --all-targets\n", job[:job.index(check)])
 
     def test_tests_run_from_bash_as_the_rust_jobs(self):
         # Who owns what the tests make follows the shell (#104): the same one as the rust job's.
@@ -139,6 +147,50 @@ class WindowsSevenJob(unittest.TestCase):
 
     def test_ci_ok_needs_both_windows_7_jobs(self):
         self.assertRegex(self.job("ci-ok"), r"needs: \[[^\]]*\bwindows-7\b[^\]]*\bwindows-link\b")
+
+
+POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
+
+
+@unittest.skipIf(POWERSHELL is None, "no PowerShell here (GitHub's runners have it)")
+class Nasm(unittest.TestCase):
+    """The NASM action's step, run with a stand-in for the download (and for Chocolatey, which it
+    must not ask): only the pinned file is ever used."""
+
+    def step(self, download: str) -> tuple[subprocess.CompletedProcess, str]:
+        """The step's result, and what it put on the later steps' PATH."""
+        action = (REPO / ".github/actions/nasm/action.yml").read_text(encoding="utf-8")
+        block, = run_blocks(action)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "path.txt")
+            Path(tmp, "step.ps1").write_text(block, encoding="utf-8")
+            script = Path(tmp, "run.ps1")
+            # The error's own text on the output: PowerShell wraps the one it prints itself.
+            script.write_text("function Invoke-WebRequest { param($Uri, $OutFile, $MaximumRetryCount, "
+                              "$RetryIntervalSec, $TimeoutSec) " + download + " }\n"
+                              "function choco { $global:LASTEXITCODE = 0 }\n"
+                              "try { . (Join-Path $PSScriptRoot 'step.ps1') }\n"
+                              "catch { [Console]::Out.WriteLine($_.Exception.Message); exit 1 }\n",
+                              encoding="utf-8")
+            done = subprocess.run(
+                [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", str(script)],
+                env=dict(os.environ, RUNNER_TEMP=tmp, GITHUB_PATH=str(path)),
+                capture_output=True, text=True, timeout=120,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return done, path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+    def test_a_failed_download_fails_the_step_and_says_so(self):
+        done, path = self.step("throw 'nasm.us is down'")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("couldn't be downloaded", done.stdout)
+        self.assertEqual(path, "")
+
+    def test_another_file_fails_the_step(self):
+        done, path = self.step("Set-Content -Path $OutFile -Value 'not NASM'")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("expected 3ee4782247bcb874", done.stdout)
+        self.assertEqual(path, "")
 
 
 def git_bash() -> str | None:

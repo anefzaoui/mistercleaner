@@ -386,8 +386,11 @@ no window, no console): `SRSetRestorePointW` needs its caller's COM security ope
 (`CoInitializeSecurity`, one setting for a whole process, which the app itself never makes).
 The helper stays until the app lets it go: Windows finishes the point's snapshot for the
 process that asked, after it was ended, and drops it if that process is gone. It is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
-Windows' one-a-day limit is reported as skipped, and a point not listed in a few minutes as
-not listed in time, never as made. Its tests run on this PC
+Windows' one-a-day limit is reported as skipped, and a point not listed in ten minutes as
+not listed in time, with its number, never as made. A read of the list that times out meanwhile
+counts as not listed yet; any other error ends the wait. The list is read once before the point is
+asked for too (a read that times out is tried again for a minute): without it no point is asked
+for. The log says how long each step took. Its tests run on this PC
 in a test folder and key of their own; the `vm_*` ones (HKLM, System32, `%ProgramData%`,
 restore points, FAT and exFAT disks, owners given back) run only in the test machines, elevated,
 with the rest of the module.
@@ -438,7 +441,8 @@ The window is laid out by measured pixel positions, not by egui's flowing layout
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which
 is what makes the exact pixels possible; System Info's pages, which follow our own design, use
 egui's text so every character can be selected (`facts.rs`). Nothing in the app changes the system yet: every page
-shows placeholder or read-only content.
+shows placeholder or read-only content. The planned Debloat section's pages, and what goes on
+which, are in [debloat.md](debloat.md).
 
 ## Custom Clean's definitions and Analyze (`crates/cleaners`)
 
@@ -508,6 +512,21 @@ can't slip past them. The registry is asked through a `RegistryView` the caller 
 key is never a target when one of the item's exclusions lies inside it, nor when it is too broad
 (fewer than two names under its root, or a root Windows and other programs share); Analyze says
 so instead.
+
+The definitions' thousands of file rules start from the same few folders and mostly name programs
+that aren't there. So within one analysis (or one search for the installed applications), Analyze
+remembers which folders it found and which it didn't, and asks the file system about each place
+once. `Analysis::disk_questions` counts what it asked, and the tests limit that count, not the time.
+Only folders on the way to an item's own are remembered; a folder's contents are listed afresh for
+each rule. The folders can change meanwhile:
+
+- a folder reached through a remembered answer is checked again right before it is listed: still a
+  folder, with its real path unchanged, so neither it nor a folder above it became a link. If not,
+  everything remembered is dropped and the path is walked afresh;
+- a folder created after it was found missing is not seen until the next Analyze: it is left out of
+  the list, so nothing in it is cleaned.
+
+The list is no staler than before for the change engine, which checks every target again (below).
 
 The hand-over to the change engine is `Analysis::plan()`: a list of `Target`s, each once, in
 the order to apply them: files (delete, or empty with `truncate`), then folders deepest first

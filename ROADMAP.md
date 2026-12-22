@@ -46,6 +46,7 @@ changelog says.
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
     - ✅ Its full-queue test no longer depends on when the log's thread starts; a second test pins each count of dropped lines to the gap they left ([#105](https://github.com/anefzaoui/mistercleaner/issues/105))
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
+    - ✅ Its settling test waits for the writer thread instead of the file, which shows a change before the write is counted; a second test pins that order ([#123](https://github.com/anefzaoui/mistercleaner/issues/123))
   - 📋 Never clean Mister Cleaner's own files; sweep the staging files a killed write leaves, at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
   - 📋 Settings: a newer version's file, or one a migration damaged, never falls back to the defaults ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
   - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden (crate; app side next) ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
@@ -67,11 +68,13 @@ changelog says.
     - ✅ Its review follow-ups: a patched-in crate runs every crate, more ways of reading a file are found, no failure issue for a cancelled run
     - ✅ Its second round of follow-ups: every failed run on main reaches the issue, Python found by running it, more reads found (a file not there yet, more format! forms, the modules of a file outside its crate), patches in .cargo/config.toml ([#70](https://github.com/anefzaoui/mistercleaner/issues/70))
     - ✅ CI's checks run the AI Rulebook's toolbox at its version of 2026-12-21 (v4) ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
+    - ✅ The weekly secret scan of the history passes again: the made-up paths in old commits accepted one by one, anything else still fails ([#144](https://github.com/anefzaoui/mistercleaner/issues/144))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (crate only; the Windows side, its VM tests and the wiring next)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
   - ✅ The Windows side: registry, files, the engine's folder and restore points done for real, proved in the Windows 10 and Windows 7 (64- and 32-bit) test machines; services, scheduled tasks and app removal say “not supported yet” until their own steps
+  - 🔄 Restore points on a slow disk, before Run Cleaner calls the engine: a point is waited for up to ten minutes, a slow read of the list no longer fails it, and the list is read on any thread, whatever COM it uses; proved in the Windows 10 and Windows 7 test machines, the slowest one (Windows 11) next ([#127](https://github.com/anefzaoui/mistercleaner/issues/127))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
@@ -95,11 +98,15 @@ changelog says.
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
+    - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
+      - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
   - 📋 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
 
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
+    - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
+    - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
@@ -107,7 +114,7 @@ Phase E, the classic cleaner's features done properly:
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
 - 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
-- 📋 Uninstall with leftover cleanup, bulk and silent uninstall, Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+- 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 📋 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
 - 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
 - 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
@@ -117,19 +124,25 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
 - 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
 
-Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from the feature catalog, #9):
-- 📋 Debloat: apps and Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
-- 📋 Privacy and telemetry, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
-- 📋 Services and scheduled tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
+Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo; from the feature catalog, #9):
+- 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
+  - ✅ The layout agreed and written down, with where each menu of the other debloaters is planned
+  - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
+- 📋 Apps, Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+- 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+- 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
+- 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
 - 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
-- 📋 Windows Update control ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
+- 📋 Update settings ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
 - 📋 Network ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
-- 📋 Security hardening ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
-- 📋 UI tweaks: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+- 📋 Security: hardening; protections shown and turned back on, never off ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
+- 📋 Taskbar and Start, File Explorer, Desktop and input ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+- 📋 Tools > Repair, a new page: Windows' files, Windows Update and the network ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 
 Phase G, the rest of the suite, once the cleaner is stable (each section a module, its design learned from open-source projects first):
 - 📋 Every section a module: the shell knows no section, each section its own crate ([#58](https://github.com/anefzaoui/mistercleaner/issues/58))
   - ✅ The project's rules say where the sections are today and that each is to become a module
+- 📋 The sidebar scrolls, before the second of Defrag and Recover ships ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
 - 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
 

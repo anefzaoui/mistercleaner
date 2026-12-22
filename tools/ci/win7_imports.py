@@ -14,11 +14,15 @@ must have the DLL too.
     python tools/ci/win7_imports.py check <program or folder>...   fails on an import Windows 7
                                                                     lacks, or one the list
                                                                     doesn't know yet
+    python tools/ci/win7_imports.py check --deep <folder>...       the same, for the programs in
+                                                                    the folders below as well
     python tools/ci/win7_imports.py docs <sdk-api checkout> <program or folder>...
         the list's rows for these programs' imports, filled from a checkout of
         github.com/MicrosoftDocs/sdk-api (its "Minimum supported client"), to review and add
 
-A folder stands for every `.exe` and `.dll` directly in it (a build's `target/<target>/release`).
+A folder stands for every `.exe` and `.dll` directly in it (a build's `target/<target>/release`),
+or, with `--deep`, anywhere below it (`target/<target>/debug`: where cargo puts the tests' programs
+there changes with its version).
 
 Ported from Mister Download Manager's tools/win7/imports.py (the same owner's), so the two
 projects check their Windows 7 builds alike. Standard library only.
@@ -180,16 +184,27 @@ def file_problems(data):
     return problems
 
 
-def programs(paths):
+def programs(paths, deep=False):
     """The files to check: each path, a folder standing for every `.exe` and `.dll` directly in
-    it, sorted. A folder with none of them is an error, so a build that put its programs elsewhere
+    it (`deep`: or in a folder below it, a file with several names, as cargo's hard links, once),
+    sorted. A folder with none of them is an error, so a build that put its programs elsewhere
     can't pass by checking nothing."""
     out = []
     for path in paths:
         if os.path.isdir(path):
-            found = sorted(os.path.join(path, n) for n in os.listdir(path)
-                           if n.lower().endswith((".exe", ".dll"))
-                           and os.path.isfile(os.path.join(path, n)))
+            found = []
+            for folder, below, names in os.walk(path):
+                found += sorted(os.path.join(folder, n) for n in names
+                                if n.lower().endswith((".exe", ".dll")))
+                if not deep:
+                    break
+                below.sort()
+            if deep:
+                first = {}
+                for f in found:
+                    about = os.stat(f)
+                    first.setdefault((about.st_dev, about.st_ino), f)
+                found = list(first.values())
             if not found:
                 raise ValueError(f"{path}: no .exe or .dll in this folder")
             out += found
@@ -338,7 +353,11 @@ def main(argv):
                 print(f"{dll}!{fn}" + ("\tdelay-loaded" if delayed else ""))
         return 0
     if command == "check":
-        paths = programs(argv[2:])
+        deep = argv[2] == "--deep"
+        paths = programs(argv[3 if deep else 2:], deep)
+        if not paths:
+            print((__doc__ or "").strip())
+            return 2
         problems = check(paths, load_list())
         for path, name, why in problems:
             print(f"{os.path.basename(path)}: {name}: {why}")

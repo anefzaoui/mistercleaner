@@ -4,6 +4,10 @@
 # Source" kind). On every push to the default branch, and weekly over the whole history: a secret
 # a later commit deleted is still in the history, readable by anyone who clones.
 #
+# A line in the history can't be edited, so the made-up paths in old tests are accepted one by one:
+# tools/ci/history_scan.py passes a finding only if tools/ci/history-accepted.tsv names its commit,
+# file, line and the line's hash. A secret can't be accepted, and the tree's scan takes no list.
+#
 # A finding fails the run; nothing is posted. The scanners print a path, a line and a kind, never
 # the matched text, so the log is safe to read. The scanners are AI Rulebook's toolbox at the
 # commit pinned in .github/actions/rulebook-toolbox.
@@ -50,4 +54,4 @@ jobs:
       - name: Secrets in the history
         if: always() && github.event_name != 'push'
         shell: bash
-        run: '"$PY" -I "$TOOLBOX/components/scan-for-secrets.py" --history --format text'
+        run: '"$PY" -I tools/ci/history_scan.py "$TOOLBOX/components/scan-for-secrets.py"'
