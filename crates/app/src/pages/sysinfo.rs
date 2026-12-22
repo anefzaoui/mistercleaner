@@ -77,7 +77,7 @@ pub struct State {
     board: Once<BoardFacts>,
     /// The Network page's first read, shown until the live samples bring newer ones.
     network: Once<Snapshot>,
-    once_in_pages: [u8; 6],
+    once_in_pages: [Mark; 6],
     drawn: Option<Instant>,
     pub view: facts::View,
 }
@@ -375,13 +375,38 @@ impl<T> Slot<T> {
         }
     }
 
-    /// The state a page shows, as a number: the pages are built again when it changes.
-    fn stamp(&self, limit: Duration) -> u8 {
-        match self.got(limit) {
-            Got::Reading => 1,
-            Got::TimedOut => 2,
-            Got::Read(_) => 3,
-            Got::Failed => 4,
+    /// What a page shows of it: the pages are built again when it changes.
+    fn stamp(&self, limit: Duration) -> Mark
+    where
+        T: Send + Sync + 'static,
+    {
+        match (self, self.got(limit)) {
+            (Slot::Read(f), _) => Mark::Read(f.clone()),
+            (_, Got::TimedOut) => Mark::TimedOut,
+            (_, Got::Failed) => Mark::Failed,
+            _ => Mark::Reading,
+        }
+    }
+}
+
+/// What the pages were built from: a state, or the very answer. The answer is kept, so that a
+/// newer one is never at its address and always counts as another.
+#[derive(Clone, Default)]
+enum Mark {
+    /// No page was built yet.
+    #[default]
+    None,
+    Reading,
+    TimedOut,
+    Failed,
+    Read(Arc<dyn std::any::Any + Send + Sync>),
+}
+
+impl PartialEq for Mark {
+    fn eq(&self, other: &Mark) -> bool {
+        match (self, other) {
+            (Mark::Read(a), Mark::Read(b)) => Arc::ptr_eq(a, b),
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
         }
     }
 }
@@ -1349,7 +1374,7 @@ mod tests {
             .expect("an old enough clock");
         let late: Slot<RamFacts> = Slot::Reading(old);
         assert!(matches!(late.got(READ_LIMIT), Got::TimedOut));
-        assert_ne!(fresh.stamp(READ_LIMIT), late.stamp(READ_LIMIT));
+        assert!(fresh.stamp(READ_LIMIT) != late.stamp(READ_LIMIT));
         // WMI's limit is longer: the same read is still under way for it.
         assert!(matches!(late.got(WMI_LIMIT), Got::Reading));
         let text = mcl_sysinfo::copy::page_text(&ram::page(late.got(READ_LIMIT), None), false);
@@ -1357,6 +1382,32 @@ mod tests {
         assert!(text.contains(&want), "{want:?} not in:\n{text}");
         let idle: Slot<RamFacts> = Slot::Idle;
         assert!(matches!(idle.got(READ_LIMIT), Got::Reading));
+    }
+
+    /// A newer answer is shown though the one before it was an answer too, and no live value
+    /// comes to build the page again (their reader was given up on).
+    #[test]
+    fn a_newer_answer_is_shown_without_live_values() {
+        let named = |name: &str| {
+            Slot::Read(Arc::new(OsFacts {
+                product_name: Some(name.into()),
+                ..OsFacts::default()
+            }))
+        };
+        let mut st = quiet_state();
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+        // Being read already, so that nothing of this PC is.
+        *st.os_slow.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        *st.os_updates.slot.lock().unwrap() = Slot::Reading(Instant::now());
+        let ctx = egui::Context::default();
+        for name in ["First answer", "Newer answer"] {
+            *st.os.slot.lock().unwrap() = named(name);
+            let text = mcl_sysinfo::copy::page_text(&st.page(&ctx, "os"), false);
+            assert!(text.contains(name), "{name:?} not in:\n{text}");
+        }
     }
 
     /// Before WMI answers, the Operating System page says so on its slow parts and shows the
