@@ -444,6 +444,9 @@ fn system_lines() -> (String, String) {
 }
 
 #[cfg(test)]
+mod settings_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,0 +1,161 @@
+//! The settings bound to the window (#16), as a person meets them: the whole window drawn without
+//! a screen, clicked and typed at, on a data folder of the test's own; then started again on it.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Modifiers, PointerButton};
+use mcl_settings::{Store, Timing};
+
+use super::*;
+use crate::notice::{Act, button_id};
+use crate::pages::options::{NOT_KEPT, theme_id};
+use crate::prefs::Prefs;
+use crate::theme::Choice;
+
+/// A window on the data folder `dir`, as `lib.rs` makes it: `asked` is what the command line
+/// says.
+struct Window {
+    app: App,
+    ctx: egui::Context,
+}
+
+type Asked<'a> = (Option<&'a str>, Option<Choice>);
+
+const NOTHING: Asked = (None, None);
+
+impl Window {
+    fn open(dir: &Path, asked: Asked) -> Window {
+        let at_once = Timing {
+            settle: Duration::ZERO,
+            longest: Duration::ZERO,
+        };
+        let prefs = Prefs::with(Store::open_timed(dir, at_once));
+        let theme = asked.1.or_else(|| prefs.theme()).unwrap_or_default();
+        let start = asked.0.and_then(crate::nav::target);
+        let mut app = App::new(start.or_else(|| prefs.section()), theme);
+        app.keep_in(prefs);
+        let mut window = Window {
+            app,
+            ctx: egui::Context::default(),
+        };
+        window.frame(vec![]);
+        window
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Vec<String> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                Pos2::ZERO,
+                vec2(m::CLIENT_W, m::CLIENT_H),
+            )),
+            events,
+            ..Default::default()
+        };
+        text::take_drawn();
+        let mut out = self.ctx.run_ui(input, |ui| self.app.window(ui));
+        out.textures_delta.clear();
+        text::take_drawn().into_iter().map(|d| d.text).collect()
+    }
+
+    fn click(&mut self, at: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![button(true)]);
+        self.frame(vec![button(false)]);
+        self.frame(vec![]);
+    }
+
+    /// Where `id` is on the page now.
+    fn place(&mut self, id: egui::Id) -> Rect {
+        // egui answers from the frame before the last one: two that are the same.
+        self.frame(vec![]);
+        self.frame(vec![]);
+        self.ctx.read_response(id).expect("on the page").rect
+    }
+
+    fn click_on(&mut self, id: egui::Id) {
+        let at = self.place(id).center();
+        self.click(at);
+    }
+
+    fn press(&mut self, key: Key) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+
+    /// Tab to `id`, then press `key` on it.
+    fn tab_to_and_press(&mut self, id: egui::Id, key: Key) {
+        for _ in 0..100 {
+            if self.ctx.memory(|m| m.focused()) == Some(id) {
+                self.press(key);
+                self.frame(vec![]);
+                return;
+            }
+            self.press(Key::Tab);
+        }
+        panic!("Tab never reaches it");
+    }
+
+    /// Frames until `done` says so of the texts drawn (the writer thread has its own time).
+    fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) -> String {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let drawn = self.frame(vec![]).join(" ");
+            if done(&drawn) {
+                return drawn;
+            }
+            assert!(Instant::now() < end, "never {what}: {drawn}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn drawn(&mut self) -> String {
+        self.frame(vec![]).join(" ")
+    }
+
+    /// The window closes, as eframe says it to the app.
+    fn close(mut self) {
+        eframe::App::on_exit(&mut self.app, None);
+    }
+}
+
+fn file(dir: &Path) -> std::path::PathBuf {
+    dir.join("settings.json")
+}
+
+fn saved(dir: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(file(dir)).unwrap()).unwrap()
+}
+
+const OPTIONS: Asked = (Some("options/settings"), None);
+
+/// A click on each theme uses it at once and at the next start.
+#[test]
+fn a_clicked_theme_is_used_at_once_and_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    for c in [Choice::Dark, Choice::Light, Choice::System] {
+        let mut w = Window::open(dir.path(), OPTIONS);
+        w.click_on(theme_id(c));
+        assert_eq!(w.app.state.theme, c, "at once");
+        w.close();
+        assert_eq!(saved(dir.path())["theme"], c.id());
+        assert_eq!(
+            Window::open(dir.path(), NOTHING).app.state.theme,
+            c,
+            "next start"
+        );
+    }
+}
