@@ -2186,6 +2186,117 @@ fn a_late_list_starts_no_counters_for_a_drive_that_is_back() {
     }
 }
 
+/// Drive 0's section, with the counters' values.
+fn drive_0(s: &Snapshot) -> String {
+    section(&storage_page::page(Got::Read(s)), "Drive 0")
+}
+
+/// #170, F. Once a drive said that it is gone, the counters wait for a list that comes at once.
+/// While none does, the last values aren't shown as if they were now's, nor is a page opened anew
+/// "reading" for good. They come back with the first list that does.
+#[test]
+fn counters_that_wait_for_a_list_dont_show_old_values() {
+    let work = [Activity {
+        disk: 0,
+        read: 7.0 * 1024.0 * 1024.0,
+        busy: Some(43.0),
+        ..Activity::default()
+    }];
+    let waits = "Reading: not measured now: a drive was unplugged, and Windows is slow to say \
+                 whether it is back";
+    let distrust = Distrust::default();
+    let (f, mut r) = unplugged_while_asked(&distrust, 433, Ask::Number);
+    unlist(&f, "disk1");
+    let s = settle(&mut r, Duration::from_secs(37), Some(&work));
+    has(&drive_0(&s), "Reading: 7 MB/s");
+    f.with(|w| w.asked.clear());
+    // Every list from here on takes longer than the sample that asks for it.
+    let slow = |r: &mut Reader<Fake>, t: u64| {
+        let before = f.lists();
+        f.with(|w| w.list_hangs = true);
+        let end = Instant::now() + Duration::from_secs(60);
+        let mut s = r.sample(Duration::from_secs(t), Depth::Page);
+        while f.lists() == before {
+            assert!(Instant::now() < end, "no list was asked for at {t} s");
+            s = r.sample(Duration::from_secs(t), Depth::Page);
+        }
+        f.with(|w| w.list_hangs = false);
+        (s, settle(r, Duration::from_secs(t + 1), Some(&work)))
+    };
+    // The first late one: the last values are a few seconds old.
+    let (_, s) = slow(&mut r, 43);
+    has(&drive_0(&s), "Reading: 7 MB/s");
+    for t in [50, 56, 62, 68, 74] {
+        let (during, after) = slow(&mut r, t);
+        for s in [during, after] {
+            let d = drive_0(&s);
+            has(&d, waits);
+            assert!(!d.contains("7 MB/s") && !d.contains("43 %"), "{t} s:\n{d}");
+        }
+    }
+    assert_eq!(f.count("counters"), 0);
+    // One that comes at once.
+    let s = settle(&mut r, Duration::from_secs(81), Some(&work));
+    has(&drive_0(&s), "Reading: 7 MB/s");
+    // A page opened anew has no values yet: reading, until that takes too long.
+    let mut r = Reader::new(f.clone(), distrust);
+    let (_, s) = slow(&mut r, 0);
+    has(&drive_0(&s), "Reading: reading...");
+    slow(&mut r, 6);
+    let (_, s) = slow(&mut r, 13);
+    has(&drive_0(&s), waits);
+    // The Summary meanwhile doesn't make the page's first values late.
+    for t in [20, 26, 32, 38] {
+        letters(&mut r, t);
+    }
+    let s = settle(&mut r, Duration::from_secs(39), Some(&work));
+    has(&drive_0(&s), "Reading: reading...");
+    let s = settle(&mut r, Duration::from_secs(44), Some(&work));
+    has(&drive_0(&s), "Reading: 7 MB/s");
+    // Nor are the values of before shown when the page is opened again.
+    for t in [49, 54, 59, 64] {
+        letters(&mut r, t);
+    }
+    let s = settle(&mut r, Duration::from_secs(65), Some(&work));
+    has(&drive_0(&s), "Reading: reading...");
+    let s = settle(&mut r, Duration::from_secs(69), Some(&work));
+    has(&drive_0(&s), "Reading: 7 MB/s");
+}
+
+/// #170, F. One list that is very late does the same, for as long as it takes.
+#[test]
+fn one_very_late_list_doesnt_leave_old_values_either() {
+    let work = [Activity {
+        disk: 0,
+        read: 7.0 * 1024.0 * 1024.0,
+        ..Activity::default()
+    }];
+    for gone in [true, false] {
+        let (f, mut r) = if gone {
+            let (f, r) = unplugged_while_asked(&Distrust::default(), 433, Ask::Number);
+            unlist(&f, "disk1");
+            (f, r)
+        } else {
+            let f = Fake::new();
+            f.drive(0, nvme(500 * GB));
+            (f.clone(), Reader::new(f, Distrust::default()))
+        };
+        settle(&mut r, Duration::from_secs(37), Some(&work));
+        f.with(|w| w.list_hangs = true);
+        let mut last = r.sample(Duration::from_secs(43), Depth::Page);
+        for t in (46..70).step_by(3) {
+            last = r.sample(Duration::from_secs(t), Depth::Page);
+        }
+        let old = drive_0(&last).contains("Reading: 7 MB/s");
+        // While no drive was unplugged the counters don't wait for the list.
+        assert_eq!(old, !gone, "{}", drive_0(&last));
+        f.with(|w| w.list_hangs = false);
+        settle(&mut r, Duration::from_secs(70), Some(&work));
+        let s = settle(&mut r, Duration::from_secs(76), Some(&work));
+        has(&drive_0(&s), "Reading: 7 MB/s");
+    }
+}
+
 /// #170, E. The drive says "gone" to its very first question, before it was known which volumes
 /// are on it: any listed then may be, or listed later beside it, so none is asked while it is
 /// away. One that comes later with another drive is read.
@@ -2228,7 +2339,8 @@ fn volumes_that_may_be_on_a_drive_that_said_gone_are_not_asked() {
         has(&volume_text(&mut r, 49, "Volume F:"), "Used: 512 MB");
         has(
             &volume_text(&mut r, 50, "Volume E:"),
-            "Size: not asked: a drive failed to answer, and this may be on it",
+            "Size: not asked again until this program is restarted: a drive was unplugged while \
+             it was asked, and this may be on it",
         );
     }
 }
