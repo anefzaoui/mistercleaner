@@ -162,3 +162,45 @@ fn only_what_is_the_accounts_own_is_changed() {
         assert_eq!(item.action, wanted, "{}: {:?}", item.seq, item.change);
     }
 }
+
+/// Any program of the account can rewrite the journal. An undo from it stays in the account's own
+/// places, forced or not, and never replaces a file.
+#[test]
+fn a_forged_journal_sends_an_undo_nowhere_else() {
+    let env = Env::new();
+    let (_, one) = file(&env, "1.tmp");
+    let (two_path, two) = file(&env, "2.tmp");
+    let mut engine = theirs(&env);
+    let changes = vec![one, two, value(hkcu(r"Software\Recent"))];
+    run(&mut engine, changes);
+    drop(engine);
+    let elsewhere = p(r"D:\Users\me\Documents\planted.txt");
+    env.fake.put_dir(&p(r"D:\Users\me\Documents"));
+    let text = elsewhere.to_string_lossy().into_owned();
+    forge(&env, |lines| {
+        for l in lines.iter_mut().filter(|l| l["t"] == "intent") {
+            let seq = l["seq"].as_u64();
+            let change = &mut l["step"]["change"];
+            if seq == Some(1) {
+                change["path"] = text.clone().into();
+                change["root"] = r"D:\Users\me\Documents".into();
+            } else if seq == Some(3) {
+                change["key"] = serde_json::to_value(hklm(r"SOFTWARE\Recent")).expect("key");
+            }
+        }
+    });
+    env.fake.put_file(&two_path, 77);
+    let before = env.fake.snapshot();
+    let mut engine = theirs(&env);
+    for force in [false, true] {
+        let undo = engine.undo_batch(1, UndoOptions { force });
+        assert!(undo.undone.is_empty(), "{:?}", undo.undone);
+        assert_eq!(undo.failed.len(), 3);
+        for (_, seq, why) in &undo.failed {
+            if *seq != 2 {
+                assert_eq!(*why, UndoError::Refused(Refusal::NotTheirs), "{seq}");
+            }
+        }
+        assert_eq!(env.fake.snapshot(), before);
+    }
+}
