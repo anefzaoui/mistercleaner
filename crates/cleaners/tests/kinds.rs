@@ -346,6 +346,7 @@ fn a_persons_own_files_are_not_offered() {
         "cleanerml/heroes_of_the_storm/screenshots",
         "cleanerml/simutrans/screenshot",
         "cleanerml/simutrans/maps",
+        "winapp2/Windows Image Acquisition",
         "bleachbit/zoom/recordings",
         "bleachbit/winamp/mru",
         "bleachbit/flash/cookies",

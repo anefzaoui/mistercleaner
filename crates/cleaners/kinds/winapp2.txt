@@ -476,7 +476,6 @@ Microsoft Robocopy GUI = loses: The logs of your copies go.
 Windows AutoPlay Devices = loses: AutoPlay forgets the devices you connected.
 Windows Event Viewer = loses: Event Viewer forgets the views and saved logs you opened.
 Windows Game Statistics = loses: The scores and settings of the games that came with Windows 7 go.
-Windows Image Acquisition = loses: The scan profiles you made go.
 Windows Notifications = loses: Notifications you haven't read go, and programs may ask again to show them.
 Windows Package Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Windows Photo Viewer = loses: A picture you set as wallpaper from Windows Photo Viewer may go.
@@ -493,6 +492,7 @@ Windows Volume Mixer = loses: The volume you set for each program goes.
 Microsoft HTML Help = not offered: the favourites the person set in help files.
 System Driver Installation Files = not offered: everything in C:\Drivers, which may hold files the person put there.
 Windows CD Burning Queue = not offered: the files the person put aside for burning to a disc.
+Windows Image Acquisition = not offered: scan profiles the person made.
 Windows Power Efficiency Diagnostics = not offered: reports the person had made.
 Windows Search = not offered: the searches the person saved.
 
