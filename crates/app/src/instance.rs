@@ -33,6 +33,8 @@ pub struct Instance {
     lock: Option<std::fs::File>,
     /// Why there is no lock, for the log (it starts after this).
     alone: Option<String>,
+    /// There is none because this copy may not write in the data folder.
+    denied: bool,
     /// This launch's own command (`/show <section>` or `--section`: where the window opens).
     cmd: Option<mcl_ipc::Command>,
 }
@@ -72,12 +74,14 @@ pub fn claim() -> Claim {
             Claim::Runs(Instance {
                 lock: Some(lock),
                 alone: None,
+                denied: false,
                 cmd,
             })
         }
         Settled::Alone(why) => Claim::Runs(Instance {
             lock: None,
-            alone: Some(why),
+            alone: Some(why.to_string()),
+            denied: matches!(why, mcl_ipc::LockError::Denied(_)),
             cmd,
         }),
     }
@@ -93,8 +97,8 @@ enum Settled<L> {
     GaveUp(String),
     /// This launch holds the lock: it is the running copy.
     Runs(L),
-    /// There is no lock to take (in words, why): this launch runs on its own.
-    Alone(String),
+    /// There is no lock to take (why): this launch runs on its own.
+    Alone(mcl_ipc::LockError),
 }
 
 /// Hand the command over (`send`) or take the lock (`lock`), whichever comes first, trying again
@@ -105,8 +109,9 @@ enum Settled<L> {
 ///   running copy, unless it is an `/exit`, which ends (nothing to close);
 /// - the lock held: a copy is starting (its channel not open yet) or ending (it answers `gone`
 ///   while it lets go of the lock): tried again;
-/// - no lock to take (no data folder, the lock file can't be made): no other copy can hold it
-///   either, so this one runs on its own at once, never waiting for one that isn't there;
+/// - no lock to take: this launch runs on its own at once. With no data folder, or a lock file
+///   nobody can make, no other copy can hold it either; in a folder this copy may not write in,
+///   one that may can hold it unseen, so this copy saves nothing;
 /// - still held when `wait` has passed: the copy that holds it doesn't take commands (hung, or
 ///   not Mister Cleaner's channel): this launch gives up, saying why.
 fn settle<L>(
@@ -124,9 +129,9 @@ fn settle<L>(
         match lock() {
             Ok(_) if exit => return Settled::Ends,
             Ok(lock) => return Settled::Runs(lock),
-            Err(mcl_ipc::LockError::Failed(_)) if exit => return Settled::Ends,
-            Err(mcl_ipc::LockError::Failed(why)) => return Settled::Alone(why),
             Err(mcl_ipc::LockError::Held) => {}
+            Err(_) if exit => return Settled::Ends,
+            Err(why) => return Settled::Alone(why),
         }
         if start.elapsed() >= wait {
             return Settled::GaveUp(format!(
@@ -143,6 +148,11 @@ impl Instance {
     /// Why this copy runs without single instance, if it does (for the log).
     pub fn alone(&self) -> Option<&str> {
         self.alone.as_deref()
+    }
+
+    /// Whether that is because this copy may not write in the data folder.
+    pub fn denied(&self) -> bool {
+        self.denied
     }
 
     /// The section this launch asked for (`/show <section>`, `--section <section>`), if known.
@@ -394,6 +404,7 @@ mod tests {
         let alone = Instance {
             lock: None,
             alone: Some("x can't be opened".into()),
+            denied: false,
             cmd: None,
         };
         let mut prefs = crate::prefs::Prefs::open(&alone);
@@ -409,11 +420,20 @@ mod tests {
         let started = Instant::now();
         let failed = || Err::<(), _>(LockError::Failed("x can't be opened".into()));
         match settle(false, not_running, failed, WAIT) {
-            Settled::Alone(why) => assert_eq!(why, "x can't be opened"),
+            Settled::Alone(why) => assert_eq!(why.to_string(), "x can't be opened"),
             other => panic!("{other:?}"),
         }
         assert!(matches!(
             settle(true, not_running, failed, WAIT),
+            Settled::Ends
+        ));
+        let denied = || Err::<(), _>(LockError::Denied("not yours".into()));
+        assert!(matches!(
+            settle(false, not_running, denied, WAIT),
+            Settled::Alone(LockError::Denied(_))
+        ));
+        assert!(matches!(
+            settle(true, not_running, denied, WAIT),
             Settled::Ends
         ));
         assert!(started.elapsed() < Duration::from_millis(500));
