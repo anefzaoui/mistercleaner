@@ -20,8 +20,8 @@ fn it_rolls_over_and_the_tail_spans_the_files() {
 
 /// A link in the log's place isn't followed: what it leads to (a file only an administrator may
 /// read, for a monitor that runs as one) never gets into a report. Making a symbolic link takes a
-/// privilege or Developer Mode; where it can't be made, the test says so and checks nothing (CI's
-/// runners can).
+/// privilege or Developer Mode; where it can't be made nothing is checked, and the run's output says
+/// which it was. CI's runners can make one: there, not checking is a failure.
 #[cfg(windows)]
 #[test]
 fn a_link_in_the_logs_place_isnt_followed() {
@@ -30,15 +30,22 @@ fn a_link_in_the_logs_place_isnt_followed() {
     std::fs::write(&secret, "not for a report\n").unwrap();
     let logs = dir(tmp.path());
     std::fs::create_dir(&logs).unwrap();
+    // Past the test harness, which shows what a test that passed printed to no one.
+    let say = |what: &str| {
+        let line = format!("a_link_in_the_logs_place_isnt_followed: {what}\n");
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    };
     for log in [current(&logs, APP), rolled(&logs, APP, 1)] {
         if let Err(e) = std::os::windows::fs::symlink_file(&secret, &log) {
-            eprintln!("not checked, symbolic links can't be made here: {e}");
+            say(&format!("NOT CHECKED, symbolic links can't be made here ({e})"));
+            assert!(std::env::var_os("CI").is_none(), "not checked in CI: {e}");
             return;
         }
         // Followed, it gives the other file's text.
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "not for a report\n");
     }
     assert!(tail(tmp.path(), 20).is_empty());
+    say("checked, with a symbolic link");
 }
 
 /// Written past the size again and again: no file grows past [`MAX_BYTES`], [`KEEP`] older
