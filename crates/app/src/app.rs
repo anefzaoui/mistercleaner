@@ -30,6 +30,8 @@ pub struct App {
     version: String,
     /// The bottom bar's update check.
     updates: UpdateCheck,
+    /// The settings kept between runs, and the bar above the page.
+    prefs: crate::prefs::Prefs,
 }
 
 /// The running version as people read it, with the build's bitness: `v0.1.0 (64-bit)`, or
@@ -67,10 +69,11 @@ impl App {
             crash_report: None,
             version: version_line(),
             updates: UpdateCheck::default(),
+            prefs: crate::prefs::Prefs::default(),
         };
         app.state.theme = choice;
         let cause = if start.is_some() {
-            "the command line"
+            "the command line or the last run"
         } else {
             "the default"
         };
@@ -79,6 +82,13 @@ impl App {
         }
         log_section(app.section, cause);
         app
+    }
+
+    /// Keep the theme and the section in `prefs` from now on: what the person picks and where they
+    /// go, not what this run started with.
+    pub fn keep_in(&mut self, mut prefs: crate::prefs::Prefs) {
+        prefs.begin(self.section_id());
+        self.prefs = prefs;
     }
 
     /// Show section `s`, on its sub-page `page` when it has one of that id (`--section`, a second
@@ -278,6 +288,10 @@ impl eframe::App for App {
             ui.ctx().pixels_per_point(),
         );
     }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.prefs.finish();
+    }
 }
 
 impl App {
@@ -295,11 +309,19 @@ impl App {
             .rect_filled(content, 0.0, theme::get().content_bg);
         self.header(ui, o, full.width());
         self.sidebar(ui, o, full.height());
+        let (content, asked) = self.prefs.bar.show(ui, content);
+        if let Some(asked) = asked {
+            self.prefs.asked(asked);
+            ui.ctx().request_repaint();
+        }
         let s = self.section;
         let idx = self.page[s as usize];
+        self.state.kept = self.prefs.kept();
         if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
             self.page[s as usize] = new;
         }
+        self.prefs
+            .keep(self.state.picked.take(), &self.section_id());
         // After the page: Tab reaches the bar last, as it is read.
         bottom_bar::show(ui, bottom, theme::get(), &self.version, &mut self.updates);
         if let Some(offer) = &mut self.crash_report {
@@ -310,7 +332,8 @@ impl App {
         }
     }
 
-    /// The open section's id for the crash report, with its sub-page's ("tools/startup").
+    /// The open section's id for the crash report and the settings, with its sub-page's
+    /// ("tools/startup").
     fn section_id(&self) -> String {
         let s = self.section;
         match s.pages().get(self.page[s as usize]) {
@@ -420,6 +443,9 @@ fn system_lines() -> (String, String) {
     // Not built for other systems yet: Mister Cleaner is Windows-only for now.
     (String::new(), String::new())
 }
+
+#[cfg(test)]
+mod settings_tests;
 
 #[cfg(test)]
 mod tests {

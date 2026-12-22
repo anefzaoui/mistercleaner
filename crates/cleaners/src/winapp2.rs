@@ -113,6 +113,7 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
         windows: WindowsRange::default(),
         detect: Vec::new(),
         rules: Vec::new(),
+        lines: Vec::new(),
         excludes: Vec::new(),
     };
     let mut lang = None;
@@ -148,6 +149,7 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
                     truncate: false,
                     dialect: Dialect::Winapp2,
                 }));
+                item.lines.push(format!("{k}={v}"));
             }
             "regkey" => {
                 let (key, value) = match v.split_once('|') {
@@ -155,7 +157,10 @@ fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<
                     None => (v.as_str(), None),
                 };
                 match RegKey::parse(key) {
-                    Some(key) => item.rules.push(Rule::Registry { key, value }),
+                    Some(key) => {
+                        item.rules.push(Rule::Registry { key, value });
+                        item.lines.push(format!("{k}={v}"));
+                    }
                     None => bad(k, v),
                 }
             }
@@ -261,6 +266,9 @@ LangSecRef=3021\r\n";
         assert!(!demo.windows.contains(WinVer(6, 1)));
         assert!(demo.windows.contains(WinVer(10, 0)));
         assert_eq!(demo.rules.len(), 5);
+        assert_eq!(demo.lines.len(), 5);
+        assert_eq!(demo.lines[2], r"FileKey3=%AppData%\Demo|state.bin");
+        assert_eq!(demo.lines[4], r"RegKey2=HKCU\Software\Demo|LastFolder");
         let Rule::Files(r) = &demo.rules[0] else {
             panic!("a file rule")
         };

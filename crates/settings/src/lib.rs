@@ -31,8 +31,8 @@
 //! store, never a second launch or a helper process, and a copy that runs without single instance
 //! must not save.
 //!
-//! Still to come: sweeping the staging files a killed write leaves (`.settings.json.<pid>-<n>.
-//! craft_tmp`) at start, and keeping every cleaner off Mister Cleaner's own files
+//! The staging files a killed write leaves (`.settings.json.<pid>-<n>.craft_tmp`) are swept by the
+//! app at start, and its own files kept from every cleaner
 //! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)).
 
 mod file;
@@ -117,6 +117,9 @@ pub enum Unfit {
     Newer,
     /// An older one wrote it, and [`Document::migrate`] left it in a shape that doesn't fit.
     Migration,
+    /// It has no version number, which every file Mister Cleaner writes has: it was edited by
+    /// hand, or another program wrote it.
+    Unversioned,
 }
 
 impl Unfit {
@@ -136,6 +139,11 @@ impl Unfit {
                 "To have them all back, and to change them, install the older version again, or a \
                  newer one that corrects this.",
             ),
+            Unfit::Unversioned => (
+                "have no version number, as if they had been edited by hand, and this version can't \
+                 read all of them",
+                "To have them all back, and to change them, correct the file.",
+            ),
         };
         format!(
             "The settings in {} {whose}. This version uses the ones it can read and leaves the file as it \
@@ -154,11 +162,74 @@ pub struct LoadReport {
     /// and its backups'. They are never written over.
     pub set_aside: Vec<PathBuf>,
     /// The file is there but couldn't be read, was damaged and couldn't be set aside, or doesn't
-    /// fit this version ([`Source::Partly`]): it is never saved over, so nothing changed in this
-    /// run is kept.
+    /// fit this version ([`Source::Partly`]); or a backup was needed and one couldn't be read. It
+    /// is never saved over, so nothing changed in this run is kept, unless the person starts anew
+    /// ([`Store::start_fresh`]).
     pub read_only: bool,
     /// Neither the file nor any backup or damaged copy was there: a first start.
     pub first_start: bool,
+    /// The file is this version's and whole, but Windows has it marked read-only (then
+    /// [`LoadReport::read_only`] too).
+    pub marked_read_only: bool,
+    /// The file is missing, and this is what a new start ([`Store::start_fresh`]) renamed it to:
+    /// that start was cut short, or couldn't be undone.
+    pub renamed: Option<PathBuf>,
+}
+
+impl LoadReport {
+    /// What the person is told about the file at `path` as it was found, in plain words: read
+    /// only in part, not saved in this run, or damaged and set aside. `None` when all is well.
+    pub fn notice(&self, path: &Path) -> Option<String> {
+        let used = match self.source {
+            Source::Backup(_) => "An earlier copy of them is used",
+            _ => "The defaults are used",
+        };
+        let mut said = Vec::new();
+        if let Some(first) = self.set_aside.first() {
+            let more = match self.set_aside.len() - 1 {
+                0 => String::new(),
+                n => format!(" ({n} more beside it)"),
+            };
+            let used = match self.source {
+                Source::Partly { .. } => String::new(),
+                _ => format!(" {used}."),
+            };
+            said.push(format!(
+                "Mister Cleaner's settings file, or a copy of it, was damaged and couldn't be \
+                 used.{used} The damaged one is kept as {}{more}.",
+                first.display()
+            ));
+        }
+        match &self.source {
+            Source::Partly { path, why } => said.push(why.notice(path)),
+            _ if self.marked_read_only => said.push(format!(
+                "The settings file {} is marked read-only in Windows, so changes to the settings \
+                 aren't kept for now. To keep them, clear Read-only in the file's properties, then \
+                 start Mister Cleaner again.",
+                path.display()
+            )),
+            _ if self.read_only => said.push(format!(
+                "The settings in {}, or an earlier copy of them, couldn't be read: another \
+                 program may have the file open. {used} and the files stay as they are, but \
+                 changes to the settings aren't kept for now. To try again, close Mister Cleaner \
+                 and start it again.",
+                path.display()
+            )),
+            _ => {}
+        }
+        if let Some(old) = &self.renamed {
+            let used = match self.source {
+                Source::Partly { .. } => String::new(),
+                _ => format!(" {used}."),
+            };
+            said.push(format!(
+                "Mister Cleaner's settings file is missing: starting with new settings may have \
+                 been cut short.{used} The old settings are kept as {}.",
+                old.display()
+            ));
+        }
+        (!said.is_empty()).then(|| said.join(" "))
+    }
 }
 
 /// A [`Document`] and its file: read once at [`Store::open`], each change handed to a writer
@@ -172,6 +243,8 @@ pub struct Store<T: Document> {
     value: T,
     /// The value last handed to the writer (or read at start): what a commit compares with.
     handed: T,
+    /// The values of the new file being started ([`Store::start_fresh`]).
+    fresh: Option<T>,
     report: LoadReport,
     saver: saver::Saver,
 }
@@ -204,6 +277,7 @@ impl<T: Document> Store<T> {
         Store {
             path,
             handed: value.clone(),
+            fresh: None,
             value,
             report: loaded.report,
             saver,
@@ -247,7 +321,53 @@ impl<T: Document> Store<T> {
         Ok(())
     }
 
-    /// How the file was found at start.
+    /// Hand the values to the writer thread even when nothing changed since the last commit: to
+    /// try again after a save that failed ([`Store::outcome`]).
+    pub fn save_again(&mut self) -> io::Result<()> {
+        if self.report.read_only {
+            return Err(read_only());
+        }
+        self.saver.queue(file::encode::<T>(&self.value)?);
+        self.handed = self.value.clone();
+        Ok(())
+    }
+
+    /// The way out of a file that is never saved over ([`LoadReport::read_only`]): the writer
+    /// thread renames it and its backups (`<name>.old-<unix time>.bak`; nothing is deleted) and
+    /// writes a new file, with the values as they are now, but none of the keys this version
+    /// doesn't know nor the newer version's number, which belong to the old file. How it went:
+    /// [`Store::fresh_outcome`]. Nothing to do for a file that is saved.
+    pub fn start_fresh(&mut self) -> io::Result<()> {
+        if !self.report.read_only || self.fresh.is_some() {
+            return Ok(());
+        }
+        let fresh = known_only(&self.value);
+        self.saver.start_fresh(file::encode::<T>(&fresh)?);
+        self.fresh = Some(fresh);
+        Ok(())
+    }
+
+    /// How [`Store::start_fresh`] went, once: the names the old files have now, and changes are
+    /// saved from now on; or why it couldn't be done, and nothing changed.
+    pub fn fresh_outcome(&mut self) -> Option<Result<Vec<PathBuf>, String>> {
+        let outcome = self.saver.fresh_outcome()?;
+        let fresh = self.fresh.take();
+        if let (Ok(_), Some(fresh)) = (&outcome, fresh) {
+            self.report.read_only = false;
+            // What changed meanwhile is the next commit's.
+            self.value = known_only(&self.value);
+            self.handed = fresh;
+        }
+        Some(outcome)
+    }
+
+    /// Call `wake` after each write and each new start, on the writer thread, for a window to
+    /// look at [`Store::outcome`] and [`Store::fresh_outcome`].
+    pub fn on_outcome(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.saver.on_outcome(std::sync::Arc::new(wake));
+    }
+
+    /// How the file was found at start (`read_only` is false again after a new start).
     pub fn report(&self) -> &LoadReport {
         &self.report
     }
@@ -265,6 +385,11 @@ impl<T: Document> Store<T> {
         self.saver.flush(deadline)
     }
 
+    /// What can hurry the last changes to the disk from anywhere, for the end of the session.
+    pub fn last_call(&self) -> LastCall {
+        LastCall(self.saver.shared())
+    }
+
     /// How many times the file was written since start (a change undone before it was written,
     /// or content the file already holds, isn't written).
     pub fn writes(&self) -> u64 {
@@ -275,9 +400,43 @@ impl<T: Document> Store<T> {
 impl<T: Document> Drop for Store<T> {
     /// What is waiting is written before the store goes (for up to 5 seconds).
     fn drop(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        if self.fresh.is_some() && self.saver.flush(Some(deadline)) {
+            let _ = self.fresh_outcome();
+        }
         let _ = self.commit();
-        self.saver.stop(Instant::now() + Duration::from_secs(5));
+        self.saver.stop(deadline);
     }
+}
+
+/// The settings' last chance when the program is about to be ended from outside (Windows ends the
+/// session): see [`LastCall::save`]. It holds no value, only what was handed over.
+#[derive(Clone)]
+pub struct LastCall(std::sync::Arc<saver::Shared>);
+
+impl LastCall {
+    /// Write now what was handed over and isn't written, what a failed save left included, and
+    /// wait for it for `limit` at most. True when nothing is left to write.
+    pub fn save(&self, limit: Duration) -> bool {
+        self.0.last_call(Instant::now() + limit)
+    }
+}
+
+/// `value` with the keys this version knows only, in this version's format.
+fn known_only<T: Document>(value: &T) -> T {
+    let known = || {
+        let mut json = serde_json::to_value(T::default()).ok()?;
+        let now = serde_json::to_value(value).ok()?;
+        for (key, v) in json.as_object_mut()? {
+            if key != "version"
+                && let Some(now) = now.get(key)
+            {
+                *v = now.clone();
+            }
+        }
+        serde_json::from_value(json).ok()
+    };
+    known().unwrap_or_default()
 }
 
 fn read_only() -> io::Error {

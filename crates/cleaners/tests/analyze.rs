@@ -760,6 +760,68 @@ fn a_registry_exclusion_inside_a_key_keeps_the_key() {
     );
 }
 
+/// What an item excludes stays whichever of its rules reaches it, and so does every folder around
+/// it: a folder removed whole isn't listed when something in it stays, even something the rule's
+/// own names don't mean.
+#[test]
+fn a_folder_around_something_excluded_is_not_listed() {
+    let f = Fixture::new();
+    let item = winapp2_item(
+        "[A *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\A|*.log;*.png|REMOVESELF\nFileKey2=%LocalAppData%\\A\\Saved|*|RECURSE\nExcludeKey1=PATH|%LocalAppData%\\A\\Saved\\Shots\\|*.png;*.save\n",
+    );
+    let log = f.file(r"Local\A\a.log", 1);
+    let deep = f.file(r"Local\A\Saved\Shots\Day\b.log", 2);
+    let other = f.file(r"Local\A\Other\c.log", 3);
+    f.file(r"Local\A\Saved\Shots\Day\mine.png", 4);
+    f.file(r"Local\A\Saved\Shots\More\mine.save", 5);
+    let a = analyze(&[&item], &f.env, &NoRegistry, &Options::default());
+    let plan = a.plan(&NoRegistry).unwrap().targets;
+    let mut expected = vec![(log, 1), (deep, 2), (other, 3)];
+    expected.sort();
+    assert_eq!(files(&plan), expected);
+    assert_eq!(folders(&plan), [f.root.join(r"Local\A\Other")]);
+}
+
+/// A place to leave alone that can't be found is no licence to list the rest.
+#[test]
+fn an_exclusion_that_cannot_be_placed_lists_nothing() {
+    let f = Fixture::new();
+    f.file(r"Local\A\a.log", 1);
+    let text = "[A *]\nLangSecRef=3021\nFileKey1=%LocalAppData%\\A|*.log\n";
+    let list = |text: &str| {
+        let mut a = analyze(
+            &[&winapp2_item(text)],
+            &f.env,
+            &NoRegistry,
+            &Options::default(),
+        );
+        a.items.remove(0)
+    };
+    assert_eq!(list(text).files, 1);
+    let r = list(&format!("{text}ExcludeKey1=PATH|%ProgramData%\\A\\|*.*\n"));
+    assert!(r.targets.is_empty(), "{:?}", r.targets);
+    assert_eq!(r.unresolved.len(), 1);
+}
+
+/// A value to leave alone: not deleted by its own name, nor with its key.
+#[test]
+fn a_registry_value_excluded_keeps_its_key() {
+    let f = Fixture::new();
+    let item = winapp2_item(
+        "[A *]\nLangSecRef=3021\nRegKey1=HKCU\\Software\\A\\Lists\nRegKey2=HKCU\\Software\\A\\Lists|Best\nRegKey3=HKCU\\Software\\A\\Recent\nExcludeKey1=REG|HKCU\\Software\\A\\Lists|Best\n",
+    );
+    let mut reg = MemoryRegistry::default();
+    reg.add_value(&RegKey::parse(r"HKCU\Software\A\Lists").unwrap(), "Best");
+    reg.add_key(&RegKey::parse(r"HKCU\Software\A\Recent").unwrap());
+    let a = analyze(&[&item], &f.env, &reg, &Options::default());
+    assert_eq!(
+        a.items[0].targets,
+        [Target::RegistryKey {
+            key: RegKey::parse(r"HKCU\Software\A\Recent").unwrap()
+        }]
+    );
+}
+
 #[test]
 fn too_broad_registry_keys_are_never_deleted_whole() {
     let f = Fixture::new();

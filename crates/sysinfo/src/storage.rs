@@ -60,9 +60,15 @@
 //!   visit. ([`Distrust`]: written down before the drive is opened.) The performance counters,
 //!   which ask every drive, are read only while no other question is out, and stop with the
 //!   first failure.
-//! - A drive that was unplugged takes nothing else along: its volumes, while Windows still lists
-//!   them, aren't asked, and are looked for again only once a new drive came. A volume that turns
-//!   out to be gone while its drives are being looked for is no drive's failure.
+//! - A drive that was unplugged doesn't stop the others from being read: its volumes, while
+//!   Windows still lists them, aren't asked, and are looked for again only once a new drive came.
+//!   One that is asked just as it goes says "gone": it has failed until the next list, where it
+//!   is missing. One that says so and is still listed stays failed, and so does one that comes
+//!   back under the same path. It may also be one that keeps resetting. So it isn't asked again
+//!   while the program runs, nor are the volumes that were on it or may have been, in another
+//!   port or on a later visit either; and from then on the counters are read only right after a
+//!   list that came at once, which would tell that it is back. A volume that turns out to be gone while its drives are being
+//!   looked for is no drive's failure.
 //! - A drive Windows has put to sleep is asked only for what its driver remembers. A spinning
 //!   drive's temperature is read again only once it has worked since the last reading, so the
 //!   page never keeps one from going to sleep. (A drive that spun down on its own, without
@@ -262,6 +268,8 @@ pub enum Why {
     NoMedia,
     /// Unplugged while it was read.
     Gone,
+    /// A volume whose drive said that it is gone when it was asked, and then left the list.
+    Unplugged,
     /// The drive, its driver or its USB bridge has no such fact.
     NotGiven,
     /// Not known to be an internal SATA or NVMe drive.
@@ -272,8 +280,12 @@ pub enum Why {
     StillOut,
     /// A volume whose drive isn't known, while one of the drives failed.
     Unsure,
+    /// The same, while one was unplugged when it was asked.
+    MaybeUnplugged,
     /// The counters ask every drive, so they stop when one failed.
     Stopped,
+    /// They wait for a list that comes at once, since a drive said that it is gone.
+    Paused,
     /// The answer has more than there is room for.
     TooLong,
     /// Windows older than the fact.
@@ -297,12 +309,24 @@ impl Why {
             Why::Asleep => "the drive is asleep, and isn't woken to read this",
             Why::NoMedia => "no card or disk in it",
             Why::Gone => "the drive was unplugged",
+            Why::Unplugged => {
+                "not asked again until this program is restarted: \
+                 its drive was unplugged while it was asked"
+            }
             Why::NotGiven => "not given by this drive or its driver",
             Why::NotAsked => "not asked: only internal SATA and NVMe drives are, others may reset",
             Why::Distrusted => "not asked again: the drive failed to answer before",
             Why::StillOut => "not asked: the drive still owes an earlier answer",
             Why::Unsure => "not asked: a drive failed to answer, and this may be on it",
+            Why::MaybeUnplugged => {
+                "not asked again until this program is restarted: \
+                 a drive was unplugged while it was asked, and this may be on it"
+            }
             Why::Stopped => "not measured any more: a drive failed to answer",
+            Why::Paused => {
+                "not measured now: a drive was unplugged, \
+                 and Windows is slow to say whether it is back"
+            }
             Why::TooLong => "the answer is longer than this page reads",
             Why::Older(first) => return format!("needs {first} or later"),
             Why::NotMounted => "not opened by Windows, so left alone",
@@ -560,6 +584,9 @@ const CHECK_EVERY: Duration = Duration::from_secs(30);
 const VOLUME_EVERY: Duration = Duration::from_secs(30);
 /// At most how often the counters are read (the page samples about once a second).
 const WORK_EVERY: Duration = Duration::from_millis(500);
+/// How old the counters' values may be while they wait for a list ([`Reader::may_count`]): two
+/// lists, and the second a sample comes late.
+const WORK_KEPT: Duration = Duration::from_secs(12);
 /// How often a removable drive is asked whether a card or disk came or went.
 const MEDIA_EVERY: Duration = Duration::from_secs(30);
 /// How often a temperature is read again: of a drive without moving parts, and of any other
@@ -994,6 +1021,11 @@ pub struct Reader<P> {
     list: Slot<Listed>,
     /// When it was asked for, or came.
     list_asked: Option<Duration>,
+    /// The last sample, and the last one whose list was asked for and came in it.
+    sampled: Duration,
+    fresh: Option<Duration>,
+    /// Since when the Storage page is on screen, none on another page.
+    page_since: Option<Duration>,
     /// The drives' paths and the volumes' names as last listed.
     listed: (BTreeSet<String>, BTreeSet<String>),
     drives: BTreeMap<String, DriveState>,
@@ -1016,6 +1048,9 @@ impl<P: StorageProbe> Reader<P> {
             probe,
             list: Slot::default(),
             list_asked: None,
+            sampled: Duration::ZERO,
+            fresh: None,
+            page_since: None,
             listed: Default::default(),
             drives: BTreeMap::new(),
             volumes: BTreeMap::new(),
@@ -1056,13 +1091,17 @@ impl<P: StorageProbe> Reader<P> {
                 })
             });
         }
-        let waited = self.list.waiting.is_some();
+        self.sampled = now;
+        self.page_since = (depth == Depth::Page).then(|| self.page_since.unwrap_or(now));
+        let since = self.list.waiting.as_ref().map(|w| w.1);
         let listed = self.list.take(deadline);
-        if waited && self.list.waiting.is_none() {
+        if since.is_some() && self.list.waiting.is_none() {
             // Counted from the answer, so that a slow list isn't asked for again at once.
             self.list_asked = Some(now);
         }
         if listed {
+            // One that took longer may tell what was there before.
+            self.fresh = since.filter(|t| *t == now).or(self.fresh);
             self.keep_listed();
         }
         // The drives first, then which volumes are on them, then the volumes: each as soon as
@@ -1094,7 +1133,7 @@ impl<P: StorageProbe> Reader<P> {
         self.drives
             .iter()
             .any(|(path, d)| d.shallow(depth) && self.may_ask(path))
-            || (open && depth == Depth::Page && self.work_asked.is_none())
+            || (open && depth == Depth::Page && self.work_asked.is_none() && self.may_count())
             || self
                 .volumes
                 .iter()
@@ -1103,6 +1142,25 @@ impl<P: StorageProbe> Reader<P> {
 
     fn may_ask(&self, key: &str) -> bool {
         self.distrust.why_not(key, self.me).is_none()
+    }
+
+    /// Whether the counters, which ask every drive, may be read as far as the list goes: once a
+    /// drive said that it is gone, only right after a list that would tell if it is back.
+    fn may_count(&self) -> bool {
+        !self.distrust.any_gone() || self.fresh == Some(self.sampled)
+    }
+
+    /// Why the counters' last values aren't now's, when they had to wait for a list.
+    fn no_counters(&self, now: Duration) -> Option<Why> {
+        if !self.distrust.any_gone() {
+            return None;
+        }
+        let last = self.work_asked.max(self.page_since)?;
+        if now.saturating_sub(last) > WORK_KEPT {
+            return Some(Why::Paused);
+        }
+        // Read before the page was left and opened again.
+        (self.work_asked < self.page_since).then_some(Why::Reading)
     }
 
     /// Whether every drive is listed, has answered, and none failed, in this program's life:
@@ -1123,7 +1181,8 @@ impl<P: StorageProbe> Reader<P> {
             Some(on) if !on.is_empty() => on.iter().all(|path| {
                 self.may_ask(path) && self.drives.get(path).is_some_and(|d| d.known.is_some())
             }),
-            _ => self.all_answered() && self.may_ask(id),
+            Some(_) => self.all_answered() && self.may_ask(id),
+            None => self.all_answered() && self.may_ask(id) && !self.distrust.unsure(id),
         }
     }
 
@@ -1290,6 +1349,7 @@ impl<P: StorageProbe> Reader<P> {
             && self
                 .work_asked
                 .is_none_or(|t| now.saturating_sub(t) >= WORK_EVERY)
+            && self.may_count()
             && self.all_answered()
             && !self.distrust.any_out()
     }
@@ -1304,6 +1364,7 @@ impl<P: StorageProbe> Reader<P> {
             .volumes
             .iter()
             .filter(|(id, v)| v.due(now, depth) && self.distrust.drives_of(id).is_none())
+            .filter(|(id, _)| !self.distrust.unsure(id))
             .map(|(id, _)| id.clone())
             .collect();
         if new.is_empty() {
@@ -1469,6 +1530,7 @@ impl<P: StorageProbe> Reader<P> {
             self.listed = listed;
         }
         if let Some(disks) = disks {
+            self.distrust.listed(&self.listed.0, &self.listed.1);
             let new = disks.iter().any(|d| !self.drives.contains_key(&d.path));
             // A drive that came may be one that went, under another path. When none came, the
             // volumes of one that went are left alone: asking them would only find it gone.
@@ -1583,13 +1645,17 @@ impl<P: StorageProbe> Reader<P> {
             (_, Some(t)) => t.clone(),
             (_, None) => facts.temperature.clone(),
         };
-        let activity = match (&self.work.value, facts.number) {
-            _ if self.distrust.any_failed() => Err(Why::Stopped),
-            (Some(None), _) => Err(Why::NotGiven),
-            (None, _) => Err(Why::Reading),
-            (Some(Some(a)), _) if a.is_empty() => Err(Why::Reading),
-            (Some(Some(_)), Err(why)) => Err(why),
-            (Some(Some(a)), Ok(n)) => a.iter().find(|a| a.disk == n).copied().ok_or(Why::NotGiven),
+        let failed = self.distrust.any_failed().then_some(Why::Stopped);
+        let none = failed.or_else(|| self.no_counters(now));
+        let activity = match (none, &self.work.value, facts.number) {
+            (Some(why), ..) => Err(why),
+            (_, Some(None), _) => Err(Why::NotGiven),
+            (_, None, _) => Err(Why::Reading),
+            (_, Some(Some(a)), _) if a.is_empty() => Err(Why::Reading),
+            (_, Some(Some(_)), Err(why)) => Err(why),
+            (_, Some(Some(a)), Ok(n)) => {
+                a.iter().find(|a| a.disk == n).copied().ok_or(Why::NotGiven)
+            }
         };
         Drive {
             device: d.device.clone(),
@@ -1602,7 +1668,9 @@ impl<P: StorageProbe> Reader<P> {
     /// Why the volume isn't asked: it or a drive of its failed or is still being asked, or it
     /// may be on one that did.
     fn why_volume(&self, id: &str) -> Option<Why> {
-        let on = self.distrust.drives_of(id).unwrap_or_default();
+        let known = self.distrust.drives_of(id);
+        let doubt = known.is_none() && self.distrust.unsure(id);
+        let on = known.unwrap_or_default();
         let own = self.distrust.why_not(id, self.me);
         own.or_else(|| on.iter().find_map(|p| self.distrust.why_not(p, self.me)))
             .or_else(|| {
@@ -1610,9 +1678,14 @@ impl<P: StorageProbe> Reader<P> {
                 gone.then_some(Why::Gone)
             })
             .or_else(|| {
-                let any = self.distrust.any_failed()
+                let any = doubt
+                    || self.distrust.any_failed()
                     || self.drives.keys().any(|path| !self.may_ask(path));
-                (on.is_empty() && any).then_some(Why::Unsure)
+                (on.is_empty() && any).then_some(if doubt && !self.distrust.any_failed() {
+                    Why::MaybeUnplugged
+                } else {
+                    Why::Unsure
+                })
             })
     }
 
@@ -1635,7 +1708,9 @@ impl<P: StorageProbe> Reader<P> {
         if let Some(why) = s.own.trouble(now).or_else(|| self.why_volume(id)) {
             // What went wrong says more than that it isn't asked again.
             fn stop<T>(f: &mut Fact<T>, why: Why) {
-                if matches!(f, Ok(_) | Err(Why::Reading)) {
+                let left_alone =
+                    why == Why::Unplugged && matches!(f, Err(Why::Distrusted | Why::Gone));
+                if left_alone || matches!(f, Ok(_) | Err(Why::Reading)) {
                     *f = Err(why);
                 }
             }

@@ -22,6 +22,15 @@ const WINDOWS_8: u32 = 9200;
 struct Record {
     /// Failed to answer once.
     failed: BTreeSet<String>,
+    /// Those of them whose only failure was to say that the device is gone.
+    gone: BTreeSet<String>,
+    /// Every drive that was ever listed, and whether the last list had it.
+    listed: BTreeMap<String, bool>,
+    /// The volumes last listed.
+    volumes_listed: BTreeSet<String>,
+    /// Volumes that may be on a drive that said it is gone: listed beside it while their own
+    /// drives weren't known.
+    unsure: BTreeSet<String>,
     /// Being asked: since when, and by which reader. Written before the drive is opened.
     out: BTreeMap<String, (Instant, u64)>,
     readers: u64,
@@ -58,6 +67,28 @@ pub(crate) enum Whom<'a> {
 }
 
 impl Record {
+    fn fail(&mut self, key: String) {
+        self.gone.remove(&key);
+        self.failed.insert(key);
+    }
+
+    /// Whether a drive that failed was only unplugged: it said that it is gone, and it is missing
+    /// from the last list. While it is, the other drives are read. It stays failed, so neither it
+    /// nor its volumes are asked again, and when it comes back under the same path it counts
+    /// again.
+    fn unplugged(&self, key: &str) -> bool {
+        self.gone.contains(key) && self.listed.get(key) == Some(&false)
+    }
+
+    /// The volumes listed now whose drives aren't known may be on the one that said it is gone.
+    fn doubt(&mut self) {
+        let unknown = self
+            .volumes_listed
+            .iter()
+            .filter(|v| !self.places.contains_key(*v));
+        self.unsure.extend(unknown.cloned());
+    }
+
     /// Its name in the log: numbers only, since paths and names can hold serial numbers. Windows'
     /// own number for a drive, once known, is the one in the System log's disk events.
     fn name(&mut self, whom: Whom<'_>) -> String {
@@ -135,7 +166,40 @@ impl Distrust {
     }
 
     pub(crate) fn add(&self, keys: &[String]) {
-        self.record().failed.extend(keys.iter().cloned());
+        let mut r = self.record();
+        keys.iter().for_each(|k| r.fail(k.clone()));
+    }
+
+    /// They failed by saying that the device is gone: the next list tells whether it is.
+    pub(crate) fn add_gone(&self, keys: &[String]) {
+        let mut r = self.record();
+        for k in keys {
+            if r.failed.insert(k.clone()) {
+                r.gone.insert(k.clone());
+            }
+        }
+        r.doubt();
+    }
+
+    /// The drives and volumes Windows lists now.
+    pub(crate) fn listed(&self, paths: &BTreeSet<String>, volumes: &BTreeSet<String>) {
+        let mut r = self.record();
+        r.listed.values_mut().for_each(|there| *there = false);
+        r.listed.extend(paths.iter().map(|p| (p.clone(), true)));
+        r.volumes_listed.clone_from(volumes);
+        if r.gone.iter().any(|p| paths.contains(p)) {
+            r.doubt();
+        }
+    }
+
+    /// Whether any drive ever said that it is gone. It may be back before a list tells.
+    pub(crate) fn any_gone(&self) -> bool {
+        !self.record().gone.is_empty()
+    }
+
+    /// Whether the volume may be on a drive that said it is gone.
+    pub(crate) fn unsure(&self, volume: &str) -> bool {
+        self.record().unsure.contains(volume)
     }
 
     /// Whether it failed, or has kept a question for longer than [`LIMIT`].
@@ -145,11 +209,12 @@ impl Distrust {
     }
 
     /// Whether any drive, volume or the counters failed: then what isn't known to be on another
-    /// drive is left alone too. (A slow list is no drive's failure.)
+    /// drive is left alone too. (A slow list is no drive's failure, nor is a drive that was
+    /// unplugged: see [`Record::unplugged`].)
     pub(crate) fn any_failed(&self) -> bool {
         let r = self.record();
         let late = |(k, o): (&String, &(Instant, u64))| k != LISTS && o.0.elapsed() >= self.limit;
-        r.failed.iter().any(|k| k != LISTS) || r.out.iter().any(late)
+        r.failed.iter().any(|k| k != LISTS && !r.unplugged(k)) || r.out.iter().any(late)
     }
 
     /// Whether a drive or volume has a question out, any reader's.
@@ -176,8 +241,12 @@ impl Distrust {
         }
     }
 
-    /// Why reader `me` may not ask it: it failed, or an earlier reader's question is still out.
+    /// Why reader `me` may not ask it: it was unplugged, it failed, or an earlier reader's
+    /// question is still out.
     pub(crate) fn why_not(&self, key: &str, me: u64) -> Option<Why> {
+        if self.record().unplugged(key) {
+            return Some(Why::Unplugged);
+        }
         if self.failed(key) {
             return Some(Why::Distrusted);
         }
@@ -354,7 +423,7 @@ impl Drop for Out {
         for k in std::mem::take(&mut self.keys) {
             r.out.remove(&k);
             if broke || (late && k != LISTS) {
-                r.failed.insert(k);
+                r.fail(k);
             }
         }
     }
@@ -472,8 +541,10 @@ impl<P: StorageProbe> Asker<'_, P> {
             _ => drive || matches!(code, 21 | 1112 | 23 | 31 | 483 | 1117),
         };
         if failure {
-            if !(self.placing && why == Why::Gone) {
-                self.distrust.add(self.keys);
+            match why {
+                Why::Gone if self.placing => {}
+                Why::Gone => self.distrust.add_gone(self.keys),
+                _ => self.distrust.add(self.keys),
             }
             self.ended.set(Some(why));
         }

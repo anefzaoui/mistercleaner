@@ -16,7 +16,9 @@ mod instance;
 mod list;
 mod metrics;
 mod nav;
+mod notice;
 mod pages;
+mod prefs;
 mod startup;
 mod text;
 mod theme;
@@ -111,8 +113,8 @@ enum Role {
     /// window.
     DumpIcons,
     /// `--restore-point <description>` (Windows): asks System Restore for a restore point and
-    /// says what happened on one line (win32/changes.rs `restore_point_main`), for the change
-    /// engine in the app's own process. Never a window.
+    /// says what happened, a line at a time (win32/changes.rs `restore_point_main`), for the
+    /// change engine in the app's own process. Never a window.
     RestorePoint,
     /// `--dump-sysinfo <folder>` (Windows; debug and `dev` builds): reads System Info's
     /// Operating System, RAM, Motherboard and Storage facts as the pages do and writes each
@@ -260,11 +262,23 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         return (Ok(()), None);
     };
     let (data, _sweep) = startup::begin(instance.alone());
-    // TODO(#16): shown in the window once settings land (startup::note_to_show).
-    let _note = startup::note_to_show();
-    // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
+    let mut prefs = prefs::Prefs::open(&instance);
+    if let Some(text) = startup::note_to_show() {
+        prefs.bar.put(notice::Notice {
+            about: notice::About::DataFolder,
+            text,
+            hint: None,
+            act: None,
+        });
+    }
+    prefs.demo();
+    prefs.save_at_session_end();
+    // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
+    // Options: the theme this run starts with.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
+    let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref())
+        .or_else(|| prefs.theme())
+        .unwrap_or_default();
     // Crash reports: the monitor beside this copy, and the report a crash left last time.
     #[cfg(windows)]
     if let Some(data) = &data {
@@ -272,7 +286,9 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     }
     let report = data.as_deref().and_then(report_to_offer);
     let inbox = instance.serve();
-    let start = start_section().or_else(|| instance.start());
+    // Asked for on the command line, else where the person last went (not after a crash).
+    let last = prefs.section(report.is_some());
+    let start = start_section().or_else(|| instance.start()).or(last);
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
     let mut viewport = egui::ViewportBuilder::default()
@@ -306,6 +322,8 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
             inbox.window_is(&cc.egui_ctx);
             let mut app = app::App::new(start, choice);
             app.crash_report = report;
+            prefs.window_is(&cc.egui_ctx);
+            app.keep_in(prefs);
             Ok(Box::new(instance::Shell::new(app, inbox)))
         }),
     );

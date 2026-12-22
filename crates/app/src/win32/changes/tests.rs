@@ -14,6 +14,7 @@ use mcl_changes::{
 use super::super::tests::{junction, scratch};
 use super::{Parts, Rules, Win32System};
 
+mod cancel;
 mod engine;
 mod vm;
 
@@ -1094,6 +1095,7 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
     // Listed on the third look: made.
     let mut looks = 0;
     let made = listed_in_time(
+        &|| false,
         &before,
         8,
         text,
@@ -1111,7 +1113,16 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
     assert_eq!(made.unwrap().sequence, 8);
     assert_eq!(looks, 3);
     // Windows answered with a point already listed: its daily limit, without waiting.
-    let e = listed_in_time(&before, 7, text, || panic!("not looked for"), wait, pause).unwrap_err();
+    let e = listed_in_time(
+        &|| false,
+        &before,
+        7,
+        text,
+        || panic!("not looked for"),
+        wait,
+        pause,
+    )
+    .unwrap_err();
     assert_eq!(
         (e.kind, e.detail.as_str()),
         (ErrorKind::Other, RESTORE_POINT_SKIPPED)
@@ -1121,7 +1132,16 @@ fn a_numbered_restore_point_is_reported_by_what_the_list_shows() {
         before.clone(),
         vec![(7, "Windows Update".to_owned()), (8, "other".to_owned())],
     ] {
-        let e = listed_in_time(&before, 8, text, || Ok(list.clone()), wait, pause).unwrap_err();
+        let e = listed_in_time(
+            &|| false,
+            &before,
+            8,
+            text,
+            || Ok(list.clone()),
+            wait,
+            pause,
+        )
+        .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Other);
         assert!(e.detail.starts_with(RESTORE_POINT_NOT_LISTED), "{e}");
     }
@@ -1138,6 +1158,7 @@ fn a_restore_point_list_read_that_times_out_is_not_listed_yet() {
     let mut looks = 0;
     let mut pauses = 0;
     let made = listed_in_time(
+        &|| false,
         &[],
         8,
         text,
@@ -1167,6 +1188,7 @@ fn restore_point_list_reads_that_time_out_never_outlast_the_wait() {
     let mut looks = 0;
     let started = Instant::now();
     let e = listed_in_time(
+        &|| false,
         &[],
         8,
         "Mister Cleaner: Test",
@@ -1186,6 +1208,7 @@ fn restore_point_list_reads_that_time_out_never_outlast_the_wait() {
     // Timed out once, then refused: refused.
     let mut looks = 0;
     let e = listed_in_time(
+        &|| false,
         &[],
         8,
         "Mister Cleaner: Test",
@@ -1216,20 +1239,21 @@ fn a_restore_point_list_that_cannot_be_read_fails_at_once() {
     for (error, kind, code, detail) in [
         (
             WmiError::Missing,
-            ErrorKind::Unsupported,
+            ErrorKind::Other,
             None,
-            "no System Restore",
+            "it isn't there any more",
         ),
         (WmiError::Denied, ErrorKind::Other, None, "access denied"),
         (
             WmiError::Failed(failed),
             ErrorKind::Other,
             Some(i64::from(failed)),
-            "0x80041006",
+            "couldn't be read",
         ),
     ] {
         let mut looks = 0;
         let e = listed_in_time(
+            &|| false,
             &[],
             8,
             "Mister Cleaner: Test",
@@ -1243,6 +1267,9 @@ fn a_restore_point_list_that_cannot_be_read_fails_at_once() {
         .unwrap_err();
         assert_eq!((e.kind, e.code), (kind, code), "{e}");
         assert!(e.detail.contains(detail), "{e}");
+        // The point has a number by then: it is said, and never that this Windows can't make one.
+        assert!(e.detail.contains("numbered the restore point 8"), "{e}");
+        assert!(!e.detail.contains("no System Restore"), "{e}");
         assert_eq!(looks, 1);
     }
 }
@@ -1274,6 +1301,7 @@ fn a_restore_point_gets_one_last_look_after_a_read_that_timed_out() {
     let look = |reads: Vec<Result<Vec<super::Point>, WmiError>>| {
         let mut looks = 0;
         let got = listed_in_time(
+            &|| false,
             &[],
             8,
             text,
@@ -1313,6 +1341,7 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     let there = vec![(7, "Windows Update".to_owned())];
     let mut looks = 0;
     let got = listed_before(
+        &|| false,
         || {
             looks += 1;
             if looks < 3 {
@@ -1330,6 +1359,7 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     // (How often it is tried in so short a time is the machine's; that it is, is shown above.)
     let mut looks = 0;
     let e = listed_before(
+        &|| false,
         || {
             looks += 1;
             assert!(looks <= 100, "still looking after its time");
@@ -1343,7 +1373,12 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
     assert_eq!(e, super::list_error(WmiError::TimedOut));
     // Anything else: at once.
     for error in [WmiError::Missing, WmiError::Denied, WmiError::Failed(5)] {
-        let e = listed_before(|| Err(error), minute, || panic!("waited after {error:?}"));
+        let e = listed_before(
+            &|| false,
+            || Err(error),
+            minute,
+            || panic!("waited after {error:?}"),
+        );
         assert_eq!(e, Err(super::list_error(error)));
     }
 }
@@ -1352,6 +1387,7 @@ fn the_restore_point_list_from_before_is_tried_again_only_when_it_times_out() {
 #[test]
 fn a_restore_point_not_listed_in_time_is_named() {
     let e = super::listed_in_time(
+        &|| false,
         &[],
         8,
         "Mister Cleaner: Test",
@@ -1397,6 +1433,13 @@ fn the_restore_point_helpers_line_is_read_strictly() {
         Helper::Begun {
             sequence: 3,
             ended: 5,
+        },
+        Helper::Asking,
+        Helper::NotAsked,
+        Helper::Removed(17),
+        Helper::Left {
+            sequence: 17,
+            status: 13,
         },
     ] {
         assert_eq!(Helper::parse(&h.line()), Some(h));
@@ -1643,14 +1686,19 @@ impl System for Probe {
     fn remove_package(&mut self, package: &PackageId) -> SysResult<()> {
         self.sys.remove_package(package)
     }
-    fn create_restore_point(&mut self, description: &str) -> SysResult<mcl_changes::RestorePoint> {
+    fn create_restore_point(
+        &mut self,
+        description: &str,
+        progress: &mcl_changes::RunProgress,
+    ) -> mcl_changes::RestorePointResult {
         if self.points {
-            self.sys.create_restore_point(description)
+            self.sys.create_restore_point(description, progress)
         } else {
             Err(SysError::new(
                 ErrorKind::Disabled,
                 "no restore point on the computer the tests run on",
-            ))
+            )
+            .into())
         }
     }
 }

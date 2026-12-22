@@ -173,5 +173,9 @@ Added as misses show up, each under the paths or kinds of change that trigger it
         (a saved game, recording, replay, export, project, note, playlist, bookmark), and can a
         wildcard match a folder of theirs? What a person made is not offered, whatever its sentence
         says. (Missed: a meeting program's recordings, two games' saves and replays.)
+  - [ ] Measurement logs and chat logs count as something lost, never as safe: nothing writes them
+        again.
+  - [ ] For each rule left out (`without ...` below its line): does it cover all the person's files
+        the entry reaches, and does the sentence name what stays?
 - **Triggered by:** code adapted from a debloater script or other project.
   - [ ] Its licence is GPL-3.0-compatible and ATTRIBUTION.md names its source.
