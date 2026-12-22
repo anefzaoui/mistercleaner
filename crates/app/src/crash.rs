@@ -558,7 +558,7 @@ pub fn monitor_main(args: &[String]) -> std::process::ExitCode {
         let made = mcl_crash::report::make(dump, kind, notes, &m.data, &symbols);
         tracing::warn!("{} report: {}", kind.word(), made.path.display());
     };
-    match mcl_crash::monitor::watch(&m, crate::win32::hold_app) {
+    match mcl_crash::monitor::watch(&m, crate::win32::hold_app, crate::win32::DUMP_FILE) {
         mcl_crash::monitor::Outcome::Dump {
             dump,
             kind,
@@ -938,9 +938,15 @@ mod tests {
             .try_clone_to_owned()
             .ok();
         let served = std::thread::spawn(move || {
-            mcl_crash::monitor::serve(key, &data, pid, held, events, move |p| {
-                told.send(p).map_err(std::io::Error::other)
-            })
+            mcl_crash::monitor::serve(
+                key,
+                &data,
+                pid,
+                held,
+                crate::win32::DUMP_FILE,
+                events,
+                move |p| told.send(p).map_err(std::io::Error::other),
+            )
         });
         let port = port.recv_timeout(Duration::from_secs(10)).unwrap();
         let client = loopback::Client::connect(port, &key).unwrap();

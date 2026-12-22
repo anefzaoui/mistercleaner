@@ -5530,6 +5530,42 @@ fn still_open(pipe: std::os::windows::io::BorrowedHandle<'_>) -> std::io::Result
     Ok(())
 }
 
+/// What the crash monitor does with a dump's file by its handle (mcl-crash's `dumpfile`).
+pub const DUMP_FILE: mcl_crash::dumpfile::ByHandle = mcl_crash::dumpfile::ByHandle {
+    going: mark_going,
+    rename: |file, to| {
+        rename_in_place(
+            &file.try_clone()?.into(),
+            to.file_name().unwrap_or_default(),
+        )
+    },
+};
+
+/// The file open as `file` (with the right to delete it) marked to be removed when its last handle
+/// closes, however the program that has it ends, or that mark taken off again (`going` false):
+/// `FileDispositionInfo`, which every Windows and file system has. (`FileDispositionInfoEx`'s way of
+/// deleting takes the name away at once, for good.)
+fn mark_going(file: &std::fs::File, going: bool) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: going };
+    // SAFETY: an open handle; `info` is the class's structure and outlives the call.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 static CRASH_HANDLER: std::sync::OnceLock<mcl_crash::crash_handler::CrashHandler> =
     std::sync::OnceLock::new();
 
