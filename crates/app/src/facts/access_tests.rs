@@ -818,3 +818,54 @@ fn the_place_stays_on_its_fact() {
     h.ask(Action::Click, id);
     assert_eq!(h.said(), "Slots");
 }
+
+/// What a frame of the page with the most facts costs, without a reader, with the keys, and with
+/// a reader. Run by hand: `cargo test -p mcl-app speed -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn speed_of_a_page_with_many_facts() {
+    let mut rows = Vec::new();
+    for n in 0..100 {
+        rows.push(vec![
+            format!("{n}"),
+            format!("Example device {n}"),
+            "not reported".into(),
+            format!("ID-{n}"),
+        ]);
+    }
+    let columns = ["Bus", "Device", "Driver", "Serial number"];
+    let table = Table::new(columns.map(Column::new).into(), rows);
+    let mut sections = vec![Section::new("Devices").table(table)];
+    for s in 0..10 {
+        let mut sec = Section::new(format!("Section {s}"));
+        for n in 0..20 {
+            sec = sec.row(Row::new(format!("Fact {n}"), format!("{n} GB of 32 GB")).bar(0.3));
+        }
+        sections.push(sec);
+    }
+    for (what, reader, keys) in [
+        ("nobody listening", false, false),
+        ("the page has the keys", false, true),
+        ("a screen reader", true, false),
+        ("a screen reader and the keys", true, true),
+    ] {
+        let mut h = Harness::with(page(sections.clone()), reader);
+        if keys {
+            for _ in 0..3 {
+                h.press(Key::Tab);
+            }
+        }
+        let mut times: Vec<f64> = (0..200)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                h.frame(vec![]);
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{what}: median {:.2} ms, 90 % under {:.2} ms",
+            times[100], times[180]
+        );
+    }
+}
