@@ -487,3 +487,31 @@ fn a_set_is_deleted_whole_or_not_at_all() {
         }
     }
 }
+
+/// Stopped while deleting at once: the chunks that were finished are gone, the one it was at is
+/// held and can come back, the rest never moved.
+#[test]
+fn a_stop_keeps_the_chunk_it_came_in() {
+    let env = Env::new();
+    let (at, last) = (CHUNK as u32 + 2, CHUNK as u32 + 3);
+    let files = junk(&env, u64::from(last));
+    let mut engine = env.open();
+    let preview = engine.preview("Test", files).deleting_at_once();
+    let progress = RunProgress::new();
+    let stop = progress.clone();
+    env.fake
+        .before_op(Op::Move, CHUNK + 1, move |_| stop.stop());
+    let report = engine
+        .run_with_progress(&preview, &mut yes, &progress)
+        .expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Stopped);
+    assert_eq!(report.done, (1..=at).collect::<Vec<_>>());
+    assert_eq!(report.deleted, (1..=CHUNK as u32).collect::<Vec<_>>());
+    assert!(exists(&env, &held(&env, at)) && !exists(&env, &held(&env, last)));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert_eq!(undo.undone, vec![(1, at), (1, at - 1)]);
+    // Reopened, it is a batch that ended.
+    drop(engine);
+    let (_engine, recovery) = env.reopen();
+    assert!(recovery.found.is_empty() && recovery.interrupted.is_empty());
+}
