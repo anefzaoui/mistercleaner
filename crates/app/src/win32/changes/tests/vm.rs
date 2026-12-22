@@ -56,11 +56,11 @@ fn system_drive() -> String {
     std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_owned())
 }
 
-/// A key of this run under `HKLM\SOFTWARE\MisterCleanerTest`, in `view`.
+/// A key of this run, `HKLM\SOFTWARE\MisterCleanerTest-<unique>`, in `view`.
 fn hklm_key(view: RegView) -> RegKey {
     RegKey::new(
         RegRoot::LocalMachine,
-        &format!(r"SOFTWARE\MisterCleanerTest\{}", unique()),
+        &format!(r"SOFTWARE\MisterCleanerTest-{}", unique()),
     )
     .in_view(view)
 }
@@ -218,10 +218,6 @@ fn vm_hklm_keys_round_trip_in_both_views_owners_included() {
     if cfg!(target_pointer_width = "64") {
         assert_eq!(seen, None);
     }
-    let _ = sys.reg_delete_empty_key(&RegKey::new(
-        RegRoot::LocalMachine,
-        r"SOFTWARE\MisterCleanerTest",
-    ));
 }
 
 #[test]
