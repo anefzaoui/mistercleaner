@@ -528,6 +528,21 @@ key is never a target when one of the item's exclusions lies inside it, nor when
 (fewer than two names under its root, or a root Windows and other programs share); Analyze says
 so instead.
 
+The definitions' thousands of file rules start from the same few folders and mostly name programs
+that aren't there. So within one analysis (or one search for the installed applications), Analyze
+remembers which folders it found and which it didn't, and asks the file system about each place
+once. `Analysis::disk_questions` counts what it asked, and the tests limit that count, not the time.
+Only folders on the way to an item's own are remembered; a folder's contents are listed afresh for
+each rule. The folders can change meanwhile:
+
+- a folder reached through a remembered answer is checked again right before it is listed: still a
+  folder, with its real path unchanged, so neither it nor a folder above it became a link. If not,
+  everything remembered is dropped and the path is walked afresh;
+- a folder created after it was found missing is not seen until the next Analyze: it is left out of
+  the list, so nothing in it is cleaned.
+
+The list is no staler than before for the change engine, which checks every target again (below).
+
 The hand-over to the change engine is `Analysis::plan()`: a list of `Target`s, each once, in
 the order to apply them: files (delete, or empty with `truncate`), then folders deepest first
 (each removed only if empty by then), then registry values, then keys (with everything under

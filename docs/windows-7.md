@@ -56,6 +56,12 @@ faster. Less unused code is dropped then, so they import more than a full releas
 holds those imports too. To see what CI sees, build with `CARGO_PROFILE_RELEASE_LTO=off` and
 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`.
 
+CI checks the debug programs and the tests' programs too (`check --deep` on the target's `debug`
+folder: every program below it). They import more than the release programs: developer
+switches such as `--dump-icons` are only in debug builds, and a release build drops their code with
+its imports. They run in the Windows 7 test machines, so Windows 7 must have those functions as
+well.
+
 A function only newer Windows has is never imported: it is looked up when it is needed
 (`GetProcAddress`), with Windows 7's way beside it, as `win32.rs` does for packaged apps.
 
@@ -71,3 +77,9 @@ one target, so the fork's crate is compiled into every build (where it does what
 does), and CI's `windows-link` job checks that each pinned commit holds the published crate with
 that one change and nothing else (`tools/ci/check_windows_link.py`). An unpatched windows-link
 shows as a `combase.dll` import in the import check.
+
+The fork's branches that hold the pinned commits, `mdm-win7` (0.2.1) and `mdm-win7-0.101`
+(0.101.0), must never be rewritten or deleted. `Cargo.toml` names the commits, not the branches,
+but GitHub may remove a commit no branch holds any more, and then neither this project nor Mister
+Download Manager builds, their old versions included. A new version of the crate gets a new commit
+on top, or a branch of its own.
