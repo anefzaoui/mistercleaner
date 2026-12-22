@@ -598,7 +598,7 @@ pub fn show(
         None => true,
         Some(i) => ends
             .iter()
-            .find(|(id, _)| *id == list.rows[i])
+            .rfind(|(id, _)| *id == list.rows[i])
             .is_some_and(|(_, end)| o.x > *end),
     };
     if !eaten
@@ -627,9 +627,14 @@ pub fn show(
     if let Some(m) = &mut st.marquee {
         m.ends.extend(ends.iter().copied());
         if let Some(p) = st.dev_box.or_else(|| ui.input(|i| i.pointer.latest_pos())) {
+            // Let go: the box ends on the rows as last shown, without a scroll that would bring
+            // in a row whose content isn't known yet.
+            let let_go = st.dev_box.is_none() && !ui.input(|i| i.pointer.primary_down());
             let dt = ui.input(|i| i.stable_dt).min(0.1);
             let max_scroll = n.saturating_sub(page);
-            if p.y < g.rows.top() {
+            if let_go {
+                st.marquee_rest = 0.0;
+            } else if p.y < g.rows.top() {
                 st.marquee_rest -= 30.0 * dt;
             } else if p.y > g.rows.bottom() {
                 st.marquee_rest += 30.0 * dt;
@@ -645,17 +650,18 @@ pub fn show(
             let now = st.scroll as f32 + (p.y - g.rows.top()) / g.row_h;
             let (a, b) = (m.row.min(now), m.row.max(now));
             // Of the rows it spans, those whose own content it reaches from its left edge (as
-            // in Explorer, a box beside the names selects none); a row not yet seen is whole.
+            // in Explorer, a box beside the names selects none). A row not shown yet
+            // counts as whole while the box is dragged (the next frame knows), not once let go.
             let left = m.x.min(p.x);
+            // The rows can go while the box is dragged (a list filled anew): `n` again.
             let touched: Vec<usize> = if n == 0 || b < 0.0 || a >= n as f32 {
                 Vec::new()
             } else {
                 let (lo, hi) = (a.max(0.0) as usize, (b as usize).min(n - 1));
                 list.rows[lo..=hi]
                     .iter()
-            // The rows can go while the box is dragged (a list filled anew): `n` again.
                     .copied()
-                    .filter(|id| m.ends.get(id).is_none_or(|end| left <= *end))
+                    .filter(|id| m.ends.get(id).map_or(!let_go, |end| left <= *end))
                     .collect()
             };
             let at = (now.max(0.0) as usize).min(n.saturating_sub(1));
@@ -773,6 +779,9 @@ pub fn show(
             hovered: hovered == Some(idx),
             caret: caret_shown && focus_idx == Some(idx),
         };
+        // Shown, and all its own unless the page says where its content ends (the last told
+        // counts).
+        view.ends_at(ui, f32::INFINITY);
         paint(ui, &view);
     }
     if let Some(r) = marquee_rect {
@@ -1167,6 +1176,7 @@ fn edge(ui: &Ui, r: Rect, c: Color32) {
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
+/// A focus mark around `r`: a dotted rectangle, every other pixel of its edge.
 pub fn focus_mark(ui: &Ui, r: Rect, c: Color32) {
     let mut mesh = egui::Mesh::default();
     let mut dot =
@@ -1178,7 +1188,6 @@ pub fn focus_mark(ui: &Ui, r: Rect, c: Color32) {
         dot(x, b);
         x += 2.0;
     }
-/// A focus mark around `r`: a dotted rectangle, every other pixel of its edge.
     let mut y = t;
     while y <= b {
         dot(l, y);

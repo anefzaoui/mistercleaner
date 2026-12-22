@@ -1189,6 +1189,43 @@ fn a_box_dragged_past_the_bottom_scrolls_and_keeps_selecting() {
     assert_eq!(h.selected(), [0, 1, 2]);
 }
 
+/// Let go past the bottom at any moment of the scroll, the box has selected no row whose content
+/// it never reached: neither the one just scrolled in nor those further down.
+#[test]
+fn a_box_let_go_while_it_scrolls_selects_no_row_it_never_reached() {
+    for held in 0..8 {
+        let mut h = Harness::new(40);
+        h.ends = Some(60.0);
+        h.frame(vec![]);
+        // Beside the names all the way down.
+        let below = pos2(100.0, TOP + 10.0 * ROW_H + 40.0);
+        h.press(at_row(2, 0, 120.0), PointerButton::Primary, Modifiers::NONE);
+        h.frame(vec![Event::PointerMoved(below)]);
+        for _ in 0..held {
+            h.frame(vec![]);
+        }
+        h.release(below, PointerButton::Primary, Modifiers::NONE);
+        assert_eq!(h.selected(), [0; 0], "let go after {held} frames");
+    }
+}
+
+/// The rows can go while a box is dragged (Analyze started again): nothing is left to select.
+#[test]
+fn a_list_emptied_under_a_box_takes_the_drag_without_harm() {
+    let mut h = Harness::new(5);
+    h.frame(vec![]);
+    let from = at_row(8, 0, 60.0);
+    h.press(from, PointerButton::Primary, Modifiers::NONE);
+    h.frame(vec![Event::PointerMoved(at_row(3, 0, 60.0))]);
+    assert_eq!(h.selected(), [3, 4]);
+    h.rows.clear();
+    // Up past the top, from below: the box spans every row there was.
+    let above = pos2(60.0, 4.0);
+    h.frame(vec![Event::PointerMoved(above)]);
+    h.release(above, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(h.st.scroll, 0);
+}
+
 // ---- tips and Ctrl+A ---------------------------------------------------------------------------
 
 #[test]
