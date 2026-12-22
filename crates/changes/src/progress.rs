@@ -121,7 +121,7 @@ pub enum CancelledPoint {
     NotAsked,
     /// Windows was asked and made none (System Restore off, its daily limit, an error).
     NotMade,
-    /// Windows was still making it. It is finished whole, then removed, with nobody waiting;
+    /// Windows was still making it. Once it is whole, its removal is tried, with nobody waiting;
     /// where that can't be done, it stays, whole.
     BeingMade { sequence: Option<u64> },
     /// It was made before the Cancel was seen, and stays.
@@ -140,7 +140,7 @@ impl fmt::Display for CancelledPoint {
                 if let Some(n) = sequence {
                     write!(f, " (number {n})")?;
                 }
-                f.write_str("; it is removed once it is finished")
+                f.write_str("; Mister Cleaner tries to remove it once it is finished")
             }
             CancelledPoint::Made { sequence } => {
                 write!(

@@ -1003,6 +1003,8 @@ impl<S: System> Engine<S> {
                     // Any other error may have come after Windows began it.
                     point: match e.kind {
                         ErrorKind::Disabled | ErrorKind::Unsupported => CancelledPoint::NotMade,
+                        // Another point is in the way: Windows wasn't asked.
+                        ErrorKind::InUse => CancelledPoint::NotAsked,
                         _ => CancelledPoint::Unknown { sequence: None },
                     },
                 }

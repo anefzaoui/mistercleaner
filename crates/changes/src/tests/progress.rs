@@ -88,6 +88,44 @@ fn a_cancel_as_the_point_is_made_still_changes_nothing() {
     assert_eq!(env.fake.task(r"\T"), Some(true));
 }
 
+/// Cancel pressed while the person is asked whether to go on without a restore point: a yes that
+/// follows changes nothing.
+#[test]
+fn a_cancel_while_the_question_is_open_outweighs_a_yes() {
+    let env = Env::new();
+    env.fake.put_task(r"\T", true);
+    env.fake.fail(
+        Op::RestorePoint,
+        0,
+        SysError::new(ErrorKind::Other, "it failed"),
+    );
+    let mut engine = env.open();
+    let preview = engine.preview("Test", vec![task()]);
+    let progress = RunProgress::new();
+    let mut asked = 0;
+    let report = engine
+        .run_with_progress(
+            &preview,
+            &mut |_: &SysError| -> bool {
+                asked += 1;
+                assert!(progress.can_cancel() && progress.cancel());
+                true
+            },
+            &progress,
+        )
+        .expect("runs");
+    assert_eq!(asked, 1);
+    assert_eq!(report.outcome, Outcome::Cancelled);
+    assert!(report.done.is_empty() && report.skipped.is_empty());
+    assert!(env.fake.ops().is_empty(), "{:?}", env.fake.ops());
+    assert_eq!(env.fake.task(r"\T"), Some(true));
+    drop(engine);
+    let engine = env.open();
+    let batch = engine.batch(report.batch.unwrap()).expect("journalled");
+    assert_eq!(batch.end, Some(End::Cancelled));
+    assert!(batch.steps.is_empty());
+}
+
 /// A restore point that failed for its own reasons as the batch was cancelled: nobody is asked
 /// whether to go on, and nothing is changed.
 #[test]
@@ -95,6 +133,8 @@ fn a_cancel_beside_a_failure_asks_nobody() {
     // System Restore off: none was made. Another error may have come once one was begun.
     for (kind, point) in [
         (ErrorKind::Disabled, CancelledPoint::NotMade),
+        // An earlier point in the way: Windows wasn't asked.
+        (ErrorKind::InUse, CancelledPoint::NotAsked),
         (ErrorKind::Other, CancelledPoint::Unknown { sequence: None }),
     ] {
         let env = Env::new();
@@ -178,7 +218,8 @@ fn what_became_of_a_point_is_said_in_words() {
     );
     assert_eq!(
         said(CancelledPoint::BeingMade { sequence: Some(7) }),
-        "Windows was still making the restore point (number 7); it is removed once it is finished"
+        "Windows was still making the restore point (number 7); Mister Cleaner tries to remove it \
+         once it is finished"
     );
     assert_eq!(
         said(CancelledPoint::Made { sequence: 7 }),
