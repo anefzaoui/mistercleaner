@@ -102,12 +102,14 @@ fn windows_of(id: u32) -> Vec<HWND> {
 /// procedures, which then only note it. Windows' own on the thread (input methods, COM) stay.
 pub fn destroy_left_windows() {
     // SAFETY: the program's own module, which stays loaded.
-    let own = unsafe { GetModuleHandleW(std::ptr::null()) } as isize;
+    let own = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
     for hwnd in windows_of(super::thread_id()) {
         // SAFETY: this thread's own windows; one that went with another makes both calls fail
         // harmlessly.
+        // GetWindowLongPtrW is GetWindowLongW on 32-bit Windows, as wide as a handle there: hence
+        // the cast.
         unsafe {
-            if GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) == own {
+            if GetWindowLongPtrW(hwnd, GWLP_HINSTANCE) as usize == own {
                 DestroyWindow(hwnd);
             }
         }
