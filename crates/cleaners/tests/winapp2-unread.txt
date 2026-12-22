@@ -3303,16 +3303,6 @@ YouTubeByClick
 Z-VSScopy
 ZX32 ZX Spectrum Emulator
 Zemana AntiMalware
-Zen Autocomplete History
-Zen Autofill Data
-Zen Bookmark Backups
-Zen Bookmark Favicons
-Zen Caches
-Zen Privacy Sandbox
-Zen Saved Usernames & Passwords
-Zen Synced Tabs
-Zen Web Browsing Session Backups
-Zen Website Permissions
 Zend Studio
 ZoneAlarm Internet
 ZoneIDTrimmer

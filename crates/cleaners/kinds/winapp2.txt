@@ -781,3 +781,16 @@ Floorp Saved Usernames & Passwords = loses: Every password saved in the browser 
 Floorp Website Permissions = loses: The permissions and the zoom you chose for each website go.
 Floorp Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
 Floorp Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
+
+# Zen: the same files as Firefox, in its own profile.
+[winapp2]
+Zen Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Zen Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Zen Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Zen Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Zen Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Zen Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Zen Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Zen Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Zen Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Zen Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.

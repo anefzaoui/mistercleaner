@@ -978,10 +978,20 @@ b8f792ef4415afaf winapp2/Wire
 136f0d48d9d444a6 winapp2/Yandex Web Browsing Cookies
 745fd3d9b3bab065 winapp2/Yandex Web Browsing Session
 14c633082375412b winapp2/Yandex Web Storage
+b02726916b4ac5c1 winapp2/Zen Autocomplete History
+7134b98fab771270 winapp2/Zen Autofill Data
+eddb0a85e03569b4 winapp2/Zen Bookmark Backups
+1fc450b4d8147c0a winapp2/Zen Bookmark Favicons
+a4ba2012d46b02ce winapp2/Zen Caches
+82bcbe0bbf537a79 winapp2/Zen Privacy Sandbox
+0483a1995edd4c60 winapp2/Zen Saved Usernames & Passwords
+463f9fd5c5a81165 winapp2/Zen Synced Tabs
 ef28ef61c1415b59 winapp2/Zen Telemetry
 5d63c1c9bb692386 winapp2/Zen Web Browsing Cookies
 fda7cb57c7ae1368 winapp2/Zen Web Browsing Session
+d60902d64c246bd4 winapp2/Zen Web Browsing Session Backups
 5473f7cbfdf73af0 winapp2/Zen Web Storage
+4f08b5adfa52a75e winapp2/Zen Website Permissions
 c085572a1c103ff8 winapp2/ZipGenius
 3cf524ed00bbc97d winapp2/Zoom
 7903163eb800c22e winapp2/eM Client
