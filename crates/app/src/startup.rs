@@ -575,6 +575,38 @@ mod tests {
         assert!(!own.join("settings.json").exists(), "nothing picked here");
     }
 
+    /// Normal, as administrator, normal again (#177): the person's options are in use each time, and
+    /// their folder is still theirs to write in, with nothing to tell them. (The real rules:
+    /// [`an_elevated_start_uses_the_options_of_a_normal_one`].)
+    #[cfg(windows)]
+    #[test]
+    fn a_normal_start_after_one_as_administrator_is_as_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("profile");
+        let theirs = profile.join(r"AppData\Roaming").join(mcl_ipc::FOLDER);
+        std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+        let start = |rules: &str| {
+            let env = [
+                ("MCL_PROFILE_DIR", &*profile),
+                (MADE_UP, std::path::Path::new(rules)),
+            ];
+            start_with_settings(tmp.path(), &env)
+        };
+        let said = start("1");
+        assert!(said.contains("@@THEME:None"), "{said}");
+        std::fs::write(theirs.join("settings.json"), SAVED).unwrap();
+        for rules in ["1", ELEVATED, "1"] {
+            let said = start(rules);
+            assert!(said.contains("@@THEME:Some(Dark)"), "{rules}: {said}");
+            assert!(said.contains(r#"@@SECTION:Some("registry")"#), "{said}");
+            assert_eq!(said.contains("@@BAR:"), rules == ELEVATED, "{said}");
+            let left = std::fs::read_to_string(theirs.join("settings.json"));
+            assert_eq!(left.unwrap(), SAVED);
+        }
+        let folders = std::fs::read_dir(theirs.parent().unwrap()).unwrap();
+        assert_eq!(folders.count(), 1, "none set aside or made beside it");
+    }
+
     /// A start as administrator that can't have its place: no other is used, not the person's
     /// folder nor the temporary one, their options are, and the bar says it.
     #[cfg(windows)]
@@ -704,6 +736,13 @@ mod tests {
             assert_eq!(std::fs::read_dir(&roaming).unwrap().count(), 1);
             if elevated {
                 assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1);
+                // A normal start goes on as before: its folder is the account's to write in, not
+                // one of the Administrators' in its place.
+                crate::win32::as_unelevated(|| {
+                    std::fs::write(data.join("settings.json"), SAVED).expect("theirs to save in");
+                    std::fs::write(data.join("instance.lock"), "").expect("theirs to lock");
+                    std::fs::remove_file(data.join("instance.lock")).unwrap();
+                });
                 let log = own.join(r"logs\mcl.log");
                 assert!(log.is_file());
                 crate::win32::as_unelevated(|| {
