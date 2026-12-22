@@ -12,6 +12,10 @@
 //!   saved over: the store says so and refuses to write.
 //! - **Versions:** each file says its format (`version`); an older one is brought up to date by
 //!   [`Document::migrate`] as it is read, and a newer one's number is kept.
+//! - **A file that isn't damaged but doesn't fit** (a newer version's, or one a migration left in
+//!   a wrong shape) stays as it is, with its backups: the keys that fit are used, the store is
+//!   read-only for the run, and the report says why ([`Source::Partly`], [`Unfit::notice`]).
+//!   Changing a key's type or meaning is what makes such a file: the rule is on [`Settings`].
 //! - **Unknown keys are kept** ([`Settings::extra`]): a newer Mister Cleaner's settings survive a
 //!   save by an older one.
 //! - **Writes happen on a thread of their own**, settled and coalesced: the Options pages apply
@@ -19,14 +23,17 @@
 //!   the newest once changes have settled ([`Timing`]). The bytes last written are kept in memory,
 //!   so the file isn't read again before it is replaced.
 //!
-//! The store takes the data folder as a parameter (`mcl-ipc` finds it). One store per file per
-//! process: two stores on the same file would each keep their own last bytes and backups.
+//! The store takes the data folder as a parameter (`mcl-ipc` finds it). **One store per file
+//! is assumed**, in all of Mister Cleaner's processes together: each store keeps its own last bytes
+//! and never looks whether another one wrote the file since, so with two the last save wins and the
+//! other's changes are lost. Nothing here checks it. Single instance is what holds it
+//! ([#7](https://github.com/anefzaoui/mistercleaner/issues/7)): only the running copy opens the
+//! store, never a second launch or a helper process, and a copy that runs without single instance
+//! must not save.
 //!
 //! Still to come: sweeping the staging files a killed write leaves (`.settings.json.<pid>-<n>.
 //! craft_tmp`) at start, and keeping every cleaner off Mister Cleaner's own files
-//! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)); a newer version's file, or one a
-//! migration damaged, never falling back to the defaults
-//! ([#49](https://github.com/anefzaoui/mistercleaner/issues/49)).
+//! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)).
 
 mod file;
 mod saver;
@@ -58,9 +65,11 @@ pub trait Document:
     const VERSION: u32;
 
     /// Bring the object of a file written in format `from` (lower than [`Document::VERSION`]; 0
-    /// when the file says none) up to date, before it is read into the type: rename keys, change
-    /// their shape, replace an old default nobody chose. Keys it leaves alone are read as they
-    /// are; one the type doesn't know is kept as it came (the type's `extra`).
+    /// when the file says none) up to date, before it is read into the type: fill a new key
+    /// from an old one, replace an old default nobody chose. Never change a key's type or meaning
+    /// in place ([`Settings`] says why): an older version may read the file again. Keys it leaves
+    /// alone are read as they are; one the type doesn't know is kept as it came (the type's
+    /// `extra`).
     fn migrate(json: &mut Object, from: u32) {
         let _ = (json, from);
     }
