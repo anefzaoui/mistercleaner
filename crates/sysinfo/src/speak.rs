@@ -90,3 +90,21 @@ pub fn chip(c: &Chip, copies_hide: bool) -> Spoken {
     }
     spoken(c.copy_text(), about)
 }
+
+/// A cell in row `r` (of `rows`) and column `c`, after its column's title: its text, or why it
+/// has none.
+pub fn cell(t: &Table, r: usize, c: usize, copies_hide: bool) -> Spoken {
+    let title = t.columns.get(c).map_or("", |c| c.title.as_str());
+    let why = t.missing(r, c);
+    let text = t.rows.get(r).and_then(|row| row.get(c));
+    let text = text.map_or("", String::as_str);
+    let mut about = Vec::new();
+    if why.is_none() && t.is_private(r, c) && copies_hide {
+        about.push(LEFT_OUT.to_string());
+    }
+    // A reason is a sentence of its own on hover; here it goes on.
+    let text = why
+        .as_deref()
+        .map_or(text, |w| w.strip_suffix('.').unwrap_or(w));
+    spoken(pair(title, text), about)
+}
