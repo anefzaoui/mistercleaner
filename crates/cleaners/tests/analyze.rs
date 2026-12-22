@@ -7,9 +7,37 @@ use std::time::Duration;
 
 use mcl_cleaners::sources::Source;
 use mcl_cleaners::{
-    Env, Item, Limits, MemoryRegistry, NoRegistry, Options, Progress, RegKey, Rule, Stopped,
-    Target, analyze, cleanerml, detect_all, detected, detected_paths, real_path, winapp2,
+    Analysis, Env, HardLinks, Item, Limits, Links, MemoryRegistry, NoRegistry, Options, OwnFolders,
+    Progress, RegKey, RegistryView, Rule, Stopped, Target, ValueText, cleanerml, detect_all,
+    detected, detected_paths, real_path, winapp2,
 };
+
+/// No file here has a second name (tests/own.rs has the ones that do).
+struct OneName;
+
+impl HardLinks for OneName {
+    fn of(&self, _: &Path) -> Links {
+        Links::One
+    }
+}
+
+/// Analyze with `own` as Mister Cleaner's own folder.
+fn analyze_beside(
+    own: &Path,
+    items: &[&Item],
+    env: &Env,
+    registry: &dyn RegistryView,
+    options: &Options,
+) -> Analysis {
+    let own = OwnFolders::new(own, None, [], std::sync::Arc::new(OneName)).unwrap();
+    mcl_cleaners::analyze(items, env, registry, &own, options).unwrap()
+}
+
+/// Analyze with Mister Cleaner's own folder somewhere no item here looks.
+fn analyze(items: &[&Item], env: &Env, registry: &dyn RegistryView, options: &Options) -> Analysis {
+    let elsewhere = std::env::temp_dir().join("Mister Cleaner tests, not made");
+    analyze_beside(&elsewhere, items, env, registry, options)
+}
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -148,7 +176,7 @@ fn finds_exactly_the_fixture_files_and_sizes() {
         ]
     );
     // The hand-over: files first, folders deepest first, then the registry.
-    let plan = a.plan();
+    let plan = a.plan(&reg).unwrap().targets;
     assert_eq!(plan.len(), 9);
     assert!(matches!(plan[4], Target::File { .. }));
     assert_eq!(
@@ -335,11 +363,9 @@ fn never_touches_protected_folders() {
     let f = Fixture::new();
     app_tree(&f);
     let item = winapp2_item(APP);
-    let options = Options {
-        protected: vec![f.root.join(r"Local\App\Cache\sub")],
-        ..Options::default()
-    };
-    let a = analyze(&[&item], &f.env, &NoRegistry, &options);
+    let options = Options::default();
+    let own = f.root.join(r"Local\App\Cache\sub");
+    let a = analyze_beside(&own, &[&item], &f.env, &NoRegistry, &options);
     let report = &a.items[0];
     assert!(
         !report.targets.iter().any(|t| matches!(t,
@@ -351,11 +377,8 @@ fn never_touches_protected_folders() {
     assert_eq!(report.skipped.protected, 2);
     assert_eq!(report.bytes, 25);
     // A protected folder that is the item's own folder: nothing in it.
-    let options = Options {
-        protected: vec![f.root.join("Local")],
-        ..Options::default()
-    };
-    let a = analyze(&[&item], &f.env, &NoRegistry, &options);
+    let own = f.root.join("Local");
+    let a = analyze_beside(&own, &[&item], &f.env, &NoRegistry, &options);
     assert!(a.items[0].targets.is_empty());
 }
 
@@ -582,7 +605,7 @@ fn each_file_counts_once_across_items() {
     assert_eq!(a.items[1].bytes, 0);
     assert_eq!(a.items[1].files, 1);
     assert_eq!(a.bytes(), 10);
-    assert_eq!(a.plan().len(), 1);
+    assert_eq!(a.plan(&NoRegistry).unwrap().targets.len(), 1);
 }
 
 #[test]
@@ -650,7 +673,7 @@ fn every_vendored_item_on_an_empty_profile() {
     let items: Vec<&Item> = defs.items.iter().collect();
     let a = analyze(&items, &env, &NoRegistry, &Options::default());
     assert_eq!(a.stopped, None);
-    assert_eq!(a.plan().len(), 0);
+    assert_eq!(a.plan(&NoRegistry).unwrap().targets.len(), 0);
     // What it costs, counted instead of timed. The definitions' thousands of file rules start from
     // the same few folders and mostly name a program that isn't there. Asking about each place
     // once is far less than one question for each rule; walking down from the drive again for
@@ -671,7 +694,10 @@ fn every_vendored_item_on_an_empty_profile() {
 
     // With every registry key and value present, the whole-key deletes Analyze refuses.
     struct Everything;
-    impl mcl_cleaners::RegistryView for Everything {
+    impl RegistryView for Everything {
+        fn value_text(&self, _: &RegKey, _: &str) -> ValueText {
+            ValueText::NoText
+        }
         fn key_exists(&self, _: &RegKey) -> bool {
             true
         }
@@ -716,7 +742,7 @@ fn a_registry_exclusion_inside_a_key_keeps_the_key() {
         reg.add_key(&RegKey::parse(&format!(r"{shell}\{k}")).unwrap());
     }
     let a = analyze(&[item], &f.env, &reg, &Options::default());
-    let plan = a.plan();
+    let plan = a.plan(&reg).unwrap().targets;
     let keys: Vec<String> = plan
         .iter()
         .filter_map(|t| match t {
@@ -806,15 +832,8 @@ fn protected_folders_hold_under_every_spelling() {
         ))
     };
     let listed = |item: &Item, protected: PathBuf| {
-        let a = analyze(
-            &[item],
-            &f.env,
-            &NoRegistry,
-            &Options {
-                protected: vec![protected],
-                ..Options::default()
-            },
-        );
+        let options = Options::default();
+        let a = analyze_beside(&protected, &[item], &f.env, &NoRegistry, &options);
         (a.items[0].targets.len(), a.items[0].unresolved.clone())
     };
 
@@ -954,13 +973,11 @@ fn items_together_find_what_each_finds_alone() {
         .collect();
     // Twice over, so every item also runs with everything remembered.
     let items: Vec<&Item> = one.iter().chain(&one).collect();
-    let options = Options {
-        protected: vec![f.root.join(r"Local\Own")],
-        ..Options::default()
-    };
-    let together = analyze(&items, &f.env, &NoRegistry, &options);
+    let options = Options::default();
+    let own = f.root.join(r"Local\Own");
+    let together = analyze_beside(&own, &items, &f.env, &NoRegistry, &options);
     for (n, (item, report)) in items.iter().zip(&together.items).enumerate() {
-        let alone = analyze(&[item], &f.env, &NoRegistry, &options);
+        let alone = analyze_beside(&own, &[item], &f.env, &NoRegistry, &options);
         let key = keys[n % keys.len()];
         assert_eq!(report.targets, alone.items[0].targets, "{n}: {key}");
         assert_eq!(report.skipped, alone.items[0].skipped, "{n}: {key}");
@@ -977,7 +994,10 @@ struct Meanwhile<F: Fn()> {
 }
 
 #[cfg(windows)]
-impl<F: Fn()> mcl_cleaners::RegistryView for Meanwhile<F> {
+impl<F: Fn()> RegistryView for Meanwhile<F> {
+    fn value_text(&self, _: &RegKey, _: &str) -> ValueText {
+        ValueText::NoText
+    }
     fn key_exists(&self, _: &RegKey) -> bool {
         if !self.done.replace(true) {
             (self.change)();
@@ -991,7 +1011,7 @@ impl<F: Fn()> mcl_cleaners::RegistryView for Meanwhile<F> {
 
 /// Analyzes `key`, lets `change` happen, then analyzes `key` again in the same run.
 #[cfg(windows)]
-fn around(f: &Fixture, key: &str, change: impl Fn()) -> mcl_cleaners::Analysis {
+fn around(f: &Fixture, key: &str, change: impl Fn()) -> Analysis {
     let files = winapp2_item(&format!("[Key *]\nLangSecRef=3021\nFileKey1={key}\n"));
     let between = winapp2_item("[Reg *]\nLangSecRef=3021\nRegKey1=HKCU\\Software\\Vendor\\App\n");
     let registry = Meanwhile {
