@@ -127,6 +127,12 @@ fn read(path: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// Whether a report waits that wasn't offered yet, for a copy that can't mark it as offered.
+pub fn waits(crashes: &Path) -> bool {
+    let seen = offered(crashes);
+    reports_in(crashes).iter().any(|n| !seen.contains(n))
+}
+
 /// The newest report not offered yet, and how many more wait besides it; every report there
 /// is marked offered now, so each is offered once (the list keeps only reports still there).
 pub fn take_offer(crashes: &Path) -> Option<(Report, usize)> {
@@ -906,11 +912,13 @@ mod tests {
         write("2026-12-17_09-50-00-freeze.txt.part", "half written");
         write("notes.txt", "not a report");
         std::fs::write(dir.join("2026-12-17_09-41-07-panic.dmp"), b"MDMP").unwrap();
+        assert!(waits(dir));
         let (r, more) = take_offer(dir).expect("a report");
         assert_eq!(r.description, "newest");
         // The older one is said to be in the folder, and offered with it: not again.
         assert_eq!(more, 1);
         assert!(take_offer(dir).is_none(), "a report offered twice");
+        assert!(!waits(dir));
         // A new one after that is offered; the list keeps only reports still there.
         std::fs::remove_file(dir.join("2026-12-16_08-00-00-crash.txt")).unwrap();
         write("2026-12-18_10-00-00-exit.txt", "next day");

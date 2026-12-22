@@ -266,15 +266,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         log,
         sweep: _sweep,
     } = startup::begin(instance.alone());
-    let mut prefs = prefs::Prefs::open(&instance);
-    if let Some(text) = startup::note_to_show() {
-        prefs.bar.put(notice::Notice {
-            about: notice::About::DataFolder,
-            text,
-            hint: None,
-            act: None,
-        });
-    }
+    let mut prefs = startup::options(&instance);
     prefs.demo();
     prefs.save_at_session_end();
     // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
@@ -312,7 +304,7 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
         dithering: false,
         ..Default::default()
     };
-    let for_window = inbox.clone();
+    let (for_window, running) = (inbox.clone(), &instance);
     let make = move |up: nowindow::Up| {
         let create: eframe::AppCreator<'_> = Box::new(move |cc| {
             #[cfg(windows)]
@@ -323,9 +315,9 @@ fn app() -> (Result<(), nowindow::NoWindow>, Option<instance::Instance>) {
             let inbox = for_window.take().ok_or("the window was made twice")?;
             inbox.window_is(&cc.egui_ctx);
             // Asked for only now: a report counts as offered once it is taken.
-            let report = data.as_deref().and_then(report_to_offer);
+            let (report, crashed) = crash_report(running, data.as_deref());
             // Asked for on the command line, else where the person last went (not after a crash).
-            let last = prefs.section(report.is_some());
+            let last = prefs.section(crashed);
             let mut app = app::App::new(asked.or(last), choice);
             app.crash_report = report;
             prefs.window_is(&cc.egui_ctx);
@@ -373,6 +365,24 @@ fn show_message(title: &str, text: &str) -> Option<win32::message::MessageBox> {
     win32::message::open(title, text)
         .inspect_err(|e| tracing::error!("the message can't be shown ({e})"))
         .ok()
+}
+
+/// The crash report this start offers, and whether one waits (the last section isn't reopened
+/// then). A copy that couldn't mark a report as offered leaves it to one that can.
+fn crash_report(
+    instance: &instance::Instance,
+    data: Option<&std::path::Path>,
+) -> (Option<crashui::Offer>, bool) {
+    let Some(data) = data else {
+        return (None, false);
+    };
+    if instance.denied() {
+        let waits = crashui::waits(&mcl_crash::report::crashes_dir(data));
+        return (None, waits);
+    }
+    let report = report_to_offer(data);
+    let crashed = report.is_some();
+    (report, crashed)
 }
 
 /// The report a crash, a freeze or an unexplained exit left in the data folder `data`, not
