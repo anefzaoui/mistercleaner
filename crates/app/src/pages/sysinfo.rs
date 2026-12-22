@@ -33,6 +33,8 @@ use mcl_sysinfo::Page;
 use mcl_sysinfo::board::{self, BoardFacts};
 use mcl_sysinfo::cpu::{self, CpuFacts};
 use mcl_sysinfo::live::Live;
+use mcl_sysinfo::network::Snapshot;
+use mcl_sysinfo::network_page;
 use mcl_sysinfo::os::{self, OsFacts, OsSlow, WmiError};
 use mcl_sysinfo::os_more::UpdateTimes;
 use mcl_sysinfo::ram::{self, RamFacts};
@@ -65,7 +67,9 @@ pub struct State {
     os_updates: Once<Result<UpdateTimes, WmiError>, 1>,
     ram: Once<RamFacts>,
     board: Once<BoardFacts>,
-    once_in_pages: [u8; 5],
+    /// The Network page's first read, shown until the live samples bring newer ones.
+    network: Once<Snapshot>,
+    once_in_pages: [u8; 6],
     drawn: Option<Instant>,
     pub view: facts::View,
 }
@@ -90,6 +94,8 @@ struct LiveShared {
     running: AtomicBool,
     /// How many times the reader panicked.
     failures: AtomicU32,
+    /// The Network page is on screen: its facts are sampled too.
+    network: AtomicBool,
 }
 
 impl Default for LiveShared {
@@ -99,6 +105,7 @@ impl Default for LiveShared {
             seen: Mutex::new(Instant::now()),
             running: AtomicBool::new(false),
             failures: AtomicU32::new(0),
+            network: AtomicBool::new(false),
         }
     }
 }
@@ -112,20 +119,20 @@ impl Drop for Running {
     }
 }
 
-/// Makes the live values' reader, on the thread that uses it (its handles stay there).
-type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
+/// Makes the live values' reader, which is told whether it may ask the drives, on the thread that uses it (its handles stay there).
+type MakeReader = fn() -> Box<dyn FnMut(bool) -> Live>;
 
 /// This PC's reader.
-fn live_reader() -> Box<dyn FnMut() -> Live> {
+fn live_reader() -> Box<dyn FnMut(bool) -> Live> {
     #[cfg(windows)]
     {
         let mut r = crate::win32::LiveReader::new();
-        Box::new(move || r.sample())
+        Box::new(move |drives| r.sample(drives))
     }
     #[cfg(not(windows))]
     {
         // Mister Cleaner reads Windows only.
-        Box::new(Live::default)
+        Box::new(|_| Live::default())
     }
 }
 
@@ -195,6 +202,14 @@ impl Sampler {
         }
     }
 
+    /// Drops the network's facts from the latest sample, as a new sample without them.
+    fn forget_network(&self) {
+        let mut l = self.shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+        if l.1.as_mut().is_some_and(|l| l.network.take().is_some()) {
+            l.0 += 1;
+        }
+    }
+
     /// The latest sample and its number.
     fn latest(&self) -> (u64, Option<Live>) {
         self.shared
@@ -208,6 +223,9 @@ impl Sampler {
 /// Samples about once a second, until System Info hasn't been drawn for [`STOP_AFTER`].
 fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
     let mut sample = make();
+    let mut network = readers::NetworkReader::default();
+    // The drives as last read: the Network page asks none of them.
+    let mut volumes = Vec::new();
     loop {
         let idle = shared
             .seen
@@ -217,7 +235,14 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
         if idle > STOP_AFTER {
             return;
         }
-        let now = sample();
+        let on_network = shared.network.load(Ordering::Acquire);
+        let mut now = sample(!on_network);
+        if on_network {
+            now.network = Some(Arc::new(network.sample()));
+            now.volumes.clone_from(&volumes);
+        } else {
+            volumes.clone_from(&now.volumes);
+        }
         {
             let mut l = shared.latest.lock().unwrap_or_else(|e| e.into_inner());
             l.0 += 1;
@@ -429,6 +454,31 @@ mod readers {
     pub fn board() -> BoardFacts {
         board::read(&crate::win32::BoardWin)
     }
+
+    pub fn network() -> Snapshot {
+        NetworkReader::default().sample()
+    }
+
+    /// The Network page's reader, which keeps what the rates and the last minute need.
+    pub struct NetworkReader {
+        reader: mcl_sysinfo::network::Reader<crate::win32::network::NetWin>,
+        since: Instant,
+    }
+
+    impl Default for NetworkReader {
+        fn default() -> Self {
+            NetworkReader {
+                reader: mcl_sysinfo::network::Reader::new(Default::default()),
+                since: Instant::now(),
+            }
+        }
+    }
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            self.reader.sample(self.since.elapsed())
+        }
+    }
 }
 
 /// Mister Cleaner reads Windows only: elsewhere the pages say the facts couldn't be read.
@@ -454,6 +504,19 @@ mod readers {
 
     pub fn board() -> BoardFacts {
         panic!("System Info reads Windows only")
+    }
+
+    pub fn network() -> Snapshot {
+        panic!("System Info reads Windows only")
+    }
+
+    #[derive(Default)]
+    pub struct NetworkReader;
+
+    impl NetworkReader {
+        pub fn sample(&mut self) -> Snapshot {
+            network()
+        }
     }
 }
 
@@ -524,10 +587,14 @@ impl State {
 
     /// Category `id`'s page, from what has been read so far.
     fn page(&mut self, ctx: &egui::Context, id: &str) -> Arc<Page> {
-        self.start(ctx);
-        self.live.seen(ctx);
+        let network = id == "network";
+        // What the other pages show, which the Network page doesn't.
+        if !network {
+            self.start(ctx);
+        }
         // A new visit (System Info wasn't drawn for a while): its one-time facts are read again.
-        if self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER) {
+        let new_visit = self.drawn.is_some_and(|t| t.elapsed() > STOP_AFTER);
+        if new_visit {
             self.os.forget(READ_LIMIT);
             self.os_slow.forget(WMI_LIMIT);
             self.os_updates.forget(UPDATES_LIMIT);
@@ -535,6 +602,14 @@ impl State {
             self.board.forget(READ_LIMIT);
         }
         self.drawn = Some(Instant::now());
+        let was = self.live.shared.network.swap(network, Ordering::AcqRel);
+        // Coming to the Network page: what an earlier look at it left isn't true any more.
+        if network && (new_visit || !was) {
+            self.network.forget(READ_LIMIT);
+            self.live.forget_network();
+        }
+        // After the page is known, so a thread started now already reads for it.
+        self.live.seen(ctx);
         match id {
             "os" => {
                 self.os.start(ctx, "operating system", readers::os);
@@ -545,14 +620,16 @@ impl State {
             }
             "ram" => self.ram.start(ctx, "memory", readers::ram),
             "motherboard" => self.board.start(ctx, "motherboard", readers::board),
+            "network" => self.network.start(ctx, "network", readers::network),
             _ => {}
         }
-        let (os_now, slow_now, updates_now, ram_now, board_now) = (
+        let (os_now, slow_now, updates_now, ram_now, board_now, network_now) = (
             self.os.now(),
             self.os_slow.now(),
             self.os_updates.now(),
             self.ram.now(),
             self.board.now(),
+            self.network.now(),
         );
         let stamps = [
             os_now.stamp(READ_LIMIT),
@@ -560,6 +637,7 @@ impl State {
             updates_now.stamp(UPDATES_LIMIT),
             ram_now.stamp(READ_LIMIT),
             board_now.stamp(READ_LIMIT),
+            network_now.stamp(READ_LIMIT),
         ];
         if stamps != self.once_in_pages {
             self.pages.clear();
@@ -601,6 +679,7 @@ impl State {
                     ),
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
                     "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
+                    "network" => network_page::page(network_now.got(READ_LIMIT), live.as_ref()),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
             })
@@ -608,18 +687,20 @@ impl State {
     }
 }
 
-/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM and
-/// Motherboard facts as their pages do, with two live samples a second apart, and writes each
-/// page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
-/// `motherboard.txt`). For checking the readers on a Windows with no screen to look at.
+/// `--dump-sysinfo <folder>` (debug and `dev` builds): reads the Operating System, RAM,
+/// Motherboard and Network facts as their pages do, with two live samples a second apart, and
+/// writes each page as "Copy page" gives it, identifying details hidden (`os.txt`, `ram.txt`,
+/// `motherboard.txt`, `network.txt`). For checking the readers on a Windows with no screen to
+/// look at.
 #[cfg(windows)]
 pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     crate::win32::quiet_thread_errors();
     let mut reader = crate::win32::LiveReader::new();
-    let _ = reader.sample();
+    let _ = reader.sample(true);
     std::thread::sleep(SAMPLE_EVERY);
-    let live = reader.sample();
+    let live = reader.sample(true);
+    let network = readers::network();
     let (quick, slow, updates) = (readers::os(), readers::os_slow(), readers::os_updates());
     let (mem, board) = (readers::ram(), readers::board());
     let pages = [
@@ -631,6 +712,7 @@ pub fn dump(dir: &std::path::Path) -> std::io::Result<()> {
         ),
         ram::page(Got::Read(&mem), Some(&live)),
         board::page(&board),
+        network_page::page(Got::Read(&network), None),
     ];
     for p in pages {
         let text = mcl_sysinfo::copy::page_text(&p, true);
@@ -720,8 +802,8 @@ mod tests {
     static CAUGHT: AtomicBool = AtomicBool::new(false);
 
     /// A reader whose first sample panics, then gives an uptime of 7 s.
-    fn panics_once() -> Box<dyn FnMut() -> Live> {
-        Box::new(|| {
+    fn panics_once() -> Box<dyn FnMut(bool) -> Live> {
+        Box::new(|_| {
             if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
                 CAUGHT.store(crate::caught::catching(), Ordering::SeqCst);
                 panic!("sysinfo test: the live reader fails on purpose");
@@ -733,8 +815,8 @@ mod tests {
         })
     }
 
-    fn quiet() -> Box<dyn FnMut() -> Live> {
-        Box::new(Live::default)
+    fn quiet() -> Box<dyn FnMut(bool) -> Live> {
+        Box::new(|_| Live::default())
     }
 
     /// A live reader that panics is caught (so the crash reports log it and report nothing),
@@ -762,11 +844,153 @@ mod tests {
         unseen(&s);
     }
 
+    /// System Info with nothing of its own read yet and quiet live values.
+    #[cfg(windows)]
+    fn quiet_state() -> State {
+        State {
+            basics: Some(Basics::default()),
+            cpu_started: true,
+            live: Sampler {
+                shared: Arc::default(),
+                make: quiet,
+            },
+            ..State::default()
+        }
+    }
+
+    /// Draws page `id` until a new live sample does or doesn't carry the network's facts.
+    #[cfg(windows)]
+    fn draw_until_sampled(st: &mut State, ctx: &egui::Context, id: &str, network: bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        let from = st.live.latest().0;
+        loop {
+            st.page(ctx, id);
+            let (n, l) = st.live.latest();
+            // The one under way when the page changed may still be the last page's.
+            if n > from + 1 && l.is_some_and(|l| l.network.is_some() == network) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "{id}: no sample with network = {network}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The network's facts are sampled while its page is drawn, and only then.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_is_sampled_only_while_its_page_shows() {
+        let ctx = egui::Context::default();
+        let mut st = quiet_state();
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        draw_until_sampled(&mut st, &ctx, "ram", false);
+        unseen(&st.live);
+    }
+
+    /// The Network page opens no drive, not even as the first page seen: one that is failing or
+    /// asleep is left alone. Nor does it start what only the other pages show. The Summary's
+    /// drives are read as before, and stay in the samples made meanwhile.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_asks_no_drive() {
+        static DRIVES: AtomicU32 = AtomicU32::new(0);
+        fn counts() -> Box<dyn FnMut(bool) -> Live> {
+            Box::new(|drives| {
+                let mut l = Live::default();
+                if drives {
+                    DRIVES.fetch_add(1, Ordering::SeqCst);
+                    l.volumes.push(mcl_sysinfo::live::Volume {
+                        letter: "X:".into(),
+                        kind: mcl_sysinfo::live::DriveKind::Fixed,
+                        label: String::new(),
+                        file_system: String::new(),
+                        total: 2,
+                        free: 1,
+                    });
+                }
+                l
+            })
+        }
+        let ctx = egui::Context::default();
+        let mut st = State {
+            live: Sampler {
+                shared: Arc::default(),
+                make: counts,
+            },
+            ..State::default()
+        };
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), 0, "drives asked");
+        assert!(st.basics.is_none() && !st.cpu_started);
+
+        st.basics = Some(Basics::default());
+        st.cpu_started = true;
+        draw_until_sampled(&mut st, &ctx, "summary", false);
+        assert!(DRIVES.load(Ordering::SeqCst) > 0);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        let asked = DRIVES.load(Ordering::SeqCst);
+        draw_until_sampled(&mut st, &ctx, "network", true);
+        assert_eq!(DRIVES.load(Ordering::SeqCst), asked, "drives asked again");
+        let kept = st.live.latest().1.expect("a sample").volumes;
+        assert_eq!(kept.len(), 1, "the Summary's drives are gone");
+        unseen(&st.live);
+    }
+
+    /// Coming back to the Network page, from another page or another section, never shows what
+    /// was read before as if it were now.
+    #[cfg(windows)]
+    #[test]
+    fn the_network_page_never_shows_an_earlier_visit() {
+        let old = || {
+            let mut s = readers::network();
+            Arc::make_mut(&mut s.slow).host_name = Some("an-earlier-visit".into());
+            Arc::new(s)
+        };
+        let ctx = egui::Context::default();
+        let shows_old = |st: &mut State| {
+            let p = st.page(&ctx, "network");
+            mcl_sysinfo::copy::page_text(&p, false).contains("an-earlier-visit")
+        };
+        // As they were left: the first read and the last sample.
+        let leave = |st: &mut State| {
+            *st.network.slot.lock().unwrap() = Slot::Read(old());
+            let live = Live {
+                network: Some(old()),
+                ..Live::default()
+            };
+            let mut l = st.live.shared.latest.lock().unwrap();
+            *l = (l.0 + 1, Some(live));
+        };
+        let mut st = quiet_state();
+        // No live thread: only what `leave` put there is.
+        st.live
+            .shared
+            .failures
+            .store(MAX_FAILURES, Ordering::SeqCst);
+
+        st.page(&ctx, "network");
+        st.page(&ctx, "summary");
+        leave(&mut st);
+        assert!(!shows_old(&mut st), "from another page");
+        assert!(!shows_old(&mut st), "from another page, the next frame");
+
+        leave(&mut st);
+        st.drawn = Instant::now().checked_sub(STOP_AFTER * 2);
+        assert!(!shows_old(&mut st), "from another section");
+
+        // Staying on the page, the newest sample is what shows.
+        leave(&mut st);
+        assert!(shows_old(&mut st), "a new sample while the page shows");
+    }
+
     /// After [`MAX_FAILURES`] panics the reader isn't started again.
     #[test]
     fn a_live_reader_that_always_panics_is_given_up() {
-        fn always() -> Box<dyn FnMut() -> Live> {
-            Box::new(|| panic!("sysinfo test: the live reader always fails, on purpose"))
+        fn always() -> Box<dyn FnMut(bool) -> Live> {
+            Box::new(|_| panic!("sysinfo test: the live reader always fails, on purpose"))
         }
         let s = Sampler {
             shared: Arc::default(),

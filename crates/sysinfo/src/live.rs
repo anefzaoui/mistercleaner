@@ -5,6 +5,7 @@
 use crate::cpu::ClockSample;
 use crate::fmt;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// One sample of everything live. A part Windows didn't give is empty or `None`.
@@ -29,6 +30,8 @@ pub struct Live {
     pub perf: Option<Perf>,
     /// Each page file: its size and use now.
     pub page_files: Vec<PageFile>,
+    /// The Network page's facts, only while it is on screen.
+    pub network: Option<Arc<crate::network::Snapshot>>,
     /// The live values couldn't be read and won't be (their reader failed and was given up):
     /// the rows waiting for them say so instead of "reading...". The other fields are empty.
     pub failed: bool,

@@ -51,6 +51,9 @@ const ICON_ROOM: f32 = 22.0;
 const BAR_W: f32 = 120.0;
 const BAR_H: f32 = 8.0;
 const BAR_ROOM: f32 = BAR_W + 16.0;
+/// A small graph's height (it is as wide as a bar), and how many values fill it.
+const TREND_H: f32 = 16.0;
+const TREND_N: usize = 60;
 /// What a table cell without a fact shows.
 const DASH: &str = "\u{2014}";
 
@@ -60,7 +63,8 @@ pub struct View {
     /// How many pieces of text the page had last frame.
     pieces: usize,
     scroll: f32,
-    folded: HashSet<(String, usize)>,
+    /// Sections folded or opened by the user, against how they start ([`fold_key`]).
+    folded: HashSet<(String, String)>,
     /// The selected text; it stays on its rows when a table is sorted another way.
     sel: Option<Picked>,
     sorts: sorting::Sorts,
@@ -93,7 +97,7 @@ impl Default for View {
     }
 }
 
-/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap` and
+/// Dev-only states for screenshots (`MCL_FACTS_DEMO=select,menu,hover,hint,copied,mask,gap,open` and
 /// `MCL_FACTS_SCROLL=<points>` in debug builds or with the `dev` feature): a test copy is never
 /// given real mouse or keyboard input, so these show what a click, a drag, a hover or the wheel
 /// would. `mask` draws every identifying value as a copy with the switch on has it, for shots
@@ -107,6 +111,8 @@ struct Demo {
     hint: bool,
     copied: bool,
     mask: bool,
+    /// Every section open, those that start folded too.
+    open: bool,
     /// A table row's first cell without a fact, hovered: its reason shows.
     gap: bool,
     applied: HashSet<String>,
@@ -129,6 +135,7 @@ impl Demo {
             hint: has("hint"),
             copied: has("copied"),
             mask: has("mask"),
+            open: has("open"),
             gap: has("gap"),
             applied: HashSet::new(),
         }
@@ -212,6 +219,8 @@ enum Paint {
     HintMark(Pos2),
     /// A share of a whole (a disk's used space, memory in use, a load), after a value.
     Bar(Rect, f32),
+    /// The last minute's values, after a value: each a share of the highest.
+    Trend(Rect, Vec<f32>),
 }
 
 struct Layout {
@@ -229,6 +238,13 @@ fn piece_index(page: &Page) -> HashMap<Piece, usize> {
         .enumerate()
         .map(|(n, (p, _))| (p, n))
         .collect()
+}
+
+/// What a section's folding is remembered by: its own key, which stays with it when sections
+/// come and go, else its place on the page.
+fn fold_key(page: &Page, s: usize) -> (String, String) {
+    let key = page.sections[s].key.clone();
+    (page.id.clone(), key.unwrap_or_else(|| format!("#{s}")))
 }
 
 /// Lays the page out for a scrolled area `width` wide; `sorted` gives the column a table (its
@@ -275,11 +291,14 @@ fn layout(
         l.paints
             .push(Paint::Arrow(pos2(x0 + 14.0, y + CARD_HEAD / 2.0), open));
         let mut tx = x0 + 26.0;
-        if let Some(icon) = &sec.icon {
-            l.paints.push(Paint::Icon(
-                Rect::from_min_size(pos2(tx, y + 7.0), vec2(16.0, 16.0)),
-                icon.clone(),
-            ));
+        let at = Rect::from_min_size(pos2(tx, y + 7.0), vec2(16.0, 16.0));
+        let icon = match (&sec.item_icon, &sec.icon) {
+            (Some(key), _) => Some(Paint::ItemIcon(at, key.clone())),
+            (None, Some(id)) => Some(Paint::Icon(at, id.clone())),
+            (None, None) => None,
+        };
+        if let Some(icon) = icon {
+            l.paints.push(icon);
             tx += 22.0;
         }
         let g = p.layout_no_wrap(sec.title.clone(), bold(TEXT_PX), t.text);
@@ -316,7 +335,8 @@ fn layout(
                         // A listed item's own icon goes before its value.
                         let ix = if r.icon.is_some() { ICON_ROOM } else { 0.0 };
                         // A share's bar follows its value.
-                        let bx = if r.bar.is_some() { BAR_ROOM } else { 0.0 };
+                        let share = r.bar.is_some() || !r.trend.is_empty();
+                        let bx = if share { BAR_ROOM } else { 0.0 };
                         let vg = p.layout(
                             r.value.clone(),
                             font(TEXT_PX),
@@ -343,6 +363,18 @@ fn layout(
                                     vec2(16.0, 16.0),
                                 ),
                                 key.clone(),
+                            ));
+                        }
+                        if !r.trend.is_empty() {
+                            l.paints.push(Paint::Trend(
+                                Rect::from_min_size(
+                                    pos2(
+                                        (vx + ix + vg.size().x + 12.0).round(),
+                                        (y + (ROW_H - TREND_H) / 2.0).round(),
+                                    ),
+                                    vec2(BAR_W, TREND_H),
+                                ),
+                                r.trend.clone(),
                             ));
                         }
                         if let Some(share) = r.bar {
@@ -622,12 +654,12 @@ fn layout(
             let start = l.paints[bars.clone()]
                 .iter()
                 .filter_map(|p| match p {
-                    Paint::Bar(rc, _) => Some(rc.min.x),
+                    Paint::Bar(rc, _) | Paint::Trend(rc, _) => Some(rc.min.x),
                     _ => None,
                 })
                 .fold(f32::MIN, f32::max);
             for p in &mut l.paints[bars] {
-                if let Paint::Bar(rc, _) = p
+                if let Paint::Bar(rc, _) | Paint::Trend(rc, _) = p
                     && start + BAR_W <= x1 - ROW_BUTTON
                 {
                     *rc = Rect::from_min_size(pos2(start, rc.min.y), rc.size());
@@ -868,11 +900,12 @@ pub fn show(
         pos2(r.min.x, r.min.y + HEAD_H),
         pos2(r.max.x - SB_W, r.max.y),
     );
-    let folded_now: HashSet<usize> = v
-        .folded
-        .iter()
-        .filter(|(id, _)| *id == page.id)
-        .map(|(_, s)| *s)
+    // Turned from how it starts by the user.
+    let folded_now: HashSet<usize> = (0..page.sections.len())
+        .filter(|&s| {
+            let closed = page.sections[s].closed && !v.demo.open;
+            v.folded.contains(&fold_key(page, s)) != closed
+        })
         .collect();
     let l = layout(
         ui,
@@ -1082,7 +1115,7 @@ pub fn show(
         match &h.kind {
             HotKind::Header => {
                 if resp.clicked() {
-                    let key = (page.id.clone(), h.s);
+                    let key = fold_key(page, h.s);
                     if !v.folded.remove(&key) {
                         v.folded.insert(key);
                     }
@@ -1310,6 +1343,27 @@ pub fn show(
                 }
             }
             Paint::HintMark(c) => hint_mark(&painter, to_screen(*c), t.text_dim),
+            Paint::Trend(rc, values) => {
+                // The last value at the right edge; a minute fills the width.
+                let rc = snap(rc.translate(o.to_vec2()));
+                painter.rect_filled(rc, CornerRadius::same(2), t.track);
+                let step = rc.width() / TREND_N as f32;
+                for (n, v) in values.iter().rev().take(TREND_N).enumerate() {
+                    let x = rc.max.x - n as f32 * step;
+                    let h = rc.height() * v.clamp(0.0, 1.0);
+                    painter.rect_filled(
+                        Rect::from_min_max(pos2(x - step, rc.max.y - h), pos2(x, rc.max.y)),
+                        CornerRadius::ZERO,
+                        t.accent,
+                    );
+                }
+                painter.rect_stroke(
+                    rc,
+                    CornerRadius::same(2),
+                    Stroke::new(1.0, t.border),
+                    StrokeKind::Inside,
+                );
+            }
             Paint::Bar(rc, share) => {
                 // The track in the app's scroll-bar colour, outlined so it shows on white; the
                 // used part in the accent.
@@ -1758,5 +1812,112 @@ mod tests {
         assert_eq!(piece_place(1, Some(12)), 12);
         assert_eq!(piece_place(5, None), 5);
         assert_eq!(piece_place(0, Some(0)), 0);
+    }
+
+    fn sections(keys: &[&str]) -> Page {
+        Page {
+            id: "network".into(),
+            title: "Network".into(),
+            sections: keys
+                .iter()
+                .map(|k| {
+                    let s = mcl_sysinfo::Section::new(*k)
+                        .key(*k)
+                        .row(mcl_sysinfo::Row::new("Label", format!("row of {k}")));
+                    if *k == "others" { s.closed() } else { s }
+                })
+                .collect(),
+        }
+    }
+
+    /// Draws `page` for one frame, with a click at `click`; what it drew, by place.
+    fn frame(ctx: &egui::Context, v: &mut View, page: &Page, click: Option<Pos2>) -> Vec<String> {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let run = |v: &mut View, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(area),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                show(ui, area, page, v, &|_| None, &|_| None);
+            });
+            // No painter here: nothing uploads the font's texture.
+            out.textures_delta.clear();
+            let mut texts = Vec::new();
+            for s in out.shapes {
+                if let egui::Shape::Text(t) = s.shape {
+                    texts.push(t.galley.text().to_string());
+                }
+            }
+            texts
+        };
+        if let Some(pos) = click {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            run(v, vec![Event::PointerMoved(pos)]);
+            run(v, vec![button(true)]);
+            run(v, vec![button(false)]);
+        }
+        run(v, Vec::new())
+    }
+
+    /// A section that starts folded opens with a click, and stays as the user left it when
+    /// another section (an adapter that connects) comes before it.
+    #[test]
+    fn a_folded_section_opens_and_is_remembered_by_its_key() {
+        let ctx = egui::Context::default();
+        let mut v = View {
+            demo: Demo::default(),
+            ..View::default()
+        };
+        let has = |t: &[String], what: &str| t.iter().any(|x| x == what);
+        let two = sections(&["pc", "others"]);
+        let t = frame(&ctx, &mut v, &two, None);
+        assert!(has(&t, "row of pc") && !has(&t, "row of others"), "{t:?}");
+        // The second heading: under the title band, the first card and the gap.
+        let first = CARD_HEAD + 4.0 + ROW_H + 6.0 + CARD_GAP;
+        let at = pos2(200.0, HEAD_H + first + CARD_HEAD / 2.0);
+        let t = frame(&ctx, &mut v, &two, Some(at));
+        assert!(has(&t, "row of others"), "{t:?}");
+        let t = frame(&ctx, &mut v, &sections(&["pc", "new", "others"]), None);
+        assert!(has(&t, "row of new") && has(&t, "row of others"), "{t:?}");
+        // Folding an open one is remembered the same way.
+        let at = pos2(200.0, HEAD_H + CARD_HEAD / 2.0);
+        let t = frame(&ctx, &mut v, &two, Some(at));
+        assert!(!has(&t, "row of pc") && has(&t, "row of others"), "{t:?}");
+    }
+
+    /// A row's graph takes the room of a bar and starts where the section's bars do.
+    #[test]
+    fn graphs_and_bars_line_up() {
+        let ctx = egui::Context::default();
+        let page = Page {
+            sections: vec![
+                mcl_sysinfo::Section::new("S")
+                    .row(mcl_sysinfo::Row::new("A", "short").bar(0.5))
+                    .row(mcl_sysinfo::Row::new("B", "a longer value").trend(vec![0.5, 1.0])),
+            ],
+            ..Page::default()
+        };
+        let mut at = Vec::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let l = layout(ui, &page, 800.0, &|_| false, &|_, _| None);
+            at = l
+                .paints
+                .iter()
+                .filter_map(|p| match p {
+                    Paint::Bar(rc, _) | Paint::Trend(rc, _) => Some((rc.min.x, rc.width())),
+                    _ => None,
+                })
+                .collect();
+        });
+        out.textures_delta.clear();
+        assert_eq!(at.len(), 2);
+        assert_eq!(at[0], at[1]);
     }
 }

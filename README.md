@@ -84,7 +84,7 @@ discussed. The whole plan, phase by phase: [ROADMAP.md](ROADMAP.md).
   ([#1](https://github.com/anefzaoui/mistercleaner/issues/1),
   [#110](https://github.com/anefzaoui/mistercleaner/issues/110)). Registry's content is a placeholder.
 - ✅ **System Info** reads this PC's operating system, processor, memory, motherboard, graphics,
-  storage and optical drives, and changes nothing. Audio, peripherals and network come later
+  storage, optical drives and network, and changes nothing. Audio and peripherals come later
   ([#1](https://github.com/anefzaoui/mistercleaner/issues/1)).
 - 🔄 System Info in full detail: Summary, Operating System, CPU, RAM and Motherboard have every
   detail Windows gives without a driver; the other categories show a few facts so far
