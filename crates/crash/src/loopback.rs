@@ -42,7 +42,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sha2::Digest;
 
@@ -65,7 +65,8 @@ const WELCOME: u8 = 1;
 /// What each side's proof is made of, besides the two challenges: never the same for both.
 const MONITOR_PROOF: &[u8] = b"Mister Cleaner crash monitor";
 const APP_PROOF: &[u8] = b"Mister Cleaner app";
-/// How long a connection may take to prove itself, and the app to hear the monitor's proof.
+/// How long a connection may take to prove itself, and the app to hear the monitor's proof: the
+/// whole hello, however many pieces it comes in.
 pub const HELLO_WITHIN: Duration = Duration::from_secs(3);
 /// The most connections proving themselves at once. The app makes one at a time; more are
 /// another program's, closed at once rather than given a thread each.
@@ -196,6 +197,26 @@ fn read_header(stream: &mut impl Read) -> io::Result<(u32, u32)> {
     Ok((word(0), word(4)))
 }
 
+/// Fill `buf` from `stream` before `deadline`, however many pieces it comes in (a read's own time
+/// limit starts again with each piece).
+fn read_by(stream: &mut TcpStream, buf: &mut [u8], deadline: Instant) -> io::Result<()> {
+    let mut got = 0;
+    while got < buf.len() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        stream.set_read_timeout(Some(left))?;
+        match stream.read(&mut buf[got..]) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => got += n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 /// What the monitor does with what the app sends: minidumper's `ServerHandler`, the parts this
 /// connection uses.
 pub trait Handler: Send + Sync {
@@ -239,8 +260,8 @@ impl Client {
             HELLO_WITHIN,
         )?;
         let _ = stream.set_nodelay(true);
-        stream.set_read_timeout(Some(HELLO_WITHIN))?;
         stream.set_write_timeout(Some(HELLO_WITHIN))?;
+        let deadline = Instant::now() + HELLO_WITHIN;
         let ours = new_key()?;
         let mut hello = [0u8; MAGIC.len() + KEY];
         hello[..MAGIC.len()].copy_from_slice(MAGIC);
@@ -248,7 +269,7 @@ impl Client {
         stream.write_all(&hello)?;
         // The monitor's challenge and its proof.
         let mut answer = [0u8; KEY * 2];
-        stream.read_exact(&mut answer)?;
+        read_by(&mut stream, &mut answer, deadline)?;
         let (theirs, proof) = answer.split_at(KEY);
         if !same(proof, &hmac(key, &[MONITOR_PROOF, &ours, theirs])) {
             return Err(io::Error::new(
@@ -258,7 +279,7 @@ impl Client {
         }
         stream.write_all(&hmac(key, &[APP_PROOF, &ours, theirs]))?;
         let mut welcome = [0u8; 1];
-        stream.read_exact(&mut welcome)?;
+        read_by(&mut stream, &mut welcome, deadline)?;
         if welcome[0] != WELCOME {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -465,10 +486,10 @@ fn accept(stream: TcpStream, shared: &Arc<Shared>) {
 /// The monitor's side of the hello: the app's challenge, the monitor's challenge and proof, the
 /// app's proof. True when the app proved itself.
 fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
-    stream.set_read_timeout(Some(HELLO_WITHIN))?;
+    let deadline = Instant::now() + HELLO_WITHIN;
     stream.set_write_timeout(Some(HELLO_WITHIN))?;
     let mut first = [0u8; MAGIC.len() + KEY];
-    stream.read_exact(&mut first)?;
+    read_by(stream, &mut first, deadline)?;
     if !same(&first[..MAGIC.len()], MAGIC) {
         return Ok(false);
     }
@@ -479,7 +500,7 @@ fn hello(stream: &mut TcpStream, key: &Key) -> io::Result<bool> {
     answer[KEY..].copy_from_slice(&hmac(key, &[MONITOR_PROOF, theirs, &ours]));
     stream.write_all(&answer)?;
     let mut proof = [0u8; KEY];
-    stream.read_exact(&mut proof)?;
+    read_by(stream, &mut proof, deadline)?;
     Ok(same(&proof, &hmac(key, &[APP_PROOF, theirs, &ours])))
 }
 

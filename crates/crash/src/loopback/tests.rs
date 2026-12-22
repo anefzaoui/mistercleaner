@@ -516,6 +516,34 @@ fn too_many_silent_connections_are_closed_at_once() {
     m.ended();
 }
 
+/// The hello has one time limit, not one for each piece of it: a connection that sends a byte
+/// now and then is closed when the limit is up, and its place is free for the app.
+#[test]
+fn a_hello_sent_a_byte_at_a_time_is_closed_at_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = monitor(dir.path());
+    let slow = TcpStream::connect((Ipv4Addr::LOCALHOST, m.port)).unwrap();
+    slow.set_read_timeout(Some(HELLO_WITHIN / 6)).unwrap();
+    let started = Instant::now();
+    // The first bytes are right, so only the time can close it.
+    let mut hello = MAGIC.iter().copied().chain(std::iter::repeat(0));
+    let closed = loop {
+        let _ = (&slow).write_all(&[hello.next().unwrap()]);
+        match (&slow).read(&mut [0u8; 1]) {
+            Err(e) if [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut].contains(&e.kind()) => {}
+            _ => break started.elapsed(),
+        }
+        if started.elapsed() > HELLO_WITHIN * 3 {
+            break started.elapsed();
+        }
+    };
+    assert!(closed < HELLO_WITHIN * 2, "held its place for {closed:?}");
+    let app = m.client();
+    app.ping().unwrap();
+    drop((slow, app));
+    m.ended();
+}
+
 /// A message larger than the app ever sends closes its connection before anything is allocated
 /// for it; the app's side refuses to send one.
 #[test]
