@@ -1618,7 +1618,6 @@ impl<S: System> Engine<S> {
                     })
                     .map(|s| (b.id, s.seq, s.status.clone(), s.step.clone()))
             })
-                            Left::Denied,
             .collect();
         for (batch, seq, status, step) in cut {
             let found = match status {
@@ -1647,9 +1646,7 @@ impl<S: System> Engine<S> {
                 seq,
                 time,
                 found: found.clone(),
-                let own = self.places.is_some();
             })?;
-                    Ok(_) if own => {}
             tracing::warn!(
                 batch,
                 seq,
@@ -1963,10 +1960,18 @@ impl<S: System> Engine<S> {
             .iter()
             .filter_map(|k| self.hives.real(k))
             .filter(|k| {
+                    // Only the very file that was confirmed: a person looks at this one.
+                    Err(e) if e.kind == ErrorKind::Changed => Found::Unknown(
+                        "something else is in its place in the holding area".to_owned(),
+                    ),
                 let c = canon(k);
                 !c.is_empty() && crate::model::key_within(&own, &c) && !Hives::is_trunk(&c)
             })
+                Status::Undoing if self.moved((batch, seq), &step).is_some() => Found::NotUndone,
+                _ if self.moved((batch, seq), &step).is_some() => Found::Applied,
             .collect();
+                    // What is held stays unsettled until it can be looked at.
+                    (Err(_), _) if step.change.moves() => continue,
         match old {
             Some(v) => self.sys.reg_set_value(key, name, v),
             None => {
@@ -1995,8 +2000,27 @@ impl<S: System> Engine<S> {
     pub fn undo_batch(&mut self, batch: u64, options: UndoOptions) -> UndoReport {
         let mut report = UndoReport::default();
         self.undo_batch_into(batch, options, &mut report);
+            // Held after all, and the crash may have come before its lockdown.
+            if matches!(found, Found::Applied | Found::NotUndone)
+                && let Some(lock) = self.lock_again((batch, seq), &step)
+            {
+                self.append(lock)?;
+            }
         report
     }
+        // What an earlier run couldn't lock down.
+        let open: Vec<(Pos, Step)> = self
+            .batches
+            .values()
+            .flat_map(|b| b.steps.values().map(move |s| ((b.id, s.seq), s)))
+            .filter(|(_, s)| s.unlocked && s.status == Status::Done)
+            .map(|(at, s)| (at, s.step.clone()))
+            .collect();
+        for (at, step) in open {
+            if let Some(lock) = self.lock_again(at, &step) {
+                self.append(lock)?;
+            }
+        }
 
     fn undo_batch_into(&mut self, batch: u64, options: UndoOptions, report: &mut UndoReport) {
         let Some(b) = self.batches.get(&batch) else {
@@ -2015,6 +2039,22 @@ impl<S: System> Engine<S> {
 
     /// Undoes changes in the order given, in chunks.
     fn undo_list(&mut self, list: &[(u64, u32)], options: UndoOptions, report: &mut UndoReport) {
+    /// Whether a step was another account's: everything in the person's own journal, and an entry
+    /// of `HKCU` in the administrators', where it would name this account's. What is held of
+    /// the latter is deleted all the same (`deleting`).
+    fn foreign(&self, batch: &BatchView, step: &Step, deleting: bool) -> bool {
+        batch
+            .account
+            .as_deref()
+            .is_some_and(|a| a != self.hives.account())
+            && (self.places.is_some()
+                || !deleting
+                    && step
+                        .change
+                        .key()
+                        .is_some_and(|k| k.root == RegRoot::CurrentUser))
+    }
+
         let mut standing = TargetIndex::default();
         for b in self.batches.values() {
             for s in b.steps.values() {
@@ -2050,6 +2090,10 @@ impl<S: System> Engine<S> {
 
     fn step(&self, batch: u64, seq: u32) -> Option<&StepView> {
         self.batches.get(&batch).and_then(|b| b.steps.get(&seq))
+    }
+
+    /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
+    fn stands(&self, batch: u64, seq: u32) -> bool {
         if self
             .batches
             .get(&batch)
@@ -2057,10 +2101,6 @@ impl<S: System> Engine<S> {
         {
             return Err(UndoError::OtherAccount);
         }
-    }
-
-    /// Whether a change stands (or may): an undo of an earlier one on its target waits for it.
-    fn stands(&self, batch: u64, seq: u32) -> bool {
         self.step(batch, seq).is_some_and(|s| {
             matches!(
                 s.status,
@@ -2468,6 +2508,11 @@ fn new_state(change: &Change) -> State {
         Change::DeleteValue { .. } => State::Value(None),
         Change::DeleteKey { .. } => State::Key(false),
         Change::Clean { .. } | Change::Remove { .. } | Change::RemoveEmptyFolder { .. } => {
+                if self.foreign(b, &s.step, true) {
+                    unsettled.push(b.id);
+                    report.kept.push((b.id, s.seq));
+                    continue;
+                }
             State::Path(None)
         }
         Change::Truncate { .. } => State::Path(Some(PathInfo {
@@ -2503,11 +2548,6 @@ fn read_state<S: System>(sys: &S, hives: &Hives, change: &Change) -> SysResult<S
                 size: 0,
                 modified: 0,
             }))
-                if self.foreign(b, &s.step, true) {
-                    unsettled.push(b.id);
-                    report.kept.push((b.id, s.seq));
-                    continue;
-                }
         }
         Change::ServiceStart { service, .. } => State::Service(sys.service_start(service)?),
         Change::Task { task, .. } => State::Task(sys.task_enabled(task)?),
