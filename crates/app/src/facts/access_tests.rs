@@ -216,3 +216,28 @@ fn sections_are_buttons_that_fold_and_name_the_list_of_their_facts() {
     h.ask(Action::Expand, id);
     h.named(Role::ListItem, "Deep: down");
 }
+
+/// What is read aloud comes in the order it is drawn: headings, facts, tables, the facts after.
+#[test]
+fn the_tree_reads_from_top_to_bottom() {
+    let h = Harness::new(mixed());
+    let mut order: Vec<(f64, String)> = Vec::new();
+    for (_, n) in h
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.label() == Some("Test page"))
+    {
+        for c in n.children() {
+            let c = h.node(*c);
+            order.push((c.bounds().expect("bounds").y0, c.label().unwrap().into()));
+        }
+    }
+    let names: Vec<&str> = order.iter().map(|(_, n)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Memory", "Memory", "Slots", "Slots", "Slots", "Slots", "More"
+        ]
+    );
+    assert!(order.is_sorted_by(|a, b| a.0 <= b.0), "{order:?}");
+}
