@@ -4176,9 +4176,72 @@ const SET_ASIDE_NAMES: u32 = 99;
 
 /// mcl-ipc's set-aside (`set_folder_set_aside`, startup.rs, in an elevated copy): the data folder
 /// `dir` the hold refused, renamed aside when it was refused only for who made it or who can
-/// change it ([`set_aside`]); its path now.
-pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    set_aside(dir, is_elevated() == Some(true))
+/// change it ([`set_aside`]); its path now, and its settings file ([`read_old`]).
+pub fn set_aside_dir(dir: &std::path::Path) -> Result<mcl_ipc::Aside, String> {
+    let (h, now) = rename_aside(dir, is_elevated() == Some(true), || {})?;
+    let settings = read_old(&h, <mcl_settings::Settings as mcl_settings::Document>::FILE);
+    Ok(mcl_ipc::Aside { now, settings })
+}
+
+/// The file `name` in the folder open as `folder`, which any of the account's programs may have
+/// made and may be changing now: read as bytes nobody vouches for.
+fn read_old(folder: &std::os::windows::io::OwnedHandle, name: &str) -> mcl_ipc::OldFile {
+    use mcl_ipc::OldFile;
+    use std::io::Read;
+    use windows_sys::Wdk::Storage::FileSystem::{FILE_OPEN, FILE_OPEN_NO_RECALL};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let left = |why: &str| OldFile::Left(why.to_owned());
+    // By its name in that very folder, a link opened as the link, and nothing fetched from a cloud.
+    let how = Relative {
+        access: FILE_READ_DATA | FILE_READ_ATTRIBUTES,
+        share: FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        options: FILE_OPEN_NO_RECALL,
+        disposition: FILE_OPEN,
+        attributes: 0,
+        sd: None,
+    };
+    let file = match open_relative(folder, name.as_ref(), &how) {
+        Ok(file) => file,
+        Err(e) if missing(&e) => return OldFile::None,
+        Err(e) if busy(&e) => return left("another program has the file open"),
+        Err(e) => return OldFile::Left(format!("the file can't be opened: {e}")),
+    };
+    match entry_kind(&file) {
+        Ok(Kind::File) => {}
+        Ok(Kind::Link) => return left("the file is a link"),
+        Ok(Kind::Folder) => return left("it isn't a file"),
+        Err(e) => return OldFile::Left(format!("the file can't be looked at: {e}")),
+    }
+    // A second name: a file of another place, which may be one that isn't theirs to read.
+    if file_names(&file) != Some(1) {
+        return left("the file has another name elsewhere");
+    }
+    // Its size may change as it is read: what counts is what is read, one byte past the most.
+    let most = mcl_settings::carry::MOST;
+    let mut bytes = Vec::new();
+    match std::fs::File::from(file)
+        .take(most + 1)
+        .read_to_end(&mut bytes)
+    {
+        Ok(_) if bytes.len() as u64 > most => left("the file is too large"),
+        Ok(_) => OldFile::Read(bytes.into()),
+        Err(e) => OldFile::Left(format!("the file can't be read: {e}")),
+    }
+}
+
+/// How many names the file open as `h` has (hard links).
+fn file_names(h: &std::os::windows::io::OwnedHandle) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    // SAFETY: a plain structure, all zeros until the call fills it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: an open handle; `info` outlives the call.
+    let ok = unsafe { GetFileInformationByHandle(h.as_raw_handle(), &mut info) };
+    (ok != 0).then_some(info.nNumberOfLinks)
 }
 
 /// The folder `dir`, renamed `<name>.refused-<n>` in the folder it is in (the first `n` from 1
@@ -4186,7 +4249,7 @@ pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String
 /// is renamed by, is a plain folder (not a link, not a file) that is refused only for who made it
 /// or who can change it ([`NotKept::judged`]: never one whose owner or rule can't be read), and
 /// neither it nor a folder above it is a link an administrator doesn't keep. Its new path; else
-/// why it was left as it is, in words for the log. Nothing in it is read, moved or removed.
+/// why it was left as it is, in words for the log. Nothing in it is moved, changed or removed.
 ///
 /// It renames nothing the account's own unelevated programs couldn't rename there themselves
 /// ([`theirs_to_rename`], asked through the handle): what they could try, and why it fails:
@@ -4204,16 +4267,28 @@ pub fn set_aside_dir(dir: &std::path::Path) -> Result<std::path::PathBuf, String
 ///
 /// The way to it is checked for links too ([`mcl_ipc::trust::trusted`]), but by its text: a check
 /// a race can pass, so not the one that keeps the rename safe.
+#[cfg(test)]
 fn set_aside(dir: &std::path::Path, elevated: bool) -> Result<std::path::PathBuf, String> {
     set_aside_with(dir, elevated, || {})
 }
 
-/// [`set_aside`], with `opened` called once the folder is open (tests: a link taken away then).
+/// [`set_aside`], with `opened` called once the folder is open (a link taken away then).
+#[cfg(test)]
 fn set_aside_with(
     dir: &std::path::Path,
     elevated: bool,
     opened: impl FnOnce(),
 ) -> Result<std::path::PathBuf, String> {
+    rename_aside(dir, elevated, opened).map(|(_, now)| now)
+}
+
+/// [`set_aside`]'s work, with the folder's handle: it stays the folder that was renamed, whatever is
+/// done to its name.
+fn rename_aside(
+    dir: &std::path::Path,
+    elevated: bool,
+    opened: impl FnOnce(),
+) -> Result<(std::os::windows::io::OwnedHandle, std::path::PathBuf), String> {
     use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
     use windows_sys::Win32::Storage::FileSystem::{
         DELETE, FILE_LIST_DIRECTORY, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -4246,7 +4321,10 @@ fn set_aside_with(
         let mut new = name.to_os_string();
         new.push(format!(".refused-{n}"));
         match rename_in_place(&h, &new) {
-            Ok(()) => return Ok(final_path(&h).unwrap_or_else(|_| dir.with_file_name(&new))),
+            Ok(()) => {
+                let now = final_path(&h).unwrap_or_else(|_| dir.with_file_name(&new));
+                return Ok((h, now));
+            }
             Err(e)
                 if [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS]
                     .map(|c| Some(c as i32))
@@ -4541,7 +4619,7 @@ fn canonical_rule(sddl: &str) -> Option<String> {
 /// `f` run on a thread of its own as one of this account's unelevated programs
 /// ([`user_programs_token`]).
 #[cfg(test)]
-fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+pub fn as_unelevated<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Security::{RevertToSelf, SecurityImpersonation};
     use windows_sys::Win32::System::Threading::SetThreadToken;
@@ -7893,6 +7971,62 @@ mod tests {
         assert!(why.contains("can't be opened"), "{why}");
         drop(held);
         assert!(dir.is_dir());
+    }
+
+    /// The settings of a folder set aside (#177) are read through the handle it is renamed by: a
+    /// plain file with one name, as large as one can be and no more. Never a link, a folder, a
+    /// file that is another one too; and nothing in the folder is changed by it.
+    #[test]
+    fn a_folder_set_asides_settings_are_read_and_left_as_they_are() {
+        use mcl_ipc::OldFile;
+        const FILE: &str = "settings.json";
+        let tmp = scratch();
+        let secret = tmp.path().join("secret");
+        std::fs::create_dir(&secret).unwrap();
+        std::fs::write(secret.join("x"), b"another file").unwrap();
+        let most = mcl_settings::carry::MOST as usize;
+        let mut n = 0;
+        let mut read = |make: &(dyn Fn(&std::path::Path) + Sync)| {
+            n += 1;
+            let dir = tmp.path().join(format!("MisterCleaner{n}"));
+            as_unelevated(|| {
+                std::fs::create_dir(&dir).expect("their folder");
+                make(&dir.join(FILE));
+            });
+            let (h, now) = rename_aside(&dir, true, || {}).unwrap();
+            // Something else under the old name since: not what is read.
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join(FILE), b"put there since").unwrap();
+            (read_old(&h, FILE), now.join(FILE))
+        };
+        let left = |got: OldFile, why: &str| match got {
+            OldFile::Left(said) => assert!(said.contains(why), "{said}"),
+            other => panic!("{why}: {other:?}"),
+        };
+        assert_eq!(read(&|_| {}).0, OldFile::None);
+        let (got, there) = read(&|f| std::fs::write(f, b"{}").unwrap());
+        assert_eq!(got, OldFile::Read(b"{}".as_slice().into()));
+        assert_eq!(std::fs::read(&there).unwrap(), b"{}");
+        let names = std::fs::read_dir(there.parent().unwrap()).unwrap().count();
+        assert_eq!(names, 1, "nothing added");
+        let full = vec![b' '; most];
+        let (got, _) = read(&|f| std::fs::write(f, &full).unwrap());
+        assert_eq!(got, OldFile::Read(full.as_slice().into()));
+        let (got, there) = read(&|f| std::fs::write(f, vec![b' '; most + 1]).unwrap());
+        left(got, "too large");
+        assert_eq!(std::fs::metadata(there).unwrap().len(), most as u64 + 1);
+        left(read(&|f| std::fs::create_dir(f).unwrap()).0, "isn't a file");
+        left(read(&|f| junction(f, &secret)).0, "link");
+        let two = |f: &std::path::Path| std::fs::hard_link(secret.join("x"), f).unwrap();
+        left(read(&two).0, "another name");
+        assert_eq!(std::fs::read(secret.join("x")).unwrap(), b"another file");
+        // Opened, since the rename, by a program that shares nothing of it.
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut alone = std::fs::File::options();
+        alone.write(true).create(true).share_mode(0);
+        let _open = alone.open(secret.join(FILE)).unwrap();
+        let h = open_dir(&secret, false).unwrap();
+        left(read_old(&h, FILE), "another program");
     }
 
     /// Two copies starting at the same moment (#84): while one sets the folder aside (open to be
