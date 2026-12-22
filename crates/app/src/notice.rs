@@ -57,6 +57,8 @@ impl Act {
 pub struct Notice {
     pub about: About,
     pub text: String,
+    /// What the button does, on lines of its own under the text: never cut off.
+    pub hint: Option<&'static str>,
     pub act: Option<Act>,
 }
 
@@ -76,8 +78,9 @@ pub struct Bar {
 }
 
 impl Bar {
-    /// Add `n`, in place of one about the same thing.
+    /// Add `n`, in place of one about the same thing. It goes to the log as well, whole.
     pub fn put(&mut self, n: Notice) {
+        tracing::info!("said in the window: {}", n.text);
         match self.waiting.iter_mut().find(|w| w.about == n.about) {
             Some(old) => *old = n,
             None => self.waiting.push_back(n),
@@ -108,7 +111,10 @@ impl Bar {
             .as_ref()
             .is_none_or(|(w, p, _)| (*w, *p) != (room, ppp))
         {
-            let lines = wrap(&n.text, room, |s| text::width(ui, s, UI));
+            let width = |s: &str| text::width(ui, s, UI);
+            let hint = n.hint.map_or(vec![], |h| wrap(h, room, MOST_LINES, width));
+            let mut lines = wrap(&n.text, room, MOST_LINES - hint.len(), width);
+            lines.extend(hint);
             self.lines = Some((room, ppp, lines));
         }
         let lines = self.lines.as_ref().map_or(&[][..], |(_, _, l)| l);
@@ -127,7 +133,8 @@ impl Bar {
         // One text for a screen reader, said when it appears.
         let cell = Rect::from_min_size(top_left, vec2(room, LINE * lines.len() as f32));
         let label = ui.interact(cell, Id::unique("mcl-notice"), Sense::hover());
-        label.widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, &n.text));
+        let whole = [n.text.as_str(), n.hint.unwrap_or_default()].join(" ");
+        label.widget_info(|| WidgetInfo::labeled(accesskit::Role::Label, true, whole.trim()));
         ui.ctx().accesskit_node_builder(label.id, |node| {
             node.set_live(accesskit::Live::Polite);
         });
@@ -151,8 +158,8 @@ impl Bar {
 }
 
 /// `text` in lines at most `room` wide, broken after a space or a path's backslash; at most
-/// [`MOST_LINES`], the last then saying where the rest is.
-fn wrap(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
+/// `most`, the last then saying where the rest is.
+fn wrap(text: &str, room: f32, most: usize, width: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines = vec![(String::new(), 0.0)];
     // Without kerning (GDI's), a line is as wide as its pieces together.
     for piece in text.split_inclusive([' ', '\\']) {
@@ -165,9 +172,9 @@ fn wrap(text: &str, room: f32, width: impl Fn(&str) -> f32) -> Vec<String> {
         lines[last].0.push_str(piece);
         lines[last].1 += w;
     }
-    if lines.len() > MOST_LINES {
-        lines.truncate(MOST_LINES);
-        let (line, w) = &mut lines[MOST_LINES - 1];
+    if lines.len() > most {
+        lines.truncate(most);
+        let (line, w) = &mut lines[most - 1];
         let rest = width(REST);
         while *w + rest > room {
             let Some(last) = line.split_inclusive([' ', '\\']).next_back() else {
@@ -221,22 +228,22 @@ mod tests {
 
     #[test]
     fn a_text_breaks_at_spaces_and_in_paths() {
-        assert_eq!(wrap("one two three", 8.0, chars), ["one two", "three"]);
+        assert_eq!(wrap("one two three", 8.0, 5, chars), ["one two", "three"]);
         assert_eq!(
-            wrap(r"kept as C:\data\logs\x", 12.0, chars),
+            wrap(r"kept as C:\data\logs\x", 12.0, 5, chars),
             [r"kept as C:\", r"data\logs\x"]
         );
         // A piece wider than the bar has a line of its own.
-        assert_eq!(wrap("a bbbbbbbb c", 4.0, chars), ["a", "bbbbbbbb", "c"]);
-        assert_eq!(wrap("", 4.0, chars), [""]);
+        assert_eq!(wrap("a bbbbbbbb c", 4.0, 5, chars), ["a", "bbbbbbbb", "c"]);
+        assert_eq!(wrap("", 4.0, 5, chars), [""]);
     }
 
     #[test]
     fn a_text_too_long_says_where_the_rest_is() {
         let long = "word ".repeat(100);
-        let lines = wrap(&long, 40.0, chars);
-        assert_eq!(lines.len(), MOST_LINES);
-        assert!(lines[MOST_LINES - 1].ends_with(REST), "{lines:?}");
+        let lines = wrap(&long, 40.0, 4, chars);
+        assert_eq!(lines.len(), 4);
+        assert!(lines[3].ends_with(REST), "{lines:?}");
         assert!(lines.iter().all(|l| chars(l) <= 40.0), "{lines:?}");
     }
 
@@ -257,6 +264,7 @@ mod tests {
         let n = |about, text: &str| Notice {
             about,
             text: text.into(),
+            hint: None,
             act: None,
         };
         bar.put(n(About::DataFolder, "a"));
