@@ -16,14 +16,14 @@
 //! | Model, firmware, serial, bus, removable | `StorageDeviceProperty` | 7 |
 //! | Internal | `DEVPKEY_Device_InLocalMachineContainer`, and `DEVPKEY_Device_Parent` up to the tree's top | 8; 7 |
 //! | Card or disk in a reader | `IOCTL_STORAGE_CHECK_VERIFY2` | 7 |
-//! | Capacity, sectors | `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`, `StorageAccessAlignmentProperty` | 7 |
-//! | Hard disk or solid state | `StorageDeviceSeekPenaltyProperty` | 7 |
-//! | TRIM | `StorageDeviceTrimProperty` | 7 |
+//! | Capacity, sectors | `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`, `StorageAccessAlignmentProperty` | 7; 8 |
+//! | Hard disk or solid state | `StorageDeviceSeekPenaltyProperty` | 8 |
+//! | TRIM | `StorageDeviceTrimProperty` | 8 |
 //! | Rotation rate, form factor, SATA speed | the drive's ATA identity, `StorageDeviceProtocolSpecificProperty` | 10 |
 //! | NVMe version, limits, real serial | the NVMe controller's identity, the same property | 10 |
 //! | NVMe health log | log page 2, the same property | 10 |
-//! | SMART: the drive's own forecast, attributes | `IOCTL_STORAGE_PREDICT_FAILURE` | 7 |
-//! | Temperature | `StorageDeviceTemperatureProperty`; else the health log or SMART, once | 10; 7 |
+//! | SMART: the drive's own forecast, attributes | `IOCTL_STORAGE_PREDICT_FAILURE` | 8 |
+//! | Temperature | `StorageDeviceTemperatureProperty`; else the health log or SMART, once | 10; 8 |
 //! | Reading, writing, busy, queue | `\PhysicalDisk(*)` performance counters | 7 |
 //! | Partition style, partitions | `IOCTL_DISK_GET_DRIVE_LAYOUT_EX` | 7 |
 //! | Volumes, letters, mount folders | `FindFirstVolumeW`, `GetVolumePathNamesForVolumeNameW` | 7 |
@@ -32,6 +32,9 @@
 //! | Label, serial, file system | `GetVolumeInformationW` | 7 |
 //! | Size, used, free, cluster size | `GetDiskFreeSpaceExW`, `GetDiskFreeSpaceW` | 7 |
 //! | Needs a check (dirty) | `FSCTL_IS_VOLUME_DIRTY`, administrator only | 7 |
+//!
+//! Windows 7 knows the questions for SMART, sectors, solid state and TRIM as well. But it doesn't
+//! say which drives are inside the PC ("Internal"), and only those are asked, so there none is.
 //!
 //! BitLocker isn't here: Windows' own query for it (`Win32_EncryptableVolume`) asks every volume
 //! there is, sleeping, failed and USB ones too.
