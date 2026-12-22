@@ -231,6 +231,8 @@ fn ways_back_are_not_offered() {
         // Old versions of synced files are kept below the folder its logs are deleted from.
         "winapp2/GoodSync",
         "winapp2/Vortex",
+        // Its own backups of playlists and settings.
+        "winapp2/Foobar2000",
     ] {
         assert!(defs.get(id).is_none(), "{id} can be asked for by its id");
         assert!(defs.not_offered.iter().any(|i| i.id == id), "{id}");
@@ -297,6 +299,34 @@ fn a_persons_own_files_are_not_offered() {
         "cleanerml/heroes_of_the_storm/screenshots",
         "cleanerml/simutrans/screenshot",
         "cleanerml/simutrans/maps",
+        "bleachbit/zoom/recordings",
+        "bleachbit/winamp/mru",
+        "bleachbit/flash/cookies",
+        "bleachbit/claude/memory",
+        "bleachbit/amule/known_clients",
+        "cleanerml/heroes_of_the_storm/replays",
+        "cleanerml/simutrans/save",
+        "cleanerml/kchmviewer/profile",
+        "cleanerml/textsrch/lastdir",
+        "winapp2/World of Warcraft",
+        "winapp2/Crypt of the NecroDancer",
+        "winapp2/Fortnite",
+        "winapp2/Adobe Flash Player",
+        "winapp2/Winamp Current Playlist",
+        "winapp2/Windows Media Player",
+        "winapp2/Gom Player",
+        "winapp2/Honeyview",
+        "winapp2/Everything",
+        "winapp2/Microsoft HTML Help",
+        "winapp2/QuickTime Player",
+        "winapp2/Windows Search",
+        "winapp2/ACDSee Photo Studio",
+        "winapp2/Windows CD Burning Queue",
+        "winapp2/Windows Power Efficiency Diagnostics",
+        "winapp2/Kodi",
+        "winapp2/Adobe Acrobat",
+        "winapp2/Adobe Acrobat Reader",
+        "winapp2/Google Earth",
         // Folders of a whole drive, found by a name a person may have given their own.
         "winapp2/Python",
         "winapp2/System Driver Installation Files",
@@ -349,7 +379,6 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/HexChat", "conversations"),
         ("winapp2/Trillian", "conversations"),
         ("winapp2/SecondLife", "conversations"),
-        ("winapp2/Crypt of the NecroDancer", "Replays"),
         ("winapp2/Google Chrome Web Browsing Session", "tabs"),
         ("winapp2/Google Chrome Sync Data", "tab groups"),
         ("winapp2/Microsoft Edge Caches", "web apps"),
@@ -359,8 +388,6 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/VoipBuster", "calls"),
         ("winapp2/NVIDIA Overlay", "history"),
         ("winapp2/Minecraft", "chat"),
-        ("winapp2/Everything", "bookmarks"),
-        ("winapp2/Windows Search", "searches you saved"),
         ("winapp2/Windows Printing", "printed"),
         ("winapp2/Steam", "sign in"),
         // Saved by hand, and in the same files as the last session.
@@ -389,20 +416,16 @@ fn what_each_of_these_loses_is_said() {
             "winapp2/Yandex Autofill Data & Search Engine Preferences",
             "passwords",
         ),
-        ("winapp2/Fortnite", "Replays"),
         ("winapp2/Path of Exile", "chat"),
         ("winapp2/Path of Exile", "explored"),
         ("winapp2/EA App", "settings"),
         ("winapp2/Steam Games", "not finished"),
-        ("winapp2/Google Earth", "crashed"),
         ("winapp2/Microsoft Teams", "signed out"),
         ("winapp2/Microsoft Teams", "backgrounds you added"),
         ("winapp2/NVIDIA App", "you recorded"),
         ("winapp2/Oracle Java", "Web Start"),
-        ("winapp2/Windows Media Player", "Playlists"),
         ("winapp2/Star Citizen", "sign in"),
         ("winapp2/EVE Online", "chat"),
-        ("winapp2/World of Warcraft", "chat"),
         ("winapp2/FreeFileSync", "syncs"),
         ("winapp2/SyncBackFree", "syncs"),
         ("winapp2/Syncovery", "syncs"),
@@ -410,7 +433,6 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/Microsoft Robocopy GUI", "copies"),
         ("winapp2/IObit Malware Fighter", "scans"),
         ("winapp2/4K Video Downloader", "downloaded"),
-        ("winapp2/Honeyview", "bookmarks"),
         ("winapp2/Chocolatey", "zip"),
         ("winapp2/Patch My PC", "settings"),
         ("winapp2/SoftEther VPN", "connections"),
@@ -792,8 +814,19 @@ fn limited_deletions_list_only_the_names_they_are_limited_to() {
             )
         };
         let (takes, leaves) = (put(takes), put(leaves));
-        let item = definitions().get(id).unwrap_or_else(|| panic!("{id}"));
-        assert_eq!(listed(item, &f.env), std::slice::from_ref(&takes), "{id}");
+        let defs = definitions();
+        // Also of an item that isn't offered: what it would take is why it isn't.
+        let item = Item {
+            kind: ItemKind::Loses,
+            ..defs
+                .items
+                .iter()
+                .chain(&defs.not_offered)
+                .find(|i| i.id == *id)
+                .unwrap_or_else(|| panic!("{id}"))
+                .clone()
+        };
+        assert_eq!(listed(&item, &f.env), std::slice::from_ref(&takes), "{id}");
         // Without its limit it would take both: the limit is what the test sees.
         let mut dropped = item.clone();
         for r in &mut dropped.rules {

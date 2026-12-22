@@ -25,7 +25,6 @@ Ubisoft Connect Installers = loses: A game not started since its installation ma
 
 # Read one by one: a way-back word stands in a path, but no way back goes.
 [winapp2]
-Adobe Acrobat Reader = loses: Recent files, open windows and toolbar choices go, and shared reviews not synced yet.
 ConTEXT = loses: ConTEXT forgets the files you opened last and what you searched for.
 HexChat = loses: Your saved conversations go.
 Inno Setup = loses: Inno Setup forgets the scripts you opened last.
@@ -36,6 +35,7 @@ Universal Windows Platform = loses: Cookies, site data and tabs of Internet Expl
 Venis IX = loses: Venis IX forgets the files you opened last.
 Windows Shell = loses: The programs you chose to open each kind of file with go, and so do cached icons.
 Windows Subsystems = loses: Windows' record of how much each program used the network and the processor goes.
+Adobe Acrobat Reader = not offered: comments in shared reviews that were not sent yet.
 
 # Read one by one: not to be offered, and no word or folder in them says so.
 [winapp2]
@@ -63,7 +63,7 @@ Essential NetTools 3 = not offered: reports the person saved, in their Documents
 [winapp2]
 Trillian = loses: Your saved conversations go, and the copy of your contact list.
 SecondLife = loses: Your saved conversations go, and the list of pages you opened.
-Crypt of the NecroDancer = loses: Replays the game recorded go.
+Crypt of the NecroDancer = not offered: replays of the person's games.
 MonoSnap = not offered: the last screenshots the person took, which may be saved nowhere else.
 Paint.NET = loses: Everything Paint.NET keeps in its local folder goes, not only its cache.
 1Browser Web Storage = loses: What websites keep on this PC goes: files for offline use, drafts and their own settings.
@@ -469,32 +469,32 @@ Windows Registry Editor = safe
 Windows Signature Verification = safe
 .NET Framework = loses: Settings some programs keep in .NET's own storage go.
 Microsoft Copilot = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
-Microsoft HTML Help = loses: The favourites and window sizes of old help files go, and Help Workshop's recent files.
 Microsoft Management Console = loses: Changes you made to the look of Windows' administration tools go.
 Microsoft News = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Microsoft PlayReady = loses: Protected films and music you downloaded may need a new permit to play.
 Microsoft Robocopy GUI = loses: The logs of your copies go.
 Windows AutoPlay Devices = loses: AutoPlay forgets the devices you connected.
-Windows CD Burning Queue = loses: Files you put aside for burning to a disc go.
 Windows Event Viewer = loses: Event Viewer forgets the views and saved logs you opened.
 Windows Game Statistics = loses: The scores and settings of the games that came with Windows 7 go.
 Windows Image Acquisition = loses: The scan profiles you made go.
 Windows Notifications = loses: Notifications you haven't read go, and programs may ask again to show them.
 Windows Package Manager = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Windows Photo Viewer = loses: A picture you set as wallpaper from Windows Photo Viewer may go.
-Windows Power Efficiency Diagnostics = loses: The battery and energy reports you made go.
 Windows Printing = loses: Documents waiting to be printed are never printed.
 Windows Program Compatibility Assistant = loses: Windows forgets which programs had trouble running, and what you answered.
 Windows Recent Wallpaper Locations = loses: Settings no longer lists the wallpapers you used last.
 Windows Retail Demo = loses: The pictures and videos of Windows' shop demo go.
-Windows Search = loses: The searches you saved go, and Windows forgets what you searched for.
 Windows Settings = loses: Settings forgets what you searched for.
 Windows Shell - Folder/Dialog Box View Settings = loses: The view, the size and the order you chose for each folder go.
 Windows Shell - Theme Colors History = loses: Settings no longer lists the colours you used last.
 Windows Task Scheduler = loses: The copies of scheduled tasks from before Windows was upgraded go.
 Windows Update = loses: Windows' list of installed updates may go, and files Easy Transfer left behind.
 Windows Volume Mixer = loses: The volume you set for each program goes.
+Microsoft HTML Help = not offered: the favourites the person set in help files.
 System Driver Installation Files = not offered: everything in C:\Drivers, which may hold files the person put there.
+Windows CD Burning Queue = not offered: the files the person put aside for burning to a disc.
+Windows Power Efficiency Diagnostics = not offered: reports the person had made.
+Windows Search = not offered: the searches the person saved.
 
 # PowerToys: logs, but for what two of its tools remember.
 [winapp2]
@@ -562,13 +562,13 @@ Adobe Crash Reporter = safe
 Adobe Illustrator = safe
 Adobe InDesign = safe
 Adobe = loses: Besides caches and logs, plug-ins may lose the settings they saved last.
-Adobe Acrobat = loses: Recent files and toolbar choices go, and shared reviews not synced yet.
 Adobe Acrobat Distiller = loses: Distiller forgets the PDF names and folders you used last.
 Adobe Creative Cloud = loses: Adobe's programs forget folders and files you used last.
 Adobe Dreamweaver = loses: Dreamweaver forgets the files you opened last.
-Adobe Flash Player = loses: Saved games and settings of Flash games and websites go.
 Adobe Lightroom = loses: Lightroom forgets the catalogs you opened last.
 Adobe XD = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Adobe Acrobat = not offered: comments in shared reviews that were not sent yet.
+Adobe Flash Player = not offered: the person's saved games on Flash websites.
 
 # Archivers and disc images.
 [winapp2]
@@ -600,9 +600,9 @@ NVIDIA Shader Cache = safe
 NVIDIA Update Files = safe
 Rainmeter = safe
 CrystalDiskInfo = loses: The history of your drives' health goes.
-Everything = loses: Everything forgets your bookmarks, your searches and what you opened.
 MSI Afterburner = loses: The log of temperatures and speeds you recorded goes.
 NVIDIA Graphics Drivers = loses: Reports of past graphics driver crashes go: they can show why the screen failed.
+Everything = not offered: the person's bookmarks, and lists of files exported beside them.
 
 # Media players, editors and screenshot tools.
 [winapp2]
@@ -629,21 +629,21 @@ Apple iCloud = loses: You may be signed out of the web pages inside this program
 Audacity = loses: Audacity forgets the last folder you opened, and its crash reports go.
 Blender = loses: Blender forgets the files you opened last.
 Deezer Desktop = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
-Foobar2000 = loses: Play counts and ratings may go, and so do foobar2000's backups of its settings.
 GIMP = loses: GIMP and other programs forget the files you opened last.
-Gom Player = loses: The bookmarks you set in videos go.
 Hulu = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 InkScape = loses: Inkscape and other programs forget the files you opened last.
-Kodi = loses: Besides caches, text files you or an add-on put in Kodi's folder go.
 MuseScore = loses: You are signed out of MuseScore's website in the program.
 OBS Studio = loses: You are signed out of the websites shown in OBS, and its logs and crash reports go.
 PotPlayer = loses: PotPlayer forgets the videos you played and where you were in them.
-QuickTime Player = loses: Your favourite movies in QuickTime go, and the ones you opened last.
 ShareX = loses: The list of your captures goes, and so do ShareX's backups of its settings.
 SMPlayer = loses: SMPlayer forgets where you were in each video and what you chose for it.
 Spotify - Downloaded Songs = loses: Songs you downloaded for listening offline go.
 VLC Media Player = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
-Winamp Current Playlist = loses: The playlist that was playing goes.
+Foobar2000 = not offered: the backups of the person's playlists, and the ratings they gave.
+Gom Player = not offered: the bookmarks the person set in videos.
+Kodi = not offered: text files in Kodi's folder, which may be the person's own.
+QuickTime Player = not offered: the person's favourite movies.
+Winamp Current Playlist = not offered: the playlist the person put together, which may be saved nowhere else.
 
 # Game launchers.
 [winapp2]
@@ -1050,18 +1050,18 @@ HP MediaSmart Photo = safe
 Scrivener = safe
 Topaz Photo AI = safe
 ABBYY PDFTransformer = loses: ABBYY PDF Transformer forgets the languages and folders you used last.
-ACDSee Photo Studio = loses: The searches you saved go, and ACDSee forgets the folders you used last.
 Autodesk AutoCAD = loses: AutoCAD forgets the drawings you opened last, and the log of what you plotted goes.
 Autodesk Design Review = loses: Design Review forgets the files you opened last.
 Autodesk Inventor = loses: Inventor forgets the files you opened last.
 Corel PhotoImpact X3 = loses: PhotoImpact forgets the pictures you opened last.
 Corel Wordperfect = loses: WordPerfect's assistant forgets the work you did last.
-Google Earth = loses: If Google Earth crashed, the places you added last may be lost; otherwise only caches go.
 MATLAB = loses: The commands you typed go, and so do MATLAB's settings and window layout.
 SketchUp Make = loses: SketchUp forgets the models you opened last.
 Wondershare PDF Editor = loses: The editor forgets the files you opened last.
+ACDSee Photo Studio = not offered: the searches the person saved.
 Autodesk Revit = not offered: the log files of a database, which may not open without them.
 Corel PaintShop Pro AutoPreserve = not offered: the untouched originals of photos that were edited.
+Google Earth = not offered: the places added last, when Google Earth crashed before saving them.
 XnView = not offered: the categories and ratings given to pictures, and their backup.
 
 # Media players, editors and recorders.
@@ -1082,9 +1082,9 @@ Microsoft Movies & TV = loses: Protected films you downloaded may need a new per
 Stremio = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 VirtualDJ = loses: The history of the sets you played goes.
 VirtualDJ Tracklist = loses: The track lists of the sets you played go.
-Windows Media Player = loses: Playlists and history in Media Player may go, and protected media may need a new permit.
 CyberLink PowerDirector = not offered: projects saved by themselves, and titles the person made.
 Winamp Playlist Undo Plug-in = not offered: playlists that undo can still bring back.
+Windows Media Player = not offered: the person's playlists.
 
 # Games, launchers and emulators.
 [winapp2]
@@ -1100,8 +1100,8 @@ Rust = safe
 Amazon Games = loses: You may have to sign in to Amazon Games again.
 BlueStacks = not offered: screenshots the person took.
 EA App = loses: Besides caches and logs, settings of the service that installs the EA app's games may go.
-Fortnite = loses: Replays you haven't saved go.
 Path of Exile = loses: What was said in the game's chat goes, and so does what you explored of the open maps.
+Fortnite = not offered: replays of the person's matches, not saved yet.
 PCSX2 = not offered: screenshots the person took.
 Steam Games = loses: Downloads not finished start again, and a game missing a file may have to be repaired.
 
@@ -1301,7 +1301,6 @@ StarCraft I/II = loses: The map editor forgets the maps you opened last.
 Team Fortress 2 = loses: Cookies of the web pages inside the game go, and other players' sprays and sounds.
 The Elder Scrolls Online = loses: The chat and fight logs you had the game write go.
 The Witcher 3 Backups = loses: The game's spare copies of its settings go.
-World of Warcraft = loses: What was said in the game's chat goes with its logs, and so do add-ons' spare settings.
 Dying Light = not offered: screenshots the person took.
 EA Games Battlefield 2042 Screenshots = not offered: screenshots the person took.
 Euro Truck Simulator Profile Backups = not offered: the backups of the person's game profiles.
@@ -1311,6 +1310,7 @@ Farming Simulator Old AutoSaves = not offered: every saved game but the first, n
 Nexus Mods App = not offered: the newest changes of its database, which its numbered log files hold.
 Stellaris = not offered: screenshots the person took.
 Vortex = not offered: the copies Vortex can bring a mod setup back from.
+World of Warcraft = not offered: it reaches every .bak and .old file in the game folder, also those the person made.
 
 # Media, drawing and office programs that leave only logs, caches and temporary files.
 [winapp2]
@@ -1493,7 +1493,6 @@ FastCopy = loses: The logs of your copies go.
 FreeCommander XE = loses: FreeCommander's backups of its settings go.
 FreeFileSync = loses: The logs of your syncs go.
 HitmanPro = loses: The reports of its virus scans go.
-Honeyview = loses: Honeyview forgets your bookmarks and the folders you used last.
 IObit Malware Fighter = loses: The logs of its scans go.
 LogMeIn Hamachi = loses: Hamachi's spare copies of its files go, with its logs.
 Macrium Reflect = loses: The reports of your backups go, not the backups.
@@ -1526,6 +1525,7 @@ Ashampoo WinOptimizer = not offered: the backups that undo what WinOptimizer cha
 ESET = not offered: the quarantine, which brings back files removed by mistake.
 Garmin Express = not offered: the backups of the person's Garmin devices.
 GoodSync = not offered: it reaches the old versions of the files the person synced.
+Honeyview = not offered: the bookmarks the person set.
 HostsMan Backups = not offered: the backups of the hosts file.
 jv16 PowerTools Backups = not offered: the backups that undo what jv16 PowerTools changed.
 Microsoft Office Unsaved Files = not offered: documents not saved yet.
