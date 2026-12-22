@@ -196,11 +196,12 @@ const WSA: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid";
 /// Its package family: `Repository\Families\<family>`'s subkeys are its installed packages.
 const WSA_FAMILY: &str = "MicrosoftCorporationII.WindowsSubsystemForAndroid_8wekyb3d8bbwe";
 
-/// Reads every quick fact of [`More`].
-pub fn read(sys: &impl OsSystem) -> More {
+/// The firewall of each network profile, in the order of [`PROFILES`]: as a policy sets it, else
+/// as its own settings do.
+pub fn firewall(sys: &impl OsSystem) -> Vec<Firewall> {
     let fw_local = r"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy";
     let fw_policy = r"SOFTWARE\Policies\Microsoft\WindowsFirewall";
-    let firewall = PROFILES
+    PROFILES
         .iter()
         .map(|(_, local, policy)| {
             match dword(sys, N, &format!(r"{fw_policy}\{policy}"), "EnableFirewall") {
@@ -215,7 +216,11 @@ pub fn read(sys: &impl OsSystem) -> More {
                 },
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Reads every quick fact of [`More`].
+pub fn read(sys: &impl OsSystem) -> More {
     let def = r"SOFTWARE\Microsoft\Windows Defender";
     let sig = format!(r"{def}\Signature Updates");
     let defender = DefenderReg {
@@ -306,7 +311,7 @@ pub fn read(sys: &impl OsSystem) -> More {
             .as_deref()
             .and_then(|d| sys.file_version(&format!(r"{d}\hal.dll")))
             .map(|v| true_version(&v, sys.version())),
-        firewall,
+        firewall: firewall(sys),
         firewall_service: sys.service_running("mpssvc"),
         smartscreen: text(
             sys,
