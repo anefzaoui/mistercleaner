@@ -109,3 +109,44 @@ pub struct Asks {
     pub show: Option<Rect>,
     pub act: Option<Do>,
 }
+
+pub fn asks(ui: &Ui, stops: &[Stop], open: &dyn Fn(usize) -> bool) -> Asks {
+    let requests: Vec<(Action, NodeId)> = ui.input(|i| {
+        let ask = |e: &Event| match e {
+            Event::AccessKitActionRequest(r) => Some((r.action, r.target_node)),
+            _ => None,
+        };
+        i.events.iter().filter_map(ask).collect()
+    });
+    let mut out = Asks::default();
+    for (action, target) in requests {
+        let found = stops.iter().enumerate().find_map(|(n, s)| {
+            if s.id.accesskit_id() == target {
+                return Some((n, None));
+            }
+            let part = (0..s.parts.len()).find(|k| s.part_id(*k).accesskit_id() == target)?;
+            Some((n, Some(part)))
+        });
+        let Some((n, part)) = found else { continue };
+        let stop = &stops[n];
+        match action {
+            Action::Focus => {
+                out.go = Some(Place::new(stops, n, part));
+                out.show = Some(stop.place(part));
+            }
+            Action::ScrollIntoView => out.show = Some(stop.place(part)),
+            // A header takes its own click (the shared list's).
+            Action::Click if !matches!(stop.at, At::Row { r: 0, .. }) => {
+                out.act = enter(stop, part);
+            }
+            Action::Expand if stop.at == At::Head && !open(stop.s) => {
+                out.act = Some(Do::Fold(stop.s));
+            }
+            Action::Collapse if stop.at == At::Head && open(stop.s) => {
+                out.act = Some(Do::Fold(stop.s));
+            }
+            _ => {}
+        }
+    }
+    out
+}
