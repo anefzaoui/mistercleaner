@@ -511,3 +511,18 @@ fn the_window_is_woken_when_a_save_ends() {
     let by = wakes.recv_timeout(Duration::from_secs(60)).expect("woken");
     assert_eq!(by.as_deref(), Some("settings saver"));
 }
+
+/// A long notice is cut, never the line that says what its button does.
+#[test]
+fn a_long_notice_keeps_the_line_about_its_button() {
+    let mut w = Window::open(tempfile::tempdir().unwrap().path(), OPTIONS);
+    w.app.prefs.bar.put(crate::notice::Notice {
+        about: crate::notice::About::Found,
+        text: "word ".repeat(400),
+        hint: Some("What the button does."),
+        act: Some(Act::StartFresh),
+    });
+    let drawn = w.drawn();
+    assert!(drawn.contains("(the log has the rest)"), "{drawn}");
+    assert!(drawn.contains("What the button does."), "{drawn}");
+}
