@@ -343,3 +343,16 @@ fn an_unreadable_file_uses_what_fits_of_a_newer_backup() {
     assert!(p.is_dir());
     assert_eq!(std::fs::read(backup_path(&p)).unwrap(), backup);
 }
+
+#[test]
+fn a_file_without_a_version_is_not_said_to_be_an_older_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join(Settings::FILE);
+    write_json(&p, &json!({ "language": 7, "last_section": "tools" }));
+    let opened = opened_and_left_alone(dir.path());
+    assert_eq!(opened.last_section.as_deref(), Some("tools"));
+    let s = settings_at(dir.path());
+    let words = s.report().notice(&p).unwrap();
+    assert!(words.contains("no version number"), "{words}");
+    assert!(!words.contains("older version"), "{words}");
+}
