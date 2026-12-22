@@ -24,6 +24,7 @@ fn child() {
     match role.as_str() {
         "first" => first(),
         "second" => second(),
+        "ends-first" => ends_first(),
         "lock" => {
             let how = match mcl_ipc::instance_lock() {
                 Ok(_) => "true",
@@ -79,6 +80,27 @@ fn first() {
             return;
         }
     }
+}
+
+/// A running app that quits on a command before its answer is out: holds the lock, listens, reads
+/// one request, and ends with the connection still open and no answer written. The real one can
+/// end like this on `/exit`, since the command reaches the app before the answer is sent.
+fn ends_first() {
+    let _lock = mcl_ipc::instance_lock().expect("the first instance takes the lock");
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let ipc = serde_json::json!({
+        "port": listener.local_addr().unwrap().port(),
+        "token": mcl_ipc::random_token(),
+        "pid": std::process::id(),
+    });
+    let path = mcl_ipc::endpoint_path().expect("a data folder");
+    std::fs::write(path, ipc.to_string()).unwrap();
+    println!("@@READY:{}", std::process::id());
+    let (conn, _) = listener.accept().unwrap();
+    let mut line = String::new();
+    BufReader::new(&conn).read_line(&mut line).unwrap();
+    let asked: serde_json::Value = serde_json::from_str(&line).unwrap();
+    println!("@@GOT:exit={}", asked["exit"]);
 }
 
 /// A second launch: finds the lock taken, hands its command line over, ends.
@@ -227,6 +249,21 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
     assert!(first.ended_well(WAIT), "the first instance ends");
     let next = Copy::start(&me(), "lock", &[], Some(&data));
     assert_eq!(next.said("LOCK", WAIT), "true");
+}
+
+/// The app quits on `/exit` before its answer reaches the launch that asked (#98): the launch
+/// sees that no app is there any more and ends, instead of asking a closed port until it gives up.
+#[test]
+fn an_exit_whose_answer_never_comes_ends_with_the_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let mut first = Copy::start(&me(), "ends-first", &[], Some(&data));
+    first.said("READY", WAIT);
+    let mut exit = Copy::start(&me(), "second", &[(ARGS, "/exit")], Some(&data));
+    assert_eq!(exit.said("SENT", WAIT), "ended");
+    assert!(exit.ended_well(WAIT), "the launch ends");
+    assert_eq!(first.said("GOT", WAIT), "exit=true");
+    assert!(first.ended_well(WAIT), "the app ended by itself");
 }
 
 /// Another data folder is another instance: its own lock, its own channel.
