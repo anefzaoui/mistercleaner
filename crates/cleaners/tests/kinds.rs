@@ -502,6 +502,7 @@ fn what_each_of_these_loses_is_said() {
         ("winapp2/FAR Manager", "commands"),
         ("winapp2/CloneSpy", "deleted"),
         ("winapp2/Rayman Legends", "repairing"),
+        ("winapp2/AstroGrep", "settings"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");

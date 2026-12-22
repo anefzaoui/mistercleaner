@@ -1722,7 +1722,7 @@ XYplorer = safe
 # Programs that forget what you opened, searched for or did last.
 [winapp2]
 7z SFX Builder = loses: 7z SFX Builder forgets the files you opened last.
-AstroGrep = loses: AstroGrep forgets what you searched for and where.
+AstroGrep = loses: AstroGrep forgets what you searched for and where, and your settings in it.
 AVIcodec = loses: AVIcodec forgets the folder it opened last.
 ClassicShell = loses: The start menu forgets the programs you used last.
 ClipX = loses: The history of what you copied goes.
