@@ -167,8 +167,9 @@ fn fitting<T: Document>(object: Object) -> T {
         let default = keys.insert(key.clone(), new);
         match T::deserialize(&json) {
             Ok(with_it) => value = with_it,
-            Err(e) => {
-                tracing::warn!("settings: \"{key}\" can't be read by this version ({e})");
+            Err(_) => {
+                // Not the error: it quotes the value.
+                tracing::warn!("settings: \"{key}\" can't be read by this version");
                 if let Some(keys) = json.as_object_mut() {
                     match default {
                         Some(default) => keys.insert(key, default),
@@ -298,8 +299,8 @@ fn keep_aside(file: &Path, to: &Path) -> bool {
 
 /// The newest backup of `p` that isn't damaged. One that is gets set aside under `stamp`, as the
 /// file itself is: the saves that follow rotate the backups, and would write over what may be the
-/// only other copy of it. So does, behind a backup that fits, one that doesn't; when the newest
-/// doesn't fit, nothing is saved in this run and the rest stay as they are.
+/// only other copy of it. One that doesn't fit is set aside too when a newer backup does. When it
+/// is itself the newest, nothing is saved in this run, and it and the older ones stay as they are.
 fn generation_or_aside<T: Document>(
     p: &Path,
     stamp: u64,
