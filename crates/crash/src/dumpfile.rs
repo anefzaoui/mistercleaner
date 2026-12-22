@@ -75,3 +75,28 @@ fn placed(file: &File, staged: &Path, by: ByHandle) -> io::Result<PathBuf> {
     ))
 }
 
+/// Remove what an earlier monitor left unfinished in the crashes folder `dir` (held by now): plain
+/// files with exactly a staging name of ours, a dump's or a report's, and nothing else. One that a
+/// monitor still writes stays: it isn't shared for removing.
+pub fn sweep(dir: &Path) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            tracing::warn!("crash monitor: unfinished files weren't looked for: {e}");
+            return;
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name.to_str().is_some_and(is_staged);
+        if !ours || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let name = name.to_string_lossy();
+        match std::fs::remove_file(entry.path()) {
+            Ok(()) => tracing::info!("crash monitor: {name} was left unfinished: removed"),
+            Err(e) => tracing::warn!("crash monitor: {name} was left unfinished and stays: {e}"),
+        }
+    }
+}
+
