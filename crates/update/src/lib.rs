@@ -21,7 +21,10 @@ pub mod github;
 pub mod openpgp;
 pub mod release;
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
+
+use reqwest::redirect::Policy;
 
 pub use check::{Found, Release, Sources, check};
 pub use fetch::{Progress, fetch, sum_for};
@@ -96,35 +99,93 @@ pub enum Error {
     TooLarge(String),
 }
 
-/// The connections updates are checked and downloaded with: through the system's proxy, with
-/// [`USER_AGENT`], 20 s to connect and 20 s for each read.
+/// The connections updates are checked and downloaded with: through the system's proxy, except to
+/// this computer itself ([`Route`]), with [`USER_AGENT`], 20 s to connect and 20 s for each read.
 pub struct Net {
     /// Follows redirects (GitHub sends a release file on to where it is kept).
-    pub(crate) client: reqwest::Client,
+    pub(crate) client: Route,
     /// Follows none: GitHub's pages are read hop by hop ([`github::latest_tag`]).
-    pub(crate) hops: reqwest::Client,
+    pub(crate) hops: Route,
+}
+
+/// The two ways out: a request to this computer goes direct and never leaves it, any other goes
+/// through the system's proxy, if there is one. (A proxy asked for a loopback address would look
+/// for it on its own computer.)
+pub(crate) struct Route {
+    direct: reqwest::Client,
+    proxied: reqwest::Client,
+}
+
+impl Route {
+    /// The client that asks `url`.
+    pub(crate) fn to(&self, url: &str) -> &reqwest::Client {
+        if reqwest::Url::parse(url).is_ok_and(|url| on_this_computer(&url)) {
+            &self.direct
+        } else {
+            &self.proxied
+        }
+    }
+}
+
+/// Whether `url`'s host is this computer: an address of the loopback network (127.0.0.0/8, ::1)
+/// or the name `localhost`, which the direct client takes for those without a lookup. Any other
+/// name is not, wherever it leads: only a lookup would tell, and that already leaves.
+fn on_this_computer(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(|host| {
+        let address = host.trim_start_matches('[').trim_end_matches(']');
+        host == "localhost"
+            || address
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| ip.to_canonical().is_loopback())
+    })
+}
+
+/// Follows redirects as reqwest does, but none between this computer and the network: a redirect
+/// is asked by the same client, so it would go to the proxy, or past it, against [`Route`].
+fn redirects() -> Policy {
+    Policy::custom(|attempt| {
+        let here = attempt.previous().last().is_some_and(on_this_computer);
+        if here != on_this_computer(attempt.url()) {
+            return attempt.error("a redirect between this computer and the network");
+        }
+        Policy::default().redirect(attempt)
+    })
 }
 
 impl Net {
     pub fn new() -> Result<Net, Error> {
-        Net::build(true)
+        Net::build(None)
     }
 
-    /// `system_proxy`: through the system's proxy settings; tests on this computer's loopback
-    /// go direct.
-    pub(crate) fn build(system_proxy: bool) -> Result<Net, Error> {
-        let builder = || {
-            let b = reqwest::Client::builder()
-                .user_agent(USER_AGENT)
-                .connect_timeout(TIMEOUT)
-                .read_timeout(TIMEOUT);
-            if system_proxy { b } else { b.no_proxy() }
+    /// Through `proxy` instead of the system's (tests).
+    pub(crate) fn build(proxy: Option<reqwest::Proxy>) -> Result<Net, Error> {
+        let localhost = [
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            SocketAddr::from((Ipv6Addr::LOCALHOST, 0)),
+        ];
+        let route = |redirects: fn() -> Policy| -> Result<Route, Error> {
+            let builder = || {
+                reqwest::Client::builder()
+                    .user_agent(USER_AGENT)
+                    .connect_timeout(TIMEOUT)
+                    .read_timeout(TIMEOUT)
+                    .redirect(redirects())
+            };
+            let proxied = match &proxy {
+                Some(proxy) => builder().proxy(proxy.clone()),
+                None => builder(),
+            };
+            Ok(Route {
+                direct: builder()
+                    .no_proxy()
+                    .resolve_to_addrs("localhost", &localhost)
+                    .build()?,
+                proxied: proxied.build()?,
+            })
         };
         Ok(Net {
-            client: builder().build()?,
-            hops: builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .build()?,
+            client: route(redirects)?,
+            hops: route(Policy::none)?,
         })
     }
 }
