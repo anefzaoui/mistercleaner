@@ -66,3 +66,37 @@ fn words(page: &Page, stop: &Stop, part: Option<usize>, copies_hide: bool) -> Sp
         },
     }
 }
+
+/// The words to hold for the thing that has the focus, given those `held` so far; `again` when
+/// the user asks to hear it as it is now.
+pub fn hold(
+    held: Option<Held>,
+    page: &Page,
+    stops: &[Stop],
+    place: &Place,
+    again: bool,
+    copies_hide: bool,
+) -> Held {
+    let stop = &stops[place.index()];
+    let missing = match stop.at {
+        At::Fact { i } => matches!(&page.sections[stop.s].items[i], Item::Row(r) if r.missing),
+        _ => false,
+    };
+    let (id, part) = (place.id, place.part);
+    match held {
+        Some(h)
+            if !again
+                && (h.id, h.part) == (id, part)
+                && (h.missing, h.copies_hide) == (missing, copies_hide) =>
+        {
+            h
+        }
+        _ => Held {
+            id,
+            part,
+            missing,
+            copies_hide,
+            words: words(page, stop, part, copies_hide),
+        },
+    }
+}
