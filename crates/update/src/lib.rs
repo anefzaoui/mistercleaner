@@ -128,12 +128,13 @@ impl Route {
 }
 
 /// Whether `url`'s host is this computer: an address of the loopback network (127.0.0.0/8, ::1)
-/// or the name `localhost`, which the direct client takes for those without a lookup. Any other
-/// name is not, wherever it leads: only a lookup would tell, and that already leaves.
+/// or the name `localhost` (with or without the dot that ends a full name), which the direct client
+/// takes for those without a lookup. Any other name is not, `app.localhost` neither, wherever it
+/// leads: only a lookup would tell, and that already leaves.
 fn on_this_computer(url: &reqwest::Url) -> bool {
     url.host_str().is_some_and(|host| {
         let address = host.trim_start_matches('[').trim_end_matches(']');
-        host == "localhost"
+        host.strip_suffix('.').unwrap_or(host) == "localhost"
             || address
                 .parse::<IpAddr>()
                 .is_ok_and(|ip| ip.to_canonical().is_loopback())
@@ -179,6 +180,7 @@ impl Net {
                 direct: builder()
                     .no_proxy()
                     .resolve_to_addrs("localhost", &localhost)
+                    .resolve_to_addrs("localhost.", &localhost)
                     .build()?,
                 proxied: proxied.build()?,
             })

@@ -686,13 +686,15 @@ async fn only_loopback_goes_past_the_proxy() {
     assert_eq!(proxy.paths(), [""; 0], "loopback asked of the proxy");
     assert!(matches!(&found, Ok(Found::Newer(r)) if r.version == VERSION && !r.notes.is_empty()));
 
-    // By its name too.
-    let mut by_name = server.sources();
-    by_name.feed = by_name.feed.replace("127.0.0.1", "localhost");
+    // By its name too, also with the dot that ends a full name.
     server.route(&api_path(), Reply::ok(format!(r#"{{"tag_name":"{TAG}"}}"#)));
-    let found = check(&net, &by_name, "0.1.0", Install::PlainZip).await;
-    assert_eq!(proxy.paths(), [""; 0], "localhost asked of the proxy");
-    assert!(matches!(&found, Ok(Found::Newer(_))), "{found:?}");
+    for name in ["localhost", "localhost."] {
+        let mut by_name = server.sources();
+        by_name.feed = by_name.feed.replace("127.0.0.1", name);
+        let found = check(&net, &by_name, "0.1.0", Install::PlainZip).await;
+        assert_eq!(proxy.paths(), [""; 0], "{name} asked of the proxy");
+        assert!(matches!(&found, Ok(Found::Newer(_))), "{name}: {found:?}");
+    }
 
     // Any other address: the proxy's to reach (it answers itself here, nothing leaves).
     let feed = "http://example.invalid/latest";
@@ -717,6 +719,7 @@ fn this_computer_is_told_by_the_address() {
         "http://[::1]:8123/",
         "http://[::ffff:127.0.0.1]/",
         "http://LocalHost:8123/",
+        "http://localhost.:8123/",
     ] {
         assert!(here(url), "{url}");
     }
@@ -725,6 +728,9 @@ fn this_computer_is_told_by_the_address() {
         "http://127.0.0.1.example.com/",
         "http://127.0.0.1:80@example.com/",
         "http://localhost.example.com/",
+        // Left to the usual way: only `localhost` itself is taken without a lookup.
+        "http://app.localhost/",
+        "http://localhost../",
         "http://10.0.0.1/",
         "http://0.0.0.0/",
         "http://[::2]/",
