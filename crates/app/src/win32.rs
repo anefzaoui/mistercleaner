@@ -2998,6 +2998,31 @@ pub fn profile_dir() -> Result<std::path::PathBuf, String> {
     expand_system(&raw, &system)
 }
 
+/// The folders every account shares, from the machine's own record of them, which only
+/// administrators can change (`HKLM`: the list of profiles, and `Windows\\CurrentVersion`), and
+/// the account's name. Never from the environment, which each account can set for itself; what is
+/// written with `%SystemDrive%` is expanded as [`profile_dir`] does.
+pub fn machine_folders() -> crate::cleaning::account::Machine {
+    const PROFILES: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
+    const VERSION: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion";
+    let windows = system_dir();
+    let at = |key: &str, value: &str| {
+        expand_system(&reg_value_unexpanded(key, value)?, windows.as_deref()?).ok()
+    };
+    // A 32-bit program on 64-bit Windows is given the 32-bit folders without `W6432`.
+    let program = |native: &str, usual: &str| at(VERSION, native).or_else(|| at(VERSION, usual));
+    crate::cleaning::account::Machine {
+        program_data: at(PROFILES, "ProgramData"),
+        public: at(PROFILES, "Public"),
+        program_files: program("ProgramW6432Dir", "ProgramFilesDir"),
+        program_files_x86: at(VERSION, "ProgramFilesDir (x86)"),
+        common_files: program("CommonW6432Dir", "CommonFilesDir"),
+        common_files_x86: at(VERSION, "CommonFilesDir (x86)"),
+        user: user_name(),
+        windows,
+    }
+}
+
 /// The name of the account this program runs as.
 fn user_name() -> Option<String> {
     use windows_sys::Win32::System::WindowsProgramming::GetUserNameW;

@@ -28,6 +28,21 @@ pub struct Account {
     pub own: bool,
 }
 
+/// The folders every account shares, and the account's name, as Windows itself gives them.
+#[derive(Clone, Debug, Default)]
+pub struct Machine {
+    pub windows: Option<PathBuf>,
+    pub program_data: Option<PathBuf>,
+    pub public: Option<PathBuf>,
+    /// The 64-bit one on 64-bit Windows.
+    pub program_files: Option<PathBuf>,
+    /// None on 32-bit Windows.
+    pub program_files_x86: Option<PathBuf>,
+    pub common_files: Option<PathBuf>,
+    pub common_files_x86: Option<PathBuf>,
+    pub user: Option<String>,
+}
+
 /// The test profile a development copy was pointed at, if any.
 fn test_profile() -> Option<PathBuf> {
     if !cfg!(any(debug_assertions, feature = "dev")) {
