@@ -205,6 +205,48 @@ fn own_env() -> Env {
     )
 }
 
+/// The drive a full path starts with (`C:`).
+fn drive(path: &str) -> Option<&str> {
+    let d = path.get(..2)?;
+    let full = path.get(2..3)? == r"\";
+    (full && d.ends_with(':') && d.starts_with(|c: char| c.is_ascii_alphabetic())).then_some(d)
+}
+
+/// Where `value` really is, when that is `home` (a real place) or inside it. `letter` is the drive
+/// the profile is named on: a path on another drive than it, or than `home`'s own, isn't even
+/// opened, as it may be a network drive that doesn't answer.
+fn inside(value: &str, letter: &str, home: &Path) -> Option<PathBuf> {
+    let on = drive(value)?;
+    // A real place is written `\\?\C:\...`.
+    let homes = home.to_string_lossy();
+    let homes = drive(homes.strip_prefix(r"\\?\").unwrap_or(&homes))?;
+    if !on.eq_ignore_ascii_case(letter) && !on.eq_ignore_ascii_case(homes) {
+        return None;
+    }
+    real(Path::new(value)).filter(|p| p.starts_with(home))
+}
+
+/// The real place of `path`, every link followed, as Windows says it of the open folder. Of a
+/// folder that isn't there yet: the real place of the nearest one above it that is, and the
+/// names below. None when that can't be told (a link that leads nowhere, no access).
+fn real(path: &Path) -> Option<PathBuf> {
+    // No `.` or `..` left.
+    let path = std::path::absolute(path).ok()?;
+    for above in path.ancestors() {
+        match std::fs::symlink_metadata(above) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => {
+                let real = std::fs::canonicalize(above).ok()?;
+                return Some(match path.strip_prefix(above).ok()? {
+                    rest if rest.as_os_str().is_empty() => real,
+                    rest => real.join(rest),
+                });
+            }
+        }
+    }
+    None
+}
+
 /// The variables of a test profile at `root`: an account named `tester` and a whole system,
 /// every folder inside `root`.
 pub fn test_env(root: &Path) -> Env {
