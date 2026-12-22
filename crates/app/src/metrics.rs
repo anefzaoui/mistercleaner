@@ -28,6 +28,8 @@ pub const SYS_RIGHT_MARGIN: f32 = 21.0;
 // Bottom bar under the content (not under the sidebar).
 pub const BOTTOM_H: f32 = 42.0;
 pub const LINK_TOP: f32 = 13.0;
+/// The link's text cell, Tahoma 11 px.
+pub const LINK_H: f32 = 14.0;
 pub const LINK_RIGHT_MARGIN: f32 = 25.0;
 
 // Left sidebar.

@@ -1,6 +1,7 @@
 //! The vendored definitions: every file reads, every file gives Windows items, and the counts.
 
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use mcl_cleaners::sources::{FILES, Source};
 use mcl_cleaners::{Rule, cleanerml, definitions, winapp2};
@@ -190,14 +191,54 @@ fn the_applications_tabs_groups_have_their_detecting_headings() {
     }
 }
 
+/// The vendored data of the checkout under test. Cargo names that checkout when it runs a test.
+/// `env!` alone names the one the test was compiled in: checkouts that share a target folder share
+/// the compiled test too, so it would read another checkout's files, or a removed one's (#119).
+fn data_dir() -> PathBuf {
+    let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
+    // Unset when the test program is started without Cargo.
+    std::env::var_os("CARGO_MANIFEST_DIR").map_or(built_in, |dir| Path::new(&dir).join("data"))
+}
+
+/// The bytes of a vendored file; a failure says which file and what the system answered.
+fn read(path: &Path) -> Vec<u8> {
+    std::fs::read(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+}
+
+/// What `dir` holds: each path, and whether it is a folder.
+fn entries(dir: &Path) -> std::io::Result<Vec<(PathBuf, bool)>> {
+    std::fs::read_dir(dir)?
+        .map(|e| e.and_then(|e| Ok((e.path(), e.file_type()?.is_dir()))))
+        .collect()
+}
+
+/// Every file under `data`, as the manifest writes its path.
+fn files_under(data: &Path) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut stack = vec![data.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries =
+            entries(&dir).unwrap_or_else(|e| panic!("cannot list {}: {e}", dir.display()));
+        for (path, is_dir) in entries {
+            if is_dir {
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(data).expect("listed under data");
+                found.insert(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    found
+}
+
 /// Every vendored file's SHA-256 is the one `data/SHA256SUMS` records (upstream's bytes at the
 /// pinned commit), and the manifest names every file in `data/`.
 #[test]
 fn vendored_files_match_their_manifest() {
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data");
-    let manifest = std::fs::read_to_string(data.join("SHA256SUMS")).unwrap();
+    let data = data_dir();
+    let manifest = String::from_utf8(read(&data.join("SHA256SUMS"))).expect("UTF-8");
     let listed: BTreeMap<&str, &str> = manifest
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -206,25 +247,8 @@ fn vendored_files_match_their_manifest() {
             (path, sum)
         })
         .collect();
-    let mut on_disk = BTreeSet::new();
-    let mut stack = vec![data.clone()];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir).unwrap().flatten() {
-            if e.file_type().unwrap().is_dir() {
-                stack.push(e.path());
-            } else {
-                let rel = e
-                    .path()
-                    .strip_prefix(&data)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                if rel != "SHA256SUMS" {
-                    on_disk.insert(rel);
-                }
-            }
-        }
-    }
+    let mut on_disk = files_under(&data);
+    on_disk.remove("SHA256SUMS");
     let names: BTreeSet<String> = listed.keys().map(|k| k.to_string()).collect();
     assert_eq!(
         names, on_disk,
@@ -232,7 +256,7 @@ fn vendored_files_match_their_manifest() {
     );
     let mut wrong = Vec::new();
     for (path, sum) in &listed {
-        let bytes = std::fs::read(data.join(path)).unwrap();
+        let bytes = read(&data.join(path));
         let got: String = Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{b:02x}"))

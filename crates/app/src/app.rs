@@ -3,10 +3,11 @@
 
 use egui::{Pos2, Rect, Sense, Ui, pos2, vec2};
 
+use crate::bottom_bar::{self, UpdateCheck};
 use crate::metrics as m;
 use crate::nav::Section;
 use crate::pages;
-use crate::text::{self, LINK, TITLE, UI};
+use crate::text::{self, TITLE, UI};
 use crate::theme;
 
 pub struct App {
@@ -27,6 +28,8 @@ pub struct App {
     pub crash_report: Option<crate::crashui::Offer>,
     /// The version the header and the bottom bar show ([`version_line`]).
     version: String,
+    /// The bottom bar's update check.
+    updates: UpdateCheck,
 }
 
 /// The running version as people read it, with the build's bitness: `v0.1.0 (64-bit)`, or
@@ -39,15 +42,6 @@ pub fn version_line() -> String {
         "32-bit"
     };
     format!("v{} ({bits})", mcl_version::Version::current().display())
-}
-
-/// The bottom bar's link, right-aligned.
-const UPDATE_LINK: &str = "Check for updates";
-
-/// The bottom bar's dim text left of the link: the version line and a middle dot between them
-/// (`v0.1.0 (64-bit) · `). Our addition to the reference's bottom bar (docs/spec/bottom-bar.md).
-fn bottom_version(version: &str) -> String {
-    format!("{version} · ")
 }
 
 /// Debug builds: each change of section in the log, with its cause (the command line, a click,
@@ -72,6 +66,7 @@ impl App {
             applied: None,
             crash_report: None,
             version: version_line(),
+            updates: UpdateCheck::default(),
         };
         app.state.theme = choice;
         let cause = if start.is_some() {
@@ -269,54 +264,12 @@ impl App {
             );
         }
     }
-
-    fn bottom_bar(&self, ui: &Ui, r: Rect) {
-        let t = theme::get();
-        ui.painter().rect_filled(r, 0.0, t.header_bg);
-        let right = r.max.x - m::LINK_RIGHT_MARGIN;
-        let top = r.min.y + m::LINK_TOP;
-        // The version, dim and not part of the link, ends where the link's pen starts.
-        let link_left = right - text::width(ui, UPDATE_LINK, LINK);
-        text::draw_right(
-            ui,
-            link_left,
-            top,
-            &bottom_version(&self.version),
-            UI,
-            t.header_sub,
-            t.header_bg,
-        );
-        text::draw_right(ui, right, top, UPDATE_LINK, LINK, t.link, t.header_bg);
-        crate::icons::size_grip(ui.painter(), r.max, t.grip_light, t.grip_dark);
-    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.apply_theme(ui.ctx(), frame);
-        let full = ui.max_rect();
-        let o = full.min;
-        let content = Rect::from_min_max(
-            pos2(o.x + m::SIDEBAR_W, o.y + m::HEADER_H),
-            pos2(full.max.x, full.max.y - m::BOTTOM_H),
-        );
-        let bottom = Rect::from_min_max(pos2(content.min.x, content.max.y), full.max);
-        ui.painter()
-            .rect_filled(content, 0.0, theme::get().content_bg);
-        self.header(ui, o, full.width());
-        self.sidebar(ui, o, full.height());
-        self.bottom_bar(ui, bottom);
-        let s = self.section;
-        let idx = self.page[s as usize];
-        if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
-            self.page[s as usize] = new;
-        }
-        if let Some(offer) = &mut self.crash_report {
-            offer.poll();
-            if let Some(effect) = crate::crashui::show(ui, full, offer) {
-                self.run(ui.ctx(), effect);
-            }
-        }
+        self.window(ui);
         copy_requests(ui.ctx());
         #[cfg(windows)]
         crate::crash::state(
@@ -328,6 +281,35 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The window's content: header, sidebar, the open section, bottom bar, and the crash report
+    /// when one is offered.
+    fn window(&mut self, ui: &mut Ui) {
+        let full = ui.max_rect();
+        let o = full.min;
+        let content = Rect::from_min_max(
+            pos2(o.x + m::SIDEBAR_W, o.y + m::HEADER_H),
+            pos2(full.max.x, full.max.y - m::BOTTOM_H),
+        );
+        let bottom = Rect::from_min_max(pos2(content.min.x, content.max.y), full.max);
+        ui.painter()
+            .rect_filled(content, 0.0, theme::get().content_bg);
+        self.header(ui, o, full.width());
+        self.sidebar(ui, o, full.height());
+        let s = self.section;
+        let idx = self.page[s as usize];
+        if let Some(new) = pages::show(ui, content, s, idx, &mut self.state) {
+            self.page[s as usize] = new;
+        }
+        // After the page: Tab reaches the bar last, as it is read.
+        bottom_bar::show(ui, bottom, theme::get(), &self.version, &mut self.updates);
+        if let Some(offer) = &mut self.crash_report {
+            offer.poll();
+            if let Some(effect) = crate::crashui::show(ui, full, offer) {
+                self.run(ui.ctx(), effect);
+            }
+        }
+    }
+
     /// The open section's id for the crash report, with its sub-page's ("tools/startup").
     fn section_id(&self) -> String {
         let s = self.section;
@@ -478,7 +460,8 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| {
             app.header(ui, Pos2::ZERO, size.x);
             let bar = Rect::from_min_max(pos2(m::SIDEBAR_W, size.y - m::BOTTOM_H), size.to_pos2());
-            app.bottom_bar(ui, bar);
+            // The light theme by name: other tests may switch the process-wide one.
+            bottom_bar::show(ui, bar, &theme::LIGHT, &app.version, &mut app.updates);
         });
         // No renderer takes the frame's textures (the texts' and the logo's): let them go.
         out.textures_delta.clear();
@@ -510,10 +493,52 @@ mod tests {
         );
         // The version is plain dim text; only Check for updates is underlined, in the link's
         // colour. The version ends left of the link, on its line.
-        let t = theme::get();
+        let t = &theme::LIGHT;
         assert_eq!((bar[0].style, bar[0].fg), (UI, t.header_sub), "the version");
-        assert_eq!((bar[1].style, bar[1].fg), (LINK, t.link), "the link");
+        assert_eq!((bar[1].style, bar[1].fg), (text::LINK, t.link), "the link");
         assert_eq!(bar[0].pos.y, bar[1].pos.y, "one line");
         assert!(bar[0].pos.x < bar[1].pos.x, "the version left of the link");
+    }
+
+    /// Tab goes through the sidebar, then the page, then the bottom bar's link, once each round.
+    #[test]
+    fn tab_reaches_the_update_link_after_the_sidebar_and_the_page() {
+        let (section, page) = (Section::Options, None);
+        let mut app = App::new(Some((section, page)), theme::Choice::Light);
+        let ctx = egui::Context::default();
+        let mut frame = |events: Vec<egui::Event>| {
+            let size = vec2(m::CLIENT_W, m::CLIENT_H);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.window(ui));
+            out.textures_delta.clear();
+            ctx.memory(|m| m.focused())
+        };
+        frame(vec![]);
+        let link = Some(bottom_bar::link_id());
+        let mut order = Vec::new();
+        for _ in 0..200 {
+            frame(vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            let focused = frame(vec![]);
+            if focused.is_some() && order.first() == Some(&focused) {
+                break;
+            }
+            order.push(focused);
+        }
+        let at = order.iter().position(|f| *f == link);
+        let at = at.expect("Tab never reaches the link");
+        let stops = order.iter().filter(|f| f.is_some()).count();
+        assert!(at > Section::ALL.len(), "before the page: {order:?}");
+        assert_eq!(at, stops - 1, "not last: {order:?}");
+        assert_eq!(order.iter().filter(|f| **f == link).count(), 1);
     }
 }

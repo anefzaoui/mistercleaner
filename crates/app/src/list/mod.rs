@@ -41,7 +41,7 @@ mod sort;
 
 pub use access::describe;
 pub use dev::dev;
-pub use header::{Column, Look, header};
+pub use header::{CHEVRON_ROOM, Cell, Column, Look, bounds, header, header_cells, paint_header};
 pub use menu::Command;
 pub use selection::{Pick, Selection};
 pub use sort::Key as SortKey;
@@ -243,6 +243,12 @@ impl ListState {
             order: order.clone(),
         });
         order
+    }
+
+    /// The rows' values changed under the same ids (a live refresh): the sort, kept, is worked
+    /// out again from the new ones.
+    pub fn values_changed(&mut self) {
+        self.sorted = None;
     }
 
     /// A list state for the same list shown again with new rows: its sort kept, the rest new.

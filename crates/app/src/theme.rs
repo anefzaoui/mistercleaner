@@ -98,6 +98,13 @@ pub struct Theme {
     pub header_title: Color32,
     pub header_sub: Color32,
     pub link: Color32,
+    /// The bottom bar's link under the pointer; held, and the box behind it; and while its check
+    /// runs. The line that says how the check goes.
+    pub link_hover: Color32,
+    pub link_press: Color32,
+    pub link_press_bg: Color32,
+    pub link_busy: Color32,
+    pub bar_note: Color32,
     /// The size grip's dots: each a light dot with a darker one up and left of it.
     pub grip_light: Color32,
     pub grip_dark: Color32,
@@ -200,6 +207,12 @@ pub static LIGHT: Theme = Theme {
     header_title: rgb(0xFFFFFF),
     header_sub: rgb(0xB6B6B6),
     link: rgb(0xFFFFFF),
+    // Ours: the reference's link wasn't captured in any state but at rest.
+    link_hover: rgb(0xA9D1FF),
+    link_press: rgb(0xA9D1FF),
+    link_press_bg: rgb(0x383838),
+    link_busy: rgb(0xB6B6B6),
+    bar_note: rgb(0xE6E6E6),
     grip_light: rgb(0x9A9A9A),
     grip_dark: rgb(0x808080),
     sidebar_bg: rgb(0x676767),
@@ -285,6 +298,11 @@ pub static DARK: Theme = Theme {
     header_title: rgb(0xFFFFFF),
     header_sub: rgb(0xA8A8A8),
     link: rgb(0xFFFFFF),
+    link_hover: rgb(0x9CC7FF),
+    link_press: rgb(0x9CC7FF),
+    link_press_bg: rgb(0x343434),
+    link_busy: rgb(0xA8A8A8),
+    bar_note: rgb(0xE0E0E0),
     grip_light: rgb(0x5A5A5A),
     grip_dark: rgb(0x444444),
     sidebar_bg: rgb(0x2D2D2D),
@@ -573,6 +591,29 @@ mod tests {
                 assert!(r >= 1.5, "{name} {what}: hover edge {r:.2}:1");
                 assert_ne!(t.row_hover, bg, "{name} {what}: hover fill");
             }
+        }
+    }
+
+    /// The bottom bar's link and the line beside it, in both themes: text at 4.5:1 in every state
+    /// people act on or read news in. While a check runs the link is dimmed as an unavailable
+    /// control, and needs 3:1. Each state looks unlike the link at rest.
+    #[test]
+    fn the_update_link_is_readable_in_every_state() {
+        for (name, t) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (what, fg, bg, min) in [
+                ("at rest", t.link, t.header_bg, 4.5),
+                ("hovered", t.link_hover, t.header_bg, 4.5),
+                ("held", t.link_press, t.link_press_bg, 4.5),
+                ("checking", t.link_busy, t.header_bg, 3.0),
+                ("note", t.bar_note, t.header_bg, 4.5),
+            ] {
+                let r = contrast(fg, bg);
+                assert!(r >= min, "{name} link, {what}: {r:.2}:1");
+            }
+            assert_ne!(t.link_hover, t.link, "{name}: hovered");
+            assert_ne!(t.link_busy, t.link, "{name}: checking");
+            let held = (t.link_press, t.link_press_bg);
+            assert_ne!(held, (t.link_hover, t.header_bg), "{name}: held");
         }
     }
 

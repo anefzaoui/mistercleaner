@@ -343,6 +343,38 @@ impl Table {
             .flatten()
     }
 
+    /// Whether column `c` shows numbers: any of its cells has one to sort by.
+    pub fn is_numeric(&self, c: usize) -> bool {
+        (0..self.keys.len()).any(|r| self.sort_key(r, c).is_some())
+    }
+
+    /// The table with its rows as `order` gives them (each row's place in `rows`, every row
+    /// once), each with its icon, its private cells and its numbers.
+    pub fn reordered(&self, order: &[usize]) -> Table {
+        let row = |r: usize| self.rows.get(r).cloned().unwrap_or_default();
+        Table {
+            columns: self.columns.clone(),
+            rows: order.iter().map(|&r| row(r)).collect(),
+            private: order
+                .iter()
+                .enumerate()
+                .flat_map(|(place, &r)| {
+                    let cells = self.private.iter().filter(move |(own, _)| *own == r);
+                    cells.map(move |&(_, c)| (place, c))
+                })
+                .collect(),
+            icons: order
+                .iter()
+                .map(|&r| self.icons.get(r).cloned().flatten())
+                .collect(),
+            source: self.source.clone(),
+            keys: order
+                .iter()
+                .map(|&r| self.keys.get(r).cloned().unwrap_or_default())
+                .collect(),
+        }
+    }
+
     /// Names who gave the table's facts, for the reason a missing cell gives.
     pub fn source(mut self, source: impl Into<String>) -> Table {
         self.source = Some(source.into());

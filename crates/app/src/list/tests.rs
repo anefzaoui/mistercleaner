@@ -1218,6 +1218,7 @@ struct Head {
     st: ListState,
     time: f64,
     cells: Vec<super::header::Cell>,
+    update: Option<egui::accesskit::TreeUpdate>,
 }
 
 impl Head {
@@ -1227,6 +1228,7 @@ impl Head {
             st: ListState::default(),
             time: 0.0,
             cells: Vec::new(),
+            update: None,
         }
     }
 
@@ -1244,6 +1246,7 @@ impl Head {
         let mut out = self.ctx.run_ui(input, |ui| {
             let cols: Vec<Column> = (0..3)
                 .map(|i| Column {
+                    title: ["Name", "Size", "Box"][i],
                     rect: Rect::from_min_size(pos2(60.0 * i as f32, 0.0), vec2(59.0, 20.0)),
                     sortable: i < 2,
                 })
@@ -1252,6 +1255,7 @@ impl Head {
         });
         out.textures_delta.clear();
         self.cells = cells;
+        self.update = out.platform_output.accesskit_update.take();
     }
 
     fn button(&mut self, p: Pos2, pressed: bool) {
@@ -1327,6 +1331,57 @@ fn a_header_is_lit_under_the_pointer_and_darker_while_held() {
     // A column that doesn't sort doesn't light.
     h.frame(vec![Event::PointerMoved(pos2(150.0, 10.0))]);
     assert_eq!(h.cells[2].look, Look::Rest);
+}
+
+/// A screen reader finds each header that sorts by its title, with its sort; it is no keyboard
+/// stop, and the reader's click sorts by it.
+#[test]
+fn screen_readers_get_each_headers_title_and_sort() {
+    use egui::accesskit::{Action, Role, SortDirection};
+    let mut h = Head::new();
+    h.ctx.enable_accesskit();
+    h.frame(vec![]);
+    let id = |i| super::header::header_id(Id::unique("test header"), i);
+    let node = |h: &Head, i: usize| {
+        let u = h.update.as_ref().expect("AccessKit is on");
+        let at = id(i).accesskit_id();
+        u.nodes
+            .iter()
+            .find(|(n, _)| *n == at)
+            .map(|(_, n)| n.clone())
+    };
+    let size = node(&h, 1).expect("the header's node");
+    assert_eq!(size.role(), Role::ColumnHeader);
+    assert_eq!(size.label(), Some("Size"));
+    assert_eq!((size.sort_direction(), size.description()), (None, None));
+    assert!(size.supports_action(Action::Click) && !size.supports_action(Action::Focus));
+    assert!(node(&h, 2).is_none(), "a column that doesn't sort");
+    for (dir, words) in [
+        (SortDirection::Ascending, "sorted ascending"),
+        (SortDirection::Descending, "sorted descending"),
+    ] {
+        h.frame(vec![ask(id(1), Action::Click)]);
+        let size = node(&h, 1).unwrap();
+        assert_eq!(size.sort_direction(), Some(dir));
+        assert_eq!(size.description(), Some(words));
+        assert_eq!(node(&h, 0).unwrap().sort_direction(), None);
+    }
+    h.frame(vec![ask(id(1), Action::Click)]);
+    assert_eq!(node(&h, 1).unwrap().sort_direction(), None);
+}
+
+/// New values under the same rows: the sort stays, worked out again from them.
+#[test]
+fn new_values_are_sorted_again_when_told() {
+    let mut st = ListState {
+        sort: Some((0, true)),
+        ..ListState::default()
+    };
+    assert_eq!(st.sorted(&[0, 1], |id, _| SortKey::Num(id as f64)), [0, 1]);
+    let turned = |id: usize, _| SortKey::Num(-(id as f64));
+    st.values_changed();
+    assert_eq!(st.sorted(&[0, 1], turned), [1, 0]);
+    assert_eq!(st.sort, Some((0, true)));
 }
 
 #[test]
