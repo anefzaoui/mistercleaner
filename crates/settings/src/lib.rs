@@ -93,8 +93,48 @@ pub enum Source {
     /// A backup (`.bak`, `.1.bak` or `.2.bak`), because the file was missing, damaged or
     /// couldn't be read.
     Backup(PathBuf),
+    /// The keys that could be read of a file (its own, or a backup in its place) that isn't
+    /// damaged but doesn't fit this version as a whole; the others have their defaults. The store
+    /// is read-only then: the file and its backups stay as they are.
+    Partly { path: PathBuf, why: Unfit },
     /// The defaults: no file nor backup that reads.
     Defaults,
+}
+
+/// Why a file that isn't damaged doesn't fit ([`Source::Partly`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// A newer Mister Cleaner wrote it.
+    Newer,
+    /// An older one wrote it, and [`Document::migrate`] left it in a shape that doesn't fit.
+    Migration,
+}
+
+impl Unfit {
+    /// What the person is told about the settings at `path`, in plain words: whose they are, that
+    /// nothing in them is lost, that changes aren't kept, and what to do. The log says it at
+    /// start; the window shows it where it shows the data folder's note.
+    pub fn notice(self, path: &Path) -> String {
+        let (whose, what_next) = match self {
+            Unfit::Newer => (
+                "were saved by a newer version of Mister Cleaner, and this version can't read all \
+                 of them",
+                "To have them all back, and to change them, install the newer version again.",
+            ),
+            Unfit::Migration => (
+                "were saved by an older version of Mister Cleaner, and this version couldn't take \
+                 all of them over",
+                "To have them all back, and to change them, install the older version again, or a \
+                 newer one that corrects this.",
+            ),
+        };
+        format!(
+            "The settings in {} {whose}. This version uses the ones it can read and leaves the file as it \
+             is, so nothing in it is lost, but changes to the settings aren't kept for now. \
+             {what_next}",
+            path.display()
+        )
+    }
 }
 
 /// How a store's file was found at start, for the app to tell the user what went wrong.
@@ -104,8 +144,9 @@ pub struct LoadReport {
     /// Copies that didn't read and were set aside (renamed, or copied when held open), the file's
     /// and its backups'. They are never written over.
     pub set_aside: Vec<PathBuf>,
-    /// The file is there but couldn't be read, or was damaged and couldn't be set aside: it is
-    /// never saved over, so nothing changed in this run is kept.
+    /// The file is there but couldn't be read, was damaged and couldn't be set aside, or doesn't
+    /// fit this version ([`Source::Partly`]): it is never saved over, so nothing changed in this
+    /// run is kept.
     pub read_only: bool,
     /// Neither the file nor any backup or damaged copy was there: a first start.
     pub first_start: bool,
@@ -182,8 +223,8 @@ impl<T: Document> Store<T> {
     }
 
     /// Hand the values to the writer thread if they changed since the last commit; it writes
-    /// them once changes settle. Refused when the file couldn't be read at start
-    /// ([`LoadReport::read_only`]), or when the values don't encode.
+    /// them once changes settle. Refused when the file couldn't be read at start, or not as a
+    /// whole ([`LoadReport::read_only`]), or when the values don't encode.
     pub fn commit(&mut self) -> io::Result<()> {
         if self.value == self.handed {
             return Ok(());
@@ -231,5 +272,7 @@ impl<T: Document> Drop for Store<T> {
 }
 
 fn read_only() -> io::Error {
-    io::Error::other("the settings file could not be read at start; not overwriting it")
+    io::Error::other(
+        "the settings file could not be read at start, or not as a whole; not overwriting it",
+    )
 }
