@@ -8455,20 +8455,24 @@ mod tests {
     #[test]
     fn many_wmi_callers_at_once_never_have_more_threads_than_places() {
         use mcl_sysinfo::os::WmiError;
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
         use std::time::{Duration, Instant};
         static PLACES: wmi::Places = wmi::Places::new(3);
         static NOW: AtomicUsize = AtomicUsize::new(0);
         static MOST: AtomicUsize = AtomicUsize::new(0);
-        static RUN: AtomicUsize = AtomicUsize::new(0);
-        let at_once = |limit: Duration, call: fn() -> Result<u8, WmiError>| {
+        static BACK: AtomicBool = AtomicBool::new(false);
+        let long = Duration::from_secs(3);
+        // Each call has its own copy of `begun`.
+        type Call = fn(Sender<()>) -> Result<u8, WmiError>;
+        let at_once = |limit: Duration, begun: Sender<()>, call: Call| {
             let start = std::sync::Arc::new(std::sync::Barrier::new(12));
             let callers: Vec<_> = (0..12)
                 .map(|_| {
-                    let start = start.clone();
+                    let (start, begun) = (start.clone(), begun.clone());
                     std::thread::spawn(move || {
                         start.wait();
-                        wmi::within(&PLACES, limit, &|| false, call)
+                        wmi::within(&PLACES, limit, &|| false, move || call(begun))
                     })
                 })
                 .collect();
@@ -8477,7 +8481,7 @@ mod tests {
                 .map(|c| c.join().unwrap())
                 .collect::<Vec<_>>()
         };
-        let got = at_once(wmi::LIMIT, || {
+        let got = at_once(wmi::LIMIT, channel().0, |_| {
             MOST.fetch_max(NOW.fetch_add(1, SeqCst) + 1, SeqCst);
             std::thread::sleep(Duration::from_millis(20));
             NOW.fetch_sub(1, SeqCst);
@@ -8485,17 +8489,30 @@ mod tests {
         });
         assert_eq!(got, vec![Ok(7); 12]);
         assert!(MOST.load(SeqCst) <= 3, "{MOST:?} at once");
-        // Calls that hang (they come back by themselves once the test has looked).
+        // Calls that hang until the test has looked (or come back by themselves after a while).
         let started = Instant::now();
-        let got = at_once(Duration::from_millis(200), || {
-            RUN.fetch_add(1, SeqCst);
-            std::thread::sleep(Duration::from_secs(3));
+        let (begun, began) = channel();
+        let got = at_once(Duration::from_millis(200), begun, |begun| {
+            let _ = begun.send(());
+            let since = Instant::now();
+            while !BACK.load(SeqCst) && since.elapsed() < Duration::from_secs(3) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Ok(7)
         });
         assert_eq!(got, vec![Err(WmiError::TimedOut); 12]);
-        assert_eq!(RUN.load(SeqCst), 3);
         assert_eq!((PLACES.taken().all, PLACES.taken().behind), (3, 3));
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < long);
+        // Three began, however late their threads start, and no other: with every call gone, run or
+        // not, nothing more can be said.
+        for n in 1..=3 {
+            assert_eq!(began.recv_timeout(long), Ok(()), "call {n}");
+        }
+        BACK.store(true, SeqCst);
+        assert_eq!(
+            began.recv_timeout(long),
+            Err(RecvTimeoutError::Disconnected)
+        );
     }
 
     /// A WMI call that hangs is given up on after its limit, or when told to stop; its thread is
