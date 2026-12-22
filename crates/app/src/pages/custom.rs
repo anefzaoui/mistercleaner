@@ -777,8 +777,31 @@ fn sort_key(f: &Finding, col: usize) -> crate::list::SortKey {
     }
 }
 
+/// The results' second line.
+const NOTHING_DELETED: &str =
+    "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.";
+
 /// What a row that needs code not written yet says in place of its numbers.
 const NOT_YET: &str = "needs its own code, not yet";
+
+/// What the page says of the account's folders that weren't looked at.
+fn left_out_text(folders: &[&str]) -> String {
+    if folders.contains(&crate::cleaning::account::PROFILE) {
+        return "Not looked at: your profile folder, as Windows didn't say where it is.".into();
+    }
+    match folders {
+        [] => String::new(),
+        [one] => format!(
+            "Not looked at: your {one} folder. It isn't in a place of its own inside your \
+             profile folder, so it may hold more than your own files."
+        ),
+        [first @ .., last] => format!(
+            "Not looked at: your {} and {last} folders. They aren't in places of their own \
+             inside your profile folder, so they may hold more than your own files.",
+            first.join(", ")
+        ),
+    }
+}
 
 /// What Analyze found: a summary, then each ticked item's files, size and registry entries, in
 /// the shared list ([`crate::list`]): rows are selected with the mouse and the keys, Ctrl+C or
@@ -804,13 +827,16 @@ fn results(ui: &mut Ui, p: Place, report: &Report, st: &mut crate::list::ListSta
         Some(_) => "Analysis stopped at one of its limits: the list below is partial.".to_string(),
     };
     panel_line(ui, o, 0, &summary, true);
-    panel_line(
-        ui,
-        o,
-        1,
-        "Nothing was deleted: Analyze only looks, and Run Cleaner isn't available yet.",
-        false,
-    );
+    panel_line(ui, o, 1, NOTHING_DELETED, false);
+    // The folders left out, when there are any; the table starts below them.
+    let width = right - 12.0 - (o.x + PANEL_TEXT_X);
+    let note = lines(&left_out_text(&report.left_out), |s| {
+        text::width(ui, s, UI) <= width
+    });
+    for (n, line) in note.iter().enumerate() {
+        panel_line(ui, o, 2 + n, line, false);
+    }
+    let o = o + vec2(0.0, 18.0 * note.len() as f32);
 
     let all: Vec<usize> = (0..report.findings.len()).collect();
     // Shown in the headers' sort, each key worked out once per sort.
@@ -1105,6 +1131,74 @@ mod tests {
     }
 
     #[test]
+    fn folders_left_out_are_named() {
+        assert_eq!(
+            left_out_text(&["Temp"]),
+            "Not looked at: your Temp folder. It isn't in a place of its own inside your profile \
+             folder, so it may hold more than your own files."
+        );
+        assert!(
+            left_out_text(&["Documents", "Music", "Videos"]).starts_with(
+                "Not looked at: your Documents, Music and Videos folders. They aren't in places"
+            )
+        );
+        assert_eq!(
+            left_out_text(&[crate::cleaning::account::PROFILE]),
+            "Not looked at: your profile folder, as Windows didn't say where it is."
+        );
+    }
+
+    /// The results say which folders of the account weren't looked at, inside the panel, and the
+    /// table starts below that; without any, nothing moves.
+    #[cfg(windows)]
+    #[test]
+    fn the_results_say_which_folders_were_left_out() {
+        let ctx = egui::Context::default();
+        let mut tops = Vec::new();
+        for folders in [
+            vec![],
+            vec!["Temp"],
+            vec![
+                r"AppData\Roaming",
+                r"AppData\Local",
+                "Temp",
+                "Documents",
+                "Pictures",
+            ],
+        ] {
+            let mut st = analyzed();
+            let text = left_out_text(&folders);
+            if let Run::Done(report) = &mut st.custom.run {
+                report.left_out = folders.clone();
+            }
+            frame(&ctx, &mut st, Vec::new());
+            let drawn = text::take_drawn();
+            let at = |s: &str| drawn.iter().find(|d| d.text == s).expect("drawn").pos.y;
+            let (note, table) = (at(NOTHING_DELETED), at("Item"));
+            tops.push(table);
+            if folders.is_empty() {
+                continue;
+            }
+            let said: Vec<_> = drawn
+                .iter()
+                .filter(|d| d.pos.y > note && d.pos.y < table && d.pos.x >= PANEL_TEXT_X)
+                .collect();
+            let all: Vec<&str> = said.iter().map(|d| d.text.as_str()).collect();
+            // A line can end after a `\` as well as after a space.
+            assert_eq!(all.concat().replace(' ', ""), text.replace(' ', ""));
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for d in &said {
+                    let right = d.pos.x + text::width(ui, &d.text, d.style);
+                    assert!(right < 998.0, "{d:?} ends at {right}");
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(tops[0], RES_HEAD_Y);
+        assert!(tops[0] < tops[1] && tops[1] <= tops[2], "{tops:?}");
+    }
+
+    #[test]
     fn a_long_text_breaks_after_a_space_or_a_backslash() {
         let ten = |s: &str| s.chars().count() <= 10;
         assert_eq!(lines("short", ten), ["short"]);
@@ -1297,6 +1391,7 @@ mod tests {
                 &std::env::temp_dir().join("Mister Cleaner tests, not made"),
             ),
             own: true,
+            left_out: Vec::new(),
         };
         let installed = icons::installed(&account);
         let defs = &mcl_cleaners::definitions().items;
@@ -1695,6 +1790,7 @@ mod tests {
             ],
             stopped: None,
             elapsed: std::time::Duration::from_millis(100),
+            left_out: Vec::new(),
         });
         st
     }
@@ -1788,6 +1884,7 @@ mod tests {
                 &std::env::temp_dir().join("Mister Cleaner tests, not made"),
             ),
             own: false,
+            left_out: Vec::new(),
         };
         let ctx = egui::Context::default();
         let mut st = analyzed();
@@ -1873,6 +1970,7 @@ mod tests {
             findings: vec![finding("Long ".repeat(40)), finding("Short".into())],
             stopped: None,
             elapsed: std::time::Duration::from_millis(100),
+            left_out: Vec::new(),
         });
         let tip_shown = |ctx: &egui::Context| {
             ctx.memory(|m| {

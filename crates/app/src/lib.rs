@@ -262,15 +262,7 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
         return (Ok(()), None);
     };
     let (data, _sweep) = startup::begin(instance.alone());
-    let mut prefs = prefs::Prefs::open(&instance);
-    if let Some(text) = startup::note_to_show() {
-        prefs.bar.put(notice::Notice {
-            about: notice::About::DataFolder,
-            text,
-            hint: None,
-            act: None,
-        });
-    }
+    let mut prefs = startup::options(&instance);
     prefs.demo();
     prefs.save_at_session_end();
     // `--theme light|dark|system`, else MCL_THEME (shots take both), else the theme picked in
@@ -284,10 +276,10 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     if let Some(data) = &data {
         crash::start(data, choice.dark(app::system_dark()));
     }
-    let report = data.as_deref().and_then(report_to_offer);
+    let (report, crashed) = crash_report(&instance, data.as_deref());
     let inbox = instance.serve();
     // Asked for on the command line, else where the person last went (not after a crash).
-    let last = prefs.section(report.is_some());
+    let last = prefs.section(crashed);
     let start = start_section().or_else(|| instance.start()).or(last);
     let zoom = zoom();
     let (size, min) = window_size(size_switch(std::env::var("MCL_SIZE").ok().as_deref()));
@@ -331,6 +323,24 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     #[cfg(windows)]
     crash::clean_exit();
     (result, Some(instance))
+}
+
+/// The crash report this start offers, and whether one waits (the last section isn't reopened
+/// then). A copy that couldn't mark a report as offered leaves it to one that can.
+fn crash_report(
+    instance: &instance::Instance,
+    data: Option<&std::path::Path>,
+) -> (Option<crashui::Offer>, bool) {
+    let Some(data) = data else {
+        return (None, false);
+    };
+    if instance.denied() {
+        let waits = crashui::waits(&mcl_crash::report::crashes_dir(data));
+        return (None, waits);
+    }
+    let report = report_to_offer(data);
+    let crashed = report.is_some();
+    (report, crashed)
 }
 
 /// The report a crash, a freeze or an unexplained exit left in the data folder `data`, not

@@ -305,6 +305,16 @@ pub(crate) fn load<T: Document>(p: &Path) -> (T, Loaded) {
     (value, Loaded { report, remembered })
 }
 
+/// The values of the file at `p`, or of its newest backup that isn't damaged; what can be read of
+/// one that doesn't fit. Nothing is changed ([`crate::Store::look`]).
+pub(crate) fn look<T: Document>(p: &Path) -> Option<T> {
+    match read_retrying(p, READ_RETRY).map(|bytes| read::<T>(&bytes)) {
+        Ok(Read::Fits(value)) => Some(value),
+        Ok(Read::Unfit(object, _)) => Some(fitting(object)),
+        Ok(Read::Damaged) | Err(_) => newest_generation(p).map(|(value, _)| value),
+    }
+}
+
 /// How often a read that another program's lock refuses is tried again at start, and the first
 /// pause (doubled each time, 200 ms at most): about 0.9 s in all, as craft-atomic's rename retry.
 pub(crate) const READ_RETRY: craft_atomic::RenameRetry = craft_atomic::RenameRetry {
