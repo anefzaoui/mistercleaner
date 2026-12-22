@@ -3,8 +3,8 @@
 # Only the entries somebody has read are here. The others lose something, as far as anyone knows
 # (never ticked by default, with a sentence saying so), and are not offered at all when their name
 # or a path in them has a word for a way back, such as "backup" or "quarantine", when they delete in
-# a person's own folders (Documents, Pictures, Downloads...), or when their files are conversations,
-# mail, unfinished downloads or work not saved yet.
+# a person's own folders (Documents, Pictures, Downloads...), when they delete everything a Store app
+# keeps, or when their files are conversations, mail, unfinished downloads or work not saved yet.
 
 # Read one by one: what Custom Clean's own items use, and entries that warn.
 [winapp2]
