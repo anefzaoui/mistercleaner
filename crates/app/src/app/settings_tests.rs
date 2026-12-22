@@ -487,3 +487,27 @@ fn a_change_just_before_sign_out_is_saved() {
     });
     assert_eq!(saved(dir.path())["theme"], "light");
 }
+
+/// A window with nothing to draw is woken when a save ends, to say that it failed.
+#[test]
+fn the_window_is_woken_when_a_save_ends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("data");
+    std::fs::write(&dir, b"in the way").unwrap();
+    let mut w = Window::open(&dir, OPTIONS);
+    w.app.prefs.settled();
+    w.app.prefs.window_is(&w.ctx);
+    w.click_on(theme_id(Choice::Dark));
+    // Frames until nothing asks for one more; the save may have ended in one of them.
+    w.app.prefs.settled();
+    for _ in 0..5 {
+        w.frame(vec![]);
+    }
+    let (woken, wakes) = std::sync::mpsc::channel();
+    w.ctx.set_request_repaint_callback(move |_| {
+        let _ = woken.send(std::thread::current().name().map(str::to_owned));
+    });
+    w.app.prefs.asked(crate::notice::Asked::Do(Act::SaveAgain));
+    let by = wakes.recv_timeout(Duration::from_secs(60)).expect("woken");
+    assert_eq!(by.as_deref(), Some("settings saver"));
+}
