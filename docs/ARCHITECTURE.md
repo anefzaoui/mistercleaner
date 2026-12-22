@@ -44,8 +44,7 @@ move it where Mister Cleaner's folder goes.
    included) isn't followed: the data stays in the profile on this PC. The value is expanded by
    the system's own folder (`%SystemDrive%`, `%SystemRoot%`), never by the environment, which is
    the account's to set too; with no profile found, there is no profile place, and the log says
-   why. One an elevated copy refuses only for who made it or who can change it is set aside and
-   made new (below), rather than passed over for the next: settings never split between the two.
+   why.
    Test builds may give a profile folder of their own (`MCL_PROFILE_DIR`, read as
    `MCL_DATA_DIR` is), so its places can be checked without touching the account's.
 
@@ -71,65 +70,44 @@ it would stay. From then on the data folder is the path the held folder has, lin
 moved profile's log shows its real disk). On a disk without access rules (FAT, a USB stick), an
 elevated copy refuses a portable `data` folder for the same reason and uses the profile's.
 
-A profile's folder refused that way (a profile copied back from a backup, a development copy's
-leftovers, a program that made it first) would otherwise be lost for good: every elevated run
-would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
-`MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
-rule, says so in the log, and leaves a note in the new folder for the window to show (in its notice
-bar at each start, until the person closes it). Only a folder judged for sure is set
-aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
-whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
-through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
-another program holds open stays as it is, and the next place is used. It is set aside once per
-run: a folder made there again meanwhile is passed over.
+No program can keep the hold waiting with an oplock (Windows has whoever would break one wait for
+its holder's answer, with no time limit): the folders on the way are opened with
+`FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere.
 
-No program can keep the hold or the set-aside waiting with an oplock (Windows has whoever would
-break one wait for its holder's answer, with no time limit). The folders on the way and the old settings file are opened
-with `FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere. A rename can't ask
-for that, so the set-aside has 5 seconds in all, on a thread of its own: after them its wait is
-cancelled, the thread is waited for, and the folder's own name says whether it was renamed. That last
-wait has no limit of its own, on purpose: Windows may finish a step before it cancels it, and a thread
-left behind could rename the folder after the start had chosen another. Still open: the settings in
-the data folder are read later by a plain read (`crates/settings`), which does wait for such a
-program.
+**A copy started as administrator** (#177) has a place of its own instead of 2 and 3: a folder named
+by the account's SID in the administrators' folder (`%ProgramData%\Mister Cleaner-<random>`, below;
+`startup.rs` `elevated_place`). What it goes by isn't kept where the person's programs can change it,
+and the person's folder stays theirs: a normal start finds it as it left it, whatever ran in between.
+The account has no right there, not even to read: a program can open a file by its whole path though it
+can't open the folder above. A portable copy started so uses the same place, not its `data` folder.
+When it can't be had, that run keeps no settings, log or crash reports, and the bar says why: there is
+no second place, since every other is one the person's programs can change. `MCL_DATA_DIR` counts as
+for any copy, if the folder passes the check above.
 
-Of the old folder it takes three settings and nothing else (#177): the theme, the language and the
-last section, so that one start as administrator doesn't cost a person their choices. Any program
-could have written that file, so `settings.json` is read through the handle the folder was renamed
-by, by its name alone, only when it is a plain file with no other name, at most 64 KiB
-(`win32.rs`), and only values this version knows are used (`mcl-settings`' `carry.rs`, `prefs.rs`);
-into new settings only, never over some that are there. **A new setting is carried over only when
-its worst value does no harm**: never one that decides what is cleaned, kept, scheduled,
-downloaded or sent. The note says what was carried over and that the rest is back to its defaults,
-and names the check for updates when it had been turned off. The old file isn't changed; logs,
-crash reports and downloads stay behind.
+Its options are its own once picked there. Until then the theme, the language and the last section
+are the person's, read again at each start from the first of their places that has a `settings.json`
+and never written down (`prefs.rs` `follow`). Any program could have written that file, so it is only
+read (`win32.rs` `persons_file`): its folder reached through held handles as above, the file by its
+name alone, shared for everything, only when it is a plain file with no other name, at most 64 KiB,
+and never waiting for a program that has it open or holds an oplock on it. Only values this version
+knows are used (`mcl-settings`' `carry.rs`), and whether updates are looked for isn't one of them.
 
-The other way round, a copy that isn't elevated finds a folder an elevated one made, which it can
-only read: `instance_lock` says so (`LockError::Denied`). It uses the settings saved there and
-changes nothing: no save, no lock, its log in the temporary folder, crash reports left for a copy
-that can mark them as shown. The bar says that changes aren't kept and what to do; the set-aside
-note isn't shown, as it couldn't be closed for good.
+The window's title then starts with "Administrator:", as Windows' own command windows do: a normal
+copy and one started as administrator can run side by side, each with its own folder, lock and
+channel. The first start leaves a note in the bar, until it is closed, that says where the folder is.
+The crash report's window gives that path to copy instead of opening the folder, which the desktop
+can't open. An account's SID in a log line shows as `<account>` (`mcl-crash`' `scrub.rs`).
 
-The elevated copy renames only what the account's own unelevated programs could already rename,
-so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
-without sharing delete, so neither it nor a folder above it can move from then on) and judged
-through that handle, wherever it really is, whatever path led to it: its owner must be the account
-itself or the Administrators, the system or TrustedInstaller, never another account (a profile
-path the account's own settings point at another account's folder sets nothing aside); and an
-access check of the account's unelevated programs, on the folder and on the folder its final path
-says it is in, must let them delete it (or delete in that folder) and add a folder there. A link
-on the way taken away between the open and the check, or anything else that makes the path say
-something other than the handle, changes nothing: the handle is what is judged. Then the way to
-it is checked for links as well, and it is renamed through the same handle, to a name alone in its
-own folder, never over anything that has that name already.
+A copy that may only read its folder (a rule somebody gave it, a write-protected place) says so:
+`instance_lock` gives `LockError::Denied`. It uses the settings saved there and changes nothing: no
+save, no lock, its log in the temporary folder, crash reports left for a copy that can mark them as
+shown. The bar says that changes aren't kept, names the folder and says what to do.
 
 A folder another program holds open without sharing, while Mister Cleaner isn't running, can't
 be held: the log says so in words, and the folder is used again once that program lets go. A
-profile's place found busy so is tried again for up to a second first (#84): another copy starting
-at the same moment may be setting it aside, and both copies then end in the same folder, so
-single instance holds between them. A
+profile's place found busy so is tried again for up to a second first (#84), so that two copies end in the same folder and single instance holds between them. A
 folder made at this start (none was there: a first start, or one renamed or removed since the
-last run) is said in the log too, and one made in place of a folder set aside says that instead.
+last run) is said in the log too.
 
 Why a place was passed over goes to the log. The folder is checked again each time it is made or
 used, and every folder Mister Cleaner makes gets its own access rule (`win32.rs`), nothing
@@ -524,8 +502,9 @@ The app's own files:
 | `win32.rs` | the only module with `unsafe` (crash test programs aside, see below): Windows calls (the icons of files, the shell's stock icons, devices and packaged apps, as pixels at the size asked, with what Windows 7 lacks looked up at run time; GDI text, registry reads, Windows' app mode, the title bar's theme (kept after Windows' settings change), the folders' access rule, links and folders kept from the user's unelevated programs, the data folder's hold, elevation, the running mark, the window coming forward, the session's end, the crash handler, the clipboard, links and folders opened by the desktop's shell, unelevated; System Info's readers, among them `LiveReader`, which `pages/sysinfo.rs` runs on a thread of its own about once a second while the page is on screen, and `OsWin`, `RamWin` and `BoardWin`, read once per visit on threads of their own (Windows Update's times on one more, with a limit of their own, so the other slow facts don't wait for them; a read past its limit is read anew on the next visit), `win32/storage.rs`'s `StorageWin`, asked with the live values while the Storage or the Summary page shows, on threads of its own: `LiveReader` asks no drive, and `win32/network.rs`'s `NetWin`, read once when the Network page opens and then with each live sample while that page is on screen (wlanapi.dll looked up at run time; from Windows 11 24H2 on it never makes the Wi-Fi calls that ask the user for the PC's location, and asks for the connection's quality instead, which needs no permission); WMI goes through its one helper, `wmi`, with COM started per thread, a time limit (its method calls too) and `Win32_Product` refused) |
 | `win32/changes.rs` | part of `win32.rs`'s module, in a file of its own: `Win32System`, the change engine's Windows side (#18; see above), and its tests (`win32/changes/tests*`: on this PC in a test folder and key; `vm_*` in the test machines only) |
 | `win32/own.rs` | part of `win32.rs`'s module, in a file of its own: the one way the app starts its own helpers (#124), and its tests |
+| `win32/admin_home.rs` | part of `win32.rs`'s module, in a file of its own: the administrators' folder (#177), and its tests |
 
-Outside `win32.rs` (with `win32/changes.rs` and `win32/own.rs`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
+Outside `win32.rs` (with `win32/changes.rs`, `win32/own.rs` and `win32/admin_home.rs`, parts of its module) the workspace denies `unsafe` (`unsafe_code = "deny"`). The one exception
 is a test program that has to crash or attach on purpose, such as `crates/crash/examples/crashy.rs`
 (the crash monitor's end-to-end test): it may use `unsafe` in the functions that do it, each
 marked `#[allow(unsafe_code)]` with a comment saying why.
