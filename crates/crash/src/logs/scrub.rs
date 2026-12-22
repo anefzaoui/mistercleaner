@@ -592,6 +592,8 @@ mod tests {
         let accounts = tmp.path().join("accounts");
         std::fs::create_dir(&accounts).unwrap();
         let link = accounts.join("Ann");
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let made = std::process::Command::new("cmd")
             .arg("/C")
             .arg("mklink")
@@ -599,6 +601,7 @@ mod tests {
             .arg(&link)
             .arg(&disk)
             .stdout(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
             .status()
             .unwrap()
             .success();

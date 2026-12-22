@@ -13,6 +13,9 @@ async-trait.workspace = true
 breakpad-symbols.workspace = true
 chrono.workspace = true
 crash-handler.workspace = true
+# The data folder's rule for a folder of Mister Cleaner's own (`take_dir`): the crashes and log
+# folders follow it too.
+mcl-ipc.workspace = true
 minidump.workspace = true
 minidump-processor.workspace = true
 minidump-unwind.workspace = true
@@ -27,7 +30,7 @@ zip.workspace = true
 [features]
 # Function names from a program's own debug info (its .pdb) when no .sym file covers it:
 # mcl-symbolicate, this crate's end-to-end test, and builds from source. It brings a symbol reader
-# of its own (several MB), so the shipped app will go without it (`default-features = false`)
+# of its own (several MB), so the shipped app goes without it (`default-features = false`)
 # and name release reports with the release's .sym files, as Mister Download Manager does.
 default = ["native-symbols"]
 native-symbols = ["minidump-unwind/debuginfo"]
@@ -42,9 +45,10 @@ sha2.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-# examples/crashy.rs (the end-to-end test's crashing program) turns Windows' error boxes off.
+# examples/crashy.rs (the end-to-end test's crashing program) turns Windows' error boxes off, and
+# opens the app's process for its monitor.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Debug"] }
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Debug", "Win32_System_Threading"] }
 
 [lints]
 workspace = true

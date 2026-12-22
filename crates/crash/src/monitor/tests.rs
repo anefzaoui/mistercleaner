@@ -24,7 +24,7 @@ fn a_connection_gone_before_it_said_anything_is_not_the_app_leaving() {
     let (tx, rx) = std::sync::mpsc::channel();
     let (told, port) = std::sync::mpsc::channel();
     let served = std::thread::spawn(move || {
-        serve(key, &data, std::process::id(), tx, move |p| {
+        serve(key, &data, std::process::id(), None, tx, move |p| {
             told.send(p).map_err(std::io::Error::other)
         })
     });
@@ -99,6 +99,7 @@ fn reports(data: &Path) -> Vec<PathBuf> {
 /// gone), and the app's connection.
 fn watching(
     m: &MonitorArgs,
+    held: Option<OwnedHandle>,
     grace: Duration,
 ) -> (
     std::thread::JoinHandle<Outcome>,
@@ -114,7 +115,7 @@ fn watching(
     let (said, out) = std::sync::mpsc::channel();
     let watch = {
         let m = m.clone();
-        std::thread::spawn(move || watch_with(&m, pipe, Out(said), grace))
+        std::thread::spawn(move || watch_with(&m, held, pipe, Out(said), grace))
     };
     let line = out.recv_timeout(Duration::from_secs(10)).unwrap();
     let port = loopback::read_port_line(&mut line.as_slice()).unwrap();
@@ -130,7 +131,7 @@ fn an_unexplained_exit_becomes_a_report_and_a_clean_one_does_not() {
         let dir = tempfile::tempdir().unwrap();
         let m = args(dir.path());
         // The app's process stays (its pipe open) all along: only its connection tells.
-        let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+        let (watch, _app_end, app) = watching(&m, None, Duration::from_secs(60));
         let session = crate::protocol::Session {
             version: "0.1.0".into(),
             ..Default::default()
@@ -177,7 +178,7 @@ fn a_session_ending_is_no_unexplained_exit() {
     for (said, reported) in [(&[true][..], false), (&[true, false][..], true)] {
         let dir = tempfile::tempdir().unwrap();
         let m = args(dir.path());
-        let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+        let (watch, _app_end, app) = watching(&m, None, Duration::from_secs(60));
         let session = crate::protocol::Session {
             version: "0.1.0".into(),
             ..Default::default()
@@ -229,7 +230,7 @@ fn a_freeze_the_app_lives_through_is_followed_by_what_comes_after() {
         parent: child.id(),
         ..args(dir.path())
     };
-    let (watch, _app_end, app) = watching(&m, Duration::from_secs(60));
+    let (watch, _app_end, app) = watching(&m, child.held(), Duration::from_secs(60));
     let session = crate::protocol::Session {
         version: "0.1.0".into(),
         ..Default::default()
@@ -271,6 +272,40 @@ fn a_freeze_the_app_lives_through_is_followed_by_what_comes_after() {
     assert!(matches!(next("leaving"), Event::Gone { clean: false, .. }));
 }
 
+/// An app that couldn't be held open is never dumped: the report is made without its dump, and the
+/// app still gets its answer.
+#[test]
+fn an_app_that_isnt_held_is_reported_without_a_dump() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = crate::test_child::Idle::start();
+    let m = MonitorArgs {
+        parent: child.id(),
+        ..args(dir.path())
+    };
+    let (watch, _app_end, app) = watching(&m, None, Duration::from_secs(60));
+    dump(&app, child.id());
+    let outcome = watch.join().unwrap();
+    assert!(
+        matches!(outcome, Outcome::Dump { dump: None, .. }),
+        "{outcome:?}"
+    );
+    assert!(reports(&m.data).is_empty(), "a dump's file was made");
+}
+
+/// With no folder to write in, the monitor doesn't start watching: the app learns there are no
+/// reports.
+#[test]
+fn a_monitor_without_its_folder_says_so_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let m = args(dir.path());
+    std::fs::create_dir_all(&m.data).unwrap();
+    std::fs::write(crashes_dir(&m.data), b"a file in its place").unwrap();
+    let (said, out) = std::sync::mpsc::channel();
+    let outcome = watch_with(&m, None, std::io::empty(), Out(said), Duration::ZERO);
+    assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+    assert!(out.try_recv().is_err(), "a port was said");
+}
+
 /// An app that went before it gave its key (its pipe closed at once): the monitor leaves, with
 /// no report and nothing listening.
 #[test]
@@ -278,7 +313,13 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
     let dir = tempfile::tempdir().unwrap();
     let m = args(dir.path());
     let (said, out) = std::sync::mpsc::channel();
-    let outcome = watch_with(&m, std::io::empty(), Out(said), Duration::from_millis(50));
+    let outcome = watch_with(
+        &m,
+        None,
+        std::io::empty(),
+        Out(said),
+        Duration::from_millis(50),
+    );
     assert!(matches!(outcome, Outcome::Closed));
     assert!(out.try_recv().is_err(), "a port was said with no app");
     assert!(reports(&m.data).is_empty());
@@ -290,7 +331,7 @@ fn an_app_gone_before_its_key_ends_the_watch_without_a_report() {
 fn an_app_gone_before_it_connected_ends_the_watch_without_a_report() {
     let dir = tempfile::tempdir().unwrap();
     let m = args(dir.path());
-    let (watch, app_end, app) = watching(&m, Duration::from_millis(50));
+    let (watch, app_end, app) = watching(&m, None, Duration::from_millis(50));
     // Connected, never said a word, and gone with its process.
     drop(app);
     drop(app_end);
