@@ -804,6 +804,17 @@ mod tests {
         assert_eq!(all(&env), all(&pc.unchecked()));
     }
 
+    #[test]
+    fn without_a_known_profile_none_of_its_folders_is_taken() {
+        let pc = Pc::new();
+        let (env, left_out) = account_env(&pc.machine(), None, |n| pc.var(n), |n| pc.shell(n));
+        for (var, _) in ACCOUNT_FOLDERS {
+            assert!(env.get(var).unwrap_or_default().is_empty(), "{var}");
+        }
+        assert_eq!(left_out, [PROFILE]);
+        assert_eq!(env.get("WinDir").unwrap(), [pc.at("Windows")]);
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]
