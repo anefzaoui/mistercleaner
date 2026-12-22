@@ -150,3 +150,17 @@ pub fn asks(ui: &Ui, stops: &[Stop], open: &dyn Fn(usize) -> bool) -> Asks {
     }
     out
 }
+
+/// What the page's tree is made from.
+pub struct Tree<'a> {
+    /// The page's widget, which has the keyboard focus.
+    pub view: Id,
+    pub page: &'a Page,
+    pub stops: &'a [Stop],
+    /// The scrolled area on screen, and how far it is scrolled.
+    pub area: Rect,
+    pub scroll: f32,
+    pub copies_hide: bool,
+    /// The thing that has the focus, while the page has the keys.
+    pub held: Option<&'a Held>,
+}
