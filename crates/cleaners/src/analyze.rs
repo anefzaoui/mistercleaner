@@ -159,6 +159,9 @@ pub struct Analysis {
     pub items: Vec<ItemReport>,
     pub stopped: Option<Stopped>,
     pub entries_seen: u64,
+    /// Questions put to the file system: what a path is, its real path, a folder's listing (one,
+    /// however many entries it has). What an analysis costs, whatever the disk's speed.
+    pub disk_questions: u64,
 }
 
 impl Analysis {
@@ -219,23 +222,13 @@ pub fn analyze(
     registry: &dyn RegistryView,
     options: &Options,
 ) -> Analysis {
-    let mut walk = Walk {
-        env,
-        limits: options.limits,
-        protected: options
-            .protected
-            .iter()
-            .map(|p| fold_path(&real_or_lexical(p)))
-            .collect(),
-        start: Instant::now(),
-        entries: 0,
-        targets: 0,
-        stopped: None,
-        progress: options.progress.clone(),
-        counted: HashSet::new(),
-        skipped_at: HashSet::new(),
-        real: HashMap::new(),
-    };
+    let mut walk = Walk::new(env, options.limits);
+    walk.protected = options
+        .protected
+        .iter()
+        .map(|p| fold_path(&walk.disk.real_or_lexical(p)))
+        .collect();
+    walk.progress = options.progress.clone();
     let mut out = Analysis::default();
     for (n, item) in items.iter().enumerate() {
         if let Some(p) = &walk.progress {
@@ -248,7 +241,7 @@ pub fn analyze(
             item: item.id.clone(),
             ..ItemReport::default()
         };
-        let excludes = Excludes::new(item, env, &mut report);
+        let excludes = Excludes::new(item, env, &mut walk.disk, &mut report);
         for rule in &item.rules {
             if walk.stopped.is_some() {
                 break;
@@ -270,6 +263,7 @@ pub fn analyze(
     }
     out.stopped = walk.stopped;
     out.entries_seen = walk.entries;
+    out.disk_questions = walk.disk.questions;
     out
 }
 
@@ -326,7 +320,7 @@ struct Excludes {
 }
 
 impl Excludes {
-    fn new(item: &Item, env: &Env, report: &mut ItemReport) -> Excludes {
+    fn new(item: &Item, env: &Env, disk: &mut Disk, report: &mut ItemReport) -> Excludes {
         let mut x = Excludes {
             files: Vec::new(),
             trees: Vec::new(),
@@ -347,7 +341,8 @@ impl Excludes {
                         .iter()
                         .map(|n| Glob::parse(n, Dialect::Winapp2))
                         .collect();
-                    for p in patterns.into_iter().map(real_prefix) {
+                    for p in patterns {
+                        let p = real_prefix(p, disk);
                         if tree {
                             x.trees.push((p, names.clone()));
                         } else {
@@ -417,7 +412,7 @@ impl Excludes {
 /// The pattern with its leading literal names replaced by the real path of the deepest of them
 /// that exists, so it compares with the real paths the walk builds (an environment value may use
 /// a short 8.3 name).
-fn real_prefix(mut p: PathPattern) -> PathPattern {
+fn real_prefix(mut p: PathPattern, disk: &mut Disk) -> PathPattern {
     let literal = p
         .names
         .iter()
@@ -428,7 +423,7 @@ fn real_prefix(mut p: PathPattern) -> PathPattern {
         for g in &p.names[..n] {
             path.push(g.as_literal().unwrap_or_default());
         }
-        if let Some(real) = real_path(&path) {
+        if let Some(real) = disk.real_path(&path) {
             let names = path_names(&real);
             if let Some((drive, rest)) = names.split_first() {
                 let mut out: Vec<Glob> = rest.iter().map(|n| Glob::literal(n)).collect();
@@ -457,6 +452,7 @@ fn path_names(path: &Path) -> Vec<String> {
 
 struct Walk<'a> {
     env: &'a Env,
+    disk: Disk,
     limits: Limits,
     protected: Vec<String>,
     start: Instant,
@@ -485,12 +481,38 @@ pub fn real_path(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The real path when it exists, else the path as given without a `\\?\` prefix.
-fn real_or_lexical(path: &Path) -> PathBuf {
-    real_path(path).unwrap_or_else(|| {
-        let text = path.to_string_lossy();
-        PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_string())
-    })
+/// The one way from here to the file system, which counts what it is asked
+/// ([`Analysis::disk_questions`]).
+#[derive(Default)]
+struct Disk {
+    questions: u64,
+}
+
+impl Disk {
+    /// Reads what `path` is without following it (a junction or link is reported as such).
+    fn kind_at(&mut self, path: &Path) -> Option<Kind> {
+        self.questions += 1;
+        fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
+    }
+
+    /// [`real_path`], counted.
+    fn real_path(&mut self, path: &Path) -> Option<PathBuf> {
+        self.questions += 1;
+        real_path(path)
+    }
+
+    /// The real path when it exists, else the path as given without a `\\?\` prefix.
+    fn real_or_lexical(&mut self, path: &Path) -> PathBuf {
+        self.real_path(path).unwrap_or_else(|| {
+            let text = path.to_string_lossy();
+            PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(&text).to_string())
+        })
+    }
+
+    fn read_dir(&mut self, dir: &Path) -> std::io::Result<fs::ReadDir> {
+        self.questions += 1;
+        fs::read_dir(dir)
+    }
 }
 
 struct Compiled {
@@ -523,11 +545,6 @@ fn kind_of(meta: &fs::Metadata) -> Kind {
     } else {
         Kind::File(meta.len())
     }
-}
-
-/// Reads what `path` is without following it (a junction or link is reported as such).
-fn kind_at(path: &Path) -> Option<Kind> {
-    fs::symlink_metadata(path).ok().map(|m| kind_of(&m))
 }
 
 impl Walk<'_> {
@@ -567,7 +584,7 @@ impl Walk<'_> {
         if let Some(r) = self.real.get(path) {
             return r.clone();
         }
-        let r = real_path(path);
+        let r = self.disk.real_path(path);
         self.real.insert(path.to_path_buf(), r.clone());
         r
     }
@@ -627,7 +644,7 @@ impl Walk<'_> {
                     Some(name) => {
                         let path = dir.join(name);
                         self.entries += 1;
-                        match kind_at(&path) {
+                        match self.disk.kind_at(&path) {
                             Some(Kind::Folder) => {
                                 // The folder's real path: a short (8.3) name or another spelling
                                 // becomes the one protected folders are compared with. The
@@ -657,7 +674,7 @@ impl Walk<'_> {
                         }
                     }
                     _ => {
-                        let Ok(read) = fs::read_dir(&dir) else {
+                        let Ok(read) = self.disk.read_dir(&dir) else {
                             self.skip(&mut report.skipped.unreadable, &dir);
                             continue;
                         };
@@ -706,7 +723,7 @@ impl Walk<'_> {
         excludes: &Excludes,
         report: &mut ItemReport,
     ) {
-        let Ok(read) = fs::read_dir(folder) else {
+        let Ok(read) = self.disk.read_dir(folder) else {
             self.skip(&mut report.skipped.unreadable, folder);
             return;
         };
@@ -877,6 +894,7 @@ impl<'a> Walk<'a> {
     fn new(env: &'a Env, limits: Limits) -> Walk<'a> {
         Walk {
             env,
+            disk: Disk::default(),
             limits,
             protected: Vec::new(),
             start: Instant::now(),
@@ -928,9 +946,10 @@ fn first_match(walk: &mut Walk, path: &str) -> Option<PathBuf> {
             .find_map(|dir| match last.as_literal() {
                 Some(name) => {
                     let at = dir.join(name);
-                    matches!(kind_at(&at), Some(Kind::File(_) | Kind::Folder)).then_some(at)
+                    matches!(walk.disk.kind_at(&at), Some(Kind::File(_) | Kind::Folder))
+                        .then_some(at)
                 }
-                None => fs::read_dir(&dir).ok()?.flatten().find_map(|e| {
+                None => walk.disk.read_dir(&dir).ok()?.flatten().find_map(|e| {
                     (last.matches(&e.file_name().to_string_lossy())
                         && e.metadata()
                             .is_ok_and(|m| !matches!(kind_of(&m), Kind::Reparse)))
