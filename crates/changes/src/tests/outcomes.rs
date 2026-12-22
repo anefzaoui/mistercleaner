@@ -629,3 +629,33 @@ fn another_file_in_the_holding_area_isnt_taken_for_the_held_one() {
         "{recovery:?}"
     );
 }
+
+// ---- Held, and for administrators only ----
+
+/// The file moved but can't be locked down: it goes back. A clean goes on; any other change
+/// stops its batch, with nothing changed.
+#[test]
+fn a_file_that_cant_be_locked_down_goes_back() {
+    let env = Env::new();
+    let files = junk(&env, 2);
+    let before = env.fake.snapshot();
+    let mut engine = env.open();
+    env.fake.fail(Op::SetSecurity, 0, denied());
+    let report = run(&mut engine, files);
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.left, vec![(1, Left::Denied)]);
+    assert_eq!(report.done, vec![2]);
+    assert!(exists(&env, &p(r"D:\Junk\1.tmp")) && !exists(&env, &held(&env, 1)));
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+
+    env.fake.fail(Op::SetSecurity, 0, denied());
+    let report = run(&mut engine, vec![Change::remove(p(r"D:\Junk\1.tmp"))]);
+    assert!(matches!(report.outcome, Outcome::Halted { at: 1, .. }));
+    assert_eq!(
+        engine.batch(2).expect("batch").steps[&1].status,
+        Status::Failed { partial: false }
+    );
+    assert_eq!(env.fake.snapshot(), before);
+}
