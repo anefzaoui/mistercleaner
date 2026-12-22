@@ -87,7 +87,8 @@ fn is_a_sentence(s: &str) -> bool {
     s.len() <= 110
         && s.ends_with('.')
         && !s.trim_end_matches('.').contains(". ")
-        && s.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+        // aMule writes its name with a small letter.
+        && (s.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()) || s.starts_with("aMule"))
 }
 
 #[test]
@@ -260,7 +261,10 @@ fn analyze_lists_nothing_of_what_is_not_offered() {
 /// A rule's folder in the fixture: variables expanded, each `*` a folder named `any`.
 fn folder_of(f: &Fixture, folder: &str) -> PathBuf {
     let mut path = folder.replace('/', "\\");
-    let names: Vec<&str> = mcl_cleaners::env::VARIABLES.iter().map(|(n, _)| *n).collect();
+    let names: Vec<&str> = mcl_cleaners::env::VARIABLES
+        .iter()
+        .map(|(n, _)| *n)
+        .collect();
     for n in names {
         let at = f.root.join("v").join(n).to_string_lossy().into_owned();
         for form in [format!("%{n}%"), format!("${n}")] {
@@ -277,15 +281,60 @@ fn folder_of(f: &Fixture, folder: &str) -> PathBuf {
 /// The vendored deletions limited to certain file names by a filter: option, folder, a name the
 /// limit lets through, one it doesn't.
 const LIMITED: &[(&str, &str, &str, &str)] = &[
-    ("bleachbit/claude/memory", r"%UserProfile%\.claude\projects", r"p\memory\a.md", r"p\talk.jsonl"),
-    ("bleachbit/claude/session", r"%UserProfile%\.claude\projects", r"p\talk.jsonl", r"p\memory\a.md"),
-    ("bleachbit/claude/tmp", r"%UserProfile%\.claude", "a.tmp", "settings.json"),
-    ("bleachbit/claude/tmp", r"%UserProfile%\.claude", "a.temp", "a.template"),
-    ("bleachbit/thunderbird/index", r"%AppData%\Thunderbird\Profiles\any", "Inbox.msf", "Inbox"),
-    ("bleachbit/vuze/backup", r"%AppData%\Azureus", "downloads.config.bak", "downloads.config"),
-    ("bleachbit/winrar/temp", r"%LocalAppData%\VirtualStore\Program Files\WinRAR", "a.tmp", "rar.log"),
-    ("bleachbit/winrar/temp", r"%ProgramFiles%\WinRAR", "a.TMP", "WinRAR.exe"),
-    ("bleachbit/zoom/recordings", r"%Documents%\Zoom", "zoom_0.mp4", "notes.txt"),
+    (
+        "bleachbit/claude/memory",
+        r"%UserProfile%\.claude\projects",
+        r"p\memory\a.md",
+        r"p\talk.jsonl",
+    ),
+    (
+        "bleachbit/claude/session",
+        r"%UserProfile%\.claude\projects",
+        r"p\talk.jsonl",
+        r"p\memory\a.md",
+    ),
+    (
+        "bleachbit/claude/tmp",
+        r"%UserProfile%\.claude",
+        "a.tmp",
+        "settings.json",
+    ),
+    (
+        "bleachbit/claude/tmp",
+        r"%UserProfile%\.claude",
+        "a.temp",
+        "a.template",
+    ),
+    (
+        "bleachbit/thunderbird/index",
+        r"%AppData%\Thunderbird\Profiles\any",
+        "Inbox.msf",
+        "Inbox",
+    ),
+    (
+        "bleachbit/vuze/backup",
+        r"%AppData%\Azureus",
+        "downloads.config.bak",
+        "downloads.config",
+    ),
+    (
+        "bleachbit/winrar/temp",
+        r"%LocalAppData%\VirtualStore\Program Files\WinRAR",
+        "a.tmp",
+        "rar.log",
+    ),
+    (
+        "bleachbit/winrar/temp",
+        r"%ProgramFiles%\WinRAR",
+        "a.TMP",
+        "WinRAR.exe",
+    ),
+    (
+        "bleachbit/zoom/recordings",
+        r"%Documents%\Zoom",
+        "zoom_0.mp4",
+        "notes.txt",
+    ),
 ];
 
 /// Whether a file rule is limited by a filter.
@@ -302,7 +351,10 @@ fn limited_deletions_list_only_the_names_they_are_limited_to() {
         let folder = folder_of(&f, folder);
         let put = |rel: &str| {
             let p = folder.join(rel);
-            write(p.parent().unwrap(), p.file_name().unwrap().to_str().unwrap())
+            write(
+                p.parent().unwrap(),
+                p.file_name().unwrap().to_str().unwrap(),
+            )
         };
         let (takes, leaves) = (put(takes), put(leaves));
         let item = definitions().get(id).unwrap_or_else(|| panic!("{id}"));

@@ -255,7 +255,11 @@ mod tests {
         assert_eq!(out.by_id.len(), 2);
         assert_eq!(
             out.problems,
-            ["x.txt:5: three = loses", "x.txt:6: four", "x.txt:7: sorted twice: one"]
+            [
+                "x.txt:5: three = loses",
+                "x.txt:6: four",
+                "x.txt:7: sorted twice: one"
+            ]
         );
     }
 
@@ -276,6 +280,9 @@ mod tests {
             .map(|i| of(i).kind)
             .collect();
         use ItemKind::{Loses, NotOffered};
-        assert_eq!(kinds, [Loses, NotOffered, NotOffered, NotOffered, NotOffered]);
+        assert_eq!(
+            kinds,
+            [Loses, NotOffered, NotOffered, NotOffered, NotOffered]
+        );
     }
 }
