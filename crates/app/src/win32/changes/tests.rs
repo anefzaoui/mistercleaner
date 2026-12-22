@@ -1602,6 +1602,12 @@ impl System for Probe {
     fn secure_dir(&mut self, path: &Path) -> SysResult<()> {
         self.sys.secure_dir(path)
     }
+    fn own_dir(&mut self, path: &Path) -> SysResult<()> {
+        self.sys.own_dir(path)
+    }
+    fn raised(&self) -> SysResult<bool> {
+        self.sys.raised()
+    }
     fn path_info(&self, path: &Path) -> SysResult<Option<mcl_changes::PathInfo>> {
         self.sys.path_info(path)
     }
@@ -1686,5 +1692,79 @@ impl System for Probe {
             )
             .into())
         }
+    }
+}
+
+/// Whether this process has more rights than the account's other programs: only an account all of
+/// whose programs are an administrator's makes an elevated process an equal among them, and what
+/// Windows doesn't say counts as more.
+#[test]
+fn more_rights_than_the_accounts_other_programs() {
+    let raised = super::raised;
+    let person = Some("S-1-5-21-1-2-3-1001");
+    let builtin = Some("S-1-5-21-1-2-3-500");
+    // The usual start, whatever else is so.
+    for uac_off in [false, true] {
+        assert!(!raised(Some(false), true, uac_off, person));
+        assert!(!raised(Some(false), false, uac_off, person));
+    }
+    // Started as administrator by hand.
+    assert!(raised(Some(true), false, false, person));
+    assert!(raised(Some(true), false, true, builtin));
+    // One token only: UAC is off, or it is the built-in Administrator.
+    assert!(!raised(Some(true), true, true, person));
+    assert!(!raised(Some(true), true, false, builtin));
+    // One token for another reason: a scheduled task, another computer, the system itself.
+    assert!(raised(Some(true), true, false, person));
+    assert!(raised(Some(true), true, false, Some("S-1-5-18")));
+    assert!(raised(Some(true), true, false, Some("S-1-5-21-1-2-3-1500")));
+    assert!(raised(Some(true), true, false, None));
+    assert!(raised(None, true, false, person));
+    // And of this very process.
+    let elevated = super::super::is_elevated() == Some(true);
+    assert!(elevated || !Win32System::new().raised().unwrap());
+}
+
+/// Nothing outside the tests opens the change engine, cleans or deletes for good yet: Run Cleaner
+/// (#19) is built in steps, and the step that puts it behind its button changes this test.
+#[test]
+fn nothing_starts_a_clean_yet() {
+    const STARTS: [&str; 4] = [
+        "Engine::open",
+        "Change::Clean",
+        ".purge(",
+        ".purge_orphaned(",
+    ];
+    let starts = |source: &str| STARTS.into_iter().find(|s| source.contains(s));
+    assert_eq!(
+        starts("let r = engine.purge(kind, now);"),
+        Some(".purge("),
+        "the search finds one"
+    );
+    fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("folder").flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() && name != "tests" {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") && name != "tests.rs" {
+                found.push(path);
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(crates).expect("the workspace's crates") {
+        let entry = entry.expect("entry");
+        let src = entry.path().join("src");
+        // The engine itself has them.
+        if entry.file_name() != "changes" && src.is_dir() {
+            sources(&src, &mut found);
+        }
+    }
+    assert!(found.len() > 20, "{} files", found.len());
+    for file in found {
+        let source = std::fs::read_to_string(&file).expect("source");
+        assert_eq!(starts(&source), None, "{}", file.display());
     }
 }
