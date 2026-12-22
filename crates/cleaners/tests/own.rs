@@ -1,5 +1,5 @@
-//! Mister Cleaner's own folders are never matched (#48), whatever an item says and however the
-//! place is spelled. Everything is made up in a temporary folder.
+//! Mister Cleaner's own folders are never matched (#48), whatever an item says and whichever way
+//! leads there. Everything is made up in a temporary folder.
 #![cfg(windows)]
 
 use std::fs;
@@ -115,6 +115,35 @@ fn item(keys: &str) -> Item {
     let mut p = winapp2::parse("t.ini", &format!("[Broad *]\nLangSecRef=3021\n{keys}\n"));
     assert!(p.problems.is_empty(), "{:?}", p.problems);
     p.items.remove(0)
+}
+
+/// `folder` denied to everyone, attributes included, for as long as this lives.
+struct Denied(PathBuf);
+
+impl Denied {
+    fn on(folder: &Path) -> Denied {
+        cmd(&format!(
+            "icacls \"{}\" /deny *S-1-1-0:(F)",
+            folder.display()
+        ));
+        let denied = Denied(folder.to_path_buf());
+        for e in [
+            fs::canonicalize(folder).unwrap_err(),
+            fs::read_dir(folder).unwrap_err(),
+        ] {
+            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+        denied
+    }
+}
+
+impl Drop for Denied {
+    fn drop(&mut self) {
+        cmd(&format!(
+            "icacls \"{}\" /remove:d *S-1-1-0",
+            self.0.display()
+        ));
+    }
 }
 
 /// Every file and folder listed.
@@ -286,11 +315,77 @@ fn a_hard_link_to_one_of_our_files_is_left_out() {
     assert_eq!(a.bytes(), 25);
     assert_eq!(a.items[0].skipped.protected, 1);
 
+    // Nor one whose names can't be read, now that one of ours has another.
+    f.names.unknown.lock().unwrap().push(theirs.clone());
+    let a = analyze(&f, &[&logs], &NoRegistry, &f.own()).unwrap();
+    assert_eq!(listed(&a), [both.clone(), f.at(r"Local\App\two.log")]);
+    f.names.unknown.lock().unwrap().clear();
+
     // One of ours can't be read: no file with several names can be told from it.
     let unread = f.at(DATA).join("settings.json.bak");
     f.names.unknown.lock().unwrap().push(unread);
     let a = analyze(&f, &[&logs], &NoRegistry, &f.own()).unwrap();
     assert_eq!(listed(&a), [theirs]);
+}
+
+/// `%ProgramData%\Mister Cleaner` is open to administrators only, once the change engine has made
+/// it: every other copy still analyzes, and still leaves it out.
+#[test]
+fn an_own_folder_this_account_cannot_open_is_known_by_its_name() {
+    let f = Fixture::new();
+    let theirs = f.file(r"Roaming\App\a.log", 1);
+    let logs = item(r"FileKey1=%AppData%|*|RECURSE");
+    let _denied = Denied::on(&f.at(DATA));
+    for own in [f.at(DATA), f.at(DATA).join("later")] {
+        let a = analyze(&f, &[&logs], &NoRegistry, &[f.at(PROGRAM), own]).unwrap();
+        assert_eq!(listed(&a), [theirs.clone()]);
+    }
+
+    // Its files can't be looked at: a file with several names may be one of them.
+    f.file(r"Roaming\App\two.log", 1);
+    f.hard_link(r"Roaming\App\two.log", r"Roaming\App\two-again.log");
+    let a = analyze(&f, &[&logs], &NoRegistry, &f.own()).unwrap();
+    assert_eq!(listed(&a), [theirs]);
+    assert_eq!(a.items[0].skipped.protected, 3);
+}
+
+/// Our files are looked at up to a number; beyond it, a file with several names may be one of the
+/// rest. What the change engine holds is not ours but what it moved away, however much it is.
+#[test]
+fn beyond_five_thousand_own_entries_no_file_with_several_names_is_listed() {
+    let f = Fixture::new();
+    let one = f.file(r"Local\App\one.log", 1);
+    let two = f.file(r"Local\App\two.log", 1);
+    let again = f.hard_link(r"Local\App\two.log", r"Local\App\two-again.log");
+    let held = f.file(&format!(r"{DATA}\changes\holding\1\0"), 1);
+    let named = f.hard_link(
+        &format!(r"{DATA}\changes\holding\1\0"),
+        r"Local\App\held.log",
+    );
+    let holding = f.at(DATA).join(r"changes\holding");
+    let logs = item("FileKey1=%LocalAppData%\\App|*.log\nFileKey2=%AppData%|*|RECURSE");
+    let own = || OwnFolders::new(&f.at(PROGRAM), Some(&f.at(DATA)), [], f.names.clone()).unwrap();
+    let seen = |own: &OwnFolders| {
+        let o = Options::default();
+        listed(&mcl_cleaners::analyze(&[&logs], &f.env, &NoRegistry, own, &o).unwrap())
+    };
+    let all = [named.clone(), one.clone(), again.clone(), two.clone()];
+    // Without being told of the holding area, its files count as ours.
+    assert_eq!(seen(&own()), [one.clone(), again.clone(), two.clone()]);
+    let own = own().with_holding(holding.clone());
+    assert_eq!(seen(&own), all);
+
+    // The two folders have 12 entries, the holding area itself being one.
+    for n in 0..4_988 {
+        f.file(&format!(r"{DATA}\logs\{n}"), 0);
+    }
+    for n in 0..20 {
+        f.file(&format!(r"{DATA}\changes\holding\2\{n}"), 0);
+    }
+    assert_eq!(seen(&own), all);
+    f.file(&format!(r"{DATA}\logs\more"), 0);
+    assert_eq!(seen(&own), [one]);
+    assert!(held.exists());
 }
 
 /// A data folder that isn't there yet, on a way that passes through a link: known by its real
@@ -407,7 +502,14 @@ fn own_folders_that_cannot_be_told_refuse_the_analysis() {
     fs::create_dir_all(&target).unwrap();
     junction(&link, &target);
     fs::remove_dir(&target).unwrap();
-    refused(link.join("data"));
+    let why = format!(
+        "{} passes through a link that leads nowhere",
+        link.display()
+    );
+    for own in [link.clone(), link.join("")] {
+        assert_eq!(refused(own).0, why);
+    }
+    assert!(refused(link.join("data")).0.ends_with("leads nowhere"));
 }
 
 /// What was listed is checked again when it is about to be cleaned.
@@ -439,6 +541,87 @@ fn the_plan_leaves_out_what_became_ours_since() {
     };
     assert_eq!(paths(&plan.targets), [stays]);
     assert_eq!(paths(&plan.left_out), [linked, swapped]);
+}
+
+/// Our folder's way leads elsewhere since: what was listed there is ours now, and so is no longer
+/// cleaned, nor a folder above it. And a folder that became a link isn't the folder listed.
+#[test]
+fn the_plan_goes_by_our_folders_and_the_folders_listed_as_they_are_then() {
+    let f = Fixture::new();
+    let file = f.file(r"Local\Now\deep\a.log", 1);
+    let gone = f.file(r"Local\Swapped\b.log", 1);
+    let stays = f.file(r"Local\Stays\c.log", 1);
+    let (way, before) = (f.at("Way"), f.at("Before"));
+    fs::create_dir_all(&before).unwrap();
+    junction(&way, &before);
+    let own = [f.at(PROGRAM), f.at(DATA), way.clone()];
+    let folders = item(
+        "FileKey1=%LocalAppData%\\Now|*|REMOVESELF\nFileKey2=%LocalAppData%\\Swapped|*|REMOVESELF\n\
+         FileKey3=%LocalAppData%\\Stays|*|REMOVESELF",
+    );
+    let a = analyze(&f, &[&folders], &NoRegistry, &own).unwrap();
+    let plan = a.plan(&NoRegistry).unwrap();
+    assert_eq!((plan.targets.len(), plan.left_out.len()), (7, 0));
+
+    fs::remove_dir(&way).unwrap();
+    junction(&way, file.parent().unwrap());
+    fs::remove_file(&gone).unwrap();
+    fs::remove_dir(gone.parent().unwrap()).unwrap();
+    junction(gone.parent().unwrap(), &before);
+    let plan = a.plan(&NoRegistry).unwrap();
+    let paths = |t: &[Target]| -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = t
+            .iter()
+            .map(|t| match t {
+                Target::File { path, .. } | Target::Folder { path } => path.clone(),
+                t => panic!("{t:?}"),
+            })
+            .collect();
+        paths.sort();
+        paths
+    };
+    let with_folder = |p: &Path| [p.parent().unwrap().to_path_buf(), p.to_path_buf()];
+    assert_eq!(paths(&plan.targets), with_folder(&stays));
+    let mut left = vec![f.at(r"Local\Now")];
+    left.extend(with_folder(&file));
+    left.extend(with_folder(&gone));
+    assert_eq!(paths(&plan.left_out), left);
+}
+
+/// A registry value, or a key's default value, that names our folder since.
+#[test]
+fn the_plan_reads_the_registry_again() {
+    let f = Fixture::new();
+    let key = |k: &str| RegKey::parse(k).unwrap();
+    let (values, whole) = (
+        key(r"HKCU\Software\Vendor\App"),
+        key(r"HKCU\Software\Vendor\Paths\app.exe"),
+    );
+    let registry = |text: &str| {
+        let mut reg = MemoryRegistry::default();
+        reg.add_text(&values, "Exe", text);
+        reg.add_text(&values, "Other", r"C:\Other\a.exe");
+        reg.add_text(&whole, "", text);
+        reg
+    };
+    let rules = item(
+        "RegKey1=HKCU\\Software\\Vendor\\App|Exe\nRegKey2=HKCU\\Software\\Vendor\\App|Other\n\
+         RegKey3=HKCU\\Software\\Vendor\\Paths\\app.exe",
+    );
+    let before = registry(r"C:\Other\b.exe");
+    let a = analyze(&f, &[&rules], &before, &f.own()).unwrap();
+    assert_eq!(a.plan(&before).unwrap().targets.len(), 3);
+    let ours = f.at(PROGRAM).join("mistercleaner.exe");
+    let plan = a.plan(&registry(&ours.display().to_string())).unwrap();
+    let value = |name: &str| Target::RegistryValue {
+        key: values.clone(),
+        name: name.into(),
+    };
+    assert_eq!(plan.targets, [value("Other")]);
+    assert_eq!(
+        plan.left_out,
+        [value("Exe"), Target::RegistryKey { key: whole.clone() }]
+    );
 }
 
 /// The protection costs a look at our own few files, nothing for each file listed.
