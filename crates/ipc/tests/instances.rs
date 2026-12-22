@@ -103,7 +103,8 @@ fn ends_first() {
     println!("@@GOT:exit={}", asked["exit"]);
 }
 
-/// A second launch: finds the lock taken, hands its command line over, ends.
+/// A second launch: finds the lock taken, hands its command line over (or, for `/exit`, sees
+/// that the app has ended), ends.
 fn second() {
     assert_eq!(
         mcl_ipc::instance_lock().unwrap_err(),
@@ -117,11 +118,19 @@ fn second() {
         .map(String::from)
         .collect();
     let cmd = mcl_ipc::parse_args(&args).expect("a command for the running app");
-    let taken = mcl_ipc::Handover::new(cmd)
-        .send_waiting(Duration::from_secs(10))
-        .expect("handed over");
-    println!("@@PID:{}", taken.pid.unwrap_or(0));
-    println!("@@SENT:");
+    let exit = cmd.exit;
+    let running = || matches!(mcl_ipc::instance_lock(), Err(mcl_ipc::LockError::Held));
+    match mcl_ipc::Handover::new(cmd).send_while(Duration::from_secs(10), || !exit || running()) {
+        Ok(taken) => {
+            println!("@@PID:{}", taken.pid.unwrap_or(0));
+            println!("@@SENT:taken");
+        }
+        // `/exit` only, as the app's own launch does (`instance.rs`, `settle`): the app is given
+        // the command before the launch gets its answer, so it may have quit already. No app
+        // holds the lock then, and there is nothing left to ask.
+        Err(_) if exit && !running() => println!("@@SENT:ended"),
+        Err(why) => panic!("not handed over: {why}"),
+    }
 }
 
 /// A started copy, ended (by its own process id) if the test stops before it does.
@@ -225,7 +234,7 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
         pid,
         "the app that took it is known by its process"
     );
-    second.said("SENT", WAIT);
+    assert_eq!(second.said("SENT", WAIT), "taken");
     assert!(second.ended_well(WAIT), "the second launch ends");
     assert_eq!(first.said("GOT", WAIT), "show=registry exit=false");
 
@@ -236,12 +245,13 @@ fn a_second_launch_hands_show_over_and_exit_ends_the_first() {
         &[(ARGS, "--section|tools/startup")],
         Some(&data),
     );
-    third.said("SENT", WAIT);
+    assert_eq!(third.said("SENT", WAIT), "taken");
     assert!(third.ended_well(WAIT));
     assert_eq!(first.said("GOT", WAIT), "show=tools/startup exit=false");
 
     // `/exit`: the first ends, and the lock is free for the next start.
     let mut exit = Copy::start(&me(), "second", &[(ARGS, "/exit")], Some(&data));
+    // "taken", or "ended" when the first was quicker to end than to answer: right either way.
     exit.said("SENT", WAIT);
     assert!(exit.ended_well(WAIT));
     assert_eq!(first.said("GOT", WAIT), "show=- exit=true");
