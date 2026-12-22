@@ -304,7 +304,8 @@ words): each file still goes through the holding area. When a chunk's moves are 
 deletion of its files is written down, made, and written down as made. A set (`Preview::together`:
 a database and its journal) is never split between chunks, and nothing of it is deleted unless all
 of it is held. A stop (`RunProgress::stop`) comes between two changes or sets: finished chunks are
-gone, the one it came in stays held. Key exports are kept either way.
+gone, the one it came in stays held. Key exports are kept either way. What is really gone is in
+`BatchReport::deleted`, not in `done`: a page counts from there.
 
 **Undo** (`undo_change`, `undo_batch` last change first, `undo_since` a time, newest batch
 first) needs only the journal. It refuses, and says why, when a later change on the same target
@@ -333,7 +334,10 @@ again. A file with other names (hard links) isn't locked: they share its rights.
 listed on its own handle before it moves and again once it is held: a file made in it on the way
 sends it back. `Engine::orphaned` lists the batch folders a set-aside journal left, and
 `Engine::purge_orphaned` deletes one when a person says so. A purge deletes by handle, checked
-against the held item's file id, and never enters a junction swapped in during it.
+against the held item's file id, and never enters a junction swapped in during it. An emptied
+folder is deleted as a folder only (`System::delete_empty_folder`): when a program made a file in
+it while it was held, Windows refuses, the file stays, and the change becomes one a person looks
+at, as it does when something else is in a held item's place.
 
 **Never its own files, never by pattern, never through a link.** Each change names one exact
 target. Every file or folder change is checked in the preview and again right before it is made
