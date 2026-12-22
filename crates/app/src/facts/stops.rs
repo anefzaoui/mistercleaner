@@ -76,3 +76,52 @@ pub fn item_ids(base: Id, page: &Page, s: usize) -> Vec<Id> {
         })
         .collect()
 }
+
+/// The stops of `page` as laid out in `l`, from top to bottom.
+pub fn stops(base: Id, page: &Page, l: &Layout, orders: &Orders) -> Vec<Stop> {
+    let mut out: Vec<Stop> = Vec::with_capacity(l.hots.len());
+    // The table the rows that follow belong to: its columns' places.
+    let mut columns: &[Rect] = &[];
+    // The section's items' ids, from its heading on.
+    let mut ids = Vec::new();
+    for h in &l.hots {
+        let s = h.s;
+        let (id, at, rect, parts) = match &h.kind {
+            HotKind::Header => {
+                ids = item_ids(base, page, s);
+                (section_id(base, page, s), At::Head, h.rect, Vec::new())
+            }
+            HotKind::Row { i, .. } => (ids[*i], At::Fact { i: *i }, h.rect, Vec::new()),
+            HotKind::Chip { .. } => {
+                // After its list's own.
+                if let Some(list) = out.last_mut() {
+                    list.parts.push(h.rect);
+                }
+                continue;
+            }
+            HotKind::Table { i, cells, .. } => {
+                columns = cells;
+                let head = cells.iter().copied().reduce(|a, b| a.union(b));
+                let at = At::Row { i: *i, r: 0 };
+                (ids[*i], at, head.unwrap_or(h.rect), cells.clone())
+            }
+            HotKind::TableRow { i, r, .. } => {
+                let own = orders.own_row(s, *i, *r);
+                let id = ids[*i].with(("facts-table-row", own));
+                let cell = |c: &Rect| {
+                    Rect::from_min_max(pos2(c.min.x, h.rect.min.y), pos2(c.max.x, h.rect.max.y))
+                };
+                let at = At::Row { i: *i, r: *r };
+                (id, at, h.rect, columns.iter().map(cell).collect())
+            }
+        };
+        out.push(Stop {
+            id,
+            s,
+            at,
+            rect,
+            parts,
+        });
+    }
+    out
+}
