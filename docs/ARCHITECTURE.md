@@ -711,10 +711,13 @@ the newest changes, as a `-wal` does. `LOG` and `LOG.old` are real logs and go l
 5. No `CURRENT` and no `MANIFEST-*`: there is no database (any more). `*.ldb`, `LOCK` and numbered
    logs go like other files.
 
-**A registry hive** is a file such as `settings.dat`, `NTUSER.DAT` or `Amcache.hve`, with files
-beside it that have its name and more after it: `.LOG`, `.LOG1` and `.LOG2`, and
-`{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files hold changes that
-aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
+**A registry hive** is a file that starts with the four letters `regf`, whatever its name:
+`settings.dat`, `NTUSER.DAT`, `Amcache.hve` or Visual Studio's `privateregistry.bin`, but not a
+program's own `foo.dat`. Beside it are files that have its name and more after it: `.LOG`, `.LOG1`
+and `.LOG2`, and `{<id>}.TM.blf` and `{<id>}.TMContainer<number>.regtrans-ms`. The `.LOG*` files
+hold changes that aren't in the hive yet, as a `-wal` does; the others hold its open transactions.
+Where such files are beside a file that can't be read, it counts as a hive, and the set stays. The
+first letters are read only of a file that has one of them beside it.
 
 1. The hive is listed: it and every file of its own beside it, listed or not, are the set. The hive
    goes first, then the others: left without a hive, they hold changes to nothing. Going back is
@@ -775,6 +778,10 @@ every case with "gone" is undone in the test, after which all is as before):
 | `settings.dat`, `settings.dat.LOG1` | `settings.dat` | both gone |
 | `settings.dat`, `settings.dat.LOG1` of 0 bytes, `app.log1` | `*.log*` | only `app.log1` gone |
 | `settings.dat.LOG1`, no `settings.dat` | `*.log*` | gone |
+| `foo.dat` that doesn't start with `regf`, `foo.dat.log` | `foo.dat` | only `foo.dat` gone |
+| `foo.dat` that doesn't start with `regf`, `foo.dat.log` | `*.log*` | only `foo.dat.log` gone |
+| `foo.dat` denied, `foo.dat.LOG1` | the whole folder | both there |
+| `privateregistry.bin` that starts with `regf`, its `.LOG1` | `*.log*` | both there |
 
 **Folders.** `FolderPolicy::SubfoldersAndSelf` removes a folder only when it is empty, for every rule
 and not only for one with file names (`FancyZones|*.log|REMOVESELF`: settings stay beside the logs).
