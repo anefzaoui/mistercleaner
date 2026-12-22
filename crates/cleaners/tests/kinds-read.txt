@@ -909,7 +909,25 @@ f124a87f442779ba winapp2/Riot Vanguard
 62b8a7e6244c988b winapp2/Rockstar Games Launcher
 1e1e23e174e77cfe winapp2/SMPlayer
 57f1b93d4e717cac winapp2/Samsung Account
+53cfde67fddba99b winapp2/Samsung Internet Autofill Data & Search Engine Preferences
+cf2b67c37e8a7610 winapp2/Samsung Internet Autoplay Preferences
+92660a55f5185573 winapp2/Samsung Internet Bookmark Backups
+a0b74bee8269ec1c winapp2/Samsung Internet Bookmark Favicons
+ebf44795007b0ba3 winapp2/Samsung Internet Caches
+4dca78e5cd033396 winapp2/Samsung Internet DRM Data
+14fbccead27db247 winapp2/Samsung Internet Default App Handlers
+8b91a1fda0752f3f winapp2/Samsung Internet Download History
+cdbd4a7c916b2cab winapp2/Samsung Internet Extension Cookies
+77220a51c3e383a4 winapp2/Samsung Internet Pinned Tabs
+abd34b41719cddeb winapp2/Samsung Internet Privacy Sandbox
+e0e0f0c64dbff118 winapp2/Samsung Internet Progressive Web Apps
+c2943bc5e244045d winapp2/Samsung Internet Saved Usernames & Passwords
+ca2e487616cb3436 winapp2/Samsung Internet Security & Threat Detection
+bd69137d16b8dbb6 winapp2/Samsung Internet Shopping Insights
+f303392e041d8ad0 winapp2/Samsung Internet Sync Data
+52939ebae376f7d6 winapp2/Samsung Internet Telemetry
 f562d4705c91d9a7 winapp2/Samsung Internet Web Browsing Cookies
+8d62b7a556f40d37 winapp2/Samsung Internet Web Browsing History
 d072b63d27bbb926 winapp2/Samsung Internet Web Browsing Session
 a35243514b8d28be winapp2/Samsung Internet Web Storage
 f23292b2bffb1283 winapp2/Samsung Live Message

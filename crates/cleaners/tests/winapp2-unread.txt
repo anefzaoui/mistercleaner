@@ -2420,25 +2420,7 @@ Samsung Game Link
 Samsung HMD Odyssey Control
 Samsung HMD Odyssey Experience
 Samsung HMD Odyssey Home
-Samsung Internet Autofill Data & Search Engine Preferences
-Samsung Internet Autoplay Preferences
-Samsung Internet Bookmark Backups
-Samsung Internet Bookmark Favicons
-Samsung Internet Caches
-Samsung Internet DRM Data
-Samsung Internet Default App Handlers
-Samsung Internet Download History
-Samsung Internet Extension Cookies
-Samsung Internet Pinned Tabs
-Samsung Internet Privacy Sandbox
-Samsung Internet Progressive Web Apps
-Samsung Internet Saved Usernames & Passwords
-Samsung Internet Security & Threat Detection
-Samsung Internet Shopping Insights
 Samsung Internet Storage Quota Manager
-Samsung Internet Sync Data
-Samsung Internet Telemetry
-Samsung Internet Web Browsing History
 Samsung Kies
 Samsung Knox Matrix
 Samsung Link Sharing

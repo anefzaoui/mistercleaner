@@ -912,3 +912,24 @@ NAVER Whale Sync Data = loses: Saved tab groups and the reading list go if your 
 NAVER Whale Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 NAVER Whale Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 NAVER Whale Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Samsung Internet: the same files as Chrome, in its own profile.
+[winapp2]
+Samsung Internet Autoplay Preferences = safe
+Samsung Internet Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Samsung Internet Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Samsung Internet Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Samsung Internet Default App Handlers = loses: The apps you chose for opening links go.
+Samsung Internet Download History = loses: Downloads that aren't finished may have to start again.
+Samsung Internet DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Samsung Internet Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Samsung Internet Pinned Tabs = loses: Your pinned tabs may go.
+Samsung Internet Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Samsung Internet Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Samsung Internet Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Samsung Internet Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Samsung Internet Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Samsung Internet Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Samsung Internet Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Samsung Internet Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Samsung Internet Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
