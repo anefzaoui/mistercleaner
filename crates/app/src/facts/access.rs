@@ -23,3 +23,14 @@ use crate::list;
 pub fn on(ui: &Ui) -> bool {
     ui.ctx().with_accesskit_parents(|_| ()).is_some()
 }
+
+/// The words of the thing that has the focus, as they were when it got it.
+#[derive(Debug, PartialEq)]
+pub struct Held {
+    id: Id,
+    part: Option<usize>,
+    /// What else makes them new: a value that arrived, and the switch for copies.
+    missing: bool,
+    copies_hide: bool,
+    words: Spoken,
+}
