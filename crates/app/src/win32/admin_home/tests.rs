@@ -140,7 +140,8 @@ fn a_folder_is_not_left_for_what_is_above_it() {
     super::super::set_rule(tmp.path(), "D:(A;;FA;;;WD)").unwrap();
     let judged = secure_folder(&dir, &rules);
     assert!(matches!(judged, Err(NotSecure::Above(_))), "{judged:?}");
-    take_in(&rules, &record, None, &mut name).unwrap_err();
+    let mut none = || -> String { panic!("a folder is being made") };
+    take_in(&rules, &record, None, &mut none).unwrap_err();
     let found = find_in(tmp.path(), &record).unwrap();
     assert_eq!(found.all().collect::<Vec<_>>(), [&dir]);
     assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
