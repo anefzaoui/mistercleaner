@@ -815,6 +815,31 @@ mod tests {
         assert_eq!(env.get("WinDir").unwrap(), [pc.at("Windows")]);
     }
 
+    /// Windows' own answers for this PC are what its environment says on a PC nobody changed.
+    #[cfg(windows)]
+    #[test]
+    fn windows_gives_the_folders_every_account_shares() {
+        let m = crate::win32::machine_folders();
+        for (name, got) in [
+            ("SystemRoot", &m.windows),
+            ("ProgramData", &m.program_data),
+            ("Public", &m.public),
+            ("ProgramW6432", &m.program_files),
+            ("ProgramFiles(x86)", &m.program_files_x86),
+            ("CommonProgramW6432", &m.common_files),
+            ("CommonProgramFiles(x86)", &m.common_files_x86),
+        ] {
+            let usual = std::env::var(name).ok();
+            let got = got.as_ref().map(|p| p.display().to_string());
+            assert_eq!(
+                got.map(|p| p.to_lowercase()),
+                usual.map(|p| p.to_lowercase()),
+                "{name}"
+            );
+        }
+        assert!(m.user.is_some());
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]
