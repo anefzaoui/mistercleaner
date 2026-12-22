@@ -600,3 +600,52 @@ fn tab_stops_once_at_the_page() {
     let different: HashSet<_> = stops.iter().flatten().collect();
     assert_eq!(different.len(), 3, "{stops:?}");
 }
+
+#[test]
+fn the_keys_fold_open_sort_and_follow_links() {
+    let mut h = Harness::new(mixed());
+    h.tab_to_page();
+    assert_eq!(h.said(), "Memory");
+    for (key, open) in [
+        (Key::ArrowLeft, false),
+        (Key::ArrowRight, true),
+        (Key::Enter, false),
+        (Key::Space, true),
+    ] {
+        h.press(key);
+        assert_eq!(
+            h.named(Role::Button, "Memory").1.is_expanded(),
+            Some(open),
+            "{key:?}"
+        );
+        assert_eq!(h.said(), "Memory");
+    }
+    // From a fact, Left goes to its section.
+    h.press(Key::ArrowDown);
+    h.press(Key::ArrowDown);
+    assert_eq!(h.said(), "Load: 37 %");
+    h.press(Key::ArrowLeft);
+    assert_eq!(h.said(), "Memory");
+    // Enter follows a link.
+    for _ in 0..7 {
+        h.press(Key::ArrowDown);
+    }
+    assert_eq!(h.said(), "Processor: Example");
+    h.key(Key::Enter, NONE);
+    assert_eq!(h.opened.as_deref(), Some("cpu"));
+    // Enter on a table's header sorts by it, as its click does.
+    for _ in 0..3 {
+        h.press(Key::ArrowDown);
+    }
+    assert_eq!(h.said(), "Slots");
+    h.press(Key::ArrowRight);
+    assert_eq!(h.said(), "Slot");
+    h.press(Key::Enter);
+    let slot = h.named(Role::ColumnHeader, "Slot").1;
+    assert_eq!(slot.sort_direction(), Some(SortDirection::Ascending));
+    // Down keeps the column; the row is the one shown there.
+    h.press(Key::ArrowDown);
+    assert_eq!(h.said(), "Slot: 1");
+    h.press(Key::ArrowRight);
+    assert_eq!(h.said(), "Size: Not reported by this PC's firmware");
+}
