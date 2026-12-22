@@ -474,6 +474,9 @@ What nobody has sorted is never taken for safe. A CleanerML option isn't offered
 sorted. Most of Winapp2's 4,068 entries are unread (`tests/winapp2-unread.txt`, `Item::unread`):
 such an entry is a loss with a general sentence, or not offered when
 
+- it names a file in which Firefox, Thunderbird and the programs made from them keep saved
+  passwords, or the keys and certificates that open those and encrypted mail (`kinds::KEYS`:
+  `key4.db`, `logins.json`, `cert9.db` and their older names), or
 - its name or a path in it has a word for a way back ("backup", "quarantine", "undo", an
   IntelliJ editor's `system\caches`, whose loss takes its local history along), or
 - it deletes in the person's own folders (Documents, Pictures, Videos, Music, Desktop, Downloads,
@@ -483,6 +486,10 @@ such an entry is a loss with a general sentence, or not offered when
   drafts, a database's `-wal` file), or it deletes the logs of a program for conversations or mail.
 
 `unread` goes with the item into the page's rows (`catalog::Row`): Run Cleaner has to refuse it.
+
+`Item::close_first` names the programs BleachBit's files say to close first (`<running>`), for Run
+Cleaner to warn with. Winapp2 names none, and a name proves nothing about a file: whether a database
+is in use is found out by opening it, as below.
 
 Three things the items can't say, which Run Cleaner (#19) has to look at itself: which files are
 one database, whether its program has it open, and whether a folder is empty. Databases are decided
