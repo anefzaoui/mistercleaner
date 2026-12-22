@@ -4,6 +4,7 @@
 //!   cleaners, and Winapp2.ini; see [`sources`]) into one item model ([`Item`]): the
 //!   application, the item, what files, folders and registry values it covers, which Windows
 //!   versions, whether it starts ticked, and where it came from.
+//! - [`kinds`] says what each item is to the person: safe, a loss, or nothing to offer.
 //! - [`analyze()`] lists what selected items would clean (files and sizes, folders, registry values)
 //!   without changing anything, within an environment map ([`Env`]) the caller fills for the
 //!   account being cleaned.
@@ -15,6 +16,7 @@
 pub mod analyze;
 pub mod cleanerml;
 pub mod env;
+pub mod kinds;
 pub mod model;
 pub mod page;
 pub mod pattern;
@@ -30,14 +32,18 @@ pub use analyze::{
     detected_paths, real_path,
 };
 pub use env::Env;
+pub use kinds::ItemKind;
 pub use model::{Detect, Exclude, FileRule, FolderPolicy, Item, Rule, WinVer, WindowsRange};
 pub use registry::{Hive, MemoryRegistry, NoRegistry, RegKey, RegistryView};
 pub use sources::Source;
 
-/// Every item of the vendored definitions.
+/// The items of the vendored definitions, sorted ([`kinds`]).
 #[derive(Debug, Default)]
 pub struct Definitions {
+    /// The offered ones: all that the page, Analyze and a look-up by id know of.
     pub items: Vec<Item>,
+    /// The ones never offered ([`ItemKind::NotOffered`]), for tests and counts only.
+    pub not_offered: Vec<Item>,
     /// What could not be read, one line each (`file: reason`). Empty for the vendored files.
     pub problems: Vec<String>,
 }
@@ -62,14 +68,16 @@ impl Definitions {
                 }
             }
         }
+        (out.items, out.not_offered) = kinds::sort(out.items);
         out
     }
 
+    /// An offered item by its id.
     pub fn get(&self, id: &str) -> Option<&Item> {
         self.items.iter().find(|i| i.id == id)
     }
 
-    /// How many items each source gave.
+    /// How many offered items each source gave.
     pub fn counts(&self) -> BTreeMap<Source, usize> {
         let mut c = BTreeMap::new();
         for i in &self.items {

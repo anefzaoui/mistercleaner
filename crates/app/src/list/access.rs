@@ -159,6 +159,13 @@ pub fn expose(
     }
 }
 
+/// Adds what a row says besides its name, for screen readers, to a row shown this frame (after
+/// [`super::show`]).
+pub fn describe(ui: &Ui, list: Id, row: usize, text: &str) {
+    ui.ctx()
+        .accesskit_node_builder(row_id(list, row), |b| b.set_description(text));
+}
+
 /// Row `i`'s place among its siblings in a tree of `levels`, and how many they are.
 fn siblings(levels: &[u8], i: usize) -> (usize, usize) {
     let level = levels[i];

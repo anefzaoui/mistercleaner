@@ -14,8 +14,10 @@ isn't affiliated with any of them.
 - **Nothing runs everything at once.** Each tweak is its own switch, previewed, with an exact undo.
 - **Protections are never turned off**, only shown and turned back on. That holds for every menu
   below, also where a row doesn't repeat it.
-- **Security updates are never stopped or held back** by a setting of ours. Windows' own pause,
-  which ends by itself, is in Update settings.
+- **Security updates are never blocked, hidden or uninstalled** by a setting of ours. Update
+  settings has Windows' own pause, which ends by itself, and one switch that can delay them:
+  turning off the daily automatic installation of updates. It is off by default, warns first,
+  reminds you while it is active, and one click turns it back.
 - **It installs no new programs.** Tools > Software Updater updates the ones you have.
 - **Only what fits your Windows.** An item says which versions it works on, and why it isn't for
   your PC when it isn't.
@@ -36,7 +38,7 @@ isn't affiliated with any of them.
 | Remote Access | Windows components, which holds OpenSSH Server |
 | PowerShell Profile | Not offered |
 | Legacy Windows Panels | Not offered: they only open Windows' own pages |
-| Updates | Update settings. Turning updates off, or delaying security updates as its Recommended choice does, is not offered |
+| Updates | Update settings, which can turn off only their daily automatic installation, with a warning. Turning updates off altogether, or its Recommended choice's fixed delay of security updates, is not offered |
 | Win11ISO | Not offered |
 
 ## Win11Debloat
@@ -80,7 +82,7 @@ These are the folders in the Atlas folder it puts on the desktop.
 |---|---|
 | Software | Removing Edge: Apps. Installing new programs is not offered |
 | Drivers | Drivers through Windows Update: Update settings. Its links to driver tools are not offered |
-| General Configuration | Performance, Privacy, AI features, Update settings, Network, Taskbar and Start, Services and tasks. Turning automatic updates or System Restore off is not offered |
+| General Configuration | Performance, Privacy, AI features, Update settings, Network, Taskbar and Start, Services and tasks. For automatic updates, Update settings only turns off their daily installation, with a warning. Turning System Restore off is not offered |
 | Interface Tweaks | File Explorer, Desktop and input, Taskbar and Start, Performance. Replacing the Start menu with another program is not offered |
 | Windows Settings | Not offered: they only open Windows' own pages |
 | Advanced Configuration | Services and tasks, Network. Graphics driver: Edge and other programs. Removing the Microsoft Store or stopping all updates is not offered, nor are most start-up settings: a mistake there can leave a PC unable to start |
@@ -93,7 +95,7 @@ These are the folders in the Atlas folder it puts on the desktop.
 | Its tab | Planned in Mister Cleaner |
 |---|---|
 | General | Privacy, Performance, Services and tasks, Edge and other programs, Desktop and input, Taskbar and Start, Security. Turning SmartScreen or System Restore off is not offered |
-| Windows 10 or Windows 11 | Privacy, AI features, Taskbar and Start, File Explorer, Desktop and input, Performance, Update settings. Games: Apps. Turning automatic updates, virtualization-based security or the TPM check off is not offered |
+| Windows 10 or Windows 11 | Privacy, AI features, Taskbar and Start, File Explorer, Desktop and input, Performance, Update settings. Games: Apps. For automatic updates, Update settings only turns off their daily installation, with a warning. Turning virtualization-based security or the TPM check off is not offered |
 | Advanced | Desktop and input. Removing OneDrive: Apps. Registry backup: Tools > System Restore |
 | UWP Apps | Apps |
 | Startup | Tools > Startup |

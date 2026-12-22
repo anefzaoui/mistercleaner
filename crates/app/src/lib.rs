@@ -149,7 +149,12 @@ fn role(args: &[String]) -> Role {
 /// The desktop program (`main.rs`).
 pub fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    match role(&args) {
+    let role = role(&args);
+    #[cfg(windows)]
+    if matches!(role, Role::CrashMonitor | Role::RestorePoint) {
+        win32::own::system_dlls_only();
+    }
+    match role {
         Role::Measure => {
             #[cfg(windows)]
             text::measure(

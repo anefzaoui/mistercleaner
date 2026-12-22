@@ -1762,6 +1762,8 @@ fn tooltip(ui: &Ui, at: Pos2, text: &str) {
 }
 
 #[cfg(test)]
+mod size_tests;
+#[cfg(test)]
 mod sort_tests;
 
 #[cfg(test)]

@@ -60,7 +60,8 @@ CI checks the debug programs and the tests' programs too (`check --deep` on the 
 folder: every program below it). They import more than the release programs: developer
 switches such as `--dump-icons` are only in debug builds, and a release build drops their code with
 its imports. They run in the Windows 7 test machines, so Windows 7 must have those functions as
-well.
+well. The check fails when it finds no test program there, so a cargo that puts them elsewhere
+can't pass by leaving them unread.
 
 A function only newer Windows has is never imported: it is looked up when it is needed
 (`GetProcAddress`), with Windows 7's way beside it, as `win32.rs` does for packaged apps.
