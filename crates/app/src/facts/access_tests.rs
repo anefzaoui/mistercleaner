@@ -195,3 +195,24 @@ fn a_fact_without_a_value_says_why() {
     let h = Harness::new(mixed());
     h.named(Role::ListItem, "Temperature: not asked: the drive sleeps");
 }
+
+#[test]
+fn sections_are_buttons_that_fold_and_name_the_list_of_their_facts() {
+    let mut h = Harness::new(mixed());
+    let (id, n) = h.named(Role::Button, "Memory");
+    assert_eq!(n.is_expanded(), Some(true));
+    assert_eq!(h.named(Role::Button, "More").1.is_expanded(), Some(false));
+    let (_, list) = h.named(Role::List, "Memory");
+    assert_eq!(list.children().len(), 7);
+    let first = h.node(list.children()[0]);
+    assert_eq!(
+        (first.position_in_set(), first.size_of_set()),
+        (Some(0), Some(7))
+    );
+    h.ask(Action::Click, id);
+    assert_eq!(h.named(Role::Button, "Memory").1.is_expanded(), Some(false));
+    assert!(!h.tree().contains("12 GB of 32 GB"));
+    let (id, _) = h.named(Role::Button, "More");
+    h.ask(Action::Expand, id);
+    h.named(Role::ListItem, "Deep: down");
+}
