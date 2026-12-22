@@ -80,11 +80,16 @@ fn generations(p: &Path) -> [PathBuf; 3] {
 /// `-2`… before `.bak` when that name is taken (two starts in the same second): an earlier copy
 /// is never written over.
 pub(crate) fn aside_path(p: &Path, stamp: u64, generation: Option<usize>) -> PathBuf {
+    free_name(p, "corrupt", stamp, generation)
+}
+
+/// `<p's name>.<word>-<stamp>[.gen<n>].bak`, or the first such name nothing has.
+fn free_name(p: &Path, word: &str, stamp: u64, generation: Option<usize>) -> PathBuf {
     let rest = generation.map_or(String::new(), |n| format!(".gen{n}"));
-    let mut candidate = with_suffix(p, &format!(".corrupt-{stamp}{rest}.bak"));
+    let mut candidate = with_suffix(p, &format!(".{word}-{stamp}{rest}.bak"));
     let mut n = 1;
     while std::fs::symlink_metadata(&candidate).is_ok() {
-        candidate = with_suffix(p, &format!(".corrupt-{stamp}{rest}-{n}.bak"));
+        candidate = with_suffix(p, &format!(".{word}-{stamp}{rest}-{n}.bak"));
         n += 1;
     }
     candidate
