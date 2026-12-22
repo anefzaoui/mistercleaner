@@ -66,6 +66,7 @@ changelog says.
       - ✅ Its test fails when the fix is taken out: the error's type is pinned, and one with a COM error object is tried ([#115](https://github.com/anefzaoui/mistercleaner/issues/115))
     - ✅ The app's helpers are started more safely ([#124](https://github.com/anefzaoui/mistercleaner/issues/124))
     - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
+    - ✅ The crash monitor keeps to its own folders and its own app: the crashes and log folders are held as the data folder is, with one rule for links; every dump is of the app itself, tried again only while the app is there; one time limit for a whole hello; the app is built without the native symbol reader ([#72](https://github.com/anefzaoui/mistercleaner/issues/72), [#106](https://github.com/anefzaoui/mistercleaner/issues/106))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
   - ✅ Wired into the app: data folder (hardened), single instance, the log ([#41](https://github.com/anefzaoui/mistercleaner/issues/41))
@@ -121,8 +122,8 @@ Phase E, the classic cleaner's features done properly:
     - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
-  - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (backups of what a person made, quarantines); all of BleachBit's are sorted by reading them, 268 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
-    - 📋 Winapp2's other 3,800 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, files in Documents, Pictures and the like, conversations, mail, unfinished downloads or work not saved yet
+  - ✅ Each item has a kind: safe, loses something (never ticked by default, says what goes), or not offered (backups of what a person made, quarantines); all of BleachBit's are sorted by reading them, 648 of Winapp2's 4,068 so far; a test fails on a new option nobody has sorted, and on a sorted one that deletes something else since ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
+    - 📋 Winapp2's other 3,420 entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup, files in Documents, Pictures and the like, everything a Store app keeps, conversations, mail, unfinished downloads or work not saved yet
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze

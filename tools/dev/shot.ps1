@@ -86,6 +86,12 @@ try {
   if ($p -and -not $p.HasExited) { $p.CloseMainWindow() | Out-Null; if (-not $p.WaitForExit(3000)) { Stop-Process -Id $p.Id } }
   $log = Join-Path $data "logs\mcl.log"
   if ($KeepLog -and (Test-Path $log)) { Copy-Item -LiteralPath $log -Destination "$Out.log" }
-  Remove-Item -LiteralPath $data -Recurse -Force
+  # The copy's crash monitor keeps the crashes and logs folders open until it ends, just after the
+  # copy: wait for it (10 s at most), then remove the data folder. Still held then: that's an error.
+  for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $data); $i++) {
+    Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $data) { Start-Sleep -Milliseconds 250 }
+  }
+  if (Test-Path -LiteralPath $data) { Remove-Item -LiteralPath $data -Recurse -Force }
   foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name], "Process") }
 }

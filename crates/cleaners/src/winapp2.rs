@@ -77,7 +77,8 @@ fn base(key: &str) -> &str {
 }
 
 fn masks(text: &str) -> Vec<String> {
-    text.split(';')
+    let masks: Vec<String> = text
+        .split(';')
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .map(|m| {
@@ -87,8 +88,12 @@ fn masks(text: &str) -> Vec<String> {
                 m.to_string()
             }
         })
-        .filter(|m| m != "*")
-        .collect()
+        .collect();
+    // Every name, whatever else is listed beside it.
+    if masks.iter().any(|m| m == "*") {
+        return Vec::new();
+    }
+    masks
 }
 
 fn to_item(file: &'static str, e: &Entry, problems: &mut Vec<String>) -> Option<Item> {
