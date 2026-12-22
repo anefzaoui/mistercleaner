@@ -259,15 +259,13 @@ fn app() -> (eframe::Result, Option<instance::Instance>) {
     let instance::Claim::Runs(instance) = instance::claim() else {
         return (Ok(()), None);
     };
-    startup::begin_log(instance.alone());
-    startup::sweep_left_behind();
+    let data = startup::begin(instance.alone());
     // TODO(#16): shown in the window once settings land (startup::note_to_show).
     let _note = startup::note_to_show();
     // `--theme light|dark|system`, else MCL_THEME: the theme this run starts with (shots take both).
     let args: Vec<String> = std::env::args().skip(1).collect();
     let choice = theme::start_choice(&args, std::env::var("MCL_THEME").ok().as_deref());
     // Crash reports: the monitor beside this copy, and the report a crash left last time.
-    let data = mcl_ipc::data_dir();
     #[cfg(windows)]
     if let Some(data) = &data {
         crash::start(data, choice.dark(app::system_dark()));

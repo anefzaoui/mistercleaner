@@ -35,6 +35,14 @@ pub fn harden() {
     }
 }
 
+/// What a run that keeps the window starts with: its log ([`begin_log`]), and the staging files of
+/// saves cut short removed ([`sweep_left_behind`]). Gives the data folder, for the rest of the start.
+pub fn begin(alone: Option<&str>) -> Option<std::path::PathBuf> {
+    begin_log(alone);
+    sweep_left_behind();
+    mcl_ipc::data_dir()
+}
+
 /// The log, `<data>\logs\mcl.log`, started by the running copy (a second launch that hands its
 /// command over writes none). Its folder is made and checked as the data folder is, never through
 /// a link. Then the first lines: the version, Windows, elevation; why places were passed over for
@@ -45,7 +53,7 @@ pub fn harden() {
 /// With no data folder, or none the log can go in, this run's log goes to a folder of its own in
 /// the temporary folder ([`fallback_dir`]), and its first lines say why: a windowed program has no
 /// console to say it on. With no log at all, the app runs on without one.
-pub fn begin_log(alone: Option<&str>) {
+fn begin_log(alone: Option<&str>) {
     let data = mcl_ipc::data_dir();
     let started = match &data {
         Some(data) => {
@@ -183,7 +191,7 @@ pub fn log_elsewhere() -> Option<std::path::PathBuf> {
 
 /// Removes the staging files that saves cut short (a crash, a power cut) left in the data folder
 /// (#48), on a thread of its own: the window never waits for the disk.
-pub fn sweep_left_behind() {
+fn sweep_left_behind() {
     let Some(data) = mcl_ipc::data_dir() else {
         return;
     };
@@ -194,7 +202,7 @@ pub fn sweep_left_behind() {
             crate::win32::quiet_thread_errors();
             match sweep(&data) {
                 Ok(0) => {}
-                Ok(n) => tracing::info!("{n} staging files left by saves cut short were removed"),
+                Ok(n) => tracing::info!("staging files left by saves cut short, removed: {n}"),
                 Err(e) => tracing::warn!("staging files left behind weren't looked for: {e}"),
             }
         });
@@ -289,6 +297,92 @@ fn made_now(made: bool, data: &std::path::Path, set_aside: &[mcl_ipc::SetAside])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A start of the app up to its window, as a process of its own: the log and the data folder
+    /// are once per process. `data` is its `MCL_DATA_DIR`, `temp` its temporary folder.
+    #[cfg(windows)]
+    fn start_child(data: &std::path::Path, temp: &std::path::Path) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "startup::tests::a_start", "--ignored"])
+            .env("MCL_DATA_DIR", data)
+            .env("TEMP", temp)
+            .env("TMP", temp)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
+    /// [`start_child`]'s side: as `app()` begins, then until the sweep has had its time.
+    #[test]
+    #[ignore = "the start's tests run it as a process of their own"]
+    fn a_start() {
+        harden();
+        match begin(None) {
+            Some(data) => {
+                let until = std::time::Instant::now() + Duration::from_secs(20);
+                while data.join(LEFT).exists() && std::time::Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                // The line comes after the file went.
+                while !std::fs::read_to_string(data.join(r"logs\mcl.log"))
+                    .is_ok_and(|log| log.contains("staging files"))
+                    && std::time::Instant::now() < until
+                {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+            None => {
+                let log = log_elsewhere().expect("the log went elsewhere");
+                assert!(log.join(r"logs\mcl.log").is_file(), "{}", log.display());
+                let own = crate::cleaning::account::own_folders().unwrap();
+                assert!(own.paths().contains(&log), "{own:?}");
+            }
+        }
+        end();
+    }
+
+    /// A staging file a save left behind.
+    const LEFT: &str = ".settings.json.4711-0.craft_tmp";
+
+    #[cfg(windows)]
+    #[test]
+    fn a_start_sweeps_what_a_cut_off_save_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let fresh = data.join(".settings.json.4711-1.craft_tmp");
+        std::fs::write(&fresh, b"x").unwrap();
+        std::fs::write(data.join(LEFT), b"x").unwrap();
+        let old = std::fs::File::options().write(true).open(data.join(LEFT));
+        old.unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(7200))
+            .unwrap();
+        start_child(&data, tmp.path());
+        assert!(!data.join(LEFT).exists());
+        assert!(fresh.exists());
+        let log = std::fs::read_to_string(data.join(r"logs\mcl.log")).unwrap();
+        assert!(
+            log.contains("staging files left by saves cut short, removed: 1"),
+            "{log}"
+        );
+    }
+
+    /// A log that couldn't go in the data folder: the folder it went to is Mister Cleaner's own,
+    /// though it is in the temporary folder.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_that_went_elsewhere_is_protected_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A data folder no run can have: a file is in its place.
+        let data = tmp.path().join("data");
+        std::fs::write(&data, b"x").unwrap();
+        start_child(&data, tmp.path());
+    }
 
     /// What a cut-off save left is removed after an hour; everything else stays: a save that may
     /// be running, a date ahead of the clock, names that aren't a staging file's, folders, and
