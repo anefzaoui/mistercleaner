@@ -209,3 +209,133 @@ struct Make<'a> {
     /// The node of the thing that has the focus.
     active: Option<Id>,
 }
+
+impl Make<'_> {
+    /// A node at `at` (content coordinates), and what else `more` says of it.
+    fn node(
+        &self,
+        (id, parent): (Id, Id),
+        role: Role,
+        words: Spoken,
+        at: Rect,
+        more: impl FnOnce(&mut Node),
+    ) {
+        self.ctx.register_accesskit_parent(id, parent);
+        self.ctx.accesskit_node_builder(id, |b| {
+            b.set_role(role);
+            b.set_label(words.name);
+            if let Some(about) = words.about {
+                b.set_description(about);
+            }
+            // In points: egui's root node scales the whole tree to the display's pixels.
+            b.set_bounds(list::bounds(at.translate(self.origin)));
+            more(b);
+        });
+    }
+
+    /// The node of a stop, or of its part, which a reader can go to and bring into view.
+    fn stop(
+        &mut self,
+        stop: &Stop,
+        part: Option<usize>,
+        parent: Id,
+        role: Role,
+        more: impl FnOnce(&mut Node),
+    ) {
+        let id = part.map_or(stop.id, |k| stop.part_id(k));
+        let held = self.t.held.filter(|h| (h.id, h.part) == (stop.id, part));
+        if held.is_some() {
+            self.active = Some(id);
+        }
+        let words = held.map_or_else(
+            || words(self.t.page, stop, part, self.t.copies_hide),
+            |h| h.words.clone(),
+        );
+        self.node((id, parent), role, words, stop.place(part), |b| {
+            // A header is no stop of its own, as in the shared list: its row is.
+            if role != Role::ColumnHeader {
+                b.add_action(Action::Focus);
+            }
+            b.add_action(Action::ScrollIntoView);
+            more(b);
+        });
+    }
+
+    fn heading(&mut self, stop: &Stop, open: bool) {
+        self.stop(stop, None, self.t.view, Role::Button, |b| {
+            b.set_expanded(open);
+            b.add_action(Action::Click);
+            b.add_action(if open {
+                Action::Collapse
+            } else {
+                Action::Expand
+            });
+        });
+    }
+
+    fn facts(&mut self, facts: &[Stop]) {
+        let first = &facts[0];
+        let sec = &self.t.page.sections[first.s];
+        let list = first.id.with("facts-list");
+        let all = facts.iter().map(|s| s.rect).fold(first.rect, Rect::union);
+        let named = Spoken {
+            name: sec.title.clone(),
+            about: None,
+        };
+        self.node((list, self.t.view), Role::List, named, all, |_| {});
+        for (n, fact) in facts.iter().enumerate() {
+            let link = matches!(fact.at, At::Fact { i }
+                if matches!(&sec.items[i], Item::Row(r) if r.link.is_some()));
+            self.stop(fact, None, list, Role::ListItem, |b| {
+                // AccessKit counts from 0.
+                b.set_position_in_set(n);
+                b.set_size_of_set(facts.len());
+                if link {
+                    b.add_action(Action::Click);
+                }
+            });
+            // A chip list's chips, one by one.
+            for k in 0..fact.parts.len() {
+                self.stop(fact, Some(k), fact.id, Role::ListItem, |b| {
+                    b.set_position_in_set(k);
+                    b.set_size_of_set(fact.parts.len());
+                });
+            }
+        }
+    }
+
+    /// Table `i`: its headers' row, then its rows (`stops`).
+    fn table(&mut self, stops: &[Stop], i: usize) {
+        let (head, rows) = (&stops[0], &stops[1..]);
+        let Some(t) = table(self.t.page, head.s, i) else {
+            return;
+        };
+        self.stop(head, None, self.t.view, Role::Table, |b| {
+            b.set_row_count(t.rows.len());
+            b.set_column_count(t.columns.len());
+        });
+        let all = stops.iter().map(|s| s.rect).fold(head.rect, Rect::union);
+        self.ctx.accesskit_node_builder(head.id, |b| {
+            b.set_bounds(list::bounds(all.translate(self.origin)));
+        });
+        for c in 0..head.parts.len() {
+            self.stop(head, Some(c), head.id, Role::ColumnHeader, |b| {
+                b.set_column_index(c);
+            });
+        }
+        // A long table's rows around the view.
+        let row = rows.first().map_or(1.0, |r| r.rect.height());
+        let above = ((self.t.scroll - head.rect.max.y) / row).max(0.0) as usize;
+        let page = (self.t.area.height() / row).ceil() as usize;
+        let reach = list::access::reachable(rows.len(), above.min(rows.len()), page);
+        for (r, stop) in rows.iter().enumerate().skip(reach.start).take(reach.len()) {
+            self.stop(stop, None, head.id, Role::Row, |b| b.set_row_index(r));
+            for c in 0..stop.parts.len() {
+                self.stop(stop, Some(c), stop.id, Role::Cell, |b| {
+                    b.set_row_index(r);
+                    b.set_column_index(c);
+                });
+            }
+        }
+    }
+}
