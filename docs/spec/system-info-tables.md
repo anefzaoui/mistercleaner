@@ -12,11 +12,11 @@ sort ([#111](https://github.com/anefzaoui/mistercleaner/issues/111)).
   width, 24 px high. A lit or sorted title is drawn in the values' ink, for contrast. A sorted
   title that would reach into the last 14 px of its cell (every title on the right does) moves
   left to leave the chevron its room.
-- **The order.** Sizes, counts, clocks, loads, speeds, voltages, dates, places on the bus
-  (bus, device, function) and PCI Express links (by what they carry now) sort by their value, not
+- **The order.** Sizes, counts, clocks, loads, speeds, voltages, dates, network addresses (IPv4
+  before IPv6, a shorter prefix before a longer one), places on the bus (bus, device, function) and PCI Express links (by what they carry now) sort by their value, not
   their text. Text sorts as Explorer sorts names. Rows with equal values keep the table's order.
 - **No value.** A cell that shows a dash comes last, in both directions; so does a cell with
-  words where its column has numbers ("empty" under Size, "built in" under Link).
+  words where its column has numbers ("empty" under Size, "built in" under Link, "on this link" under Gateway).
 - **Live values.** Each new reading keeps the sort and is put in its order, so the cores sorted
   by load change places as their loads do.
 - **What follows a row.** Its icon, the selected text, an open context menu, and the masking of

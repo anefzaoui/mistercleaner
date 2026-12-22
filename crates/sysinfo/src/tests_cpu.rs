@@ -819,6 +819,7 @@ fn the_summary_shows_each_items_live_values() {
         loads: vec![("0,0".into(), 50.0), ("0,1".into(), 30.0)],
         load: Some(25.0),
         clocks: Vec::new(),
+        network: None,
         gpus: vec![Gpu {
             name: "GPU X".into(),
             load: Some(7.0),

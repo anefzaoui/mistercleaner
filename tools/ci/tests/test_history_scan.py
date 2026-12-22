@@ -17,7 +17,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history_scan as hs  # noqa: E402
+from test_branch_scan import bash  # noqa: E402
 
 KIND = hs.ACCEPTABLE
 # Written in two parts: the scans read this file too.
@@ -65,8 +67,10 @@ class HistoryScan(unittest.TestCase):
         rows = [json.dumps({"path": f"{c[:12]}:a.rs", "line": n, "kind": k}) + "\n"
                 for c, n, k in found]
         head = f"{len(found)} finding(s)" if found else "nothing found"
+        lines = sum(int(row.split("\t")[0])
+                    for row in self.git("log", "--numstat", "--format=").splitlines() if row)
         said = {"out": "".join(rows) + out, "code": (1 if found else 0) if code is None else code,
-                "err": f"{head} (1 file(s), 3 line(s) added scanned)\n" if err is None else err}
+                "err": f"{head} (1 file(s), {lines} line(s) added scanned)\n" if err is None else err}
         (self.dir / "said.json").write_text(json.dumps(said), encoding="utf-8")
 
     @staticmethod
@@ -97,6 +101,18 @@ class HistoryScan(unittest.TestCase):
     def test_a_clean_history_passes(self):
         self.says()
         self.assertEqual(self.check("")[0], 0)
+
+    def test_the_hash_command_it_gives_is_right_for_a_line_that_ends_in_crlf(self):
+        text = LINES[1] + "\r"
+        commit = self.commit([line + "\r" for line in LINES])
+        [command] = [row.strip() for row in hs.__doc__.splitlines() if "sha256sum" in row]
+        for sign, value in {"<commit>": commit, "<file>": "a.rs", "<line>": "2"}.items():
+            command = command.replace(sign, value)
+        said = subprocess.run([bash(), "--noprofile", "--norc", "-c", command], cwd=self.repo,
+                              check=True, capture_output=True, text=True).stdout.split()[0]
+        self.assertEqual(said, hashlib.sha256(text.encode("utf-8")).hexdigest())
+        self.says((self.first, 2, KIND), (commit, 2, KIND))
+        self.assertEqual(self.check(self.row(self.first) + self.row(commit, text=text))[0], 0)
 
     # What fails.
 

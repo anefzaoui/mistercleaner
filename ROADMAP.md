@@ -37,6 +37,10 @@ changelog says.
     - ✅ Review follow-ups: built-in devices and BitLocker's drives with their icons, a time limit on WMI's method calls and a stuck read read anew on the next visit, a company's time server hidden with the identifying details, update dates written like the rest of the page, a bar for the memory slots in use
     - ✅ Operating System with all Windows says about itself: the activation's time left, an evaluation's end, a KMS client's server and renewals, a key in the firmware (never read), the HAL, the antivirus, Defender, the firewall per profile, SmartScreen, Windows Update's last check and install, the servicing stack, display and input languages, code pages and region, DirectX, WSL and its distributions, Hyper-V, the Android subsystem, hibernation, the power plan, crash dumps and System Restore
     - ✅ Its review follow-ups: the region, keyboard layouts, languages, locales and the time zone's cities hidden together with the identifying details (each list's count left), each antivirus with its program's own icon, Windows Update read on its own so the other facts don't wait, ages counting on while the page is open, the firewall's service shown and settings set nowhere said as such, hibernation as the power manager has it, the keyboard layouts in one row, the Android subsystem found by its family's key
+  - 🔄 Network with everything `ipconfig /all` shows and more: the PC's names and proxies, a card for each connected adapter (its rates with a graph of the last minute, addresses, DHCP lease counting down, DNS, Wi-Fi, driver), the other adapters folded under a count, routes and neighbours (shown for review)
+    - ✅ Its reader in `mcl-sysinfo`, read each second only while the page is on screen, off the window's thread; no network request, no Wi-Fi scan, no Wi-Fi password; every identifying value hidden with the identifying details
+    - ✅ Wi-Fi's signal, channel, standard and rate without the PC's location on Windows 11 24H2 and later
+    - ✅ System Info's sections can start folded, stay as the user left them when others come and go, and carry their item's own icon and small graphs
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
   - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
   - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
@@ -66,6 +70,7 @@ changelog says.
     - ✅ Its second round of follow-ups: every failed run on main reaches the issue, Python found by running it, more reads found (a file not there yet, more format! forms, the modules of a file outside its crate), patches in .cargo/config.toml ([#70](https://github.com/anefzaoui/mistercleaner/issues/70))
     - ✅ CI's checks run the AI Rulebook's toolbox at its version of 2026-12-21 (v4) ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
     - ✅ The weekly secret scan of the history passes again: the made-up paths in old commits accepted one by one, anything else still fails ([#144](https://github.com/anefzaoui/mistercleaner/issues/144))
+    - ✅ A pull request's check reads each of its commits for secrets and paths into user folders, also what a later one takes out ([#148](https://github.com/anefzaoui/mistercleaner/issues/148))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
   - ✅ The engine, tested against a simulated Windows (crate only; the Windows side, its VM tests and the wiring next)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
@@ -96,6 +101,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
+      - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
   - 📋 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
 
 Phase E, the classic cleaner's features done properly:
