@@ -94,3 +94,19 @@ fn held_files_keep_their_rights_and_come_back_whole() {
     let ops = env.fake.ops();
     assert!(!ops.contains(&Op::SetSecurity) && !ops.contains(&Op::RestorePoint));
 }
+
+/// Settled after a crash too, by its id, without touching its rights.
+#[test]
+fn a_crash_leaves_the_rights_alone() {
+    let env = Env::new();
+    let (path, clean) = file(&env, "1.tmp");
+    let engine = theirs(&env);
+    let preview = engine.preview("Test", vec![clean]);
+    env.fake.crash_after(0);
+    run_crashing(engine, &preview);
+    env.fake.put_file(&path, 9);
+    let engine = theirs(&env);
+    let step = &engine.batch(1).expect("batch").steps[&1];
+    assert_eq!((&step.status, step.unlocked), (&Status::Done, false));
+    assert!(!env.fake.ops().contains(&Op::SetSecurity));
+}
