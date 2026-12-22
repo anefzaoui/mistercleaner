@@ -37,7 +37,9 @@ fn a_link_in_the_logs_place_isnt_followed() {
     };
     for log in [current(&logs, APP), rolled(&logs, APP, 1)] {
         if let Err(e) = std::os::windows::fs::symlink_file(&secret, &log) {
-            say(&format!("NOT CHECKED, symbolic links can't be made here ({e})"));
+            say(&format!(
+                "NOT CHECKED, symbolic links can't be made here ({e})"
+            ));
             assert!(std::env::var_os("CI").is_none(), "not checked in CI: {e}");
             return;
         }
