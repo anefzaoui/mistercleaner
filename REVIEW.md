@@ -176,6 +176,8 @@ Added as misses show up, each under the paths or kinds of change that trigger it
   - [ ] Measurement logs and chat logs count as something lost, never as safe: nothing writes them
         again.
   - [ ] For each rule left out (`without ...` below its line): does it cover all the person's files
-        the entry reaches, and does the sentence name what stays?
+        the entry reaches, does the sentence name what stays, and does no other entry reach the
+        same files? (Missed: another definition's option deleted the whole folder an entry said it
+        keeps.)
 - **Triggered by:** code adapted from a debloater script or other project.
   - [ ] Its licence is GPL-3.0-compatible and ATTRIBUTION.md names its source.

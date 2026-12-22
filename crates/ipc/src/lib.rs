@@ -164,8 +164,8 @@ fn full(dir: PathBuf) -> PathBuf {
 ///    account's own settings say (#83). One busy only for a moment (another copy setting it
 ///    aside) is waited for, up to a second (#84). One an elevated copy refuses only for who made
 ///    it or who can change it is set aside (renamed `MisterCleaner.refused-<n>`) and made new,
-///    with nothing of the old one's, rather than passed over for the next: settings never split
-///    between the two ([`set_folder_set_aside`]).
+///    empty, rather than passed over for the next: settings never split between the two
+///    ([`set_folder_set_aside`]).
 ///
 /// Why a place was passed over is kept for the app's log ([`data_dir_refused`]), and so is what
 /// was set aside ([`data_dir_set_aside`]) and whether the folder was made now
@@ -201,11 +201,40 @@ struct Resolved {
 
 /// A profile's data folder an elevated copy refused for who made it or who can change it, and
 /// renamed aside so that a new one could be made in its place ([`set_folder_set_aside`]): where it
-/// was, and its path now. Nothing was taken from it.
+/// was, its path now, and its settings file as it was read then. Nothing of it is in the new folder:
+/// what may be taken of those bytes, which any program could have written, is the app's to say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetAside {
     pub was: PathBuf,
     pub now: PathBuf,
+    pub settings: OldFile,
+}
+
+/// A file of a folder set aside, read through the handle the folder was renamed by.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum OldFile {
+    /// There is none.
+    #[default]
+    None,
+    /// Its bytes (shared: what [`data_dir`] worked out is copied each time it is asked).
+    Read(std::sync::Arc<[u8]>),
+    /// There is one that wasn't read: why, in words for the person ("it is a link").
+    Left(String),
+}
+
+/// What [`set_folder_set_aside`]'s function gives: the folder's path now, and its settings file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Aside {
+    pub now: PathBuf,
+    pub settings: OldFile,
+}
+
+impl From<PathBuf> for Aside {
+    /// A folder with no settings file.
+    fn from(now: PathBuf) -> Aside {
+        let settings = OldFile::None;
+        Aside { now, settings }
+    }
 }
 
 /// The profile's data folders this run set aside, in order ([`SetAside`]): the app tells the
@@ -357,13 +386,13 @@ fn profile_places(profile: &Profile) -> Vec<PathBuf> {
 
 /// [`choose_waiting`] that never waits for a busy place (the order's own tests).
 #[cfg(test)]
-fn choose_data_dir<E: Into<Refused>>(
+fn choose_data_dir<E: Into<Refused>, A: Into<Aside>>(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
     profile: impl FnOnce() -> Vec<PathBuf>,
     take: impl Fn(&Path) -> Result<PathBuf, E>,
     probe: impl Fn(&Path) -> Result<(), String>,
-    set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
+    set_aside: impl Fn(&Path) -> Option<Result<A, String>>,
 ) -> Resolved {
     choose_waiting(chosen, portable, profile, take, probe, set_aside, || false)
 }
@@ -377,13 +406,13 @@ fn choose_data_dir<E: Into<Refused>>(
 /// same moment is setting it aside) is tried again for as long as `pause` says yes (it waits a
 /// moment each time), so that the two copies don't end up in different folders (#84); then it is
 /// refused as any other.
-fn choose_waiting<E: Into<Refused>>(
+fn choose_waiting<E: Into<Refused>, A: Into<Aside>>(
     chosen: Option<PathBuf>,
     portable: impl FnOnce() -> Option<PathBuf>,
     profile: impl FnOnce() -> Vec<PathBuf>,
     take: impl Fn(&Path) -> Result<PathBuf, E>,
     probe: impl Fn(&Path) -> Result<(), String>,
-    set_aside: impl Fn(&Path) -> Option<Result<PathBuf, String>>,
+    set_aside: impl Fn(&Path) -> Option<Result<A, String>>,
     mut pause: impl FnMut() -> bool,
 ) -> Resolved {
     let mut refused = Vec::new();
@@ -439,10 +468,11 @@ fn choose_waiting<E: Into<Refused>>(
         };
         let was_set = set.is_ok();
         match set {
-            Ok(now) => aside.push(SetAside {
-                was: dir.clone(),
-                now,
-            }),
+            Ok(done) => {
+                let Aside { now, settings } = done.into();
+                let was = dir.clone();
+                aside.push(SetAside { was, now, settings });
+            }
             Err(why) => refused.push(why),
         }
         // Taken again: made new once set aside, or, when it wasn't, the new folder another copy
@@ -519,8 +549,8 @@ pub fn set_folder_hold(hold: FolderHold) -> bool {
 }
 
 /// How a profile's data folder the hold refused is set aside ([`set_folder_set_aside`]): its path
-/// now, or why it was left as it is.
-type FolderSetAside = fn(&Path) -> Result<PathBuf, String>;
+/// now and its settings file, or why it was left as it is.
+type FolderSetAside = fn(&Path) -> Result<Aside, String>;
 
 static SET_ASIDE: OnceLock<FolderSetAside> = OnceLock::new();
 
@@ -528,7 +558,8 @@ static SET_ASIDE: OnceLock<FolderSetAside> = OnceLock::new();
 /// from now on: set once, by an elevated app at its start (Windows: renamed
 /// `MisterCleaner.refused-<n>` beside it when it was refused only for who made it or who can
 /// change it, checked through the handle it is renamed by; anything else left as it is). The
-/// place is then made new and taken, with nothing of the old folder's. Unset (tests, tools, a
+/// place is then made new and taken, empty; the old settings file's bytes come with
+/// [`data_dir_set_aside`]. Unset (tests, tools, a
 /// copy that isn't elevated): nothing is set aside. False when one was set already.
 pub fn set_folder_set_aside(set_aside: FolderSetAside) -> bool {
     SET_ASIDE.set(set_aside).is_ok()
@@ -536,7 +567,7 @@ pub fn set_folder_set_aside(set_aside: FolderSetAside) -> bool {
 
 /// The profile's data folder `dir` set aside as [`set_folder_set_aside`] says; `None` when nothing
 /// is set aside in this copy.
-fn set_aside(dir: &Path) -> Option<Result<PathBuf, String>> {
+fn set_aside(dir: &Path) -> Option<Result<Aside, String>> {
     SET_ASIDE.get().map(|set_aside| set_aside(dir))
 }
 
@@ -653,7 +684,8 @@ pub fn portable_read_only() -> Option<PathBuf> {
 
 /// Become the one running instance: an OS lock on `instance.lock` in the data folder, held for
 /// as long as the returned file lives. [`LockError::Held`] when another instance holds it (or is
-/// starting, or ending); [`LockError::Failed`] when there is no lock to take (no data folder, or
+/// starting, or ending); [`LockError::Denied`] when this copy may not write in the data folder;
+/// [`LockError::Failed`] when there is no lock to take (no data folder, or
 /// the file can't be made or locked): no instance can hold it either.
 pub fn instance_lock() -> Result<std::fs::File, LockError> {
     let dir = data_dir().ok_or_else(|| LockError::Failed("no data folder".into()))?;
@@ -665,6 +697,9 @@ pub fn instance_lock() -> Result<std::fs::File, LockError> {
 pub enum LockError {
     /// Another instance holds it.
     Held,
+    /// The data folder is there, and this copy may not write in it (in words, for the log): one
+    /// that ran as administrator made it (#177). Such a copy may hold the lock, unseen.
+    Denied(String),
     /// It can't be taken by anyone (in words, for the log): no data folder, a file where it
     /// should be, an access rule that refuses, a disk error.
     Failed(String),
@@ -674,12 +709,19 @@ impl std::fmt::Display for LockError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             LockError::Held => write!(f, "another instance holds the lock"),
-            LockError::Failed(why) => write!(f, "{why}"),
+            LockError::Denied(why) | LockError::Failed(why) => write!(f, "{why}"),
         }
     }
 }
 
 impl std::error::Error for LockError {}
+
+/// Whether `e`, the lock file's, is because this account may not write in `dir` at all: Windows also
+/// gives "access denied" for a folder, or a file marked read-only, in that file's place.
+fn only_read(dir: &Path, e: &std::io::Error) -> bool {
+    let denied = |e: &std::io::Error| e.kind() == std::io::ErrorKind::PermissionDenied;
+    denied(e) && writable::try_write(dir).is_err_and(|(_, e)| denied(&e))
+}
 
 /// [`instance_lock`] in the data folder `dir`.
 fn lock_in(dir: &Path) -> Result<std::fs::File, LockError> {
@@ -693,7 +735,10 @@ fn lock_in(dir: &Path) -> Result<std::fs::File, LockError> {
         .truncate(false)
         .write(true)
         .open(&path)
-        .map_err(|e| failed("can't be opened", &e))?;
+        .map_err(|e| match failed("can't be opened", &e) {
+            LockError::Failed(why) if only_read(dir, &e) => LockError::Denied(why),
+            failed => failed,
+        })?;
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(std::fs::TryLockError::WouldBlock) => Err(LockError::Held),

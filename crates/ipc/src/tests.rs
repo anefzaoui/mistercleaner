@@ -206,12 +206,39 @@ fn a_refused_profile_folder_is_set_aside_and_made_new() {
         [SetAside {
             was: roaming.clone(),
             now: PathBuf::from("roaming.refused-1"),
+            settings: OldFile::None,
         }]
     );
     assert_eq!(
         got.refused,
         ["roaming was made by a program that wasn't elevated: not used"]
     );
+}
+
+/// The settings file read as the folder was set aside comes with it, as it was read.
+#[test]
+fn a_folder_set_aside_brings_its_settings_file() {
+    for settings in [
+        OldFile::Read(b"{}".as_slice().into()),
+        OldFile::Left("it is a link".into()),
+        OldFile::None,
+    ] {
+        let asked = std::cell::Cell::new(false);
+        let take = |p: &Path| match asked.get() {
+            true => Ok(p.to_owned()),
+            false => Err("theirs".to_string()),
+        };
+        let set_aside = |_: &Path| {
+            asked.set(true);
+            Some(Ok(Aside {
+                now: "roaming.refused-1".into(),
+                settings: settings.clone(),
+            }))
+        };
+        let places = || vec![PathBuf::from("roaming")];
+        let got = choose_data_dir(None, || None, places, take, writes, set_aside);
+        assert_eq!(got.set_aside[0].settings, settings);
+    }
 }
 
 /// A refused folder that isn't set aside (a link, one that can't be judged): left as it is, why
@@ -230,7 +257,11 @@ fn a_folder_not_set_aside_is_passed_over_as_before() {
             Ok(p.to_owned())
         }
     };
-    let left = |_: &Path| Some(Err("roaming is a link: not set aside".to_string()));
+    let left = |_: &Path| {
+        Some(Err::<PathBuf, _>(
+            "roaming is a link: not set aside".to_string(),
+        ))
+    };
     let got = choose_data_dir(None, || None, places, refuse_roaming, writes, left);
     assert_eq!(got.dir, Some(local.clone()));
     assert!(got.set_aside.is_empty());
@@ -273,7 +304,11 @@ fn a_folder_another_copy_made_new_meanwhile_is_taken() {
             Ok(p.to_owned())
         }
     };
-    let kept = |_: &Path| Some(Err("roaming is kept: not set aside".to_string()));
+    let kept = |_: &Path| {
+        Some(Err::<PathBuf, _>(
+            "roaming is kept: not set aside".to_string(),
+        ))
+    };
     let got = choose_data_dir(None, || None, || vec![roaming.clone()], take, writes, kept);
     assert_eq!(got.dir, Some(roaming));
     assert!(got.set_aside.is_empty());
@@ -985,7 +1020,11 @@ fn the_take_after_a_set_aside_waits_for_a_busy_place_too() {
         }
     };
     // The other copy has it open to set it aside: this one's set-aside can't open it.
-    let left = |_: &Path| Some(Err("roaming can't be opened to be renamed".to_string()));
+    let left = |_: &Path| {
+        Some(Err::<PathBuf, _>(
+            "roaming can't be opened to be renamed".to_string(),
+        ))
+    };
     let pauses = std::cell::Cell::new(0);
     let pause = || {
         pauses.set(pauses.get() + 1);
