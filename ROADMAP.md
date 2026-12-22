@@ -105,7 +105,7 @@ Phase E, the classic cleaner's features done properly:
   - 📋 A user's own `winapp2.ini` beside the program, or one chosen in Options, over the built-in one
   - 📋 The built-in Winapp2.ini updated from the Winapp2 project between releases, checked before use
 - 📋 Registry: low-risk checks with a backup before every fix ([#20](https://github.com/anefzaoui/mistercleaner/issues/20))
-- 📋 Uninstall with leftover cleanup, bulk and silent uninstall, Store apps ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
+- 📋 Uninstall with leftover cleanup, bulk and silent uninstall; Store apps are removed in Debloat > Apps (Phase F), which it links to ([#21](https://github.com/anefzaoui/mistercleaner/issues/21))
 - 📋 Startup: Run keys, scheduled tasks, services, context menu ([#22](https://github.com/anefzaoui/mistercleaner/issues/22))
 - 📋 Browser Plugins ([#23](https://github.com/anefzaoui/mistercleaner/issues/23))
 - 📋 Software Updater (winget) ([#24](https://github.com/anefzaoui/mistercleaner/issues/24))
@@ -115,19 +115,25 @@ Phase E, the classic cleaner's features done properly:
 - 📋 Drive Wiper ([#28](https://github.com/anefzaoui/mistercleaner/issues/28))
 - 📋 Health Check, with repairs for disabled protections ([#29](https://github.com/anefzaoui/mistercleaner/issues/29))
 
-Phase F, beyond a cleaner (each tweak its own switch with an exact undo; from the feature catalog, #9):
-- 📋 Debloat: apps and Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
-- 📋 Privacy and telemetry, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
-- 📋 Services and scheduled tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
+Phase F, beyond a cleaner: one Debloat section with 13 pages ([the agreed layout](docs/debloat.md); each tweak its own switch with an exact undo; from the feature catalog, #9):
+- 📋 The Debloat section, its search and its filter for this PC, once the change engine is in use ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
+  - ✅ The layout agreed and written down, with where each menu of the other debloaters is planned
+  - 📋 The Windows versions of each item confirmed; the features the catalog missed worked through
+- 📋 Apps, Windows components ([#30](https://github.com/anefzaoui/mistercleaner/issues/30))
+- 📋 Privacy; AI features, including Copilot and Recall ([#31](https://github.com/anefzaoui/mistercleaner/issues/31))
+- 📋 Edge and other programs ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
+- 📋 Services and tasks ([#32](https://github.com/anefzaoui/mistercleaner/issues/32))
 - 📋 Performance ([#33](https://github.com/anefzaoui/mistercleaner/issues/33))
-- 📋 Windows Update control ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
+- 📋 Update settings ([#34](https://github.com/anefzaoui/mistercleaner/issues/34))
 - 📋 Network ([#35](https://github.com/anefzaoui/mistercleaner/issues/35))
-- 📋 Security hardening ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
-- 📋 UI tweaks: Explorer, context menu, taskbar, Start, appearance ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+- 📋 Security: hardening; protections shown and turned back on, never off ([#36](https://github.com/anefzaoui/mistercleaner/issues/36))
+- 📋 Taskbar and Start, File Explorer, Desktop and input ([#37](https://github.com/anefzaoui/mistercleaner/issues/37))
+- 📋 Tools > Repair, a new page: Windows' files, Windows Update and the network ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 
 Phase G, the rest of the suite, once the cleaner is stable (each section a module, its design learned from open-source projects first):
 - 📋 Every section a module: the shell knows no section, each section its own crate ([#58](https://github.com/anefzaoui/mistercleaner/issues/58))
   - ✅ The project's rules say where the sections are today and that each is to become a module
+- 📋 The sidebar scrolls, before the second of Defrag and Recover ships ([#143](https://github.com/anefzaoui/mistercleaner/issues/143))
 - 📋 Defrag: analyze and defragment drives, retrim SSDs ([#59](https://github.com/anefzaoui/mistercleaner/issues/59))
 - 📋 Recover: find and restore deleted files, always to another drive ([#60](https://github.com/anefzaoui/mistercleaner/issues/60))
 

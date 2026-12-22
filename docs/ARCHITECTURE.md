@@ -438,7 +438,8 @@ The window is laid out by measured pixel positions, not by egui's flowing layout
 its reference screens exactly (see [spec/](spec/README.md)). Text is drawn by Windows' GDI, which
 is what makes the exact pixels possible; System Info's pages, which follow our own design, use
 egui's text so every character can be selected (`facts.rs`). Nothing in the app changes the system yet: every page
-shows placeholder or read-only content.
+shows placeholder or read-only content. The planned Debloat section's pages, and what goes on
+which, are in [debloat.md](debloat.md).
 
 ## Custom Clean's definitions and Analyze (`crates/cleaners`)
 
