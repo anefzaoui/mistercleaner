@@ -2977,6 +2977,87 @@ fn bitlocker_waits_for_a_sleeping_drive() {
     assert_eq!(f.count("bitlocker"), 1);
 }
 
+/// One that slept when its facts were read and says that it is awake a moment later: they are
+/// read again first. No volume is on it, which would say the same.
+#[test]
+fn bitlocker_waits_until_a_drive_that_slept_was_read() {
+    let f = encrypted_pc();
+    f.with(|w| {
+        w.elevated = false;
+        w.volumes.truncate(1);
+        w.asleep.insert("disk1".into());
+    });
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| {
+        w.elevated = true;
+        w.asleep.clear();
+    });
+    for t in 1..5 {
+        let s = settle(&mut r, Duration::from_secs(t), None);
+        assert_eq!(bitlocker(&s, "Volume C:"), ASLEEP);
+    }
+    assert_eq!(f.count("bitlocker"), 0);
+    settle(&mut r, Duration::from_secs(31), None);
+    let s = settle(&mut r, Duration::from_secs(62), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!(f.count("bitlocker"), 1);
+}
+
+/// A drive that fell asleep keeps what it said before, but its volume knows. Awake again a moment
+/// later: the volume is read again first.
+#[test]
+fn bitlocker_waits_until_a_volume_that_slept_was_read() {
+    let f = encrypted_pc();
+    f.with(|w| w.elevated = false);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| {
+        w.asleep.insert("disk1".into());
+    });
+    let s = settle(&mut r, Duration::from_secs(31), None);
+    for d in s.drives.as_ref().unwrap() {
+        assert_eq!(d.facts.quiet, None);
+    }
+    f.with(|w| {
+        w.elevated = true;
+        w.asleep.clear();
+    });
+    for t in 32..35 {
+        let s = settle(&mut r, Duration::from_secs(t), None);
+        assert_eq!(bitlocker(&s, "Volume C:"), ASLEEP);
+    }
+    assert_eq!(f.count("bitlocker"), 0);
+    settle(&mut r, Duration::from_secs(62), None);
+    let s = settle(&mut r, Duration::from_secs(93), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!(f.count("bitlocker"), 1);
+}
+
+/// One that hasn't answered its first question: what it is isn't known yet, and the row says no
+/// more than that.
+#[test]
+fn bitlocker_waits_for_a_drive_that_hasnt_answered() {
+    let f = encrypted_pc();
+    f.with(|w| w.hangs = Some(("disk1".into(), DEVICE)));
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    let end = Instant::now() + Duration::from_secs(60);
+    while f.sent(1).is_empty() {
+        assert!(Instant::now() < end, "never asked");
+        r.sample(Duration::ZERO, Depth::Page);
+    }
+    for t in 1..5 {
+        let s = r.sample(Duration::from_secs(t), Depth::Page);
+        assert_eq!(s.drives.as_ref().unwrap().len(), 2);
+        assert_eq!(bitlocker(&s, "Volume C:"), "reading...");
+    }
+    assert_eq!(f.count("bitlocker"), 0);
+    f.with(|w| w.hangs = None);
+    let s = settle(&mut r, Duration::from_secs(5), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!(f.count("bitlocker"), 1);
+}
+
 /// A drive that fell asleep since its facts were read: whether each is awake is looked at right
 /// before, and not every second from then on.
 #[test]
@@ -3052,6 +3133,28 @@ fn bitlocker_isnt_asked_while_a_volume_isnt_open_or_known() {
     }
 }
 
+/// More drives or volumes than are read: what the others are isn't known.
+#[test]
+fn bitlocker_isnt_asked_when_the_lists_are_cut() {
+    let f = encrypted_pc();
+    for n in 2..MAX_DRIVES as u32 {
+        f.drive(n, nvme(500 * GB));
+    }
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    assert_eq!(f.count("bitlocker"), 1, "as many as are read");
+    let usb = descriptor_bytes(7, false, ["", "ACME HUB", "1", "X"]);
+    f.with(|w| w.asked.clear());
+    f.drive(MAX_DRIVES as u32, vec![(DEVICE, usb)]);
+    left_alone(&f, &[("Volume C:", CLOSED), ("Volume D:", CLOSED)]);
+
+    let f = encrypted_pc();
+    for n in 2..MAX_VOLUMES as u64 {
+        f.volume(&format!("v{n}"), &[], &[(0, 400 * GB + (n << 20), 1 << 20)]);
+    }
+    left_alone(&f, &[("Volume C:", CLOSED), ("Volume D:", CLOSED)]);
+}
+
 /// #170: one that was only unplugged doesn't count, once it is off the list.
 #[test]
 fn bitlocker_is_asked_after_a_drive_was_only_unplugged() {
@@ -3065,8 +3168,11 @@ fn bitlocker_is_asked_after_a_drive_was_only_unplugged() {
     });
     settle(&mut r, Duration::from_secs(37), None);
     assert_eq!(f.count("bitlocker"), 1);
-    // The next visit, once more.
+    // The next visit, once more, but not before a new list: it may be back by now.
     letters(&mut r, 38);
+    let s = settle(&mut r, Duration::from_secs(39), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), "reading...");
+    assert_eq!(f.count("bitlocker"), 1);
     settle(&mut r, Duration::from_secs(43), None);
     settle(&mut r, Duration::from_secs(48), None);
     assert_eq!(f.count("bitlocker"), 2);
@@ -3078,6 +3184,30 @@ fn bitlocker_is_asked_after_a_drive_was_only_unplugged() {
     assert_eq!(bitlocker(&s, "Volume C:"), FAILED);
     assert_eq!(f.count("bitlocker"), 0);
 }
+
+/// The list that would tell whether the unplugged drive is back doesn't come.
+#[test]
+fn bitlocker_waits_for_the_list_after_a_drive_was_unplugged() {
+    let distrust = Distrust::default();
+    let (f, mut r) = unplugged_while_asked(&distrust, 433, Ask::Number);
+    unlist(&f, "disk1");
+    f.with(|w| {
+        w.elevated = true;
+        w.volumes.truncate(1);
+        w.asked.clear();
+    });
+    letters(&mut r, 37);
+    f.with(|w| w.list_hangs = true);
+    for (t, why) in [(43, "reading..."), (56, SLOW_LIST)] {
+        let s = r.sample(Duration::from_secs(t), Depth::Page);
+        assert_eq!(bitlocker(&s, "Volume C:"), why, "{t} s");
+    }
+    assert_eq!(f.count("bitlocker"), 0);
+    f.with(|w| w.list_hangs = false);
+}
+
+const SLOW_LIST: &str = "not measured now: a drive was unplugged, and Windows is slow to say \
+                         whether it is back";
 
 #[test]
 fn bitlockers_other_answers_say_why() {

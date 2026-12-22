@@ -633,8 +633,8 @@ const TEMPERATURE_EVERY_SPINNING: Duration = Duration::from_secs(60);
 /// How long one sample waits for the answers it asked for: most come at once.
 const GRACE: Duration = Duration::from_millis(250);
 /// The most drives and volumes shown.
-const MAX_DRIVES: usize = 128;
-const MAX_VOLUMES: usize = 256;
+pub(crate) const MAX_DRIVES: usize = 128;
+pub(crate) const MAX_VOLUMES: usize = 256;
 /// The first build of Windows 10: older ones have no such properties.
 const WINDOWS_10: u32 = 10240;
 
@@ -1220,9 +1220,6 @@ impl<P: StorageProbe> Reader<P> {
         let Some((Some(disks), Some(volumes))) = &self.list.value else {
             return Some(Why::Reading);
         };
-        if !self.all_answered() {
-            return Some(Why::Reading);
-        }
         if !self.may_count() {
             // As the counters: a drive that said it is gone may be back.
             let late = self
@@ -1235,6 +1232,7 @@ impl<P: StorageProbe> Reader<P> {
             return Some(Why::AllNotOpen);
         }
         let known = |d: &DriveState| match &d.known {
+            None => Some(Why::Reading),
             Some(f) if trusted(&d.device, &f.descriptor) => None,
             _ => Some(match untrusted(&self.probe) {
                 Why::NotAsked => Why::AllNotAsked,
