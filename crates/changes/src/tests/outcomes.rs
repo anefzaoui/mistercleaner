@@ -220,3 +220,19 @@ fn a_folder_that_cant_go_is_left() {
     assert_eq!(report.left, vec![(1, Left::NotEmpty), (2, Left::InUse)]);
     assert_eq!(report.done, vec![3]);
 }
+
+// ---- Whose batch ----
+
+#[test]
+fn a_batch_says_what_made_it_and_for_whom() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", files).made_by(BatchKind::Clean);
+    engine.run(&preview, &mut yes).expect("batch runs");
+    drop(engine);
+    let engine = env.open();
+    let batch = engine.batch(1).expect("batch");
+    assert_eq!(batch.kind, BatchKind::Clean);
+    assert_eq!(batch.account.as_deref(), Some(SID));
+}
