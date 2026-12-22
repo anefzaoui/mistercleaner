@@ -69,3 +69,28 @@ fn a_folder_other_people_can_write_isnt_used() {
     env.fake.make_insecure(&env.dir());
     assert!(matches!(open(&env), Err(EngineError::Insecure(_))));
 }
+
+/// Held, a file keeps its rights: nothing is set, so nothing has to be given back. And no restore
+/// point is asked for: that needs an administrator.
+#[test]
+fn held_files_keep_their_rights_and_come_back_whole() {
+    let env = Env::new();
+    let (_, one) = file(&env, "1.tmp");
+    let (path, two) = file(&env, "2.tmp");
+    let before = env.fake.snapshot();
+    let mut engine = theirs(&env);
+    let report = run(&mut engine, vec![one, two]);
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.done, vec![1, 2]);
+    assert_eq!(report.restore_point, None);
+    assert!(!exists(&env, &path));
+    let held = engine.holding_dir().join("b1").join("2");
+    assert_eq!(env.fake.security(&held).as_deref(), Some(PLAIN_SDDL));
+    let batch = engine.batch(1).expect("batch");
+    assert_eq!(batch.steps[&2].step.security, None);
+    let undo = engine.undo_batch(1, UndoOptions::default());
+    assert!(undo.failed.is_empty(), "{:?}", undo.failed);
+    assert_eq!(env.fake.snapshot(), before);
+    let ops = env.fake.ops();
+    assert!(!ops.contains(&Op::SetSecurity) && !ops.contains(&Op::RestorePoint));
+}
