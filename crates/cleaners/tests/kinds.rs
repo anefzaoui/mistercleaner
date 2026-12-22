@@ -265,6 +265,13 @@ fn a_persons_own_files_are_not_offered() {
         "winapp2/JDownloader",
         "winapp2/PostBox",
         "winapp2/Microsoft Office",
+        "winapp2/Autodesk Revit",
+        "winapp2/Corel PaintShop Pro AutoPreserve",
+        "winapp2/CyberLink PowerDirector",
+        "winapp2/Malwarebytes",
+        "winapp2/Winamp Playlist Undo Plug-in",
+        "winapp2/Thunderbird Saved Usernames & Passwords",
+        "winapp2/XnView",
         // Everything a Store app keeps, and nobody has read what that is.
         "winapp2/Windows Clock",
         "winapp2/Windows Widgets",
@@ -329,6 +336,24 @@ fn what_each_of_these_loses_is_said() {
         ("bleachbit/librewolf/session", "tab groups"),
         ("bleachbit/waterfox/session", "tab groups"),
         ("bleachbit/zen/session", "tab groups"),
+        // It names a database's files in every folder of the profile, `Extension State` too.
+        ("winapp2/Opera Caches", "extensions"),
+        ("bleachbit/yahoo_messenger/logs", "conversations"),
+        ("winapp2/Thunderbird Caches", "mail"),
+        (
+            "winapp2/Yandex Autofill Data & Search Engine Preferences",
+            "passwords",
+        ),
+        ("winapp2/BlueStacks", "Screenshots"),
+        ("winapp2/PCSX2", "Screenshots"),
+        ("winapp2/Fortnite", "Replays"),
+        ("winapp2/Path of Exile", "chat"),
+        ("winapp2/Steam Games", "not finished"),
+        ("winapp2/Google Earth", "crashed"),
+        ("winapp2/Microsoft Teams", "signed out"),
+        ("winapp2/NVIDIA App", "you recorded"),
+        ("winapp2/Oracle Java", "Web Start"),
+        ("winapp2/Windows Media Player", "Playlists"),
     ] {
         let (kind, why) = said(id);
         assert_eq!(kind, ItemKind::Loses, "{id}");

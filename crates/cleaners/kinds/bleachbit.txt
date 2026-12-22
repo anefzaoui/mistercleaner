@@ -359,7 +359,7 @@ mru = loses: WordPad forgets the files you opened last.
 [bleachbit/yahoo_messenger]
 cache = safe
 chat_logs = loses: Your saved conversations go.
-logs = safe
+logs = loses: Yahoo Messenger's logs go; they may hold conversations.
 
 [bleachbit/zen]
 backup = not offered: the browser's own copies of the bookmarks, the only way back for bookmarks deleted by mistake.
