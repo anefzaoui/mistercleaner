@@ -421,3 +421,16 @@ Vivaldi Sync Data = loses: Saved tab groups and the reading list go if your acco
 Vivaldi Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Vivaldi Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Vivaldi Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Firefox, by what each folder and file of its profile is.
+[winapp2]
+Mozilla Firefox Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Mozilla Firefox Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Mozilla Firefox Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Mozilla Firefox Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Mozilla Firefox Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+Mozilla Firefox Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Mozilla Firefox Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Mozilla Firefox Website Permissions = loses: The permissions and the zoom you chose for each website go.
+Mozilla Firefox Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+Mozilla Firefox Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.

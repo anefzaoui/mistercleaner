@@ -509,10 +509,20 @@ bf41ede69c013484 winapp2/Microsoft PC Manager
 fb7632c0574b0ec6 winapp2/Midori Web Storage
 6e2d61289f8090a1 winapp2/Miranda IM
 74cd6cd973b53d9a winapp2/MonoSnap
+30bdf0aba1a52f81 winapp2/Mozilla Firefox Autocomplete History
+69a5c371abe6a759 winapp2/Mozilla Firefox Autofill Data
+6c3c405c55e00f52 winapp2/Mozilla Firefox Bookmark Backups
+d5dab9549c2c2ed7 winapp2/Mozilla Firefox Bookmark Favicons
+1de4199150c57c26 winapp2/Mozilla Firefox Caches
+d7df2cc88ef8ea20 winapp2/Mozilla Firefox Privacy Sandbox
+ed8557d238e029a2 winapp2/Mozilla Firefox Saved Usernames & Passwords
+38bf598be84e492f winapp2/Mozilla Firefox Synced Tabs
 f91421f3aeb2912d winapp2/Mozilla Firefox Telemetry
 b520232494723cc9 winapp2/Mozilla Firefox Web Browsing Cookies
 30acd8a64eab2987 winapp2/Mozilla Firefox Web Browsing Session
+6e942e1ed0518be8 winapp2/Mozilla Firefox Web Browsing Session Backups
 47096856bc290ac0 winapp2/Mozilla Firefox Web Storage
+25ed17caf10ff397 winapp2/Mozilla Firefox Website Permissions
 b63972c93bf7b699 winapp2/Mullvad Telemetry
 9c1944c298cdb755 winapp2/Mullvad Web Browsing Cookies
 d4e495261cfe534b winapp2/Mullvad Web Browsing Session

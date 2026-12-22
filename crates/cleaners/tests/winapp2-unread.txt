@@ -2155,16 +2155,6 @@ Movavi Screen Recorder
 Movavi Video Converter
 Movavi Video Editor
 Movavi Video Suite
-Mozilla Firefox Autocomplete History
-Mozilla Firefox Autofill Data
-Mozilla Firefox Bookmark Backups
-Mozilla Firefox Bookmark Favicons
-Mozilla Firefox Caches
-Mozilla Firefox Privacy Sandbox
-Mozilla Firefox Saved Usernames & Passwords
-Mozilla Firefox Synced Tabs
-Mozilla Firefox Web Browsing Session Backups
-Mozilla Firefox Website Permissions
 Mp3Rocket
 Mp3tag
 MrSafe
