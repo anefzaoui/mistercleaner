@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::copy::{self, HIDDEN};
 use crate::model::{Item, Page};
+use crate::os::{Encryption, WmiError};
 use crate::storage::*;
 use crate::storage_page;
 use crate::summary::Got;
@@ -54,6 +55,9 @@ struct World {
     list_is_old: bool,
     /// While this holds the counters don't come back.
     counters_hang: bool,
+    /// Windows' answer about BitLocker, and whether it doesn't come back.
+    bitlocker: Result<Vec<Encryption>, WmiError>,
+    bitlocker_hangs: bool,
     log: Vec<String>,
 }
 
@@ -81,6 +85,8 @@ impl Fake {
             list_hangs: false,
             list_is_old: false,
             counters_hang: false,
+            bitlocker: Ok(Vec::new()),
+            bitlocker_hangs: false,
             log: Vec::new(),
         })))
     }
@@ -274,6 +280,19 @@ impl StorageProbe for Fake {
     fn dirty(&self, volume: &str) -> Result<bool, u32> {
         self.note(format!("dirty {volume}"));
         Ok(self.vol(volume, |v| v.dirty))
+    }
+    fn bitlocker(&self) -> Result<Vec<Encryption>, WmiError> {
+        let mut w = self.0.lock().unwrap();
+        w.asked.push("bitlocker".into());
+        if let Some((_, other)) = w.out.first() {
+            let both = format!("bitlocker beside {other}");
+            w.together.push(both);
+        }
+        drop(w);
+        while self.0.lock().unwrap().bitlocker_hangs {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.0.lock().unwrap().bitlocker.clone()
     }
     fn windows_root(&self) -> Option<String> {
         Some(r"C:\".into())
@@ -2708,4 +2727,389 @@ fn windows_7_asks_no_drive_for_its_records() {
         has(&d, &format!("{what}: not asked: only internal"));
     }
     assert_eq!(f.count("Forecast"), 0);
+}
+
+// ---- BitLocker (#164): one question that Windows takes to every drive ----
+
+/// An administrator's PC: Windows on an NVMe drive, D: on a hard disk; BitLocker on for C:.
+fn encrypted_pc() -> Fake {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB)).drive(1, spinner(4000 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, 400 * GB)]);
+    f.volume("d", &[r"D:\"], &[(1, 1 << 20, 3999 * GB)]);
+    let state = |v: &str, on: i64, method: i64| Encryption {
+        volume: Some(format!(r"\\?\Volume{{{v}}}\")),
+        protection: Some(on),
+        conversion: Some(on),
+        method: Some(method),
+        ..Encryption::default()
+    };
+    f.with(|w| {
+        w.elevated = true;
+        w.bitlocker = Ok(vec![state("c", 1, 6), state("d", 0, 0)]);
+    });
+    f
+}
+
+/// The BitLocker row of a volume.
+fn bitlocker(s: &Snapshot, volume: &str) -> String {
+    let all = section(&storage_page::page(Got::Read(s)), volume);
+    let row = all
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("BitLocker: "));
+    row.unwrap_or_else(|| panic!("no BitLocker row in:\n{all}"))
+        .into()
+}
+
+const OFF: &str = "off, not encrypted";
+const ON: &str = "on, fully encrypted, XTS-AES 128";
+
+#[test]
+fn bitlocker_is_asked_once_a_visit_and_written_down() {
+    let f = encrypted_pc();
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in [0, 1, 31, 62] {
+        let s = settle(&mut r, Duration::from_secs(t), None);
+        assert_eq!(bitlocker(&s, "Volume C:"), ON);
+        assert_eq!(bitlocker(&s, "Volume D:"), OFF);
+        assert_eq!(f.count("bitlocker"), 1, "{t} s");
+    }
+    let log = f.0.lock().unwrap().log.clone();
+    let of: Vec<&String> = log.iter().filter(|l| l.contains("BitLocker")).collect();
+    assert_eq!(of.len(), 1);
+    assert!(of[0].starts_with("every drive, BitLocker: ok, "), "{of:?}");
+    // Another page, then this one again.
+    letters(&mut r, 70);
+    settle(&mut r, Duration::from_secs(75), None);
+    assert_eq!(f.count("bitlocker"), 2);
+    // Every drive was seen awake right before.
+    let asked = f.asked();
+    let at = asked.iter().rposition(|a| a == "bitlocker").unwrap();
+    let mut before: Vec<&str> = asked[at - 2..at].iter().map(String::as_str).collect();
+    before.sort_unstable();
+    assert_eq!(before, ["awake disk0", "awake disk1"]);
+}
+
+#[test]
+fn bitlocker_is_never_asked_beside_another_question() {
+    let f = encrypted_pc();
+    f.with(|w| w.slow = true);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in 0..40 {
+        settle(&mut r, Duration::from_secs(t), Some(&[Activity::default()]));
+    }
+    assert_eq!(f.count("bitlocker"), 1);
+    assert_eq!(f.0.lock().unwrap().together, Vec::<String>::new());
+}
+
+/// Nothing else is asked while its answer is out: neither a drive, a volume nor the counters.
+#[test]
+fn nothing_is_asked_while_bitlocker_is_out() {
+    let f = encrypted_pc();
+    f.with(|w| w.bitlocker_hangs = true);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    let end = Instant::now() + Duration::from_secs(20);
+    while f.count("bitlocker") == 0 {
+        assert!(Instant::now() < end, "never asked");
+        r.sample(Duration::ZERO, Depth::Page);
+    }
+    let n = f.asked().len();
+    for t in 1..9 {
+        r.sample(Duration::from_secs(t), Depth::Page);
+    }
+    // Another page's reader, with the same record.
+    let mut other = Reader::new(f.clone(), r.distrust.clone());
+    other.sample(Duration::ZERO, Depth::Page);
+    assert_eq!(f.asked().len(), n, "{:?}", &f.asked()[n..]);
+    f.with(|w| w.bitlocker_hangs = false);
+}
+
+/// One that takes too long hangs on a drive, but which isn't known: as with the counters.
+#[test]
+fn bitlocker_that_doesnt_come_back_is_a_failure() {
+    let f = encrypted_pc();
+    f.with(|w| w.bitlocker_hangs = true);
+    let distrust = Distrust::default();
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    let end = Instant::now() + Duration::from_secs(20);
+    while f.count("bitlocker") == 0 {
+        assert!(Instant::now() < end, "never asked");
+        r.sample(Duration::ZERO, Depth::Page);
+    }
+    let s = r.sample(Duration::from_secs(11), Depth::Page);
+    assert_eq!(bitlocker(&s, "Volume C:"), "didn't answer in time");
+    f.with(|w| w.bitlocker_hangs = false);
+    let counted = f.count("counters");
+    let mut again = Reader::new(f.clone(), distrust);
+    let s = settle(&mut again, Duration::ZERO, None);
+    assert_eq!(bitlocker(&s, "Volume C:"), FAILED);
+    assert_eq!((f.count("bitlocker"), f.count("counters")), (1, counted));
+
+    // Windows' own time limit says the same.
+    let f = encrypted_pc();
+    f.with(|w| w.bitlocker = Err(WmiError::TimedOut));
+    let distrust = Distrust::default();
+    let s = settle(
+        &mut Reader::new(f.clone(), distrust.clone()),
+        Duration::ZERO,
+        None,
+    );
+    assert_eq!(bitlocker(&s, "Volume C:"), "didn't answer in time");
+    assert!(distrust.any_failed());
+}
+
+const FAILED: &str = "not asked: a drive failed to answer, and Windows would ask them all";
+const NOT_INSIDE: &str = "not asked: Windows would ask every drive, and one of them isn't an \
+                          internal SATA or NVMe drive";
+const ASLEEP: &str = "not asked: Windows would ask every drive, and one of them is asleep";
+const CLOSED: &str = "not asked: Windows would ask every volume, and one of them isn't open or \
+                      its drive isn't known";
+const OWN: &str = "not asked: only internal SATA and NVMe drives are, others may reset";
+
+/// What each row says, and that nothing was asked.
+#[track_caller]
+fn left_alone(f: &Fake, rows: &[(&str, &str)]) {
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in [0, 1, 31, 62] {
+        let s = settle(&mut r, Duration::from_secs(t), None);
+        for (volume, why) in rows {
+            assert_eq!(bitlocker(&s, volume), *why, "{volume} at {t} s");
+        }
+    }
+    assert_eq!(f.count("bitlocker"), 0);
+}
+
+#[test]
+fn bitlocker_needs_an_administrator() {
+    let f = encrypted_pc();
+    f.with(|w| w.elevated = false);
+    let why = "needs administrator rights: close Mister Cleaner, then right-click it and choose \
+               \"Run as administrator\"";
+    left_alone(&f, &[("Volume C:", why), ("Volume D:", why)]);
+}
+
+/// The owner's kind of PC: a USB disk beside the internal drives.
+#[test]
+fn bitlocker_isnt_asked_while_a_usb_drive_is_there() {
+    let usb = descriptor_bytes(7, false, ["", "ACME HUB", "1", "X"]);
+    let f = encrypted_pc();
+    f.drive(2, vec![(DEVICE, usb.clone())]);
+    f.volume("e", &[r"E:\"], &[(2, 1 << 20, 100 * GB)]);
+    let rows = [
+        ("Volume C:", NOT_INSIDE),
+        ("Volume D:", NOT_INSIDE),
+        ("Volume E:", OWN),
+    ];
+    left_alone(&f, &rows);
+    // Without a volume of its own too, and one that says SATA behind a USB bridge.
+    let f = encrypted_pc();
+    f.drive(2, vec![(DEVICE, usb)]);
+    left_alone(&f, &rows[..2]);
+    let f = encrypted_pc();
+    f.drive(2, spinner(100 * GB));
+    f.with(|w| {
+        let d = &mut w.disks.as_mut().unwrap()[2];
+        d.ancestors.insert(1, r"USB\VID_0000&PID_0000\1".into());
+    });
+    left_alone(&f, &rows[..2]);
+    // One that can't be read at all.
+    let f = encrypted_pc();
+    f.drive(2, vec![]);
+    left_alone(&f, &rows[..2]);
+}
+
+/// Plugged in after the answer came: that stays for this visit, and the next one doesn't ask.
+#[test]
+fn bitlocker_isnt_asked_on_a_visit_with_a_new_usb_drive() {
+    let f = encrypted_pc();
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    f.drive(
+        2,
+        vec![(
+            DEVICE,
+            descriptor_bytes(7, false, ["", "ACME HUB", "1", "X"]),
+        )],
+    );
+    f.volume("e", &[r"E:\"], &[(2, 1 << 20, 100 * GB)]);
+    let s = settle(&mut r, Duration::from_secs(6), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!(bitlocker(&s, "Volume E:"), OWN);
+    letters(&mut r, 12);
+    let s = settle(&mut r, Duration::from_secs(18), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), NOT_INSIDE);
+    assert_eq!(f.count("bitlocker"), 1);
+}
+
+#[test]
+fn bitlocker_before_windows_8_isnt_asked() {
+    let f = encrypted_pc();
+    f.with(|w| {
+        w.build = 7601;
+        for d in w.disks.iter_mut().flatten() {
+            d.internal = None;
+        }
+    });
+    let why = "needs Windows 8 or later";
+    left_alone(&f, &[("Volume C:", why), ("Volume D:", why)]);
+}
+
+#[test]
+fn bitlocker_waits_for_a_sleeping_drive() {
+    let f = encrypted_pc();
+    f.with(|w| {
+        w.asleep.insert("disk1".into());
+    });
+    let own = "the drive is asleep, and isn't woken to read this";
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in [0, 1, 31, 62] {
+        let s = settle(&mut r, Duration::from_secs(t), None);
+        assert_eq!(bitlocker(&s, "Volume C:"), ASLEEP);
+        assert_eq!(bitlocker(&s, "Volume D:"), own);
+    }
+    assert_eq!(f.count("bitlocker"), 0);
+    // It wakes while the page is open.
+    f.with(|w| w.asleep.clear());
+    settle(&mut r, Duration::from_secs(93), None);
+    let s = settle(&mut r, Duration::from_secs(124), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!(bitlocker(&s, "Volume D:"), OFF);
+    assert_eq!(f.count("bitlocker"), 1);
+}
+
+/// A drive that fell asleep since its facts were read: whether each is awake is looked at right
+/// before, and not every second from then on.
+#[test]
+fn bitlocker_looks_whether_every_drive_is_awake_right_before() {
+    let f = encrypted_pc();
+    f.volume("r", &[], &[(0, 401 * GB, GB)]);
+    f.with(|w| w.volumes[2].device.mounted = false);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    settle(&mut r, Duration::from_secs(31), None);
+    // What held it back goes, but now a drive sleeps.
+    f.with(|w| {
+        w.volumes.truncate(2);
+        w.asleep.insert("disk1".into());
+    });
+    let s = settle(&mut r, Duration::from_secs(36), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ASLEEP);
+    let looks = f.count("awake disk1");
+    for t in 37..46 {
+        let s = settle(&mut r, Duration::from_secs(t), None);
+        assert_eq!(bitlocker(&s, "Volume C:"), ASLEEP);
+    }
+    assert_eq!((f.count("bitlocker"), f.count("awake disk1")), (0, looks));
+    f.with(|w| w.asleep.clear());
+    settle(&mut r, Duration::from_secs(67), None);
+    let s = settle(&mut r, Duration::from_secs(68), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!(f.count("bitlocker"), 1);
+}
+
+#[test]
+fn bitlocker_isnt_asked_once_a_drive_failed() {
+    let f = encrypted_pc();
+    f.with(|w| {
+        w.answers.insert(("disk1".into(), Ask::Geometry), Err(1117));
+    });
+    left_alone(&f, &[("Volume C:", FAILED), ("Volume D:", FAILED)]);
+    // It fails after the answer came: known to be D:'s drive by then.
+    let f = encrypted_pc();
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| {
+        w.answers.insert(("disk1".into(), Ask::Number), Err(1117));
+    });
+    let own = "not asked again: the drive failed to answer before";
+    let s = settle(&mut r, Duration::from_secs(31), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), ON);
+    assert_eq!(bitlocker(&s, "Volume D:"), own);
+    letters(&mut r, 32);
+    let s = settle(&mut r, Duration::from_secs(37), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), FAILED);
+    assert_eq!(bitlocker(&s, "Volume D:"), own);
+    assert_eq!(f.count("bitlocker"), 1);
+}
+
+/// A recovery partition Windows hasn't opened, a RAM disk, and an optical drive: the question
+/// would go to them too.
+#[test]
+fn bitlocker_isnt_asked_while_a_volume_isnt_open_or_known() {
+    let f = encrypted_pc();
+    f.volume("r", &[], &[(0, 401 * GB, GB)]);
+    f.with(|w| w.volumes[2].device.mounted = false);
+    left_alone(&f, &[("Volume C:", CLOSED), ("Volume D:", CLOSED)]);
+    for optical in [false, true] {
+        let f = encrypted_pc();
+        f.volume("x", &[r"X:\"], &[]);
+        f.with(|w| {
+            w.volumes[2].device.optical = optical;
+            let id = w.volumes[2].id.trim_end_matches('\\').to_string();
+            w.answers.insert((id, Ask::Extents), Err(1));
+        });
+        left_alone(&f, &[("Volume C:", CLOSED), ("Volume D:", CLOSED)]);
+    }
+}
+
+/// #170: one that was only unplugged doesn't count, once it is off the list.
+#[test]
+fn bitlocker_is_asked_after_a_drive_was_only_unplugged() {
+    let distrust = Distrust::default();
+    let (f, mut r) = unplugged_while_asked(&distrust, 433, Ask::Number);
+    unlist(&f, "disk1");
+    f.with(|w| {
+        w.elevated = true;
+        w.volumes.truncate(1);
+        w.asked.clear();
+    });
+    settle(&mut r, Duration::from_secs(37), None);
+    assert_eq!(f.count("bitlocker"), 1);
+    // The next visit, once more.
+    letters(&mut r, 38);
+    settle(&mut r, Duration::from_secs(43), None);
+    settle(&mut r, Duration::from_secs(48), None);
+    assert_eq!(f.count("bitlocker"), 2);
+    // It is back under the same path: a failure again.
+    f.with(|w| w.asked.clear());
+    letters(&mut r, 49);
+    f.drive(1, spinner(4000 * GB));
+    let s = settle(&mut r, Duration::from_secs(54), None);
+    assert_eq!(bitlocker(&s, "Volume C:"), FAILED);
+    assert_eq!(f.count("bitlocker"), 0);
+}
+
+#[test]
+fn bitlockers_other_answers_say_why() {
+    for (answer, why) in [
+        (Err(WmiError::Missing), "not available on this Windows"),
+        (
+            Err(WmiError::Denied),
+            "Windows refused to tell (access denied)",
+        ),
+        (Err(WmiError::Failed(-1)), crate::summary::NOT_READ),
+        (Ok(Vec::new()), "Windows gives none for this volume"),
+    ] {
+        let f = encrypted_pc();
+        f.with(|w| w.bitlocker = answer);
+        let distrust = Distrust::default();
+        let mut r = Reader::new(f.clone(), distrust.clone());
+        for t in [0, 31] {
+            let s = settle(&mut r, Duration::from_secs(t), None);
+            assert_eq!(bitlocker(&s, "Volume C:"), why);
+        }
+        assert_eq!(f.count("bitlocker"), 1);
+        assert!(!distrust.any_failed(), "no drive's failure");
+    }
+}
+
+/// The Summary's letters come from the same reader: they never bring the question.
+#[test]
+fn the_summary_never_asks_for_bitlocker() {
+    let f = encrypted_pc();
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in [0, 1, 31, 62] {
+        letters(&mut r, t);
+    }
+    assert_eq!(f.count("bitlocker"), 0);
 }

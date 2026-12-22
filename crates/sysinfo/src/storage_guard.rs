@@ -13,11 +13,13 @@ use crate::storage_decode::{self as decode, Descriptor};
 /// What isn't one drive's to answer, and may hang all the same: the lists, and the counters.
 pub(crate) const LISTS: &str = "lists";
 pub(crate) const COUNTERS: &str = "counters";
+/// The question for every volume's BitLocker state, which Windows takes to every drive.
+pub(crate) const BITLOCKER: &str = "bitlocker";
 
 /// Its first build.
 const WINDOWS_8: u32 = 9200;
 
-/// By key: a drive's path, a volume's name, [`LISTS`] or [`COUNTERS`].
+/// By key: a drive's path, a volume's name, [`LISTS`], [`COUNTERS`] or [`BITLOCKER`].
 #[derive(Debug, Default)]
 struct Record {
     /// Failed to answer once.
@@ -63,7 +65,8 @@ pub(crate) enum Whom<'a> {
     /// By its name.
     Volume(&'a str),
     Lists,
-    Counters,
+    /// All of them at once: the counters, BitLocker.
+    Every,
 }
 
 impl Record {
@@ -98,7 +101,7 @@ impl Record {
         }
         let (kind, n, disks) = match whom {
             Whom::Lists => return "the drives and volumes".into(),
-            Whom::Counters => return "every drive".into(),
+            Whom::Every => return "every drive".into(),
             Whom::Drive(path) => {
                 let disk = self.numbers.get(path).copied();
                 ("drive", nth(&mut self.drives, path), Vec::from_iter(disk))
@@ -211,15 +214,32 @@ impl Distrust {
     /// Whether a drive or volume has a question out, any reader's.
     pub(crate) fn any_out(&self) -> bool {
         let r = self.record();
-        r.out.keys().any(|k| k != LISTS && k != COUNTERS)
+        r.out
+            .keys()
+            .any(|k| ![LISTS, COUNTERS, BITLOCKER].contains(&k.as_str()))
     }
 
-    /// Whether the counters are being read, and not late.
-    pub(crate) fn counting(&self) -> bool {
+    /// Whether a question to every drive is out, and not late: the counters or BitLocker.
+    pub(crate) fn asking_all(&self) -> bool {
         let r = self.record();
-        r.out
-            .get(COUNTERS)
-            .is_some_and(|o| o.0.elapsed() < self.limit)
+        let out = |k| r.out.get(k).is_some_and(|o| o.0.elapsed() < self.limit);
+        out(COUNTERS) || out(BITLOCKER)
+    }
+
+    /// Whether Windows says the drive at `path` is awake.
+    pub(crate) fn awake<P: StorageProbe>(&self, probe: &P, path: &str) -> Option<bool> {
+        let said = |a: &Option<bool>| match a {
+            Some(true) => "yes".into(),
+            Some(false) => "no".into(),
+            None => "not told".into(),
+        };
+        self.question(
+            probe,
+            Whom::Drive(path),
+            "awake",
+            || probe.awake(path),
+            said,
+        )
     }
 
     /// Why there are no lists: no drive is to blame for that.
@@ -489,27 +509,13 @@ impl<P: StorageProbe> Asker<'_, P> {
 
     /// Whether Windows says the drive at `path` is asleep.
     pub fn asleep(&self, path: &str) -> bool {
-        let said = |a: &Option<bool>| match a {
-            Some(true) => "yes".into(),
-            Some(false) => "no".into(),
-            None => "not told".into(),
-        };
-        let ask = || self.probe.awake(path);
-        !self.stopped()
-            && self
-                .distrust
-                .question(self.probe, Whom::Drive(path), "awake", ask, said)
-                == Some(false)
+        !self.stopped() && self.distrust.awake(self.probe, path) == Some(false)
     }
 
     /// Why a drive that isn't trusted gives no more than the basics: before Windows 8, which
     /// first says what is inside the PC, none can be.
     pub fn untrusted(&self) -> Why {
-        if self.probe.build() < WINDOWS_8 {
-            Why::Older("Windows 8")
-        } else {
-            Why::NotAsked
-        }
+        untrusted(self.probe)
     }
 
     fn stopped(&self) -> bool {
@@ -540,6 +546,14 @@ impl<P: StorageProbe> Asker<'_, P> {
             self.ended.set(Some(why));
         }
         why
+    }
+}
+
+pub(crate) fn untrusted<P: StorageProbe>(probe: &P) -> Why {
+    if probe.build() < WINDOWS_8 {
+        Why::Older("Windows 8")
+    } else {
+        Why::NotAsked
     }
 }
 

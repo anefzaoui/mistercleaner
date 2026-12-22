@@ -94,6 +94,7 @@ fn volume(id: u8, mounts: &[&str], label: &str, extents: &[(u32, u64, u64)], fre
             cluster: Some(4096),
         }),
         dirty: Err(Why::NeedsAdmin),
+        bitlocker: Err(Why::AsAdmin),
         asleep: false,
         windows: mounts.first() == Some(&r"C:\"),
     }
