@@ -25,7 +25,8 @@
 //! (a test fails until it is sorted), and one of Winapp2's thousands of entries is a loss with a
 //! general sentence ([`Item::unread`]), or isn't offered when it may delete a way back
 //! ([`WAY_BACK`]) or a person's own files: it deletes in their Documents, Pictures and the like,
-//! or its files are conversations, mail or unfinished downloads ([`OWN`]).
+//! or its files are conversations, mail, unfinished downloads or work not saved yet ([`OWN`]), or
+//! the logs of a program for conversations or mail.
 //!
 //! An item is sorted for what it deletes today: a test keeps a fingerprint of each sorted item's
 //! rules and names the ones an update changed (`tests/kinds-read.txt`).
@@ -129,8 +130,9 @@ pub const WAY_BACK: &[&str] = &[
     "preserve",
 ];
 
-/// Words that stand for conversations, mail and unfinished downloads, in lower case. An unread
-/// Winapp2 entry with one in its name, or in a folder or file name it deletes, isn't offered.
+/// Words that stand for conversations, mail, unfinished downloads and work not saved yet, in lower
+/// case. An unread Winapp2 entry with one in its name, or in a folder or file name it deletes,
+/// isn't offered.
 pub const OWN: &[&str] = &[
     // Conversations.
     "chat log",
@@ -163,6 +165,45 @@ pub const OWN: &[&str] = &[
     ".!ut",
     ".!qb",
     ".aria2",
+    "downloading",
+    r"\partial",
+    // Work not saved yet, and notes.
+    "tabstate",
+    r"\drafts\",
+    "drafts.",
+    "unsaved",
+    "autosave",
+    "auto save",
+    "session",
+    "onecache",
+    r"\notes",
+    "stickynotes",
+    "sticky notes",
+    // The newest changes of a database, not in its main file yet.
+    "-wal",
+];
+
+/// Words that name a program for conversations or mail, in lower case. Its logs may be the
+/// conversations themselves: an unread entry that deletes them isn't offered.
+const TALK: &[&str] = &[
+    "chat",
+    "messenger",
+    "mirc",
+    r"\irc",
+    "jabber",
+    "jajc",
+    "gajim",
+    "dc++",
+    "mail",
+    "skype",
+    "telegram",
+    "whatsapp",
+    "signal",
+    "slack",
+    "discord",
+    "teamspeak",
+    "mumble",
+    r"\gg\",
 ];
 
 /// The folders of an account that hold what the person made, as they are named on disk.
@@ -301,16 +342,28 @@ fn names_a_way_back(item: &Item) -> bool {
 }
 
 /// Whether the item may delete what the person made or was sent: it deletes in their own folders,
-/// or a name in it has a word for conversations, mail or unfinished downloads.
+/// or a name in it has a word for conversations, mail, unfinished downloads or unsaved work.
 fn deletes_own_files(item: &Item) -> bool {
     let has = |text: &str| {
         let text = text.to_lowercase();
         OWN.iter().any(|w| text.contains(w))
     };
+    let talks = |text: &str| {
+        let text = text.to_lowercase();
+        TALK.iter().any(|w| text.contains(w))
+    };
+    let logs = |text: &str| {
+        let text = text.to_lowercase();
+        text.contains("log") || text.contains("history")
+    };
     has(&item.name)
         || item.rules.iter().any(|r| match r {
             Rule::Files(f) => {
-                in_an_own_folder(f) || has(&f.folder) || f.names.iter().any(|n| has(n))
+                in_an_own_folder(f)
+                    || has(&format!("{}\\", f.folder))
+                    || f.names.iter().any(|n| has(n))
+                    || ((talks(&item.name) || talks(&f.folder))
+                        && (logs(&f.folder) || f.names.iter().any(|n| logs(n))))
             }
             Rule::InFile { path, .. } => has(path),
             Rule::Registry { .. } => false,
@@ -448,6 +501,16 @@ mod tests {
             r"FileKey1=%AppData%\A|*.eml",
             r"FileKey1=%AppData%\A\incomplete|*",
             r"FileKey1=%AppData%\A|*.crdownload",
+            r"FileKey1=%LocalAppData%\A\TabState|*.bin",
+            r"FileKey1=%AppData%\A\Drafts|*",
+            r"FileKey1=%AppData%\A\AutoSave|*",
+            r"FileKey1=%AppData%\A|session.xml",
+            r"FileKey1=%AppData%\A\Notes|*",
+            r"FileKey1=%AppData%\A\Downloading|*",
+            r"FileKey1=%AppData%\A\Partial|*",
+            r"FileKey1=%AppData%\A|*.db-shm;*.db-wal",
+            r"FileKey1=%AppData%\SomeChat\Logs|*",
+            r"FileKey1=%AppData%\A Messenger|*.log",
         ] {
             assert_eq!(kind(own), ItemKind::NotOffered, "{own}");
         }
@@ -456,6 +519,8 @@ mod tests {
             r"FileKey1=%UserProfile%|.a_history",
             r"FileKey1=%AppData%\A\Documents|recent.xml",
             r"FileKey1=%ProgramData%\A\Logs|*",
+            r"FileKey1=%AppData%\SomeChat\Cache|*",
+            r"FileKey1=%AppData%\DraftSight|plot.tmp",
             r"RegKey1=HKCU\Software\A|LastChatRoom",
         ] {
             assert_eq!(kind(other), ItemKind::Loses, "{other}");

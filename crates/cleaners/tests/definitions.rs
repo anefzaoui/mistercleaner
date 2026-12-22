@@ -62,7 +62,7 @@ fn counts_per_source() {
         rules(|r| matches!(r, Rule::Registry { .. })),
         rules(|r| matches!(r, Rule::InFile { .. }))
     );
-    // All that was read, offered or not.
+    // All that was parsed, offered or not.
     let mut counts = counts;
     for i in &defs.not_offered {
         *counts.entry(i.source).or_default() += 1;
