@@ -610,3 +610,22 @@ fn a_held_file_is_known_again_whatever_took_its_place() {
     assert_eq!(purge.purged, vec![(1, 1)]);
     assert_eq!(env.fake.file(&file).map(|f| f.size), Some(2));
 }
+
+/// Another file in the holding area under the step's number isn't taken for the held one.
+#[test]
+fn another_file_in_the_holding_area_isnt_taken_for_the_held_one() {
+    let env = Env::new();
+    let files = junk(&env, 1);
+    let engine = env.open();
+    let preview = engine.preview("Test", files);
+    env.fake.crash_after(1);
+    run_crashing(engine, &preview);
+    assert!(env.fake.take_away(&held(&env, 1)));
+    env.fake.put_file(&held(&env, 1), 1);
+    env.fake.put_file(&p(r"D:\Junk\1.tmp"), 2);
+    let (_engine, recovery) = env.reopen();
+    assert!(
+        matches!(&recovery.found[..], [(1, 1, Found::Unknown(_))]),
+        "{recovery:?}"
+    );
+}
