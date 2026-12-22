@@ -8,8 +8,8 @@ use mcl_changes::{CancelledPoint, NoRestorePoint, RunProgress, RunStage};
 use mcl_sysinfo::os::WmiError;
 
 use super::super::cancel::{
-    LAST_WORD, Orders, Told, await_answer, cancel_line, make, older as older_than,
-    remove_when_made, told, turn,
+    LAST_WORD, Looks, Older, Orders, Told, await_answer, cancel_line, make, remove_when_made, told,
+    turn,
 };
 use super::super::{Helper, Point, asked_error, listed_before, listed_in_time, points_of};
 
@@ -118,7 +118,10 @@ fn removal_seen(
     let answer = remove_when_made(
         8,
         TEXT,
-        older_than(before.to_vec(), seen.map(<[i64]>::to_vec)).as_deref(),
+        &Older {
+            before: before.to_vec(),
+            seen: seen.map(<[i64]>::to_vec),
+        },
         || {
             looks += 1;
             assert!(looks < 1000, "still looking");
@@ -128,7 +131,10 @@ fn removal_seen(
             removed.push(n);
             status
         },
-        wait,
+        Looks {
+            wait,
+            settle: Duration::from_millis(15),
+        },
         || std::thread::sleep(Duration::from_millis(1)),
     );
     (answer, removed)
@@ -177,27 +183,64 @@ fn only_the_helpers_own_finished_point_is_removed() {
     assert_eq!(removal(&[], vec![own()], 13, LONG), (left(13), vec![8]));
 }
 
-/// What the helper saw right before it asked Windows counts as much as the app's list: a point made
-/// in between, even with the same description, is an older one. When it couldn't see, nothing is
-/// removed.
+/// Never removed: a number the app's list held, one the helper saw right before it asked Windows
+/// (made in between, even with the same description), and any at all when it couldn't see.
 #[test]
-fn a_point_the_helper_saw_or_could_not_see_is_never_removed() {
-    let list = || vec![Ok(vec![(8, TEXT.to_owned())])];
+fn a_point_either_list_held_or_that_could_not_be_seen_is_never_removed() {
+    let list = || {
+        let mut list = older();
+        list.push((8, TEXT.to_owned()));
+        vec![Ok(list)]
+    };
     let left = Helper::Left {
         sequence: 8,
         status: 0,
     };
+    let kept = (left, Vec::new());
+    // Only the app's list held it.
+    assert_eq!(
+        removal_seen(&[6, 7, 8], Some(&[6, 7]), list(), 0, LONG),
+        kept
+    );
+    // Only the helper saw it.
     assert_eq!(
         removal_seen(&[6, 7], Some(&[6, 7, 8]), list(), 0, LONG),
-        (left, Vec::new())
+        kept
     );
+    assert_eq!(removal_seen(&[6, 7], None, list(), 0, LONG), kept);
+    // Neither: removed.
     assert_eq!(
-        removal_seen(&[6, 7], None, list(), 0, LONG),
-        (left, Vec::new())
-    );
-    assert_eq!(
-        removal_seen(&[6], Some(&[6, 7]), list(), 0, LONG),
+        removal_seen(&[6, 7], Some(&[6, 7]), list(), 0, LONG),
         (Helper::Removed(8), vec![8])
+    );
+}
+
+/// Windows may delete the oldest point to make room for the new one. Then the new one stays:
+/// removing it too would leave the person with less than before the Cancel, or with nothing.
+#[test]
+fn a_cancelled_point_that_cost_an_older_one_stays() {
+    let left = Helper::Left {
+        sequence: 8,
+        status: 0,
+    };
+    let kept = (left, Vec::new());
+    let with = |mut points: Vec<Point>| {
+        points.push((8, TEXT.to_owned()));
+        Ok(points)
+    };
+    let only_7 = || older()[1..].to_vec();
+    // The only one there was, and one of two.
+    assert_eq!(removal(&[7], vec![with(vec![])], 0, LONG), kept);
+    assert_eq!(removal(&[6, 7], vec![with(only_7())], 0, LONG), kept);
+    // Deleted only after the new one showed.
+    let lists = vec![with(older()), with(older()), with(only_7())];
+    assert_eq!(removal(&[6, 7], lists, 0, LONG), kept);
+    // There was none to lose, or it was gone before the helper asked: removed.
+    let removed = (Helper::Removed(8), vec![8]);
+    assert_eq!(removal(&[], vec![with(vec![])], 0, LONG), removed);
+    assert_eq!(
+        removal_seen(&[6, 7], Some(&[7]), vec![with(only_7())], 0, LONG),
+        removed
     );
 }
 

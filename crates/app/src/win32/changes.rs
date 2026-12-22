@@ -2269,8 +2269,8 @@ enum Helper {
     /// After its answer: a cancelled point, finished and removed: `restore-point removed
     /// <sequence>`.
     Removed(i64),
-    /// After its answer: a cancelled point it couldn't remove (Windows' status), or that isn't its
-    /// own (0): `restore-point left <sequence> status <status>`.
+    /// After its answer: a cancelled point it couldn't remove (Windows' status), or left alone (0: it
+    /// isn't its own, or an older one is gone): `restore-point left <sequence> status <status>`.
     Left { sequence: i64, status: u32 },
 }
 
@@ -2512,10 +2512,13 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
         say(cancel::remove_when_made(
             sequence,
             text,
-            cancel::older(before, seen).as_deref(),
+            &cancel::Older { before, seen },
             || restore_points(&|| false),
             remove_restore_point,
-            REMOVED_WITHIN,
+            cancel::Looks {
+                wait: REMOVED_WITHIN,
+                settle: SETTLED,
+            },
             || std::thread::sleep(PAUSE),
         ));
     }
@@ -2532,6 +2535,11 @@ const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(20 * 6
 /// and Windows drops what isn't whole.
 const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
+/// How long the older points have to be still there beside a cancelled one before it is removed:
+/// Windows deleted the oldest to make room up to three and a half seconds after it had made the new
+/// one (test machines).
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// How long a helper has left once it was told to give its point up, or let go, or the app is
 /// gone: for Windows to finish the point (two and a half minutes at most in the slowest test
 /// machine), then to find and remove it. Then it ends whatever Windows does: Windows drops a point
@@ -2539,8 +2547,10 @@ const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 6
 const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 // Finding the point, the last read of the list included, leaves Windows four minutes to finish it.
-const _: () =
-    assert!(GIVEN_UP.as_secs() >= REMOVED_WITHIN.as_secs() + SLOW_READ.as_secs() + 4 * 60);
+const _: () = assert!(
+    GIVEN_UP.as_secs()
+        >= REMOVED_WITHIN.as_secs() + SETTLED.as_secs() + SLOW_READ.as_secs() + 4 * 60
+);
 
 /// How long a helper waits for its turn, while an earlier one finishes (a cancelled point being
 /// made, then removed) before it gives its own up. An earlier one may take longer, up to

@@ -13,6 +13,10 @@
 //! an older point, somebody's way back: the helper never removes a number from that line, nor one
 //! it saw itself right before it asked Windows, nor a point listed with another description. When
 //! it couldn't read that list, it removes nothing.
+//!
+//! Nor does it remove its own when that would leave the person with less than before: Windows keeps
+//! restore points within a storage limit and may delete the oldest to make room for a new one. A
+//! cancelled point that cost an older one stays in its place.
 
 use std::cell::RefCell;
 use std::io::{BufRead, Read};
@@ -238,50 +242,88 @@ pub(super) fn make(
     (Helper::Begun { sequence, ended }, seen)
 }
 
-/// The points older than the helper's own: those in the app's list from `before` and those it had `seen`
-/// itself right before it asked Windows; none (not known) when it couldn't see.
-pub(super) fn older(before: Vec<i64>, seen: Option<Vec<i64>>) -> Option<Vec<i64>> {
-    seen.map(|seen| [before, seen].concat())
+/// The points there were before the helper's own.
+pub(super) struct Older {
+    /// In the app's list.
+    pub(super) before: Vec<i64>,
+    /// Seen by the helper itself right before it asked Windows; none when it couldn't see.
+    pub(super) seen: Option<Vec<i64>>,
+}
+
+impl Older {
+    /// Whether `sequence` may be one of them.
+    fn may_hold(&self, sequence: i64) -> bool {
+        self.before.contains(&sequence)
+            || self
+                .seen
+                .as_ref()
+                .is_none_or(|seen| seen.contains(&sequence))
+    }
+
+    /// Whether every point the helper saw is still in `points`.
+    fn all_in(&self, points: &[Point]) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|seen| seen.iter().all(|&n| listed(points, n)))
+    }
+}
+
+/// How long a cancelled point is looked for in the list (`wait`), and how long the older points
+/// have to be still there beside it before it is removed (`settle`): Windows may delete one to make
+/// room only after the new one shows.
+#[derive(Clone, Copy)]
+pub(super) struct Looks {
+    pub(super) wait: Duration,
+    pub(super) settle: Duration,
 }
 
 /// The cancelled point `sequence`, made for `text`, removed (`remove`: Windows' status) once
-/// System Restore lists it, looked for (`list`) for up to `wait`, `pause` between two looks. Left
-/// alone when it isn't this helper's own: one of the `older` points ([`older`]) or listed with another
-/// description; and always when those aren't known (none). The status of one left without asking
-/// Windows is 0.
+/// System Restore lists it (`list`, `pause` between two looks) and every point the helper saw is
+/// still there beside it, also after the settling time. Left alone when one of those is gone (this
+/// one took its room, and is the way back that is left), when it isn't this helper's own (it may be
+/// one of the `older` ones, or has another description), and when it doesn't show in time. The
+/// status of one left without asking Windows is 0.
 pub(super) fn remove_when_made(
     sequence: i64,
     text: &str,
-    older: Option<&[i64]>,
+    older: &Older,
     mut list: impl FnMut() -> Result<Vec<Point>, WmiError>,
     mut remove: impl FnMut(u32) -> u32,
-    wait: Duration,
+    looks: Looks,
     mut pause: impl FnMut(),
 ) -> Helper {
     let left = |status| Helper::Left { sequence, status };
-    if older.is_none_or(|older| older.contains(&sequence)) {
+    if older.may_hold(sequence) {
         return left(0);
     }
     let started = Instant::now();
+    let mut shows: Option<Instant> = None;
     loop {
         match list() {
             Ok(points) => {
-                if let Some((number, listed)) =
-                    points.iter().find(|(n, _)| i64::from(*n) == sequence)
-                {
-                    if listed != text {
+                let own = points.iter().find(|(n, _)| i64::from(*n) == sequence);
+                if let Some((number, listed)) = own {
+                    if listed != text || !older.all_in(&points) {
                         return left(0);
                     }
-                    return match remove(*number) {
-                        0 => Helper::Removed(sequence),
-                        status => left(status),
-                    };
+                    if shows.get_or_insert_with(Instant::now).elapsed() >= looks.settle {
+                        return match remove(*number) {
+                            0 => Helper::Removed(sequence),
+                            status => left(status),
+                        };
+                    }
+                } else {
+                    shows = None;
                 }
             }
             Err(WmiError::TimedOut) => {}
             Err(_) => return left(0),
         }
-        if started.elapsed() >= wait {
+        let most = match shows {
+            Some(_) => looks.wait + looks.settle,
+            None => looks.wait,
+        };
+        if started.elapsed() >= most {
             return left(0);
         }
         pause();

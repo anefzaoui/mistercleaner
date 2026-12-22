@@ -506,7 +506,8 @@ pub trait System {
     /// then tries to remove it (`SRRemoveRestorePoint`). Only the point this call
     /// made is ever removed: its number was listed neither before the call nor right before Windows
     /// was asked (within Windows' daily limit the number it answers is an older point's), and it is
-    /// listed with this description.
+    /// listed with this description. It stays when Windows deleted an older point to make room for
+    /// it: a Cancel never leaves fewer ways back than there were.
     fn create_restore_point(
         &mut self,
         description: &str,

@@ -218,8 +218,8 @@ fn what_became_of_a_point_is_said_in_words() {
     );
     assert_eq!(
         said(CancelledPoint::BeingMade { sequence: Some(7) }),
-        "Windows was still making the restore point (number 7); Mister Cleaner tries to remove it \
-         once it is finished"
+        "Windows was still making the restore point (number 7); once it is finished, Mister \
+         Cleaner tries to remove it, unless an older one was lost to it"
     );
     assert_eq!(
         said(CancelledPoint::Made { sequence: 7 }),
