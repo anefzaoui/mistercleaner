@@ -824,24 +824,7 @@ DriverGenius
 DriverMax
 DriverPack Solution
 DriverRadarPro
-DuckDuckGo Autofill Data & Search Engine Preferences
-DuckDuckGo Autoplay Preferences
-DuckDuckGo Bookmark Backups
-DuckDuckGo Bookmark Favicons
-DuckDuckGo Caches
-DuckDuckGo DRM Data
-DuckDuckGo Default App Handlers
-DuckDuckGo Download History
-DuckDuckGo Extension Cookies
-DuckDuckGo Privacy Sandbox
-DuckDuckGo Progressive Web Apps
-DuckDuckGo Saved Usernames & Passwords
-DuckDuckGo Security & Threat Detection
-DuckDuckGo Shopping Insights
 DuckDuckGo Storage Quota Manager
-DuckDuckGo Sync Data
-DuckDuckGo Telemetry
-DuckDuckGo Web Browsing History
 DuckieTV
 Duke Nukem 3D
 Dungeon Siege

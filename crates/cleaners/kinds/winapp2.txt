@@ -1563,3 +1563,23 @@ Samsung Studio = loses: You may be signed out of the web pages inside this progr
 Samsung Update = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 TuneIn Radio = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
 Twinkle Tray = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+
+# DuckDuckGo: the same files as Chrome, in two profiles of its own.
+[winapp2]
+DuckDuckGo Autoplay Preferences = safe
+DuckDuckGo Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+DuckDuckGo Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+DuckDuckGo Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+DuckDuckGo Default App Handlers = loses: The apps you chose for opening links go.
+DuckDuckGo Download History = loses: Downloads that aren't finished may have to start again.
+DuckDuckGo DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+DuckDuckGo Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+DuckDuckGo Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+DuckDuckGo Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+DuckDuckGo Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+DuckDuckGo Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+DuckDuckGo Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+DuckDuckGo Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+DuckDuckGo Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+DuckDuckGo Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+DuckDuckGo Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

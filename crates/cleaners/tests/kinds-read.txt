@@ -711,7 +711,24 @@ ecf552488a5fda80 winapp2/Don't Starve
 e02379a30d918300 winapp2/Download Accelerator Plus
 1074d540bcbf0c7c winapp2/Dragon Age: Origins
 fab32949ba850ae8 winapp2/Dropbox
+72a76c03ea62cfe8 winapp2/DuckDuckGo Autofill Data & Search Engine Preferences
+1fd4ad17500248f7 winapp2/DuckDuckGo Autoplay Preferences
+eda212c2f3c4fea1 winapp2/DuckDuckGo Bookmark Backups
+34405bed9a8292be winapp2/DuckDuckGo Bookmark Favicons
+a83a83460b48fb73 winapp2/DuckDuckGo Caches
+b3eb895ca55d73f4 winapp2/DuckDuckGo DRM Data
+5b04ad477e7c2aeb winapp2/DuckDuckGo Default App Handlers
+e509b70ecf19c99f winapp2/DuckDuckGo Download History
+ec8f38d8da1ef053 winapp2/DuckDuckGo Extension Cookies
+6f371d8dcf9e1852 winapp2/DuckDuckGo Privacy Sandbox
+951f3f3b720529a4 winapp2/DuckDuckGo Progressive Web Apps
+a46d2a8121cc0dca winapp2/DuckDuckGo Saved Usernames & Passwords
+75303e8f52435f4c winapp2/DuckDuckGo Security & Threat Detection
+c5f1a3e4556e682e winapp2/DuckDuckGo Shopping Insights
+24f453b55e069308 winapp2/DuckDuckGo Sync Data
+83698bb9c791eb96 winapp2/DuckDuckGo Telemetry
 b57dcc5ccf9afd69 winapp2/DuckDuckGo Web Browsing Cookies
+0b2784aebef9511b winapp2/DuckDuckGo Web Browsing History
 44ae0164a9451a6f winapp2/DuckDuckGo Web Browsing Session
 f99c9935f901e3b1 winapp2/DuckDuckGo Web Storage
 106be86f1ed13124 winapp2/DxO Photo Suite
