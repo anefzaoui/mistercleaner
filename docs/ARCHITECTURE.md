@@ -416,7 +416,7 @@ for yet.
 How long it can all take, when everything is as slow as it is waited for: the list from before,
 under four minutes; the helper's answer, twenty (its turn, six at most, and its own read of the list
 in them); the new point in the list, under sixteen: about forty minutes. A Cancel ends that at any
-moment, so the limits are kept long: a slow disk took two and a half minutes to make a point and
+moment, so the limits are kept long: a slow disk took up to nine minutes to make a point and
 half a minute to list it, and one given up on too early is a point the person doesn't have, or
 doesn't know of.
 
