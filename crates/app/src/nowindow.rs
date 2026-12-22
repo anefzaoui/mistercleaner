@@ -165,8 +165,8 @@ pub trait Message {
 ///
 /// The failed start left windows on this thread, which nobody serves any more: they are destroyed
 /// first, and what Windows keeps on the thread is answered while the message is open. Otherwise
-/// they would give no answer when Windows asks every window, as it does before a sign-out or a
-/// restart (Windows 7's `shutdown /l` was seen not to wait for them all the same).
+/// they would answer nothing while the message is open, and a program that sends them a message
+/// and waits would be held up.
 pub fn tell<M: Message>(
     no: &NoWindow,
     log: Option<&Path>,
