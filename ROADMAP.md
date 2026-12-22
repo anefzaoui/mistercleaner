@@ -71,6 +71,7 @@ changelog says.
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
   - ✅ The Windows side: registry, files, the engine's folder and restore points done for real, proved in the Windows 10 and Windows 7 (64- and 32-bit) test machines; services, scheduled tasks and app removal say “not supported yet” until their own steps
+  - 🔄 Restore points on a slow disk, before Run Cleaner calls the engine: a point is waited for up to ten minutes, a slow read of the list no longer fails it, and the list is read on any thread, whatever COM it uses; proved in the Windows 10 and Windows 7 test machines, the slowest one (Windows 11) next ([#127](https://github.com/anefzaoui/mistercleaner/issues/127))
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
@@ -94,11 +95,14 @@ changelog says.
 Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issues/5)):
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
+    - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
+      - ✅ The list knows the function a test of the restore points' COM uses; the two changes had passed apart, not together
   - 📋 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
 
 Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
+    - ✅ Analyze asks the file system about each folder once instead of again for every rule (on an empty profile, 4,000 questions instead of 142,000), with the same results ([#151](https://github.com/anefzaoui/mistercleaner/issues/151))
     - ✅ The test of the vendored files reads the checkout it is run in, also when two checkouts share one build folder, and names the file it can't read ([#119](https://github.com/anefzaoui/mistercleaner/issues/119))
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
