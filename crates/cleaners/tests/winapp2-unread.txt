@@ -66,7 +66,6 @@
 4Team vCardWizard
 4shared Desktop
 4t Tray Minimizer
-7+ Taskbar Tweaker
 7z SFX Builder
 A Space Adventure - Remastered Edition
 A-PDF PDF Content Splitter
@@ -77,7 +76,6 @@ ABBYY ScreenshotReader
 AC74
 AHA Dialer
 AI Roboform
-AIDA64
 AIMP
 AM-DeadLink
 AMD
@@ -213,7 +211,6 @@ Advanced CSV Converter
 Advanced Registry Doctor
 Advanced Uninstaller
 Advanced XLS Converter
-AdwCleaner
 Adware-Removal-Tool
 Aero Glass
 Age of Conan
@@ -325,7 +322,6 @@ Arc Storage Quota Manager
 ArcGIS ArcMap
 Arcane Worlds
 Ares
-Argus Monitor
 Artifex GSview
 Artipic
 ArtisBrowser Autocomplete History
@@ -367,7 +363,6 @@ Ashampoo Video Fisheye Removal
 Ashampoo Video Optimizer Pro
 Ashampoo Video Stabilization
 Ashampoo Video Tilt-Shift
-Ashampoo WinOptimizer
 Ashampoo Write
 Ashampoo ZOOM
 Ashes of the Singularity
@@ -390,7 +385,6 @@ Auslogics Registry Defrag
 Auslogics SSD Optimizer
 Auslogics Video Grabber
 Auslogics Windows Slimmer
-AutoIt3
 Avast
 Avast Cleanup
 Avast Secure Browser Storage Quota Manager
@@ -453,12 +447,10 @@ Benthic PLEdit
 Betrayer
 Big City Adventure
 Big Fish Games
-BiglyBT
 Bit Dungeon III
 BitTorrent
 BitTorrent Incomplete Downloads
 Bitcoin
-Bitdefender
 BlackBeltPrivacy DarkNet
 BlackBerry Desktop
 Blade Symphony
@@ -548,14 +540,12 @@ CamStudio
 Cameyo
 Canon
 Caphyon
-Caprine
 Captcha Brotherhood
 CareUEyes
 Casper
 Castle of Illusion
 Casual Arts
 Cave Story+
-CefSharp
 Cent Browser Autofill Data & Search Engine Preferences
 Cent Browser Autoplay Preferences
 Cent Browser Bookmark Backups
@@ -585,7 +575,6 @@ CheatBook
 Chicken Hunter
 Chicken Invaders
 Children of the Nile
-Chocolatey
 ChomikBox
 Christmas Adventure: Candy Storm
 Christmas Griddlers 2014
@@ -673,7 +662,6 @@ Copy as Path ContextMenu
 CopyQ
 CopyTo Synchronizer
 CopyTrans
-Core Temp
 Corel Downloads
 Corel PaintShop Pro
 Corel VideoStudio Pro
@@ -710,7 +698,6 @@ CurrencyManage
 CursorArts
 CursorFX
 CustomFolder
-CuteFTP
 CuteHTML 2.3
 Cyber Privacy Suite
 CyberLink
@@ -875,7 +862,6 @@ EC XTRA Timer
 EFSoftware
 EH Reminder
 EMCO Software
-ESET
 EZ Backup Ultimate
 Eagle Animation
 Earth 2160
@@ -977,7 +963,6 @@ ExpertGHID
 ExplorerXP
 Exportizer
 Express Photo Digital
-F-Secure
 F-Secure Password Manager
 FAR Manager
 FBReader
@@ -1059,7 +1044,6 @@ Free Image Editor
 Free PDF XP
 Free Snipping Tool
 Free Viewer
-FreeCommander XE
 FreeFixer
 Freemake Video Downloader
 Freenet
@@ -1089,7 +1073,6 @@ GameAnalyics
 GameSave Manager
 Gardens Inc. 2: The Road to Fame
 Gardenscapes
-Garmin Express
 Garmin MapSource
 Gatewatch
 GeekSquad
@@ -1220,14 +1203,11 @@ Hex Workshop Hex Editor
 Hi-Rez Studios
 HiBit Uninstaller
 HistoryKill
-HitmanPro
 Hob
 Holiday Express
 Homeworld Remastered Collection
 Homeworld: Deserts of Kharak Backups
-Honeyview
 Hostile Makeover
-HostsMan Backups
 HostsMan HostsServer
 Hover Desk
 Huawei
@@ -1424,7 +1404,6 @@ LinkAlyzer
 Loadout
 Locate32
 LockHunter
-LogMeIn Hamachi
 Logitech Alert Commander
 Logitech LogiOptions
 Lost Photos
@@ -1460,7 +1439,6 @@ MTA: San Andreas Config/Login Data
 MTA: San Andreas Dedicated Server
 Macaw
 Machete
-Macrium Reflect
 MagicLine4NX
 MagicTweak Magic Utilities
 Magicka
@@ -1518,7 +1496,6 @@ Mercury Synced Tabs
 Mercury Web Browsing Session Backups
 Mercury Website Permissions
 Messenger for Desktop
-MetaTrader
 MetaX
 Metadata Analyzer
 Metamorphose
@@ -1543,7 +1520,6 @@ Microsoft Company Portal
 Microsoft Dependency Walker
 Microsoft Deployment Toolkit
 Microsoft Diagnostics and Recovery Toolkit
-Microsoft DirectX
 Microsoft Edge PDF Restore Data
 Microsoft Edge Storage Quota Manager
 Microsoft Expression Encoder
@@ -1555,7 +1531,6 @@ Microsoft Messaging
 Microsoft Mixed Reality Link
 Microsoft Mixed Reality Portal
 Microsoft Mobile Plans
-Microsoft Office Unsaved Files
 Microsoft OneDrive
 Microsoft Orca
 Microsoft Paint 3D
@@ -1679,7 +1654,6 @@ NCH Software Warp Registry Cleaner
 NCH Software WavePad Sound Editor
 NCSOFT Game Launcher
 NETGEAR Genie
-NSIS
 NT Registry Optimizer
 NTI Backup Now
 NVIDIA Control Panel
@@ -1709,7 +1683,6 @@ Newsleecher
 NextSecurity GetKey
 Nextup TextAloud
 Nexus Mod Manager
-Nicotine+
 Nidhogg
 Nikon Capture NX2
 Nikon ViewNX 2 Pic Viewer
@@ -1774,7 +1747,6 @@ Nuclear Dawn Developer Files
 Nuclear Dawn Mac/Linux Binaries
 Nuclear Dawn SK Gamemode
 Nuclear Dawn Tutorials
-O&O Defrag
 O&O SafeErase
 OE Classic
 OEM Logs
@@ -1808,7 +1780,6 @@ PC Doctor
 PC Optimizer Pro
 PC TechZone Merlin InstantFeedback
 PC Trek Advanced Password Recovery Suite
-PCMark 10
 PCWinBooster
 PDF Editor 4
 PDF Explorer
@@ -1834,7 +1805,6 @@ Paranormal Agency
 Partner Application
 Passware Encryption Analyzer
 Passware Search Index Examiner
-Patch My PC
 Patch Quest
 PeaZip
 Peerblock
@@ -1932,7 +1902,6 @@ QQBrowser Storage Quota Manager
 QQBrowser Sync Data
 QQBrowser Telemetry
 QQBrowser Web Browsing History
-QTTabBar
 Qiqqa
 Qmmp
 Qt Framework
@@ -1949,7 +1918,6 @@ RCleaner
 ROLI Connect
 ROM With a View - Director's Cut
 RPKG
-RadeonPro
 Radialix 2
 RadioBOSS
 Rage
@@ -2001,7 +1969,6 @@ Restore Point Creator
 ResumeMaker
 Reus
 Revenge of the Titans
-Revo Uninstaller Backups
 Ride!
 Riding Academy 3D
 Riding Star 3
@@ -2051,7 +2018,6 @@ Samsung HMD Odyssey Control
 Samsung HMD Odyssey Experience
 Samsung HMD Odyssey Home
 Samsung Internet Storage Quota Manager
-Samsung Kies
 Samsung Knox Matrix
 Samsung Live Wallpaper
 Samsung MSSCS
@@ -2076,7 +2042,6 @@ Santa's Rampage
 Sauerbraten
 ScanDefrag
 ScanSnap
-Scooter Software Beyond Compare
 Scribus
 SdfBrowser
 SeaMonkey Autocomplete History
@@ -2090,7 +2055,6 @@ SeaMonkey Synced Tabs
 SeaMonkey Web Browsing Session Backups
 SeaMonkey Website Permissions
 Seagate Premium Recovery Suite
-Seagate SeaTools for Windows
 Second Copy
 SecuKitNXS
 SecuROM Diagnostics Tool
@@ -2196,7 +2160,6 @@ Smart Install Maker
 Smart PDF Creator Pro
 Smart Privacy Protector
 SmartDrive-Wiz
-SmartFTP
 SmartSynchronize
 Snapfish Picture Mover
 Sniper: Art of Victory
@@ -2209,7 +2172,6 @@ Soda Player
 Soft Organizer
 SoftCDN YouTube Downloader
 SoftCafe MenuPro
-SoftEther VPN
 SoftThinks CD Creator
 Softros Process Blocker
 Softube Central
@@ -2234,10 +2196,8 @@ Sony Sound Organizer
 Sony VAIO
 Sony Xperia Flashtool
 Sorcery! Parts 1 and 2
-Soulseek
 Soulseek Chat History
 SoundMAX
-SpeedFan
 SpeedRunners
 SpeedyComputer
 Spider Player
@@ -2251,11 +2211,9 @@ SporTV
 Spotflux
 Spoutcraft
 Sprint Hero RUU
-SpyHunter
 SpyShelter
 Spybot AntiBeacon
 Spybot Search and Destroy
-Spybot Search and Destroy Backups
 SpywareBlaster Update File
 Star Downloader
 Star Swarm Stress Test
@@ -2309,7 +2267,6 @@ SuuntoLink
 Swiff Player
 Swift
 Syberfix Helpdesk
-Sylpheed
 Symantec Ghost
 Symantec SymSilent
 SyncTrayzor
@@ -2344,14 +2301,10 @@ Task ForceQuit Pro
 TeamLink
 TeamSpeak 3 Chats
 TechSmith DubIt
-Technic Launcher Backups
 Teeworlds
 Teeworlds Downloads/Maps
 Tencent AndroidServer
-Tencent QQ
 Tencent WeChat
-Tencent WeChat Work
-TeraCopy
 Terasology
 Terminal Studio
 Terraria
@@ -2399,7 +2352,6 @@ Tinseltown Dreams
 Tipard Total Media Converter
 Tipard Video Converter
 Titan Quest Anniversary Edition
-Tixati
 Tixati Incomplete Pieces
 Tobit David
 Tom Clancy's Ghost Recon
@@ -2423,16 +2375,13 @@ Toshiba PC Diagnostic Tool Utility
 Total Recorder
 Total Registry
 Total Uninstall
-Total Uninstall Backups
 Touch
 Towns
 Track Folder Changes
 TrackMania Forever Manialinks
 TrackMania Forever Scores
-Treesize
 Trend Micro
 Trend Micro AntiRansomware Tool
-Trend Micro HijackThis Backups
 Trend Micro RUBotted
 Tribes: Ascend
 Trine
@@ -2551,8 +2500,6 @@ Volkswagen DiscoverCare
 Vuze
 W3C Amaya
 WM Recorder
-WS FTP Pro
-Wacom
 Wanted Weapons of Fate
 Warcraft III
 Warcraft III Backups
@@ -2626,7 +2573,6 @@ Windows Media Extensions
 Windows Metafile Viewer
 Windows Password Reset Audit
 Windows Photo Gallery
-Windows Remote Desktop Saved Connections
 Windows Scan
 Windows Start Menu
 Windows System Assessment Tool
@@ -2706,7 +2652,6 @@ bkspot BatteryCare
 cFosSpeed
 dBpoweramp
 dvdcss
-eMule
 eSignaDesktop
 eSobi
 fopnu
@@ -2737,7 +2682,6 @@ inSSIDer Home
 inZOI
 jAnrufmonitor
 jv16 PowerTools
-jv16 PowerTools Backups
 jv16 RegCleaner
 mIRC Chat Logs
 nLite
