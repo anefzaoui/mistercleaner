@@ -556,10 +556,20 @@ ec2ed7326c64c186 winapp2/LastPass
 048320697bab2da0 winapp2/Legacy Games Launcher
 8571c0fe8ad2eb70 winapp2/Lenovo Vantage
 aab41881e960a4ce winapp2/LibreOffice
+f22dd7a03fc354a4 winapp2/LibreWolf Autocomplete History
+1a58524bb12f605d winapp2/LibreWolf Autofill Data
+e56e9c28506852c4 winapp2/LibreWolf Bookmark Backups
+0c31948d4d5a57bd winapp2/LibreWolf Bookmark Favicons
+09ffdf1f396bcfca winapp2/LibreWolf Caches
+c3c339d01095741e winapp2/LibreWolf Privacy Sandbox
+17eb8725437d7760 winapp2/LibreWolf Saved Usernames & Passwords
+98d81b1f467db5c6 winapp2/LibreWolf Synced Tabs
 c5654eed0d56d621 winapp2/LibreWolf Telemetry
 6057b95db6dcac46 winapp2/LibreWolf Web Browsing Cookies
 8b751539d6c38b1a winapp2/LibreWolf Web Browsing Session
+c0e33d480ea43dbe winapp2/LibreWolf Web Browsing Session Backups
 1842d541511f7f87 winapp2/LibreWolf Web Storage
+cf345a3877e9c3a9 winapp2/LibreWolf Website Permissions
 6386b89da927f330 winapp2/LightShot
 7c82adc61608a340 winapp2/Lunascape Phoebe Web Storage
 ae3c6dee3cff12c6 winapp2/MEGAsync

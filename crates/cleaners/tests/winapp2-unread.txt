@@ -1751,16 +1751,6 @@ Lexmark Inkjet
 Lexmark Photo Editor
 Lexware
 LibreCAD
-LibreWolf Autocomplete History
-LibreWolf Autofill Data
-LibreWolf Bookmark Backups
-LibreWolf Bookmark Favicons
-LibreWolf Caches
-LibreWolf Privacy Sandbox
-LibreWolf Saved Usernames & Passwords
-LibreWolf Synced Tabs
-LibreWolf Web Browsing Session Backups
-LibreWolf Website Permissions
 LightScribe
 Lightworks
 Lili: Child of Geos - Complete Edition

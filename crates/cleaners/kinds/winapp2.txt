@@ -742,3 +742,16 @@ Thunderbird Website Permissions = loses: The zoom you chose goes, and so do the 
 Thunderbird Bookmark Backups = not offered: the copies of the bookmarks Thunderbird makes to restore them.
 Thunderbird Saved Usernames & Passwords = not offered: the keys that open encrypted mail, kept in the same file as the passwords.
 Thunderbird Web Browsing Session Backups = not offered: the copies Thunderbird brings back your tabs from after a crash.
+
+# LibreWolf: the same files as Firefox, in its own profile.
+[winapp2]
+LibreWolf Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+LibreWolf Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+LibreWolf Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+LibreWolf Autofill Data = loses: Addresses and cards saved for filling in forms go.
+LibreWolf Caches = loses: Besides caches, certificates you added go, and which one you chose for each website.
+LibreWolf Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+LibreWolf Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+LibreWolf Website Permissions = loses: The permissions and the zoom you chose for each website go.
+LibreWolf Bookmark Backups = not offered: the copies of the bookmarks the browser makes to restore them.
+LibreWolf Web Browsing Session Backups = not offered: the copies the browser brings back your tabs from after a crash.
