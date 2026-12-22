@@ -16,8 +16,9 @@ mcl-ipc = { path = "crates/ipc" }
 # The version and its forms (Windows' four numbers, the tag, ordering).
 mcl-version = { path = "crates/version" }
 mcl-update = { path = "crates/update" }
-# The log (and later the crash reports).
-mcl-crash = { path = "crates/crash" }
+# The log and the crash reports. Without its default feature, a symbol reader of several MB: the
+# app has it only when asked (its `native-symbols` feature).
+mcl-crash = { path = "crates/crash", default-features = false }
 # The settings on disk (settings.json: backups, migrations, written on a thread of its own).
 mcl-settings = { path = "crates/settings" }
 # System Info's facts: what each category shows, its readers and its plain-text copy (#77).
