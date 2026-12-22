@@ -316,3 +316,24 @@ Google Chrome Sync Data = loses: Saved tab groups and the reading list go if you
 Google Chrome Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Google Chrome Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Google Chrome Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Edge, by what each folder and file of its profile is.
+[winapp2]
+Microsoft Edge Autoplay Preferences = safe
+Microsoft Edge Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Microsoft Edge Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Microsoft Edge Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Microsoft Edge Default App Handlers = loses: The apps you chose for opening links go.
+Microsoft Edge Download History = loses: Downloads that aren't finished may have to start again.
+Microsoft Edge DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Microsoft Edge Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Microsoft Edge Pinned Tabs = loses: Your pinned tabs may go.
+Microsoft Edge Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Microsoft Edge Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Microsoft Edge Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Microsoft Edge Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Microsoft Edge Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Microsoft Edge Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Microsoft Edge Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Microsoft Edge Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Microsoft Edge Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

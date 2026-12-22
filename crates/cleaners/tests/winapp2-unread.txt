@@ -2041,26 +2041,8 @@ Microsoft Deployment Toolkit
 Microsoft Diagnostics and Recovery Toolkit
 Microsoft DirectX
 Microsoft DirectX Shader Cache
-Microsoft Edge Autofill Data & Search Engine Preferences
-Microsoft Edge Autoplay Preferences
-Microsoft Edge Bookmark Backups
-Microsoft Edge Bookmark Favicons
-Microsoft Edge Caches
-Microsoft Edge DRM Data
-Microsoft Edge Default App Handlers
-Microsoft Edge Download History
-Microsoft Edge Extension Cookies
 Microsoft Edge PDF Restore Data
-Microsoft Edge Pinned Tabs
-Microsoft Edge Privacy Sandbox
-Microsoft Edge Progressive Web Apps
-Microsoft Edge Saved Usernames & Passwords
-Microsoft Edge Security & Threat Detection
-Microsoft Edge Shopping Insights
 Microsoft Edge Storage Quota Manager
-Microsoft Edge Sync Data
-Microsoft Edge Telemetry
-Microsoft Edge Web Browsing History
 Microsoft Expression Encoder
 Microsoft Expression Web
 Microsoft Flight Simulator X

@@ -459,7 +459,25 @@ fd6eb96e15c0fd2f winapp2/Media Player Classic
 705744972eb4bb50 winapp2/Mercury Web Browsing Session
 a3edc34627f46b79 winapp2/Mercury Web Storage
 edfae688a42e720b winapp2/Microsoft Bing Wallpapers
+5f9800e47e325c90 winapp2/Microsoft Edge Autofill Data & Search Engine Preferences
+89b2c76b92aa4a58 winapp2/Microsoft Edge Autoplay Preferences
+5db1cf8475c09764 winapp2/Microsoft Edge Bookmark Backups
+319fee734800d1af winapp2/Microsoft Edge Bookmark Favicons
+185249637396012c winapp2/Microsoft Edge Caches
+240f2130c965f593 winapp2/Microsoft Edge DRM Data
+8c3170596fa7bb6e winapp2/Microsoft Edge Default App Handlers
+74d1a8add8a1a8fb winapp2/Microsoft Edge Download History
+4b4c68c441d8092d winapp2/Microsoft Edge Extension Cookies
+d39c7dfd7ef6b58b winapp2/Microsoft Edge Pinned Tabs
+67391b0610a7ea81 winapp2/Microsoft Edge Privacy Sandbox
+a11e18f9b675fbb8 winapp2/Microsoft Edge Progressive Web Apps
+4647fa142767f4cb winapp2/Microsoft Edge Saved Usernames & Passwords
+67f7a2affa88426a winapp2/Microsoft Edge Security & Threat Detection
+cd8cabf66aa64035 winapp2/Microsoft Edge Shopping Insights
+2cb15622e08ae63f winapp2/Microsoft Edge Sync Data
+b16ef6503aa80216 winapp2/Microsoft Edge Telemetry
 1c03ae2ee30a8ca2 winapp2/Microsoft Edge Web Browsing Cookies
+795fa90f808835ed winapp2/Microsoft Edge Web Browsing History
 b8cf7eeb456bc6bb winapp2/Microsoft Edge Web Browsing Session
 26fca9326ce528a3 winapp2/Microsoft Edge Web Storage
 cccb85f433d1d7aa winapp2/Microsoft Mouse and Keyboard Center
