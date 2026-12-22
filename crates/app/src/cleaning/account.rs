@@ -740,6 +740,38 @@ mod tests {
         assert!(!found.iter().any(|t| t.contains("Some Tool")), "{found:?}");
     }
 
+    #[test]
+    fn only_places_inside_the_profile_are_taken() {
+        let pc = Pc::new();
+        let temp = |value: &str| {
+            pc.with("TEMP", value)
+                .0
+                .get("Temp")
+                .unwrap_or_default()
+                .to_vec()
+        };
+        let taken = |value: &str| assert_eq!(temp(value), [value.to_string()]);
+        let left = |value: &str| assert_eq!(temp(value), Vec::<String>::new(), "{value}");
+        taken(&pc.at(r"Users\tester\AppData\Local\Temp"));
+        // Not made yet, or in other letters' case.
+        taken(&pc.at(r"Users\tester\AppData\Local\Temp\2"));
+        taken(&pc.at(r"Users\TESTER\appdata\local\temp"));
+        left(&pc.at(r"Users\tester\..\..\Program Files\Some Tool"));
+        left(&pc.at(r"Users\tester\not made\..\..\..\Program Files"));
+        // A name that only starts like the profile's.
+        left(&pc.at(r"Users\tester2\Temp"));
+        left(&pc.at("Users"));
+        left(r"\\server\share\Temp");
+        left("Temp");
+        left(r"\Temp");
+        // Everything in these would count as temporary.
+        left(&pc.at(r"Users\tester"));
+        left(&pc.at(r"Users\tester\AppData"));
+        left(&pc.at(r"Users\tester\AppData\Local"));
+        left(&pc.at(r"Users\tester\Documents"));
+        left(&pc.at(r"Users\tester\Desktop"));
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]
