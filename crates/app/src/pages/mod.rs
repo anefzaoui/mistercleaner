@@ -10,7 +10,7 @@ use crate::theme;
 
 mod custom;
 mod health;
-mod options;
+pub(crate) mod options;
 mod registry;
 pub(crate) mod sysinfo;
 mod tools;
@@ -53,8 +53,10 @@ pub struct PageState {
     pub tools_lists: std::collections::HashMap<&'static str, ListState>,
     /// The issues list's select-all box.
     pub registry_all: bool,
-    /// The theme the user picked (Options > Settings), until the settings store keeps it.
+    /// The theme in use, picked in Options > Settings (kept by prefs.rs), and whether what is
+    /// picked there is kept.
     pub theme: theme::Choice,
+    pub kept: crate::prefs::Kept,
     /// System Info's facts, read when first needed, and its view's state.
     pub sysinfo: sysinfo::State,
 }
@@ -73,6 +75,7 @@ impl Default for PageState {
             tools_lists: std::collections::HashMap::new(),
             registry_all: true,
             theme: theme::Choice::default(),
+            kept: crate::prefs::Kept::Yes,
             sysinfo: sysinfo::State::default(),
         }
     }
@@ -93,7 +96,7 @@ pub fn show(ui: &mut Ui, r: Rect, s: Section, page: usize, st: &mut PageState) -
                 let list = st.tools_lists.entry(pg.id).or_default();
                 tools::tools_page(ui, body, pg, list);
             } else {
-                options::options_page(ui, body, pg, &mut st.theme);
+                options::options_page(ui, body, pg, &mut st.theme, st.kept);
             }
             return picked;
         }
