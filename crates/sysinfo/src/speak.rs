@@ -70,3 +70,14 @@ pub fn row(r: &Row, copies_hide: bool) -> Spoken {
     }
     spoken(name, about)
 }
+
+/// A chip list: its label, then its chips.
+pub fn chips(c: &Chips, copies_hide: bool) -> Spoken {
+    let texts: Vec<String> = c.chips.iter().map(Chip::copy_text).collect();
+    let private = copies_hide && c.chips.iter().any(|c| c.private);
+    let mut about: Vec<String> = c.hint.iter().cloned().collect();
+    if private {
+        about.push("Copies leave some of it out while identifying details are hidden.".to_string());
+    }
+    spoken(pair(&c.label, &texts.join(", ")), about)
+}
