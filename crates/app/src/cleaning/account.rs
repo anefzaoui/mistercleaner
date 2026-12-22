@@ -26,6 +26,23 @@ pub struct Account {
     /// The account this copy runs as, on this PC: its programs' App Paths and Uninstall entries
     /// may be read for their icons. False for a test profile, which shows only what is in it.
     pub own: bool,
+    /// The account's folders that aren't looked at ([`account_env`]), as the page names them.
+    pub left_out: Vec<&'static str>,
+}
+
+/// The folders every account shares, and the account's name, as Windows itself gives them.
+#[derive(Clone, Debug, Default)]
+pub struct Machine {
+    pub windows: Option<PathBuf>,
+    pub program_data: Option<PathBuf>,
+    pub public: Option<PathBuf>,
+    /// The 64-bit one on 64-bit Windows.
+    pub program_files: Option<PathBuf>,
+    /// None on 32-bit Windows.
+    pub program_files_x86: Option<PathBuf>,
+    pub common_files: Option<PathBuf>,
+    pub common_files_x86: Option<PathBuf>,
+    pub user: Option<String>,
 }
 
 /// The test profile a development copy was pointed at, if any.
@@ -69,24 +86,35 @@ impl Account {
             Some(root) => {
                 // The log never names a folder: it says only that this copy looks at a test profile.
                 tracing::info!("Custom Clean looks at a test profile (MCL_TEST_PROFILE)");
-                let read =
-                    |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+                Account::of_test_profile(&root, protected)
+            }
+            None => {
+                let (env, left_out) = own_env();
                 Account {
-                    env: test_env(&root),
-                    registry: Arc::new(memory_registry(&read("registry.txt"))),
-                    // The profile's own Windows version, not this PC's: nothing real is read.
-                    windows: test_windows(&read("windows.txt")),
+                    env,
+                    left_out,
+                    registry: own_registry(),
+                    windows: windows_version(),
                     protected,
-                    own: false,
+                    own: true,
                 }
             }
-            None => Account {
-                env: own_env(),
-                registry: own_registry(),
-                windows: windows_version(),
-                protected,
-                own: true,
-            },
+        }
+    }
+
+    /// The made-up account of the test profile at `root`: its folders and the machine's, its
+    /// registry and its Windows version are all made up there, so nothing real is looked at.
+    fn of_test_profile(root: &Path, protected: Result<OwnFolders, NotProtected>) -> Account {
+        let read = |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+        let mut env = test_env(root);
+        let left_out = confine(&mut env, Some(&root.join(r"Users\tester")));
+        Account {
+            env,
+            left_out,
+            registry: Arc::new(memory_registry(&read("registry.txt"))),
+            windows: test_windows(&read("windows.txt")),
+            protected,
+            own: false,
         }
     }
 }
@@ -178,16 +206,184 @@ fn own_registry() -> Arc<dyn RegistryView + Send + Sync> {
     Arc::new(mcl_cleaners::NoRegistry)
 }
 
-/// The account's own folders, from its environment and Explorer's shell folders.
-fn own_env() -> Env {
+/// The variables of the account this copy runs as, and its folders that are left out.
+fn own_env() -> (Env, Vec<&'static str>) {
+    let get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     #[cfg(windows)]
-    let shell = crate::win32::shell_folder;
+    let found = {
+        let profile = crate::win32::profile_dir()
+            .inspect_err(|why| tracing::warn!("Custom Clean: no profile folder: {why}"))
+            .ok();
+        let machine = crate::win32::machine_folders();
+        account_env(
+            &machine,
+            profile.as_deref(),
+            get,
+            crate::win32::shell_folder,
+        )
+    };
     #[cfg(not(windows))]
-    let shell = |_: &str| None;
-    env_from(
-        |name| std::env::var(name).ok().filter(|v| !v.is_empty()),
+    let found = account_env(&Machine::default(), None, get, |_| None);
+    if !found.1.is_empty() {
+        // Their number only: the log names no folder.
+        tracing::warn!("Custom Clean: {} account folders left out", found.1.len());
+    }
+    found
+}
+
+/// An account's variables, and its folders that are left out. The folders every account shares are
+/// Windows' own answer (`machine`), and the account's profile is the machine's record of it
+/// (`profile`). Where the account keeps its other folders is its settings' answer (`get`, its
+/// environment variables; `shell`, Explorer's shell folders), taken only for places inside that
+/// profile ([`confine`]).
+pub fn account_env(
+    machine: &Machine,
+    profile: Option<&Path>,
+    get: impl Fn(&str) -> Option<String>,
+    shell: impl Fn(&str) -> Option<String>,
+) -> (Env, Vec<&'static str>) {
+    let machine_value = |name: &str| -> Option<Option<String>> {
+        let text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
+        Some(match name {
+            "USERPROFILE" => profile.map(|p| p.display().to_string()),
+            "USERNAME" => machine.user.clone(),
+            "SYSTEMROOT" | "WINDIR" => text(&machine.windows),
+            "SYSTEMDRIVE" => text(&machine.windows).and_then(|w| drive(&w).map(str::to_string)),
+            "PROGRAMDATA" | "ALLUSERSPROFILE" => text(&machine.program_data),
+            "PUBLIC" => text(&machine.public),
+            "PROGRAMFILES" | "PROGRAMW6432" => text(&machine.program_files),
+            "PROGRAMFILES(X86)" => text(&machine.program_files_x86),
+            "COMMONPROGRAMFILES" | "COMMONPROGRAMW6432" => text(&machine.common_files),
+            "COMMONPROGRAMFILES(X86)" => text(&machine.common_files_x86),
+            // Where the account's own settings say.
+            "APPDATA" | "LOCALAPPDATA" | "TEMP" | "TMP" => return None,
+            _ => None,
+        })
+    };
+    let mut env = env_from(
+        |name| machine_value(name).unwrap_or_else(|| get(name)),
         shell,
-    )
+    );
+    let left_out = confine(&mut env, profile);
+    (env, left_out)
+}
+
+/// The variables that name an account's own folders, each with the name the page gives it.
+const ACCOUNT_FOLDERS: [(&str, &str); 12] = [
+    ("UserProfile", PROFILE),
+    ("AppData", r"AppData\Roaming"),
+    ("LocalAppData", r"AppData\Local"),
+    ("LocalLowAppData", r"AppData\LocalLow"),
+    ("LocalAppDataLow", r"AppData\LocalLow"),
+    ("Temp", "Temp"),
+    ("Tmp", "Temp"),
+    ("Documents", "Documents"),
+    ("Music", "Music"),
+    ("Pictures", "Pictures"),
+    ("Video", "Videos"),
+    ("IELocalAppData", r"AppData\Local"),
+];
+
+/// The account's whole profile among the folders left out: Windows didn't say where it is.
+pub const PROFILE: &str = "profile";
+
+/// Takes out of `env` each of the account's folders that isn't inside `profile`, by the places
+/// they really are at: Mister Cleaner may run as administrator, and only what is in the account's
+/// own profile is surely the account's to clean. The items that need such a folder then say that
+/// they left something out. A temporary folder that is, or holds, another of these folders is
+/// taken out too: everything in it would count as temporary. Their names, each once.
+fn confine(env: &mut Env, profile: Option<&Path>) -> Vec<&'static str> {
+    let home = profile.and_then(|p| Some((drive(&p.to_string_lossy())?.to_string(), real(p)?)));
+    let Some((letter, home)) = home else {
+        for (var, _) in ACCOUNT_FOLDERS {
+            env.set(var, []);
+        }
+        return vec![PROFILE];
+    };
+    let mut left_out: Vec<&'static str> = Vec::new();
+    let mut leave = |name| {
+        if !left_out.contains(&name) {
+            left_out.push(name);
+        }
+    };
+    // Each folder with its real place; none: left out.
+    let mut places: Vec<(&str, Option<PathBuf>)> = Vec::new();
+    for (var, name) in ACCOUNT_FOLDERS {
+        let Some(value) = env.get(var).and_then(|v| v.first()) else {
+            continue;
+        };
+        let place = inside(value, &letter, &home).filter(|p| var == "UserProfile" || *p != home);
+        if place.is_none() {
+            leave(name);
+        }
+        places.push((var, place));
+    }
+    let is_temp = |var: &str| var == "Temp" || var == "Tmp";
+    let mut others: Vec<PathBuf> = places
+        .iter()
+        .filter(|(var, _)| !is_temp(var))
+        .filter_map(|(_, place)| place.clone())
+        .collect();
+    others.extend(["Desktop", "Downloads"].map(|n| home.join(n)));
+    for (var, place) in &places {
+        let keeps = match place {
+            Some(p) if is_temp(var) => {
+                let wide = others.iter().any(|o| o.starts_with(p));
+                if wide {
+                    leave("Temp");
+                }
+                !wide
+            }
+            place => place.is_some(),
+        };
+        if !keeps {
+            env.set(var, []);
+        }
+    }
+    left_out
+}
+
+/// The drive a full path starts with (`C:`).
+fn drive(path: &str) -> Option<&str> {
+    let d = path.get(..2)?;
+    let full = path.get(2..3)? == r"\";
+    (full && d.ends_with(':') && d.starts_with(|c: char| c.is_ascii_alphabetic())).then_some(d)
+}
+
+/// Where `value` really is, when that is `home` (a real place) or inside it. `letter` is the drive
+/// the profile is named on: a path on another drive than it, or than `home`'s own, isn't even
+/// opened, as it may be a network drive that doesn't answer. (It wouldn't be taken either
+/// way: its real place isn't in `home`.)
+fn inside(value: &str, letter: &str, home: &Path) -> Option<PathBuf> {
+    let on = drive(value)?;
+    // A real place is written `\\?\C:\...`.
+    let homes = home.to_string_lossy();
+    let homes = drive(homes.strip_prefix(r"\\?\").unwrap_or(&homes))?;
+    if !on.eq_ignore_ascii_case(letter) && !on.eq_ignore_ascii_case(homes) {
+        return None;
+    }
+    real(Path::new(value)).filter(|p| p.starts_with(home))
+}
+
+/// The real place of `path`, every link followed, as Windows says it of the open folder. Of a
+/// folder that isn't there yet: the real place of the nearest one above it that is, and the
+/// names below. None when that can't be told (a link that leads nowhere, no access).
+fn real(path: &Path) -> Option<PathBuf> {
+    // No `.` or `..` left.
+    let path = std::path::absolute(path).ok()?;
+    for above in path.ancestors() {
+        match std::fs::symlink_metadata(above) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => {
+                let real = std::fs::canonicalize(above).ok()?;
+                return Some(match path.strip_prefix(above).ok()? {
+                    rest if rest.as_os_str().is_empty() => real,
+                    rest => real.join(rest),
+                });
+            }
+        }
+    }
+    None
 }
 
 /// The variables of a test profile at `root`: an account named `tester` and a whole system,
@@ -335,6 +531,353 @@ pub fn memory_registry(text: &str) -> MemoryRegistry {
 mod tests {
     use super::*;
 
+    /// A made-up PC: Windows' folders, a program's, and the profile of `tester`.
+    struct Pc {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl Pc {
+        fn new() -> Pc {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+            for dir in [
+                r"Program Files\Some Tool",
+                r"Program Files (x86)",
+                "ProgramData",
+                r"Windows\System32",
+                r"Users\Public",
+                r"Users\tester\AppData\Roaming",
+                r"Users\tester\AppData\LocalLow",
+                r"Users\tester\AppData\Local\Temp",
+                r"Users\tester\Desktop",
+                r"Users\tester\Documents",
+                r"Users\tester\Music",
+                r"Users\tester\Pictures",
+                r"Users\tester\Videos",
+            ] {
+                std::fs::create_dir_all(root.join(dir)).unwrap();
+            }
+            Pc { _tmp: tmp, root }
+        }
+
+        fn at(&self, rel: &str) -> String {
+            self.root.join(rel).display().to_string()
+        }
+
+        fn profile(&self) -> PathBuf {
+            self.root.join(r"Users\tester")
+        }
+
+        fn machine(&self) -> Machine {
+            let at = |rel: &str| Some(self.root.join(rel));
+            Machine {
+                windows: at("Windows"),
+                program_data: at("ProgramData"),
+                public: at(r"Users\Public"),
+                program_files: at("Program Files"),
+                program_files_x86: at("Program Files (x86)"),
+                common_files: at(r"Program Files\Common Files"),
+                common_files_x86: at(r"Program Files (x86)\Common Files"),
+                user: Some("tester".to_string()),
+            }
+        }
+
+        /// The environment Windows gives this account's programs.
+        fn var(&self, name: &str) -> Option<String> {
+            let rel = match name {
+                "USERNAME" => return Some("tester".to_string()),
+                "USERPROFILE" => r"Users\tester",
+                "APPDATA" => r"Users\tester\AppData\Roaming",
+                "LOCALAPPDATA" => r"Users\tester\AppData\Local",
+                "TEMP" | "TMP" => r"Users\tester\AppData\Local\Temp",
+                "PROGRAMDATA" | "ALLUSERSPROFILE" => "ProgramData",
+                "PUBLIC" => r"Users\Public",
+                "SYSTEMROOT" | "WINDIR" => "Windows",
+                "SYSTEMDRIVE" => return Some(self.at("Windows")[..2].to_string()),
+                "PROGRAMFILES" | "PROGRAMW6432" => "Program Files",
+                "PROGRAMFILES(X86)" => "Program Files (x86)",
+                "COMMONPROGRAMFILES" | "COMMONPROGRAMW6432" => r"Program Files\Common Files",
+                "COMMONPROGRAMFILES(X86)" => r"Program Files (x86)\Common Files",
+                _ => return None,
+            };
+            Some(self.at(rel))
+        }
+
+        fn shell(&self, name: &str) -> Option<String> {
+            Some(self.at(match name {
+                "Personal" => r"Users\tester\Documents",
+                "My Music" => r"Users\tester\Music",
+                "My Pictures" => r"Users\tester\Pictures",
+                "My Video" => r"Users\tester\Videos",
+                _ => return None,
+            }))
+        }
+
+        /// The account's variables when its setting `name` says `value`.
+        fn with(&self, name: &str, value: &str) -> (Env, Vec<&'static str>) {
+            let or = |n: &str, usual: Option<String>| {
+                if n == name {
+                    Some(value.to_string())
+                } else {
+                    usual
+                }
+            };
+            account_env(
+                &self.machine(),
+                Some(&self.profile()),
+                |n| or(n, self.var(n)),
+                |n| or(n, self.shell(n)),
+            )
+        }
+
+        /// The variables as before this check: the environment's own.
+        fn unchecked(&self) -> Env {
+            env_from(|n| self.var(n), |n| self.shell(n))
+        }
+    }
+
+    /// The settings of an account that say where a folder is.
+    const SETTINGS: [&str; 21] = [
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "PROGRAMDATA",
+        "ALLUSERSPROFILE",
+        "PUBLIC",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "PROGRAMFILES",
+        "PROGRAMW6432",
+        "PROGRAMFILES(X86)",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMW6432",
+        "COMMONPROGRAMFILES(X86)",
+        "Personal",
+        "My Music",
+        "My Pictures",
+        "My Video",
+    ];
+
+    fn all(env: &Env) -> Vec<(&'static str, Vec<String>)> {
+        mcl_cleaners::env::VARIABLES
+            .iter()
+            .map(|(name, _)| (*name, env.get(name).unwrap_or_default().to_vec()))
+            .collect()
+    }
+
+    /// A file of `size` bytes, 40 days old.
+    fn old_file(path: &Path, size: usize) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, vec![b'x'; size]).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 86_400);
+        let f = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        #[cfg(windows)]
+        let times = std::os::windows::fs::FileTimesExt::set_created(
+            std::fs::FileTimes::new().set_modified(then),
+            then,
+        );
+        #[cfg(not(windows))]
+        let times = std::fs::FileTimes::new().set_modified(then);
+        f.set_times(times).unwrap();
+    }
+
+    /// How many targets every definition together lists, with these variables.
+    fn listed(env: &Env) -> Vec<String> {
+        let defs = mcl_cleaners::definitions();
+        let items: Vec<&mcl_cleaners::Item> = defs.items.iter().collect();
+        let own = protect(&std::env::temp_dir().join("Mister Cleaner tests, not made")).unwrap();
+        let analysis = mcl_cleaners::analyze(
+            &items,
+            env,
+            &MemoryRegistry::default(),
+            &own,
+            &mcl_cleaners::Options::default(),
+        )
+        .unwrap();
+        let targets = analysis.items.iter().flat_map(|i| &i.targets);
+        targets.map(|t| format!("{t:?}")).collect()
+    }
+
+    #[test]
+    fn a_normal_account_keeps_every_folder() {
+        let pc = Pc::new();
+        let (env, left_out) = pc.with("", "");
+        assert_eq!(all(&env), all(&pc.unchecked()));
+        assert_eq!(left_out, Vec::<&str>::new());
+        // And so every item lists what it did.
+        for rel in [
+            r"Users\tester\AppData\Local\Temp\a.tmp",
+            r"Users\tester\AppData\Local\Temp\setup\b.log",
+            r"Users\tester\AppData\Local\CrashDumps\app.dmp",
+            r"Users\tester\AppData\Local\Microsoft\Windows\Explorer\thumbcache_32.db",
+            r"Users\tester\AppData\Roaming\Microsoft\Windows\Recent\x.lnk",
+            r"Windows\Temp\c.tmp",
+            r"Windows\Prefetch\APP.pf",
+            r"Windows\Minidump\d.dmp",
+            r"ProgramData\Microsoft\Windows\WER\ReportArchive\r\Report.wer",
+        ] {
+            old_file(&pc.root.join(rel), 10);
+        }
+        let before = listed(&pc.unchecked());
+        println!(
+            "{} targets before, {} after",
+            before.len(),
+            listed(&env).len()
+        );
+        assert!(before.len() >= 5, "{before:?}");
+        assert_eq!(listed(&env), before);
+    }
+
+    /// No setting of the account brings a folder outside its profile into a clean.
+    #[test]
+    fn a_folder_elsewhere_is_never_the_accounts() {
+        let pc = Pc::new();
+        let elsewhere = pc.at(r"Program Files\Some Tool");
+        old_file(&pc.root.join(r"Program Files\Some Tool\tool.log"), 10);
+        old_file(&pc.root.join(r"Program Files\Some Tool\data\kept.tmp"), 10);
+        let usual = all(&pc.unchecked());
+        for name in SETTINGS {
+            let (env, left_out) = pc.with(name, &elsewhere);
+            for ((var, values), (_, usual)) in all(&env).into_iter().zip(&usual) {
+                // As it was, or none.
+                assert!(
+                    values == *usual || values.is_empty(),
+                    "{name}: {var} is {values:?}"
+                );
+            }
+            let said: &[&str] = match name {
+                "APPDATA" => &[r"AppData\Roaming"],
+                "LOCALAPPDATA" => &[r"AppData\Local", r"AppData\LocalLow"],
+                "TEMP" | "TMP" => &["Temp"],
+                "Personal" => &["Documents"],
+                "My Music" => &["Music"],
+                "My Pictures" => &["Pictures"],
+                "My Video" => &["Videos"],
+                // Not asked of the account at all.
+                _ => &[],
+            };
+            assert_eq!(left_out, said, "{name}");
+        }
+        let (env, _) = pc.with("TEMP", &elsewhere);
+        let found = listed(&env);
+        assert!(!found.iter().any(|t| t.contains("Some Tool")), "{found:?}");
+    }
+
+    #[test]
+    fn only_places_inside_the_profile_are_taken() {
+        let pc = Pc::new();
+        let temp = |value: &str| {
+            pc.with("TEMP", value)
+                .0
+                .get("Temp")
+                .unwrap_or_default()
+                .to_vec()
+        };
+        let taken = |value: &str| assert_eq!(temp(value), [value.to_string()]);
+        let left = |value: &str| assert_eq!(temp(value), Vec::<String>::new(), "{value}");
+        taken(&pc.at(r"Users\tester\AppData\Local\Temp"));
+        // Not made yet, or in other letters' case.
+        taken(&pc.at(r"Users\tester\AppData\Local\Temp\2"));
+        taken(&pc.at(r"Users\TESTER\appdata\local\temp"));
+        left(&pc.at(r"Users\tester\..\..\Program Files\Some Tool"));
+        left(&pc.at(r"Users\tester\not made\..\..\..\Program Files"));
+        // A name that only starts like the profile's.
+        left(&pc.at(r"Users\tester2\Temp"));
+        left(&pc.at("Users"));
+        left(r"\\server\share\Temp");
+        left("Temp");
+        left(r"\Temp");
+        // The machine's own, and the whole drive.
+        left(&pc.at("Windows"));
+        left(&pc.at(r"Windows\Temp"));
+        left(&pc.at("Program Files"));
+        left(&format!(r"{}\", &pc.at("")[..2]));
+        // Everything in these would count as temporary.
+        left(&pc.at(r"Users\tester"));
+        left(&pc.at(r"Users\tester\AppData"));
+        left(&pc.at(r"Users\tester\AppData\Local"));
+        left(&pc.at(r"Users\tester\Documents"));
+        left(&pc.at(r"Users\tester\Desktop"));
+        left(&pc.at(r"Users\tester\Downloads"));
+    }
+
+    /// The place a folder is really at counts, not its path.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_out_of_the_profile_is_left_out() {
+        use crate::win32::tests::junction;
+        let pc = Pc::new();
+        let temp = pc.root.join(r"Users\tester\AppData\Local\Temp");
+        std::fs::remove_dir(&temp).unwrap();
+        junction(&temp, &pc.root.join(r"Program Files\Some Tool"));
+        let (env, left_out) = pc.with("", "");
+        assert!(env.get("Temp").unwrap_or_default().is_empty());
+        assert_eq!(left_out, ["Temp"]);
+        // Below the link too, and when what it leads to is gone.
+        let below = pc.at(r"Users\tester\AppData\Local\Temp\sub");
+        assert_eq!(pc.with("TEMP", &below).1, ["Temp"]);
+        std::fs::remove_dir(pc.root.join(r"Program Files\Some Tool")).unwrap();
+        assert_eq!(pc.with("", "").1, ["Temp"]);
+    }
+
+    /// The whole profile moved, `Users` a link to its new place: still the account's.
+    #[cfg(windows)]
+    #[test]
+    fn a_profile_behind_a_link_is_the_accounts() {
+        use crate::win32::tests::junction;
+        let pc = Pc::new();
+        std::fs::rename(pc.root.join("Users"), pc.root.join("Moved")).unwrap();
+        junction(&pc.root.join("Users"), &pc.root.join("Moved"));
+        let (env, left_out) = pc.with("", "");
+        assert_eq!(left_out, Vec::<&str>::new());
+        assert_eq!(all(&env), all(&pc.unchecked()));
+    }
+
+    #[test]
+    fn without_a_known_profile_none_of_its_folders_is_taken() {
+        let pc = Pc::new();
+        let (env, left_out) = account_env(&pc.machine(), None, |n| pc.var(n), |n| pc.shell(n));
+        for (var, _) in ACCOUNT_FOLDERS {
+            assert!(env.get(var).unwrap_or_default().is_empty(), "{var}");
+        }
+        assert_eq!(left_out, [PROFILE]);
+        assert_eq!(env.get("WinDir").unwrap(), [pc.at("Windows")]);
+    }
+
+    /// Windows' own answers for this PC are what its environment says on a PC nobody changed.
+    #[cfg(windows)]
+    #[test]
+    fn windows_gives_the_folders_every_account_shares() {
+        let m = crate::win32::machine_folders();
+        for (name, got) in [
+            ("SystemRoot", &m.windows),
+            ("ProgramData", &m.program_data),
+            ("Public", &m.public),
+            ("ProgramW6432", &m.program_files),
+            ("ProgramFiles(x86)", &m.program_files_x86),
+            ("CommonProgramW6432", &m.common_files),
+            ("CommonProgramFiles(x86)", &m.common_files_x86),
+        ] {
+            // 32-bit Windows has one Program Files, and no name for the 64-bit one.
+            let usual = std::env::var(name).ok().or_else(|| match name {
+                "ProgramW6432" => std::env::var("ProgramFiles").ok(),
+                "CommonProgramW6432" => std::env::var("CommonProgramFiles").ok(),
+                _ => None,
+            });
+            let got = got.as_ref().map(|p| p.display().to_string());
+            assert_eq!(
+                got.map(|p| p.to_lowercase()),
+                usual.map(|p| p.to_lowercase()),
+                "{name}"
+            );
+        }
+        assert!(m.user.is_some());
+    }
+
     /// The app hands over every folder of its own: its program's, the change engine's, the
     /// places beside the data folder, and the data folder when it has one.
     #[test]
@@ -389,6 +932,82 @@ mod tests {
                 r"E:\fixtures\profile\Program Files (x86)"
             ]
         );
+    }
+
+    /// A link in a test profile that leads out of it isn't followed: the folder is left out, as an
+    /// account's own is.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_out_of_a_test_profile_is_left_out() {
+        use crate::win32::tests::junction;
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        let local = root.join(r"Users\tester\AppData\Local");
+        std::fs::create_dir_all(&local).unwrap();
+        junction(&local.join("Temp"), elsewhere.path());
+        let account = Account::of_test_profile(&root, protect(&root.join("Mister Cleaner")));
+        assert_eq!(account.left_out, ["Temp"]);
+        assert!(account.env.get("Temp").unwrap_or_default().is_empty());
+    }
+
+    /// With a test profile, no definition leads to a folder outside it: the machine's folders are
+    /// made up too, whatever Windows says of the real ones, and the registry is its list.
+    #[test]
+    fn a_test_profile_keeps_every_definition_inside_it() {
+        use mcl_cleaners::pattern::{Dialect, Glob, expand};
+        use mcl_cleaners::{Detect, Exclude, Rule};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = mcl_cleaners::real_path(tmp.path()).unwrap();
+        std::fs::write(root.join("registry.txt"), "HKCU\\Software\\Made Up\n").unwrap();
+        let own = protect(&root.join("Mister Cleaner"));
+        let account = Account::of_test_profile(&root, own);
+        assert!(!account.own);
+        assert_eq!(account.left_out, Vec::<&str>::new());
+        let key = |k: &str| account.registry.key_exists(&RegKey::parse(k).unwrap());
+        assert!(key(r"HKCU\Software\Made Up"));
+        assert!(!key(r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion"));
+
+        let text = root.display().to_string();
+        let mut names = text.split('\\');
+        let drive = names.next().unwrap().to_uppercase();
+        let names: Vec<Glob> = names.map(Glob::literal).collect();
+        let (mut inside, mut unusable) = (0, 0);
+        for item in &mcl_cleaners::definitions().items {
+            let mut paths: Vec<(&str, Dialect)> = Vec::new();
+            for d in &item.detect {
+                if let Detect::Path(p) = d {
+                    paths.push((p, Dialect::Winapp2));
+                }
+            }
+            for rule in &item.rules {
+                if let Rule::Files(f) = rule {
+                    paths.push((&f.folder, f.dialect));
+                }
+            }
+            for x in &item.excludes {
+                if let Exclude::Files { folder, .. } | Exclude::Tree { folder, .. } = x {
+                    paths.push((folder, Dialect::Winapp2));
+                }
+            }
+            for (path, dialect) in paths {
+                // A path that can't be used is never opened.
+                let Ok(patterns) = expand(path, &account.env, dialect) else {
+                    unusable += 1;
+                    continue;
+                };
+                for p in patterns {
+                    assert!(
+                        p.drive == drive && p.names.starts_with(&names),
+                        "{}: {path} leads to {p:?}",
+                        item.id
+                    );
+                    inside += 1;
+                }
+            }
+        }
+        println!("{inside} paths inside the test profile, {unusable} unusable");
+        assert!(inside > 5000 && unusable < 20, "{inside}, {unusable}");
     }
 
     #[test]

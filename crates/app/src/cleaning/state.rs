@@ -255,6 +255,7 @@ mod tests {
                 &std::env::temp_dir().join("Mister Cleaner tests, not made"),
             ),
             own: false,
+            left_out: Vec::new(),
         };
         Custom::new(fixture, Some(Arc::new(account)))
     }
