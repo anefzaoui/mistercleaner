@@ -1,6 +1,6 @@
 //! [`Win32System`] on this computer, without administrator rights: everything here happens in a
-//! test's own folder in the temporary folder and in a test's own key under
-//! `HKCU\Software\MisterCleanerTest`, both removed when the test ends. What needs an
+//! test's own folder in the temporary folder and in a test's own key,
+//! `HKCU\Software\MisterCleanerTest-<unique>`, both removed when the test ends. What needs an
 //! administrator (HKLM, owners given back, System32, restore points) runs in the test machines
 //! only: [`vm`].
 
@@ -34,16 +34,16 @@ fn unique() -> String {
     )
 }
 
-/// A test's own registry key, `HKCU\Software\MisterCleanerTest\<unique>` (not made yet), removed
+/// A test's own registry key, `HKCU\Software\MisterCleanerTest-<unique>` (not made yet), removed
 /// with all it holds when the test ends (link keys as links, by the system under test's own
-/// walk: `RegDeleteTreeW` would follow them).
+/// walk: `RegDeleteTreeW` would follow them). It has no parent that a test removes.
 struct TestKey(RegKey);
 
 impl TestKey {
     fn new() -> TestKey {
         TestKey(RegKey::new(
             RegRoot::CurrentUser,
-            &format!(r"Software\MisterCleanerTest\{}", unique()),
+            &format!(r"Software\MisterCleanerTest-{}", unique()),
         ))
     }
 }
@@ -63,12 +63,26 @@ impl Drop for TestKey {
                 }
             }
         }
-        // The shared parent, once no test uses it (another test's key keeps it).
-        let _ = sys.reg_delete_empty_key(&RegKey::new(
-            RegRoot::CurrentUser,
-            r"Software\MisterCleanerTest",
-        ));
     }
+}
+
+/// One test's cleaning up never takes away what another one is using: keys made and removed by
+/// several tests at once (a shared parent that the last one removes fails here with 1018, "marked
+/// for deletion", when another test is just making its key in it).
+#[test]
+fn test_keys_made_and_removed_at_once_dont_disturb_each_other() {
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..200 {
+                    let key = TestKey::new();
+                    Win32System::new()
+                        .reg_set_value(&key.0, "v", &value(4, &[1, 0, 0, 0]))
+                        .unwrap();
+                }
+            });
+        }
+    });
 }
 
 /// A value of `kind` holding `data`.
