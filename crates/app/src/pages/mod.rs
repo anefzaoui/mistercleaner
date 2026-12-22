@@ -12,7 +12,7 @@ mod custom;
 mod health;
 mod options;
 mod registry;
-#[cfg(any(debug_assertions, feature = "dev"))]
+#[cfg(any(test, debug_assertions, feature = "dev"))]
 mod storage_demo;
 pub(crate) mod sysinfo;
 mod tools;

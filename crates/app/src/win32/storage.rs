@@ -541,8 +541,10 @@ mod tests {
     use std::time::Duration;
 
     /// This PC's drives and volumes answer (read-only questions, no access asked for); nothing
-    /// of them is printed when a check fails.
+    /// of them is printed when a check fails. Run by hand, on a PC whose drives you can spare:
+    /// even a question can make a bad drive or enclosure reset.
     #[test]
+    #[ignore = "asks this PC's real drives"]
     fn this_pcs_drives_answer() {
         let mut r = Reader::new(StorageWin);
         let end = std::time::Instant::now() + Duration::from_secs(30);

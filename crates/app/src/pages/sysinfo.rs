@@ -123,6 +123,20 @@ impl Drop for Running {
 /// Makes the live values' reader, on the thread that uses it (its handles stay there).
 type MakeReader = fn() -> Box<dyn FnMut() -> Live>;
 
+/// Makes the Storage page's reader, when its page opens.
+type MakeStorage = fn() -> Box<dyn FnMut() -> mcl_sysinfo::storage::Snapshot>;
+
+/// This PC's drives; or, for a screenshot, a made-up PC's, and then no real drive is asked
+/// anything.
+fn storage_reader() -> Box<dyn FnMut() -> mcl_sysinfo::storage::Snapshot> {
+    #[cfg(any(debug_assertions, feature = "dev"))]
+    if super::storage_demo::asked_for() {
+        return Box::new(super::storage_demo::snapshot);
+    }
+    let mut r = readers::StorageReader::default();
+    Box::new(move || r.sample())
+}
+
 /// This PC's reader.
 fn live_reader() -> Box<dyn FnMut() -> Live> {
     #[cfg(windows)]
@@ -141,6 +155,7 @@ fn live_reader() -> Box<dyn FnMut() -> Live> {
 struct Sampler {
     shared: Arc<LiveShared>,
     make: MakeReader,
+    storage: MakeStorage,
 }
 
 impl Default for Sampler {
@@ -148,6 +163,7 @@ impl Default for Sampler {
         Sampler {
             shared: Arc::default(),
             make: live_reader,
+            storage: storage_reader,
         }
     }
 }
@@ -165,7 +181,7 @@ impl Sampler {
             return;
         }
         let running = Running(self.shared.clone());
-        let make = self.make;
+        let (make, make_storage) = (self.make, self.storage);
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("sysinfo-live".into())
@@ -176,7 +192,8 @@ impl Sampler {
                 let shared = running.0.clone();
                 // Caught as the crash reports know (caught.rs): logged, no report; `running`
                 // goes back to false either way, so the next frame starts a new reader.
-                let ended = crate::caught::catch(|| sample_while_seen(&shared, make, &ctx));
+                let ended =
+                    crate::caught::catch(|| sample_while_seen(&shared, make, make_storage, &ctx));
                 if let Err(payload) = ended {
                     let n = shared.failures.fetch_add(1, Ordering::AcqRel) + 1;
                     tracing::error!(
@@ -214,10 +231,15 @@ impl Sampler {
 }
 
 /// Samples about once a second, until System Info hasn't been drawn for [`STOP_AFTER`].
-fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context) {
+fn sample_while_seen(
+    shared: &LiveShared,
+    make: MakeReader,
+    make_storage: MakeStorage,
+    ctx: &egui::Context,
+) {
     let mut sample = make();
     // Kept while its page is on screen; a new visit reads everything again.
-    let mut storage: Option<readers::StorageReader> = None;
+    let mut storage = None;
     loop {
         let idle = shared
             .seen
@@ -229,8 +251,8 @@ fn sample_while_seen(shared: &LiveShared, make: MakeReader, ctx: &egui::Context)
         }
         let mut now = sample();
         now.storage = if shared.storage.load(Ordering::Acquire) {
-            let s = storage.get_or_insert_default().sample();
-            Some(Arc::new(s))
+            let sample = storage.get_or_insert_with(make_storage);
+            Some(Arc::new(sample()))
         } else {
             storage = None;
             None
@@ -623,10 +645,6 @@ impl State {
                     ),
                     "ram" => ram::page(ram_now.got(READ_LIMIT), live.as_ref()),
                     "motherboard" => board::page_of(board_now.got(READ_LIMIT)),
-                    #[cfg(any(debug_assertions, feature = "dev"))]
-                    "storage" if super::storage_demo::asked_for() => {
-                        storage_page::page(Got::Read(&super::storage_demo::snapshot()))
-                    }
                     "storage" => storage_page::page(storage_of(live.as_ref())),
                     other => summary::interim_page(other, &basics, cpu, live.as_ref()),
                 })
@@ -773,6 +791,11 @@ mod tests {
         })
     }
 
+    /// No test here asks this PC's drives anything.
+    fn made_up_drives() -> Box<dyn FnMut() -> mcl_sysinfo::storage::Snapshot> {
+        Box::new(crate::pages::storage_demo::snapshot)
+    }
+
     fn quiet() -> Box<dyn FnMut() -> Live> {
         Box::new(Live::default)
     }
@@ -784,6 +807,7 @@ mod tests {
         let s = Sampler {
             shared: Arc::default(),
             make: panics_once,
+            storage: made_up_drives,
         };
         let ctx = egui::Context::default();
         s.seen(&ctx);
@@ -811,6 +835,7 @@ mod tests {
         let s = Sampler {
             shared: Arc::default(),
             make: always,
+            storage: made_up_drives,
         };
         let ctx = egui::Context::default();
         for n in 1..=MAX_FAILURES {
@@ -860,6 +885,7 @@ mod tests {
             live: Sampler {
                 shared: Arc::default(),
                 make: quiet,
+                storage: made_up_drives,
             },
             ..State::default()
         };
@@ -914,6 +940,7 @@ mod tests {
             live: Sampler {
                 shared: Arc::default(),
                 make: quiet,
+                storage: made_up_drives,
             },
             ..State::default()
         };
