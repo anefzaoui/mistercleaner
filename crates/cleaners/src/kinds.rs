@@ -23,6 +23,22 @@
 //!   A sentence saying it goes doesn't make it cleaning. Never shown, never analyzed; the reason
 //!   is for whoever reads the file.
 //!
+//! One rule of a Winapp2 entry can be left out, so that its ordinary cleaning stays when only that
+//! rule reaches something the person made:
+//!
+//! ```text
+//! [winapp2]
+//! Fortnite = safe: Replays you haven't saved stay.
+//!   without FileKey2=%LocalAppData%\FortniteGame*\Saved\Demos|UnsavedReplay*.replay|REMOVESELF
+//! ```
+//!
+//! - `without <line>`: the entry's own line, word for word, below the entry; one for each rule.
+//!   Its sentence ends with what stays. [`sort`] alone acts on it, before anything else sees the
+//!   item: the rule is taken out and becomes something the item excludes, so that none of its
+//!   other rules can take the same files, folders or registry values either.
+//! - When that line isn't in the entry any more (its number or its text changed), the entry counts
+//!   as unread and isn't offered: never with another rule left out in its place.
+//!
 //! What nobody has sorted is never taken for safe: an option of a CleanerML file isn't offered
 //! (a test fails until it is sorted), and one of Winapp2's thousands of entries is a loss with a
 //! general sentence ([`Item::unread`]), or isn't offered when it may delete a way back
@@ -37,7 +53,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use crate::model::{FileRule, Item, Rule};
+use crate::model::{Exclude, FileRule, Item, Rule};
 use crate::pattern::Glob;
 use crate::sources::Source;
 
@@ -245,6 +261,8 @@ const OWN_FOLDERS: &[&str] = &[
 /// The sorting, read once: each item by id, and the lines that couldn't be read.
 struct Sorting {
     by_id: HashMap<String, Sorted>,
+    /// The lines of the rules to leave out, for the items that have any.
+    without: HashMap<String, Vec<&'static str>>,
     problems: Vec<String>,
 }
 
@@ -253,6 +271,7 @@ fn sorting() -> &'static Sorting {
     SORTING.get_or_init(|| {
         let mut all = Sorting {
             by_id: HashMap::new(),
+            without: HashMap::new(),
             problems: Vec::new(),
         };
         for (name, text) in FILES {
@@ -264,6 +283,8 @@ fn sorting() -> &'static Sorting {
 
 fn read(file: &str, text: &'static str, out: &mut Sorting) {
     let mut section = "";
+    // The offered item the last line sorted: a `without` line belongs to it.
+    let mut last: Option<String> = None;
     for (n, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -271,6 +292,14 @@ fn read(file: &str, text: &'static str, out: &mut Sorting) {
         }
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = name;
+            last = None;
+            continue;
+        }
+        if let Some(rule) = line.strip_prefix("without ") {
+            match &last {
+                Some(id) => out.without.entry(id.clone()).or_default().push(rule),
+                None => out.problems.push(format!("{file}:{}: {line}", n + 1)),
+            }
             continue;
         }
         let sorted = line
@@ -278,16 +307,17 @@ fn read(file: &str, text: &'static str, out: &mut Sorting) {
             .and_then(|(name, what)| Some((name, sorted(what)?)));
         match sorted {
             Some((name, sorted)) => {
-                if out
-                    .by_id
-                    .insert(format!("{section}/{name}"), sorted)
-                    .is_some()
-                {
+                let id = format!("{section}/{name}");
+                last = (sorted.kind != ItemKind::NotOffered).then(|| id.clone());
+                if out.by_id.insert(id, sorted).is_some() {
                     out.problems
                         .push(format!("{file}:{}: sorted twice: {name}", n + 1));
                 }
             }
-            None => out.problems.push(format!("{file}:{}: {line}", n + 1)),
+            None => {
+                last = None;
+                out.problems.push(format!("{file}:{}: {line}", n + 1));
+            }
         }
     }
 }
@@ -313,6 +343,11 @@ fn sorted(what: &'static str) -> Option<Sorted> {
 /// page's own items without one) is sorted; none: nobody has.
 pub fn lookup(id: &str) -> Option<Sorted> {
     sorting().by_id.get(id).copied()
+}
+
+/// The lines of the rules left out of item `id`, as its definition writes them.
+pub fn left_out(id: &str) -> &'static [&'static str] {
+    sorting().without.get(id).map_or(&[], Vec::as_slice)
 }
 
 /// Every sorted id.
@@ -476,9 +511,43 @@ fn in_an_own_folder(rule: &FileRule) -> bool {
     }
 }
 
+/// Takes the rules read from `lines` out of `item` and has it exclude what each would delete.
+/// `false`, and the item as it was, when a line isn't there, can't be excluded, or was the last.
+fn leave_out(item: &mut Item, lines: &[&str]) -> bool {
+    let mut left = item.clone();
+    for line in lines {
+        let Some(at) = left.lines.iter().position(|l| l == line) else {
+            return false;
+        };
+        left.lines.remove(at);
+        left.excludes.push(match left.rules.remove(at) {
+            Rule::Files(FileRule {
+                folder,
+                names,
+                recurse,
+                ..
+            }) => {
+                if recurse {
+                    Exclude::Tree { folder, names }
+                } else {
+                    Exclude::Files { folder, names }
+                }
+            }
+            Rule::Registry { key, value } => Exclude::Registry { key, value },
+            Rule::InFile { .. } => return false,
+        });
+    }
+    if left.rules.is_empty() {
+        return false;
+    }
+    *item = left;
+    true
+}
+
 /// Sorts `items`: gives each its kind and, where something is lost, our sentence as its warning
 /// (in place of the definition's own). Returns the offered ones and the others apart, so that
-/// nothing that looks an item up among the offered can reach one that isn't.
+/// nothing that looks an item up among the offered can reach one that isn't. The rules to leave out
+/// of an item go here, once: whoever gets the item gets it without them.
 pub(crate) fn sort(items: Vec<Item>) -> (Vec<Item>, Vec<Item>) {
     items
         .into_iter()
@@ -487,7 +556,12 @@ pub(crate) fn sort(items: Vec<Item>) -> (Vec<Item>, Vec<Item>) {
             item.kind = sorted.kind;
             item.min_age = sorted.min_age;
             item.unread = lookup(&item.id).is_none();
-            item.warning = match sorted.kind {
+            let without = left_out(&item.id);
+            if !without.is_empty() && !leave_out(&mut item, without) {
+                item.kind = ItemKind::NotOffered;
+                item.unread = true;
+            }
+            item.warning = match item.kind {
                 ItemKind::NotOffered => item.warning,
                 _ => (!sorted.why.is_empty()).then(|| sorted.why.to_string()),
             };
@@ -504,6 +578,7 @@ mod tests {
     fn a_line_that_cannot_be_read_or_sorts_twice_is_a_problem() {
         let mut out = Sorting {
             by_id: HashMap::new(),
+            without: HashMap::new(),
             problems: Vec::new(),
         };
         read(
@@ -669,5 +744,110 @@ mod tests {
         ] {
             assert_eq!(kind(other), ItemKind::Loses, "{other}");
         }
+    }
+
+    const LINES: [&str; 4] = [
+        r"FileKey1=%AppData%\A|*|RECURSE",
+        r"FileKey2=%AppData%\A\Shots|*.png",
+        r"FileKey3=%AppData%\A\Saves|*|REMOVESELF",
+        r"RegKey1=HKCU\Software\A\Lists|Best",
+    ];
+
+    fn entry(name: &str, lines: &[&str]) -> Item {
+        let ini = format!("[{name} *]\n{}\n", lines.join("\n"));
+        crate::winapp2::parse("x.ini", &ini).items.remove(0)
+    }
+
+    #[test]
+    fn a_rule_left_out_is_read_below_its_entry_only() {
+        let mut out = Sorting {
+            by_id: HashMap::new(),
+            without: HashMap::new(),
+            problems: Vec::new(),
+        };
+        read(
+            "x.txt",
+            "[winapp2]\n  without FileKey1=a\nA = safe: B stays.\n  without FileKey2=b|c = d\n  \
+             without RegKey1=e\nB = not offered: b.\n  without FileKey3=f\n[c]\n  without FileKey4=g\n",
+            &mut out,
+        );
+        assert_eq!(out.without["winapp2/A"], ["FileKey2=b|c = d", "RegKey1=e"]);
+        assert_eq!(out.without.len(), 1);
+        assert_eq!(
+            out.problems,
+            [
+                "x.txt:2: without FileKey1=a",
+                "x.txt:7: without FileKey3=f",
+                "x.txt:9: without FileKey4=g"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_left_out_becomes_what_the_item_excludes() {
+        let mut item = entry("A", &LINES);
+        assert!(leave_out(&mut item, &[LINES[3], LINES[1], LINES[2]]));
+        assert_eq!(item.lines, [LINES[0]]);
+        assert_eq!(item.rules, entry("A", &LINES[..1]).rules);
+        assert_eq!(
+            item.excludes,
+            [
+                Exclude::Registry {
+                    key: crate::RegKey::parse(r"HKCU\Software\A\Lists").unwrap(),
+                    value: Some("Best".into())
+                },
+                Exclude::Files {
+                    folder: r"%AppData%\A\Shots".into(),
+                    names: vec!["*.png".into()]
+                },
+                Exclude::Tree {
+                    folder: r"%AppData%\A\Saves".into(),
+                    names: vec![]
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_rule_that_is_not_there_word_for_word_leaves_the_item_alone() {
+        for (lines, without) in [
+            // Renumbered: the same rule has another number, and its number another rule.
+            (
+                vec![LINES[0], r"FileKey2=%AppData%\A\Saves|*|REMOVESELF"],
+                vec![LINES[2]],
+            ),
+            // Its text changed.
+            (
+                vec![LINES[0], r"FileKey2=%AppData%\A\Shots|*.jpg"],
+                vec![LINES[1]],
+            ),
+            // One of two is there.
+            (vec![LINES[0], LINES[1]], vec![LINES[1], LINES[2]]),
+            // Nothing would be left.
+            (vec![LINES[1]], vec![LINES[1]]),
+        ] {
+            let mut item = entry("A", &lines);
+            let before = item.clone();
+            assert!(!leave_out(&mut item, &without), "{without:?}");
+            assert_eq!(item.rules, before.rules);
+            assert_eq!(item.excludes, before.excludes);
+        }
+    }
+
+    /// Also in a running app, where no fingerprint is looked at.
+    #[test]
+    fn an_entry_whose_left_out_rule_moved_is_not_offered() {
+        let without = left_out("winapp2/Fortnite");
+        assert_eq!(without.len(), 1);
+        let other = r"FileKey1=%LocalAppData%\FortniteGame\Saved\Logs|*";
+        let (offered, not) = sort(vec![entry("Fortnite", &[other, without[0]])]);
+        assert!(not.is_empty());
+        assert_eq!(offered[0].lines, [other]);
+        assert!(!offered[0].unread);
+        let moved = without[0].replace("FileKey2", "FileKey3");
+        let (offered, not) = sort(vec![entry("Fortnite", &[other, &moved])]);
+        assert!(offered.is_empty());
+        assert!(not[0].unread);
+        assert_eq!(not[0].kind, ItemKind::NotOffered);
     }
 }
