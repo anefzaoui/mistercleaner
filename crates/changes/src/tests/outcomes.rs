@@ -198,3 +198,25 @@ fn a_holding_area_that_takes_nothing_stops_the_clean() {
         assert!(exists(&env, &p(r"D:\Junk\3.tmp")), "{what}");
     }
 }
+
+/// A folder to remove once empty that can't go, or isn't empty, is left the same way.
+#[test]
+fn a_folder_that_cant_go_is_left() {
+    let env = Env::new();
+    for d in ["full", "held", "free"] {
+        env.fake.put_dir(&p(&format!(r"D:\Junk\{d}")));
+    }
+    env.fake.put_file(&p(r"D:\Junk\full\new.txt"), 1);
+    let mut engine = env.open();
+    env.fake
+        .fail(Op::Move, 0, SysError::new(ErrorKind::InUse, "in use"));
+    let report = run(
+        &mut engine,
+        ["full", "held", "free"]
+            .map(|d| Change::remove_empty_folder(p(&format!(r"D:\Junk\{d}"))))
+            .to_vec(),
+    );
+    assert_eq!(report.outcome, Outcome::Complete);
+    assert_eq!(report.left, vec![(1, Left::NotEmpty), (2, Left::InUse)]);
+    assert_eq!(report.done, vec![3]);
+}
