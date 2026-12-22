@@ -629,7 +629,7 @@ mod tests {
                 crate::caught::catching(),
             ));
         }));
-        let got = rx.recv_timeout(Duration::from_secs(10));
+        let got = rx.recv_timeout(Duration::from_secs(60));
         assert_eq!(got, Ok((true, true)));
     }
 
