@@ -3370,25 +3370,7 @@ VirtualDubMod
 VirtualFDD
 Visual Watermark
 Vit Registry Fix
-Vivaldi Autofill Data & Search Engine Preferences
-Vivaldi Autoplay Preferences
-Vivaldi Bookmark Backups
-Vivaldi Bookmark Favicons
-Vivaldi Caches
-Vivaldi DRM Data
-Vivaldi Default App Handlers
-Vivaldi Download History
-Vivaldi Extension Cookies
-Vivaldi Pinned Tabs
-Vivaldi Privacy Sandbox
-Vivaldi Progressive Web Apps
-Vivaldi Saved Usernames & Passwords
-Vivaldi Security & Threat Detection
-Vivaldi Shopping Insights
 Vivaldi Storage Quota Manager
-Vivaldi Sync Data
-Vivaldi Telemetry
-Vivaldi Web Browsing History
 Vizzed Retro Game Room
 Vodafone
 VoiCenter

@@ -629,7 +629,25 @@ a83a58c221691186 winapp2/Ubisoft Connect Installers
 0e1e135c6f5137bf winapp2/Universal Windows Platform
 5b6880922bf0eeed winapp2/VSO Downloader
 11c0cdb3b70af97b winapp2/Venis IX
+9275430e062ef6b8 winapp2/Vivaldi Autofill Data & Search Engine Preferences
+c54f5e2c146248b1 winapp2/Vivaldi Autoplay Preferences
+e1e35f40aa8cb554 winapp2/Vivaldi Bookmark Backups
+b65c0968bba6c659 winapp2/Vivaldi Bookmark Favicons
+44fa9177f33d3b2d winapp2/Vivaldi Caches
+d0616c044801a34f winapp2/Vivaldi DRM Data
+4c7b79e1eab5648e winapp2/Vivaldi Default App Handlers
+80c2551e1ae9dadc winapp2/Vivaldi Download History
+de47119d2a4f0062 winapp2/Vivaldi Extension Cookies
+2d7605438f490c48 winapp2/Vivaldi Pinned Tabs
+7285d4af2bfc11e9 winapp2/Vivaldi Privacy Sandbox
+0809193119c988db winapp2/Vivaldi Progressive Web Apps
+8a929dc616d027fd winapp2/Vivaldi Saved Usernames & Passwords
+4cbb92744f660f8f winapp2/Vivaldi Security & Threat Detection
+ce2544ebba3bcbc8 winapp2/Vivaldi Shopping Insights
+f43da16f2d485ed3 winapp2/Vivaldi Sync Data
+e1d91239fc1cd388 winapp2/Vivaldi Telemetry
 054a4bb02426fc66 winapp2/Vivaldi Web Browsing Cookies
+72c6e1f5f4bba0bf winapp2/Vivaldi Web Browsing History
 d0c88fa45fef001f winapp2/Vivaldi Web Browsing Session
 93f846f02d31a22c winapp2/Vivaldi Web Storage
 4486244e082f9925 winapp2/Waterfox Telemetry
