@@ -270,6 +270,34 @@ fn a_point_that_is_not_to_be_removed_is_stayed_for() {
     }
 }
 
+/// Only a Cancel removes a point. With every older one still there after the settling time, all else
+/// that keeps a point is out of the way: one nobody cancelled stays all the same, at the first look.
+#[test]
+fn a_point_nobody_cancelled_stays_with_every_older_one_there() {
+    let mut points = older();
+    points.push((8, TEXT.to_owned()));
+    let mut looks = 0;
+    let got = finish(
+        8,
+        TEXT,
+        &Older {
+            before: None,
+            seen: Some(vec![6, 7]),
+        },
+        || {
+            looks += 1;
+            Ok(points.clone())
+        },
+        |n| panic!("removed {n}"),
+        Looks {
+            wait: LONG,
+            settle: Duration::ZERO,
+        },
+        || {},
+    );
+    assert_eq!((got, looks), (Helper::Listed(8), 1));
+}
+
 /// Windows may delete the oldest point to make room for the new one. Then the new one stays:
 /// removing it too would leave the person with less than before the Cancel, or with nothing.
 #[test]
