@@ -79,3 +79,29 @@ fn a_file_still_written_is_not_swept() {
     assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
 }
 
+/// A dump that can't get its name is no dump: said, and nothing is left of it.
+#[test]
+fn a_dump_that_cant_be_placed_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    for (by, why) in [
+        (NONE, "not marked, by the test"),
+        (
+            ByHandle {
+                going: |file, going| {
+                    if going {
+                        (NONE.going)(file, true)
+                    } else {
+                        Ok(())
+                    }
+                },
+                ..NONE
+            },
+            "not renamed, by the test",
+        ),
+    ] {
+        let (file, staged) = stage(dir.path(), NAME, by).unwrap();
+        let e = place(file, &staged, by).unwrap_err();
+        assert_eq!(e.to_string(), why);
+        assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
+    }
+}
