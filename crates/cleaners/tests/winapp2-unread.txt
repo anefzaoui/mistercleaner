@@ -2964,16 +2964,6 @@ Thorium Sync Data
 Thorium Telemetry
 Thorium Web Browsing History
 ThumbsPlus
-Thunderbird Autocomplete History
-Thunderbird Autofill Data
-Thunderbird Bookmark Backups
-Thunderbird Bookmark Favicons
-Thunderbird Caches
-Thunderbird Privacy Sandbox
-Thunderbird Saved Usernames & Passwords
-Thunderbird Synced Tabs
-Thunderbird Web Browsing Session Backups
-Thunderbird Website Permissions
 TightVNC
 TikiOne Steam Cleaner
 Time Adjuster

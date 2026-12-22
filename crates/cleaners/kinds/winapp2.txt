@@ -729,3 +729,16 @@ TeamViewer = loses: The record of who connected to this PC goes, and of the PCs 
 VoipBuster = loses: VoipBuster's logs go; they may hold the calls you made.
 WhatsApp = loses: If the program crashed, its newest changes may be lost; otherwise only caches and logs go.
 WinHTTrack = loses: WinHTTrack forgets the projects you opened last.
+
+# Thunderbird, by what each folder and file of its profile is.
+[winapp2]
+Thunderbird Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Thunderbird Synced Tabs = safe: Tabs of your other devices show again after the next sync.
+Thunderbird Autocomplete History = loses: What you typed in forms and searches is no longer suggested.
+Thunderbird Autofill Data = loses: Addresses and cards saved for filling in forms go.
+Thunderbird Caches = loses: Besides caches, certificates you added go, also those for signing and encrypting mail.
+Thunderbird Privacy Sandbox = loses: Websites you sign in to with another account may ask which one to use again.
+Thunderbird Website Permissions = loses: The zoom you chose goes, and so do the senders whose pictures you allowed.
+Thunderbird Bookmark Backups = not offered: the copies of the bookmarks Thunderbird makes to restore them.
+Thunderbird Saved Usernames & Passwords = not offered: the keys that open encrypted mail, kept in the same file as the passwords.
+Thunderbird Web Browsing Session Backups = not offered: the copies Thunderbird brings back your tabs from after a crash.

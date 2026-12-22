@@ -837,10 +837,20 @@ df321a95db8c347b winapp2/Telerik Fiddler Everywhere
 adb27ab207905d4e winapp2/Thorium Web Browsing Cookies
 1485415b75a22a15 winapp2/Thorium Web Browsing Session
 280c060bee73c783 winapp2/Thorium Web Storage
+cb254b3a072a0673 winapp2/Thunderbird Autocomplete History
+f65c94ca31c8459d winapp2/Thunderbird Autofill Data
+ca1a8e221bfa9024 winapp2/Thunderbird Bookmark Backups
+b77248beca47667d winapp2/Thunderbird Bookmark Favicons
+202f8f40ffd8fab3 winapp2/Thunderbird Caches
+1369f9baeb918da5 winapp2/Thunderbird Privacy Sandbox
+79f028a6f6579e91 winapp2/Thunderbird Saved Usernames & Passwords
+95fd8e9fe5a3e465 winapp2/Thunderbird Synced Tabs
 dbb998283904ac45 winapp2/Thunderbird Telemetry
 b32bc7696f40eebe winapp2/Thunderbird Web Browsing Cookies
 5f87ef5d05ac4399 winapp2/Thunderbird Web Browsing Session
+71994dca3b548f5a winapp2/Thunderbird Web Browsing Session Backups
 3afefe790b4d075f winapp2/Thunderbird Web Storage
+86c4f7fd1a4b51b2 winapp2/Thunderbird Website Permissions
 baef5fdae4644e91 winapp2/Trillian
 52c7f0b9a68a7b0b winapp2/Twitch
 7f259dc0f75fbe49 winapp2/UC Web Browsing Cookies
