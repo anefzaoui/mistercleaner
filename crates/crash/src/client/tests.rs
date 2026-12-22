@@ -329,10 +329,11 @@ fn a_listener_that_is_not_the_monitor_is_told_nothing() {
 }
 
 /// A monitor that ends while the app runs is noticed, by its standard output closing: crash reports
-/// are off from then on, and the log says so. After a normal close its end is expected.
+/// are off from then on, and the log says so. After a normal close, or while Windows ends the session,
+/// its end is expected.
 #[test]
 fn a_monitor_that_ends_while_the_app_runs_is_noticed() {
-    for closing in [false, true] {
+    for expected in [None, Some("closed"), Some("session ending")] {
         let reporter = reporter(None);
         let (out, said) = std::io::pipe().unwrap();
         Reporter::listen_for_port(&reporter, out);
@@ -347,17 +348,20 @@ fn a_monitor_that_ends_while_the_app_runs_is_noticed() {
         assert!(!reporter.connect_until(tries.started + CONNECT_FOR, &mut tries));
         assert!(reporter.connected());
         assert!(!reporter.off(), "a monitor that runs is taken for gone");
-        if closing {
-            reporter.clean();
+        // Asked directly: no wait could show that nothing comes later.
+        match expected {
+            Some("closed") => reporter.clean(),
+            Some(_) => reporter.ending(true),
+            None => {}
+        }
+        if let Some(why) = expected {
+            reporter.monitor_ended();
+            assert!(!reporter.off(), "{why}: taken for a failure");
         }
         let app = Arc::downgrade(&reporter);
         // The monitor's process ends: Windows closes its standard output.
         drop(said);
-        if closing {
-            // Nothing to wait for: `off` would be set in the time the other case takes.
-            std::thread::sleep(Duration::from_millis(300));
-            assert!(!reporter.off(), "a normal close is taken for a failure");
-        } else {
+        if expected.is_none() {
             wait_until("a monitor gone isn't noticed", || reporter.off());
         }
         // The thread that waits for it doesn't keep the app's side alive.
