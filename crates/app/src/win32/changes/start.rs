@@ -1,12 +1,12 @@
 //! How the restore point helper is started, and who may end it.
 //!
-//! Windows lets a normal program of the same account end an elevated process (seen in a test
-//! machine). A helper ended while Windows makes a restore point can cost that point and the oldest
-//! one, and no code of its own can prevent that. So an elevated app starts it with a rule on its
-//! process and first thread: only administrators and the system have any right to them. Windows
-//! sets it as it makes them, so there is no moment without it; the app works through the handle it
-//! gets, which the rule doesn't limit. Nothing else relies on the rule: a helper that is ended all
-//! the same is an ordinary end for the app.
+//! Windows may let a normal program of the same sign-in end an elevated process: its own access
+//! rule for one gives them that right. A helper ended while Windows makes a restore point can cost
+//! that point and the oldest one, and no code of its own can prevent that. So an elevated app
+//! starts it with a rule on its process and first thread: only administrators and the system have
+//! any right to them. Windows sets it as it makes them, so there is no moment without it; the app
+//! works through the handle it gets, which the rule doesn't limit. Nothing else relies on the
+//! rule: a helper that is ended all the same is an ordinary end for the app.
 //!
 //! An app that isn't elevated starts the helper as any program would: it has no more rights than
 //! the programs around it.

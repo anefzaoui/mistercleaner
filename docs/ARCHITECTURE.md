@@ -428,7 +428,9 @@ Windows finishes the point's snapshot for the process that asked, after it was e
 if that process is gone; it may have deleted the oldest point to make room by then. So the helper
 stays until the app says that the point is listed. When the app is closed or crashes, waits no
 longer for an answer, or can't read the list, the helper isn't ended: it looks at the list itself,
-stays until the point is there, and leaves it, as nobody cancelled it. A point is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
+stays until the point is there, and leaves it, as nobody cancelled it. A shutdown, a sign-out or a
+power cut while Windows works can still cost the point and the older one it made room with: no
+program can fully prevent that. A point is reported only when System Restore's own list (WMI, through `win32.rs`'s one helper, `wmi`) has a new one with its description;
 Windows' one-a-day limit is reported as skipped, and a point not listed in ten minutes as
 not listed in time, with its number, never as made. A read of the list that times out meanwhile
 counts as not listed yet; any other error ends the wait. The list is read once before the point is
@@ -460,8 +462,8 @@ the helper too, or try again later; it must not end it, as Windows would drop th
 The helper's own end isn't sooner for the same reason: the half made point may have cost the last
 older one.
 
-Nor may another program end it: Windows lets a normal program of the same account end an elevated
-process. So an elevated app starts the helper with a rule on its process and first thread
+Nor should another program end it: Windows may let a normal program of the same sign-in end an
+elevated process. So an elevated app starts the helper with a rule on its process and first thread
 (`win32/changes/start.rs`): only administrators and the system have any right to them, from the
 first moment. Nothing else relies on that rule.
 
