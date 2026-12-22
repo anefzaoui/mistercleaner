@@ -2293,8 +2293,9 @@ mod wmi {
             0x8004_100E | 0x8004_1010 | 0x8004_1002 | 0x8004_100C => WmiError::Missing,
             // Access denied (WMI's own, and Windows').
             0x8004_1003 | 0x8007_0005 => WmiError::Denied,
-            // Timed out (WMI's own, and Windows' wait).
-            0x8004_3001 | 0x8007_0102 => WmiError::TimedOut,
+            // Timed out (WMI's own, Windows' wait, and a call COM gave up on: what connecting
+            // with a limit answers when WMI's service doesn't, after a minute on Windows 11).
+            0x8004_3001 | 0x8007_0102 | 0x8001_0002 => WmiError::TimedOut,
             _ => WmiError::Failed(code),
         }
     }
@@ -7907,6 +7908,7 @@ mod tests {
         assert_eq!(wmi::error(0x8004_1003_u32 as i32), WmiError::Denied);
         assert_eq!(wmi::error(0x8007_0005_u32 as i32), WmiError::Denied);
         assert_eq!(wmi::error(0x8004_3001_u32 as i32), WmiError::TimedOut);
+        assert_eq!(wmi::error(0x8001_0002_u32 as i32), WmiError::TimedOut);
         assert_eq!(
             wmi::error(0x8004_1017_u32 as i32),
             WmiError::Failed(0x8004_1017_u32 as i32)
