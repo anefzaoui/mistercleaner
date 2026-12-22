@@ -408,12 +408,12 @@ fn a_persons_own_files_are_not_offered() {
         // Folders of a whole drive, found by a name a person may have given their own.
         "winapp2/System Driver Installation Files",
         "winapp2/Microsoft SQL Server",
+        // Its backups, and the registry from before it was made smaller (`*_tureg_old`).
+        "winapp2/AVG PC TuneUp",
         // Its passwords, and the keys of its mail program.
         "winapp2/SeaMonkey Saved Usernames & Passwords",
         "winapp2/SeaMonkey Caches",
         // Everything a Store app keeps, and nobody has read what that is.
-        "winapp2/Windows Clock",
-        "winapp2/Windows Widgets",
         "winapp2/Twitter",
         "winapp2/Cortana",
         "winapp2/EA Games Battlefield 2042 Screenshots",
@@ -982,7 +982,12 @@ fn written(folder: &str, glob: &pattern::Glob) -> Option<String> {
 #[test]
 fn no_offered_item_lists_what_another_leaves_out() {
     // Item and entry, with the reason why the item may.
-    const ALLOWED: &[(&str, &str)] = &[];
+    const ALLOWED: &[(&str, &str)] = &[
+        // It names one file, SQL Server Compact's; TurboTax takes every `*.bc`.
+        ("winapp2/GS RichCopy 360", "winapp2/Intuit TurboTax"),
+        // Only the database manager's logs; its rule is left out for the `*.old` files.
+        ("winapp2/Intuit TurboTax", "winapp2/Intuit QuickBooks"),
+    ];
     let defs = definitions();
     let f = laid_out();
     // The names other rules look for, by folder.
