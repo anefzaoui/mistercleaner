@@ -2536,15 +2536,15 @@ const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(20 * 6
 const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 60);
 
 /// How long the older points have to be still there beside a cancelled one before it is removed:
-/// Windows deleted the oldest to make room up to three and a half seconds after it had made the new
-/// one (test machines).
-const SETTLED: std::time::Duration = std::time::Duration::from_secs(10);
+/// Windows deleted the oldest to make room up to six seconds after it had made the new one (test
+/// machines); the rest is room for slower ones.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long a helper has left once it was told to give its point up, or let go, or the app is
 /// gone: for Windows to finish the point (two and a half minutes at most in the slowest test
 /// machine), then to find and remove it. Then it ends whatever Windows does: Windows drops a point
 /// that isn't whole.
-const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(11 * 60);
 
 // Finding the point, the last read of the list included, leaves Windows four minutes to finish it.
 const _: () = assert!(
