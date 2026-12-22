@@ -16,6 +16,9 @@ pub mod changes;
 /// own (`win32/own.rs`).
 pub mod own;
 
+/// A plain message box, for when there is no window (#99), in a file of its own too.
+pub mod message;
+
 /// What System Info's Network page asks Windows (#77), in a file of its own too.
 pub mod network;
 /// What System Info's Storage page asks Windows (#77), in a file of its own too.

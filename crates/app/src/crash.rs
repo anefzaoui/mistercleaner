@@ -158,8 +158,8 @@ fn panic_of(info: &std::panic::PanicHookInfo<'_>) -> Panic {
     }
 }
 
-/// The panic hook: a panic Mister Cleaner catches itself (caught.rs) goes to `caught`, logged
-/// only; any other to `record` ([`report_panic`]: the monitor writes its dump). Then the panic
+/// The panic hook: a panic Mister Cleaner catches itself (caught.rs), or tells the person about
+/// (nowindow.rs: the graphics driver's, before the window is up), goes to `caught`, logged only; any other to `record` ([`report_panic`]: the monitor writes its dump). Then the panic
 /// goes on: on the window thread it ends Mister Cleaner, on another it ends that thread. Rust's
 /// own hook isn't called: it writes to a console Mister Cleaner doesn't have, and with
 /// `RUST_BACKTRACE` set it would resolve a backtrace (see [`panic_of`]). While the hook runs on
@@ -168,7 +168,7 @@ fn hook(record: fn(Panic), caught: fn(Panic)) -> Hook {
     Box::new(move |info| {
         let _paused = HookRuns::enter();
         let p = panic_of(info);
-        if crate::caught::catching() {
+        if crate::caught::catching() || crate::nowindow::says(&p.message) {
             caught(p);
         } else {
             record(p);

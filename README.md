@@ -168,8 +168,8 @@ licence is adapted, and it is credited.
   - 🔄 a signed update check and download: the check runs from the bottom bar's link, and the verified download is built; the window and applying the update come next ([#17](https://github.com/anefzaoui/mistercleaner/issues/17))
 - 📋 Translations: every visible text through one catalogue ([#45](https://github.com/anefzaoui/mistercleaner/issues/45)).
 - ✅ One build for Windows 7 SP1 to 11, 64-bit and 32-bit
-  ([#91](https://github.com/anefzaoui/mistercleaner/issues/91)); a PC without OpenGL 2.0 gets no window
-  yet ([#99](https://github.com/anefzaoui/mistercleaner/issues/99)).
+  ([#91](https://github.com/anefzaoui/mistercleaner/issues/91)); a PC without OpenGL 2.0 gets a message
+  that says what to do, not the window yet ([#99](https://github.com/anefzaoui/mistercleaner/issues/99)).
 - 📋 An installer and zips, signed releases
   ([#44](https://github.com/anefzaoui/mistercleaner/issues/44)).
 
