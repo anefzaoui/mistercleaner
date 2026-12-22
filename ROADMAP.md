@@ -26,10 +26,10 @@ changelog says.
     - ✅ System Info's tables sort by the same headers and the same sort: sizes, speeds, dates and places by value, missing facts last, the selection and Copy following the rows, live values keeping the sort; their headers and rows for screen readers ([#111](https://github.com/anefzaoui/mistercleaner/issues/111))
     - 📋 System Info's tables on the list's row selection and scrolling
 - 🔄 System Info: one design with the rest of the app, every detail Windows gives without a driver, everything selectable and copyable ([#77](https://github.com/anefzaoui/mistercleaner/issues/77))
-  - 🔄 The new design on Summary and CPU: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (shown for review; the other categories next)
+  - 🔄 The new design on Summary, Operating System, CPU, RAM and Motherboard: foldable sections, chips, tables, hover explanations, copy buttons, selection, Ctrl+A, a context menu, identifying details hidden from copies (the other categories next)
   - 🔄 Every item it lists shows its own icon, through the shared icon layer ([#87](https://github.com/anefzaoui/mistercleaner/issues/87)): the Summary's adapters, drives and drive letters and the processor so far
   - 🔄 Every item shows its values, read again each second while the page is open: drives' free space, memory in use and committed, the cores' clocks and loads, the graphics adapters' load, memory and temperature, connections' speeds and rates, the battery's charge, the time since start (Summary, CPU, Operating System and RAM so far)
-  - 🔄 Operating System, RAM and Motherboard with every detail: edition, build, activation, Secure Boot, TPM, BitLocker, virtualization-based security, languages, runtimes, page files and updates; memory use, slots, channels and each module; the board, firmware, chipset, PCI devices with their own icons, slots and ports (shown for review)
+  - 🔄 Operating System, RAM and Motherboard with every detail: edition, build, activation, Secure Boot, TPM, BitLocker, virtualization-based security, languages, runtimes, page files and updates; memory use, slots, channels and each module; the board, firmware, chipset, PCI devices with their own icons, slots and ports
     - ✅ Their readers in `mcl-sysinfo`, each field saying why when a Windows or a firmware lacks it, tested on random and damaged input
     - ✅ Windows' side in `win32.rs`: the registry in both views, the firmware's tables, SetupAPI's PCI devices, WMI through one helper with a time limit, all in DLLs Windows 7 has
     - ✅ Read once per visit, off the window's thread, saying "reading...", failed or too slow until they arrive
@@ -37,21 +37,23 @@ changelog says.
     - ✅ Review follow-ups: built-in devices and BitLocker's drives with their icons, a time limit on WMI's method calls and a stuck read read anew on the next visit, a company's time server hidden with the identifying details, update dates written like the rest of the page, a bar for the memory slots in use
     - ✅ Operating System with all Windows says about itself: the activation's time left, an evaluation's end, a KMS client's server and renewals, a key in the firmware (never read), the HAL, the antivirus, Defender, the firewall per profile, SmartScreen, Windows Update's last check and install, the servicing stack, display and input languages, code pages and region, DirectX, WSL and its distributions, Hyper-V, the Android subsystem, hibernation, the power plan, crash dumps and System Restore
     - ✅ Its review follow-ups: the region, keyboard layouts, languages, locales and the time zone's cities hidden together with the identifying details (each list's count left), each antivirus with its program's own icon, Windows Update read on its own so the other facts don't wait, ages counting on while the page is open, the firewall's service shown and settings set nowhere said as such, hibernation as the power manager has it, the keyboard layouts in one row, the Android subsystem found by its family's key
+    - 🔄 More review follow-ups: a reduced hibernation file told apart from hibernation, a slow answer kept when the user comes back before it, a read that hangs never piling up threads, a test that only its own reader asks Windows Update ([#121](https://github.com/anefzaoui/mistercleaner/issues/121))
 - 🔄 Foundations from Mister Download Manager: crash watcher and reports, settings, translations, signed updates ([#5](https://github.com/anefzaoui/mistercleaner/issues/5))
-  - ✅ Version source, data folder, single instance and /show, /exit (crates only; wiring next) ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
-  - ✅ The log: rotated, on its own thread, every account's folder hidden (crate only; wiring next) ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
+  - ✅ Version source, data folder, single instance and /show, /exit ([#7](https://github.com/anefzaoui/mistercleaner/issues/7))
+  - ✅ The log: rotated, on its own thread, every account's folder hidden ([#8](https://github.com/anefzaoui/mistercleaner/issues/8))
     - ✅ Its full-queue test no longer depends on when the log's thread starts; a second test pins each count of dropped lines to the gap they left ([#105](https://github.com/anefzaoui/mistercleaner/issues/105))
   - 🔄 Settings store: backups, damaged files set aside, migrations, written on its own thread (crate; Options binding next) ([#16](https://github.com/anefzaoui/mistercleaner/issues/16))
     - ✅ Its settling test waits for the writer thread instead of the file, which shows a change before the write is counted; a second test pins that order ([#123](https://github.com/anefzaoui/mistercleaner/issues/123))
   - 📋 Never clean Mister Cleaner's own files; sweep the staging files a killed write leaves, at start ([#48](https://github.com/anefzaoui/mistercleaner/issues/48))
   - 📋 Settings: a newer version's file, or one a migration damaged, never falls back to the defaults ([#49](https://github.com/anefzaoui/mistercleaner/issues/49))
-  - 🔄 Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden (crate; app side next) ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
+  - ✅ Crash watcher, dumps and reports: the monitor process, minidumps written from outside, the report with its signature and freeze verdict, every account's folder hidden, and the app's side ([#15](https://github.com/anefzaoui/mistercleaner/issues/15))
     - ✅ The app and its monitor prove themselves to each other; dumps of the app only; crash files never replace a file or go through a junction
     - ✅ The rule on unsafe code names its one exception: test programs that crash or attach on purpose (`crashy`), per function, each with its reason
     - ✅ Wired into the app: the monitor started beside the running copy, panics and freezes caught, and the next start offers the report (read, copy, open the folder, or report it on GitHub through a pre-filled issue; nothing is sent by itself)
     - ✅ A test's dump of the app is written of a process of its own, never of the test program: dumping it stopped the tests beside it, and a log test ran out of time ([#94](https://github.com/anefzaoui/mistercleaner/issues/94))
     - ✅ A dump that failed because the app loaded or unloaded a DLL while it was written is tried again, a few times at most, each failed try logged; the test that lost one now and then says why when it fails ([#100](https://github.com/anefzaoui/mistercleaner/issues/100))
     - ✅ The report window's Open folder and Report on GitHub: a failure of the desktop's shell is turned into plain text inside its COM scope, so it can no longer crash the app ([#108](https://github.com/anefzaoui/mistercleaner/issues/108))
+      - ✅ Its test fails when the fix is taken out: the error's type is pinned, and one with a COM error object is tried ([#115](https://github.com/anefzaoui/mistercleaner/issues/115))
     - ✅ The end-to-end crash tests read the crashes folder once the monitor is done, not while it still puts the report in place ([#126](https://github.com/anefzaoui/mistercleaner/issues/126))
   - ✅ Development builds open no terminal window; test copies stay off the maintainer's screen ([#47](https://github.com/anefzaoui/mistercleaner/pull/47))
   - ✅ Review checklist: Windows paths compared as text must handle every spelling (missed in #11 and #50)
@@ -66,7 +68,7 @@ changelog says.
     - ✅ CI's checks run the AI Rulebook's toolbox at its version of 2026-12-21 (v4) ([#131](https://github.com/anefzaoui/mistercleaner/issues/131))
     - ✅ The weekly secret scan of the history passes again: the made-up paths in old commits accepted one by one, anything else still fails ([#144](https://github.com/anefzaoui/mistercleaner/issues/144))
 - 🔄 The change engine: preview, restore point, journal and exact undo for every change ([#18](https://github.com/anefzaoui/mistercleaner/issues/18))
-  - ✅ The engine, tested against a simulated Windows (crate only; the Windows side, its VM tests and the wiring next)
+  - ✅ The engine, tested against a simulated Windows (the app doesn't use it yet)
   - ✅ Its checks hardened after review: each change and each undo checked right before it is made, by file identity and handle; one spelling per registry key; an admin-only journal
   - ✅ The checks the Windows side must keep written as its contract, and the simulated Windows made to refuse what it must refuse: links on the way back of an undo, in a purge and in a registry path; held items for administrators only; the preview's file identity pinned
   - ✅ The Windows side: registry, files, the engine's folder and restore points done for real, proved in the Windows 10 and Windows 7 (64- and 32-bit) test machines; services, scheduled tasks and app removal say “not supported yet” until their own steps
@@ -74,12 +76,13 @@ changelog says.
 - 📋 ClearType text drawn by the egui fork instead of the app ([#2](https://github.com/anefzaoui/mistercleaner/issues/2))
   - ✅ Text sharp at every display scale: each string drawn at the display's own pixel size, not stretched ([#78](https://github.com/anefzaoui/mistercleaner/issues/78))
 - ✅ A README like Mister Download Manager's ([#40](https://github.com/anefzaoui/mistercleaner/issues/40))
-  - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date
-- 🔄 Dark mode for the whole app (follow Windows, light, dark) ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
+  - ✅ Screenshots of the current build, in light and dark, and the features' status brought up to date (again on 2026-12-22, each status checked against the code)
+- 🔄 Dark mode for the whole app (follow Windows, light, dark); the choice kept between runs comes with the settings ([#39](https://github.com/anefzaoui/mistercleaner/issues/39))
   - ✅ The title bar follows the theme the window shows, also after Windows' settings change ([#67](https://github.com/anefzaoui/mistercleaner/issues/67))
 - 🔄 Every icon designed anew ([#38](https://github.com/anefzaoui/mistercleaner/issues/38))
   - ✅ The icon set in the app: sidebar, lists, System Info, Tools, Options, Health Check, drawn sharp at every display scale
     - ✅ Its follow-ups: Health Check's heart sharp up to 300 % scale, each sub-page's icon paired with its page by id, an unused icon dropped ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
+    - ✅ The test of each page's icon compares its whole path, not the file name alone ([#68](https://github.com/anefzaoui/mistercleaner/issues/68))
   - 🔄 Every program, browser, device and Windows item MCL lists shows its own icon, our own drawings only where the system has none ([#87](https://github.com/anefzaoui/mistercleaner/issues/87))
     - ✅ The icon source layer: programs' files, the shell, stock icons, devices, packaged apps and browser extensions, read in the background and cached by size; Windows 7 to 11
     - ✅ With the first page that draws its items' icons, the source layer's module-wide `expect(dead_code)` is taken out (the drives' stock icons kept one of their own until System Info listed drive letters, which it now does)
@@ -95,6 +98,7 @@ Phase C, releases (part of [#5](https://github.com/anefzaoui/mistercleaner/issue
 - 📋 Installer and zips; one build for Windows 7 SP1 to 11 (x64, x86); signed releases; symbols; code signing ([#44](https://github.com/anefzaoui/mistercleaner/issues/44))
   - ✅ The build for Windows 7 SP1 to 11, 64-bit and 32-bit (Rust's Windows 7 targets), and CI's check that Windows 7 SP1 has every function it imports ([#91](https://github.com/anefzaoui/mistercleaner/issues/91))
     - ✅ CI's Windows 7 checks tightened: the debug and test programs' imports too, the windows-link fork read as Cargo reads it, NASM from its pinned file only ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
+    - ✅ The check of the tests' programs fails when it finds none ([#107](https://github.com/anefzaoui/mistercleaner/issues/107))
   - 📋 On a PC without OpenGL 2.0 (no graphics driver, some virtual machines): a message instead of no window, then software drawing as Mister Download Manager offers it ([#99](https://github.com/anefzaoui/mistercleaner/issues/99))
 
 Phase E, the classic cleaner's features done properly:
