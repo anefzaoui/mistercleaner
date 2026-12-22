@@ -66,7 +66,6 @@
 4Team vCardWizard
 4shared Desktop
 4t Tray Minimizer
-7z SFX Builder
 A Space Adventure - Remastered Edition
 A-PDF PDF Content Splitter
 A-PDF Watermark
@@ -115,7 +114,6 @@ AV Stumpfl Wings Platinum
 AVG AntiVirus
 AVG PC TuneUp
 AVG Secure Browser Storage Quota Manager
-AVIcodec
 AVS Audio Converter
 AVS Audio Editor
 AVS Registry Cleaner
@@ -367,7 +365,6 @@ Ashes of the Singularity
 Ashley Jones and the Heart of Egypt
 Asmwsoft PC Optimizer
 Astase PowerBatch
-AstroGrep
 Athentech Perfectly Clear
 Atlantis Quest
 Atlantis Word Processor
@@ -591,7 +588,6 @@ Civilization 5 Installers
 Civilization 5 Old AutoSaves
 Clam Sentinel
 ClamWin
-ClassicShell
 Clean Genius 3
 Clean Master
 CleanMyPC Registry Cleaner
@@ -599,7 +595,6 @@ CleanUp!
 ClearProg
 Click.to
 ClickFree Full Imaging Backup
-ClipX
 CloneDVD
 CloneSpy
 Clover
@@ -669,7 +664,6 @@ Cromite Storage Quota Manager
 Cromite Sync Data
 Cromite Telemetry
 Cromite Web Browsing History
-CrypTool 2
 Cultist Simulator
 CurrencyManage
 CursorArts
@@ -886,9 +880,7 @@ Eusing Cleaner
 Eusing Free Registry Cleaner
 Eusing Launcher
 Everyday Genius: SquareLogic
-Evince Document Viewer
 ExactFile
-ExamDiff Pro
 ExeIco
 Exif Tag Remover
 ExifPro
@@ -900,7 +892,6 @@ ExplorerXP
 Exportizer
 Express Photo Digital
 F-Secure Password Manager
-FAR Manager
 FBReader
 FCleaner
 FFsplit
@@ -921,7 +912,6 @@ File Renamer Basic
 File Shredder
 File Type Doctor
 FileCleaner
-FileLocator Pro
 FileMind QuickFix
 FileSearchEX
 Final Factory
@@ -932,7 +922,6 @@ Firebird Project
 Fishdom H2O
 FixCleaner
 Flame Keeper
-FlashFXP
 FlashIntegro
 FlashPeak SlimJet Autofill Data & Search Engine Preferences
 FlashPeak SlimJet Autoplay Preferences
@@ -971,7 +960,6 @@ Found: Free to Play
 Fox Digital Copy
 Fractal: Make Blooms Not War
 Franzis CutOut
-Fre:ac
 Free Blu-ray Ripper
 Free Editor
 Free Hex Editor
@@ -993,13 +981,11 @@ GMote
 GNU
 GRIME
 GS RichCopy 360
-GSpot
 GT Interactive Driver
 Gadu-Gadu
 Gainedge Better Explorer
 Gainedge Better Explorer Open Tabs
 Gainedge Better Explorer Saved Tabs
-Game Maker
 Game-Cloner
 GameAnalyics
 GameSave Manager
@@ -1109,7 +1095,6 @@ Helium Music Manager
 Helium Storage Quota Manager
 Heroes of Hammerwatch
 Heroes of a Broken Land
-Hex Editor Neo
 Hex Workshop Hex Editor
 Hi-Rez Studios
 HiBit Uninstaller
@@ -1128,7 +1113,6 @@ HyperSnap
 I2P
 IBM Security Trusteer Rapport
 ID Privacy Shield
-IDLE
 IDT NetGUI
 IDrive
 IISExpress
@@ -1305,7 +1289,6 @@ LimePro
 LimeWire
 LinkAlyzer
 Loadout
-Locate32
 LockHunter
 Logitech Alert Commander
 Logitech LogiOptions
@@ -1412,20 +1395,17 @@ Microsoft 3D Viewer
 Microsoft App-V
 Microsoft Bing Dynamic
 Microsoft Clipchamp
-Microsoft Dependency Walker
 Microsoft Deployment Toolkit
 Microsoft Diagnostics and Recovery Toolkit
 Microsoft Edge PDF Restore Data
 Microsoft Edge Storage Quota Manager
 Microsoft Expression Encoder
-Microsoft Expression Web
 Microsoft Flight Simulator X
 Microsoft Message Analyzer
 Microsoft Mixed Reality Link
 Microsoft Mixed Reality Portal
 Microsoft Mobile Plans
 Microsoft OneDrive
-Microsoft Orca
 Microsoft Paint 3D
 Microsoft People
 Microsoft Phone Link
@@ -1439,7 +1419,6 @@ Microsoft Tips
 Microsoft To Do
 Microsoft Whiteboard
 Microsoft Works Suite 2006
-Microsoft XML Notepad
 Microsoft XNA Game Studio
 Microsoft Xbox
 Microsys Backgammon Classic
@@ -1470,7 +1449,6 @@ Mobogenie
 ModelPort Object Importer for ArchiCAD
 Molotov.tv
 MonAlbumPhoto
-Monkey's Audio
 Monster Prom
 Moon Hunters
 Moonlighter
@@ -1560,8 +1538,6 @@ Nero TuneItUp
 NesterJ
 Net-Peeker
 Net2Printer RDP
-NetLimiter
-NetSurf Browser
 NetUtils WNetStat
 Netflix
 NetworkActiv AUTAPF
@@ -1742,7 +1718,6 @@ Portfolio Performance
 PowerENGAGE
 PowerPoint Repair Toolbox
 PowerTerm WebConnect DeskView
-PowerZip
 Predator
 Presto Transfer Ultimate
 Prevent Restore
@@ -1879,10 +1854,8 @@ SIMS RACER
 SIP Workbench VoIP Protocol Analyzer
 SPlayer
 SQL Anywhere 11
-SQLite Expert 3
 SQLiteMan
 STDU Explorer
-STDU Viewer
 STOIK Smart Resizer
 STOIK Video Converter 2
 SUPERAntiSpyware
@@ -2134,7 +2107,6 @@ Syberfix Helpdesk
 Symantec Ghost
 Symantec SymSilent
 SyncTrayzor
-Synchronize It!
 SysTools AD Browser
 SysTools PDF Unlocker
 SysTracer
@@ -2158,7 +2130,6 @@ TP-Link
 TV-Browser
 TV_Net
 TVersity
-Tag&Rename
 Task ForceQuit Pro
 TeamLink
 TeamSpeak 3 Chats
@@ -2304,7 +2275,6 @@ UnHackMe
 Unchecky
 Unicenta Open POS
 Unigine Heaven DX11 Benchmark
-Universal Viewer
 Universe Sandbox
 Unlocker
 Unreal Tournament: Game of the Year
@@ -2315,9 +2285,7 @@ V&V Messenger Chat History
 V-Ray
 VCW VicMan's Photo Editor
 VDownloader
-VHD Attach
 VMware Personal Desktop Virtualization
-VNCViewer
 VS Logon Screen Customizer
 VSO
 VSO Batcher
@@ -2338,7 +2306,6 @@ VideoMach
 Vidmore Screen Recorder
 Vindictus
 Violett
-Virtual Clone Drive
 VirtualDubMod
 VirtualFDD
 Visual Watermark
@@ -2392,9 +2359,7 @@ WildTangent
 Win Movie Maker
 WinAVI Video Converter
 WinAce
-WinCHM
 WinGate Proxy Server
-WinHasher
 WinMount
 WinRemote
 WinSetupFromUSB
@@ -2415,7 +2380,6 @@ Windows Credential Manager Saved Credentials
 Windows Feedback Hub
 Windows File Manager
 Windows Get Help
-Windows Grep
 Windows Language Libraries
 Windows Lock Screen
 Windows Mail
@@ -2460,7 +2424,6 @@ Wondershare SafeEraser
 Wondershare UniConverter
 Wondershare Video Converter
 Wondershare Video Editor
-Wordweb
 Wowhead Client
 X-NetStat
 X-Ways WinHex
@@ -2477,7 +2440,6 @@ Xerox Printer Driver
 Xiaomi
 Xilisoft AVI to DVD Converter
 Xilisoft Video Converter
-Xplorer2
 Xsplit
 XviD
 Yandex Caches
