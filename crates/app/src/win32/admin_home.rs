@@ -81,7 +81,7 @@ pub fn take() -> Result<AdminHome, String> {
     if super::is_elevated() != Some(true) {
         return Err("the administrators' folder is for a copy started as administrator".into());
     }
-    let _one_at_a_time = Turn::wait(r"Global\MisterCleaner.AdminFolder", &[]);
+    let _one_at_a_time = Turn::wait(r"Global\MisterCleaner.AdminFolder", &[], TURN);
     take_in(&Rules::default(), &Record::real(), &mut new_name)
 }
 
@@ -254,15 +254,15 @@ fn texts_of(value: &RegValue) -> Vec<String> {
 /// one, and the first one's would be lost from the record.
 struct Turn(Option<OwnedHandle>);
 
-impl Turn {
-    /// How long another copy is waited for: what it does takes milliseconds.
-    const WAIT_MS: u32 = 5_000;
+/// How long another copy is waited for: what it does takes milliseconds.
+const TURN: std::time::Duration = std::time::Duration::from_secs(5);
 
-    /// Waited for behind the lock `name`, which only administrators can open. Any program may have
+impl Turn {
+    /// Waited for, `limit` at most, behind the lock `name`, which only administrators can open. Any program may have
     /// taken the name for a lock of its own, to keep this one waiting: one whose owner isn't trusted
     /// (`more`: tests' own account) isn't waited for. Without the lock the work is done all the same: what
     /// may come of it is an empty folder nobody uses, not a start without settings.
-    fn wait(name: &str, more: &[String]) -> Turn {
+    fn wait(name: &str, more: &[String], limit: std::time::Duration) -> Turn {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};
         use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
         use windows_sys::Win32::Security::Authorization::SE_KERNEL_OBJECT;
@@ -294,7 +294,7 @@ impl Turn {
             return Turn(None);
         }
         // SAFETY: an open lock's handle.
-        match unsafe { WaitForSingleObject(h.as_raw_handle(), Turn::WAIT_MS) } {
+        match unsafe { WaitForSingleObject(h.as_raw_handle(), limit.as_millis() as u32) } {
             WAIT_OBJECT_0 | WAIT_ABANDONED => Turn(Some(h)),
             _ => Turn(None),
         }

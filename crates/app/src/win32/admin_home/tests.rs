@@ -35,10 +35,11 @@ fn the_folder_is_made_once_and_written_down() {
     let again = take_in(&rules, &record, &mut name).unwrap();
     assert_eq!(again.dir(), home.dir());
     drop((home, again));
-    assert_eq!(
-        take_in(&rules, &record, &mut name).unwrap().dir(),
-        tmp.path().join(ONE)
-    );
+    let next = take_in(&rules, &record, &mut name).unwrap();
+    assert_eq!(next.dir(), tmp.path().join(ONE));
+    // One that was there is held as a new one is.
+    let moved = std::fs::rename(next.dir(), tmp.path().join("moved"));
+    assert_eq!(moved.unwrap_err().raw_os_error(), Some(32));
     let found = find_in(tmp.path(), &record).unwrap();
     assert_eq!(found.now, Some(tmp.path().join(ONE)));
     assert!(found.before.is_empty());
@@ -185,25 +186,30 @@ fn a_damaged_record_names_no_other_place() {
 }
 
 /// Two copies at once: one folder. A lock another account's program made under the name isn't waited
-/// for.
+/// for, nor another copy for ever.
 #[test]
 fn two_copies_take_turns() {
     let name = format!(r"Local\MisterCleanerTest-{}", new_name());
     let own = [super::super::user_sid().unwrap()];
-    let first = Turn::wait(&name, &own);
+    let first = Turn::wait(&name, &own, TURN);
     assert!(first.0.is_some());
     std::thread::scope(|s| {
-        let second = s.spawn(|| Turn::wait(&name, &own).0.is_some());
+        let second = s.spawn(|| Turn::wait(&name, &own, TURN).0.is_some());
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(!second.is_finished(), "waits for its turn");
         drop(first);
         assert!(second.join().unwrap());
     });
-    let _theirs = Turn::wait(&name, &own);
+    let _theirs = Turn::wait(&name, &own, TURN);
+    let short = std::time::Duration::from_millis(100);
+    std::thread::scope(|s| {
+        let late = s.spawn(|| Turn::wait(&name, &own, short).0.is_none());
+        assert!(late.join().unwrap(), "no turn once the limit is over");
+    });
     let start = std::time::Instant::now();
     let other = ["S-1-5-21-1-2-3-1001".to_owned()];
     std::thread::scope(|s| {
-        let without = s.spawn(|| Turn::wait(&name, &other).0.is_none());
+        let without = s.spawn(|| Turn::wait(&name, &other, TURN).0.is_none());
         assert!(without.join().unwrap());
     });
     assert!(start.elapsed().as_secs() < 3, "not waited for");
