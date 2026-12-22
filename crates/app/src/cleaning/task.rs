@@ -266,13 +266,8 @@ impl Analyzing {
     }
 
     /// The report once it is ready (then the task is over: drop it), or its failure.
-    pub fn poll(&self) -> Polled<Report> {
-        match poll_answer(&self.rx) {
-            Polled::Pending => Polled::Pending,
-            Polled::Ready(Ok(report)) => Polled::Ready(report),
-            Polled::Ready(Err(refused)) => Polled::Failed(refused.to_string()),
-            Polled::Failed(why) => Polled::Failed(why),
-        }
+    pub fn poll(&self) -> Polled<Result<Report, NotProtected>> {
+        poll_answer(&self.rx)
     }
 }
 
@@ -505,7 +500,7 @@ mod tests {
             },
         ];
         let a = Analyzing::start(selected, loader(defs(INI)), acc, || {});
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, None);
         let f = &report.findings;
         assert_eq!(f.len(), 4);
@@ -543,7 +538,7 @@ mod tests {
             account(tmp.path(), ""),
             || {},
         );
-        let f = wait(|| ready(a.poll())).findings;
+        let f = wait(|| ready(a.poll())).unwrap().findings;
         assert_eq!((f[0].files, f[0].bytes), (0, 0));
         assert_eq!((f[1].files, f[1].bytes), (1, 4));
     }
@@ -578,7 +573,7 @@ mod tests {
         a.cancel();
         assert!(a.is_cancelled());
         open.send(()).unwrap();
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, Some(Stopped::Cancelled));
         assert_eq!(report.files(), 0);
         // Once its items were handed over, the row it was on is known.
@@ -601,7 +596,7 @@ mod tests {
             account(root, ""),
             || {},
         );
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         assert_eq!(report.stopped, None);
         assert_eq!((report.files(), report.bytes()), (50, 100));
         assert!(a.entries() >= 50, "{}", a.entries());
@@ -669,12 +664,8 @@ mod tests {
             Arc::new(acc),
             || {},
         );
-        let why = wait(|| match a.poll() {
-            Polled::Pending => None,
-            Polled::Failed(why) => Some(why),
-            Polled::Ready(report) => panic!("{report:?}"),
-        });
-        assert!(why.contains("not a full path"), "{why}");
+        let refused = wait(|| ready(a.poll())).unwrap_err();
+        assert!(refused.0.contains("not a full path"), "{refused}");
     }
 
     #[test]
@@ -711,7 +702,7 @@ mod tests {
             acc,
             || {},
         );
-        let report = wait(|| ready(a.poll()));
+        let report = wait(|| ready(a.poll())).unwrap();
         let f = &report.findings;
         assert_eq!((f[0].files, f[0].bytes), (1, 5));
         assert_eq!(f[0].skipped, 1);
