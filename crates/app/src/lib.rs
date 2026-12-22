@@ -111,8 +111,8 @@ enum Role {
     /// window.
     DumpIcons,
     /// `--restore-point <description>` (Windows): asks System Restore for a restore point and
-    /// says what happened on one line (win32/changes.rs `restore_point_main`), for the change
-    /// engine in the app's own process. Never a window.
+    /// says what happened, a line at a time (win32/changes.rs `restore_point_main`), for the
+    /// change engine in the app's own process. Never a window.
     RestorePoint,
     /// `--dump-sysinfo <folder>` (Windows; debug and `dev` builds): reads System Info's
     /// Operating System, RAM and Motherboard facts as the pages do and writes each page as the

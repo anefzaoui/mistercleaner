@@ -2492,7 +2492,7 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
             &before,
             || restore_points(&|| false),
             remove_restore_point,
-            HELPER_LINGER,
+            REMOVED_WITHIN,
             || std::thread::sleep(PAUSE),
         ));
     }
@@ -2503,9 +2503,18 @@ pub fn restore_point_main(args: &[String]) -> std::process::ExitCode {
 /// the app looks for the point ([`RESTORE_POINT_LISTED`]), or Windows would drop it meanwhile.
 const HELPER_LINGER: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
+/// How long the helper looks for a cancelled point in the list, to remove it: many times what one
+/// took on the slowest test machine. One that never shows (Windows gave its snapshot up, as it
+/// does when its storage can't grow in time) must not keep the next helper waiting: this one ends,
+/// and Windows drops what isn't whole.
+const REMOVED_WITHIN: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+
 /// How long a helper waits for an earlier one to finish (a cancelled point being made, then
 /// removed) before it gives its own up.
-const TURN: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+const TURN: std::time::Duration = std::time::Duration::from_secs(6 * 60);
+
+// An earlier helper is done looking, its last read of the list included, before the next gives up.
+const _: () = assert!(TURN.as_secs() > REMOVED_WITHIN.as_secs() + SLOW_READ.as_secs());
 
 /// Between two looks at System Restore's list.
 const PAUSE: std::time::Duration = std::time::Duration::from_secs(2);
