@@ -1364,6 +1364,19 @@ impl<P: StorageProbe> Reader<P> {
             return;
         };
         if let Some(disks) = disks {
+            let new = disks.iter().any(|d| !self.drives.contains_key(&d.path));
+            let listed = disks.iter().map(|d| d.path.clone()).collect();
+            for id in self.distrust.forget_moved(&listed) {
+                if let Some(v) = self.volumes.get_mut(&id) {
+                    (v.asked, v.value, v.known) = (None, None, None);
+                }
+            }
+            // One whose drive wasn't there may be on a new one.
+            for (id, v) in &mut self.volumes {
+                if new && self.distrust.drives_of(id).is_none() {
+                    v.asked = None;
+                }
+            }
             self.drives
                 .retain(|path, _| disks.iter().any(|d| d.path == *path));
             for d in disks.iter().take(MAX_DRIVES) {

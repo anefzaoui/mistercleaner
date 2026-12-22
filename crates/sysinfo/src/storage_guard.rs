@@ -129,6 +129,22 @@ impl Distrust {
         self.record().places.get(volume).cloned()
     }
 
+    /// Forgets which drives a volume is on when one of them isn't `listed` any more: it may have
+    /// come back under another path. Kept when one of them failed, so that the volume is left
+    /// alone with it, or has a question out, which may be to the volume. Gives the forgotten ones.
+    pub(crate) fn forget_moved(&self, listed: &BTreeSet<String>) -> Vec<String> {
+        let mut r = self.record();
+        let r = &mut *r;
+        let (failed, out) = (&r.failed, &r.out);
+        let moved = |on: &BTreeSet<String>| {
+            !on.is_subset(listed) && !on.iter().any(|p| failed.contains(p) || out.contains_key(p))
+        };
+        r.places
+            .extract_if(.., |_, on| moved(on))
+            .map(|(volume, _)| volume)
+            .collect()
+    }
+
     pub(crate) fn place(&self, volume: &str, on: Option<BTreeSet<String>>) {
         let mut r = self.record();
         match on {
