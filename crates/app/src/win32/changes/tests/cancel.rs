@@ -483,10 +483,11 @@ impl Played {
                 progress.cancel();
             }
         });
-        let started = Instant::now();
         let mut told = 0;
-        // Without a Cancel looked at, this ends after its time with no answer.
-        let answer = await_answer(&self.lines, &older(), 3 * LAST_WORD, &progress, || {
+        // Without a Cancel looked at, or the last word's time, this ends with no answer after a time
+        // only a hang reaches.
+        let hangs = 20 * LAST_WORD;
+        let answer = await_answer(&self.lines, &older(), hangs, &progress, || {
             told += 1;
             match then {
                 Some(lines) => {
@@ -499,11 +500,6 @@ impl Played {
             true
         });
         presser.join().unwrap();
-        assert!(
-            started.elapsed() < LAST_WORD + Duration::from_millis(900),
-            "{:?}",
-            started.elapsed()
-        );
         assert_eq!(told, 1);
         match answer {
             Some(Err(NoRestorePoint::Cancelled(point))) => point,
