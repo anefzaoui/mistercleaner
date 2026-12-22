@@ -142,6 +142,9 @@ Added as misses show up, each under the paths or kinds of change that trigger it
   - [ ] Does it pass elevated and not? CI runs elevated, a developer's PC doesn't. What it can't
         check there it says, and CI fails if it couldn't check it either; it never passes in
         silence. (Missed in several pull requests, #181.)
+  - [ ] Does it clean up only what is its own? Tests run at the same time: what another test uses
+        too (a folder, a registry key, also a shared parent "once it is empty") may be in use just
+        then. (#181.)
 
 ### Paths compared as text
 
