@@ -14,8 +14,8 @@ pull requests trigger a few.
   merge duplicates, and keep the list short enough to read.
 - **What a script can decide moves to CI.** An item a script can check without judgement becomes a
   CI check (listed under "Checked by CI") and leaves the list for people.
-- **A pull request that changes this file, the CI workflows, the tests or the verify skill** gets
-  the strict review below, judged by the default branch's copy.
+- **A pull request that changes this file, the CI workflows or scripts, the tests or the verify
+  skill** gets the strict review below, judged by the default branch's copy.
 
 ## Checked by CI
 
@@ -25,9 +25,9 @@ These need no reviewer's eye; CI fails with the place, the reason and the fix.
   [config](.github/pr-description.json)): a `Verified:` and a `Not verified:` line; issues named
   with allowed words only; a screenshot when the listed paths change.
 - **PR files** (`.github/workflows/pr-files.yml`), on the lines a pull request adds: merge-conflict
-  markers; secret-shaped strings and paths into a user folder; invisible characters (control,
-  bidirectional, zero-width); changelog fragments in their one form; the AI assistants' files in
-  step with AGENTS.md.
+  markers; secret-shaped strings and paths into a user folder, in each of its commits too (a merge
+  keeps them all); invisible characters (control, bidirectional, zero-width); changelog
+  fragments in their one form; the AI assistants' files in step with AGENTS.md.
 - **CI** (`.github/workflows/ci.yml`, one required check `ci-ok`): the project's own build, lint
   and test for the areas the change touches; everything on the default branch and nightly.
 - **Docs** (`.github/workflows/docs.yml`): spelling, and links between the repository's files.
@@ -53,8 +53,9 @@ What is left to judge:
 
 ## CI and the method's own files (strict review)
 
-- **Triggered by:** `.github/` (workflows, actions, CODEOWNERS, issue forms, configs), tests,
-  REVIEW.md, the verify skill, `.github/rulebook/`.
+- **Triggered by:** `.github/` (workflows, actions, CODEOWNERS, issue forms, configs),
+  `tools/ci/` (the checks' scripts, the list of accepted findings), tests, REVIEW.md, the verify
+  skill, `.github/rulebook/`.
   - [ ] Judged by the default branch's copy of these rules, never the pull request's.
   - [ ] Actions are pinned by full commit SHA, with the version in a comment.
   - [ ] Each job has the least permissions it needs; the workflow's default is `{}` or read-only.
