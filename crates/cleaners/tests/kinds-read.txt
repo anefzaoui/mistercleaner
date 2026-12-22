@@ -310,6 +310,9 @@ fe5bdf0c86253f1d winapp2/1Browser Web Browsing Session
 408147b4dc878a5f winapp2/360 Secure Browser Web Browsing Cookies
 cb579cdb288b62c5 winapp2/360 Secure Browser Web Browsing Session
 65fdf1591a306ca6 winapp2/360 Secure Browser Web Storage
+043f99d2d7763321 winapp2/7-Zip
+a0efe91fb2ac403d winapp2/7-Zip ZS
+d21573abb65ea557 winapp2/ALZip
 74f58fc48c6c190a winapp2/AOL Shield Web Browsing Cookies
 8d49285fd55928f8 winapp2/AOL Shield Web Browsing Session
 782843ff2115a099 winapp2/AOL Shield Web Storage
@@ -383,6 +386,7 @@ bd706f187922e70f winapp2/Brave Telemetry
 aa502cf52cbe3fcd winapp2/Brave Web Browsing History
 53ae7d692013bb74 winapp2/Brave Web Browsing Session
 e96628ffc211af99 winapp2/Brave Web Storage
+41f52ebe5e93003e winapp2/BreeZip
 4e171a27b5e49a4c winapp2/BriskBard Web Browsing Cookies
 74ab0acf2b575301 winapp2/BriskBard Web Browsing Session
 f40073ad9bdc1312 winapp2/BriskBard Web Storage
@@ -437,6 +441,7 @@ df5887c1ecdca219 winapp2/Floorp Web Browsing Session
 c532651b4b80747f winapp2/Foxit PDF Editor
 01163a5f20d11e53 winapp2/Foxit PhantomPDF
 4af5ed29e596071b winapp2/Foxit Reader
+edce00f57ee0a4c2 winapp2/Free Opener
 b8520dee8da051e5 winapp2/Gajim
 4b7e6acb7866ab36 winapp2/Genspark Browser Web Browsing Cookies
 3d1ac8742feee5c3 winapp2/Genspark Browser Web Browsing Session
@@ -482,6 +487,7 @@ d6f89c8bd7f8224e winapp2/Helium Web Browsing Session
 d220e34f6bba1224 winapp2/Imo Messenger
 6ba84327e55423fd winapp2/Infix PDF Editor
 9793191ac7f17a48 winapp2/Inno Setup
+5e8df49ad2c4d3e8 winapp2/InnoExtractor
 57fc40a2d3443cb9 winapp2/Iridium Web Browsing Cookies
 5f6463d76ce70f42 winapp2/Iridium Web Browsing Session
 dbf587d1e54cc86c winapp2/Iridium Web Storage
@@ -675,6 +681,7 @@ b5e805973db1ac81 winapp2/Pale Moon Web Browsing Cookies
 4874fdb83890eaf8 winapp2/Paltalk Messenger
 28d9b5d9425e20b1 winapp2/Paramount Dynamic
 fced173c8e71bb45 winapp2/PostBox
+2dcee6623f50c687 winapp2/PowerISO
 1ce7f4f9297aeab1 winapp2/QQBrowser Web Browsing Cookies
 fc5278ff0474aba4 winapp2/QQBrowser Web Browsing Session
 0e1714b80bcc52e8 winapp2/QQBrowser Web Storage
@@ -726,6 +733,7 @@ a83a58c221691186 winapp2/Ubisoft Connect Installers
 456c6dad8f4b73a7 winapp2/Ulaa Web Browsing Session
 38f03b8b3d0a4ea8 winapp2/Ulaa Web Storage
 5e806f6d1d015c04 winapp2/UltraEdit
+5235f3d3a5068512 winapp2/Universal Extractor
 0e1e135c6f5137bf winapp2/Universal Windows Platform
 5b6880922bf0eeed winapp2/VSO Downloader
 11c0cdb3b70af97b winapp2/Venis IX
@@ -758,6 +766,8 @@ eca431055d6a4fd7 winapp2/Wavebox Web Browsing Cookies
 376c2894429dd2a8 winapp2/Wavebox Web Browsing Session
 1609e8165baea421 winapp2/Wavebox Web Storage
 ba713c8b90bf660a winapp2/WinExt Registry Fixer
+4b7e9ba5334c67c3 winapp2/WinRAR
+fe22904af813c421 winapp2/WinZip
 816419a7445ea29f winapp2/Windows Activity History
 e9cf3030354f03f5 winapp2/Windows AutoPlay Devices
 20d65fd9fb94ce1a winapp2/Windows CD Burning Queue
@@ -805,6 +815,7 @@ ef28ef61c1415b59 winapp2/Zen Telemetry
 5d63c1c9bb692386 winapp2/Zen Web Browsing Cookies
 fda7cb57c7ae1368 winapp2/Zen Web Browsing Session
 5473f7cbfdf73af0 winapp2/Zen Web Storage
+c085572a1c103ff8 winapp2/ZipGenius
 3cf524ed00bbc97d winapp2/Zoom
 d7361a4b1eed19fb winapp2/mRemoteNG
 6c9122f5ab4cd7d1 winapp2/neXBC

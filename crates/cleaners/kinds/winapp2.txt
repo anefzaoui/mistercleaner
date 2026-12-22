@@ -569,3 +569,17 @@ Adobe Dreamweaver = loses: Dreamweaver forgets the files you opened last.
 Adobe Flash Player = loses: Saved games and settings of Flash games and websites go.
 Adobe Lightroom = loses: Lightroom forgets the catalogs you opened last.
 Adobe XD = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+
+# Archivers and disc images.
+[winapp2]
+7-Zip = loses: 7-Zip forgets the folders and archives you used last.
+7-Zip ZS = loses: 7-Zip forgets the folders and archives you used last.
+ALZip = loses: ALZip forgets what you unpacked, and where.
+BreeZip = loses: You may be signed out of the web pages inside this program, and what they saved on this PC goes.
+Free Opener = loses: Free Opener forgets the files you opened last.
+InnoExtractor = loses: InnoExtractor forgets the files you opened last.
+PowerISO = loses: PowerISO forgets the disc images and folders you used last.
+Universal Extractor = loses: Universal Extractor forgets the files and folders you used last.
+WinRAR = loses: WinRAR forgets the archives and folders you typed last.
+WinZip = loses: WinZip forgets the archives you opened last.
+ZipGenius = loses: ZipGenius forgets the archives you opened last.
