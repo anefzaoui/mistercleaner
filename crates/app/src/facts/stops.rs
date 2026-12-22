@@ -34,3 +34,19 @@ pub struct Stop {
     /// Its chips' or cells' places.
     pub parts: Vec<Rect>,
 }
+
+impl Stop {
+    /// Part `k`'s id: a table's header is known by the shared list's own.
+    pub fn part_id(&self, k: usize) -> Id {
+        match self.at {
+            At::Row { r: 0, .. } => list::header_id(self.id, k),
+            _ => self.id.with(("part", k)),
+        }
+    }
+
+    /// Where the stop, or its part, is.
+    pub fn place(&self, part: Option<usize>) -> Rect {
+        part.and_then(|k| self.parts.get(k))
+            .map_or(self.rect, |r| *r)
+    }
+}
