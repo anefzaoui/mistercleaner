@@ -26,6 +26,8 @@ pub struct Account {
     /// The account this copy runs as, on this PC: its programs' App Paths and Uninstall entries
     /// may be read for their icons. False for a test profile, which shows only what is in it.
     pub own: bool,
+    /// The account's folders that aren't looked at ([`account_env`]), as the page names them.
+    pub left_out: Vec<&'static str>,
 }
 
 /// The folders every account shares, and the account's name, as Windows itself gives them.
@@ -86,8 +88,11 @@ impl Account {
                 tracing::info!("Custom Clean looks at a test profile (MCL_TEST_PROFILE)");
                 let read =
                     |name: &str| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+                let mut env = test_env(&root);
+                let left_out = confine(&mut env, Some(&root.join(r"Users\tester")));
                 Account {
-                    env: test_env(&root),
+                    env,
+                    left_out,
                     registry: Arc::new(memory_registry(&read("registry.txt"))),
                     // The profile's own Windows version, not this PC's: nothing real is read.
                     windows: test_windows(&read("windows.txt")),
@@ -95,13 +100,17 @@ impl Account {
                     own: false,
                 }
             }
-            None => Account {
-                env: own_env(),
-                registry: own_registry(),
-                windows: windows_version(),
-                protected,
-                own: true,
-            },
+            None => {
+                let (env, left_out) = own_env();
+                Account {
+                    env,
+                    left_out,
+                    registry: own_registry(),
+                    windows: windows_version(),
+                    protected,
+                    own: true,
+                }
+            }
         }
     }
 }
@@ -193,16 +202,29 @@ fn own_registry() -> Arc<dyn RegistryView + Send + Sync> {
     Arc::new(mcl_cleaners::NoRegistry)
 }
 
-/// The account's own folders, from its environment and Explorer's shell folders.
-fn own_env() -> Env {
+/// The variables of the account this copy runs as, and its folders that are left out.
+fn own_env() -> (Env, Vec<&'static str>) {
+    let get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     #[cfg(windows)]
-    let shell = crate::win32::shell_folder;
+    let found = {
+        let profile = crate::win32::profile_dir()
+            .inspect_err(|why| tracing::warn!("Custom Clean: no profile folder: {why}"))
+            .ok();
+        let machine = crate::win32::machine_folders();
+        account_env(
+            &machine,
+            profile.as_deref(),
+            get,
+            crate::win32::shell_folder,
+        )
+    };
     #[cfg(not(windows))]
-    let shell = |_: &str| None;
-    env_from(
-        |name| std::env::var(name).ok().filter(|v| !v.is_empty()),
-        shell,
-    )
+    let found = account_env(&Machine::default(), None, get, |_| None);
+    if !found.1.is_empty() {
+        // Their number only: the log names no folder.
+        tracing::warn!("Custom Clean: {} account folders left out", found.1.len());
+    }
+    found
 }
 
 /// An account's variables, and its folders that are left out. The folders every account shares are

@@ -1297,6 +1297,7 @@ mod tests {
                 &std::env::temp_dir().join("Mister Cleaner tests, not made"),
             ),
             own: true,
+            left_out: Vec::new(),
         };
         let installed = icons::installed(&account);
         let defs = &mcl_cleaners::definitions().items;
@@ -1695,6 +1696,7 @@ mod tests {
             ],
             stopped: None,
             elapsed: std::time::Duration::from_millis(100),
+            left_out: Vec::new(),
         });
         st
     }
@@ -1788,6 +1790,7 @@ mod tests {
                 &std::env::temp_dir().join("Mister Cleaner tests, not made"),
             ),
             own: false,
+            left_out: Vec::new(),
         };
         let ctx = egui::Context::default();
         let mut st = analyzed();
@@ -1873,6 +1876,7 @@ mod tests {
             findings: vec![finding("Long ".repeat(40)), finding("Short".into())],
             stopped: None,
             elapsed: std::time::Duration::from_millis(100),
+            left_out: Vec::new(),
         });
         let tip_shown = |ctx: &egui::Context| {
             ctx.memory(|m| {

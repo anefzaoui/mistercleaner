@@ -172,6 +172,8 @@ pub struct Report {
     /// Why it stopped early: a limit, or a cancel.
     pub stopped: Option<Stopped>,
     pub elapsed: Duration,
+    /// The account's folders that weren't looked at ([`Account::left_out`]).
+    pub left_out: Vec<&'static str>,
 }
 
 impl Report {
@@ -336,6 +338,7 @@ fn run(
         findings,
         stopped: analysis.stopped,
         elapsed: started.elapsed(),
+        left_out: account.left_out.clone(),
     })
 }
 
@@ -365,6 +368,7 @@ mod tests {
             windows: mcl_cleaners::WinVer(10, 0),
             protected: protect(&root.join("Mister Cleaner")),
             own: false,
+            left_out: Vec::new(),
         })
     }
 
@@ -686,6 +690,7 @@ mod tests {
             windows: mcl_cleaners::WinVer(10, 0),
             protected: protect(&local.join(r"Gamma\own")),
             own: false,
+            left_out: Vec::new(),
         });
         let a = Analyzing::start(
             vec![
