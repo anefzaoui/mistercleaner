@@ -95,6 +95,8 @@ Phase E, the classic cleaner's features done properly:
 - 🔄 Custom Clean: definitions from BleachBit and Winapp2, Analyze, Run Cleaner ([#19](https://github.com/anefzaoui/mistercleaner/issues/19))
   - 🔄 Definitions from BleachBit and Winapp2, and Analyze (crate; Run Cleaner next)
   - ✅ The page: its items from the definitions, the installed applications found and listed, and a read-only Analyze with its progress, cancel and results (Run Cleaner stays off)
+  - ✅ Every item sorted: safe, loses something (never ticked by default, says what goes), or not offered (backups of what a person made, quarantines); a test fails on an option nobody has sorted ([#149](https://github.com/anefzaoui/mistercleaner/issues/149))
+    - 📋 Winapp2's entries read one by one: until then an unread one says so and is never ticked, or isn't offered when it may delete a backup
   - 📋 The registry, read for the account being cleaned: entries found by a registry key, and `RegKey` values in Analyze
   - 📋 Run Cleaner: files and registry values removed through the change engine, previewed, with a registry backup and an exact undo
   - 📋 Entries with a warning ask before they are ticked; exclusions kept when removing, not only in Analyze
