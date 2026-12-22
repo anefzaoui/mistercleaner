@@ -9,7 +9,7 @@
 //!
 //! The Operating System, RAM and Motherboard pages' facts are read once per visit, each on a
 //! thread of its own started the first time its page is drawn ([`Once`]): the registry and a
-//! few calls, the firmware's tables, SetupAPI's PCI devices, and WMI (activation, BitLocker,
+//! few calls, the firmware's tables, SetupAPI's PCI devices, and WMI (activation,
 //! Device Guard, TPM, updates), which can take seconds. Until they arrive the page says
 //! "reading..."; a reader that panics says the facts couldn't be read, one that takes too long
 //! says so. Leaving System Info and coming back reads them again.
@@ -1607,7 +1607,6 @@ mod tests {
         }));
         let slow: Slot<OsSlow> = Slot::Read(Arc::new(OsSlow {
             licenses: Ok(vec![]),
-            bitlocker: Ok(vec![]),
             device_guard: Err(WmiError::Missing),
             tpm: Err(WmiError::Missing),
             hotfixes: Ok(vec![]),

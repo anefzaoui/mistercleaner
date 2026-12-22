@@ -333,16 +333,6 @@ fn win11() -> Fake {
         ])]),
     );
     f.wmi.insert(
-        "Win32_EncryptableVolume".into(),
-        Ok(vec![row(&[
-            ("DriveLetter", Wmi::Text("C:".into())),
-            ("ProtectionStatus", Wmi::Int(1)),
-            ("ConversionStatus", Wmi::Int(1)),
-            ("EncryptionMethod", Wmi::Int(6)),
-            ("VolumeType", Wmi::Int(0)),
-        ])]),
-    );
-    f.wmi.insert(
         "Win32_DeviceGuard".into(),
         Ok(vec![row(&[
             ("VirtualizationBasedSecurityStatus", Wmi::Int(2)),
@@ -477,21 +467,8 @@ fn the_os_page_shows_its_licence_security_and_settings() {
     assert_eq!(value(&p, "Security", "TPM"), "version 2.0, present and on");
     assert_eq!(value(&p, "Security", "TPM ready"), "yes");
     assert_eq!(
-        value(&p, "Security", "BitLocker on C:"),
-        "on, fully encrypted, XTS-AES 128"
-    );
-    // Each drive's row with the drive's own icon.
-    let drive = p
-        .sections
-        .iter()
-        .flat_map(|s| &s.items)
-        .find_map(|i| match i {
-            Item::Row(r) if r.label == "BitLocker on C:" => r.icon.clone(),
-            _ => None,
-        });
-    assert_eq!(
-        drive.as_deref(),
-        Some(crate::model::icon::volume("C:", crate::live::DriveKind::Fixed).as_str())
+        value(&p, "Security", "BitLocker"),
+        "on the Storage page, with each volume"
     );
     assert_eq!(
         value(&p, "Security", "Virtualization-based security"),
@@ -626,8 +603,8 @@ fn no_query_asks_for_win32_product() {
     let f = win11();
     let _ = os::read_slow(&f, 26100);
     let asked = f.asked.borrow();
-    // The page's six, Security Center's antivirus and Defender's status.
-    assert_eq!(asked.len(), 8);
+    // The page's five, Security Center's antivirus and Defender's status.
+    assert_eq!(asked.len(), 7);
     for (ns, q) in [os_more::ANTIVIRUS, os_more::DEFENDER] {
         assert!(q.starts_with("SELECT ") && !q.to_ascii_lowercase().contains("win32_product"));
         assert!(asked.contains(&format!("{ns}|{q}")), "{q} not asked");
@@ -679,8 +656,6 @@ fn win7() -> Fake {
     );
     f.wmi
         .insert("Win32_DeviceGuard".into(), Err(WmiError::Missing));
-    f.wmi
-        .insert("Win32_EncryptableVolume".into(), Err(WmiError::Missing));
     f
 }
 
@@ -721,10 +696,6 @@ fn windows_7_says_what_it_cannot_tell() {
         "not available before Windows 11 22H2"
     );
     assert_eq!(
-        value(&p, "Security", "BitLocker"),
-        "not available on this edition of Windows"
-    );
-    assert_eq!(
         value(&p, "Security", "Developer Mode"),
         "not available before Windows 10"
     );
@@ -741,6 +712,41 @@ fn windows_7_says_what_it_cannot_tell() {
     assert!(!lic.contains("ProductKeyChannel"), "{lic}");
 }
 
+/// #164: Windows asks every drive there is for the volumes' BitLocker state, sleeping, failed and
+/// USB ones too. Opening this page must not.
+#[test]
+fn the_os_page_never_asks_for_bitlocker() {
+    for f in [win11(), win7()] {
+        os::read_slow(&f, os::read(&f).build());
+        let asked = f.asked.borrow();
+        assert!(!asked.is_empty());
+        assert!(!asked.iter().any(|q| q.contains("EncryptableVolume")));
+    }
+}
+
+#[test]
+fn bitlockers_answer_names_each_volume() {
+    let id = r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\";
+    let rows = [
+        row(&[
+            ("DeviceID", Wmi::Text(id.into())),
+            ("DriveLetter", Wmi::Text("C:".into())),
+            ("ProtectionStatus", Wmi::Int(1)),
+            ("ConversionStatus", Wmi::Int(1)),
+            ("EncryptionMethod", Wmi::Int(6)),
+            ("VolumeType", Wmi::Int(0)),
+        ]),
+        row(&[("DriveLetter", Wmi::Null)]),
+    ];
+    let got = os::encryption(&rows);
+    assert_eq!(got[0].volume.as_deref(), Some(id));
+    assert_eq!(
+        os::bitlocker_text(&got[0]),
+        "on, fully encrypted, XTS-AES 128"
+    );
+    assert_eq!(got[1], os::Encryption::default());
+}
+
 #[test]
 fn slow_facts_waiting_failing_or_timing_out_say_so() {
     let f = win11();
@@ -754,7 +760,6 @@ fn slow_facts_waiting_failing_or_timing_out_say_so() {
         assert_eq!(value(&p, "Updates", "Last checked"), why);
         assert_eq!(value(&p, "Licence", "Activation"), why);
         assert_eq!(value(&p, "Security", "TPM"), why);
-        assert_eq!(value(&p, "Security", "BitLocker"), why);
         assert_eq!(value(&p, "Updates", "Installed updates"), why);
         // The kernel's own flags still tell memory integrity.
         assert_eq!(value(&p, "Security", "Memory integrity"), "running");

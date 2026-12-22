@@ -703,6 +703,8 @@ pub struct License {
 /// A volume's BitLocker state (`Win32_EncryptableVolume`). Recovery keys are never read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Encryption {
+    /// `\\?\Volume{...}\` (`DeviceID`), to know whose it is; never shown.
+    pub volume: Option<String>,
     pub letter: Option<String>,
     /// 0 off, 1 on, 2 unknown (locked).
     pub protection: Option<i64>,
@@ -767,7 +769,6 @@ pub struct Membership {
 #[derive(Clone, Debug)]
 pub struct OsSlow {
     pub licenses: Result<Vec<License>, WmiError>,
-    pub bitlocker: Result<Vec<Encryption>, WmiError>,
     pub device_guard: Result<Option<DeviceGuard>, WmiError>,
     pub tpm: Result<Option<Tpm>, WmiError>,
     pub hotfixes: Result<Vec<Hotfix>, WmiError>,
@@ -783,7 +784,7 @@ const WINDOWS_APP: &str = "55c92734-d682-4d71-983e-d6ec3f16059f";
 
 /// The WMI namespaces and queries the page makes, by name: every one only reads. Never
 /// `Win32_Product` (a test holds it).
-pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
+pub fn queries(build: u32) -> [(&'static str, &'static str, String); 5] {
     let kms = "KeyManagementServiceMachine, KeyManagementServicePort, DiscoveredKeyManagementServiceMachineName, DiscoveredKeyManagementServiceMachinePort, VLRenewalInterval, VLActivationInterval";
     let licence_props = if build >= 9200 {
         format!(
@@ -804,11 +805,6 @@ pub fn queries(build: u32) -> [(&'static str, &'static str, String); 6] {
             format!(
                 "SELECT {licence_props} FROM SoftwareLicensingProduct WHERE ApplicationID = '{WINDOWS_APP}' AND PartialProductKey IS NOT NULL"
             ),
-        ),
-        (
-            "bitlocker",
-            r"root\CIMV2\Security\MicrosoftVolumeEncryption",
-            "SELECT * FROM Win32_EncryptableVolume".into(),
         ),
         (
             "device guard",
@@ -839,6 +835,26 @@ pub fn channel_of(description: &str) -> Option<String> {
     let before = d.strip_suffix("channel")?.trim_end();
     let word = before.rsplit([',', ' ']).next()?.trim();
     (!word.is_empty()).then(|| crate::board::clean(word))
+}
+
+/// The one question for the volumes' BitLocker state. It isn't among [`queries`]: Windows asks
+/// every volume there is for it, so the Storage page's reader decides when (storage.rs).
+pub const BITLOCKER: (&str, &str) = (
+    r"root\CIMV2\Security\MicrosoftVolumeEncryption",
+    "SELECT * FROM Win32_EncryptableVolume",
+);
+
+/// Its answer.
+pub fn encryption(rows: &[WmiRow]) -> Vec<Encryption> {
+    let one = |r: &WmiRow| Encryption {
+        volume: get(r, "DeviceID").and_then(Wmi::text),
+        letter: get(r, "DriveLetter").and_then(Wmi::text),
+        protection: get(r, "ProtectionStatus").and_then(Wmi::int),
+        conversion: get(r, "ConversionStatus").and_then(Wmi::int),
+        method: get(r, "EncryptionMethod").and_then(Wmi::int),
+        kind: get(r, "VolumeType").and_then(Wmi::int),
+    };
+    rows.iter().take(256).map(one).collect()
 }
 
 /// Reads every slow fact. Each query has its own time limit (the trait's); one that fails
@@ -884,22 +900,7 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             })
             .collect()
     });
-    let bitlocker = run(1).map(|rows| {
-        let mut v: Vec<Encryption> = rows
-            .iter()
-            .take(64)
-            .map(|r| Encryption {
-                letter: get(r, "DriveLetter").and_then(Wmi::text),
-                protection: get(r, "ProtectionStatus").and_then(Wmi::int),
-                conversion: get(r, "ConversionStatus").and_then(Wmi::int),
-                method: get(r, "EncryptionMethod").and_then(Wmi::int),
-                kind: get(r, "VolumeType").and_then(Wmi::int),
-            })
-            .collect();
-        v.sort_by(|a, b| a.letter.cmp(&b.letter));
-        v
-    });
-    let device_guard = run(2).map(|rows| {
+    let device_guard = run(1).map(|rows| {
         rows.first().map(|r| DeviceGuard {
             vbs: get(r, "VirtualizationBasedSecurityStatus").and_then(Wmi::int),
             configured: get(r, "SecurityServicesConfigured").map_or(Vec::new(), Wmi::ints),
@@ -909,14 +910,14 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             umci_policy: get(r, "UsermodeCodeIntegrityPolicyEnforcementStatus").and_then(Wmi::int),
         })
     });
-    let tpm = run(3).map(|rows| {
+    let tpm = run(2).map(|rows| {
         rows.first().map(|r| {
             // "Is it ready" is a method that only reads, called on the object by its path in
             // its namespace ("Win32_Tpm=@"); the full path names the computer too.
             let ready = get(r, "__RELPATH")
                 .or_else(|| get(r, "__PATH"))
                 .and_then(Wmi::text)
-                .and_then(|p| sys.wmi_call(q[3].1, &p, "IsReady").ok())
+                .and_then(|p| sys.wmi_call(q[2].1, &p, "IsReady").ok())
                 .and_then(|out| get(&out, "IsReady").and_then(Wmi::bool));
             Tpm {
                 spec: get(r, "SpecVersion").and_then(Wmi::text),
@@ -929,7 +930,7 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             }
         })
     });
-    let hotfixes = run(4).map(|rows| {
+    let hotfixes = run(3).map(|rows| {
         rows.iter()
             .take(1024)
             .filter_map(|r| {
@@ -943,7 +944,7 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
             })
             .collect()
     });
-    let membership = run(5).map(|rows| {
+    let membership = run(4).map(|rows| {
         rows.first().map(|r| Membership {
             domain: get(r, "Domain").and_then(Wmi::text),
             in_domain: get(r, "PartOfDomain").and_then(Wmi::bool),
@@ -961,7 +962,6 @@ pub fn read_slow(sys: &impl OsSystem, build: u32) -> OsSlow {
     };
     OsSlow {
         licenses,
-        bitlocker,
         device_guard,
         tpm,
         hotfixes,
@@ -1493,36 +1493,11 @@ fn security(f: &OsFacts, slow: Got<'_, OsSlow>, now: Option<&Live>) -> Section {
     }
 
     // ---- BitLocker ----
-    match slow.get().map(|s| &s.bitlocker) {
-        Some(Ok(list)) if !list.is_empty() => {
-            for e in list {
-                let label = match &e.letter {
-                    Some(l) => format!("BitLocker on {l}"),
-                    None => "BitLocker on a volume without a letter".into(),
-                };
-                // The drive's own icon, by its kind (VolumeType 2: a removable one).
-                let kind = if e.kind == Some(2) {
-                    crate::live::DriveKind::Removable
-                } else {
-                    crate::live::DriveKind::Fixed
-                };
-                let letter = e.letter.as_deref().unwrap_or("");
-                s = s.row(
-                    Row::new(label, bitlocker_text(e))
-                        .icon(crate::model::icon::volume(letter, kind)),
-                );
-            }
-        }
-        Some(Ok(_)) => s = s.row(Row::new("BitLocker", "no volume can use it")),
-        Some(Err(WmiError::Missing)) => {
-            s = s.row(Row::missing(
-                "BitLocker",
-                "not available on this edition of Windows",
-            ))
-        }
-        Some(Err(e)) => s = s.row(Row::missing("BitLocker", e.why())),
-        None => s = s.row(Row::missing("BitLocker", slow.why())),
-    }
+    s = s.row(
+        Row::new("BitLocker", "on the Storage page, with each volume").hint(
+            "Windows asks every drive for it, so it is asked with the care the Storage page takes.",
+        ),
+    );
 
     // ---- Virtualization-based security ----
     let ci = f.code_integrity.unwrap_or(0);
