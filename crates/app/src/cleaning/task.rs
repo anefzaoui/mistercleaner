@@ -438,7 +438,7 @@ mod tests {
             || {},
         );
         assert!(quiet.recv_timeout(Duration::from_secs(30)).unwrap());
-        wait(|| ready(a.poll()));
+        wait(|| ready(a.poll())).unwrap();
     }
 
     #[test]
