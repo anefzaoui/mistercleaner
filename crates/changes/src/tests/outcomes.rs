@@ -515,3 +515,21 @@ fn a_stop_keeps_the_chunk_it_came_in() {
     let (_engine, recovery) = env.reopen();
     assert!(recovery.found.is_empty() && recovery.interrupted.is_empty());
 }
+
+/// A stop never leaves half a set.
+#[test]
+fn a_stop_waits_for_the_end_of_a_set() {
+    let env = Env::new();
+    let files = junk(&env, 4);
+    let mut engine = env.open();
+    let preview = engine.preview("Test", files).together(1, 3);
+    let progress = RunProgress::new();
+    let stop = progress.clone();
+    env.fake.before_op(Op::Move, 0, move |_| stop.stop());
+    let report = engine
+        .run_with_progress(&preview, &mut yes, &progress)
+        .expect("batch runs");
+    assert_eq!(report.outcome, Outcome::Stopped);
+    assert_eq!(report.done, vec![1, 2, 3]);
+    assert!(exists(&env, &p(r"D:\Junk\4.tmp")));
+}
