@@ -994,6 +994,8 @@ pub struct Reader<P> {
     listed: (BTreeSet<String>, BTreeSet<String>),
     drives: BTreeMap<String, DriveState>,
     volumes: BTreeMap<String, VolumeState>,
+    /// Volumes to look for again: a drive of theirs went, and a new one came.
+    moved: BTreeSet<String>,
     /// Finds out which drives new volumes are on, while no drive is asked anything else.
     places: Slot<Vec<(String, Volume)>>,
     work: Slot<Option<Vec<Activity>>>,
@@ -1013,6 +1015,7 @@ impl<P: StorageProbe> Reader<P> {
             listed: Default::default(),
             drives: BTreeMap::new(),
             volumes: BTreeMap::new(),
+            moved: BTreeSet::new(),
             places: Slot::default(),
             work: Slot::default(),
             work_asked: None,
@@ -1453,7 +1456,12 @@ impl<P: StorageProbe> Reader<P> {
         }
         if let Some(disks) = disks {
             let new = disks.iter().any(|d| !self.drives.contains_key(&d.path));
-            for id in self.distrust.forget_moved(&self.listed.0) {
+            // A drive that came may be one that went, under another path. When none came, the
+            // volumes of one that went are left alone: asking them would only find it gone.
+            if new {
+                self.moved.extend(self.distrust.left_behind(&self.listed.0));
+            }
+            for id in self.distrust.forget(&mut self.moved, &self.listed.0) {
                 if let Some(v) = self.volumes.get_mut(&id) {
                     (v.asked, v.value, v.known) = (None, None, None);
                 }

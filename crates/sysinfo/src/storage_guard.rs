@@ -248,16 +248,38 @@ impl Distrust {
         self.record().places.get(volume).cloned()
     }
 
-    /// Forgets which drives a volume is on when one of them isn't `listed` any more: it may have
-    /// come back under another path. Kept when one of them failed, so that the volume is left
-    /// alone with it, or has a question out, which may be to the volume. Gives the forgotten ones.
-    pub(crate) fn forget_moved(&self, listed: &BTreeSet<String>) -> Vec<String> {
+    /// The volumes on a drive that isn't `listed` any more.
+    pub(crate) fn left_behind(&self, listed: &BTreeSet<String>) -> Vec<String> {
+        let r = self.record();
+        let gone = r.places.iter().filter(|(_, on)| !on.is_subset(listed));
+        gone.map(|(volume, _)| volume.clone()).collect()
+    }
+
+    /// Forgets which drives the volumes `moved` are on, so that they are looked for again. Not
+    /// one whose drives are all `listed` again, nor one with a drive that failed, which is left
+    /// alone with it. One of whose drives has a question out, which may be to the volume, stays
+    /// in `moved` for the next time. Gives the forgotten ones.
+    pub(crate) fn forget(
+        &self,
+        moved: &mut BTreeSet<String>,
+        listed: &BTreeSet<String>,
+    ) -> Vec<String> {
         let mut r = self.record();
-        let busy = |p: &String| r.failed.contains(p) || r.out.contains_key(p);
-        let moved = |on: &BTreeSet<String>| !on.is_subset(listed) && !on.iter().any(busy);
-        let all = r.places.iter().filter(|(_, on)| moved(on));
-        let forgotten: Vec<String> = all.map(|(volume, _)| volume.clone()).collect();
-        r.places.retain(|volume, _| !forgotten.contains(volume));
+        let mut forgotten = Vec::new();
+        moved.retain(|volume| {
+            let Some(on) = r.places.get(volume) else {
+                return false;
+            };
+            if on.is_subset(listed) || on.iter().any(|p| r.failed.contains(p)) {
+                return false;
+            }
+            if on.iter().any(|p| r.out.contains_key(p)) {
+                return true;
+            }
+            r.places.remove(volume);
+            forgotten.push(volume.clone());
+            false
+        });
         forgotten
     }
 
