@@ -7,9 +7,12 @@ use std::path::PathBuf;
 /// A long-lived program in the monitor's place, so a test can end it (a real one exits only
 /// with the app).
 fn slow_program() -> std::process::Child {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     std::process::Command::new("ping.exe")
         .args(["-n", "30", "127.0.0.1"])
         .stdout(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .expect("the stand-in monitor starts")
 }
