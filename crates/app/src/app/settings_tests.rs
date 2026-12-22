@@ -440,3 +440,19 @@ fn a_start_on_the_saved_section_asks_no_drive() {
     w.until("asked", |_| BY_HAND.load(Ordering::SeqCst) > 0);
     assert_eq!(AT_START.load(Ordering::SeqCst), 0);
 }
+
+/// A crash or freeze report waits: the saved section may be what did it. This start opens the
+/// first section, and so does the next.
+#[test]
+fn after_a_crash_the_saved_section_is_not_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let json = r#"{ "version": 1, "theme": "dark", "last_section": "tools/startup" }"#;
+    std::fs::write(file(dir.path()), json).unwrap();
+    let w = Window::with(Store::open_timed(dir.path(), NEVER), NOTHING, true, None);
+    assert_eq!(w.app.section_id(), "health");
+    assert_eq!(w.app.state.theme, Choice::Dark, "the rest is kept");
+    w.close();
+    let w = Window::open(dir.path(), NOTHING);
+    assert_eq!(w.app.section_id(), "health");
+    assert_eq!(w.app.state.theme, Choice::Dark);
+}
