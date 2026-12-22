@@ -31,16 +31,22 @@ touches against [REVIEW.md](../../../REVIEW.md) as well.
   table), then `MCL_LIST_SORT=<column>[,desc]` and `MCL_LIST_HEADER=<column>,hot|pressed`, the
   columns counted from 0 as the table first shows them (the cores' Load comes a second later).
 - Build with `. tools/dev/env.ps1` first (it applies this machine's `tools/dev/local.ps1`).
-- Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A release build
+- Test copies are **debug builds**, started through `tools/dev/shot.ps1`. A plain release
   hands its launch to a copy of Mister Cleaner that is already running, whatever
-  `MCL_DATA_DIR` says, and that copy, if it is a release, ignores `MCL_NO_FOREGROUND` and comes
-  to the front. Before starting a copy, check for running ones (`Get-Process mistercleaner`)
-  and leave alone every copy you didn't start.
+  `MCL_DATA_DIR` says, and that copy, if it is a plain release too, ignores `MCL_NO_FOREGROUND`
+  and comes to the front. A release built with `--features dev` (`shot.ps1 -Release`) reads both,
+  as a debug build does, and hands over only to a copy with the same data folder. Before starting
+  a copy, check for running ones (`Get-Process mistercleaner`) and leave alone every copy you didn't start.
+- `shot.ps1` doesn't build: it shoots the program that is in the target folder. Build
+  (`cargo build -p mcl-app`) before every round of shots, and give each worktree a
+  `CARGO_TARGET_DIR` of its own: two that share one overwrite each other's program, and cargo can
+  still call the other branch's up to date.
 
 ## 1. Cheap checks
 
 ```
 . tools/dev/env.ps1
+rustup update stable --no-self-update   # CI's clippy is the newest stable's; an older one misses its lints
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 cargo test --workspace

@@ -314,12 +314,22 @@ mod tests {
 
     #[test]
     fn each_page_icon_is_the_drawing_made_for_that_page() {
-        // An icon's file is named for its page (Disk Analyzer's is `diskanalyzer`), so a line of
-        // the tables can't pair one page's id with another page's drawing.
-        for (id, icon) in SYSINFO.iter().chain(&TOOLS).chain(&OPTIONS) {
-            let file = icon.name.rsplit('/').next().unwrap_or_default();
-            let same = file == *id || (*id, file) == ("analyzer", "diskanalyzer");
-            assert!(same, "page {id} has {}", icon.name);
+        // An icon's file is named for its page (Disk Analyzer's is `diskanalyzer`), in its
+        // section's own folder: the whole path is compared, since two folders can hold a file
+        // of the same name (`groups/advanced` and `options/advanced`).
+        for (s, table) in [
+            (Section::SysInfo, &SYSINFO[..]),
+            (Section::Tools, &TOOLS[..]),
+            (Section::Options, &OPTIONS[..]),
+        ] {
+            for (id, icon) in table {
+                let file = if *id == "analyzer" {
+                    "diskanalyzer"
+                } else {
+                    id
+                };
+                assert_eq!(icon.name, format!("{}/{file}", s.id()), "{s:?}'s page {id}");
+            }
         }
     }
 

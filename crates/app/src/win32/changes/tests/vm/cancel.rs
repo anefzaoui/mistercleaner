@@ -226,7 +226,7 @@ fn vm_a_batch_cancelled_at_its_restore_point_changes_nothing() {
     let world = super::super::engine::World::new();
     world.fill();
     let mut probe = world.system();
-    probe.sys.helper = Some(app_exe());
+    probe.sys.helper = Some(super::super::super::Program::Other(app_exe()));
     probe.points = true;
     let (mut engine, _) = Engine::open(probe, world.config()).expect("engine opens");
     let preview = engine.preview("Test, cancelled", world.changes());

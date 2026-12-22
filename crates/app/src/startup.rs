@@ -8,7 +8,8 @@ use std::time::Duration;
 /// How long the end waits for the log's last lines (a disk that holds them longer loses them).
 pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 
-/// Before anything asks for the data folder: every folder mcl-ipc makes from now on (the data
+/// First of all, this program is held for the run (`win32::own`, #124). Then, before anything asks
+/// for the data folder: every folder mcl-ipc makes from now on (the data
 /// folder, a portable copy's `data` folder, the log's folder) gets the access rule of
 /// `win32::make_private_dir` (the Administrators and the system; this account, to read only when
 /// elevated); a link on the way is passed when an administrator made it and keeps it
@@ -22,6 +23,7 @@ pub const LOG_AT_THE_END: Duration = Duration::from_secs(2);
 pub fn harden() {
     #[cfg(windows)]
     {
+        crate::win32::own::settle();
         mcl_ipc::set_profile_folder(crate::win32::profile_dir);
         mcl_ipc::set_folder_maker(crate::win32::make_private_dir);
         mcl_ipc::trust::set_link_check(crate::win32::link_kept_by_admin);
