@@ -19,6 +19,8 @@ struct Vol {
     id: String,
     mounts: Vec<String>,
     device: VolumeDevice,
+    /// Its device answers with this error.
+    device_error: Option<u32>,
     info: Option<VolumeInfo>,
     info_error: u32,
     space: Option<Space>,
@@ -126,6 +128,7 @@ impl Fake {
                     mounted: true,
                     ..VolumeDevice::default()
                 },
+                device_error: None,
                 info: Some(VolumeInfo {
                     label: format!("LABEL-{name}"),
                     serial: 0x5EC2_E7ED,
@@ -242,7 +245,7 @@ impl StorageProbe for Fake {
     }
     fn volume_device(&self, volume: &str) -> Result<VolumeDevice, u32> {
         self.note(format!("device {volume}"));
-        Ok(self.vol(volume, |v| v.device))
+        self.vol(volume, |v| v.device_error.map_or(Ok(v.device), Err))
     }
     fn mounts(&self, volume: &str) -> Vec<String> {
         self.vol(volume, |v| v.mounts.clone())
