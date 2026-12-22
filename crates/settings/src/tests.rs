@@ -570,6 +570,8 @@ fn unknown_keys_survive_a_save() {
 #[derive(Default)]
 struct Faulty {
     fail_sync: bool,
+    /// Where a failing flush leaves a folder.
+    in_the_way: Option<PathBuf>,
     die_at_rename: bool,
     hold_after_rename: Option<Hold>,
 }
@@ -590,6 +592,10 @@ impl craft_atomic::AtomicFs for Faulty {
         craft_atomic::RealFs.create_new(path, permissions)
     }
     fn sync(&self, file: &std::fs::File) -> io::Result<()> {
+        if let Some(p) = &self.in_the_way {
+            std::fs::create_dir(p)?;
+            std::fs::write(p.join("x"), b"x")?;
+        }
         if self.fail_sync {
             return Err(io::Error::other("the disk went away"));
         }
