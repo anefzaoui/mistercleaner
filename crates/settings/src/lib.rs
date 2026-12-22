@@ -117,6 +117,9 @@ pub enum Unfit {
     Newer,
     /// An older one wrote it, and [`Document::migrate`] left it in a shape that doesn't fit.
     Migration,
+    /// It has no version number, which every file Mister Cleaner writes has: it was edited by
+    /// hand, or another program wrote it.
+    Unversioned,
 }
 
 impl Unfit {
@@ -135,6 +138,11 @@ impl Unfit {
                  all of them over",
                 "To have them all back, and to change them, install the older version again, or a \
                  newer one that corrects this.",
+            ),
+            Unfit::Unversioned => (
+                "have no version number, as if they had been edited by hand, and this version can't \
+                 read all of them",
+                "To have them all back, and to change them, correct the file.",
             ),
         };
         format!(

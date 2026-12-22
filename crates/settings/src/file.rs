@@ -116,6 +116,7 @@ fn read<T: Document>(bytes: &[u8]) -> Read<T> {
     let Ok(mut object) = serde_json::from_slice::<Object>(json) else {
         return Read::Damaged;
     };
+    let numbered = object.contains_key("version");
     let from = match object.get("version").map(serde_json::Value::as_u64) {
         None => 0,
         Some(Some(v)) => v,
@@ -139,7 +140,12 @@ fn read<T: Document>(bytes: &[u8]) -> Read<T> {
     match (json, from.cmp(&T::VERSION)) {
         (serde_json::Value::Object(object), Ordering::Greater) => Read::Unfit(object, Unfit::Newer),
         (serde_json::Value::Object(object), Ordering::Less) => {
-            Read::Unfit(object, Unfit::Migration)
+            let why = if numbered {
+                Unfit::Migration
+            } else {
+                Unfit::Unversioned
+            };
+            Read::Unfit(object, why)
         }
         _ => Read::Damaged,
     }
