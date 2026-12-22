@@ -881,25 +881,7 @@ Endless Legend
 Endless Space
 EnhanceMy XP/Vista/Se7en/8
 Enhanso
-Epic Privacy Browser Autofill Data & Search Engine Preferences
-Epic Privacy Browser Autoplay Preferences
-Epic Privacy Browser Bookmark Backups
-Epic Privacy Browser Bookmark Favicons
-Epic Privacy Browser Caches
-Epic Privacy Browser DRM Data
-Epic Privacy Browser Default App Handlers
-Epic Privacy Browser Download History
-Epic Privacy Browser Extension Cookies
-Epic Privacy Browser Pinned Tabs
-Epic Privacy Browser Privacy Sandbox
-Epic Privacy Browser Progressive Web Apps
-Epic Privacy Browser Saved Usernames & Passwords
-Epic Privacy Browser Security & Threat Detection
-Epic Privacy Browser Shopping Insights
 Epic Privacy Browser Storage Quota Manager
-Epic Privacy Browser Sync Data
-Epic Privacy Browser Telemetry
-Epic Privacy Browser Web Browsing History
 Erosion
 EssentialPIM
 Esumsoft POP Peeper

@@ -1604,3 +1604,24 @@ Comodo Dragon Sync Data = loses: Saved tab groups and the reading list go if you
 Comodo Dragon Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
 Comodo Dragon Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
 Comodo Dragon Bookmark Backups = not offered: the copy of the bookmarks from before their last change.
+
+# Epic Privacy Browser: the same files as Chrome, in its own profile.
+[winapp2]
+Epic Privacy Browser Autoplay Preferences = safe
+Epic Privacy Browser Bookmark Favicons = safe: Bookmarks show no icon until you open them again.
+Epic Privacy Browser Autofill Data & Search Engine Preferences = loses: Saved addresses, cards, form entries and added search engines go; you may be signed out of the browser.
+Epic Privacy Browser Caches = loses: Besides caches, what web apps stored in the browser goes, and work in them not sent yet.
+Epic Privacy Browser Default App Handlers = loses: The apps you chose for opening links go.
+Epic Privacy Browser Download History = loses: Downloads that aren't finished may have to start again.
+Epic Privacy Browser DRM Data = loses: Streaming websites may take this PC for a new one, and videos kept for offline may not play.
+Epic Privacy Browser Extension Cookies = loses: Extensions that keep you signed in with cookies sign you out.
+Epic Privacy Browser Pinned Tabs = loses: Your pinned tabs may go.
+Epic Privacy Browser Privacy Sandbox = loses: Websites may forget the camera and microphone you chose, and data kept for ads goes.
+Epic Privacy Browser Progressive Web Apps = loses: Web apps you installed may have to be installed again.
+Epic Privacy Browser Saved Usernames & Passwords = loses: Every password saved in the browser goes.
+Epic Privacy Browser Security & Threat Detection = loses: A certificate your workplace gave the browser may go; warnings about bad websites pause for a while.
+Epic Privacy Browser Shopping Insights = loses: Price alerts, tracked parcels and shopping carts the browser remembers go.
+Epic Privacy Browser Sync Data = loses: Saved tab groups and the reading list go if your account doesn't have them.
+Epic Privacy Browser Telemetry = loses: Besides logs and crash reports, tab groups shared with others may go until the browser syncs.
+Epic Privacy Browser Web Browsing History = loses: Your browsing history and list of downloads go, and the address bar suggests less.
+Epic Privacy Browser Bookmark Backups = not offered: the copy of the bookmarks from before their last change.

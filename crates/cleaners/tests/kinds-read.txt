@@ -767,7 +767,25 @@ c2975d5e5e06fc0a winapp2/Ecosia Browser Web Browsing Session
 42e898ed4320ad2d winapp2/EmEditor
 379229091251c6e6 winapp2/Enpass
 e674d78a194e5446 winapp2/Epic Games Launcher
+c2807e2851f9024f winapp2/Epic Privacy Browser Autofill Data & Search Engine Preferences
+648fc8461b645e8f winapp2/Epic Privacy Browser Autoplay Preferences
+f4b007d3b8e0e7c3 winapp2/Epic Privacy Browser Bookmark Backups
+9084fe9bd2958022 winapp2/Epic Privacy Browser Bookmark Favicons
+01687d034cd4dbe8 winapp2/Epic Privacy Browser Caches
+b7c9914f077c996e winapp2/Epic Privacy Browser DRM Data
+6e772a9aa2025e02 winapp2/Epic Privacy Browser Default App Handlers
+676ade7908204280 winapp2/Epic Privacy Browser Download History
+63aee920d1fe4df1 winapp2/Epic Privacy Browser Extension Cookies
+cf54619ef158e2f9 winapp2/Epic Privacy Browser Pinned Tabs
+5bfc9e213e9c2a0a winapp2/Epic Privacy Browser Privacy Sandbox
+4a12f02d58532520 winapp2/Epic Privacy Browser Progressive Web Apps
+70d0ab13d5f17aa9 winapp2/Epic Privacy Browser Saved Usernames & Passwords
+18f6f3f3b82fd53a winapp2/Epic Privacy Browser Security & Threat Detection
+171d34a6045c45bc winapp2/Epic Privacy Browser Shopping Insights
+a1687b56345585ab winapp2/Epic Privacy Browser Sync Data
+c24f2e5db9f50723 winapp2/Epic Privacy Browser Telemetry
 164be7e81f93803c winapp2/Epic Privacy Browser Web Browsing Cookies
+442752631281dd38 winapp2/Epic Privacy Browser Web Browsing History
 43d2d871522504fa winapp2/Epic Privacy Browser Web Browsing Session
 a9816c6682ade65e winapp2/Epic Privacy Browser Web Storage
 f73866f668038bed winapp2/Epson
