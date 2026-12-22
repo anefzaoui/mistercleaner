@@ -424,7 +424,6 @@ Babylon
 Backyard Basketball 2004
 Bad Piggies
 Baldur's Gate II: Enhanced Edition
-Banished
 Basilisk Autocomplete History
 Basilisk Autofill Data
 Basilisk Bookmark Backups
@@ -490,7 +489,6 @@ BriskBard Sync Data
 BriskBard Telemetry
 BriskBard Web Browsing History
 Broadcom Wireless LAN Driver
-Broforce
 Brothers - A Tale of Two Sons
 BrowserOS Autofill Data & Search Engine Preferences
 BrowserOS Autoplay Preferences
@@ -586,7 +584,6 @@ Cisco Connect
 Cisco HostScan
 Cisco VPN
 Cisco WebEx
-Cities in Motion
 Citrix Online Plug-in Web Setup Files
 Citrix Receiver
 Civilization
@@ -737,7 +734,6 @@ DataNumen Outlook Repair
 DataTron 7
 Daum Streaming Agent Manager
 Dawn of War
-Dead Island
 DeadHash
 Dear Esther
 Death Track: Resurrection
@@ -760,7 +756,6 @@ Desk 365
 Desktop Central Free Windows Admin Tools
 Desktop Dialing
 Desktop SMS
-Deus Ex
 Deutsche Bank Autobahn Toolbar
 DeviceDoctor
 Devolo Cockpit
@@ -809,7 +804,6 @@ DriverRadarPro
 DuckDuckGo Storage Quota Manager
 DuckieTV
 Duke Nukem 3D
-Dungeon Siege
 Dungeon Siege 2
 Dungeon of the Endless
 Dungeons - The Dark Lord
@@ -872,7 +866,6 @@ Eluktronics Bluetooth Device Firmware Update Tool
 Eluktronics Control Center
 Email Address Collector
 EmailTray
-Empire Earth
 Emsisoft Emergency Kit
 Emsisoft HiJackFree
 Encryption Xpert
@@ -911,7 +904,6 @@ F-Secure Password Manager
 FAR Manager
 FBReader
 FCleaner
-FEZ
 FFsplit
 FIGHTERStools
 FINAM Forex Terminal
@@ -993,7 +985,6 @@ Freemake Video Downloader
 Freenet
 Frigate3
 FrostWire
-Frozen Synapse
 Full Bore
 G-Data
 GEAR DIFx
@@ -1107,7 +1098,6 @@ HTC
 HTC Home Apis
 Hacknet
 Halite
-Halls of Torment
 Halo: Spartan Assault
 Hancom Office
 Handle Regshot
@@ -1118,7 +1108,6 @@ Hard Drive Inspector
 Hauppauge WinTV
 Hearts of Iron IV
 Heatsoft Handy File Tool
-Hedgewars
 Helium Music Manager
 Helium Storage Quota Manager
 Heroes of Hammerwatch
@@ -1130,7 +1119,6 @@ HiBit Uninstaller
 HistoryKill
 Hob
 Holiday Express
-Homeworld Remastered Collection
 Homeworld: Deserts of Kharak Backups
 Hostile Makeover
 HostsMan HostsServer
@@ -1267,7 +1255,6 @@ Just Manager
 K-Lite Codec Pack
 KDE
 KMS Emulator
-Kalypso Launcher
 Kamo
 KarenWare Hasher
 Kaseto
@@ -1303,7 +1290,6 @@ Lantern
 Lavender's Botanicals
 Layers of Fear
 Leadtek WinFast
-League of Legends
 LeapFTP
 Leapfrog Connect
 Leawo Blu-ray Ripper
@@ -1365,7 +1351,6 @@ Macaw
 Machete
 MagicLine4NX
 MagicTweak Magic Utilities
-Magicka
 Magicka 2
 MailWasher Pro
 MakeHuman
@@ -1408,7 +1393,6 @@ Melodics
 Memeo
 MemoMaster 5
 MemoQ
-Men of War
 Mercury Autocomplete History
 Mercury Autofill Data
 Mercury Bookmark Backups
@@ -1579,8 +1563,6 @@ NVIDIA Image Comparison Analysis Tool
 Nahimic Companion
 Nancy Drew: The Secret of Shadow Ranch
 Nanjing Swansoft SSCNC Simulator
-Napoleon
-Natural Selection 2
 NaturalReader Free 12
 Neon Abyss
 Neostar CMS Station Client
@@ -1689,7 +1671,6 @@ Opera GX Storage Quota Manager
 Opera Storage Quota Manager
 OptimumLink
 Osmos
-Outer Wilds Mod Manager
 Oxygen 14
 PACE Eden
 PC Doctor
@@ -1838,7 +1819,6 @@ Radialix 2
 RadioBOSS
 Rage
 Ranch Rush
-Rayman Legends
 Razer
 Real Network Monitor
 RealPlayer
@@ -1891,7 +1871,6 @@ Riding Star 3
 Rift of the NecroDancer
 Ring Central
 Rise Of Legends
-Rise of Nations
 Rising Hell
 Riverbed AirPcap
 Rkill
@@ -1900,7 +1879,6 @@ Roadkil's Unstoppable Copier
 RoboBasket3
 Roccat Swarm
 Rochard
-Rock of Ages
 Roland Cloud Manager
 RollBack Rx
 Romain Petges Attribute Changer
@@ -1914,7 +1892,6 @@ SBCleaner
 SBMAV Disk Cleaner
 SIMS RACER
 SIP Workbench VoIP Protocol Analyzer
-SOMA
 SPlayer
 SQL Anywhere 11
 SQLite Expert 3
@@ -1947,7 +1924,6 @@ Samsung Software Upgrade Assistant
 Samsung Studio Plus
 Samsung Whiteboard
 Samsung teamPL
-Sanctum
 Sandisk Installer
 Santa Ride! 2
 Santa's Rampage
@@ -2075,7 +2051,6 @@ SmartDrive-Wiz
 SmartSynchronize
 Snapfish Picture Mover
 Sniper: Art of Victory
-Sniper: Ghost Warrior
 Snuggle Truck
 Sobees
 Sobolsoft Remove Metadata In Multiple Files Software
@@ -2110,13 +2085,11 @@ Sony Xperia Flashtool
 Sorcery! Parts 1 and 2
 Soulseek Chat History
 SoundMAX
-SpeedRunners
 SpeedyComputer
 Spider Player
 Spiral Knights
 Spitfire Audio
 Spitkiss
-Splice
 SpongeBob Diner Dash
 Spooky Mall
 SporTV
@@ -2145,7 +2118,6 @@ Stellar Phoenix Registry Manager
 SterJo NetStalker
 Stranglehold
 Stream-Cloner
-Stronghold Crusader
 StudioLine Photo Basic
 SubiT
 Sublime Text Session
@@ -2183,7 +2155,6 @@ Symantec Ghost
 Symantec SymSilent
 SyncTrayzor
 Synchronize It!
-Synergy
 SysTools AD Browser
 SysTools PDF Unlocker
 SysTracer
@@ -2199,7 +2170,6 @@ Systweak Advanced System Protector
 Systweak RegClean Pro
 TAudio Converter
 TDIMon
-TEdit
 TGCM
 TGRMN Software Bulk Rename Utility
 TI SmartView
@@ -2217,9 +2187,7 @@ Teeworlds
 Teeworlds Downloads/Maps
 Tencent AndroidServer
 Tencent WeChat
-Terasology
 Terminal Studio
-Terraria
 Tesla Legacy
 The Bat
 The Clumsys 2: The Butterfly Effect
@@ -2232,7 +2200,6 @@ The SemWare Editor Professional
 The Sims 3 DCBackup
 The Sims 4
 The Sims Medieval
-The Surge
 The Swords of Ditto
 The Tiny Bang Story
 Thomas Was Alone
@@ -2263,7 +2230,6 @@ Timeslips
 Tinseltown Dreams
 Tipard Total Media Converter
 Tipard Video Converter
-Titan Quest Anniversary Edition
 Tixati Incomplete Pieces
 Tobit David
 Tom Clancy's Ghost Recon
@@ -2295,8 +2261,6 @@ TrackMania Forever Scores
 Trend Micro
 Trend Micro AntiRansomware Tool
 Trend Micro RUBotted
-Tribes: Ascend
-Trine
 Triolan DDD++
 TrojanHunter
 Tropico
@@ -2523,7 +2487,6 @@ Wordweb
 Wowhead Client
 X-NetStat
 X-Ways WinHex
-XCOM
 XMind
 XN Resource Editor
 XPhone

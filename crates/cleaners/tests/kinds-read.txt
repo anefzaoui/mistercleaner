@@ -482,6 +482,7 @@ f863b8324a574c5b winapp2/Avidemux
 6af0954a0134e87e winapp2/BOINC Manager
 8806f9dcb1f576d4 winapp2/Badlion Client
 6af1d07197dafb79 winapp2/Baldur's Gate 3
+613d7532c4c362cc winapp2/Banished
 fa196f39a8fb3c73 winapp2/Basilisk Telemetry
 69db90d504e2b922 winapp2/Basilisk Web Browsing Cookies
 2b61af44210a137e winapp2/Basilisk Web Browsing Session
@@ -547,6 +548,7 @@ e96628ffc211af99 winapp2/Brave Web Storage
 4e171a27b5e49a4c winapp2/BriskBard Web Browsing Cookies
 74ab0acf2b575301 winapp2/BriskBard Web Browsing Session
 f40073ad9bdc1312 winapp2/BriskBard Web Storage
+137d5067fcee2983 winapp2/Broforce
 51ac93cc949d92cb winapp2/Brother P-touch
 740bea2dd2e5b24e winapp2/Brother Printer Drivers
 e243777a97d06d71 winapp2/BrowserOS Web Browsing Cookies
@@ -610,6 +612,7 @@ dc44c66910fd341e winapp2/Chromium Telemetry
 62c34392f23e22d4 winapp2/Chromium Web Browsing History
 e25d23bf143313c7 winapp2/Chromium Web Browsing Session
 27aa0bc4e1d5dbb2 winapp2/Chromium Web Storage
+187bdf9128fe2767 winapp2/Cities in Motion
 9590c568a086e8c0 winapp2/Clementine
 b8613319fb91a8db winapp2/ClipGrab
 95149e94f5095658 winapp2/Clockify
@@ -706,6 +709,7 @@ f024cdbfa87d0765 winapp2/DOOM 2016
 4c50863e812df176 winapp2/Daemon Tools
 db616d1a0a215fe4 winapp2/DayZ
 a2992350b6107141 winapp2/Dead Cells
+f0e3fe3c3d85e82a winapp2/Dead Island
 4d01e29a1cb04444 winapp2/Deezer Desktop
 c0856bbfda975f3a winapp2/Dell Customer Connect
 49edb2c69ee150e7 winapp2/Dell Digital Delivery
@@ -715,6 +719,7 @@ c0856bbfda975f3a winapp2/Dell Customer Connect
 505b9523bd71cbaf winapp2/Dell Power Manager
 45425b8d4cbe74ba winapp2/Dell PremierColor
 01324f7e79c61f1f winapp2/Dell Product Registration
+692c9cf4b2e4e723 winapp2/Deus Ex
 5ce1234f555b96c0 winapp2/Diablo II/III
 f00626b0ec093fa8 winapp2/Directory Opus
 7ccbf8958d40a956 winapp2/Disco Elysium
@@ -749,6 +754,7 @@ b57dcc5ccf9afd69 winapp2/DuckDuckGo Web Browsing Cookies
 0b2784aebef9511b winapp2/DuckDuckGo Web Browsing History
 44ae0164a9451a6f winapp2/DuckDuckGo Web Browsing Session
 f99c9935f901e3b1 winapp2/DuckDuckGo Web Storage
+d298ff4df92ad8cf winapp2/Dungeon Siege
 106be86f1ed13124 winapp2/DxO Photo Suite
 b993b79db7fb3580 winapp2/Dying Light
 5a7607644ed13859 winapp2/Dynalist Obsidian
@@ -765,6 +771,7 @@ da3ba662d11f4e75 winapp2/Ecosia Browser Web Browsing Cookies
 c2975d5e5e06fc0a winapp2/Ecosia Browser Web Browsing Session
 1123f5082a352fea winapp2/Ecosia Browser Web Storage
 42e898ed4320ad2d winapp2/EmEditor
+fa73ebb7d22764fc winapp2/Empire Earth
 379229091251c6e6 winapp2/Enpass
 e674d78a194e5446 winapp2/Epic Games Launcher
 c2807e2851f9024f winapp2/Epic Privacy Browser Autofill Data & Search Engine Preferences
@@ -797,6 +804,7 @@ bb6682c1f8a1c878 winapp2/Evernote
 582c41d0fd532927 winapp2/Everything
 c5a3936110522663 winapp2/F-Secure
 6beec43f1550cc4b winapp2/FACEIT Client
+25224eb52dbf6640 winapp2/FEZ
 5749b175d022b3dd winapp2/FL Studio
 d1f138c2f39944bb winapp2/FTL: Faster Than Light
 777048f59aef1174 winapp2/Facebook
@@ -837,6 +845,7 @@ edce00f57ee0a4c2 winapp2/Free Opener
 45f1190ea9aee64c winapp2/FreeFileSync
 e927f6325a1706c4 winapp2/Freemake Video Converter
 4445b4a4153022fc winapp2/Freeplane
+98365db63d3a6ad2 winapp2/Frozen Synapse
 2943c18c5609eb2b winapp2/GIGABYTE
 4435109708ec9711 winapp2/GIGABYTE ControlCenter
 4c9a145dbee0ad80 winapp2/GIMP
@@ -895,8 +904,10 @@ bcc59061aa0cd110 winapp2/Gwent - The Witcher Card Game
 6a29b065a48569f9 winapp2/HP Jumpstart
 06f9ebed82f2929b winapp2/HP MediaSmart Photo
 305c2adba3fa3557 winapp2/HP OMEN Gaming Hub
+70928dce2544e19f winapp2/Halls of Torment
 cfb65fc7a012c14e winapp2/HandBrake
 2ad1f145427a8f3c winapp2/Hearthstone
+e42f9de5ce37e7f1 winapp2/Hedgewars
 0c8861089a1cb4a3 winapp2/Helium Autofill Data & Search Engine Preferences
 65231c30c892d6c7 winapp2/Helium Autoplay Preferences
 4d9fbed2c73065d4 winapp2/Helium Bookmark Backups
@@ -922,6 +933,7 @@ d6f89c8bd7f8224e winapp2/Helium Web Browsing Session
 957559bf9f461482 winapp2/HexChat
 16691498e6edcc1c winapp2/Hide.me VPN
 b9bd099f9b3a5f8e winapp2/HitmanPro
+90b339f9bfdde262 winapp2/Homeworld Remastered Collection
 4661d4543be295f4 winapp2/Honeyview
 923868f2d68f2e83 winapp2/HostsMan Backups
 6c672d4067dbc181 winapp2/Hotline Miami
@@ -973,6 +985,7 @@ e36caf99770d210c winapp2/Jetbrains IntelliJ IDEA
 01946c9baec455b5 winapp2/Jetbrains WebStorm
 e6016cca182da493 winapp2/Jitsi
 d892fdc0c0130b02 winapp2/Kakao Talk
+a766ee6a9c84b553 winapp2/Kalypso Launcher
 9dabe6a1d108d41f winapp2/Killing Floor 2
 85b34260509826d8 winapp2/Kingsoft Office
 a328cb24b590837f winapp2/Kodi
@@ -983,6 +996,7 @@ b61eaa719dd97b96 winapp2/Larian Launcher
 8a26701c438d0fbd winapp2/Last.FM
 ec2ed7326c64c186 winapp2/LastPass
 da80bcad52f96e74 winapp2/Launchy
+c4bb0a4752fcfc5e winapp2/League of Legends
 048320697bab2da0 winapp2/Legacy Games Launcher
 8571c0fe8ad2eb70 winapp2/Lenovo Vantage
 0b7eb1607a79c8d4 winapp2/LibreCAD
@@ -1033,6 +1047,7 @@ e71f6272aeabc4d1 winapp2/MSI Afterburner
 e3587147079389c5 winapp2/MTA: San Andreas
 9e87e3b57982baac winapp2/Macrium Reflect
 fa7e3d38d6b55511 winapp2/Magic: The Gathering Arena
+76ebff404b5e6725 winapp2/Magicka
 612092b9febe9104 winapp2/Mailbird
 7314d05ec6cf9675 winapp2/Malwarebytes
 af94f4aa94cb5e6c winapp2/ManyCam
@@ -1044,6 +1059,7 @@ e8365b19c37a9285 winapp2/Maxthon Web Browsing Cookies
 8e51e4532552975d winapp2/McAfee Safe Connect
 fd6eb96e15c0fd2f winapp2/Media Player Classic
 98d631ed92509443 winapp2/Meltytech Shotcut
+e72b1d4f60fced1c winapp2/Men of War
 0edf336c6f2aa7aa winapp2/Mercury Telemetry
 3f7418f523ba2af5 winapp2/Mercury Web Browsing Cookies
 705744972eb4bb50 winapp2/Mercury Web Browsing Session
@@ -1219,7 +1235,9 @@ d6f3ea63816c8116 winapp2/NVIDIA Omniverse
 d7df56d006bdfed7 winapp2/NVIDIA Overlay
 dfcfd6dfc3dc16b1 winapp2/NVIDIA Shader Cache
 6dd57ee519c8a876 winapp2/NVIDIA Update Files
+e77690e69ce76f58 winapp2/Napoleon
 e650ee41f2f44c1e winapp2/Native Instruments Software
+cdf103ba6f552884 winapp2/Natural Selection 2
 d4263b5ce1e0f50c winapp2/NetBeans IDE
 1d76e9dcbc0fc6dc winapp2/Newsbin Pro
 bfde7c9547b8d39f winapp2/Nexon Launcher
@@ -1296,6 +1314,7 @@ f83617e5c31f552a winapp2/Opera Web Browsing Session
 8687f752ac76affa winapp2/Oracle Java
 9ffd3f9a128358ac winapp2/Oracle VirtualBox
 b15e999444b944f6 winapp2/Outer Wilds
+ddc4fecb76707b70 winapp2/Outer Wilds Mod Manager
 4932aafe043dcf6d winapp2/Outlast
 a857661d068e43ab winapp2/Outward
 69655d0eac65a4da winapp2/PAYDAY 2
@@ -1372,19 +1391,23 @@ b65bd54c74c3dda4 winapp2/Qualcomm Atheros Driver
 f41af90aaeeb7dab winapp2/Rainlendar 2
 16411b42e88cdbea winapp2/Rainmeter
 69cacaed202a6d03 winapp2/Raspberry Pi Imager
+a4af455069499966 winapp2/Rayman Legends
 32a9e898d00b9c84 winapp2/RegScrubVistaXP
 0bb52e761c6b3ff0 winapp2/Revo Uninstaller Backups
 236f7d0164b5b9c6 winapp2/RimWorld
 7969091ce4bfc26b winapp2/Riot Client
 f124a87f442779ba winapp2/Riot Vanguard
+0e3c10b0cdbd771a winapp2/Rise of Nations
 3f5de5b78f89fda0 winapp2/Rise of the Tomb Raider
 470dd006ab8ab175 winapp2/Risk of Rain 2
 527c26a61f7e2bd5 winapp2/Roblox
+6dc3061ad90e991e winapp2/Rock of Ages
 6fe3faf5061f7f72 winapp2/Rocket League
 62b8a7e6244c988b winapp2/Rockstar Games Launcher
 e0058ec74adf1819 winapp2/Rust
 c3d96934a9f64c4e winapp2/SABnzbd
 1e1e23e174e77cfe winapp2/SMPlayer
+d0b54188bb635c97 winapp2/SOMA
 57f1b93d4e717cac winapp2/Samsung Account
 cc861bc6c5402e88 winapp2/Samsung Air Command
 af01e40172fd598e winapp2/Samsung Bixby
@@ -1434,6 +1457,7 @@ f63656d188ebeb01 winapp2/Samsung Settings
 1b400b229039389d winapp2/Samsung SmartThings
 e7ec1faea9e2ec4a winapp2/Samsung Studio
 7192f97f890dfbc0 winapp2/Samsung Update
+52e78830510540a6 winapp2/Sanctum
 aaa8fbcc4d58bdb3 winapp2/Scooter Software Beyond Compare
 6b97e191c7329c84 winapp2/Screenpresso
 aa9e700d807613e5 winapp2/Scrivener
@@ -1469,6 +1493,7 @@ c9c18ddb8dbd2c52 winapp2/Sleipnir Web Browsing Session
 4fdcfc5829178c7e winapp2/Slim PDF Reader
 93401bf8bd9d7c82 winapp2/SmartFTP
 e9a77ddc258a68f7 winapp2/Snagit
+bd3461d0b41a2648 winapp2/Sniper: Ghost Warrior
 02101c6d036c6c3c winapp2/Soda PDF
 070b88268c31f22d winapp2/SoftEther VPN
 cfdb2118aa9545e7 winapp2/Solid Edge
@@ -1478,7 +1503,9 @@ c49da70d9d92f0d4 winapp2/Sonic Visualiser
 487d1868b1ebd491 winapp2/Soulseek
 8334406832714073 winapp2/Space Engineers
 dbbd1fa94db161c2 winapp2/SpeedFan
+1fa03f8a316e06b6 winapp2/SpeedRunners
 5c3fe2728f726868 winapp2/SpiderOak
+1122a69b9d00a262 winapp2/Splice
 2a285ed11cb64e58 winapp2/Spotify
 1b2d989c1ddc7968 winapp2/Spotify - Downloaded Songs
 982b3813f927f9a0 winapp2/SpyHunter
@@ -1502,6 +1529,7 @@ fbfafc43e2bf2204 winapp2/Steinberg Cubase
 4a43b3a96991ef18 winapp2/StepMania
 243385e53d98aaa2 winapp2/Stranded Deep
 454815c66a6206c7 winapp2/Stremio
+027e5d6d4f546ebb winapp2/Stronghold Crusader
 c6979f840b66d280 winapp2/Sublime Text Backups
 2cd0a137fdd3a825 winapp2/SumatraPDF
 a74b1496dde4b07f winapp2/SuperMP3Download
@@ -1514,12 +1542,14 @@ a08ea54705e8baff winapp2/Surfshark VPN
 3ab097b03e1e6791 winapp2/SyncBackFree
 94d3fb84ef5ec743 winapp2/Syncovery
 f4ac3dcc93581428 winapp2/Syncthing
+9cfb2e30e8ff5be1 winapp2/Synergy
 2b533de67872bfe4 winapp2/Synthesia
 cadeceb231f48268 winapp2/Sysinternals DebugView
 1437531a1e4a72be winapp2/Sysinternals Process Explorer
 65359ad0b9e1656f winapp2/Sysinternals Process Monitor
 7858676b4cfedf4a winapp2/Sysinternals VMMap
 e489e0ddc42db233 winapp2/System Driver Installation Files
+5605808da8a32858 winapp2/TEdit
 f895b529003ff506 winapp2/TIDAL
 5363939507bfac21 winapp2/TeXnicCenter
 13cfda122c00bedf winapp2/Team Fortress 2
@@ -1532,6 +1562,8 @@ df321a95db8c347b winapp2/Telerik Fiddler Everywhere
 eca09ba91278e3fe winapp2/Tencent QQ
 969d0569ae1bc2a2 winapp2/Tencent WeChat Work
 fd2af5b758f065fa winapp2/TeraCopy
+03760e7a8039b50e winapp2/Terasology
+c931d0f7f2893a5f winapp2/Terraria
 04d6583f370387fd winapp2/The Binding of Isaac
 f5f4707ae8cf7b56 winapp2/The Creative Assembly Launcher
 8498bde36422d7b2 winapp2/The Elder Scrolls Online
@@ -1539,6 +1571,7 @@ f5f4707ae8cf7b56 winapp2/The Creative Assembly Launcher
 3b141e03e696a8fd winapp2/The Outer Worlds
 57c018fc9e4219a0 winapp2/The Sims 3
 ff42a97f3923b3af winapp2/The Sims 3 Cache
+fe3fbd5f9ace8a41 winapp2/The Surge
 7086571e69fef12a winapp2/The Talos Principle
 3c17edaacf79b5e7 winapp2/The Witcher
 c41dd2a8a716917f winapp2/The Witcher 3 Backups
@@ -1560,6 +1593,7 @@ b32bc7696f40eebe winapp2/Thunderbird Web Browsing Cookies
 3afefe790b4d075f winapp2/Thunderbird Web Storage
 86c4f7fd1a4b51b2 winapp2/Thunderbird Website Permissions
 be3da8d17219898c winapp2/TightVNC
+85b4d43650b8697a winapp2/Titan Quest Anniversary Edition
 fdeb57150cd92240 winapp2/Tixati
 903aa5f45b99e85e winapp2/TomTom
 8903f0b8a320901a winapp2/Tomb Raider
@@ -1571,7 +1605,9 @@ fdeb57150cd92240 winapp2/Tixati
 14503110aecd1a99 winapp2/TrackMania Forever
 b0dd066b576e4a9e winapp2/Treesize
 dcdf5fbf622d908e winapp2/Trend Micro HijackThis Backups
+20da2cda02a472bf winapp2/Tribes: Ascend
 baef5fdae4644e91 winapp2/Trillian
+cd3d0c2dd9ed2e43 winapp2/Trine
 001b7c2f071092b7 winapp2/TuneIn Radio
 591a1a3038b6b5de winapp2/TunnelBear VPN
 e8c662ef1f9b06f7 winapp2/Twinkle Tray
@@ -1709,6 +1745,7 @@ f080c7ff53e741ef winapp2/Wireshark
 86f43e8940e77f84 winapp2/Wondershare PDF Editor
 87f70b8d0ca221a0 winapp2/World of Warcraft
 b00a05821092ccb5 winapp2/WorldWide Telescope
+f6639ad89e6f0fe7 winapp2/XCOM
 289ebae9aaa09dfa winapp2/XnView
 23d19d73d49cc1f5 winapp2/YACReader
 6ae3986db7421b7f winapp2/Yandex Autofill Data & Search Engine Preferences
