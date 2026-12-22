@@ -14,3 +14,11 @@ use super::access_pages;
 use super::sort_tests::Harness;
 
 const NONE: Modifiers = Modifiers::NONE;
+
+fn page(sections: Vec<Section>) -> Page {
+    Page {
+        id: "test".into(),
+        title: "Test page".into(),
+        sections,
+    }
+}
