@@ -571,6 +571,17 @@ enum Drive {
     Missing,
 }
 
+impl Drive {
+    /// Of a letter whose root is `root` and whose root's real path is `real`.
+    fn of(root: &Path, real: &Path) -> Drive {
+        if fold_path(real) == fold_path(root) {
+            Drive::Itself
+        } else {
+            Drive::Elsewhere
+        }
+    }
+}
+
 /// What the file system said about a folder's name.
 #[derive(Clone)]
 enum Place {
@@ -754,8 +765,7 @@ impl Walk<'_> {
             return *known;
         }
         let found = match self.disk.real_path(root) {
-            Some(real) if fold_path(&real) == fold_path(root) => Drive::Itself,
-            Some(_) => Drive::Elsewhere,
+            Some(real) => Drive::of(root, &real),
             None if self.disk.kind_at(root).is_some() => Drive::Unreadable,
             None => Drive::Missing,
         };
@@ -1239,6 +1249,30 @@ mod tests {
         walk.settled = Some(day(10));
         assert!(walk.is_recent(later(zero, day(3))));
         assert!(!walk.is_recent(later(day(3), day(3))));
+    }
+
+    /// A letter that stands for a folder of another drive: nothing is listed through it. (The
+    /// letter is made up: `subst` would add one to the whole account.)
+    #[test]
+    fn nothing_is_listed_through_a_letter_for_another_folder() {
+        let root = Path::new(r"Q:\");
+        assert!(matches!(
+            Drive::of(root, Path::new(r"C:\Apps\MisterCleaner")),
+            Drive::Elsewhere
+        ));
+        assert!(matches!(Drive::of(root, Path::new(r"q:\")), Drive::Itself));
+
+        let dir = tempfile::tempdir().unwrap();
+        let real = real_path(dir.path()).unwrap();
+        fs::create_dir(real.join("App")).unwrap();
+        let env = Env::new().with("AppData", real.display().to_string());
+        let pattern = &pattern::expand(r"%AppData%\App", &env, Dialect::Winapp2).unwrap()[0];
+        let mut walk = Walk::new(&env, Limits::default(), None);
+        let mut report = ItemReport::default();
+        assert_eq!(walk.folders(pattern, &mut report), [real.join("App")]);
+        walk.drives = vec![(pattern.drive.clone(), Drive::Elsewhere)];
+        assert_eq!(walk.folders(pattern, &mut report), [] as [PathBuf; 0]);
+        assert_eq!(report.skipped.reparse_points, 1);
     }
 
     #[test]
