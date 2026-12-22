@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use crate::copy::{self, HIDDEN};
 use crate::model::{Item, Page};
-use crate::os::{Wmi, WmiError, WmiRow};
 use crate::storage::*;
 use crate::storage_page;
 use crate::summary::Got;
@@ -38,9 +37,14 @@ struct World {
     /// A question that never comes back while this holds.
     hangs: Option<(String, Ask)>,
     panics: Option<String>,
-    wmi: HashMap<&'static str, Vec<WmiRow>>,
+    /// What the counters say.
+    work: Option<Vec<Activity>>,
     /// Every question, as "what path".
     asked: Vec<String>,
+    /// Questions take a while, and one sent to a drive that has another out is written down.
+    slow: bool,
+    out: Vec<(u32, String)>,
+    together: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -58,8 +62,11 @@ impl Fake {
             vanishes: None,
             hangs: None,
             panics: None,
-            wmi: HashMap::new(),
+            work: None,
             asked: Vec::new(),
+            slow: false,
+            out: Vec::new(),
+            together: Vec::new(),
         })))
     }
 
@@ -81,6 +88,9 @@ impl Fake {
                 controller_instance: Some(r"PCI\VEN_0000\1".into()),
                 link: Some((3, 4)),
                 link_max: Some((4, 4)),
+                ancestors: [r"PCI\VEN_0000\1", r"ACPI\PNP0A08\0", r"HTREE\ROOT\0"]
+                    .map(String::from)
+                    .into(),
             });
             w.answers
                 .insert((path.clone(), Ask::Number), Ok(number_bytes(n)));
@@ -127,12 +137,41 @@ impl Fake {
         self.0.lock().unwrap().asked.clone()
     }
 
+    /// What was sent to drive `n`; whether it is awake is the power manager's to say.
+    fn sent(&self, n: u32) -> Vec<String> {
+        let mut all = self.asked();
+        all.retain(|a| a.ends_with(&format!(" disk{n}")) && !a.starts_with("awake"));
+        all
+    }
+
     fn count(&self, what: &str) -> usize {
         self.asked().iter().filter(|a| a.starts_with(what)).count()
     }
 
+    /// Writes a question down. When they are slow it is out for a while, on its drives.
     fn note(&self, what: String) {
-        self.0.lock().unwrap().asked.push(what);
+        let mut w = self.0.lock().unwrap();
+        w.asked.push(what.clone());
+        if !w.slow {
+            return;
+        }
+        let on: Vec<u32> = match what.rsplit_once("disk") {
+            Some((_, n)) => vec![n.parse().unwrap()],
+            None => {
+                let id = what.split(' ').next_back().unwrap().trim_end_matches('\\');
+                let b = &w.answers[&(id.to_string(), Ask::Extents)];
+                let e = crate::storage_decode::extents(b.as_ref().unwrap()).unwrap();
+                e.iter().map(|x| x.disk).collect()
+            }
+        };
+        if let Some((_, other)) = w.out.iter().find(|(n, _)| on.contains(n)) {
+            let both = format!("{what} beside {other}");
+            w.together.push(both);
+        }
+        w.out.extend(on.iter().map(|&n| (n, what.clone())));
+        drop(w);
+        std::thread::sleep(Duration::from_millis(3));
+        self.0.lock().unwrap().out.retain(|(_, o)| *o != what);
     }
 
     fn vol<T>(&self, id: &str, f: impl FnOnce(&Vol) -> T) -> T {
@@ -180,15 +219,15 @@ impl StorageProbe for Fake {
         answer.unwrap_or(Err(1))
     }
     fn awake(&self, path: &str) -> Option<bool> {
-        // A volume's drives are asked by their numbers.
-        let path = path.replace(r"\\.\PhysicalDrive", "disk");
-        Some(!self.0.lock().unwrap().asleep.contains(&path))
+        self.note(format!("awake {path}"));
+        Some(!self.0.lock().unwrap().asleep.contains(path))
     }
     fn volumes(&self) -> Option<Vec<String>> {
         let w = self.0.lock().unwrap();
         Some(w.volumes.iter().map(|v| v.id.clone()).collect())
     }
     fn volume_device(&self, volume: &str) -> Result<VolumeDevice, u32> {
+        self.note(format!("device {volume}"));
         Ok(self.vol(volume, |v| v.device))
     }
     fn mounts(&self, volume: &str) -> Vec<String> {
@@ -209,12 +248,10 @@ impl StorageProbe for Fake {
     fn windows_root(&self) -> Option<String> {
         Some(r"C:\".into())
     }
-    fn wmi(&self, _: &str, query: &str) -> Result<Vec<WmiRow>, WmiError> {
-        self.note(format!("wmi {query}"));
-        let w = self.0.lock().unwrap();
-        let class = query.split("FROM ").nth(1).unwrap();
-        let class = class.split(' ').next().unwrap();
-        w.wmi.get(class).cloned().ok_or(WmiError::Missing)
+    fn activity(&self) -> Option<Vec<Activity>> {
+        let mut w = self.0.lock().unwrap();
+        w.asked.push("counters".into());
+        w.work.clone()
     }
 }
 
@@ -278,9 +315,10 @@ const GB: u64 = 1 << 30;
 /// Samples at `now` until every answer came.
 fn settle(r: &mut Reader<Fake>, now: Duration, a: Option<&[Activity]>) -> Snapshot {
     let end = Instant::now() + Duration::from_secs(20);
+    r.probe.with(|w| w.work = a.map(<[_]>::to_vec));
     loop {
-        let s = r.sample(now, a);
-        if !r.waiting() {
+        let s = r.sample(now, Depth::Page);
+        if !r.waiting(Depth::Page) {
             return s;
         }
         assert!(Instant::now() < end, "answers never came");
@@ -384,7 +422,6 @@ fn an_nvme_drive_and_its_volume_show_everything() {
         "Letters: C:",
         "Mount folders: none",
         "On: drive 0",
-        "BitLocker: needs administrator rights",
         "Needs a check: needs administrator rights",
         "Volume serial number: 5EC2-E7ED",
     ] {
@@ -563,10 +600,14 @@ fn a_drive_unplugged_while_read() {
         let p = storage_page::page(Got::Read(&s));
         if answered < 9 {
             has(&section(&p, "Drive"), "the drive was unplugged");
-            let to_drive = f.asked().iter().filter(|a| a.ends_with(" disk0")).count();
-            assert_eq!(to_drive, answered + 1, "asked on after it was gone");
         }
-        has(&section(&p, "Volume X:"), "Size: the drive was unplugged");
+        // The tenth question is its temperature, which its health log gave already.
+        if answered < 10 {
+            assert_eq!(f.sent(0).len(), answered + 1, "asked on after it was gone");
+            has(&section(&p, "Volume X:"), "Size: not asked: a drive failed");
+        } else {
+            has(&section(&p, "Volume X:"), "Size: the drive was unplugged");
+        }
         assert_eq!(f.count("space"), 0, "asked on after it was gone");
         f.with(|w| {
             w.disks = Some(Vec::new());
@@ -669,17 +710,18 @@ fn a_sleeping_drive_is_not_woken() {
         "ACME SPINNER 4TB: the drive is asleep, and isn't woken to read this",
     );
     has(&t, "Z:: the drive is asleep, and isn't woken to read this");
-    let quiet = [
-        format!("{:?} disk0", Ask::Number),
-        format!("{DEVICE:?} disk0"),
-    ];
-    for a in f.asked() {
-        let known = quiet.contains(&a) || a.starts_with("Extents");
-        assert!(known, "asked a sleeping drive: {a}");
-    }
+    // Which drive a volume is on is the volume manager's to say, once.
+    assert_eq!(
+        f.sent(0),
+        [format!("{DEVICE:?} disk0"), "Number disk0".to_string()]
+    );
+    let z = r"\\?\Volume{z}";
+    assert_eq!(
+        to_volumes(&f),
+        [format!(r"device {z}\"), format!("Extents {z}")]
+    );
 
     f.with(|w| w.asleep.clear());
-    settle(&mut r, Duration::from_secs(5), None);
     let s = settle(&mut r, Duration::from_secs(10), None);
     has(
         &text(&storage_page::page(Got::Read(&s))),
@@ -700,9 +742,12 @@ fn a_sleeping_drive_is_not_woken() {
         has(&t, "Capacity: 1000 GB");
         has(&t, "500 GB used (50 %), 500 GB free (asleep)");
     }
-    for a in f.asked() {
-        assert!(a.starts_with("Extents"), "asked a sleeping drive: {a}");
-    }
+    assert!(
+        f.sent(0).iter().all(|a| a == "Number disk0"),
+        "{:?}",
+        f.sent(0)
+    );
+    assert_eq!(to_volumes(&f), [""; 0]);
 }
 
 /// A USB bridge may reset, and lose what is being written, when it is asked for the drive's own
@@ -741,7 +786,7 @@ fn only_internal_sata_and_nvme_drives_are_asked_more_than_the_basics() {
         for t in [0, 5, 100, 200, 300] {
             settle(&mut r, Duration::from_secs(t), Some(&work));
         }
-        let asked = f.asked();
+        let asked = f.sent(0);
         assert_eq!(asked[0], format!("{DEVICE:?} disk0"), "the first question");
         let basics =
             [Ask::Number, DEVICE, Ask::Geometry, Ask::Layout].map(|a| format!("{a:?} disk0"));
@@ -794,16 +839,10 @@ fn a_drive_that_failed_once_is_never_asked_again() {
             f.with(|w| {
                 w.answers.insert(("disk0".into(), at), Err(code));
             });
-            let to_drive = || {
-                let all = f.asked();
-                all.into_iter()
-                    .filter(|a| a.ends_with(" disk0"))
-                    .collect::<Vec<_>>()
-            };
             let distrust = Distrust::default();
             let mut r = Reader::new(f.clone(), distrust.clone());
             settle(&mut r, Duration::ZERO, None);
-            let asked = to_drive();
+            let asked = f.sent(0);
             assert_eq!(
                 asked.last(),
                 Some(&format!("{at:?} disk0")),
@@ -814,13 +853,10 @@ fn a_drive_that_failed_once_is_never_asked_again() {
             for t in [10, 100, 200, 300] {
                 settle(&mut r, Duration::from_secs(t), None);
             }
-            // (Without its number nobody knows which volumes are on it.)
-            if at != DEVICE {
-                assert_eq!(f.count("space"), volumes, "{code}: its volume was asked");
-            }
+            assert_eq!(f.count("space"), volumes, "{code}: its volume was asked");
             let mut again = Reader::new(f.clone(), distrust);
             let s = settle(&mut again, Duration::ZERO, None);
-            assert_eq!(to_drive(), asked, "{code} at {at:?}");
+            assert_eq!(f.sent(0), asked, "{code} at {at:?}");
             let p = storage_page::page(Got::Read(&s));
             has(
                 &text(&p),
@@ -911,9 +947,9 @@ fn a_drive_that_hangs_holds_nothing_back() {
     let hung = ("disk1".to_string(), Ask::Geometry);
     f.with(|w| w.hangs = Some(hung.clone()));
     let mut r = Reader::new(f.clone(), Distrust::default());
-    let mut last = r.sample(Duration::ZERO, None);
+    let mut last = r.sample(Duration::ZERO, Depth::Page);
     for t in 1..=12 {
-        last = r.sample(Duration::from_secs(t), None);
+        last = r.sample(Duration::from_secs(t), Depth::Page);
     }
     let t = text(&storage_page::page(Got::Read(&last)));
     has(&t, "Drive 0: ACME NV1 1TB");
@@ -1006,34 +1042,19 @@ fn health_names_what_is_wrong() {
 }
 
 #[test]
-fn an_administrator_sees_bitlocker_and_the_dirty_mark() {
+fn an_administrator_sees_the_dirty_mark() {
     let f = Fake::new();
     f.drive(0, nvme(500 * GB));
     f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
     f.with(|w| {
         w.elevated = true;
         w.volumes[0].dirty = true;
-        let e = [
-            ("DriveLetter", Wmi::Text("C:".into())),
-            ("ProtectionStatus", Wmi::Int(1)),
-            ("ConversionStatus", Wmi::Int(1)),
-        ];
-        w.wmi.insert(
-            "Win32_EncryptableVolume",
-            vec![e.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()],
-        );
     });
-    let mut r = Reader::new(f.clone(), Distrust::default());
-    settle(&mut r, Duration::ZERO, None);
-    // The mark is kept between its readings, which are far apart.
-    let s = settle(&mut r, Duration::from_secs(1), None);
-    let v = section(&storage_page::page(Got::Read(&s)), "Volume C:");
-    has(&v, "BitLocker: on, fully encrypted");
+    let v = section(&page(&f), "Volume C:");
     has(
         &v,
         "Needs a check: yes: Windows checks it at the next start",
     );
-    assert_eq!((f.count("dirty"), f.count("wmi")), (1, 1));
 }
 
 /// Every number cell has its number, so tables sort by value ("2 MB" before "10 KB" never).
@@ -1108,4 +1129,468 @@ fn hostile_answers_never_break_the_page() {
         let p = storage_page::page(Got::Read(&s));
         let _ = (text(&p), copy::masked(&p));
     }
+}
+
+/// The questions a volume got, of any kind.
+fn to_volumes(f: &Fake) -> Vec<String> {
+    let mut all = f.asked();
+    all.retain(|a| a.contains(r"\\?\Volume"));
+    all
+}
+
+/// H1. A drive that fails its first question has no number, so nobody knows which volumes are on
+/// it: none whose drive isn't known is asked.
+#[test]
+fn a_volume_of_a_failed_drive_without_a_number_is_not_asked() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.with(|w| {
+        w.answers.insert(("disk0".into(), DEVICE), Err(1117));
+    });
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in [0, 31, 62, 93, 124] {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!(to_volumes(&f), [""; 0]);
+}
+
+/// H1. A drive that failed on an earlier visit: its volumes stay unasked on the next one, while
+/// another drive's volume, known from before, is read.
+#[test]
+fn the_volumes_of_a_failed_drive_are_left_alone_on_the_next_visit() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.volume("d", &[r"D:\"], &[(1, 1 << 20, GB)]);
+    let distrust = Distrust::default();
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| {
+        w.answers.insert(("disk0".into(), TEMPERATURE), Err(121));
+    });
+    settle(&mut r, Duration::from_secs(6), None);
+    drop(r);
+    f.with(|w| w.asked.clear());
+    let mut r = Reader::new(f.clone(), distrust);
+    let mut s = settle(&mut r, Duration::ZERO, None);
+    for t in [31, 62, 93, 124] {
+        s = settle(&mut r, Duration::from_secs(t), None);
+    }
+    let asked = to_volumes(&f);
+    assert!(asked.iter().all(|a| !a.contains("{c}")), "{asked:?}");
+    let p = storage_page::page(Got::Read(&s));
+    has(&section(&p, "Volume C:"), "Size: not asked again");
+    has(&section(&p, "Volume D:"), "Used: 512 MB");
+}
+
+/// H1. A first read that hangs: no volume is asked before every drive has answered.
+#[test]
+fn no_volume_is_asked_before_the_drives_answer() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.with(|w| w.hangs = Some(("disk0".into(), Ask::Layout)));
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in 0..12 {
+        r.sample(Duration::from_secs(t), Depth::Page);
+    }
+    f.with(|w| w.hangs = None);
+    assert_eq!(to_volumes(&f), [""; 0]);
+}
+
+/// H2. A question that never comes back is remembered after its page closed: later visits ask
+/// that drive nothing, and leave no more threads behind.
+#[test]
+fn a_question_still_out_is_remembered_by_the_next_visit() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    f.with(|w| w.hangs = Some(("disk1".into(), Ask::Geometry)));
+    let distrust = Distrust::default();
+    for _ in 0..5 {
+        let mut r = Reader::new(f.clone(), distrust.clone());
+        for t in 0..2 {
+            r.sample(Duration::from_secs(t), Depth::Page);
+        }
+    }
+    let to = |d: &str| {
+        f.asked()
+            .iter()
+            .filter(|a| a.ends_with(d))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let asked = to("disk1");
+    f.with(|w| w.hangs = None);
+    let first = |a: &&String| a.starts_with(&format!("{DEVICE:?}"));
+    assert_eq!(asked.iter().filter(first).count(), 1, "{asked:?}");
+    assert_eq!(asked.last(), Some(&"Geometry disk1".to_string()));
+}
+
+/// M1. One question at a time for each drive and the volumes on it.
+#[test]
+fn a_drive_and_its_volumes_are_asked_one_at_a_time() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    f.volume("d", &[r"D:\"], &[(0, 200 << 20, GB)]);
+    f.volume("e", &[r"E:\"], &[(1, 1 << 20, GB)]);
+    f.volume("s", &[r"S:\"], &[(0, 9 * GB, GB), (1, 9 * GB, GB)]);
+    f.with(|w| w.slow = true);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    // A volume on both drives makes the second drive's own wait for the next sample.
+    for t in [0, 5, 31, 32, 62, 63] {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert!(f.count("space") >= 12);
+    let w = f.0.lock().unwrap();
+    assert_eq!(w.together, [""; 0], "asked while another question was out");
+}
+
+/// M2. "Not ready" and "no media" are answers from a drive whose card or disk comes out. From
+/// any other they are failures.
+#[test]
+fn not_ready_is_an_answer_only_from_a_removable_drive() {
+    for code in [21, 1112] {
+        for removable in [false, true] {
+            let f = Fake::new();
+            let mut a = nvme(500 * GB);
+            a[0].1 = descriptor_bytes(17, removable, ["", "ACME", "1", "S"]);
+            f.drive(0, a);
+            f.with(|w| {
+                w.answers.insert(("disk0".into(), Ask::Media), Ok(vec![]));
+                w.answers.insert(("disk0".into(), Ask::Layout), Err(code));
+            });
+            page(&f);
+            let went_on = f.count(&format!("{ALIGNMENT:?} disk0")) == 1;
+            assert_eq!(went_on, removable, "{code}");
+        }
+        // The same of a volume.
+        let f = Fake::new();
+        f.drive(0, nvme(500 * GB));
+        f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+        f.with(|w| {
+            w.volumes[0].info = None;
+            w.volumes[0].info_error = code;
+        });
+        let mut r = Reader::new(f.clone(), Distrust::default());
+        settle(&mut r, Duration::ZERO, None);
+        let asked = f.asked().len();
+        settle(&mut r, Duration::from_secs(31), None);
+        assert_eq!(f.asked().len(), asked, "{code}: asked on");
+    }
+}
+
+/// M4. Windows may give a drive another number while the page is open (a USB one that reset):
+/// its number is asked at each listing, and the drive is read again when it changed.
+#[test]
+fn a_drive_whose_number_changed_is_read_again() {
+    let f = Fake::new();
+    f.drive(3, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(3, 101 << 20, GB)]);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| {
+        w.answers
+            .insert(("disk3".into(), Ask::Number), Ok(number_bytes(5)));
+        let c = r"\\?\Volume{c}".to_string();
+        w.answers
+            .insert((c, Ask::Extents), Ok(extents_bytes(&[(5, 101 << 20, GB)])));
+    });
+    let s = settle(&mut r, Duration::from_secs(5), None);
+    assert_eq!(f.count("Geometry"), 2);
+    let p = storage_page::page(Got::Read(&s));
+    has(&section(&p, "Drive 5"), "Capacity: 500 GB");
+    let s = settle(&mut r, Duration::from_secs(6), None);
+    has(
+        &section(&storage_page::page(Got::Read(&s)), "Volume C:"),
+        "On: drive 5",
+    );
+}
+
+/// "The buffer is too small" and "there is more" are answers: the drive is fine.
+#[test]
+fn an_answer_that_is_too_long_is_an_answer() {
+    for code in [122, 234] {
+        let f = Fake::new();
+        f.drive(0, nvme(500 * GB));
+        f.with(|w| {
+            w.answers.insert(("disk0".into(), Ask::Layout), Err(code));
+        });
+        let d = section(&page(&f), "Drive 0");
+        has(&d, "Partitions: the answer is longer than this page reads");
+        has(&d, "Temperature: 41 °C");
+    }
+}
+
+/// Labels and free space every 30 s.
+#[test]
+fn a_volume_is_read_every_thirty_seconds() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in 0..90 {
+        settle(&mut r, Duration::from_secs(t), None);
+    }
+    assert_eq!((f.count("info"), f.count("space")), (3, 3));
+}
+
+/// The second lock. Windows' "inside this PC" and the bus are the drive's own word and a guess;
+/// the device tree has to agree: straight on a PCI controller, and nothing on the way up is USB
+/// or FireWire. A tree that couldn't be read to its top doesn't agree.
+#[test]
+fn the_device_tree_must_say_internal_too() {
+    let root = [r"ACPI\PNP0A08\0", r"HTREE\ROOT\0"];
+    let pci = r"PCI\VEN_0000&DEV_1\1";
+    let trees: [(&[&str], bool); 9] = [
+        (&[pci, root[0], root[1]], true),
+        (
+            &[r"pci\ven_0000\1", r"PCI\BRIDGE\1", root[0], root[1]],
+            true,
+        ),
+        (&[], false),
+        (&[pci], false),
+        (&[root[0], root[1]], false),
+        (&[r"USB\VID_0BC2\1", pci, root[0], root[1]], false),
+        (&[r"USBSTOR\DISK\1", pci, root[0], root[1]], false),
+        (&[pci, r"usb\vid_1\1", root[0], root[1]], false),
+        (&[pci, r"1394\DISK\1", root[0], root[1]], false),
+    ];
+    for (tree, asked) in trees {
+        let f = Fake::new();
+        f.drive(0, nvme(500 * GB));
+        f.with(|w| {
+            let d = &mut w.disks.as_mut().unwrap()[0];
+            d.ancestors = tree.iter().map(|s| s.to_string()).collect();
+        });
+        page(&f);
+        let n = f.count(&format!("{NVME_HEALTH:?}"));
+        assert_eq!(n, usize::from(asked), "{tree:?}");
+    }
+}
+
+/// H2. An answer that took longer than the limit is a failure, also when the page that asked is
+/// long closed; one that comes in time lets the next visit ask again.
+#[test]
+fn a_late_answer_to_a_closed_page_is_a_failure() {
+    for (limit, failed) in [(Duration::from_millis(1), true), (LIMIT, false)] {
+        let f = Fake::new();
+        f.drive(1, spinner(1000 * GB));
+        f.with(|w| w.hangs = Some(("disk1".into(), Ask::Geometry)));
+        let distrust = Distrust::with_limit(limit);
+        if failed {
+            // With so short a limit the list itself would count: only the drive is the matter.
+            let out = distrust.take(vec!["disk1".into()], 0).unwrap();
+            std::thread::sleep(limit * 5);
+            assert!(distrust.failed("disk1"), "while it is still out");
+            drop(out);
+            assert!(distrust.failed("disk1"), "and once it is back");
+            continue;
+        }
+        let mut r = Reader::new(f.clone(), distrust.clone());
+        r.sample(Duration::ZERO, Depth::Page);
+        drop(r);
+        let mut r = Reader::new(f.clone(), distrust);
+        let s = r.sample(Duration::ZERO, Depth::Page);
+        has(
+            &text(&storage_page::page(Got::Read(&s))),
+            "not asked: the drive still owes an earlier answer",
+        );
+        f.with(|w| w.hangs = None);
+        // The old page's thread goes on to the end of its read.
+        let end = Instant::now() + Duration::from_secs(10);
+        while f.count(&format!("{TEMPERATURE:?}")) == 0 {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut n = 0;
+        let s = loop {
+            let s = settle(&mut r, Duration::from_secs(n), None);
+            if s.drives.as_ref().unwrap()[0].facts.size.is_ok() {
+                break s;
+            }
+            n += 1;
+            assert!(Instant::now() < end);
+        };
+        has(
+            &section(&storage_page::page(Got::Read(&s)), "Drive 1"),
+            "Capacity: 1000 GB",
+        );
+    }
+}
+
+/// M3. The counters ask every drive, so they stop once any drive failed.
+#[test]
+fn the_counters_stop_once_a_drive_failed() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    let work = [0, 1].map(|disk| Activity {
+        disk,
+        read: 1024.0,
+        ..Activity::default()
+    });
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    for t in 0..4 {
+        settle(&mut r, Duration::from_secs(t), Some(&work));
+    }
+    assert_eq!(f.count("counters"), 4);
+    f.with(|w| {
+        w.answers.insert(("disk0".into(), TEMPERATURE), Err(1117));
+    });
+    let mut s = settle(&mut r, Duration::from_secs(5), Some(&work));
+    let n = f.count("counters");
+    for t in 6..12 {
+        s = settle(&mut r, Duration::from_secs(t), Some(&work));
+    }
+    assert_eq!(f.count("counters"), n);
+    has(
+        &section(&storage_page::page(Got::Read(&s)), "Drive 1"),
+        "Reading: not measured any more: a drive failed to answer",
+    );
+    // Nor are they started where one had failed before, or still owes an answer.
+    let distrust = Distrust::default();
+    let _out = distrust.take(vec!["disk1".into()], 0);
+    let mut r = Reader::new(f.clone(), distrust);
+    settle(&mut r, Duration::ZERO, Some(&work));
+    assert_eq!(f.count("counters"), n);
+}
+
+/// H3. The Summary page's letters come from the same reader: of a drive only what it is, its
+/// number and whether it is awake; the volumes every 30 s; none of a sleeping or failed drive.
+#[test]
+fn the_letters_ask_little_and_leave_the_same_drives_alone() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    f.drive(2, spinner(1000 * GB));
+    f.volume("c", &[r"C:\", r"D:\Folder\"], &[(0, 101 << 20, GB)]);
+    f.volume("e", &[r"E:\"], &[(1, 1 << 20, GB)]);
+    f.volume("g", &[r"G:\"], &[(2, 1 << 20, GB)]);
+    f.volume("none", &[], &[(0, 9 * GB, GB)]);
+    f.with(|w| {
+        w.asleep.insert("disk1".into());
+        w.volumes[2].device.removable = true;
+    });
+    let distrust = Distrust::default();
+    let mut r = Reader::new(f.clone(), distrust.clone());
+    let letters = |r: &mut Reader<Fake>, t: u64| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let s = r.sample(Duration::from_secs(t), Depth::Letters);
+            if !r.waiting(Depth::Letters) {
+                break s.letters();
+            }
+            assert!(Instant::now() < end);
+        }
+    };
+    let got = letters(&mut r, 0);
+    let short: Vec<_> = got.iter().map(|v| (v.letter.as_str(), v.kind)).collect();
+    use crate::live::DriveKind;
+    assert_eq!(
+        short,
+        [("C:", DriveKind::Fixed), ("G:", DriveKind::Removable)]
+    );
+    assert_eq!((got[0].total, got[0].free), (GB, GB / 2));
+    assert_eq!(got[0].label, "LABEL-c");
+    for t in 1..60 {
+        letters(&mut r, t);
+    }
+    for n in 0..3 {
+        let first = format!("{DEVICE:?} disk{n}");
+        let sent = f.sent(n);
+        assert_eq!(sent[0], first);
+        assert!(sent[1..].iter().all(|a| *a == format!("Number disk{n}")));
+    }
+    assert_eq!(f.count("counters"), 0);
+    assert_eq!(f.count(r"space \\?\Volume{c}"), 2);
+    assert_eq!(f.count(r"space \\?\Volume{e}"), 0, "asked while asleep");
+    // A drive the Storage page saw fail: the Summary leaves it alone too.
+    distrust.add(&["disk2".into()]);
+    f.with(|w| w.asked.clear());
+    let after = letters(&mut r, 120);
+    assert_eq!(after.len(), 1);
+    assert_eq!(f.sent(2), [""; 0]);
+    assert_eq!(f.count(r"space \\?\Volume{g}"), 0);
+    // Its deeper facts are read once the Storage page opens, by the same reader.
+    let s = settle(&mut r, Duration::from_secs(121), None);
+    let d = section(&storage_page::page(Got::Read(&s)), "Drive 0");
+    has(&d, "Temperature: 41 °C");
+}
+
+/// A volume that is on no drive (a RAM disk) is read, but not once a drive failed: what is
+/// under it isn't known.
+#[test]
+fn a_volume_on_no_drive_is_read_while_all_is_well() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("ram", &[r"R:\"], &[(9, 0, GB)]);
+    f.with(|w| {
+        let id = r"\\?\Volume{ram}".to_string();
+        w.answers.insert((id, Ask::Extents), Err(1));
+    });
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    let s = settle(&mut r, Duration::ZERO, None);
+    has(
+        &section(&storage_page::page(Got::Read(&s)), "Volume R:"),
+        "Used: 512 MB",
+    );
+    f.with(|w| {
+        w.answers.insert(("disk0".into(), TEMPERATURE), Err(1117));
+    });
+    settle(&mut r, Duration::from_secs(5), None);
+    let n = to_volumes(&f).len();
+    let s = settle(&mut r, Duration::from_secs(40), None);
+    assert_eq!(to_volumes(&f).len(), n);
+    has(
+        &section(&storage_page::page(Got::Read(&s)), "Volume R:"),
+        "Used: not asked: a drive failed to answer, and this may be on it",
+    );
+}
+
+/// H1. A drive that failed and then left the list (a USB one that reset) may still have its
+/// volumes listed: one whose drive isn't known isn't asked.
+#[test]
+fn a_failed_drive_that_left_the_list_still_counts() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.volume("c", &[r"C:\"], &[(0, 101 << 20, GB)]);
+    let distrust = Distrust::default();
+    distrust.add(&["a drive that was here".into()]);
+    let mut r = Reader::new(f.clone(), distrust);
+    let s = settle(&mut r, Duration::ZERO, None);
+    assert_eq!(to_volumes(&f), [""; 0]);
+    let p = storage_page::page(Got::Read(&s));
+    has(&section(&p, "Volume C:"), "Size: not asked: a drive failed");
+    // The drive itself is fine.
+    has(&section(&p, "Drive 0"), "Temperature: 41 °C");
+}
+
+/// M1. A question to a volume on two drives is out to both: neither is asked another, and when
+/// it never comes back both have failed.
+#[test]
+fn a_volume_over_two_drives_holds_both() {
+    let f = Fake::new();
+    f.drive(0, nvme(500 * GB));
+    f.drive(1, spinner(1000 * GB));
+    f.volume("e", &[r"E:\"], &[(1, 1 << 20, GB)]);
+    f.volume("s", &[r"S:\"], &[(0, 9 * GB, GB), (1, 9 * GB, GB)]);
+    let mut r = Reader::new(f.clone(), Distrust::default());
+    settle(&mut r, Duration::ZERO, None);
+    f.with(|w| {
+        w.asked.clear();
+        w.hangs = Some((r"\\?\Volume{s}".into(), Ask::Extents));
+    });
+    for t in 31..45 {
+        r.sample(Duration::from_secs(t), Depth::Page);
+    }
+    f.with(|w| w.hangs = None);
+    settle(&mut r, Duration::from_secs(80), None);
+    assert_eq!(f.sent(1), [""; 0]);
+    let to_e = |a: &String| a.contains("{e}");
+    assert!(!to_volumes(&f).iter().any(to_e), "{:?}", f.asked());
 }
