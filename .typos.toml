@@ -45,6 +45,8 @@ extend-ignore-re = [
   # (crates/cleaners/src/kinds.rs, `OWN`).
   '"\.!?[a-z0-9]{2,10}"',
   '"dwnldata"',
+  # The file name ending of a registry hive (`Amcache.hve`; the same file, `HIVE_LOGS`).
+  '\.hve\b',
   # A chat program, mIRC (the same file, `TALK`).
   '"mirc"',
   # Items' names in crates/cleaners/kinds/*.txt, copied from the vendored files; what is said about
