@@ -22,7 +22,8 @@ must have the DLL too.
 
 A folder stands for every `.exe` and `.dll` directly in it (a build's `target/<target>/release`),
 or, with `--deep`, anywhere below it (`target/<target>/debug`: where cargo puts the tests' programs
-there changes with its version).
+there changes with its version). `--deep` fails when it finds no test program: the tests' programs
+were not checked then.
 
 Ported from Mister Download Manager's tools/win7/imports.py (the same owner's), so the two
 projects check their Windows 7 builds alike. Standard library only.
@@ -213,6 +214,16 @@ def programs(paths, deep=False):
     return out
 
 
+# The name cargo gives a test's program: the crate's or the test's, and a hash of 16 hex digits. A
+# build script's program can have one too; it is no test, and runs only on the building machine.
+TEST_PROGRAM = re.compile(r"(?!build_script_).+-[0-9a-f]{16}\.exe", re.I)
+
+
+def has_test_program(paths):
+    """Whether one of these files is a program cargo made of tests."""
+    return any(TEST_PROGRAM.fullmatch(os.path.basename(p)) for p in paths)
+
+
 def check(paths, known):
     """The problems: [(program, dll!function or what, why)]. Delay-loaded imports are checked as
     well: one Windows 7 lacks doesn't stop the start, but fails where it is first called, which is
@@ -358,6 +369,12 @@ def main(argv):
         if not paths:
             print((__doc__ or "").strip())
             return 2
+        if deep and not has_test_program(paths):
+            print("--deep found no test program (named <crate>-<16 hex digits>.exe) in: "
+                  f"{', '.join(argv[3:])}. Build the tests first (--all-targets); if they are "
+                  "built, cargo puts or names them another way now: check the right folder, or "
+                  "change TEST_PROGRAM in tools/ci/win7_imports.py.")
+            return 1
         problems = check(paths, load_list())
         for path, name, why in problems:
             print(f"{os.path.basename(path)}: {name}: {why}")
