@@ -35,6 +35,7 @@
 //! app at start, and its own files kept from every cleaner
 //! ([#48](https://github.com/anefzaoui/mistercleaner/issues/48)).
 
+pub mod carry;
 mod file;
 mod saver;
 mod settings;
@@ -282,6 +283,12 @@ impl<T: Document> Store<T> {
             report: loaded.report,
             saver,
         }
+    }
+
+    /// The values of the file in `dir`, or of its newest backup that reads, for a copy that may
+    /// not change that folder: nothing is written, renamed or set aside. `None` when none reads.
+    pub fn look(dir: &Path) -> Option<T> {
+        file::look(&dir.join(T::FILE))
     }
 
     /// The file's path.

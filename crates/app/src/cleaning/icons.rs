@@ -601,6 +601,7 @@ mod tests {
                 &std::env::temp_dir().join("Mister Cleaner tests, not made"),
             ),
             own: false,
+            left_out: Vec::new(),
         };
         let group = |name: &str, kind| Row::Group {
             name: name.into(),
@@ -888,6 +889,7 @@ mod tests {
                 &std::env::temp_dir().join("Mister Cleaner tests, not made"),
             ),
             own: false,
+            left_out: Vec::new(),
         };
         let seven = root.join(r"Program Files\7-Zip");
         std::fs::create_dir_all(&seven).unwrap();

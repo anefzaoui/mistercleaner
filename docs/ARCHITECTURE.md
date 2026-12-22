@@ -75,13 +75,40 @@ A profile's folder refused that way (a profile copied back from a backup, a deve
 leftovers, a program that made it first) would otherwise be lost for good: every elevated run
 would refuse it again. So an elevated copy sets it aside (`win32.rs`): it renames it
 `MisterCleaner.refused-<n>` beside it (the first free `n`), makes the place new with the app's
-rule, takes nothing from the old folder, says so in the log, and leaves a note in the new folder
-for the window to show (in its notice bar at each start, until the person closes it). Only a folder judged for sure is set
+rule, says so in the log, and leaves a note in the new folder for the window to show (in its notice
+bar at each start, until the person closes it). Only a folder judged for sure is set
 aside: a plain folder whose owner isn't the Administrators, the system or TrustedInstaller, or
 whose rule lets the user's unelevated programs change it. A link, a file, a folder reached
 through a link an administrator doesn't keep, one whose owner or rule can't be read, or one
 another program holds open stays as it is, and the next place is used. It is set aside once per
 run: a folder made there again meanwhile is passed over.
+
+No program can keep the hold or the set-aside waiting with an oplock (Windows has whoever would
+break one wait for its holder's answer, with no time limit). The folders on the way and the old settings file are opened
+with `FILE_COMPLETE_IF_OPLOCKED`, and one still oplocked counts as open elsewhere. A rename can't ask
+for that, so the set-aside has 5 seconds in all, on a thread of its own: after them its wait is
+cancelled, the thread is waited for, and the folder's own name says whether it was renamed. That last
+wait has no limit of its own, on purpose: Windows may finish a step before it cancels it, and a thread
+left behind could rename the folder after the start had chosen another. Still open: the settings in
+the data folder are read later by a plain read (`crates/settings`), which does wait for such a
+program.
+
+Of the old folder it takes three settings and nothing else (#177): the theme, the language and the
+last section, so that one start as administrator doesn't cost a person their choices. Any program
+could have written that file, so `settings.json` is read through the handle the folder was renamed
+by, by its name alone, only when it is a plain file with no other name, at most 64 KiB
+(`win32.rs`), and only values this version knows are used (`mcl-settings`' `carry.rs`, `prefs.rs`);
+into new settings only, never over some that are there. **A new setting is carried over only when
+its worst value does no harm**: never one that decides what is cleaned, kept, scheduled,
+downloaded or sent. The note says what was carried over and that the rest is back to its defaults,
+and names the check for updates when it had been turned off. The old file isn't changed; logs,
+crash reports and downloads stay behind.
+
+The other way round, a copy that isn't elevated finds a folder an elevated one made, which it can
+only read: `instance_lock` says so (`LockError::Denied`). It uses the settings saved there and
+changes nothing: no save, no lock, its log in the temporary folder, crash reports left for a copy
+that can mark them as shown. The bar says that changes aren't kept and what to do; the set-aside
+note isn't shown, as it couldn't be closed for good.
 
 The elevated copy renames only what the account's own unelevated programs could already rename,
 so the rename gives them nothing they didn't have. The folder is opened (the link not followed,
@@ -121,7 +148,8 @@ gives.
 
 With no usable place, or a log that can't go there, the run logs to a new folder in the temporary
 folder (`MisterCleaner-` and 16 random hex digits, made and held as the data folder is), and its
-first lines say why; it runs without settings or single instance.
+first lines say why; it runs without single instance and saves no
+settings (it uses the saved ones where it may read them, as above).
 
 ## One running copy
 
@@ -791,8 +819,19 @@ detection found (`mcl_cleaners::detected_paths`) and, on this PC's own account, 
 Uninstall entries. A group of a kind (System, Utilities) keeps our drawing, and a part of a
 program's group (Firefox's Cookies) shows none under its program's icon.
 
-The page looks at the account Mister Cleaner runs as: its environment and Explorer's shell
-folders fill the map, and `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
+The page looks at the account Mister Cleaner runs as. Where its folders are is asked once
+(`account_env`):
+
+- the folders every account shares (Windows, Program Files, ProgramData, Public) and the account's
+  profile come from the machine's own record of them, which only administrators can change;
+- where the profile's own folders are (AppData, Temp, Documents, Music, Pictures, Videos) is the account's
+  setting, so each is taken only when the place it is really at, links followed, is inside the
+  profile. A temporary folder must also hold none of the others, nor the desktop or the downloads;
+- a folder that isn't taken has no value in the map: the items that need it count it as skipped, and
+  the results name it ("Not looked at: your Documents folder. ..."). A folder a person moved to
+  another drive is left out this way too, until Mister Cleaner can tell that it is only theirs.
+
+The map filled, `win32.rs`'s `LiveRegistry` answers the registry's questions (whether
 a key or value is there, opened for reading values only, always in 64-bit Windows' native view,
 the one the definitions mean). Another account's folders and its
 `HKEY_USERS\<SID>` are for later. A development copy can look at a test profile instead
