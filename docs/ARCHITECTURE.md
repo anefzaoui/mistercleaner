@@ -835,7 +835,10 @@ read.
 that nobody has a file open proves nothing. A set inside a browser's profile names the profile's
 lock file, and stays while it is held or can't be judged: Firefox's `parent.lock`, which stays on
 disk and can't be opened while Firefox runs, and Chromium's `lockfile`, there only while it runs. It
-has to be looked at again right before the move. The lock files themselves always stay.
+has to be looked at again right before the move. The lock files themselves always stay. A `lockfile`
+counts only where a Chromium browser keeps its profiles: a folder named `User Data`, or one with a
+`Local State`, or with a profile's `Preferences` in it, in its `Default`, or on the way to the file.
+Another program's `lockfile` in a folder above says nothing.
 
 Where a lock file can't tell, the set stays:
 
@@ -843,13 +846,16 @@ Where a lock file can't tell, the set stays:
   folder named `User Data`, where Chrome's own code makes one; elsewhere (a folder with a `Local
   State`, or a profile with `Preferences` and nothing known above it) it says nothing.
 - Firefox's folder under `Local` has no lock file: the one of the same profile under `Roaming`
-  counts. Any set below a folder named `Profiles` stays when neither place has a `parent.lock`.
+  counts. Everything below a folder named `Profiles`, caches too, stays when neither place has a
+  `parent.lock` (a `Local` folder that was moved, for example).
   A folder there that holds `AppData` or `NTUSER.DAT` is an account's own (`D:\Profiles\<name>`), not
   a browser's profile, and doesn't count.
 - IndexedDB, `Service Worker`, `File System` and a website's folder in Firefox are only a browser's:
   they stay when there is no lock file at all.
 - Firefox's `Profile Groups` lies beside `Profiles` and belongs to all of them: it names every
-  profile's `parent.lock`, and stays when there is none.
+  profile's `parent.lock`, and stays when there is none. `profiles.ini` can name profiles elsewhere:
+  theirs count too. It stays when one of those has no `parent.lock`, isn't on a drive of this PC, or
+  when `profiles.ini` can't be read or understood.
 
 **The other files of a browser** need no other file, but they need the browser closed. In a cache
 one file tells where the others are (Chromium's `index` and `data_*` for its `f_*`, the `index` of
@@ -858,7 +864,8 @@ later: of the same caches, Chrome held some that Edge didn't when both were look
 of them is a set of one file (`Kind::BrowserFile`) with the browser's lock files, stays while one is
 held or can't be judged, and is looked at again before its move. It goes when the browser is closed,
 whatever becomes of the others. This takes every file in a browser's profile, not a list of cache
-folders, which would age.
+folders, which would age. `group` looks only at the locks of such a file: whether it is a link,
+read-only or excluded is checked by the engine, as for any single file, right before the move.
 
 A cache with no lock file that can tell (Opera's, which lies apart from its profile, or an Electron
 program's) asks its own `index`, when it is built of blocks (`index` with `data_0` beside it): a program
@@ -1000,7 +1007,10 @@ every case with "gone" is undone in the test, after which all is as before):
 | `index`, `data_0`, `f_000001` of a browser's cache, `lockfile` held | all three | all there |
 | the same in a program without a lock file, `index` held | `f_000001` | all there |
 | `cache2\index`, `cache2\entries\A1`, `parent.lock` under `Roaming` held | both | both there |
+| `cache2\entries\A1` below `Profiles`, no `parent.lock` found | the file | there |
+| `App\a.tmp`, another program's `lockfile` in a folder above, held | `a.tmp` | gone |
 | Firefox's `Profile Groups\1.sqlite`, one profile's `parent.lock` held | the database | there |
+| the same, `parent.lock` held in a profile that `profiles.ini` names elsewhere | the database | there |
 | a database in Firefox's folder under `Local`, `parent.lock` under `Roaming` held | the database | there |
 | `X.indexeddb.leveldb`, `X.indexeddb.blob` | one of the two folders | all there |
 | a website's folder in Firefox | all but one file | all there |
