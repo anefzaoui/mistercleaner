@@ -43,7 +43,7 @@ pub fn known_by(pc: &dyn Reader, entry: &Exact) -> Option<Fingerprint> {
         Holds::Value(Stored::TooLong) => None,
         Holds::File(_) => match contents(pc, entry) {
             Contents::Whole(bytes) => of(Starts::File(&bytes)),
-            Contents::TooLong | Contents::Unread => None,
+            Contents::TooLong | Contents::NoFile | Contents::Unread => None,
         },
     }
 }

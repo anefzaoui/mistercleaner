@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Registry::{
 use super::{RegKeyHandle, wide};
 use crate::appicons::{Live, System};
 use crate::tools::startup::exact::{Contents, Reader};
-use crate::tools::{Data, Hive, Look, MOST_ITEMS, Pc, Raw, Stored, Value, local_dir};
+use crate::tools::{Data, Hive, Look, MOST_ITEMS, Pc, Raw, Stored, Value, is_misread, local_dir};
 
 /// The longest value read, in bytes: a command line has at most 32,767 characters.
 const MOST_DATA: u32 = 64 * 1024;
@@ -302,19 +302,35 @@ impl Reader for ThisPc {
 
     fn raw_file(&self, path: &Path, cap: u64) -> Contents {
         use std::io::Read;
-        // A link is opened itself, not what it leads to; then the open file says what it is.
+        if path.file_name().is_some_and(is_misread) {
+            return Contents::Unread;
+        }
+        // A link is opened itself, not what it leads to; then the open file says what it is. One
+        // that doesn't open may be a folder or a file another program holds: Windows says which.
+        let path = asked_as(path);
         let file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(asked_as(path));
-        let Ok(file) = file else {
-            return Contents::Unread;
+            .open(&path);
+        let what = match &file {
+            Ok(file) => file.metadata(),
+            Err(_) => std::fs::symlink_metadata(&path),
         };
-        let plain = file.metadata().is_ok_and(|md| {
-            md.is_file() && md.file_attributes() & (AWAY | FILE_ATTRIBUTE_REPARSE_POINT) == 0
-        });
+        match what {
+            Ok(md) if !md.is_file() => return Contents::NoFile,
+            // It is there, and opening it so doesn't give its own bytes.
+            Ok(md) if md.file_attributes() & (AWAY | FILE_ATTRIBUTE_REPARSE_POINT) != 0 => {
+                return Contents::Unread;
+            }
+            Ok(_) => {}
+            Err(e) if says_nothing_there(&e) => return Contents::NoFile,
+            Err(_) => return Contents::Unread,
+        }
         let mut out = Vec::new();
-        if !plain || file.take(cap + 1).read_to_end(&mut out).is_err() {
+        if file
+            .and_then(|f| f.take(cap + 1).read_to_end(&mut out))
+            .is_err()
+        {
             return Contents::Unread;
         }
         if out.len() as u64 > cap {
@@ -513,6 +529,8 @@ fn part<'a>(data: &'a [u8], what: &str, unit: usize) -> Option<&'a [u8]> {
 mod tests {
     use super::super::tests::{junction, scratch};
     use super::*;
+    use crate::tools::startup::exact;
+    use crate::tools::startup::{Place, details, listed};
     use crate::tools::{Found, local_dir, local_file};
     use windows_sys::Win32::System::Registry::{
         KEY_WRITE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, RegCreateKeyExW,
@@ -679,10 +697,81 @@ mod tests {
         assert_eq!(read(&a, 2), Contents::TooLong);
         assert_eq!(read(&odd, 9), Contents::Whole(b"odd".to_vec()));
         for p in ["link", "real", "gone"] {
-            assert_eq!(read(&dir.join(p), 9), Contents::Unread, "{p}");
+            assert_eq!(read(&dir.join(p), 9), Contents::NoFile, "{p}");
         }
         let names = ThisPc.raw_names(dir).unwrap();
         assert!(names.contains(&vec![0x41, 0xD800]), "{names:x?}");
+    }
+
+    /// What the page and the reader say of each entry in `dir`, read as a Startup folder.
+    fn told(dir: &Path) -> Vec<(String, Contents, Option<bool>, Option<&'static str>)> {
+        let held = exact::in_folder(&ThisPc, Place::AccountFolder, dir).unwrap();
+        let mut out: Vec<_> = held
+            .entries
+            .iter()
+            .map(|e| {
+                let row = listed(&ThisPc, e).unwrap();
+                (
+                    e.text().unwrap(),
+                    exact::contents(&ThisPc, e),
+                    row.on,
+                    details(&row, &ThisPc).why,
+                )
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// A shortcut another program holds open is there, on or off is told, and it isn't called gone.
+    #[test]
+    fn a_shortcut_held_open_couldnt_be_read() {
+        let own = scratch();
+        let a = own.path().join("mcl test held.lnk");
+        std::fs::write(&a, b"abc").unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&a)
+            .unwrap();
+        let name = || "mcl test held.lnk".to_string();
+        let why = Some("couldn't be read");
+        assert_eq!(
+            told(own.path()),
+            [(name(), Contents::Unread, Some(true), why)]
+        );
+        drop(held);
+        assert_eq!(told(own.path())[0].1, Contents::Whole(b"abc".to_vec()));
+    }
+
+    /// Windows itself opens `a.lnk` for `a.lnk.`, and finds no `b.lnk.` that is there.
+    #[test]
+    fn a_file_windows_takes_for_another_is_told_as_unread() {
+        let own = scratch();
+        let names = ["mcl a.lnk", "mcl a.lnk ", "mcl a.lnk.", "mcl b.lnk."];
+        let whole = |n: &str| PathBuf::from(format!(r"\\?\{}\{n}", own.path().display()));
+        for n in names {
+            std::fs::write(whole(n), n).unwrap();
+        }
+        let ordinary = std::fs::read(own.path().join(names[2]));
+        let missed = std::fs::metadata(own.path().join(names[3])).is_err();
+        let got = told(own.path());
+        // Removed by their whole names before anything can fail: the folder's own clean-up can't.
+        for n in names {
+            std::fs::remove_file(whole(n)).unwrap();
+        }
+        assert_eq!(ordinary.unwrap(), names[0].as_bytes(), "Windows' rule");
+        assert!(missed, "Windows' rule");
+        let row = |n: &str, what| (n.to_string(), what, Some(true), Some("couldn't be read"));
+        assert_eq!(
+            got,
+            [
+                row(names[0], Contents::Whole(names[0].into())),
+                row(names[1], Contents::Unread),
+                row(names[2], Contents::Unread),
+                row(names[3], Contents::Unread),
+            ]
+        );
     }
 
     /// Everyone's Startup folder comes from the computer's registry and Windows' own list, whatever

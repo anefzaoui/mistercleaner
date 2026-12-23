@@ -237,6 +237,12 @@ pub fn is_device(part: &std::ffi::OsStr) -> bool {
     })
 }
 
+/// Whether Windows' ordinary paths take `part` for something else: they drop a dot or a space at
+/// its end, so `a.lnk.` opens `a.lnk`, and a device's name may open the device.
+pub fn is_misread(part: &std::ffi::OsStr) -> bool {
+    part.to_string_lossy().ends_with(['.', ' ']) || is_device(part)
+}
+
 enum Step {
     Is(Found),
     /// A link on the way: the whole path as it is behind it.

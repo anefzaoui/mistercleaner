@@ -181,7 +181,9 @@ fn a_files_bytes_or_why_not() {
         .holding(&at("b.lnk"), vec![0; lnk::MOST_BYTES as usize + 1])
         .link(&at("c.lnk"), r"C:\elsewhere.lnk")
         .holding(r"C:\elsewhere.lnk", b"far".to_vec())
-        .dir(&at("d"));
+        .dir(&at("d"))
+        .online(&at("e.lnk"))
+        .denied(&at("f.lnk"));
     let got: Vec<_> = whole_computers(&pc)
         .entries
         .iter()
@@ -192,17 +194,98 @@ fn a_files_bytes_or_why_not() {
         [
             Contents::Whole(b"abc".to_vec()),
             Contents::TooLong,
+            // A link and a folder: no file. One kept online or refused is there.
+            Contents::NoFile,
+            Contents::NoFile,
             Contents::Unread,
             Contents::Unread,
         ]
     );
+    let gone = Exact {
+        place: Place::EveryonesFolder,
+        name: units("gone.lnk"),
+        holds: Holds::File(EVERYONES.into()),
+        alone: true,
+    };
+    assert_eq!(contents(&pc, &gone), Contents::NoFile);
     let value = Exact {
         place: Place::MachineRun,
         name: units("a"),
         holds: Holds::Value(text("a")),
         alone: true,
     };
-    assert_eq!(contents(&pc, &value), Contents::Unread);
+    assert_eq!(contents(&pc, &value), Contents::NoFile);
+}
+
+/// Windows would open `a.lnk` for `a.lnk.`, find nothing for `b.lnk.`, and open the port for
+/// `com1.lnk`: such a file is listed as there and unread, and nothing opens it.
+#[test]
+fn a_name_windows_takes_for_another_is_listed_and_never_opened() {
+    let odd = ["a.lnk.", "a.lnk ", "b.lnk.", "com1.lnk"];
+    let mut pc = FakePc::new()
+        .everyone(EVERYONES)
+        .holding(&format!(r"{EVERYONES}\a.lnk"), b"abc".to_vec())
+        .raw(
+            Hive::Machine,
+            &approved("StartupFolder"),
+            &units("a.lnk."),
+            off(),
+        );
+    for n in odd {
+        pc = pc.holding(&format!(r"{EVERYONES}\{n}"), b"odd".to_vec());
+    }
+    let found = whole_computers(&pc).entries;
+    let mut got: Vec<_> = found
+        .iter()
+        .map(|e| (e.text().unwrap(), e.misread(), contents(&pc, e)))
+        .collect();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let row = |n: &str| (n.to_string(), true, Contents::Unread);
+    let plain = ("a.lnk".to_string(), false, Contents::Whole(b"abc".to_vec()));
+    assert_eq!(
+        got,
+        [plain, row(odd[1]), row(odd[0]), row(odd[2]), row(odd[3])]
+    );
+    // On the page: there, with its own record, and why nothing is told of it.
+    let listed = entries(&pc).entries;
+    assert_eq!(listed.len(), 5);
+    for n in odd {
+        let file = format!(r"{EVERYONES}\{n}");
+        let e = listed
+            .iter()
+            .find(|e| e.command.trim_end() == file.trim_end());
+        let e = e.unwrap_or_else(|| panic!("{n:?} isn't listed"));
+        assert_eq!(details(e, &pc).why, Some("couldn't be read"), "{n:?}");
+    }
+    let is_off = |e: &&super::super::Entry| e.on == Some(false);
+    let off: Vec<_> = listed.iter().filter(is_off).map(|e| &e.command).collect();
+    assert_eq!(off, [&format!(r"{EVERYONES}\a.lnk.")]);
+    let opened = pc.opened();
+    let a = Path::new(EVERYONES).join("a.lnk");
+    assert!(opened.iter().all(|p| *p == a), "{opened:?}");
+}
+
+/// The same in a Run key is only a name: its command is what counts.
+#[test]
+fn a_value_may_have_any_name() {
+    let pc = FakePc::new().text(Hive::Machine, RUN, "Sound.", r"C:\s.exe");
+    let held = in_key(&pc, Place::MachineRun).unwrap().entries;
+    assert!(!held[0].misread());
+}
+
+/// No two names give one id, whatever is in them.
+#[test]
+fn ids_stay_apart() {
+    let id = |name: &[u16]| {
+        let e = Exact {
+            place: Place::MachineRun,
+            name: name.to_vec(),
+            holds: Holds::Value(text("a")),
+            alone: true,
+        };
+        e.id()
+    };
+    assert_ne!(id(&[0xD800]), id(&units("\0d800")));
 }
 
 /// A made-up PC that fails the test when anything of the account is asked for. A variable or the
@@ -277,8 +360,8 @@ fn the_computers_entries_ask_nothing_of_the_account() {
     assert_eq!(
         got,
         [
-            row(Place::MachineRun, "Sound", true, Contents::Unread),
-            row(Place::MachineRun32, "Old Tray", false, Contents::Unread),
+            row(Place::MachineRun, "Sound", true, Contents::NoFile),
+            row(Place::MachineRun32, "Old Tray", false, Contents::NoFile),
             row(
                 Place::EveryonesFolder,
                 "all.lnk",

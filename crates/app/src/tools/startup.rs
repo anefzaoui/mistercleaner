@@ -90,6 +90,8 @@ enum Source {
     Command(String),
     /// A file in a Startup folder.
     File(PathBuf),
+    /// One whose name Windows would take for another's: never opened.
+    Misread(PathBuf),
     /// A value longer than what is read.
     TooLong,
 }
@@ -206,8 +208,9 @@ pub fn entries(pc: &dyn Pc) -> Listed {
 }
 
 /// An entry as the list shows it; none for a value that starts nothing.
-fn listed(pc: &dyn Pc, e: &Exact) -> Option<Entry> {
+pub(crate) fn listed(pc: &dyn Pc, e: &Exact) -> Option<Entry> {
     let source = match &e.holds {
+        Holds::File(dir) if e.misread() => Source::Misread(pc.at(dir, &e.name)),
         Holds::File(dir) => Source::File(pc.at(dir, &e.name)),
         Holds::Value(v) => match v.says() {
             Data::Text(t) if !t.trim().is_empty() => Source::Command(t),
@@ -242,7 +245,7 @@ fn entry(place: Place, on: Option<bool>, name: &str, source: Source) -> Entry {
         },
         command: match &source {
             Source::Command(c) => plain(c),
-            Source::File(p) => plain(&p.to_string_lossy()),
+            Source::File(p) | Source::Misread(p) => plain(&p.to_string_lossy()),
             Source::TooLong => String::new(),
         },
         source,
@@ -300,9 +303,14 @@ fn taken_out(pc: &dyn Pc, out: &mut Listed) {
                     _ => None,
                 })
             };
-            let Some(command) = text("command").filter(|c| !c.trim().is_empty()) else {
+            // A key whose name isn't valid text can't be opened by it, and seems to hold nothing.
+            let Some(command) = text("command") else {
+                unread = true;
                 continue;
             };
+            if command.trim().is_empty() {
+                continue;
+            }
             let account = text("hkey").is_some_and(|h| h.eq_ignore_ascii_case("HKCU"));
             let place = if in_folder {
                 // The folder's path is written there too, and names it in no fixed way.
@@ -364,6 +372,7 @@ pub fn details(e: &Entry, pc: &dyn Pc) -> Details {
     } = match &e.source {
         Source::TooLong => Behind::of(String::new(), Found::TooLong),
         Source::Command(c) => Behind::of(e.command.clone(), command::program(c, pc)),
+        Source::Misread(_) => Behind::of(e.command.clone(), Found::Unread),
         Source::File(path) => behind(path, pc),
     };
     let publisher = match &found {
@@ -658,6 +667,35 @@ mod tests {
                 off("Startup Common", "T everyone"),
             ]
         );
+    }
+
+    /// An entry of that list whose command can't be read isn't left out without a word.
+    #[test]
+    fn windows_7_says_when_a_taken_out_entry_cant_be_read() {
+        let reg = format!(r"{MSCONFIG}\startupreg");
+        let seven = |pc: FakePc| {
+            let mut pc = pc.text(
+                Hive::Machine,
+                &format!(r"{reg}\Good"),
+                "command",
+                r"C:\g.exe",
+            );
+            pc.seven = true;
+            let listed = entries(&pc);
+            assert_eq!(listed.entries.len(), 1);
+            listed.unread
+        };
+        let bad = format!(r"{reg}\Bad");
+        let told = ["System Configuration's list"];
+        // Its name has broken UTF-16: Windows finds no key by the name as text.
+        assert_eq!(seven(pc().unopened_key(Hive::Machine, &bad)), told);
+        for data in [Data::TooLong, Data::Number(1)] {
+            let pc = pc().value(Hive::Machine, &bad, "command", data);
+            assert_eq!(seven(pc), told);
+        }
+        // An empty command starts nothing, and nothing is unread.
+        let pc = pc().text(Hive::Machine, &bad, "command", " ");
+        assert_eq!(seven(pc), Vec::<&str>::new());
     }
 
     /// Windows' record can't be read: an entry isn't called on for that.
