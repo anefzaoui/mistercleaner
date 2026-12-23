@@ -33,7 +33,9 @@ use std::time::SystemTime;
 
 use self::start::Started;
 use super::own::Program;
-use mcl_changes::{CancelledPoint, NoRestorePoint, RestorePointResult, RunProgress, RunStage};
+use mcl_changes::{
+    CancelledPoint, NoRestorePoint, OnDisk, RestorePointResult, RunProgress, RunStage, Taken,
+};
 use mcl_changes::{
     ErrorKind, FileId, KeyInfo, NamedValue, PackageId, PackageInfo, PathInfo, RegKey, RegRoot,
     RegTree, RegValue, RegView, RestorePoint, StartType, SysError, SysResult, System,
@@ -41,6 +43,7 @@ use mcl_changes::{
 
 mod cancel;
 mod start;
+mod take;
 
 /// Windows' error `code` (a Win32 error) as the engine's error; `what` says, for the person,
 /// what was being done.
@@ -2452,6 +2455,15 @@ fn remove_restore_point(number: u32) -> u32 {
 /// A function of srclient.dll, loaded at run time from the system's own folder (by its full path,
 /// never searched for).
 fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isize> {
+    system_function("srclient.dll", name)
+}
+
+/// A function of one of Windows' own libraries, loaded at run time from the system's own folder
+/// (by its full path, never searched for); none where this Windows doesn't have it.
+fn system_function(
+    library: &str,
+    name: &std::ffi::CStr,
+) -> Option<unsafe extern "system" fn() -> isize> {
     use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     let mut buf = [0u16; 260];
@@ -2461,7 +2473,7 @@ fn srclient(name: &std::ffi::CStr) -> Option<unsafe extern "system" fn() -> isiz
         return None;
     }
     let mut path = PathBuf::from(OsString::from_wide(&buf[..n]));
-    path.push("srclient.dll");
+    path.push(library);
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     // SAFETY: a NUL-terminated full path; the library stays loaded for the process's life.
     let module = unsafe { LoadLibraryW(wide.as_ptr()) };
@@ -2845,10 +2857,12 @@ const LISTING: Relative<'static> = Relative {
     sd: None,
 };
 
-/// How a file or folder's security descriptor is read.
+/// How a file or folder's security descriptor is read, never waiting for a program that holds a
+/// lock on it (an oplock): it is in use then.
 const READING_RULE: Relative<'static> = Relative {
     access: windows_sys::Win32::Storage::FileSystem::READ_CONTROL
         | windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES,
+    options: windows_sys::Wdk::Storage::FileSystem::FILE_COMPLETE_IF_OPLOCKED,
     ..LISTING
 };
 
@@ -3421,6 +3435,22 @@ impl System for Win32System {
         // SAFETY: the descriptor just made, alive for the call.
         let held = unsafe { sddl_of(held.0) }?;
         Ok(self.file_security(path, expected)? == held)
+    }
+
+    fn look(&self, path: &Path) -> SysResult<Option<OnDisk>> {
+        take::look(path)
+    }
+
+    fn take_file(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        seen: &OnDisk,
+        security: Option<&str>,
+        into: FileId,
+        lock: Option<&str>,
+    ) -> SysResult<Taken> {
+        take::take_file(from, to, seen, security, into, lock)
     }
 
     fn move_path(
