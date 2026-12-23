@@ -239,8 +239,7 @@ fn note_text(data: &std::path::Path, left: Option<&std::path::Path>, portable: b
     if let Some(left) = left {
         text = format!(
             "Other programs could change the folder Mister Cleaner used as administrator until now, {}. \
-             Nothing in it is used any more, and the options you had changed there are your own \
-             again. ",
+             Nothing in it is used any more, options changed there included. ",
             left.display()
         );
     }
@@ -250,7 +249,8 @@ fn note_text(data: &std::path::Path, left: Option<&std::path::Path>, portable: b
         text += ", not beside this portable copy";
     }
     text + &format!(
-        ": {}. Your own options are used until you change them here.\r\n",
+        ": {}. The theme, language and last section of this account's normal copy are used until you \
+         change them here.\r\n",
         data.display()
     )
 }
@@ -946,7 +946,12 @@ mod tests {
         for (left, portable) in [(None, false), (None, true), (Some(old), false)] {
             let text = note_text(tmp.path(), left, portable);
             assert!(text.contains(&tmp.path().display().to_string()), "{text}");
-            assert!(text.contains("Your own options are used"), "{text}");
+            // What is followed, by name, and whose: the account's it runs as, which isn't the
+            // person's at the screen when another account's password started it.
+            let used =
+                "The theme, language and last section of this account's normal copy are used";
+            assert!(text.contains(used), "{text}");
+            assert!(!text.to_lowercase().contains("your own"), "{text}");
             assert_eq!(text.contains(beside), portable, "{text}");
             assert_eq!(text.contains(r"C:\x\old"), left.is_some(), "{text}");
             leave_note(tmp.path(), &text).unwrap();
