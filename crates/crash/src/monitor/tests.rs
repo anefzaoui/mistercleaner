@@ -2,13 +2,21 @@ use super::*;
 use std::time::Instant;
 
 /// What stands for Windows' calls on a dump's file, which only the app has: nothing is marked, and the
-/// `.dmp` name is a link to the staged file.
+/// `.dmp` name is a link to the staged file. That file is found by what it is, not by the new name: of
+/// two dumps in one second, the second is staged as `.dmp-2.part`.
 const FILES: ByHandle = ByHandle {
     going: |_, _| Ok(()),
-    rename: |_, to| {
-        let mut staged = to.as_os_str().to_owned();
-        staged.push(".part");
-        std::fs::hard_link(staged, to)
+    rename: |file, to| {
+        let is = |m: std::fs::Metadata| Ok::<_, std::io::Error>((m.created()?, m.len()));
+        let this = is(file.metadata()?)?;
+        for entry in std::fs::read_dir(to.parent().unwrap())? {
+            let staged = entry?.path();
+            let part = staged.extension().is_some_and(|e| e == "part");
+            if part && is(std::fs::metadata(&staged)?)? == this {
+                return std::fs::hard_link(staged, to);
+            }
+        }
+        Err(std::io::ErrorKind::NotFound.into())
     },
 };
 
