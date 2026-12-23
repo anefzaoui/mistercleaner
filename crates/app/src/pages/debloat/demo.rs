@@ -84,7 +84,7 @@ const APPS: [(&str, &str, &str, &str, u64); 18] = [
     ("SpotifyAB.SpotifyMusic", "Spotify", "Spotify AB", "2026-05-14", 287 * MIB),
     ("DellInc.DellSupportAssistforPCs", "SupportAssist", "Dell Inc", "2026-05-12", 132 * MIB),
     ("Microsoft.HEIFImageExtension", "HEIF Image Extensions", "Microsoft Corporation", "2026-04-03", 8 * MIB + 512 * KIB),
-    ("Microsoft.WebpImageExtension", "Webp Image Extensions", "Microsoft Corporation", "2026-04-03", 1 * MIB + 150 * KIB),
+    ("Microsoft.WebpImageExtension", "Webp Image Extensions", "Microsoft Corporation", "2026-04-03", MIB + 150 * KIB),
     ("MadeUp.PaperBoat", "Paper Boat", "Harbour Works", "2026-11-21", 58 * MIB),
     ("MadeUp.TeaTimer", "Tea Timer", "Kettle & Co", "2025-12-08", 3 * MIB + 420 * KIB),
     ("MadeUp.NightLamp", "Night Lamp", "Lumen Lane", "2026-02-17", 0),

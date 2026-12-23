@@ -63,6 +63,7 @@ struct Sizes {
 }
 
 /// The page's facts.
+#[derive(Default)]
 pub struct Facts {
     source: Source,
     list: Once<Result<Apps, NoList>>,
@@ -74,19 +75,6 @@ pub struct Facts {
     /// the next time is a new visit. Never told by the clock: a window nothing happens in isn't
     /// drawn, and the list would go at the first move of the mouse after a pause.
     drawn: Option<u64>,
-}
-
-impl Default for Facts {
-    fn default() -> Self {
-        Facts {
-            source: Source::default(),
-            list: Once::default(),
-            sizes: Arc::default(),
-            measured: None,
-            measuring: Arc::default(),
-            drawn: None,
-        }
-    }
 }
 
 /// The list as the page takes it.
