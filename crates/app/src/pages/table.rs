@@ -4,7 +4,8 @@
 //!
 //! - Each column is as wide as its longest text, up to its own limit; one column can take the
 //!   width left over. Columns wider than the table together scroll sideways: a bar under the
-//!   rows, the Left and Right keys, the wheel with Shift.
+//!   rows, the Left and Right keys (with Ctrl where the rows stand under headings, as in Windows'
+//!   own trees), the wheel with Shift.
 //! - A text that doesn't fit ends in "…", and shows whole when the pointer or the keys rest on it.
 //! - Rows may stand under headings; a sort then works inside each group.
 //!
@@ -153,6 +154,18 @@ fn advance(ui: &Ui, c: char) -> f32 {
 /// How wide `s` is.
 pub fn measure(ui: &Ui, s: &str) -> f32 {
     s.chars().map(|c| advance(ui, c)).sum()
+}
+
+/// How wide `s` is, `most` at most: a longer text is measured no further than that.
+fn measure_to(ui: &Ui, s: &str, most: f32) -> f32 {
+    let mut w = 0.0;
+    for c in s.chars() {
+        w += advance(ui, c);
+        if w >= most {
+            return most;
+        }
+    }
+    w
 }
 
 /// `s` as it fits in `width`: whole, or cut with "…" (then `true`).
@@ -337,6 +350,8 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
     let heading = |id: usize| place.get(&id).and_then(|i| levels.get(*i)) == Some(&0);
     let mut cut: Vec<Cut> = Vec::new();
     let mut seen: Vec<(usize, Rect)> = Vec::new();
+    // The column a row is known by: right of its text there, a drag starts a selection box.
+    let main = t.cols.iter().position(|c| c.icon).unwrap_or(0);
     let out = list::show(ui, &mut st.list, &shared, |ui, row| {
         seen.push((row.id, row.rect));
         // Every second row is tinted, by its place.
@@ -350,7 +365,8 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
             let (fg, bg) = row.colors(c.group_text, own);
             row.fill(ui, row.rect, bg);
             let at = pos2(row.rect.left() + TITLE_X, ty);
-            text::draw(ui, at, &rows.cell(row.id, 0), UI_BOLD, fg, bg);
+            let name = text::draw(ui, at, &rows.cell(row.id, 0), UI_BOLD, fg, bg);
+            row.ends_at(ui, name.right());
         } else {
             let ink = if rows.dim(row.id) {
                 c.panel_dim
@@ -360,6 +376,7 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
             let (fg, bg) = row.colors(ink, own);
             row.fill(ui, row.rect, bg);
             let clip = ui.clip_rect();
+            row.ends_at(ui, lanes.get(main).map_or(row.rect.left(), |l| l.0));
             for (n, (col, &(x0, x1))) in t.cols.iter().zip(&lanes).enumerate() {
                 let cell =
                     Rect::from_min_max(pos2(x0, row.rect.top()), pos2(x1 - 1.0, row.rect.bottom()));
@@ -388,6 +405,9 @@ pub fn show(ui: &mut Ui, t: &Table, rows: &dyn Rows, st: &mut State) -> Output {
                     pos2(left, ty)
                 };
                 text::draw(ui, at, &shown, UI, fg, bg);
+                if n == main {
+                    row.ends_at(ui, at.x + wide);
+                }
                 // Cut by its column, or by the table's own edge.
                 if short || at.x < row.rect.left() || at.x + wide > row.rect.right() {
                     cut.push(Cut {
@@ -447,21 +467,23 @@ fn natural(ui: &Ui, t: &Table, ids: &[usize], levels: &[u8], rows: &dyn Rows) ->
             .iter()
             .enumerate()
             .filter(|(i, _)| levels.get(*i) != Some(&0))
-            .map(|(_, id)| measure(ui, &rows.cell(*id, n)))
+            .map(|(_, id)| measure_to(ui, &rows.cell(*id, n), col.max))
             .fold(0.0, f32::max);
-        let text = text.min(col.max) + icon + TEXT_ROOM + text_x(n) - TEXT_X;
+        let text = text + icon + TEXT_ROOM + text_x(n) - TEXT_X;
         title.max(text).ceil()
     };
     t.cols.iter().enumerate().map(column).collect()
 }
 
-/// The Left and Right keys while the table has the keys, and the wheel over it with Shift, or
-/// tilted: they move the columns.
+/// The Left and Right keys while the table has the keys (with Ctrl, always; alone, where the rows
+/// have no headings), and the wheel over it with Shift, or tilted: they move the columns.
 fn sideways(ui: &Ui, t: &Table, view: Rect, x: &mut f32) {
-    // In a table with groups these keys go between a heading and its rows.
-    if t.levels.is_empty() && ui.memory(|m| m.has_focus(t.id)) {
+    if ui.memory(|m| m.has_focus(t.id)) {
+        // In a table with groups the keys alone go between a heading and its rows.
+        let alone = t.levels.is_empty();
         let (left, right) = ui.input(|i| {
-            let k = |key| i.key_pressed(key) && i.modifiers.is_none();
+            let held = i.modifiers.command_only() || (alone && i.modifiers.is_none());
+            let k = |key| held && i.key_pressed(key);
             (k(Key::ArrowLeft), k(Key::ArrowRight))
         });
         *x += STEP * (f32::from(u8::from(right)) - f32::from(u8::from(left)));
