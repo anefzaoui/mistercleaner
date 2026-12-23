@@ -301,6 +301,12 @@ pub fn registry(ui: &mut Ui, r: Rect, st: &mut PageState) {
         ),
         "Scan for Issues",
     );
+    const {
+        assert!(
+            !crate::abilities::FIX_REGISTRY,
+            "this button starts nothing yet"
+        )
+    };
     button_off(
         ui,
         Rect::from_min_max(

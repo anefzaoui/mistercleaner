@@ -282,6 +282,7 @@ pub fn custom(ui: &mut Ui, r: Rect, st: &mut PageState) {
         st.custom.analyze(&wake);
     }
     // Cleaning needs the change engine, which isn't wired to the system yet: Analyze only looks.
+    const { assert!(!crate::abilities::CLEAN, "Run Cleaner starts nothing yet") };
     button_off(
         ui,
         Rect::from_min_max(
