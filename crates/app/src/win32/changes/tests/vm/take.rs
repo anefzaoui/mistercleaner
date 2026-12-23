@@ -176,7 +176,9 @@ fn vm_a_sync_roots_files_are_left() {
 #[ignore = "two thousand files: test machines only"]
 fn vm_two_thousand_files_go_and_come_back_exactly() {
     const FILES: usize = 2_000;
-    let w = World::new();
+    // Removed at the end only: after a failure everything stays, to be looked at.
+    let w = std::mem::ManuallyDrop::new(World::new());
+    println!("in {}", w.root().display());
     let mut names = Vec::new();
     for i in 0..FILES {
         let folder = format!("d{}", i % 20);
@@ -227,4 +229,6 @@ fn vm_two_thousand_files_go_and_come_back_exactly() {
     assert!(undo.failed.is_empty(), "{:?}", undo.failed);
     assert_eq!(state(), before);
     assert_eq!(notes(), noted);
+    drop(engine);
+    drop(std::mem::ManuallyDrop::into_inner(w));
 }
