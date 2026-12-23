@@ -56,6 +56,10 @@ pub enum Pressed {
 }
 
 /// What a box says, between its title and its lower edge, left of the buttons.
+///
+/// Whoever draws words of its own gives each paragraph a node as [`paragraph`] does: the box's
+/// description, which has them all, reaches no reader on Windows 7 and 8.1, and can't be gone
+/// through line by line on any Windows.
 pub trait Words {
     /// How high it is, `width` wide.
     fn height(&mut self, ui: &Ui, width: f32) -> f32;
@@ -79,6 +83,12 @@ impl Plain<'_> {
     }
 }
 
+/// A paragraph at `at`, for screen readers: `said` is all of it, its label included.
+pub fn paragraph(ui: &Ui, id: Id, at: Rect, said: &str) {
+    ui.interact(at, id, Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(Role::Label, true, said));
+}
+
 /// The gap under a paragraph.
 pub const UNDER: f32 = 9.0;
 
@@ -91,8 +101,11 @@ impl Words for Plain<'_> {
     fn draw(&mut self, ui: &mut Ui, at: Rect) -> Option<Rect> {
         let t = theme::get();
         let mut y = at.min.y;
-        for paragraph in self.broken(ui, at.width()) {
-            for line in paragraph {
+        for (n, broken) in self.broken(ui, at.width()).into_iter().enumerate() {
+            let size = vec2(at.width(), broken.len() as f32 * LINE);
+            let place = Rect::from_min_size(pos2(at.min.x, y), size);
+            paragraph(ui, ui.scope_id().with(("said", n)), place, &self.0[n]);
+            for line in broken {
                 text::draw(ui, pos2(at.min.x, y), &line, UI, t.text, t.content_bg);
                 y += LINE;
             }
@@ -398,6 +411,20 @@ mod tests {
                 assert_eq!(boxes[0].label(), Some("Turn off Example?"));
                 assert_eq!(boxes[0].description(), Some("One. Two."));
                 assert!(boxes[0].is_modal());
+                // Each paragraph is a node in the box: older Windows has no description.
+                let mut inside = boxes[0].children().to_vec();
+                let mut at = 0;
+                while let Some(id) = inside.get(at).copied() {
+                    at += 1;
+                    let node = tree.nodes.iter().find(|(i, _)| *i == id);
+                    inside.extend(node.expect("a child's node").1.children());
+                }
+                let said = tree.nodes.iter().filter(|(id, _)| inside.contains(id));
+                let said: Vec<_> = said
+                    .filter(|(_, n)| n.role() == Role::Label)
+                    .filter_map(|(_, n)| n.value())
+                    .collect();
+                assert_eq!(said, ["One.", "Two."]);
                 let focus = tree.nodes.iter().find(|(i, _)| *i == tree.focus);
                 let name = focus.and_then(|(_, n)| n.label()).unwrap_or_default();
                 on.push(name.to_string());
