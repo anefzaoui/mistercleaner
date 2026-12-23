@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use egui::accesskit::{Action, ActionRequest, Node, NodeId, Role, SortDirection, Toggled, TreeId};
 use egui::{Event, Key, Modifiers, Rect, pos2, vec2};
 use mcl_sysinfo::copy::{self, Piece};
-use mcl_sysinfo::{Chip, Column, Item, Page, Row, Section, Table};
+use mcl_sysinfo::summary::Got;
+use mcl_sysinfo::{Chip, Column, Item, Page, Row, Section, Table, storage_page};
 
 use super::access_pages;
 use super::sort_tests::Harness;
@@ -462,6 +463,29 @@ fn every_page_is_read_whole() {
                 assert_eq!(seen.insert(*c, *up), None, "{id}: a node in two places");
             }
         }
+    }
+}
+
+/// A volume's BitLocker state is read as the page has it, and where there is none, why.
+#[test]
+fn each_bitlocker_row_says_its_state_or_why_there_is_none() {
+    let made_up = crate::pages::storage_demo::with_bitlocker();
+    let mut h = Harness::new(storage_page::page(Got::Read(&made_up)));
+    h.view.demo.open = true;
+    h.frame(vec![]);
+    let items = h.page.sections.iter().flat_map(|s| &s.items);
+    let rows: Vec<Row> = items
+        .filter_map(|i| match i {
+            Item::Row(r) if r.label == "BitLocker" => Some(r.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), made_up.volumes.as_ref().map_or(0, Vec::len));
+    assert!(rows.iter().any(|r| r.missing) && rows.iter().any(|r| !r.missing));
+    for r in &rows {
+        assert!(!r.value.is_empty());
+        let (_, node) = h.named(Role::ListItem, &format!("BitLocker: {}", r.value));
+        assert_eq!(node.description(), r.hint.as_deref(), "{}", r.value);
     }
 }
 
